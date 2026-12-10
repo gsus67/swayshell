@@ -52,6 +52,47 @@ class CoreTests(unittest.TestCase):
                 runtime, _ = resolve(config, {}, {}, {})
                 self.assertEqual(runtime["bar"]["style"], style)
 
+    def test_bar_background_defaults_and_resolution(self):
+        for style in ("islands", "flat"):
+            bar = validate_config({"bar": {"style": style}})["bar"]
+            self.assertEqual(bar["opacity"], 1.0)
+            self.assertEqual(bar["panelOpacity"], 1.0)
+            self.assertNotIn("color", bar)
+            for opacity in (0, 0.4, 1):
+                for color in ("#123456", "#aBcDeF80"):
+                    options = {"style": style, "opacity": opacity,
+                               "panelOpacity": opacity, "color": color}
+                    config = validate_config({"bar": options})
+                    runtime, _ = resolve(config, {}, {}, {})
+                    for key, value in options.items():
+                        self.assertEqual(runtime["bar"][key], value)
+
+    def test_bar_background_inherits_and_overrides_defaults(self):
+        defaults = {"bar": {"opacity": 0.3, "panelOpacity": 0.8, "color": "#112233"}}
+        self.assertEqual(validate_config({}, defaults)["bar"]["color"], "#112233")
+        bar = validate_config({"bar": {"opacity": 0, "panelOpacity": 1,
+                                       "color": "#44556600"}}, defaults)["bar"]
+        self.assertEqual((bar["opacity"], bar["panelOpacity"], bar["color"]),
+                         (0, 1, "#44556600"))
+
+    def test_bar_opacities_reject_invalid_types_and_ranges(self):
+        for key in ("opacity", "panelOpacity"):
+            for value in (True, False, None, "0.5", [], {}, -0.1, 1.1,
+                          float("nan"), float("inf"), -float("inf")):
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(
+                    ConfigError, rf"bar\.{key}.*0.*1"
+                ):
+                    validate_config({"bar": {key: value}})
+
+    def test_bar_color_rejects_invalid_values(self):
+        for value in (None, True, 123456, [], {}, "", "red", "123456", "#abc",
+                      "#1234567", "#123456789", "#12345g", "#123456\n", "#123456\r",
+                      " #123456"):
+            with self.subTest(value=value), self.assertRaisesRegex(
+                ConfigError, r"bar\.color.*#RRGGBB"
+            ):
+                validate_config({"bar": {"color": value}})
+
     def test_bar_style_rejects_unknown_values(self):
         for style in ("unknown", "Flat", "", None, True, 1, [], {}):
             with self.subTest(style=style), self.assertRaisesRegex(

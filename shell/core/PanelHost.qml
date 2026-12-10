@@ -73,7 +73,7 @@ Scope {
             Rectangle {
                 anchors.fill: parent
                 radius: Theme.radius
-                color: Theme.base
+                color: Theme.panelBackground
             }
 
             Loader {
