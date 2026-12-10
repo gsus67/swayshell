@@ -37,6 +37,45 @@ caracteres imprimibles. Si el módulo usa red, declara `network: true` y
 requerido. Informa de los paquetes ausentes para que el usuario decida si
 instalarlos desde los repositorios oficiales.
 
+## Espacios de trabajo
+
+El módulo `workspaces` muestra siempre los botones del 1 al 5, aunque todavía
+no existan en Sway. El ajuste entero `count` cambia este rango fijo: su valor
+predeterminado es 5 y admite de 1 a 10. Por ejemplo, en `config.json`:
+
+```json
+{"modules": {"workspaces": {"settings": {"count": 7}}}}
+```
+
+Cada barra muestra el rango fijo y, después, los workspaces existentes fuera
+del rango (incluidos los que solo tienen nombre), de todas las pantallas.
+Los existentes se muestran con opacidad completa y los vacíos, aún inexistentes,
+atenuados; el activo se resalta y se conserva el aviso de urgencia.
+Los workspaces con nombre como `2: web` ocupan el botón fijo de su número.
+El clic activa el workspace existente o crea el número ausente mediante el
+IPC de I3/Quickshell, sin ejecutar comandos de shell.
+
+## Estilo de barra
+
+El ajuste `bar.style` admite `islands` (predeterminado) y `flat`:
+
+```json
+{"bar": {"style": "flat"}}
+```
+
+`islands` conserva las pastillas flotantes, el margen exterior `bar.margin`
+y el radio del tema. `flat` muestra una franja continua de borde a borde,
+con un único fondo, sin radios ni márgenes exteriores; agrupa los módulos de
+cada sección sin islas separadas. En este estilo se ignora `bar.margin`,
+pero se conserva su valor para volver a `islands`. Los paneles se pegan al
+borde interior de la barra (debajo si está arriba, encima si está abajo).
+`bar.height`, la posición y las tres secciones se mantienen en ambos estilos.
+
+Después de editar `config.json`, ejecuta `sway-barctl apply`: el cambio se
+publica en `resolved.json` y se aplica en caliente, cerrando cualquier panel
+abierto. Un estilo desconocido causa el error `bar.style: debe ser islands o flat`
+y no se publica. Las configuraciones sin `bar.style` usan `islands`.
+
 ## Widget y panel
 
 ```qml

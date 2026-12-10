@@ -1,4 +1,5 @@
 import QtQuick
+import qs.core
 import qs.ui
 
 Item {
@@ -25,6 +26,7 @@ Item {
         id: defaultButton
 
         anchors.fill: parent
+        radius: Theme.barRadius
         visible: module.hasContent
         label: [module.icon, module.text].filter(value => value !== "").join(" ")
         description: module.tooltip
