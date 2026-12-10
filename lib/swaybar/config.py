@@ -10,6 +10,7 @@ import tempfile
 
 SECTIONS = ("left", "center", "right")
 ID_PATTERN = re.compile(r"[a-z][a-z0-9-]{0,63}")
+COLOR_PATTERN = re.compile(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?")
 
 
 class ConfigError(ValueError):
@@ -69,9 +70,10 @@ def validate_config(data, defaults=None):
         raise ConfigError("config: version debe ser 1")
     defaults = defaults or {}
     theme = identifier(data.get("theme", defaults.get("theme", "catppuccin-mocha")))
-    bar = {"position": "top", "height": 34, "margin": 8, "style": "islands"}
+    bar = {"position": "top", "height": 34, "margin": 8, "style": "islands",
+           "opacity": 1.0, "panelOpacity": 1.0}
     bar.update(defaults.get("bar", {}))
-    bar.update(object_fields(data.get("bar", {}), bar.keys(), "bar"))
+    bar.update(object_fields(data.get("bar", {}), bar.keys() | {"color"}, "bar"))
     if bar["position"] not in ("top", "bottom"):
         raise ConfigError("bar.position inválida")
     if bar["style"] not in ("islands", "flat"):
@@ -79,6 +81,13 @@ def validate_config(data, defaults=None):
     for key, minimum, maximum in (("height", 24, 96), ("margin", 0, 48)):
         if type(bar[key]) is not int or not minimum <= bar[key] <= maximum:
             raise ConfigError(f"bar.{key}: valor fuera de rango")
+    for key in ("opacity", "panelOpacity"):
+        if type(bar[key]) not in (int, float) or not 0 <= bar[key] <= 1:
+            raise ConfigError(f"bar.{key}: debe ser un número entre 0.0 y 1.0")
+    if "color" in bar and (
+        not isinstance(bar["color"], str) or not COLOR_PATTERN.fullmatch(bar["color"])
+    ):
+        raise ConfigError("bar.color: debe ser una cadena #RRGGBB o #RRGGBBAA")
 
     requested = object_fields(data.get("layout", {}), set(SECTIONS), "layout")
     layout = {}

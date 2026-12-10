@@ -5,6 +5,15 @@ import Quickshell
 Singleton {
     property var palette: ({})
     property string barStyle: "islands"
+    property real barOpacity: 1.0
+    property real panelOpacity: 1.0
+    property string barColor: ""
+    // Config uses CSS #RRGGBBAA; QML color strings use #AARRGGBB.
+    readonly property color barTint: barColor.length === 9
+        ? "#" + barColor.slice(7, 9) + barColor.slice(1, 7) : (barColor || base)
+    readonly property color barBackground: Qt.rgba(barTint.r, barTint.g, barTint.b,
+                                                  barTint.a * barOpacity)
+    readonly property color panelBackground: Qt.rgba(base.r, base.g, base.b, base.a * panelOpacity)
     readonly property bool flatBar: barStyle === "flat"
     readonly property int barRadius: flatBar ? 0 : radius
     readonly property int itemRadius: radius
