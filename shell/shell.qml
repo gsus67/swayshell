@@ -12,13 +12,26 @@ ShellRoot {
 
     property var runtime: ({
         revision: "",
-        bar: {position: "top", height: 34, margin: 8, style: "islands",
+        bar: {position: "top", height: 34, margin: 8, style: "islands", iconSet: "unicode",
               opacity: 1.0, panelOpacity: 1.0, color: ""},
         layout: {left: [], center: [], right: []},
         modules: {}
     })
-    readonly property var services: ({clock: minuteClock, workspaces: I3.workspaces})
+    readonly property var services: ({clock: minuteClock, workspaces: I3.workspaces,
+                                      audio: audioLoader.item, network: networkService})
     signal panelRequested(string moduleId, string output)
+
+    // A missing optional PipeWire QML plugin must not prevent the shell loading.
+    Loader {
+        id: audioLoader
+        active: root.runtime.modules.audio !== undefined
+        source: Qt.resolvedUrl("core/AudioService.qml")
+    }
+
+    NetworkService {
+        id: networkService
+        enabled: root.runtime.modules.network !== undefined
+    }
 
     SystemClock {
         id: minuteClock
@@ -44,6 +57,7 @@ ShellRoot {
                     throw new Error("estado inválido");
                 Theme.palette = candidate.theme;
                 Theme.barStyle = candidate.bar.style;
+                Theme.iconSet = candidate.bar.iconSet;
                 Theme.barOpacity = candidate.bar.opacity;
                 Theme.panelOpacity = candidate.bar.panelOpacity;
                 Theme.barColor = candidate.bar.color;
@@ -83,6 +97,7 @@ ShellRoot {
 
     PanelHost {
         id: panelHost
+        services: root.services
     }
 
     Variants {
@@ -194,7 +209,7 @@ ShellRoot {
                                 panelHost.toggle(
                                     module.entry, module.screen, center + margin,
                                     section.barWindow.onBottom ? module.screen.height - edge : edge,
-                                    section.barWindow.onBottom, module.services
+                                    section.barWindow.onBottom
                                 );
                             }
 

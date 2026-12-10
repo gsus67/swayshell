@@ -1,11 +1,11 @@
 {
   "version": 1,
   "theme": "catppuccin-mocha",
-  "bar": {"position": "top", "height": 34, "margin": 8, "style": "islands", "opacity": 1.0, "panelOpacity": 1.0},
+  "bar": {"position": "top", "height": 34, "margin": 8, "style": "islands", "iconSet": "unicode", "opacity": 1.0, "panelOpacity": 1.0},
   "layout": {
     "left": [["workspaces"]],
     "center": [["clock"]],
     "right": []
   },
-  "modules": {}
+  "modules": {"audio": {"enabled": false}, "network": {"enabled": false}}
 }

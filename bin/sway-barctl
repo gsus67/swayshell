@@ -186,13 +186,16 @@ def configuration(raw, defaults, config_dir, action, module_id=None):
     changed = None
     validated = validate_config(raw, defaults)
     if module_id is not None:
-        module_id = identifier(module_id)
-        if module_id not in modules:
-            raise ConfigError(f"{module_id}: {errors.get(module_id, 'módulo desconocido')}")
+        requested_ids = [module_id] if isinstance(module_id, str) else module_id
+        requested_ids = [identifier(value) for value in requested_ids]
+        for value in requested_ids:
+            if value not in modules:
+                raise ConfigError(f"{value}: {errors.get(value, 'módulo desconocido')}")
         # Preserve partial layouts and other explicit overrides in the user's file.
         changed = deepcopy(raw)
         changed.setdefault("version", 1)
-        changed.setdefault("modules", {}).setdefault(module_id, {})["enabled"] = action == "enable"
+        for value in requested_ids:
+            changed.setdefault("modules", {}).setdefault(value, {})["enabled"] = action == "enable"
         validated = validate_config(changed, defaults)
     theme_path = ROOT / "themes" / f'{validated["theme"]}.json'
     if not theme_path.is_file():
@@ -236,7 +239,7 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("list").add_argument("--json", action="store_true")
     for action in ("enable", "disable"):
-        commands.add_parser(action).add_argument("id")
+        commands.add_parser(action).add_argument("id", nargs="+")
     commands.add_parser("apply").add_argument(
         "--if-missing", action="store_true",
         help="preparar solo el estado ausente antes de arrancar el servicio",

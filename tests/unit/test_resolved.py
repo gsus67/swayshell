@@ -28,7 +28,7 @@ class ResolvedTests(unittest.TestCase):
     def candidate(self):
         return {"version": 1, "revision": "new", "theme": {},
                 "bar": {"position": "top", "height": 34, "margin": 8, "style": "islands",
-                        "opacity": 1, "panelOpacity": 1, "color": ""},
+                        "opacity": 1, "panelOpacity": 1, "color": "", "iconSet": "unicode"},
                 "layout": {"left": [["clock"]], "center": [], "right": []},
                 "modules": {"clock": {"id": "clock", "name": "Reloj", "settings": {},
                                       "widget": "file:///clock/Widget.qml", "panel": ""}}}
@@ -36,6 +36,18 @@ class ResolvedTests(unittest.TestCase):
     def test_valid_runtime_survives(self):
         value = self.candidate()
         self.assertEqual(self.sanitize(value), value)
+
+    def test_icon_set_defaults_validates_and_survives(self):
+        value = self.candidate()
+        del value["bar"]["iconSet"]
+        self.assertEqual(self.sanitize(value)["bar"]["iconSet"], "unicode")
+        for icon_set in ("unicode", "nerd"):
+            value["bar"]["iconSet"] = icon_set
+            self.assertEqual(self.sanitize(value)["bar"]["iconSet"], icon_set)
+        for invalid in ("", "Nerd", None, True, 1, [], {}):
+            value["bar"]["iconSet"] = invalid
+            with self.subTest(invalid=invalid):
+                self.assertIsNone(self.sanitize(value))
 
     def test_bar_styles_survive_sanitization(self):
         for style in ("islands", "flat"):

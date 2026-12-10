@@ -28,7 +28,8 @@ Item {
         anchors.fill: parent
         radius: Theme.barRadius
         visible: module.hasContent
-        label: [module.icon, module.text].filter(value => value !== "").join(" ")
+        icon: module.icon
+        label: module.text
         description: module.tooltip
         interactive: module.hasPanel
         highlighted: module.visualState === "active"

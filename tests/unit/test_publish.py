@@ -29,6 +29,30 @@ class PublishTests(unittest.TestCase):
         publish(self.state, {"version": 1}, self.config,
                 {"version": 1, "theme": "new"}, "/usr/bin/qs")
 
+    def test_cli_enables_and_disables_multiple_modules_in_one_publication(self):
+        defaults = CLI["validate_config"](CLI["load_json"](
+            GLOBALS["ROOT"] / "config/config.default.json"))
+        for action, enabled in [("enable", True), ("disable", False)]:
+            with self.subTest(action=action), patch("sys.argv", ["sway-barctl", action, "audio", "network"]), \
+                    patch.dict(GLOBALS, xdg_dir=lambda *args: self.root,
+                               read_optional=lambda *args: {},
+                               load_json=lambda path: defaults if path.name == "config.default.json" else {}), \
+                    patch.dict(GLOBALS, publish=lambda *args, **kwargs: publications.append(args)), \
+                    redirect_stdout(StringIO()):
+                publications = []
+                self.assertEqual(CLI["main"](), 0)
+                self.assertEqual(len(publications), 1)
+                self.assertEqual(publications[0][3]["modules"],
+                                 {"audio": {"enabled": enabled}, "network": {"enabled": enabled}})
+
+    def test_multi_enable_rejects_unknown_id_without_mutating_input(self):
+        raw = {"version": 1, "modules": {"clock": {"enabled": True}}}
+        defaults = CLI["validate_config"](CLI["load_json"](
+            GLOBALS["ROOT"] / "config/config.default.json"))
+        with self.assertRaises(ConfigError):
+            CLI["configuration"](raw, defaults, self.root, "enable", ["audio", "unknown"])
+        self.assertEqual(raw, {"version": 1, "modules": {"clock": {"enabled": True}}})
+
     def test_unresponsive_ipc_with_sway_socket_never_publishes(self):
         with patch.dict(os.environ, {"SWAYSOCK": "/absent/socket"}), \
                 patch.dict(GLOBALS, revision=lambda *args: None):

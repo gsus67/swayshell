@@ -5,13 +5,14 @@ Rectangle {
     id: button
 
     property string label: ""
+    property string icon: ""
     property string description: ""
     property bool highlighted: false
     property bool urgent: false
     property bool interactive: true
     signal clicked()
 
-    implicitWidth: Math.max(28, caption.implicitWidth + 2 * Theme.spacing)
+    implicitWidth: Math.max(28, captionRow.implicitWidth + 2 * Theme.spacing)
     implicitHeight: 28
     radius: Theme.itemRadius
     color: highlighted ? Theme.accent : (hover.hovered || activeFocus) ? Theme.surface : "transparent"
@@ -20,15 +21,28 @@ Rectangle {
     Accessible.name: Theme.plainText(description || label, 128)
     Accessible.onPressAction: if (interactive) clicked()
 
-    Text {
-        id: caption
-
+    Row {
+        id: captionRow
         anchors.centerIn: parent
-        text: Theme.plainText(button.label, 80)
-        textFormat: Text.PlainText
-        color: button.highlighted ? Theme.accentText : button.urgent ? Theme.warning : Theme.text
-        font.family: Theme.fontFamily
-        font.bold: button.highlighted
+        spacing: button.icon && button.label ? Theme.spacing / 2 : 0
+
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: button.icon
+            visible: text !== ""
+            textFormat: Text.PlainText
+            color: caption.color
+            font.family: Icons.iconFont
+        }
+        Text {
+            id: caption
+            anchors.verticalCenter: parent.verticalCenter
+            text: Theme.plainText(button.label, 80)
+            textFormat: Text.PlainText
+            color: button.highlighted ? Theme.accentText : button.urgent ? Theme.warning : Theme.text
+            font.family: Theme.fontFamily
+            font.bold: button.highlighted
+        }
     }
 
     HoverHandler {
