@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""Manage the local sway-bar configuration."""
+
+import argparse
+from contextlib import contextmanager
+from copy import deepcopy
+import fcntl
+from functools import cache
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+from uuid import uuid4
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+
+from swaybar.config import (
+    ConfigError, atomic_bytes, atomic_json, identifier, load_json, sync_directory,
+    validate_config, xdg_dir,
+)
+from swaybar.manifest import discover, plain_text
+from swaybar.resolve import resolve
+
+
+def read_optional(path, default):
+    try:
+        return load_json(path)
+    except FileNotFoundError:
+        return default
+
+
+@contextmanager
+def state_lock(directory):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    descriptor = os.open(directory / "apply.lock", os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
+    with os.fdopen(descriptor, "r+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+@cache
+def package_installed(name):
+    rpm = shutil.which("rpm")
+    if rpm is None:
+        return False
+    return subprocess.run(  # noqa: S603 - rpm resolved on PATH, validated package name after --
+        [rpm, "-q", "--", name], stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, timeout=5, check=False,
+    ).returncode == 0
+
+
+def status_output(report, *, all_modules=False):
+    for entry in report:
+        if all_modules or entry["status"] in {"missing", "error"}:
+            print(f'{entry["id"]}: {plain_text(entry["reason"], 160)}')
+        for key, label in (("missing", "requeridos"), ("optional", "opcionales")):
+            if entry.get(key):
+                print(f'  Paquetes {label}: {", ".join(entry[key])}')
+
+
+def revision(executable, timeout):
+    if not executable:
+        return None
+    installed = xdg_dir("XDG_CONFIG_HOME", ".config") / "app/shell/shell.qml"
+    shell = ROOT / "shell/shell.qml"
+    if installed.resolve() == shell:
+        shell = installed
+    try:
+        result = subprocess.run(  # noqa: S603 - executable resolved on PATH, fixed IPC command
+            [executable, "ipc", "-p", str(shell), "call", "swaybar", "revision"],
+            capture_output=True, text=True, timeout=timeout, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def service_active():
+    executable = shutil.which("systemctl")
+    if not executable:
+        return False
+    try:
+        return subprocess.run(  # noqa: S603 - resolved executable, fixed service query
+            [executable, "--user", "is-active", "--quiet", "sway-bar.service"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False,
+        ).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def wait_for_revision(executable, expected):
+    deadline = time.monotonic() + 5
+    while (remaining := deadline - time.monotonic()) > 0:
+        if revision(executable, min(0.5, remaining)) == expected:
+            return
+        time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+    raise ConfigError("la barra no confirmó la nueva revisión dentro de 5 s")
+
+
+def restore(path, previous):
+    if previous is None:
+        path.unlink(missing_ok=True)
+        sync_directory(path.parent)
+    else:
+        atomic_bytes(path, previous)
+
+
+def snapshot(path):
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+@contextmanager
+def termination_guard():
+    def interrupted(signum, frame):
+        raise ConfigError(f"aplicación interrumpida por señal {signum}")
+
+    previous = {}
+    try:
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            previous[signum] = signal.signal(signum, interrupted)
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
+def publish(path, runtime, config_path, updated_config, executable, *, prepare=False):
+    if prepare and service_active():
+        raise ConfigError("no se puede preparar el estado mientras el servicio está activo")
+    current_revision = None if prepare else revision(executable, 0.5)
+    live = current_revision is not None
+    if not prepare and not live and (os.environ.get("SWAYSOCK") or service_active()):
+        raise ConfigError("la barra debería estar activa pero el IPC no responde; no se aplicó nada")
+    previous = snapshot(path)
+    previous_config = snapshot(config_path)
+    runtime["revision"] = uuid4().hex
+    config_written = False
+    state_written = False
+    with termination_guard():
+        try:
+            if updated_config is not None:
+                config_written = True
+                atomic_json(config_path, updated_config)
+            state_written = True
+            atomic_json(path, runtime)
+            if live:
+                wait_for_revision(executable, runtime["revision"])
+        except (Exception, KeyboardInterrupt) as failure:
+            # Complete both restores even if one fails, or another signal arrives.
+            for signum in (signal.SIGTERM, signal.SIGHUP):
+                signal.signal(signum, signal.SIG_IGN)
+            failures = []
+            try:
+                if state_written:
+                    restore(path, previous)
+            except Exception as error:
+                failures.append(f"resolved.json: {error}")
+            finally:
+                try:
+                    if config_written:
+                        restore(config_path, previous_config)
+                except Exception as error:
+                    failures.append(f"config.json: {error}")
+            if live and state_written and not failures:
+                try:
+                    wait_for_revision(executable, current_revision)
+                except (ConfigError, OSError) as error:
+                    failures.append(f"confirmación de rollback: {error}")
+            if failures:
+                raise ConfigError(f"{failure}; rollback incompleto: {'; '.join(failures)}") from failure
+            raise
+
+
+def configuration(raw, defaults, config_dir, action, module_id=None):
+    modules, errors = discover(ROOT / "shell/modules", config_dir / "modules")
+    changed = None
+    validated = validate_config(raw, defaults)
+    if module_id is not None:
+        module_id = identifier(module_id)
+        if module_id not in modules:
+            raise ConfigError(f"{module_id}: {errors.get(module_id, 'módulo desconocido')}")
+        # Preserve partial layouts and other explicit overrides in the user's file.
+        changed = deepcopy(raw)
+        changed.setdefault("version", 1)
+        changed.setdefault("modules", {}).setdefault(module_id, {})["enabled"] = action == "enable"
+        validated = validate_config(changed, defaults)
+    theme_path = ROOT / "themes" / f'{validated["theme"]}.json'
+    if not theme_path.is_file():
+        raise ConfigError("tema desconocido")
+    runtime, report = resolve(validated, modules, errors, load_json(theme_path), package_installed)
+    return runtime, report, changed
+
+
+def doctor(executable):
+    ok = True
+    if executable:
+        result = subprocess.run(  # noqa: S603 - executable resolved on PATH, fixed flag
+            [executable, "--version"], capture_output=True, text=True, timeout=5, check=False,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            print(plain_text(result.stdout.strip(), 180))
+        else:
+            print("Quickshell: no se pudo consultar la versión.")
+            ok = False
+    else:
+        print("Quickshell: ejecutable ausente.")
+        ok = False
+
+    sway_socket = os.environ.get("SWAYSOCK")
+    if not sway_socket:
+        print("SWAYSOCK: variable ausente.")
+        return 1
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(1)
+            connection.connect(sway_socket)
+    except OSError:
+        print("SWAYSOCK: socket inaccesible.")
+        return 1
+    print("SWAYSOCK: disponible.")
+    return 0 if ok else 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    commands.add_parser("list").add_argument("--json", action="store_true")
+    for action in ("enable", "disable"):
+        commands.add_parser(action).add_argument("id")
+    commands.add_parser("apply").add_argument(
+        "--if-missing", action="store_true",
+        help="preparar solo el estado ausente antes de arrancar el servicio",
+    )
+    for action in ("doctor", "restart"):
+        commands.add_parser(action)
+    args = parser.parse_args()
+    executable = shutil.which("quickshell") or shutil.which("qs")
+    if args.action == "doctor":
+        return doctor(executable)
+    if args.action == "restart":
+        systemctl = shutil.which("systemctl")
+        if systemctl is None:
+            raise ConfigError("systemctl no está disponible")
+        return subprocess.run(  # noqa: S603 - executable resolved on PATH, fixed service
+            [systemctl, "--user", "restart", "sway-bar.service"], check=False,
+        ).returncode
+
+    config_dir = xdg_dir("XDG_CONFIG_HOME", ".config")
+    state_dir = xdg_dir("XDG_STATE_HOME", ".local/state")
+    config_path = config_dir / "config.json"
+    defaults = validate_config(load_json(ROOT / "config/config.default.json"))
+    if args.action == "list":
+        raw = read_optional(config_path, {})
+        _, report, _ = configuration(raw, defaults, config_dir, "list")
+        if args.json:
+            print(json.dumps(report, ensure_ascii=True))
+        else:
+            status_output(report, all_modules=True)
+        return 0
+
+    with state_lock(state_dir):
+        prepare = args.action == "apply" and args.if_missing
+        if prepare and (state_dir / "resolved.json").exists():
+            return 0
+        previous_config = read_optional(config_path, {})
+        runtime, report, changed = configuration(
+            previous_config, defaults, config_dir, args.action, getattr(args, "id", None),
+        )
+        publish(
+            state_dir / "resolved.json", runtime, config_path, changed, executable,
+            prepare=prepare,
+        )
+    status_output(report)
+    print("Configuración aplicada.")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (ConfigError, OSError, subprocess.SubprocessError) as error:
+        print(plain_text(str(error), 240), file=sys.stderr)
+        raise SystemExit(1) from None

@@ -1,0 +1,113 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import qs.core
+import qs.ui
+
+Item {
+    id: calendar
+
+    required property var settings
+    required property var screen
+    required property var services
+    readonly property date today: services.clock.date
+    property date month: firstDay(today, 0)
+    readonly property int offset: (month.getDay() + 6) % 7
+    readonly property int days: new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate()
+    readonly property bool currentMonth: month.getFullYear() === today.getFullYear()
+                                         && month.getMonth() === today.getMonth()
+
+    implicitWidth: 280
+    implicitHeight: contents.implicitHeight + 2 * Theme.spacing
+
+    function firstDay(date: date, delta: int): date {
+        return new Date(date.getFullYear(), date.getMonth() + delta, 1);
+    }
+
+    Column {
+        id: contents
+
+        anchors.fill: parent
+        anchors.margins: Theme.spacing
+        spacing: Theme.spacing
+
+        Item {
+            width: parent.width
+            height: previous.implicitHeight
+
+            IconButton {
+                id: previous
+                anchors.left: parent.left
+                width: implicitWidth
+                height: implicitHeight
+                label: "‹"
+                description: "Mes anterior"
+                onClicked: calendar.month = calendar.firstDay(calendar.month, -1)
+            }
+
+            Text {
+                anchors.centerIn: parent
+                text: Theme.plainText(Qt.formatDate(calendar.month, "MMMM yyyy"), 48)
+                textFormat: Text.PlainText
+                color: Theme.text
+                font.family: Theme.fontFamily
+                font.bold: true
+            }
+
+            IconButton {
+                anchors.right: parent.right
+                width: implicitWidth
+                height: implicitHeight
+                label: "›"
+                description: "Mes siguiente"
+                onClicked: calendar.month = calendar.firstDay(calendar.month, 1)
+            }
+        }
+
+        Grid {
+            id: grid
+
+            width: parent.width
+            columns: 7
+            rowSpacing: 2
+            readonly property int cellHeight: 26
+            height: 7 * cellHeight + 6 * rowSpacing
+
+            Repeater {
+                model: 49
+
+                Rectangle {
+                    id: cell
+
+                    required property int index
+                    readonly property int day: index - 6 - calendar.offset
+                    readonly property bool isToday: index >= 7 && calendar.currentMonth
+                                                    && day === calendar.today.getDate()
+                    width: grid.width / 7
+                    height: grid.cellHeight
+                    radius: Theme.radius
+                    color: isToday ? Theme.accent : "transparent"
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: {
+                            if (cell.index < 7)
+                                return Theme.plainText(Qt.locale().dayName(
+                                    (cell.index + 1) % 7, Locale.ShortFormat
+                                ), 8);
+                            return cell.day > 0 && cell.day <= calendar.days ? String(cell.day) : "";
+                        }
+                        textFormat: Text.PlainText
+                        color: cell.isToday ? Theme.accentText : cell.index < 7 ? Theme.muted : Theme.text
+                        font.family: Theme.fontFamily
+                    }
+                }
+            }
+        }
+
+        ListRow {
+            width: parent.width
+            label: "Hoy"
+            detail: Qt.formatDate(calendar.today, "ddd d MMM")
+        }
+    }
+}
