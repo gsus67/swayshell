@@ -1,0 +1,90 @@
+# Diseño de sway-bar
+
+La barra usará Quickshell y mostrará islas redondeadas y translúcidas con
+Catppuccin Mocha. La distribución objetivo es Fedora 45 con Sway y el paquete
+oficial de Quickshell. La fase 0 vive en `tests/smoke/`. La arquitectura de
+producción queda para fases posteriores.
+
+## Estructura objetivo
+
+```text
+bin/sway-barctl
+lib/swaybar/
+shell/
+  shell.qml
+  core/
+    qmldir
+    Theme.qml
+    ModuleHost.qml
+    PanelHost.qml
+    BarModule.qml
+    Command.qml
+  ui/
+    qmldir
+  modules/<id>/
+    module.json
+    Widget.qml
+    Panel.qml
+themes/catppuccin-mocha.json
+config/config.default.json
+systemd/sway-bar.service
+tests/
+  unit/
+  fixtures/
+  smoke/
+```
+
+La interfaz se implementa íntegramente en Quickshell/QML. `shell.qml` monta las
+islas y organiza las ventanas. Los módulos de barra importan exclusivamente
+`qs.core` y `qs.ui`. `qs.core` es la única capa que encapsula `Quickshell.*` y
+los módulos usan los tipos que expone, como `Command`, `Theme` y `BarModule`.
+`BarModule` define el contrato de un módulo. Si un módulo necesita APIs de
+Quickshell como PipeWire o Bluetooth, `qs.core` las expone mediante sus propios tipos.
+Cada uno declara sus metadatos en `module.json`. `ModuleHost` carga cada widget
+mediante su propio `Loader` y `PanelHost` carga el panel del módulo bajo demanda.
+En caso de error se omite la instancia fallida y las demás siguen activas.
+
+## Configuración y control
+
+`~/.config/sway-bar/config.json` admite los grupos de islas
+`layout.left`, `layout.center` y `layout.right`. Cada grupo es una lista
+ordenada de islas y cada isla enumera sus módulos por ID. La clave
+`modules.<id>.enabled` controla la participación de un módulo. El archivo
+`config/config.default.json` aporta los valores iniciales. La barra carece de
+módulo de actualizaciones.
+
+`bin/sway-barctl` es una herramienta de gestión externa a la interfaz.
+Usa la biblioteca estándar de Python y pone la validación
+y gestión de archivos en `lib/swaybar/`. Expone `list`, `enable`, `disable`,
+`apply`, `doctor` y `restart`. `doctor` comprueba el paquete, la sesión, la
+configuración y el IPC. `restart` reinicia el servicio systemd del usuario.
+
+`apply` serializa cambios, valida el candidato y conserva la última copia
+válida. Publica mediante reemplazo atómico en el mismo directorio. La barra
+confirma por IPC que ha activado esa revisión de la configuración. Si no
+responde dentro de 5 s, la CLI restaura atómicamente la copia anterior y
+solicita que la barra vuelva a cargarla. Si era la primera aplicación, recupera
+el estado con los valores por defecto.
+
+## Seguridad
+
+- Dependencias de los repositorios oficiales de Fedora. La barra y su servicio
+  se ejecutan con los permisos del usuario. La instalación de paquetes se hace
+  fuera de la barra.
+- `Command.qml` usa ejecutables de una lista cerrada y argumentos separados en
+  una lista, sin intérprete de shell. Aplica un timeout y un límite de bytes
+  durante la lectura de stdout y stderr. Al alcanzar un límite, termina el
+  proceso y descarta cualquier resultado parcial.
+- Los widgets muestran texto externo con `Text.PlainText`, limitan su longitud y
+  filtran caracteres de control. El layout selecciona IDs registrados. Las
+  rutas QML se resuelven dentro del árbol de módulos y se rechazan saltos de
+  directorio y enlaces simbólicos.
+- La barra opera localmente por defecto, mediante los sockets de la sesión.
+  Los archivos de configuración y de ejecución carecen de credenciales.
+  Configuración, temporales y copias se crean con permisos `0600` en directorios
+  privados `0700`.
+- Los popups se abren con un backdrop overlay temporal que solicita foco de
+  teclado exclusivo mientras está visible. El `PopupWindow` se ancla al backdrop
+  y se abre sin `grabFocus`, así también funciona por IPC sin un evento de entrada
+  previo. El backdrop reenvía las teclas al campo de texto y captura el clic
+  exterior. Escape o el clic exterior cierran ambas ventanas y liberan el teclado.
