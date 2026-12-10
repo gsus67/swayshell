@@ -142,6 +142,77 @@ glifos; los textos conservan `Theme.fontFamily`. Para módulos nuevos usa
 
 ## Widget y panel
 
+### Monitorización (opcional)
+
+`cpu`, `memory`, `gpu` y `temperature` están desactivados por defecto. Cada
+uno se habilita por separado, se añade a la sección derecha y abre su propio
+panel al hacer clic:
+
+```sh
+bin/sway-barctl enable cpu
+bin/sway-barctl enable memory
+bin/sway-barctl enable gpu
+bin/sway-barctl enable temperature
+```
+
+Los cuatro aceptan `interval`: segundos enteros entre 1 y 10, con defecto 2.
+Por ejemplo:
+
+```json
+{"modules": {"cpu": {"enabled": true, "settings": {"interval": 3}}}}
+```
+
+El esquema del manifiesto usa la validación habitual de ajustes enteros
+(`config.py` y resolución del manifiesto); booleanos, cadenas y valores fuera
+de rango dejan el módulo afectado con error. Después de editar, ejecuta
+`bin/sway-barctl apply`.
+
+- `cpu`: porcentaje total por diferencia entre muestras de `/proc/stat`, sin
+  contar guest dos veces. El panel muestra cada núcleo y la carga de 1, 5 y
+  15 minutos de `/proc/loadavg`. Espera dos muestras válidas para mostrarse;
+  iowait puede disminuir: su delta se limita a [0, total]. Las muestras con
+  delta total inválido conservan el último porcentaje; los núcleos nuevos
+  necesitan una nueva pareja.
+- `memory`: RAM usada/total/porcentaje; usada es `MemTotal - MemAvailable`.
+  El panel añade disponible, libre, buffers, caché y swap usada/total. Lee
+  `/proc/meminfo`; una swap total de cero significa que no hay swap.
+- `gpu`: NVIDIA usa un único `Process` compartido con argumentos fijos:
+  `/usr/bin/nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits`.
+  Limita stdout y stderr a un presupuesto conservador de 16 KiB, descarta
+  stderr, cierra stdin y cancela a los 1,5 segundos. No solapa consultas.
+  Comprueba una vez que el ejecutable existe. Un fallo, timeout o salida
+  inválida retrasa el siguiente intento 30, 60, 120, 240 y como máximo 300
+  segundos; un éxito reinicia ese backoff. No registra un WARN por muestra.
+  Consultar NVIDIA puede despertar una dGPU. Se aplica un mínimo global de
+  5 segundos entre lanzamientos, incluso con sysfs disponible y ajustes de
+  1–4 segundos; sysfs conserva el intervalo configurado. Esta es la política
+  mínima de consumo, independiente de la visibilidad del widget o panel.
+  El servicio solo existe mientras el módulo GPU está habilitado.
+  Si NVIDIA no da lecturas válidas, busca `gpu_busy_percent` bajo
+  `/sys/class/drm/cardN/device` (AMD/Intel cuando el controlador lo expone).
+  Solo crea lectores para nombres `^card[0-9]+$` con directorio `device/`;
+  excluye conectores como `card0-HDMI-A-1`. Lee
+  VRAM en `mem_info_vram_used`/`mem_info_vram_total` y temperatura hwmon.
+  El widget muestra el máximo uso entre GPUs; el panel detalla cada una.
+  Las métricas opcionales ausentes se muestran como «—».
+- `temperature`: máximo de los sensores CPU `coretemp`, `k10temp` o
+  `zenpower` en `/sys/class/hwmon/*/temp*_input`. Descarta lecturas no
+  numéricas, cero, negativas o mayores de 150 °C. El panel muestra cada
+  sensor. A partir de 75 °C usa `Theme.warning` y de 90 °C `Theme.critical`
+  (fallback a warning si el tema no define critical); solo colores del tema.
+
+Las lecturas proc/sysfs usan `FileView`, sin procesos. El descubrimiento con
+`FolderListModel` sigue los enlaces a directorios de `/sys/class/hwmon`:
+las regresiones lo comprueban con enlaces sintéticos y con los enlaces reales
+presentes en el sistema de prueba; no hace falta un proceso `ls`/`find`.
+Los servicios se crean una sola vez en la raíz, se comparten entre pantallas y se descargan al
+deshabilitar cada módulo: no quedan temporizadores ni procesos de muestreo.
+Sin fuente válida, por ejemplo una VM sin GPU ni sensores CPU, el módulo
+queda `available=false` y se oculta sin afectar a los demás. Las cadenas
+externas se muestran como texto plano con `Theme.plainText`.
+Los parsers puros están en `shell/core/MonitorModel.js`; sus fixtures y
+pruebas Node se ejecutan también desde `python3 -m unittest discover -s tests/unit`.
+
 ### Audio y red (opcionales)
 
 `audio` y `network` vienen desactivados tanto en sus manifiestos como en

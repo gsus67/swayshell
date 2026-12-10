@@ -8,5 +8,6 @@
   "warning": "#f9e2af",
   "radius": 12,
   "spacing": 8,
-  "font": "sans-serif"
+  "font": "sans-serif",
+  "critical": "#f38ba8"
 }

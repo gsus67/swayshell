@@ -1,0 +1,12 @@
+[
+  {"name":"coretemp\n", "input":"55000\n", "expected":55},
+  {"name":"k10temp", "input":"75500", "expected":75.5},
+  {"name":"zenpower", "input":"90000", "expected":90},
+  {"name":"coretemp", "input":"-1000", "expected":null},
+  {"name":"coretemp", "input":"0", "expected":null},
+  {"name":"coretemp", "input":"151000", "expected":null},
+  {"name":"coretemp", "input":"NaN", "expected":null},
+  {"name":"coretemp", "input":"55000oops", "expected":null},
+  {"name":"coretemp", "input":"", "expected":null},
+  {"name":"acpitz", "input":"27000", "expected":27}
+]

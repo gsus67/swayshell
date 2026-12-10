@@ -14,13 +14,15 @@ Singleton {
         "audio-unavailable": "∅", "audio-muted": "🔇", "audio-low": "🔈", "audio-medium": "🔉", "audio-high": "🔊",
         "ethernet": "↔", "wifi-low": "▂", "wifi-medium": "▂▄", "wifi-high": "▂▄▆",
         "network-offline": "×", "locked": "🔒", "active": "●",
-        "previous": "‹", "next": "›"
+        "previous": "‹", "next": "›",
+        "cpu": "⚙", "memory": "▤", "gpu": "▣", "temperature": "♨"
     })
     readonly property var nerd: ({
         "audio-unavailable": "󰝟", "audio-muted": "󰝟", "audio-low": "󰕿", "audio-medium": "󰖀", "audio-high": "󰕾",
         "ethernet": "󰈀", "wifi-low": "󰤟", "wifi-medium": "󰤢", "wifi-high": "󰤨",
         "network-offline": "󰤭", "locked": "󰌾", "active": "●",
-        "previous": "‹", "next": "›"
+        "previous": "‹", "next": "›",
+        "cpu": "", "memory": "", "gpu": "󰢮", "temperature": ""
     })
 
     function findNerdFont(preferred: string, installed: var): string {
