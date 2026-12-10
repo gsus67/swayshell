@@ -1,0 +1,60 @@
+// Validation shared by the QML consumer and the unit tests.
+function object(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function own(value, key) {
+    return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function localQml(value) {
+    return typeof value === "string" && value.startsWith("file:///");
+}
+
+function sanitize(candidate) {
+    if (!object(candidate) || candidate.version !== 1 || !object(candidate.bar)
+        || !object(candidate.layout) || !object(candidate.modules) || !object(candidate.theme)
+        || typeof candidate.revision !== "string")
+        return null;
+    const bar = candidate.bar;
+    if ((bar.position !== "top" && bar.position !== "bottom")
+        || !Number.isInteger(bar.height) || bar.height < 24 || bar.height > 96
+        || !Number.isInteger(bar.margin) || bar.margin < 0 || bar.margin > 48)
+        return null;
+
+    const modules = {};
+    Object.keys(candidate.modules).forEach(id => {
+        const entry = candidate.modules[id];
+        if (!/^[a-z][a-z0-9-]{0,63}$/.test(id) || !object(entry) || entry.id !== id
+            || typeof entry.name !== "string" || !object(entry.settings) || !localQml(entry.widget))
+            return;
+        modules[id] = {
+            id: id, name: entry.name, settings: entry.settings, widget: entry.widget,
+            panel: localQml(entry.panel) ? entry.panel : ""
+        };
+    });
+    const layout = {left: [], center: [], right: []};
+    const placed = {};
+    Object.keys(layout).forEach(section => {
+        const islands = candidate.layout[section];
+        if (!Array.isArray(islands))
+            return;
+        islands.forEach(island => {
+            if (!Array.isArray(island))
+                return;
+            const valid = island.filter(id => {
+                if (typeof id !== "string" || !own(modules, id) || own(placed, id))
+                    return false;
+                placed[id] = true;
+                return true;
+            });
+            if (valid.length)
+                layout[section].push(valid);
+        });
+    });
+    return {
+        version: 1, revision: candidate.revision, theme: candidate.theme,
+        bar: {position: bar.position, height: bar.height, margin: bar.margin},
+        layout: layout, modules: modules
+    };
+}

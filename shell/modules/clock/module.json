@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "clock",
+  "name": "Reloj",
+  "widget": "Widget.qml",
+  "panel": "Panel.qml",
+  "network": false,
+  "defaultEnabled": true,
+  "defaultSection": "center",
+  "settings": {
+    "show-date": {"type": "bool", "default": false}
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "theme": "catppuccin-mocha",
+  "bar": {"position": "top", "height": 34, "margin": 8},
+  "layout": {
+    "left": [["workspaces"]],
+    "center": [["clock"]],
+    "right": []
+  },
+  "modules": {}
+}

@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "id": "workspaces",
+  "name": "Espacios de trabajo",
+  "widget": "Widget.qml",
+  "network": false,
+  "defaultEnabled": true,
+  "defaultSection": "left"
+}

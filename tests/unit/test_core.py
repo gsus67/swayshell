@@ -1,0 +1,164 @@
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+
+from swaybar.config import ConfigError, atomic_json, load_json, validate_config
+from swaybar.manifest import discover, validate_manifest
+from swaybar.resolve import resolve
+
+
+class CoreTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.module = self.root / "clock"
+        self.module.mkdir()
+        (self.module / "Widget.qml").touch()
+        self.manifest = {
+            "schema": 1, "id": "clock", "name": "Reloj", "widget": "Widget.qml",
+            "defaultEnabled": True, "defaultSection": "center",
+        }
+
+    def test_strict_json(self):
+        path = self.root / "config.json"
+        for source in ('{"version":}', '{"version":1,"version":2}', '{"value":NaN}', '{"value":1e999}'):
+            path.write_text(source, encoding="utf-8")
+            with self.subTest(source=source), self.assertRaises(ConfigError):
+                load_json(path)
+
+    def test_unknown_module(self):
+        config = validate_config({"layout": {"left": [["missing"]]}})
+        with self.assertRaisesRegex(ConfigError, "missing"):
+            resolve(config, {}, {}, {})
+
+    def test_network_module_must_opt_in(self):
+        self.manifest["network"] = True
+        with self.assertRaises(ConfigError):
+            validate_manifest(self.manifest, self.module)
+        self.manifest["defaultEnabled"] = False
+        module = validate_manifest(self.manifest, self.module)
+        for overrides, expected in [({}, []), ({"clock": {"enabled": True}}, [["clock"]])]:
+            config = validate_config({"modules": overrides})
+            runtime, _ = resolve(config, {"clock": module}, {}, {})
+            self.assertEqual(runtime["layout"]["center"], expected)
+
+    def test_traversal_ids_and_qml_paths(self):
+        with self.assertRaises(ConfigError):
+            validate_config({"modules": {"../clock": {}}})
+        with self.assertRaises(ConfigError):
+            validate_config({"layout": {"left": [["../clock"]]}})
+        with self.assertRaises(ConfigError):
+            validate_manifest({**self.manifest, "id": "../clock"}, self.module)
+        with self.assertRaises(ConfigError):
+            validate_manifest({**self.manifest, "widget": "../Widget.qml"}, self.module)
+
+    def test_symlink_widget_is_isolated(self):
+        real = self.root / "External.qml"
+        real.touch()
+        (self.module / "Widget.qml").unlink()
+        (self.module / "Widget.qml").symlink_to(real)
+        (self.module / "module.json").write_text(json.dumps(self.manifest), encoding="utf-8")
+        modules, errors = discover(self.root)
+        self.assertEqual(modules, {})
+        self.assertIn("clock", errors)
+
+    def test_discover_foreign_directories_are_isolated(self):
+        (self.module / "module.json").write_text(json.dumps(self.manifest), encoding="utf-8")
+        for name in ("__pycache__", "Backup"):
+            (self.root / name).mkdir()
+        modules, errors = discover(self.root)
+        self.assertEqual(set(modules), {"clock"})
+        self.assertEqual(set(errors), {"__pycache__", "Backup"})
+
+    def test_discover_duplicate_id_disables_ambiguous_module(self):
+        (self.module / "module.json").write_text(json.dumps(self.manifest), encoding="utf-8")
+        user = self.root / "user"
+        duplicate = user / "clock"
+        duplicate.mkdir(parents=True)
+        (duplicate / "Widget.qml").touch()
+        (duplicate / "module.json").write_text(json.dumps(self.manifest), encoding="utf-8")
+        modules, errors = discover(self.root, user)
+        self.assertNotIn("clock", modules)
+        self.assertIn("duplicado", errors["clock"])
+
+    def test_discover_symlink_root_is_reported(self):
+        linked = self.root / "linked"
+        linked.symlink_to(self.module, target_is_directory=True)
+        modules, errors = discover(linked)
+        self.assertEqual(modules, {})
+        self.assertTrue(errors)
+
+    def test_settings_and_disabled_layout(self):
+        self.manifest["settings"] = {"size": {"type": "int", "default": 3, "min": 1, "max": 5}}
+        module = validate_manifest(self.manifest, self.module)
+        modules = {"clock": module}
+        config = validate_config({"layout": {"left": [["clock"]]}})
+        runtime, _ = resolve(config, modules, {}, {})
+        self.assertEqual(runtime["layout"]["left"], [["clock"]])
+        self.assertEqual(runtime["modules"]["clock"]["settings"], {"size": 3})
+        config["modules"] = {"clock": {"enabled": False, "settings": {}}}
+        runtime, _ = resolve(config, modules, {}, {})
+        self.assertEqual(runtime["layout"]["left"], [])
+        config["modules"]["clock"]["settings"] = {"size": True}
+        runtime, report = resolve(config, modules, {}, {})
+        self.assertEqual(runtime["modules"], {})
+        self.assertEqual(report[0]["status"], "error")
+
+    def test_bad_settings_leave_other_modules_active(self):
+        clock = validate_manifest(self.manifest, self.module)
+        modules = {"clock": clock, "healthy": {**clock, "id": "healthy"}}
+        for settings in ({"stale": 1}, {"size": True}, {"size": 99}, None, [], "obsolete"):
+            with self.subTest(settings=settings):
+                modules["clock"] = {**clock, "settings": {
+                    "size": {"type": "int", "default": 3, "min": 1, "max": 5},
+                }}
+                config = validate_config({"modules": {"clock": {"settings": settings}}})
+                runtime, report = resolve(config, modules, {}, {})
+                self.assertEqual(set(runtime["modules"]), {"healthy"})
+                self.assertEqual(report[0]["status"], "error")
+
+    def test_atomic_write_preserves_config_symlink(self):
+        target = self.root / "dotfile.json"
+        atomic_json(target, {"old": True})
+        link = self.root / "config.json"
+        link.symlink_to(target.name)
+        atomic_json(link, {"new": True})
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(load_json(target), {"new": True})
+
+    def test_atomic_write_syncs_parent_directory(self):
+        from unittest.mock import patch
+        from swaybar import config
+
+        synced_directory = []
+        real_fsync = os.fsync
+
+        def sync(descriptor):
+            if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+                synced_directory.append(True)
+            real_fsync(descriptor)
+
+        with patch.object(config.os, "fsync", side_effect=sync):
+            atomic_json(self.root / "config.json", {"version": 1})
+        self.assertEqual(synced_directory, [True])
+
+    def test_atomic_write_sets_private_permissions_and_keeps_old_data_on_error(self):
+        path = self.root / "state" / "resolved.json"
+        previous_umask = os.umask(0)
+        try:
+            atomic_json(path, {"revision": 1})
+        finally:
+            os.umask(previous_umask)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
+        with self.assertRaises(ValueError):
+            atomic_json(path, {"revision": float("nan")})
+        self.assertEqual(load_json(path), {"revision": 1})
+        self.assertEqual(list(path.parent.iterdir()), [path])

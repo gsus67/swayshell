@@ -1,0 +1,68 @@
+import QtQuick
+import qs.ui
+
+Item {
+    id: host
+
+    required property var entry
+    required property var screen
+    required property var services
+
+    signal panelRequested()
+
+    readonly property bool failed: loader.status === Loader.Error
+                                   || (loader.status === Loader.Ready && !contractValid)
+    readonly property BarModule widget: loader.item as BarModule
+    readonly property bool contractValid: widget !== null
+    // Intent must remain true even while an ancestor is hidden.
+    readonly property bool wanted: failed
+                                   || (contractValid && widget.available && widget.implicitWidth > 0)
+
+    visible: wanted
+    implicitWidth: failed ? warning.implicitWidth : contractValid ? widget.implicitWidth : 0
+    implicitHeight: failed ? warning.implicitHeight : contractValid ? widget.implicitHeight : 0
+    width: implicitWidth
+
+    function load(): void {
+        loader.setSource(entry.widget, {
+            settings: entry.settings,
+            screen: host.screen,
+            services: host.services,
+            hasPanel: entry.panel !== ""
+        });
+    }
+
+    function openPanel(): void {
+        if (visible && contractValid && entry.panel !== "")
+            panelRequested();
+    }
+
+    Component.onCompleted: load()
+
+    Loader {
+        id: loader
+
+        anchors.fill: parent
+        asynchronous: true
+        visible: host.contractValid && status === Loader.Ready
+    }
+
+    Connections {
+        target: host.widget
+
+        function onTogglePanel() {
+            host.openPanel();
+        }
+    }
+
+    IconButton {
+        id: warning
+
+        anchors.fill: parent
+        visible: host.failed
+        interactive: false
+        urgent: true
+        label: "!"
+        description: "Error al cargar " + host.entry.name
+    }
+}

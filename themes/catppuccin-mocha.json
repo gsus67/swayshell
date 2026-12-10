@@ -1,0 +1,12 @@
+{
+  "base": "#e61e1e2e",
+  "surface": "#45475a",
+  "text": "#cdd6f4",
+  "muted": "#a6adc8",
+  "accent": "#cba6f7",
+  "accentText": "#1e1e2e",
+  "warning": "#f9e2af",
+  "radius": 12,
+  "spacing": 8,
+  "font": "sans-serif"
+}

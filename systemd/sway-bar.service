@@ -1,0 +1,27 @@
+[Unit]
+Description=sway-bar (Quickshell)
+PartOf=sway-session.target
+After=graphical-session-pre.target
+StartLimitIntervalSec=30
+StartLimitBurst=5
+
+[Service]
+Type=exec
+WorkingDirectory=%E/sway-bar/app
+ExecStartPre=%E/sway-bar/app/bin/sway-barctl apply --if-missing
+ExecStart=quickshell --no-color -p %E/sway-bar/app/shell/shell.qml
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+StateDirectory=sway-bar
+StateDirectoryMode=0700
+CacheDirectory=quickshell
+CacheDirectoryMode=0700
+# Quickshell IPC/logs and Qt caches, plus the state prepared above.
+ReadWritePaths=%t %S/sway-bar %C/quickshell
+UMask=0077
+
+[Install]
+WantedBy=sway-session.target
