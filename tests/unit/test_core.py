@@ -38,6 +38,17 @@ class CoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "missing"):
             resolve(config, {}, {}, {})
 
+    def test_icon_sets_validate_inherit_and_resolve(self):
+        self.assertEqual(validate_config({})["bar"]["iconSet"], "unicode")
+        self.assertEqual(validate_config({}, {"bar": {"iconSet": "nerd"}})["bar"]["iconSet"], "nerd")
+        for icon_set in ("unicode", "nerd"):
+            config = validate_config({"bar": {"iconSet": icon_set}})
+            runtime, _ = resolve(config, {}, {}, {})
+            self.assertEqual(runtime["bar"]["iconSet"], icon_set)
+        for invalid in ("", "Nerd", None, True, 1, [], {}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ConfigError, r"bar\.iconSet.*unicode.*nerd"):
+                validate_config({"bar": {"iconSet": invalid}})
+
     def test_bar_style_defaults_to_islands_and_inherits_defaults(self):
         self.assertEqual(validate_config({})["bar"]["style"], "islands")
         defaults = {"bar": {"style": "flat"}}

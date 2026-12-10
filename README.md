@@ -35,7 +35,7 @@ ejemplo coloca los espacios de trabajo a la izquierda y el reloj a la derecha:
 ```
 
 - `bin/sway-barctl list [--json]` muestra el estado de cada módulo y los paquetes que falten.
-- `bin/sway-barctl enable <id>` y `disable <id>` guardan el cambio y lo aplican.
+- `bin/sway-barctl enable <id> [<id> ...]` y `disable <id> [<id> ...]` guardan los cambios y los aplican juntos.
 - `bin/sway-barctl apply` valida la configuración y publica
   `${XDG_STATE_HOME:-$HOME/.local/state}/sway-bar/resolved.json` con permisos
   `0600`. Si la instancia responde por IPC antes del cambio, la CLI espera

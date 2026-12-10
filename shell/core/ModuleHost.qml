@@ -48,6 +48,15 @@ Item {
         visible: host.contractValid && status === Loader.Ready
     }
 
+    // setSource initializes required properties, but does not keep them bound.
+    // Optional services can finish loading or disappear after the widget exists.
+    Binding {
+        target: loader.item
+        property: "services"
+        value: host.services
+        when: host.contractValid
+    }
+
     Connections {
         target: host.widget
 

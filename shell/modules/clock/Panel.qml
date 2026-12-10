@@ -39,7 +39,7 @@ Item {
                 anchors.left: parent.left
                 width: implicitWidth
                 height: implicitHeight
-                label: "‹"
+                icon: Icons.glyph("previous")
                 description: "Mes anterior"
                 onClicked: calendar.month = calendar.firstDay(calendar.month, -1)
             }
@@ -57,7 +57,7 @@ Item {
                 anchors.right: parent.right
                 width: implicitWidth
                 height: implicitHeight
-                label: "›"
+                icon: Icons.glyph("next")
                 description: "Mes siguiente"
                 onClicked: calendar.month = calendar.firstDay(calendar.month, 1)
             }

@@ -24,7 +24,9 @@ function sanitize(candidate) {
     const bar = candidate.bar;
     // Old resolved files remain usable until the next apply.
     const style = own(bar, "style") ? bar.style : "islands";
+    const iconSet = own(bar, "iconSet") ? bar.iconSet : "unicode";
     if ((bar.position !== "top" && bar.position !== "bottom")
+        || (iconSet !== "unicode" && iconSet !== "nerd")
         || (style !== "islands" && style !== "flat")
         || !Number.isInteger(bar.height) || bar.height < 24 || bar.height > 96
         || !Number.isInteger(bar.margin) || bar.margin < 0 || bar.margin > 48)
@@ -63,7 +65,7 @@ function sanitize(candidate) {
     return {
         version: 1, revision: candidate.revision, theme: candidate.theme,
         bar: {
-            position: bar.position, height: bar.height, margin: bar.margin, style: style,
+            position: bar.position, height: bar.height, margin: bar.margin, style: style, iconSet: iconSet,
             opacity: own(bar, "opacity") ? opacity(bar.opacity) : 1,
             panelOpacity: own(bar, "panelOpacity") ? opacity(bar.panelOpacity) : 1,
             color: typeof bar.color === "string" && /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(bar.color)

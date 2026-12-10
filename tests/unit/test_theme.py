@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class ThemeTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node requerido para evaluar el color del panel")
-    def test_panel_background_preserves_theme_alpha(self):
+    def test_panel_background_is_opaque_by_default_and_configurable(self):
         theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
         expression = re.search(r"property color panelBackground:\s*(Qt\.rgba\([^)]*\))", theme)
         self.assertIsNotNone(expression)
@@ -35,7 +35,7 @@ class ThemeTests(unittest.TestCase):
             with self.subTest(opacity=opacity):
                 self.assertEqual([actual[key] for key in ("r", "g", "b")],
                                  [base[key] for key in ("r", "g", "b")])
-                self.assertAlmostEqual(actual["a"], base["a"] * opacity)
+                self.assertAlmostEqual(actual["a"], opacity)
 
     def test_all_shell_theme_members_exist(self):
         theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
