@@ -12,7 +12,7 @@ ShellRoot {
 
     property var runtime: ({
         revision: "",
-        bar: {position: "top", height: 34, margin: 8},
+        bar: {position: "top", height: 34, margin: 8, style: "islands"},
         layout: {left: [], center: [], right: []},
         modules: {}
     })
@@ -42,6 +42,7 @@ ShellRoot {
                 if (candidate === null)
                     throw new Error("estado inválido");
                 Theme.palette = candidate.theme;
+                Theme.barStyle = candidate.bar.style;
                 panelHost.close();
                 root.runtime = candidate;
             } catch (error) {
@@ -89,18 +90,19 @@ ShellRoot {
             required property var modelData
             readonly property var options: root.runtime.bar
             readonly property bool onBottom: options.position === "bottom"
+            readonly property int outerMargin: Theme.flatBar ? 0 : options.margin
 
             screen: modelData
             visible: leftSection.wanted || centerSection.wanted || rightSection.wanted
             anchors { top: !bar.onBottom; bottom: bar.onBottom; left: true; right: true }
             margins {
-                left: bar.options.margin
-                right: bar.options.margin
-                top: bar.onBottom ? 0 : bar.options.margin
-                bottom: bar.onBottom ? bar.options.margin : 0
+                left: bar.outerMargin
+                right: bar.outerMargin
+                top: bar.onBottom ? 0 : bar.outerMargin
+                bottom: bar.onBottom ? bar.outerMargin : 0
             }
             implicitHeight: options.height
-            color: "transparent"
+            color: Theme.flatBar ? Theme.base : "transparent"
 
             Section {
                 id: leftSection
@@ -137,10 +139,14 @@ ShellRoot {
         required property var islands
         required property var output
         required property var barWindow
-        readonly property var entries: islands.map(island => island.map(id => root.runtime.modules[id]))
+        readonly property var entries: {
+            const groups = Theme.flatBar && islands.length
+                ? [islands.reduce((all, group) => all.concat(group), [])] : islands;
+            return groups.map(group => group.map(id => root.runtime.modules[id]));
+        }
         readonly property bool wanted: children.some(child => child.wanted === true)
         height: parent.height
-        spacing: Theme.spacing
+        spacing: Theme.flatBar ? 0 : Theme.spacing
         visible: wanted
 
         Repeater {
@@ -155,8 +161,8 @@ ShellRoot {
                 implicitWidth: wanted ? controls.implicitWidth + 2 * Theme.spacing : 0
                 height: section.height
                 visible: wanted
-                radius: Theme.radius
-                color: Theme.base
+                radius: Theme.barRadius
+                color: Theme.flatBar ? "transparent" : Theme.base
 
                 Row {
                     id: controls
@@ -179,8 +185,8 @@ ShellRoot {
 
                             onPanelRequested: {
                                 const center = module.mapToItem(null, module.width / 2, 0).x;
-                                const margin = section.barWindow.options.margin;
-                                const edge = section.barWindow.height + margin + Theme.spacing;
+                                const margin = section.barWindow.outerMargin;
+                                const edge = section.barWindow.height + margin + Theme.panelGap;
                                 panelHost.toggle(
                                     module.entry, module.screen, center + margin,
                                     section.barWindow.onBottom ? module.screen.height - edge : edge,

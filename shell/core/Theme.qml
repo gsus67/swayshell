@@ -4,6 +4,11 @@ import Quickshell
 
 Singleton {
     property var palette: ({})
+    property string barStyle: "islands"
+    readonly property bool flatBar: barStyle === "flat"
+    readonly property int barRadius: flatBar ? 0 : radius
+    readonly property int itemRadius: radius
+    readonly property int panelGap: flatBar ? 0 : spacing
 
     readonly property color base: palette.base ?? "transparent"
     readonly property color surface: palette.surface ?? "transparent"

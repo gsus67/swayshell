@@ -13,7 +13,7 @@ Rectangle {
 
     implicitWidth: Math.max(28, caption.implicitWidth + 2 * Theme.spacing)
     implicitHeight: 28
-    radius: Theme.radius
+    radius: Theme.itemRadius
     color: highlighted ? Theme.accent : (hover.hovered || activeFocus) ? Theme.surface : "transparent"
     activeFocusOnTab: interactive
     Accessible.role: interactive ? Accessible.Button : Accessible.StaticText

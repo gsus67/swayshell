@@ -1,4 +1,5 @@
 import QtQuick
+import qs.core
 import qs.ui
 
 Item {
@@ -59,6 +60,7 @@ Item {
         id: warning
 
         anchors.fill: parent
+        radius: Theme.barRadius
         visible: host.failed
         interactive: false
         urgent: true

@@ -27,7 +27,7 @@ class ResolvedTests(unittest.TestCase):
 
     def candidate(self):
         return {"version": 1, "revision": "new", "theme": {},
-                "bar": {"position": "top", "height": 34, "margin": 8},
+                "bar": {"position": "top", "height": 34, "margin": 8, "style": "islands"},
                 "layout": {"left": [["clock"]], "center": [], "right": []},
                 "modules": {"clock": {"id": "clock", "name": "Reloj", "settings": {},
                                       "widget": "file:///clock/Widget.qml", "panel": ""}}}
@@ -35,6 +35,24 @@ class ResolvedTests(unittest.TestCase):
     def test_valid_runtime_survives(self):
         value = self.candidate()
         self.assertEqual(self.sanitize(value), value)
+
+    def test_bar_styles_survive_sanitization(self):
+        for style in ("islands", "flat"):
+            value = self.candidate()
+            value["bar"]["style"] = style
+            self.assertEqual(self.sanitize(value)["bar"]["style"], style)
+
+    def test_legacy_bar_defaults_to_islands(self):
+        value = self.candidate()
+        del value["bar"]["style"]
+        self.assertEqual(self.sanitize(value)["bar"]["style"], "islands")
+
+    def test_invalid_bar_style_rejects_runtime(self):
+        for style in ("unknown", "Flat", "", None, True, 1, [], {}):
+            value = self.candidate()
+            value["bar"]["style"] = style
+            with self.subTest(style=style):
+                self.assertIsNone(self.sanitize(value))
 
     def test_bad_layout_sections_and_missing_ids_are_discarded(self):
         value = self.candidate()

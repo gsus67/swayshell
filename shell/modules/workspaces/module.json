@@ -5,5 +5,8 @@
   "widget": "Widget.qml",
   "network": false,
   "defaultEnabled": true,
-  "defaultSection": "left"
+  "defaultSection": "left",
+  "settings": {
+    "count": {"type": "int", "default": 5, "min": 1, "max": 10}
+  }
 }
