@@ -18,7 +18,9 @@ ShellRoot {
         modules: {}
     })
     readonly property var services: ({clock: minuteClock, workspaces: I3.workspaces,
-                                      audio: audioLoader.item, network: networkService})
+                                      audio: audioLoader.item, network: networkService,
+                                      cpu: cpuLoader.item, memory: memoryLoader.item,
+                                      gpu: gpuLoader.item, temperature: temperatureLoader.item})
     signal panelRequested(string moduleId, string output)
 
     // A missing optional PipeWire QML plugin must not prevent the shell loading.
@@ -31,6 +33,38 @@ ShellRoot {
     NetworkService {
         id: networkService
         enabled: root.runtime.modules.network !== undefined
+    }
+
+    Loader {
+        id: cpuLoader
+        active: root.runtime.modules.cpu !== undefined
+        sourceComponent: CpuService {
+            settings: root.runtime.modules.cpu ? root.runtime.modules.cpu.settings : ({})
+        }
+    }
+
+    Loader {
+        id: memoryLoader
+        active: root.runtime.modules.memory !== undefined
+        sourceComponent: MemoryService {
+            settings: root.runtime.modules.memory ? root.runtime.modules.memory.settings : ({})
+        }
+    }
+
+    Loader {
+        id: gpuLoader
+        active: root.runtime.modules.gpu !== undefined
+        sourceComponent: GpuService {
+            settings: root.runtime.modules.gpu ? root.runtime.modules.gpu.settings : ({})
+        }
+    }
+
+    Loader {
+        id: temperatureLoader
+        active: root.runtime.modules.temperature !== undefined
+        sourceComponent: TemperatureService {
+            settings: root.runtime.modules.temperature ? root.runtime.modules.temperature.settings : ({})
+        }
     }
 
     SystemClock {

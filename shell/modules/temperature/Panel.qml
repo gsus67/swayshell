@@ -1,0 +1,38 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import qs.core
+import qs.ui
+import "../../core/MonitorModel.js" as Model
+
+Item {
+    id: panel
+    required property var settings
+    required property var screen
+    required property var services
+    readonly property var monitor: services.temperature
+    implicitWidth: 380
+    implicitHeight: Math.min(520, contents.implicitHeight + 2 * Theme.spacing)
+    Flickable {
+        anchors.fill: parent
+        anchors.margins: Theme.spacing
+        clip: true
+        contentHeight: contents.implicitHeight
+        boundsBehavior: Flickable.StopAtBounds
+        Column {
+            id: contents
+            width: parent.width
+            spacing: Theme.spacing
+        ListRow { width: parent.width; label: "Máxima CPU"; detail: monitor && monitor.available ? Math.round(monitor.temperature) + " °C" : "—" }
+        ListRow { width: parent.width; label: "Aviso / crítico"; detail: "75 / 90 °C" }
+        Repeater {
+            model: monitor ? monitor.readings : []
+            ListRow {
+                required property var modelData
+                width: contents.width
+                label: Theme.plainText(modelData.name, 64)
+                detail: Math.round(modelData.temperature) + " °C"
+            }
+        }
+        }
+    }
+}

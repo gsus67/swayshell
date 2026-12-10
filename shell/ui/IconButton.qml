@@ -7,6 +7,7 @@ Rectangle {
     property string label: ""
     property string icon: ""
     property string description: ""
+    property color contentColor: Theme.text
     property bool highlighted: false
     property bool urgent: false
     property bool interactive: true
@@ -39,7 +40,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             text: Theme.plainText(button.label, 80)
             textFormat: Text.PlainText
-            color: button.highlighted ? Theme.accentText : button.urgent ? Theme.warning : Theme.text
+            color: button.highlighted ? Theme.accentText : button.urgent ? Theme.warning : button.contentColor
             font.family: Theme.fontFamily
             font.bold: button.highlighted
         }
