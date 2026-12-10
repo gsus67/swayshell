@@ -38,6 +38,27 @@ class CoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "missing"):
             resolve(config, {}, {}, {})
 
+    def test_bar_style_defaults_to_islands_and_inherits_defaults(self):
+        self.assertEqual(validate_config({})["bar"]["style"], "islands")
+        defaults = {"bar": {"style": "flat"}}
+        self.assertEqual(validate_config({}, defaults)["bar"]["style"], "flat")
+        self.assertEqual(validate_config({"bar": {"style": "islands"}}, defaults)
+                         ["bar"]["style"], "islands")
+
+    def test_bar_styles_survive_resolution(self):
+        for style in ("islands", "flat"):
+            with self.subTest(style=style):
+                config = validate_config({"bar": {"style": style}})
+                runtime, _ = resolve(config, {}, {}, {})
+                self.assertEqual(runtime["bar"]["style"], style)
+
+    def test_bar_style_rejects_unknown_values(self):
+        for style in ("unknown", "Flat", "", None, True, 1, [], {}):
+            with self.subTest(style=style), self.assertRaisesRegex(
+                ConfigError, r"bar\.style.*islands.*flat"
+            ):
+                validate_config({"bar": {"style": style}})
+
     def test_network_module_must_opt_in(self):
         self.manifest["network"] = True
         with self.assertRaises(ConfigError):
@@ -122,6 +143,25 @@ class CoreTests(unittest.TestCase):
                 config = validate_config({"modules": {"clock": {"settings": settings}}})
                 runtime, report = resolve(config, modules, {}, {})
                 self.assertEqual(set(runtime["modules"]), {"healthy"})
+                self.assertEqual(report[0]["status"], "error")
+
+    def test_workspaces_count_defaults_and_valid_range(self):
+        directory = Path(__file__).resolve().parents[2] / "shell/modules/workspaces"
+        module = validate_manifest(load_json(directory / "module.json"), directory)
+        for settings, expected in (({}, 5), ({"count": 1}, 1), ({"count": 10}, 10)):
+            with self.subTest(settings=settings):
+                config = validate_config({"modules": {"workspaces": {"settings": settings}}})
+                runtime, _ = resolve(config, {"workspaces": module}, {}, {})
+                self.assertEqual(runtime["modules"]["workspaces"]["settings"], {"count": expected})
+
+    def test_workspaces_count_rejects_invalid_values(self):
+        directory = Path(__file__).resolve().parents[2] / "shell/modules/workspaces"
+        module = validate_manifest(load_json(directory / "module.json"), directory)
+        for count in (0, 11, -1, True, False, 5.0, "5", None):
+            with self.subTest(count=count):
+                config = validate_config({"modules": {"workspaces": {"settings": {"count": count}}}})
+                runtime, report = resolve(config, {"workspaces": module}, {}, {})
+                self.assertNotIn("workspaces", runtime["modules"])
                 self.assertEqual(report[0]["status"], "error")
 
     def test_atomic_write_preserves_config_symlink(self):

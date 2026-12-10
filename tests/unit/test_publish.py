@@ -197,6 +197,33 @@ class PublishTests(unittest.TestCase):
             self.assertEqual(CLI["main"](), 0)
             self.assertEqual(path.read_bytes(), first)
 
+    def test_apply_publishes_style_changes_and_rejects_unknown_style(self):
+        env = {"XDG_STATE_HOME": str(self.root / "state"),
+               "XDG_CONFIG_HOME": str(self.root / "config")}
+        config = self.root / "config/sway-bar/config.json"
+        state = self.root / "state/sway-bar/resolved.json"
+        accepted = []
+
+        def acknowledge(executable, revision):
+            runtime = load_json(state)
+            self.assertEqual(runtime["revision"], revision)
+            accepted.append(runtime["bar"]["style"])
+
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(CLI["sys"], "argv", ["sway-barctl", "apply"]), \
+                patch.dict(GLOBALS, revision=lambda *args: "running", wait_for_revision=acknowledge), \
+                redirect_stdout(StringIO()):
+            for style in ("islands", "flat", "islands"):
+                atomic_json(config, {"bar": {"style": style}})
+                self.assertEqual(CLI["main"](), 0)
+                self.assertEqual(load_json(state)["bar"]["style"], style)
+            previous = state.read_bytes()
+            atomic_json(config, {"bar": {"style": "unknown"}})
+            with self.assertRaisesRegex(ConfigError, r"bar\.style"):
+                CLI["main"]()
+            self.assertEqual(state.read_bytes(), previous)
+        self.assertEqual(accepted, ["islands", "flat", "islands"])
+
     def test_prepare_cannot_bypass_active_service_health_check(self):
         self.state.unlink()
         with patch.dict(GLOBALS, service_active=lambda: True):

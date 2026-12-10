@@ -17,7 +17,10 @@ function sanitize(candidate) {
         || typeof candidate.revision !== "string")
         return null;
     const bar = candidate.bar;
+    // Old resolved files remain usable until the next apply.
+    const style = own(bar, "style") ? bar.style : "islands";
     if ((bar.position !== "top" && bar.position !== "bottom")
+        || (style !== "islands" && style !== "flat")
         || !Number.isInteger(bar.height) || bar.height < 24 || bar.height > 96
         || !Number.isInteger(bar.margin) || bar.margin < 0 || bar.margin > 48)
         return null;
@@ -54,7 +57,7 @@ function sanitize(candidate) {
     });
     return {
         version: 1, revision: candidate.revision, theme: candidate.theme,
-        bar: {position: bar.position, height: bar.height, margin: bar.margin},
+        bar: {position: bar.position, height: bar.height, margin: bar.margin, style: style},
         layout: layout, modules: modules
     };
 }
