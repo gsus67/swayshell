@@ -15,6 +15,7 @@ Singleton {
         "ethernet": "↔", "wifi-low": "▂", "wifi-medium": "▂▄", "wifi-high": "▂▄▆",
         "network-offline": "×", "locked": "🔒", "active": "●",
         "previous": "‹", "next": "›",
+        "battery": "▰", "battery-charging": "⚡", "brightness": "☀", "bluetooth": "ᛒ", "nightlight": "☾", "power": "⏻",
         "cpu": "⚙", "memory": "▤", "gpu": "▣", "temperature": "♨"
     })
     readonly property var nerd: ({
@@ -22,6 +23,7 @@ Singleton {
         "ethernet": "󰈀", "wifi-low": "󰤟", "wifi-medium": "󰤢", "wifi-high": "󰤨",
         "network-offline": "󰤭", "locked": "󰌾", "active": "●",
         "previous": "‹", "next": "›",
+        "battery": "󰁹", "battery-charging": "󰂄", "brightness": "󰃠", "bluetooth": "󰂯", "nightlight": "󰖔", "power": "󰐥",
         "cpu": "", "memory": "", "gpu": "󰢮", "temperature": ""
     })
 

@@ -20,7 +20,9 @@ ShellRoot {
     readonly property var services: ({clock: minuteClock, workspaces: I3.workspaces,
                                       audio: audioLoader.item, network: networkService,
                                       cpu: cpuLoader.item, memory: memoryLoader.item,
-                                      gpu: gpuLoader.item, temperature: temperatureLoader.item})
+                                      gpu: gpuLoader.item, temperature: temperatureLoader.item,
+                                      battery: batteryLoader.item, brightness: brightnessLoader.item,
+                                      bluetooth: bluetoothLoader.item, nightlight: nightlightLoader.item, power: powerLoader.item})
     signal panelRequested(string moduleId, string output)
 
     // A missing optional PipeWire QML plugin must not prevent the shell loading.
@@ -32,7 +34,7 @@ ShellRoot {
 
     NetworkService {
         id: networkService
-        enabled: root.runtime.modules.network !== undefined
+        moduleEnabled: root.runtime.modules.network !== undefined
     }
 
     Loader {
@@ -65,6 +67,42 @@ ShellRoot {
         sourceComponent: TemperatureService {
             settings: root.runtime.modules.temperature ? root.runtime.modules.temperature.settings : ({})
         }
+    }
+
+    Loader {
+        id: batteryLoader
+        active: root.runtime.modules.battery !== undefined
+        sourceComponent: SysfsService { settings: root.runtime.modules.battery ? root.runtime.modules.battery.settings : ({}) }
+    }
+
+    Loader {
+        id: brightnessLoader
+        active: root.runtime.modules.brightness !== undefined
+        sourceComponent: SysfsService { settings: root.runtime.modules.brightness ? root.runtime.modules.brightness.settings : ({}); batteryMode: false }
+    }
+
+    Loader {
+        id: bluetoothLoader
+        active: root.runtime.modules.bluetooth !== undefined
+        sourceComponent: BluetoothService { settings: root.runtime.modules.bluetooth ? root.runtime.modules.bluetooth.settings : ({}) }
+    }
+
+    Loader {
+        id: nightlightLoader
+        property bool childActive: false
+        // Keep the owned child alive briefly to restore gamma on SIGTERM before destruction.
+        active: root.runtime.modules.nightlight !== undefined || childActive
+        sourceComponent: NightlightService {
+            moduleEnabled: root.runtime.modules.nightlight !== undefined
+            settings: root.runtime.modules.nightlight ? root.runtime.modules.nightlight.settings : ({})
+            onActiveChanged: nightlightLoader.childActive = active
+        }
+    }
+
+    Loader {
+        id: powerLoader
+        active: root.runtime.modules.power !== undefined
+        sourceComponent: PowerService {  }
     }
 
     SystemClock {

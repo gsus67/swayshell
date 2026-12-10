@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "brightness",
+  "name": "Brightness",
+  "widget": "Widget.qml",
+  "panel": "Panel.qml",
+  "network": false,
+  "defaultEnabled": false,
+  "defaultSection": "right",
+  "settings": {
+    "interval": {
+      "type": "int",
+      "default": 10,
+      "min": 1,
+      "max": 300
+    }
+  }
+}

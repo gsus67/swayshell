@@ -1,0 +1,114 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import Qt.labs.folderlistmodel
+import Quickshell.Io
+import "HardwareModel.js" as Model
+
+Item {
+    id: service
+    required property var settings
+    property bool batteryMode: true
+    property double nextWrite: 0
+    property int writeRetry: 30000
+    property string directory: batteryMode ? "/sys/class/power_supply" : "/sys/class/backlight"
+    property string message: ""
+    property var entries: []
+    function updateEntries(): void {
+        const result = [];
+        for (let i = 0; i < sources.count; i++) {
+            const entry = sources.itemAt(i);
+            if (entry && entry.reader && entry.reader.row !== null)
+                result.push(Object.assign({name: entry.fileName}, entry.reader.row));
+        }
+        if (JSON.stringify(entries) !== JSON.stringify(result)) entries = result;
+    }
+    readonly property bool available: entries.length > 0
+    readonly property int percent: available ? entries[0].percent : 0
+    readonly property bool writable: !batteryMode && writerLoader.item !== null && writerLoader.item.exists
+    function adjust(direction): void {
+        if (!available || !writable) return;
+        if (Date.now() < nextWrite) { message = "No se pudo cambiar el brillo; espera para reintentar"; return; }
+        const args = Model.brightnessArgs(entries[0].name, direction);
+        if (args && !writerLoader.item.run(args)) message = "No se pudo iniciar el cambio de brillo";
+    }
+    Loader {
+        id: writerLoader
+        active: !service.batteryMode
+        sourceComponent: LocalRunner {
+            executable: "/usr/bin/brightnessctl"
+            onFinished: (code, data) => {
+                if (code !== 0) {
+                    service.message = "No se pudo cambiar el brillo; comprueba los permisos del dispositivo";
+                    service.nextWrite = Date.now() + service.writeRetry;
+                    service.writeRetry = Math.min(300000, service.writeRetry * 2);
+                } else {
+                    service.message = ""; service.nextWrite = 0; service.writeRetry = 30000;
+                }
+                for (let i = 0; i < sources.count; i++) {
+                    const entry = sources.itemAt(i);
+                    if (entry && entry.reader) entry.reader.reload();
+                }
+            }
+        }
+    }
+    FolderListModel {
+        id: folders
+        folder: "file://" + service.directory
+        showFiles: false
+        showDotAndDotDot: false
+    }
+    Repeater {
+        id: sources
+        model: folders
+        onItemAdded: Qt.callLater(service.updateEntries)
+        onItemRemoved: Qt.callLater(service.updateEntries)
+        delegate: Item {
+            id: entry
+            required property string fileName
+            readonly property var reader: loader.item
+            Loader {
+                id: loader
+                active: service.batteryMode ? /^BAT[0-9]+$/.test(entry.fileName) : Model.deviceName(entry.fileName)
+                sourceComponent: Item {
+                    id: source
+                    readonly property string base: service.directory + "/" + entry.fileName + "/"
+                    property var values: ({})
+                    property var row: null
+                    onValuesChanged: {
+                        const percent = service.batteryMode ? null : Model.brightness(values);
+                        const next = service.batteryMode ? Model.battery(values)
+                            : percent === null ? null : ({percent: percent});
+                        if (JSON.stringify(row) !== JSON.stringify(next)) row = next;
+                    }
+                    onRowChanged: Qt.callLater(service.updateEntries)
+                    function reload(): void {
+                        for (let i = 0; i < files.count; i++) files.objectAt(i).reload();
+                    }
+                    Instantiator {
+                        id: files
+                        model: service.batteryMode ? ["capacity", "status", "energy_now", "energy_full", "power_now", "charge_now", "charge_full", "current_now"]
+                            : ["brightness", "max_brightness"]
+                        delegate: FileView {
+                            required property string modelData
+                            path: source.base + modelData
+                            printErrors: false
+                            function update(value): void {
+                                if (source.values[modelData] === value) return;
+                                const next = Object.assign({}, source.values);
+                                next[modelData] = value;
+                                source.values = next;
+                            }
+                            onLoaded: update(text().slice(0, 128))
+                            onLoadFailed: update("")
+                        }
+                    }
+                    Timer {
+                        interval: source.row === null ? 30000 : Model.interval(service.settings.interval) * 1000
+                        running: true; repeat: true
+                        onTriggered: source.reload()
+                    }
+                }
+            }
+        }
+    }
+}

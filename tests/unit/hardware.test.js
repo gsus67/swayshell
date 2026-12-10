@@ -1,0 +1,139 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const model = {};
+vm.createContext(model);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../../shell/core/HardwareModel.js'), 'utf8'), model);
+const f = require('../fixtures/hardware.json');
+test('sysfs values and optional time', () => {
+    assert.equal(model.battery(f.battery).percent, 64);
+    assert.equal(model.battery(f.battery).time, '4 h 0 min');
+    assert.equal(model.battery({...f.battery, power_now: '0'}).time, '—');
+    assert.equal(model.battery({...f.battery, status: 'Charging', energy_full: '48000000'}).time, '2 h 0 min');
+    assert.equal(model.battery({...f.battery, status: 'Charging'}).time, '—');
+    assert.equal(model.battery({...f.battery, capacity: '101'}), null);
+    assert.equal(model.battery({...f.battery, status: '<b>Charging</b>'}), null);
+    assert.equal(model.brightness(f.backlight), 50);
+    for (const value of ['-1', 'NaN', '1; reboot', '', 'Infinity'])
+        assert.equal(model.brightness({brightness: value, max_brightness: '300'}), null);
+    assert.equal(model.brightness({brightness: '4', max_brightness: '0'}), null);
+    assert.equal(model.brightness({brightness: '301', max_brightness: '300'}), null);
+});
+test('Bluetooth data stays data and operations only accept paired MACs', () => {
+    const state = model.bluetooth(f.show, f.devices, f.paired, f.connected);
+    assert.equal(state.powered, true);
+    assert.equal(state.devices.length, 2);
+    assert.equal(state.devices[0].connected, true);
+    assert.equal(state.devices[1].name.includes('<'), true);
+    assert.equal(model.bluetooth('garbage', '', '', ''), null);
+    for (const address of ['11:22:33:44:55:66;reboot', 'aa:bb:cc:dd:ee:ff', '$(id)', ''])
+        assert.equal(model.deviceArgs('connect', address, state.devices), null);
+    assert.equal(model.deviceArgs('pair', '11:22:33:44:55:66', state.devices), null);
+    assert.equal(model.deviceArgs('connect', 'FF:FF:FF:FF:FF:FF', state.devices), null);
+    assert.equal(model.deviceArgs('connect', state.devices[1].address, state.devices).join('|'), 'connect|AA:BB:CC:11:22:33');
+    assert.equal(model.bluetooth(f.show, f.devices, '', f.connected).devices.length, 0);
+});
+test('settings and action allowlists', () => {
+    assert.equal(model.interval(true), 10);
+    assert.equal(model.interval(1), 1);
+    assert.equal(model.interval(301), 10);
+    assert.equal(model.temperature('2500'), 4500);
+    assert.equal(model.temperature(6500), 6500);
+    assert.equal(model.temperature(2499), 4500);
+    assert.equal(model.brightnessArgs('../bad', 1), null);
+    assert.equal(model.brightnessArgs('intel_backlight', 1).join('|'), '--device|intel_backlight|--min-value=1|set|5%+');
+    assert.equal(model.powerCommand('reboot;id'), null);
+    assert.equal(model.powerCommand('constructor'), null);
+    for (const value of [2500, 6500, true, '4000;reboot']) {
+        const args = model.nightlightCommand(true, value);
+        const day = Number(args[2]), night = Number(args[4]);
+        assert.ok(day <= 6500 && night >= 2500 && day > night);
+        assert.equal(model.nightlightCommand(false, value)[7], '-r');
+    }
+});
+
+test('charge/current fallback keeps units paired', () => {
+    const charge = {status: 'Discharging', charge_now: '3000', charge_full: '5000', current_now: '1000'};
+    assert.equal(model.battery(charge).percent, 60);
+    assert.equal(model.battery(charge).time, '3 h 0 min');
+    assert.equal(model.battery({...charge, status: 'Charging'}).time, '2 h 0 min');
+    assert.equal(model.battery({...charge, energy_now: '9000000'}).time, '3 h 0 min');
+    assert.equal(model.battery({...charge, capacity: '101'}), null);
+    assert.equal(model.battery({...charge, current_now: '0'}).time, '—');
+});
+test('labels retain literal markup and strip invisible controls with MAC fallback', () => {
+    assert.equal(model.label('<b>Headset</b>'), '<b>Headset</b>');
+    const hidden = String.fromCharCode(...Array.from({length: 5}, (_, i) => 0x202a + i),
+        ...Array.from({length: 4}, (_, i) => 0x2066 + i),
+        ...Array.from({length: 5}, (_, i) => 0x200b + i), 0x2028, 0x2029, 0, 0x7f, 0x9f);
+    assert.equal(model.label(hidden + 'Name'), 'Name');
+    assert.equal(model.devices('Device AA:BB:CC:DD:EE:FF ' + hidden)[0].name, 'AA:BB:CC:DD:EE:FF');
+});
+
+function bluetoothService() {
+    const source = fs.readFileSync(path.join(__dirname, '../../shell/core/BluetoothService.qml'), 'utf8');
+    const calls = [];
+    const ctx = vm.createContext({Model: model, snapshot: null, stage: '', nextAttempt: 0,
+        retryDelay: 30000, message: '', devicesPending: false, showOutput: '', knownOutput: '',
+        pairedOutput: '', connectedOutput: '', runner: {exists: true, busy: false,
+            run(args) { calls.push(Array.from(args)); return this.accept !== false; }}});
+    ctx.service = ctx;
+    Object.defineProperties(ctx, {
+        busy: {get() {return this.runner.busy || this.stage !== '';}},
+        available: {get() {return this.runner.exists && this.snapshot !== null;}},
+        powered: {get() {return this.available && this.snapshot.powered;}},
+        devices: {get() {return this.available ? this.snapshot.devices : [];}}
+    });
+    const methods = [...source.matchAll(/^    function (\w+)\((.*?)\): \w+ \{([\s\S]*?)^    \}/gm)]
+        .map(m => 'function ' + m[1] + '(' + m[2] + ') {' + m[3] + '}').join('\n');
+    vm.runInContext(methods, ctx);
+    const handler = source.match(/onFinished: \(code, data\) => \{([\s\S]*?)^        \}/m)[1];
+    ctx.reply = (code, data = '') => {ctx.code = code; ctx.data = data;
+        vm.runInContext('(function() {' + handler + '})()', ctx);};
+    ctx.calls = calls;
+    return ctx;
+}
+test('Bluetooth action failures preserve snapshot without poll backoff', () => {
+    const s = bluetoothService();
+    s.snapshot = model.bluetooth(f.show, f.devices, f.paired, f.connected);
+    const previous = s.snapshot;
+    s.setPower(); s.reply(1);
+    assert.equal(s.snapshot, previous);
+    assert.equal(s.nextAttempt, 0);
+    assert.ok(s.message);
+    s.toggleDevice(previous.devices[0].address); s.reply(1);
+    assert.equal(s.snapshot, previous);
+    assert.equal(s.nextAttempt, 0);
+});
+test('Bluetooth polls only show and publishes only changed snapshots', () => {
+    const s = bluetoothService();
+    s.refresh(); s.reply(0, f.show);
+    const previous = s.snapshot;
+    s.refresh(); s.reply(0, f.show);
+    assert.equal(s.snapshot, previous);
+    assert.deepEqual(s.calls, [['show'], ['show']]);
+    s.refreshDevices(); s.reply(0, f.show); s.reply(0, f.devices);
+    s.reply(0, f.paired); s.reply(0, f.connected);
+    assert.equal(s.devices.length, 2);
+    assert.deepEqual(s.calls.slice(2), [['show'], ['devices'], ['devices', 'Paired'], ['devices', 'Connected']]);
+    s.refresh(); s.reply(1);
+    assert.equal(s.snapshot, null);
+    assert.ok(s.nextAttempt > Date.now());
+});
+test('Bluetooth runner rejection clears stage for polls, actions and chained queries', () => {
+    const s = bluetoothService();
+    s.runner.accept = false; s.refresh();
+    assert.equal(s.busy, false);
+    s.snapshot = model.bluetooth(f.show, f.devices, f.paired, f.connected);
+    s.nextAttempt = 0; const previous = s.snapshot;
+    s.setPower();
+    assert.equal(s.snapshot, previous);
+    assert.equal(s.busy, false);
+    assert.equal(s.nextAttempt, 0);
+    s.runner.accept = true; s.refreshDevices(); s.runner.accept = false;
+    s.reply(0, f.show);
+    assert.equal(s.busy, false);
+    assert.ok(s.nextAttempt > Date.now());
+});

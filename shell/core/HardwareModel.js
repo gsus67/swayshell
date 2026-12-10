@@ -1,0 +1,93 @@
+// Pure hardware parsers. No device label is ever used as a command argument.
+function integer(value, max) {
+    const raw = String(value === undefined ? "" : value).trim();
+    if (!/^\d+$/.test(raw)) return null;
+    const n = Number(raw);
+    return Number.isSafeInteger(n) && n <= max ? n : null;
+}
+function interval(value) {
+    return Number.isInteger(value) && value >= 1 && value <= 300 ? value : 10;
+}
+function temperature(value) {
+    return Number.isInteger(value) && value >= 2500 && value <= 6500 ? value : 4500;
+}
+function deviceName(name) {
+    return typeof name === "string" && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(name)
+        && !name.includes("..");
+}
+function battery(values) {
+    let percent = integer(values.capacity, 100);
+    const charge = integer(values.charge_now, Number.MAX_SAFE_INTEGER);
+    const chargeFull = integer(values.charge_full, Number.MAX_SAFE_INTEGER);
+    if (String(values.capacity || "").trim() === "" && charge !== null && chargeFull > 0 && charge <= chargeFull)
+        percent = Math.round(charge / chargeFull * 100);
+    const status = String(values.status || "").trim();
+    if (percent === null || !["Unknown", "Charging", "Discharging", "Not charging", "Full"].includes(status)) return null;
+    let energy = integer(values.energy_now, Number.MAX_SAFE_INTEGER);
+    let full = integer(values.energy_full, Number.MAX_SAFE_INTEGER);
+    let power = integer(values.power_now, Number.MAX_SAFE_INTEGER);
+    if (energy === null || !(power > 0) || (status === "Charging" && full === null)) {
+        energy = charge; full = chargeFull;
+        power = integer(values.current_now, Number.MAX_SAFE_INTEGER);
+    }
+    let minutes = null;
+    if (energy !== null && power > 0) {
+        if (status === "Discharging") minutes = Math.round(energy / power * 60);
+        else if (status === "Charging" && full !== null && full >= energy)
+            minutes = Math.round((full - energy) / power * 60);
+    }
+    return {percent: percent, status: status, charging: status === "Charging",
+        time: minutes !== null && Number.isSafeInteger(minutes)
+            ? Math.floor(minutes / 60) + " h " + minutes % 60 + " min" : "—"};
+}
+function brightness(values) {
+    const now = integer(values.brightness, Number.MAX_SAFE_INTEGER);
+    const max = integer(values.max_brightness, Number.MAX_SAFE_INTEGER);
+    return now !== null && max > 0 && now <= max ? Math.round(now / max * 100) : null;
+}
+function brightnessArgs(name, direction) {
+    return deviceName(name) && (direction === 1 || direction === -1)
+        ? ["--device", name, "--min-value=1", "set", direction > 0 ? "5%+" : "5%-"] : null;
+}
+function label(value) {
+    return String(value).replace(/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, "").trim().slice(0, 80);
+}
+function mac(value) { return typeof value === "string" && /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(value); }
+function devices(text) {
+    const result = [];
+    String(text).split(/\n/).slice(0, 512).forEach(line => {
+        const match = /^Device ((?:[0-9A-F]{2}:){5}[0-9A-F]{2})(?: ([\s\S]*))?$/.exec(line.trim());
+        if (match && !result.some(row => row.address === match[1]))
+            result.push({address: match[1], name: label(match[2] || "") || match[1]});
+    });
+    return result;
+}
+function bluetooth(show, known, paired, connected) {
+    if (!/^Controller (?:[0-9A-F]{2}:){5}[0-9A-F]{2}(?:\s|$)/m.test(show)) return null;
+    const power = /^\s*Powered: (yes|no)\s*$/m.exec(show);
+    if (!power) return null;
+    const all = devices(known), active = devices(connected);
+    return {powered: power[1] === "yes", devices: devices(paired).map(row => ({
+        address: row.address, name: (all.find(entry => entry.address === row.address) || row).name,
+        connected: active.some(entry => entry.address === row.address)
+    }))};
+}
+function deviceArgs(action, address, paired) {
+    return ["connect", "disconnect"].includes(action) && mac(address)
+        && paired.some(row => row.address === address) ? [action, address] : null;
+}
+function powerCommand(action) {
+    const commands = {
+        lock: ["/usr/bin/loginctl", "lock-session"], suspend: ["/usr/bin/systemctl", "suspend"],
+        reboot: ["/usr/bin/systemctl", "reboot"], poweroff: ["/usr/bin/systemctl", "poweroff"],
+        logout: ["/usr/bin/swaymsg", "exit"]
+    };
+    return Object.prototype.hasOwnProperty.call(commands, action) ? commands[action] : null;
+}
+function nightlightCommand(useWlsunset, value) {
+    const t = temperature(value);
+    return useWlsunset
+        ? ["/usr/bin/wlsunset", "-T", String(Math.min(6500, t + 1)), "-t", String(Math.min(6499, t)),
+            "-S", "00:00", "-s", "23:59", "-d", "0"]
+        : ["/usr/bin/gammastep", "-m", "wayland", "-l", "0:0", "-t", String(t) + ":" + String(t), "-r"];
+}

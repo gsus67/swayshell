@@ -213,6 +213,74 @@ externas se muestran como texto plano con `Theme.plainText`.
 Los parsers puros están en `shell/core/MonitorModel.js`; sus fixtures y
 pruebas Node se ejecutan también desde `python3 -m unittest discover -s tests/unit`.
 
+### Batería, brillo, Bluetooth, luz nocturna y energía (opcionales)
+
+`battery`, `brightness`, `bluetooth`, `nightlight` y `power` están desactivados
+por defecto y se añaden a la derecha al habilitarlos. Sus servicios se comparten
+entre pantallas, solo existen con el módulo activo y se descargan al desactivarlo.
+Se ocultan con `available=false` si falta su herramienta o hardware.
+
+```sh
+bin/sway-barctl enable battery brightness bluetooth nightlight power
+```
+
+`battery` y `brightness` aceptan `interval`: segundos enteros de 1 a 300;
+`bluetooth`, de 5 a 300. El defecto es 10. `nightlight` acepta `temperature`: kelvin enteros de
+2500 a 6500, defecto 4500. El esquema del manifiesto y la resolución habitual
+de `config.py` rechazan booleanos, cadenas numéricas y valores fuera de rango;
+solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
+
+- `battery` lee exclusivamente directorios `^BAT[0-9]+$` de
+  `/sys/class/power_supply`. El widget muestra porcentaje e icono de carga;
+  el panel detalla cada batería, estado y tiempo restante con `energy_now`
+  y `power_now`. Para estimar la carga restante usa además `energy_full`.
+  Como alternativa usa `charge_now`, `charge_full` y `current_now`, también
+  para el porcentaje cuando falta `capacity`. Nunca mezcla ambas unidades.
+  Sin métricas opcionales válidas muestra «—»; el widget usa la primera batería.
+- `brightness` lee `/sys/class/backlight/*/{brightness,max_brightness}`.
+  La rueda y los botones del panel cambian la primera fuente válida en pasos
+  de 5 % con `/usr/bin/brightnessctl --device NOMBRE --min-value=1 set 5%+` o `5%-`.
+  El nombre se valida y se transmite como un argumento. Sin brightnessctl
+  conserva la lectura. Los errores de escritura se muestran en el panel durante
+  la espera antes de reintentar. No modifica permisos del dispositivo.
+- `bluetooth` usa `/usr/bin/bluetoothctl` y consultas fijas `show`, `devices`,
+  `devices Paired` y `devices Connected`. Solo ofrece conectar/desconectar MAC
+  mayúsculas validadas y presentes en la lista de emparejados. El interruptor
+  ejecuta `power on` o `power off`. No busca ni empareja dispositivos nuevos,
+  no gestiona PIN y muestra nombres externos saneados como texto plano.
+  Cada intervalo consulta solo `show`; abrir el panel o completar una acción
+  refresca los dispositivos. Sin controlador queda oculto. Los errores de sondeo
+  usan backoff de 30 a 300 segundos; los de acción muestran un mensaje y
+  conservan el último estado.
+- `nightlight` alterna un único proceso propio: prefiere `/usr/bin/wlsunset`
+  y usa `/usr/bin/gammastep` como alternativa. Ambos se comprueban una vez.
+  wlsunset exige temperatura diurna mayor que la nocturna: usa una diferencia
+  de 1 K, siempre entre 2500 y 6500 K. gammastep mantiene ambos extremos en
+  la temperatura elegida, sin transición. No lee ubicación ni mata procesos
+  ajenos. Al desactivar o descargar el módulo termina su propio proceso.
+  Un bloqueo exclusivo con `flock` en `XDG_RUNTIME_DIR` impide iniciar otra
+  instancia propia si sobrevive una anterior. Cambiar la temperatura reinicia
+  el proceso propio activo. Se usa `wlsunset -d 0` para la duración de transición;
+  su funcionamiento real no se ha verificado en un compositor con salida gamma.
+  Un fallo retrasa el próximo arranque entre 30 y 300 segundos.
+- `power` ofrece Bloquear (`/usr/bin/loginctl lock-session`), Suspender
+  (`/usr/bin/systemctl suspend`), Reiniciar (`/usr/bin/systemctl reboot`),
+  Apagar (`/usr/bin/systemctl poweroff`) y Salir de sesión
+  (`/usr/bin/swaymsg exit`). Reiniciar, apagar y salir requieren un segundo
+  clic sobre la misma acción entre 400 ms y 5 segundos, comprobado por el
+  servicio; cancelar o cerrar el panel
+  elimina la confirmación. La autorización del sistema sigue aplicándose.
+
+Las lecturas sysfs usan `FileView` sin procesos; fuentes inválidas se reintentan
+cada 30 segundos sin avisos repetidos. Los ejecutables se comprueban una sola
+vez por vida del servicio. Las operaciones cortas cierran stdin, descartan
+stderr, limitan la salida total a 64 KiB conservadores y tienen timeout de
+15 segundos mediante `Timer`; no se solapan. El proceso persistente de luz
+nocturna limita su salida a 16 KiB y termina si supera ese presupuesto.
+Los argumentos son listas, sin intérprete shell. Los parsers y las listas
+permitidas residen en `HardwareModel.js`; sus fixtures Node, pruebas de
+configuración y pruebas QML con sysfs sintético corren con unittest.
+
 ### Audio y red (opcionales)
 
 `audio` y `network` vienen desactivados tanto en sus manifiestos como en

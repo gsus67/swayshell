@@ -247,7 +247,7 @@ class NetworkRunnerTests(unittest.TestCase):
                     .map(match => 'function ' + match[1] + '(' + match[2].replace(/:\s*\w+/g, '') + ') {' + match[3] + '}').join('\n');
                 const signals = [];
                 const state = {
-                    Model: model, enabled: true, available: false, wifiEnabled: false,
+                    Model: model, moduleEnabled: true, available: false, wifiEnabled: false,
                     status: '', error: '', devices: [], networks: [], profiles: [],
                     task: '', output: '', remaining: 0, failed: false, manualScan: false,
                     initialized: true, discarding: false,
@@ -264,9 +264,9 @@ class NetworkRunnerTests(unittest.TestCase):
                 }.bind(state);
                 const context = vm.createContext(state);
                 vm.runInContext(methods, context);
-                const enabledHandler = source.match(/^    onEnabledChanged: \{([\s\S]*?)^    \}/m)[1];
+                const enabledHandler = source.match(/^    onModuleEnabledChanged: \{([\s\S]*?)^    \}/m)[1];
                 state.setEnabled = value => {
-                    state.enabled = value;
+                    state.moduleEnabled = value;
                     vm.runInContext('(function() {' + enabledHandler + '})()', context);
                 };
                 vm.runInContext(fs.readFileSync(0, 'utf8'), context, {timeout: 1000});
