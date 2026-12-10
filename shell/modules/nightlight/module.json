@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "nightlight",
+  "name": "Nightlight",
+  "widget": "Widget.qml",
+  "panel": "Panel.qml",
+  "network": false,
+  "defaultEnabled": false,
+  "defaultSection": "right",
+  "settings": {
+    "temperature": {
+      "type": "int",
+      "default": 4500,
+      "min": 2500,
+      "max": 6500
+    }
+  }
+}

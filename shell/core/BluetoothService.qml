@@ -1,0 +1,94 @@
+import QtQuick
+import "HardwareModel.js" as Model
+
+Item {
+    id: service
+    required property var settings
+    property var snapshot: null
+    readonly property bool available: runner.exists && snapshot !== null
+    readonly property bool powered: available && snapshot.powered
+    readonly property var devices: available ? snapshot.devices : []
+    readonly property bool busy: runner.busy || stage !== ""
+    property string stage: ""
+    property string showOutput: ""
+    property string knownOutput: ""
+    property string pairedOutput: ""
+    property string connectedOutput: ""
+    property bool devicesPending: false
+    property double nextAttempt: 0
+    property int retryDelay: 30000
+    property string message: ""
+    function failure(): void {
+        if (snapshot !== null) snapshot = null;
+        stage = "";
+        nextAttempt = Date.now() + retryDelay;
+        retryDelay = Math.min(300000, retryDelay * 2);
+    }
+    function start(kind, args): bool {
+        stage = kind;
+        if (runner.run(args)) return true;
+        stage = "";
+        if (kind === "action") message = "La operación no se pudo iniciar";
+        else failure();
+        return false;
+    }
+    function refresh(): void {
+        if (!runner.exists || busy || Date.now() < nextAttempt) return;
+        start("show", ["show"]);
+    }
+    function refreshDevices(): void {
+        devicesPending = true;
+        refresh();
+    }
+    function setPower(): void {
+        if (!available || busy) return;
+        start("action", ["power", powered ? "off" : "on"]);
+    }
+    function toggleDevice(address): void {
+        if (!available || !powered || busy) return;
+        const device = devices.find(row => row.address === address);
+        const args = device ? Model.deviceArgs(device.connected ? "disconnect" : "connect", address, devices) : null;
+        if (args) start("action", args);
+    }
+    function publish(): void {
+        const next = Model.bluetooth(showOutput, knownOutput, pairedOutput, connectedOutput);
+        stage = "";
+        if (next === null) { failure(); return; }
+        if (JSON.stringify(snapshot) !== JSON.stringify(next)) snapshot = next;
+        retryDelay = 30000; nextAttempt = 0;
+    }
+    LocalRunner {
+        id: runner
+        executable: "/usr/bin/bluetoothctl"
+        onCheckedChanged: if (checked && exists) service.refresh()
+        onFinished: (code, data) => {
+            if (service.stage === "action") {
+                service.message = code === 0 ? "" : "La operación no se pudo completar";
+                service.stage = "";
+                if (code === 0) service.refreshDevices();
+                return;
+            }
+            if (code !== 0) { service.failure(); return; }
+            if (service.stage === "show") {
+                if (!Model.bluetooth(data, "", "", "")) { service.failure(); return; }
+                service.showOutput = data;
+                if (service.devicesPending) {
+                    service.devicesPending = false;
+                    service.start("devices", ["devices"]);
+                } else service.publish();
+            } else if (service.stage === "devices") {
+                service.knownOutput = data; service.start("paired", ["devices", "Paired"]);
+            } else if (service.stage === "paired") {
+                service.pairedOutput = data; service.start("connected", ["devices", "Connected"]);
+            } else if (service.stage === "connected") {
+                service.connectedOutput = data; service.publish();
+            }
+            if (!service.busy && service.devicesPending) service.refresh();
+        }
+    }
+    Timer {
+        interval: Math.max(5, Model.interval(service.settings.interval)) * 1000
+        running: true; repeat: true
+        onTriggered: service.refresh()
+    }
+}

@@ -1,0 +1,34 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import qs.core
+import qs.ui
+
+Item {
+    id: panel
+    required property var settings
+    required property var screen
+    required property var services
+    readonly property var monitor: services.brightness
+    implicitWidth: 360
+    implicitHeight: Math.min(520, contents.implicitHeight + 2 * Theme.spacing)
+    Flickable {
+        anchors.fill: parent
+        anchors.margins: Theme.spacing
+        clip: true
+        contentHeight: contents.implicitHeight
+        boundsBehavior: Flickable.StopAtBounds
+        Column {
+            id: contents
+            width: parent.width
+            spacing: Theme.spacing
+            ListRow { width: parent.width; label: "Brillo"; detail: panel.monitor ? panel.monitor.percent + "%" : "—" }
+            ListRow { width: parent.width; label: panel.monitor && panel.monitor.writable ? "Rueda sobre el widget: ±5 %" : "Solo lectura" }
+            ListRow { width: parent.width; label: panel.monitor ? panel.monitor.message : "" }
+            Row {
+                visible: !!panel.monitor && panel.monitor.writable
+                IconButton { label: "−"; onClicked: panel.monitor.adjust(-1) }
+                IconButton { label: "+"; onClicked: panel.monitor.adjust(1) }
+            }
+        }
+    }
+}
