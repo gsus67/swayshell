@@ -71,13 +71,15 @@ def validate_config(data, defaults=None):
     defaults = defaults or {}
     theme = identifier(data.get("theme", defaults.get("theme", "catppuccin-mocha")))
     bar = {"position": "top", "height": 34, "margin": 8, "style": "islands",
-           "opacity": 1.0, "panelOpacity": 1.0}
+           "opacity": 1.0, "panelOpacity": 1.0, "iconSet": "unicode"}
     bar.update(defaults.get("bar", {}))
     bar.update(object_fields(data.get("bar", {}), bar.keys() | {"color"}, "bar"))
     if bar["position"] not in ("top", "bottom"):
         raise ConfigError("bar.position inválida")
     if bar["style"] not in ("islands", "flat"):
         raise ConfigError("bar.style: debe ser islands o flat")
+    if bar["iconSet"] not in ("unicode", "nerd"):
+        raise ConfigError("bar.iconSet: debe ser unicode o nerd")
     for key, minimum, maximum in (("height", 24, 96), ("margin", 0, 48)):
         if type(bar[key]) is not int or not minimum <= bar[key] <= maximum:
             raise ConfigError(f"bar.{key}: valor fuera de rango")

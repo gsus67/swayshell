@@ -88,12 +88,11 @@ fondo del tema actual. El canal alfa `AA` se multiplica por `bar.opacity`;
 por ejemplo, `"#11223380"` con `opacity: 0.5` da aproximadamente un 25 % de
 opacidad de fondo. El color del tema y los paneles no se tiñen con `bar.color`.
 
-Los paneles desplegables conservan el fondo del tema, incluido su canal alfa.
-`bar.panelOpacity` permite cambiar solo la opacidad de su fondo, entre `0.0`
-y `1.0` (defecto `1.0`), multiplicando el alfa del tema sin alterar su contenido.
-Con el tema Catppuccin Mocha (`base: "#e61e1e2e"` en formato QML `#AARRGGBB`),
-el fondo tiene aproximadamente un 90 % de opacidad por defecto y un 45 % con
-`panelOpacity: 0.5`:
+Los paneles desplegables conservan el color RGB del tema con un fondo opaco
+por defecto (100 %), independientemente del alfa de `base` y de `bar.opacity`.
+`bar.panelOpacity` fija directamente la opacidad de su fondo entre `0.0` y `1.0`
+(defecto `1.0`), sin alterar el contenido. Por ejemplo, `panelOpacity: 0.5`
+da un 50 % de opacidad incluso si el tema contiene un canal alfa:
 
 ```json
 {"bar": {"style": "flat", "opacity": 0.5, "color": "#112233", "panelOpacity": 1.0}}
@@ -105,7 +104,95 @@ formados causan un error en español al aplicar la configuración. Si un
 si contiene valores inválidos para ellos, el consumidor también vuelve al
 defecto de cada campo sin descartar el resto del estado.
 
+## Iconos y fuentes en Fedora
+
+`bar.iconSet` admite `"unicode"` (predeterminado) o `"nerd"`; se valida al
+aplicar y al leer el estado, igual que `bar.style`. Un estado antiguo sin
+este campo usa Unicode; un valor desconocido se rechaza.
+
+```json
+{"bar": {"iconSet": "unicode"}}
+```
+
+Todos los glifos de la shell están en `shell/core/Icons.qml`. Unicode usa
+símbolos estándar (altavoces, candado, barras de señal y flechas) y funciona
+con paquetes oficiales de Fedora 45:
+
+```sh
+sudo dnf install google-noto-sans-symbols-2-fonts google-noto-color-emoji-fonts dejavu-sans-fonts
+```
+
+El nombre actual es
+[`google-noto-sans-symbols-2-fonts`](https://packages.fedoraproject.org/pkgs/google-noto-fonts/google-noto-sans-symbols-2-fonts/)
+(no el antiguo `google-noto-sans-symbols2-fonts`);
+[`google-noto-color-emoji-fonts`](https://packages.fedoraproject.org/pkgs/google-noto-emoji-fonts/google-noto-color-emoji-fonts/)
+aporta los emoji. Qt usa el fallback de fuentes del sistema si falta un glifo.
+
+El set `nerd` es opcional para quienes ya tengan una Nerd Font instalada;
+no hay un paquete Nerd Font en los repositorios oficiales de Fedora 45 que
+se requiera instalar para esta barra. En una instalación limitada a paquetes
+oficiales usa `unicode`. Al elegir `nerd` se detecta una familia instalada cuyo
+nombre contenga `Nerd Font`; si no existe, se vuelve automáticamente a Unicode.
+
+El tema JSON admite `"iconFont": "Noto Sans Symbols 2"` o la familia exacta de
+una Nerd Font instalada, por ejemplo `"Symbols Nerd Font Mono"`. Se comprueba
+que la familia exista antes de usarla. `Icons.iconFont` se aplica solo a los
+glifos; los textos conservan `Theme.fontFamily`. Para módulos nuevos usa
+`Icons.glyph(nombre)` y la propiedad `icon` de `BarModule` o `IconButton`.
+
 ## Widget y panel
+
+### Audio y red (opcionales)
+
+`audio` y `network` vienen desactivados tanto en sus manifiestos como en
+`config.default.json`. Se incorporan a la sección derecha al activarlos:
+
+```sh
+bin/sway-barctl enable audio network
+bin/sway-barctl disable audio network
+```
+
+Ambos usan el mismo contrato `BarModule`/`PanelHost` que `clock`: clic en el
+widget abre el desplegable anclado a ese icono, sin lanzar otra aplicación.
+Los servicios viven una sola vez en el Scope raíz y se comparten entre las
+pantallas y el panel; no se crean procesos por widget. Se detienen o descargan
+al desactivar el módulo.
+
+`audio` usa `Quickshell.Services.Pipewire` mediante `qs.core/AudioService.qml`,
+con las APIs de Quickshell **0.2.1** (`preferredDefaultAudioSink`,
+`preferredDefaultAudioSource` y `PwObjectTracker`). Sigue el sink y source
+predeterminados durante cambios de dispositivo. El panel permite elegir
+salida y micrófono, ajustar sus volúmenes entre 0 y 100 % y silenciarlos por
+separado. La rueda sobre el widget cambia la salida en pasos de 5 puntos,
+con máximo 100 %; clic central alterna mute. No ejecuta comandos externos.
+Sin PipeWire o dispositivos de audio queda `available=false`. El servicio
+se carga de forma diferida para que la ausencia del plugin QML no impida
+arrancar la barra.
+
+`network` requiere `/usr/bin/nmcli` y NetworkManager en ejecución. No usa
+`Quickshell.Networking`. `qs.core/NetworkService.qml` mantiene un único
+`Process` con lista de argumentos, entorno de salida `LC_ALL=C`, stdin cerrado,
+timeout de 15 segundos y límite conservador de salida de 128 KiB sumando stdout
+y stderr. No muestra ni registra stderr ni respuestas de activación. Las
+consultas usan `nmcli --terse --escape yes`; el parser `NetworkModel.js`
+respeta los escapes de dos puntos y barras invertidas y descarta filas
+malformadas. Los nombres se muestran con `Theme.plainText` y texto plano.
+
+El widget distingue Ethernet, Wi-Fi por intensidad y desconexión. El panel
+muestra dispositivos, estado, SSID, señal y candado. Sin dispositivo Wi-Fi
+muestra «Sin Wi-Fi» y oculta controles, redes y perfiles Wi-Fi, conservando
+los dispositivos Ethernet visibles. Con dispositivo Wi-Fi permite activar o
+desactivar Wi-Fi y refrescar con búsqueda manual. Mientras está habilitado,
+consulta cada 60 segundos sin forzar escaneos; no solapa procesos ni acumula
+consultas. Sin nmcli o NetworkManager queda `available=false` y vuelve a
+comprobar en el próximo intervalo.
+
+**Conexión limitada a perfiles Wi-Fi ya guardados:** el panel los enumera
+separadamente por su nombre de perfil (que puede diferir del SSID) y activa
+solo UUIDs validados y presentes en esa lista. No solicita, transmite, escribe
+ni registra contraseñas. Configura redes nuevas y credenciales fuera de la
+barra. Si falta una clave o permiso, la activación falla con un aviso genérico;
+no se abre un diálogo de contraseñas desde la barra.
 
 ```qml
 import qs.core

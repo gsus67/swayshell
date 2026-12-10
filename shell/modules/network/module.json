@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "network",
+  "name": "Red",
+  "widget": "Widget.qml",
+  "panel": "Panel.qml",
+  "network": true,
+  "defaultEnabled": false,
+  "defaultSection": "right",
+  "settings": {}
+}

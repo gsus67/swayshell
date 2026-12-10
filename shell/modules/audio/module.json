@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "audio",
+  "name": "Audio",
+  "widget": "Widget.qml",
+  "panel": "Panel.qml",
+  "network": false,
+  "defaultEnabled": false,
+  "defaultSection": "right",
+  "settings": {}
+}

@@ -6,6 +6,7 @@ Scope {
     id: host
 
     property var entry: null
+    required property var services
     property var targetScreen: null
     property real centerX: 0
     property real edgeY: 0
@@ -13,7 +14,7 @@ Scope {
     readonly property bool isOpen: backdrop.visible
     readonly property Item panelItem: content.item as Item
 
-    function toggle(module: var, screen: var, x: real, y: real, below: bool, services: var): void {
+    function toggle(module: var, screen: var, x: real, y: real, below: bool): void {
         const wasOpen = entry !== null && entry.id === module.id && targetScreen === screen;
         close();
         if (wasOpen)
@@ -23,12 +24,19 @@ Scope {
         centerX = x;
         edgeY = y;
         bottom = below;
-        content.setSource(module.panel, {settings: module.settings, screen: screen, services: services});
+        content.setSource(module.panel, {settings: module.settings, screen: screen, services: host.services});
         entry = module;
     }
 
     function close(): void {
         entry = null;
+    }
+
+    Binding {
+        target: content.item
+        property: "services"
+        value: host.services
+        when: host.panelItem !== null
     }
 
     PanelWindow {
