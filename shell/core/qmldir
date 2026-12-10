@@ -11,3 +11,8 @@ MemoryService 1.0 MemoryService.qml
 GpuService 1.0 GpuService.qml
 TemperatureService 1.0 TemperatureService.qml
 SensorSource 1.0 SensorSource.qml
+LocalRunner 1.0 LocalRunner.qml
+SysfsService 1.0 SysfsService.qml
+BluetoothService 1.0 BluetoothService.qml
+NightlightService 1.0 NightlightService.qml
+PowerService 1.0 PowerService.qml

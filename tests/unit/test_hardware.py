@@ -1,0 +1,449 @@
+import json
+import os
+import re
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "lib"))
+from swaybar.config import validate_config
+from swaybar.manifest import discover
+from swaybar.resolve import resolve
+
+NODE = shutil.which("node")
+QS = shutil.which("quickshell") or shutil.which("qs")
+MODULES = ("battery", "brightness", "bluetooth", "nightlight", "power")
+
+
+class HardwareTests(unittest.TestCase):
+    def test_contract_and_settings(self):
+        manifests, errors = discover(ROOT / "shell/modules")
+        self.assertEqual(errors, {})
+        defaults = json.loads((ROOT / "config/config.default.json").read_text())
+        for name in MODULES:
+            self.assertFalse(defaults["modules"][name]["enabled"])
+            self.assertFalse(manifests[name]["defaultEnabled"])
+            settings = manifests[name]["settings"]
+            cases = [(None, None, True)]
+            for key, rule in settings.items():
+                for value in (rule["min"], rule["max"], rule["min"] - 1, rule["max"] + 1, True, "10", 1.5):
+                    valid = type(value) is int and rule["min"] <= value <= rule["max"]
+                    cases.append((key, value, valid))
+            for key, value, valid in cases:
+                config = validate_config({"modules": {name: {"enabled": True,
+                    "settings": {} if key is None else {key: value}}}}, defaults)
+                runtime, report = resolve(config, manifests, errors, {})
+                self.assertEqual(name in runtime["modules"], valid, (name, key, value, report))
+                if valid:
+                    self.assertIn([name], runtime["layout"]["right"])
+                    self.assertTrue(runtime["modules"][name]["panel"].endswith("/Panel.qml"))
+
+    def test_services_do_not_shadow_item_properties(self):
+        forbidden = re.compile(r"\bproperty\s+\S+\s+(enabled|state|visible|opacity|focus)\s*:")
+        for path in (ROOT / "shell").rglob("*Service.qml"):
+            self.assertIsNone(forbidden.search(path.read_text()), str(path))
+
+    @unittest.skipUnless(NODE, "node requerido")
+    def test_node(self):
+        result = subprocess.run(  # noqa: S603 - resolved Node, fixed local test
+            [NODE, "--test", str(ROOT / "tests/unit/hardware.test.js")],
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def run_qml(self, qml, prepare=None):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("core", "ui", "modules"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            if prepare:
+                prepare(root)
+            (root / "shell.qml").write_text(qml.replace("FIXTURE", json.dumps(directory)))
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
+            result = subprocess.run(  # noqa: S603 - resolved QS and fixed local QML
+                [QS, "-p", str(root / "shell.qml"), "--no-color"],
+                env=env, text=True, capture_output=True, timeout=12,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "is not a type",
+                          "Cannot assign", "Failed to load", "Process failed to start"):
+                self.assertNotIn(error, output)
+            return output
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_sysfs_fixtures_and_unavailable(self):
+        fixture = json.loads((ROOT / "tests/fixtures/hardware.json").read_text())
+
+        def prepare(root):
+            for name, fields in (("BAT0", fixture["battery"]), ("BATbad", fixture["battery"]),
+                                 ("AC", fixture["battery"]), ("intel_backlight", fixture["backlight"])):
+                path = root / "devices" / name
+                path.mkdir(parents=True)
+                (root / name).symlink_to(path, target_is_directory=True)
+                for field, value in fields.items():
+                    (path / field).write_text(value)
+
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.core
+ShellRoot {
+    property int baseline: 0
+    property int updates: 0
+    SysfsService { id: battery; settings: ({interval: 1}); directory: FIXTURE; onEntriesChanged: updates++ }
+    Timer { interval: 600; running: true; onTriggered: baseline = updates }
+    SysfsService { id: brightness; batteryMode: false; settings: ({interval: 1}); directory: FIXTURE }
+    SysfsService { id: absent; settings: ({}); directory: FIXTURE + "/absent" }
+    FileView { id: writer; path: FIXTURE + "/BAT0/capacity"; printErrors: false }
+    Timer {
+        interval: 1600; running: true
+        onTriggered: {
+            console.log("FIRST " + JSON.stringify({battery: battery.entries, brightness: brightness.entries, absent: absent.available}));
+            console.log("STABLE " + (baseline === updates));
+            writer.setText("malformed");
+            finish.start();
+        }
+    }
+    Timer {
+        id: finish; interval: 1500
+        onTriggered: { console.log("INVALID " + battery.available); Qt.quit(); }
+    }
+}
+''', prepare)
+        payload = next(line.split("FIRST ", 1)[1] for line in output.splitlines() if "FIRST " in line)
+        data = json.loads(payload)
+        self.assertEqual(len(data["battery"]), 1)
+        self.assertEqual(data["battery"][0]["percent"], 64)
+        self.assertEqual(data["brightness"], [{"name": "intel_backlight", "percent": 50}])
+        self.assertFalse(data["absent"])
+        self.assertIn("INVALID false", output)
+        self.assertIn("STABLE true", output)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_brightness_write_error_is_visible(self):
+        def prepare(root):
+            mock = root / "mock"
+            mock.mkdir()
+            for name in ("SysfsService.qml", "HardwareModel.js"):
+                (mock / name).symlink_to(ROOT / "shell/core" / name)
+            (mock / "LocalRunner.qml").write_text('''import QtQuick
+Item {
+    required property string executable
+    property bool exists: true
+    signal finished(int code, string data)
+    function run(args) { console.log("ARGS " + args.join(" ")); finished(1, ""); return true; }
+}
+''')
+            (root / "intel_backlight").mkdir()
+            (root / "intel_backlight/brightness").write_text("50")
+            (root / "intel_backlight/max_brightness").write_text("100")
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock" as Mock
+ShellRoot {
+    Mock.SysfsService { id: brightness; batteryMode: false; settings: ({}); directory: FIXTURE }
+    Timer {
+        interval: 300; running: true
+        onTriggered: {
+            brightness.adjust(-1);
+            console.log("WRITE_ERROR " + (brightness.message !== "" && brightness.nextWrite > Date.now()));
+            brightness.adjust(-1);
+            console.log("RETRY_MESSAGE " + (brightness.message !== ""));
+            Qt.quit();
+        }
+    }
+}
+''', prepare)
+        self.assertIn("WRITE_ERROR true", output)
+        self.assertIn("RETRY_MESSAGE true", output)
+        self.assertEqual(output.count("ARGS "), 1)
+        self.assertIn("--min-value=1", output)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_services_ui_and_unload(self):
+        output = self.run_qml('''
+pragma ComponentBehavior: Bound
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    id: root
+    property bool enabled: true
+    readonly property var services: ({battery: battery.item, brightness: brightness.item,
+        bluetooth: bluetooth.item, nightlight: nightlight.item, power: power.item})
+    Loader { id: battery; active: root.enabled; sourceComponent: SysfsService { settings: ({}) } }
+    Loader { id: brightness; active: root.enabled; sourceComponent: SysfsService { settings: ({}); batteryMode: false } }
+    Loader { id: bluetooth; active: root.enabled; sourceComponent: BluetoothService { settings: ({}) } }
+    Loader { id: nightlight; active: root.enabled; sourceComponent: NightlightService { settings: ({temperature: 4500}) } }
+    Loader { id: power; active: root.enabled; sourceComponent: PowerService {} }
+    Repeater {
+        model: ["battery", "brightness", "bluetooth", "nightlight", "power"]
+        Item {
+            required property string modelData
+            ModuleHost {
+                entry: ({id: parent.modelData, widget: "file://" + FIXTURE + "/modules/" + parent.modelData + "/Widget.qml", settings: {}})
+                screen: null; services: root.services
+            }
+            Loader {
+                id: panelLoader
+                Component.onCompleted: setSource("modules/" + parent.modelData + "/Panel.qml", {settings: {}, screen: null, services: {}})
+            }
+            Binding { target: panelLoader.item; property: "services"; value: root.services; when: panelLoader.status === Loader.Ready }
+        }
+    }
+    Timer { interval: 2000; running: true; onTriggered: { root.enabled = false; finish.start(); } }
+    Timer {
+        id: finish; interval: 100
+        onTriggered: {
+            console.log("UNLOADED " + [battery, brightness, bluetooth, nightlight, power].every(loader => loader.item === null));
+            Qt.quit();
+        }
+    }
+}
+''')
+        self.assertIn("UNLOADED true", output)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_runner_bounds_timeout_and_one_child(self):
+        def prepare(root):
+            script = root / "tool"
+            script.write_text('''#!/usr/bin/python3
+import sys
+import time
+if sys.argv[1] == "flood":
+    sys.stdout.write("X" * 70000)
+elif sys.argv[1] == "wait":
+    time.sleep(5)
+else:
+    print("OK")
+''')
+            script.chmod(0o700)
+
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    LocalRunner {
+        id: runner; executable: FIXTURE + "/tool"; timeoutMs: 200
+        property int phase: 0
+        onCheckedChanged: if (checked && exists) {
+            runner.run(["ok"]);
+            console.log("OVERLAP " + runner.run(["ok"]));
+        }
+        onFinished: (code, data) => {
+            console.log("STEP " + phase + " " + code + " " + data.length);
+            phase++;
+            if (phase === 1) runner.run(["flood"]);
+            else if (phase === 2) runner.run(["wait"]);
+            else Qt.quit();
+        }
+    }
+}
+''', prepare)
+        self.assertIn("OVERLAP false", output)
+        self.assertIn("STEP 0 0 3", output)
+        self.assertIn("STEP 1 -1 0", output)
+        self.assertIn("STEP 2 -1 0", output)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_power_confirmation_without_real_commands(self):
+        def prepare(root):
+            mock = root / "mock"
+            mock.mkdir()
+            for name in ("PowerService.qml", "HardwareModel.js"):
+                (mock / name).symlink_to(ROOT / "shell/core" / name)
+            (mock / "LocalRunner.qml").write_text('''import QtQuick
+Item {
+    required property string executable
+    property bool exists: true
+    property bool busy: false
+    signal finished(int code, string data)
+    function run(args) { console.log("EXECUTED " + args.join(" ")); finished(0, ""); return true; }
+}
+''')
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock" as Mock
+ShellRoot {
+    Mock.PowerService { id: power }
+    Timer {
+        interval: 100; running: true
+        onTriggered: {
+            power.execute("reboot");
+            power.execute("logout");
+            power.execute("poweroff");
+            console.log("UNARMED");
+            power.arm("reboot"); power.execute("reboot"); power.execute("reboot");
+            console.log("FAST");
+            confirm.start();
+        }
+    }
+    Timer {
+        id: confirm; interval: 450
+        onTriggered: {
+            power.execute("reboot"); power.execute("reboot");
+            power.arm("logout"); power.cancel(); power.execute("logout");
+            power.arm("poweroff"); expiry.start();
+        }
+    }
+    Timer {
+        id: expiry; interval: 5100
+        onTriggered: {
+            power.execute("poweroff");
+            power.execute("suspend"); power.execute("lock");
+            Qt.quit();
+        }
+    }
+}
+''', prepare)
+        commands = [line.split("EXECUTED ", 1)[1] for line in output.splitlines() if "EXECUTED " in line]
+        self.assertEqual(commands, ["reboot", "suspend", "lock-session"])
+        self.assertLess(output.index("FAST"), output.index("EXECUTED"))
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_bluetooth_queries_and_allowlisted_actions(self):
+        def prepare(root):
+            mock = root / "mock"
+            mock.mkdir()
+            for name in ("LocalRunner.qml", "HardwareModel.js"):
+                (mock / name).symlink_to(ROOT / "shell/core" / name)
+            service = (ROOT / "shell/core/BluetoothService.qml").read_text()
+            (mock / "BluetoothService.qml").write_text(service.replace("/usr/bin/bluetoothctl", str(root / "tool")))
+            fixture = json.loads((ROOT / "tests/fixtures/hardware.json").read_text())
+            (root / "fixture.json").write_text(json.dumps(fixture))
+            script = root / "tool"
+            script.write_text('''#!/usr/bin/python3
+import json
+from pathlib import Path
+import sys
+root = Path(__file__).parent
+fixture = json.loads((root / "fixture.json").read_text())
+args = sys.argv[1:]
+with (root / "calls").open("a") as log:
+    log.write(json.dumps(args) + "\\n")
+key = {"show": "show", "devices": "devices", "devices Paired": "paired",
+       "devices Connected": "connected"}.get(" ".join(args))
+if key:
+    print(fixture[key])
+elif args not in (["connect", "AA:BB:CC:11:22:33"], ["disconnect", "11:22:33:44:55:66"], ["power", "off"]):
+    sys.exit(1)
+''')
+            script.chmod(0o700)
+
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import "mock" as Mock
+ShellRoot {
+    Mock.BluetoothService { id: bluetooth; settings: ({interval: 300}) }
+    FileView { id: log; path: FIXTURE + "/calls"; printErrors: false }
+    Timer {
+        interval: 50; running: true; repeat: true
+        property int phase: 0
+        onTriggered: {
+            if (bluetooth.busy || !bluetooth.available) return;
+            if (phase === 0) {
+                bluetooth.refreshDevices();
+            } else if (phase === 1) {
+                console.log("DEVICES " + bluetooth.devices.length);
+                bluetooth.toggleDevice("AA:BB:CC:11:22:33;reboot");
+                bluetooth.toggleDevice("FF:FF:FF:FF:FF:FF");
+                bluetooth.toggleDevice("AA:BB:CC:11:22:33");
+            } else if (phase === 2) bluetooth.toggleDevice("11:22:33:44:55:66");
+            else if (phase === 3) bluetooth.setPower();
+            else { log.reload(); finish.start(); stop(); }
+            phase++;
+        }
+    }
+    Timer { id: finish; interval: 100; onTriggered: { console.log("CALLS " + JSON.stringify(log.text())); Qt.quit(); } }
+}
+''', prepare)
+        self.assertIn("DEVICES 2", output)
+        payload = next(line.split("CALLS ", 1)[1] for line in output.splitlines() if "CALLS " in line)
+        calls = [json.loads(line) for line in json.loads(payload).splitlines()]
+        self.assertEqual([call for call in calls if call[0] in ("connect", "disconnect", "power")], [
+            ["connect", "AA:BB:CC:11:22:33"], ["disconnect", "11:22:33:44:55:66"], ["power", "off"],
+        ])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_nightlight_owned_process_toggle_and_unload(self):
+        def prepare(root):
+            mock = root / "mock"
+            mock.mkdir()
+            (mock / "LocalRunner.qml").symlink_to(ROOT / "shell/core/LocalRunner.qml")
+            for name in ("NightlightService.qml", "HardwareModel.js"):
+                text = (ROOT / "shell/core" / name).read_text()
+                for tool in ("wlsunset", "gammastep"):
+                    text = text.replace("/usr/bin/" + tool, str(root / tool))
+                (mock / name).write_text(text)
+            script = root / "wlsunset"
+            script.write_text('''#!/usr/bin/python3
+from pathlib import Path
+import signal
+import time
+root = Path(__file__).parent
+def log(message):
+    with (root / "events").open("a") as stream:
+        stream.write(message + "\\n")
+def stop(signum, frame):
+    log("STOP")
+    raise SystemExit(0)
+signal.signal(signal.SIGTERM, stop)
+log("START")
+while True:
+    time.sleep(0.05)
+''')
+            script.chmod(0o700)
+            (root / "gammastep").symlink_to(script)
+
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import "mock" as Mock
+ShellRoot {
+    id: root
+    property bool enabled: true
+    property int temperature: 6500
+    Loader {
+        id: loader
+        property bool childActive: false
+        active: root.enabled || childActive
+        sourceComponent: Mock.NightlightService {
+            moduleEnabled: root.enabled; settings: ({temperature: root.temperature})
+            onActiveChanged: loader.childActive = active
+        }
+    }
+    Mock.NightlightService { id: duplicate; settings: ({temperature: 6500}) }
+    FileView { id: log; path: FIXTURE + "/events"; printErrors: false }
+    Timer {
+        interval: 300; repeat: true; running: true
+        property int phase: 0
+        onTriggered: {
+            if (phase === 0 && !loader.item.available) return;
+            if (phase === 0 || phase === 4) loader.item.toggle();
+            else if (phase === 1) duplicate.toggle();
+            else if (phase === 2) root.temperature = 4500;
+            else if (phase === 3) loader.item.toggle();
+            else if (phase === 5) root.enabled = false;
+            else { log.reload(); finish.start(); stop(); }
+            phase++;
+        }
+    }
+    Timer { id: finish; interval: 100; onTriggered: { console.log("EVENTS " + JSON.stringify(log.text())); Qt.quit(); } }
+}
+''', prepare)
+        payload = next(line.split("EVENTS ", 1)[1] for line in output.splitlines() if "EVENTS " in line)
+        self.assertEqual(json.loads(payload).splitlines(), ["START", "STOP", "START", "STOP", "START", "STOP"])

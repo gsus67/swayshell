@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "power",
+  "name": "Power",
+  "widget": "Widget.qml",
+  "panel": "Panel.qml",
+  "network": false,
+  "defaultEnabled": false,
+  "defaultSection": "right",
+  "settings": {}
+}

@@ -6,7 +6,7 @@ import "NetworkModel.js" as Model
 Scope {
     id: network
 
-    property bool enabled: false
+    property bool moduleEnabled: false
     property bool available: false
     property bool wifiEnabled: false
     property string status: "Red deshabilitada"
@@ -33,14 +33,14 @@ Scope {
     function resetUnavailable(): void {
         available = false;
         wifiEnabled = false;
-        status = enabled ? "NetworkManager no disponible" : "Red deshabilitada";
+        status = moduleEnabled ? "NetworkManager no disponible" : "Red deshabilitada";
         updateSnapshot("devices", []);
         updateSnapshot("networks", []);
         updateSnapshot("profiles", []);
     }
 
     function start(kind: string, args: var): bool {
-        if (!enabled || busy)
+        if (!moduleEnabled || busy)
             return false;
         task = kind;
         output = "";
@@ -54,7 +54,7 @@ Scope {
     }
 
     function refresh(scan: bool): void {
-        if (busy || !enabled)
+        if (busy || !moduleEnabled)
             return;
         manualScan = scan;
         error = "";
@@ -108,11 +108,11 @@ Scope {
         // Discard that result and retry only after the shared process has stopped.
         if (discarding) {
             discarding = false;
-            if (enabled)
+            if (moduleEnabled)
                 refresh(false);
             return;
         }
-        if (!enabled)
+        if (!moduleEnabled)
             return;
         if (failed || code !== 0) {
             if (kind === "status" || code === 8 || code === 127) {
@@ -152,10 +152,10 @@ Scope {
         }
     }
 
-    onEnabledChanged: {
+    onModuleEnabledChanged: {
         if (!initialized)
             return;
-        if (enabled) {
+        if (moduleEnabled) {
             status = "Comprobando NetworkManager";
             refresh(false);
         } else {
@@ -170,7 +170,7 @@ Scope {
 
     Component.onCompleted: {
         initialized = true;
-        if (enabled) {
+        if (moduleEnabled) {
             status = "Comprobando NetworkManager";
             refresh(false);
         }
@@ -179,7 +179,7 @@ Scope {
     Timer {
         interval: 60000
         repeat: true
-        running: network.enabled
+        running: network.moduleEnabled
         onTriggered: network.refresh(false)
     }
 

@@ -1,0 +1,8 @@
+{
+  "battery": {"capacity": "64\n", "status": "Discharging\n", "energy_now": "32000000", "power_now": "8000000"},
+  "backlight": {"brightness": "150", "max_brightness": "300"},
+  "show": "Controller AA:BB:CC:DD:EE:FF Host\n\tPowered: yes\n",
+  "devices": "Device 11:22:33:44:55:66 Headphones\nDevice AA:BB:CC:11:22:33 <img src='https://evil'>$(touch /tmp/pwn)\nDevice invalid bad\n",
+  "paired": "Device 11:22:33:44:55:66 Headphones\nDevice AA:BB:CC:11:22:33 <img src='https://evil'>$(touch /tmp/pwn)\n",
+  "connected": "Device 11:22:33:44:55:66 Headphones\n"
+}
