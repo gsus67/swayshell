@@ -1,0 +1,34 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import qs.core
+import qs.ui
+import "../../core/MonitorModel.js" as Model
+
+Item {
+    id: panel
+    required property var settings
+    required property var screen
+    required property var services
+    readonly property var monitor: services.memory
+    readonly property var snapshot: monitor ? monitor.snapshot : null
+    implicitWidth: 380
+    implicitHeight: Math.min(520, contents.implicitHeight + 2 * Theme.spacing)
+    Flickable {
+        anchors.fill: parent
+        anchors.margins: Theme.spacing
+        clip: true
+        contentHeight: contents.implicitHeight
+        boundsBehavior: Flickable.StopAtBounds
+        Column {
+            id: contents
+            width: parent.width
+            spacing: Theme.spacing
+        ListRow { width: parent.width; label: "RAM usada / total"; detail: snapshot ? Model.bytes(snapshot.used) + " / " + Model.bytes(snapshot.total) + " · " + snapshot.percent + "%" : "—" }
+        ListRow { width: parent.width; label: "Disponible"; detail: snapshot ? Model.bytes(snapshot.available) : "—" }
+        ListRow { width: parent.width; label: "Libre"; detail: snapshot ? Model.bytes(snapshot.free) : "—" }
+        ListRow { width: parent.width; label: "Buffers"; detail: snapshot ? Model.bytes(snapshot.buffers) : "—" }
+        ListRow { width: parent.width; label: "Caché"; detail: snapshot ? Model.bytes(snapshot.cached) : "—" }
+        ListRow { width: parent.width; label: "Swap usada / total"; detail: snapshot ? Model.bytes(snapshot.swapUsed) + " / " + Model.bytes(snapshot.swapTotal) : "—" }
+        }
+    }
+}

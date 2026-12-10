@@ -1,0 +1,200 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const root = path.resolve(__dirname, '../..');
+const model = vm.createContext({});
+vm.runInContext(fs.readFileSync(path.join(root, 'shell/core/MonitorModel.js'), 'utf8'), model);
+const fixture = name => fs.readFileSync(path.join(root, 'tests/fixtures/monitor', name), 'utf8');
+const plain = value => JSON.parse(JSON.stringify(value));
+
+test('CPU deltas exclude guest double counting, handle hotplug and bad rows', () => {
+    const before = model.cpuStat(fixture('stat-before'));
+    const after = model.cpuStat(fixture('stat-after'));
+    assert.equal(before.cpu.total, 1000);
+    assert.deepEqual(plain(model.cpuUsage(before, after)), [
+        {name: 'cpu', percent: 35}, {name: 'cpu0', percent: 40}, {name: 'cpu1', percent: 30}]);
+    assert.deepEqual(plain(model.cpuUsage({}, after)), []);
+    assert.deepEqual(plain(model.cpuUsage(after, before)), []);
+    assert.deepEqual(plain(model.cpuUsage(before, before)), []);
+    for (const input of ['', 'cpu 0 0 nope 0', 'cpu 1 0 1', 'cpu 1 0 0 99999999999999999999'])
+        assert.deepEqual(plain(model.cpuStat(input)), {});
+});
+
+test('CPU clamps decreasing iowait and retains cores on invalid deltas', () => {
+    const previous = {cpu: {total: 100, idle: 60}, cpu0: {total: 50, idle: 30}};
+    const last = [{name: 'cpu', percent: 40}, {name: 'cpu0', percent: 40}];
+    assert.deepEqual(plain(model.cpuUsage(previous,
+        {cpu: {total: 110, idle: 55}, cpu0: {total: 60, idle: 50}}, last)),
+        [{name: 'cpu', percent: 100}, {name: 'cpu0', percent: 0}]);
+    assert.deepEqual(plain(model.cpuUsage(previous, previous, last)), last);
+    assert.deepEqual(plain(model.cpuUsage(previous, {}, last)), last);
+    assert.deepEqual(plain(model.cpuUsage(previous,
+        {cpu: {total: 90, idle: 50}, cpu0: {total: 60, idle: 35}}, last)),
+        [{name: 'cpu', percent: 40}, {name: 'cpu0', percent: 50}]);
+});
+
+test('loadavg and interval validation reject malformed input', () => {
+    assert.deepEqual(plain(model.loadAverage('0.50 1.25 2.00 1/100 234')), [0.5, 1.25, 2]);
+    for (const input of ['', '1 2', '-1 0 0', '0 1 NaN', '0 1 2oops'])
+        assert.equal(model.loadAverage(input), null);
+    for (const value of [0, 11, true, '2', null, 1.5]) assert.equal(model.interval(value), 2);
+    for (const value of [1, 2, 10]) assert.equal(model.interval(value), value);
+});
+
+test('RAM uses MemAvailable; swap and optional fields are explicit', () => {
+    const memory = model.memory(fixture('meminfo'));
+    assert.equal(memory.used, 5000000 * 1024);
+    assert.equal(memory.total, 8000000 * 1024);
+    assert.equal(memory.percent, 63);
+    assert.equal(memory.swapUsed, 500000 * 1024);
+    assert.equal(model.memory('MemTotal: 10 kB\nMemAvailable: 10 kB').swapUsed, null);
+    assert.equal(model.memory('MemTotal: 10 kB\nMemAvailable: 0 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB').swapUsed, 0);
+    for (const input of ['', 'MemTotal: 0 kB\nMemAvailable: 0 kB',
+        'MemTotal: 1 kB\nMemAvailable: 2 kB', 'MemTotal: 10 kB',
+        'MemTotal: 10 kB\nMemAvailable: NaN kB']) assert.equal(model.memory(input), null);
+});
+
+test('NVIDIA accepts multiple GPUs and optional unsupported metrics', () => {
+    const cards = plain(model.nvidia(fixture('nvidia.csv')));
+    assert.equal(cards.length, 3);
+    assert.deepEqual(cards[0], {name: 'NVIDIA 0', percent: 43, used: 1073741824, total: 8589934592, temperature: 61});
+    assert.equal(cards[1].percent, 0);
+    assert.equal(cards[1].used, null);
+    assert.equal(cards[1].temperature, null);
+    assert.equal(cards[2].used, null);
+    assert.equal(cards[2].temperature, null);
+    assert.deepEqual(plain(model.nvidia('')), []);
+    assert.equal(model.number('50\n', 100), 50);
+    for (const raw of ['', '101', '-1', '5oops', 'NaN', '<b>5</b>'])
+        assert.equal(model.number(raw, 100), null);
+});
+
+test('hwmon sensors and soft theme thresholds reject invalid readings', () => {
+    for (const row of JSON.parse(fixture('hwmon.json'))) {
+        assert.equal(model.temperature(row.input, 1000), row.expected);
+        assert.equal(model.cpuSensor(row.name), row.name.trim() !== 'acpitz');
+    }
+    assert.equal(model.cpuSensor('coretemp\nmalicious'), false);
+    assert.equal(model.severity(74.9), '');
+    assert.equal(model.severity(75), 'warning');
+    assert.equal(model.severity(90), 'critical');
+    assert.equal(model.bytes(null), '—');
+    assert.equal(model.bytes(1073741824), '1.0 GiB');
+});
+
+function gpuRunner() {
+    const source = fs.readFileSync(path.join(root, 'shell/core/GpuService.qml'), 'utf8');
+    // Exercise the QML methods with a deterministic clock; real QML loading,
+    // lifecycle and discovery are covered separately in test_monitor.py.
+    const matches = [...source.matchAll(/^    function (\w+)\((.*?)\): \w+ \{([\s\S]*?)^    \}/gm)];
+    assert.deepEqual(matches.map(match => match[1]),
+        ['refresh', 'nvidiaChecked', 'collect', 'complete', 'abort']);
+    const methods = matches.map(match => 'function ' + match[1] + '(' + match[2].replace(/:\s*\w+/g, '') + ') {' + match[3] + '}').join('\n');
+    const state = {Model: model, generation: 0, nvidiaEnabled: false, pending: false, failed: false, output: '', remaining: 0,
+        settings: {interval: 1}, nextAttempt: 0, retryDelay: 30000, now: 1000000,
+        nvidiaCards: [], signals: [], process: {running: false, processId: 123},
+        deadline: {running: false, restart() {this.running = true;}, stop() {this.running = false;}}};
+    state.Date = {now: () => state.now};
+    state.advance = ms => { state.now += ms; };
+    state.process.signal = signal => state.signals.push(signal);
+    vm.createContext(state);
+    vm.runInContext(methods, state);
+    state.reply = (code, text) => {
+        state.collect(text, true); state.process.running = false; state.complete(code);
+    };
+    return state;
+}
+
+test('NVIDIA is not launched before the probe or when the executable is absent', () => {
+    const state = gpuRunner();
+    state.refresh();
+    assert.equal(state.process.running, false);
+    state.nvidiaChecked(1);
+    for (let i = 0; i < 5; i++) state.refresh();
+    assert.equal(state.generation, 6); // sysfs sampling continues
+    assert.equal(state.process.running, false);
+    assert.equal(state.deadline.running, false);
+    assert.equal(state.pending, false);
+});
+
+test('shared NVIDIA runner serializes, samples at >=5 seconds and retries failures with capped backoff', () => {
+    const state = gpuRunner();
+    state.nvidiaChecked(0); state.collect('43, 1024, 8192, ', true);
+    state.refresh();
+    assert.equal(state.pending, true);
+    assert.equal(state.output, '43, 1024, 8192, ');
+    state.reply(0, '61\n');
+    assert.equal(state.nvidiaCards[0].percent, 43);
+    assert.equal(state.deadline.running, false);
+    assert.equal(state.pending, false);
+    state.refresh();
+    assert.equal(state.process.running, false);
+    state.advance(5000); state.refresh(); state.reply(0, '0, 0, 1024, 50');
+    assert.equal(state.nvidiaCards[0].percent, 0);
+    state.advance(5000); state.refresh(); state.reply(1, '');
+    assert.deepEqual(plain(state.nvidiaCards), []);
+    for (let i = 0; i < 5; i++) state.refresh();
+    assert.equal(state.nvidiaEnabled, true);
+    assert.equal(state.process.running, false);
+    assert.equal(state.pending, false);
+    for (const delay of [30000, 60000, 120000, 240000, 300000, 300000]) {
+        state.advance(delay - 1); state.refresh();
+        assert.equal(state.process.running, false);
+        state.advance(1); state.refresh();
+        assert.equal(state.process.running, true);
+        state.reply(1, '');
+    }
+    state.advance(300000); state.refresh(); state.reply(0, '10, 1, 2, 50');
+    assert.equal(state.retryDelay, 30000);
+    state.advance(5000); state.refresh();
+    assert.equal(state.process.running, true);
+});
+
+test('NVIDIA timeout, stderr budget, and start failure defer retries without overlapping processes', () => {
+    for (const failure of ['timeout', 'overflow', 'start']) {
+        const state = gpuRunner();
+        state.nvidiaChecked(0);
+        state.collect('43, 1024, 8192, ', true);
+        if (failure === 'overflow') state.collect('x'.repeat(5000), false);
+        else {
+            if (failure === 'start') { state.process.running = false; state.process.processId = null; }
+            state.abort();
+        }
+        assert.equal(state.output, '');
+        assert.deepEqual(plain(state.nvidiaCards), []);
+        if (failure !== 'start') {
+            assert.deepEqual(state.signals, [9]);
+            state.refresh();
+            assert.equal(state.failed, true); // cannot overlap the killed process before exit
+            state.reply(-1, 'stale data');
+        }
+        assert.equal(state.pending, false);
+        for (let i = 0; i < 5; i++) state.refresh();
+        assert.equal(state.nvidiaEnabled, true);
+        assert.equal(state.process.running, false);
+        assert.equal(state.pending, false);
+        assert.deepEqual(plain(state.nvidiaCards), []);
+        state.advance(30000); state.refresh();
+        assert.equal(state.process.running, true);
+    }
+});
+
+
+test('NVIDIA respects longer configured intervals and retries malformed success output', () => {
+    for (const interval of [1, 2, 5, 10]) {
+        const state = gpuRunner();
+        state.settings.interval = interval;
+        state.nvidiaChecked(0); state.reply(0, '10, 1, 2, 50');
+        const minimum = Math.max(5, interval) * 1000;
+        state.advance(minimum - 1); state.refresh();
+        assert.equal(state.process.running, false);
+        state.advance(1); state.refresh();
+        assert.equal(state.process.running, true);
+        state.reply(0, 'malformed');
+        assert.equal(state.nextAttempt, state.now + 30000);
+        state.advance(30000); state.refresh();
+        assert.equal(state.process.running, true);
+    }
+});

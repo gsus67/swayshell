@@ -6,3 +6,8 @@ Command 1.0 Command.qml
 ModuleHost 1.0 ModuleHost.qml
 PanelHost 1.0 PanelHost.qml
 NetworkService 1.0 NetworkService.qml
+CpuService 1.0 CpuService.qml
+MemoryService 1.0 MemoryService.qml
+GpuService 1.0 GpuService.qml
+TemperatureService 1.0 TemperatureService.qml
+SensorSource 1.0 SensorSource.qml

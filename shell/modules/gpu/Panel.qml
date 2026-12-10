@@ -1,0 +1,37 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import qs.core
+import qs.ui
+import "../../core/MonitorModel.js" as Model
+
+Item {
+    id: panel
+    required property var settings
+    required property var screen
+    required property var services
+    readonly property var monitor: services.gpu
+    implicitWidth: 380
+    implicitHeight: Math.min(520, contents.implicitHeight + 2 * Theme.spacing)
+    Flickable {
+        anchors.fill: parent
+        anchors.margins: Theme.spacing
+        clip: true
+        contentHeight: contents.implicitHeight
+        boundsBehavior: Flickable.StopAtBounds
+        Column {
+            id: contents
+            width: parent.width
+            spacing: Theme.spacing
+        Repeater {
+            model: monitor ? monitor.cards : []
+            Column {
+                required property var modelData
+                width: contents.width
+                ListRow { width: parent.width; label: Theme.plainText(parent.modelData.name, 48); detail: parent.modelData.percent + "%" }
+                ListRow { width: parent.width; label: "VRAM usada / total"; detail: Model.bytes(parent.modelData.used) + " / " + Model.bytes(parent.modelData.total) }
+                ListRow { width: parent.width; label: "Temperatura"; detail: parent.modelData.temperature === null ? "—" : Math.round(parent.modelData.temperature) + " °C" }
+            }
+        }
+        }
+    }
+}

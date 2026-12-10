@@ -13,6 +13,7 @@ Item {
     property string icon: ""
     property string text: ""
     property string tooltip: ""
+    property color contentColor: Theme.text
     property string visualState: ""
     property bool hasPanel: false
     readonly property bool hasContent: icon !== "" || text !== ""
@@ -30,6 +31,7 @@ Item {
         visible: module.hasContent
         icon: module.icon
         label: module.text
+        contentColor: module.contentColor
         description: module.tooltip
         interactive: module.hasPanel
         highlighted: module.visualState === "active"

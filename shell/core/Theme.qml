@@ -28,6 +28,7 @@ Singleton {
     readonly property color accent: palette.accent ?? text
     readonly property color accentText: palette.accentText ?? "black"
     readonly property color warning: palette.warning ?? accent
+    readonly property color critical: palette.critical ?? warning
     readonly property int radius: palette.radius ?? 12
     readonly property int spacing: palette.spacing ?? 8
     readonly property string fontFamily: palette.font ?? "sans-serif"
