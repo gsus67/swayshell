@@ -76,6 +76,35 @@ publica en `resolved.json` y se aplica en caliente, cerrando cualquier panel
 abierto. Un estilo desconocido causa el error `bar.style: debe ser islands o flat`
 y no se publica. Las configuraciones sin `bar.style` usan `islands`.
 
+`bar.opacity` controla solo el fondo: las píldoras en `islands` y la franja
+completa en `flat`. Admite números entre `0.0` y `1.0`, ambos incluidos, y su
+defecto es `1.0` en ambos estilos. Con `0` el fondo es totalmente transparente;
+los widgets siguen visibles y clicables, con el texto y los iconos sin cambios
+de opacidad. La visibilidad lógica de la barra no depende de este ajuste.
+
+`bar.color` es opcional y admite exclusivamente cadenas `"#RRGGBB"` o
+`"#RRGGBBAA"` (hexadecimal sin distinguir mayúsculas). Si se omite, se usa el
+fondo del tema actual. El canal alfa `AA` se multiplica por `bar.opacity`;
+por ejemplo, `"#11223380"` con `opacity: 0.5` da aproximadamente un 25 % de
+opacidad de fondo. El color del tema y los paneles no se tiñen con `bar.color`.
+
+Los paneles desplegables conservan el fondo del tema, incluido su canal alfa.
+`bar.panelOpacity` permite cambiar solo la opacidad de su fondo, entre `0.0`
+y `1.0` (defecto `1.0`), multiplicando el alfa del tema sin alterar su contenido.
+Con el tema Catppuccin Mocha (`base: "#e61e1e2e"` en formato QML `#AARRGGBB`),
+el fondo tiene aproximadamente un 90 % de opacidad por defecto y un 45 % con
+`panelOpacity: 0.5`:
+
+```json
+{"bar": {"style": "flat", "opacity": 0.5, "color": "#112233", "panelOpacity": 1.0}}
+```
+
+Los booleanos, cadenas numéricas, valores fuera de rango y colores mal
+formados causan un error en español al aplicar la configuración. Si un
+`resolved.json` antiguo omite estos campos, se usan los valores por defecto;
+si contiene valores inválidos para ellos, el consumidor también vuelve al
+defecto de cada campo sin descartar el resto del estado.
+
 ## Widget y panel
 
 ```qml

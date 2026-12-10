@@ -12,7 +12,8 @@ ShellRoot {
 
     property var runtime: ({
         revision: "",
-        bar: {position: "top", height: 34, margin: 8, style: "islands"},
+        bar: {position: "top", height: 34, margin: 8, style: "islands",
+              opacity: 1.0, panelOpacity: 1.0, color: ""},
         layout: {left: [], center: [], right: []},
         modules: {}
     })
@@ -43,6 +44,9 @@ ShellRoot {
                     throw new Error("estado inválido");
                 Theme.palette = candidate.theme;
                 Theme.barStyle = candidate.bar.style;
+                Theme.barOpacity = candidate.bar.opacity;
+                Theme.panelOpacity = candidate.bar.panelOpacity;
+                Theme.barColor = candidate.bar.color;
                 panelHost.close();
                 root.runtime = candidate;
             } catch (error) {
@@ -102,7 +106,7 @@ ShellRoot {
                 bottom: bar.onBottom ? bar.outerMargin : 0
             }
             implicitHeight: options.height
-            color: Theme.flatBar ? Theme.base : "transparent"
+            color: Theme.flatBar ? Theme.barBackground : "transparent"
 
             Section {
                 id: leftSection
@@ -162,7 +166,7 @@ ShellRoot {
                 height: section.height
                 visible: wanted
                 radius: Theme.barRadius
-                color: Theme.flatBar ? "transparent" : Theme.base
+                color: Theme.flatBar ? "transparent" : Theme.barBackground
 
                 Row {
                     id: controls

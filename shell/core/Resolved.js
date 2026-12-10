@@ -11,6 +11,11 @@ function localQml(value) {
     return typeof value === "string" && value.startsWith("file:///");
 }
 
+function opacity(value) {
+    return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1
+        ? value : 1;
+}
+
 function sanitize(candidate) {
     if (!object(candidate) || candidate.version !== 1 || !object(candidate.bar)
         || !object(candidate.layout) || !object(candidate.modules) || !object(candidate.theme)
@@ -57,7 +62,13 @@ function sanitize(candidate) {
     });
     return {
         version: 1, revision: candidate.revision, theme: candidate.theme,
-        bar: {position: bar.position, height: bar.height, margin: bar.margin, style: style},
+        bar: {
+            position: bar.position, height: bar.height, margin: bar.margin, style: style,
+            opacity: own(bar, "opacity") ? opacity(bar.opacity) : 1,
+            panelOpacity: own(bar, "panelOpacity") ? opacity(bar.panelOpacity) : 1,
+            color: typeof bar.color === "string" && /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(bar.color)
+                ? bar.color : ""
+        },
         layout: layout, modules: modules
     };
 }
