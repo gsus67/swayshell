@@ -9,7 +9,7 @@ StartLimitBurst=5
 Type=exec
 WorkingDirectory=%E/swayshell/app
 ExecStartPre=%E/swayshell/app/bin/swayshellctl apply --if-missing
-ExecStart=quickshell --no-color -p %E/swayshell/app/shell/shell.qml
+ExecStart=/usr/bin/env "I3SOCK=${SWAYSOCK}" /usr/bin/quickshell --no-color -p %E/swayshell/app/shell/shell.qml
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=yes

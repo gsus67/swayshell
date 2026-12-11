@@ -17,6 +17,20 @@ Scope {
     property var devices: []
     property var networks: []
     property var profiles: []
+    property var wiredProfiles: []
+    readonly property var activeQuery: ["--fields", "NAME,UUID,TYPE,STATE,ACTIVE-PATH",
+                                        "connection", "show", "--active"]
+    readonly property var activeUuidQuery: ["--fields", "UUID", "connection", "show", "--active"]
+    property var activeHotspot: null
+    readonly property bool hotspotActive: activeHotspot !== null
+    readonly property string wifiName: Model.wifiDevice(devices)
+    readonly property string wiredUuid: Model.wiredUuid(wiredProfiles, devices)
+    property var startingHotspot: null
+    property var hotspotCredentials: null
+    readonly property bool hotspotShareable: Model.hotspotShareable(hotspotCredentials, activeHotspot)
+    property var pendingIpv4: null
+    property string qrSvg: ""
+    property bool qrMissing: false
     readonly property string connectionIcon: Model.icon(devices, networks)
     // Until the first device snapshot arrives nothing is known about Wi-Fi.
     readonly property bool devicesKnown: devices.length > 0
@@ -44,9 +58,11 @@ Scope {
         updateSnapshot("devices", []);
         updateSnapshot("networks", []);
         updateSnapshot("profiles", []);
+        updateSnapshot("wiredProfiles", []);
+        updateActiveHotspot(null);
     }
 
-    function start(kind: string, args: var): bool {
+    function start(kind: string, args: var, input = ""): bool {
         if (!moduleEnabled || busy)
             return false;
         task = kind;
@@ -56,6 +72,8 @@ Scope {
         deadline.restart();
         process.command = ["/usr/bin/nmcli", "--terse", "--escape", "yes", "--colors", "no",
                            "--wait", "10"].concat(args);
+        process.input = input;
+        process.stdinEnabled = input !== "";
         process.running = true;
         return true;
     }
@@ -78,6 +96,74 @@ Scope {
         const args = Model.connectionArgs(uuid);
         if (available && args.length && profiles.some(profile => profile.uuid === uuid))
             start("action", args);
+    }
+
+    function ipv4Ready(uuid: string, cfg: var): bool {
+        const known = profiles.some(profile => profile.uuid === uuid)
+            || wiredProfiles.some(profile => profile.uuid === uuid);
+        return known && Model.ipv4Plan(uuid, cfg).length > 0;
+    }
+
+    function applyIpv4(uuid: string, cfg: var): bool {
+        if (!available || !ipv4Ready(uuid, cfg) || !start("ipv4Before", activeUuidQuery))
+            return false;
+        pendingIpv4 = {uuid, args: Model.ipv4Plan(uuid, cfg), wasActive: false};
+        return true;
+    }
+
+    function hotspotReady(ssid: string, password: string): bool {
+        return Model.hotspotPlan(wifiName, ssid, password).length > 0;
+    }
+
+    function startHotspot(ssid: string, password: string): bool {
+        const plan = Model.hotspotPlan(wifiName, ssid, password);
+        if (!available || !wifiEnabled || hotspotActive || !plan.length || !start("hotspotAdd", plan[0]))
+            return false;
+        startingHotspot = {ssid, password, uuid: ""};
+        return true;
+    }
+
+    function updateActiveHotspot(active: var): void {
+        activeHotspot = active;
+        if (!hotspotShareable) {
+            hotspotCredentials = null;
+            qrSvg = "";
+            qrProcess.input = "";
+        }
+    }
+
+    function stopHotspot(): void {
+        if (hotspotActive)
+            start("action", Model.hotspotStopArgs(activeHotspot.uuid));
+    }
+
+    function showQr(): void {
+        if (hotspotShareable && !qrProcess.running)
+            start("shareQr", activeQuery);
+    }
+
+    function copyPassword(): void {
+        if (hotspotShareable && !copyProcess.running)
+            start("shareCopy", activeQuery);
+    }
+
+    function shareHotspot(kind: string): void {
+        const credentials = hotspotCredentials;
+        if (!hotspotShareable)
+            return;
+        if (kind === "shareQr") {
+            qrSvg = "";
+            qrMissing = false;
+            qrProcess.input = Model.wifiPayload(credentials.ssid, credentials.password);
+            qrProcess.command = Model.qrArgs(credentials.ssid, credentials.password);
+            qrProcess.stdinEnabled = true;
+            qrProcess.running = true;
+        } else {
+            copyProcess.input = credentials.password;
+            copyProcess.command = Model.copyArgs(credentials.password);
+            copyProcess.stdinEnabled = true;
+            copyProcess.running = true;
+        }
     }
 
     function abort(key: string): void {
@@ -111,9 +197,12 @@ Scope {
         const data = output;
         task = "";
         output = "";
+        process.input = "";
         // A disabled service may be reenabled before its killed process exits.
         // Discard that result and retry only after the shared process has stopped.
         if (discarding) {
+            startingHotspot = null;
+            pendingIpv4 = null;
             discarding = false;
             if (moduleEnabled)
                 refresh(false);
@@ -122,11 +211,16 @@ Scope {
         if (!moduleEnabled)
             return;
         if (failed || code !== 0) {
-            if (kind === "status" || code === 8 || code === 127) {
+            pendingIpv4 = null;
+            const failedHotspot = startingHotspot;
+            startingHotspot = null;
+            if (kind === "status" || code === 8 || code === 127)
                 resetUnavailable();
-            }
             if (!errorKey)
-                errorKey = kind === "action" ? "network.action_failed" : "network.nmcli_unavailable";
+                errorKey = ["status", "radio", "devices", "profiles", "active", "networks"].includes(kind)
+                    ? "network.nmcli_unavailable" : "network.action_failed";
+            if (kind === "hotspotActivate" && failedHotspot?.uuid && available)
+                start("hotspotCleanup", Model.hotspotStopArgs(failedHotspot.uuid));
             return;
         }
         if (kind === "status") {
@@ -157,6 +251,10 @@ Scope {
             start("profiles", ["--fields", "NAME,UUID,TYPE", "connection", "show"]);
         } else if (kind === "profiles") {
             updateSnapshot("profiles", Model.profiles(data));
+            updateSnapshot("wiredProfiles", Model.profiles(data, "802-3-ethernet"));
+            start("active", activeQuery);
+        } else if (kind === "active") {
+            updateActiveHotspot(Model.activeHotspot(data));
             if (wifiEnabled && devices.some(device => device.type === "wifi"))
                 start("networks", ["--fields", "ACTIVE,SSID,SIGNAL,SECURITY", "device", "wifi", "list",
                                    "--rescan", manualScan ? "yes" : "no"]);
@@ -164,6 +262,41 @@ Scope {
                 updateSnapshot("networks", []);
         } else if (kind === "networks") {
             updateSnapshot("networks", Model.networks(data));
+        } else if (kind === "ipv4Before") {
+            pendingIpv4.wasActive = Model.ipv4Reactivate(pendingIpv4.uuid, data).length > 0;
+            start("ipv4Modify", pendingIpv4.args);
+        } else if (kind === "ipv4Modify") {
+            if (pendingIpv4.wasActive)
+                start("ipv4After", activeUuidQuery);
+            else {
+                pendingIpv4 = null;
+                refresh(false);
+            }
+        } else if (kind === "ipv4After") {
+            const args = Model.ipv4Reactivate(pendingIpv4.uuid, data);
+            pendingIpv4 = null;
+            if (args.length)
+                start("action", args);
+            else
+                refresh(false);
+        } else if (kind === "hotspotAdd") {
+            const uuid = Model.addedHotspotUuid(data);
+            if (!uuid) {
+                startingHotspot = null;
+                errorKey = "network.action_failed";
+                return;
+            }
+            startingHotspot.uuid = uuid;
+            start("hotspotActivate", Model.hotspotActivateArgs(uuid), Model.hotspotStdin(startingHotspot.password));
+        } else if (kind === "hotspotActivate") {
+            const path = Model.hotspotActivationPath(data);
+            if (path)
+                hotspotCredentials = Object.assign({path}, startingHotspot);
+            startingHotspot = null;
+            refresh(false);
+        } else if (kind === "shareQr" || kind === "shareCopy") {
+            updateActiveHotspot(Model.activeHotspot(data));
+            shareHotspot(kind);
         } else if (kind === "action") {
             refresh(false);
         }
@@ -200,6 +333,46 @@ Scope {
         onTriggered: network.refresh(false)
     }
 
+    Process {
+        id: qrProcess
+        property string input: ""
+        property string svg: ""
+        onStarted: {
+            svg = "";
+            write(input);
+            input = "";
+            stdinEnabled = false;
+        }
+        stdout: SplitParser {
+            splitMarker: ""
+            onRead: data => {
+                if (qrProcess.svg.length + data.length <= 65536)
+                    qrProcess.svg += data;
+            }
+        }
+        // Quickshell 0.2.1 only emits runningChanged when an executable cannot start.
+        onRunningChanged: if (!running && input !== "") {
+            input = "";
+            network.qrMissing = true;
+        }
+        onExited: (code, status) => {
+            network.qrMissing = code !== 0 || status !== 0;
+            network.qrSvg = network.hotspotShareable && !network.qrMissing ? svg : "";
+            svg = "";
+        }
+    }
+
+    Process {
+        id: copyProcess
+        property string input: ""
+        onStarted: {
+            write(input);
+            input = "";
+            stdinEnabled = false;
+        }
+        onRunningChanged: if (!running) input = ""
+    }
+
     Timer {
         id: deadline
         interval: 15000
@@ -210,7 +383,12 @@ Scope {
     Process {
         id: process
         environment: ({LC_ALL: "C", LANG: "C"})
-        stdinEnabled: false
+        property string input: ""
+        onStarted: if (stdinEnabled) {
+            write(input);
+            input = "";
+            stdinEnabled = false;
+        }
         stdout: SplitParser {
             splitMarker: ""
             onRead: data => network.collect(data, true)

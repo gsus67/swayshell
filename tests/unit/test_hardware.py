@@ -262,15 +262,39 @@ ShellRoot {
         def prepare(root):
             mock = root / "mock"
             mock.mkdir()
-            for name in ("PowerService.qml", "HardwareModel.js"):
-                (mock / name).symlink_to(ROOT / "shell/core" / name)
-            (mock / "LocalRunner.qml").write_text('''import QtQuick
+            (mock / "HardwareModel.js").symlink_to(ROOT / "shell/core/HardwareModel.js")
+            service = (ROOT / "shell/core/PowerService.qml").read_text()
+            service = service.replace("import Quickshell.I3\n", "").replace("I3.", "fakeI3.")
+            (mock / "PowerService.qml").write_text(service[:service.rindex("}")] + '''
+    QtObject {
+        id: fakeI3
+        readonly property string socketPath: "fake-sway.sock"
+        function dispatch(command) { console.log("EXECUTED " + command); }
+    }
+}
+''')
+            (mock / "LocalRunner.qml").write_text(r'''import QtQuick
 Item {
     required property string executable
     property bool exists: true
     property bool busy: false
+    property bool checked: false
+    property int probes: 0
     signal finished(int code, string data)
-    function run(args) { console.log("EXECUTED " + args.join(" ")); finished(0, ""); return true; }
+    Component.onCompleted: checked = true
+    function run(args) {
+        if (args[5] === "CanHibernate") {
+            console.log("CAPABILITY " + executable + " " + args.join(" "));
+            const replies = [[0, 's "na"'], [0, 's "no"'], [0, 's "challenge"'],
+                [1, 's "yes"'], [0, 's "inhibited"'], [0, 's "yes"\nextra'], [0, 's "yes"\n']];
+            const reply = replies[probes++];
+            finished(reply[0], reply[1]);
+        } else {
+            console.log("EXECUTED " + args.join(" "));
+            finished(0, "");
+        }
+        return true;
+    }
 }
 ''')
         output = self.run_qml('''
@@ -282,9 +306,15 @@ ShellRoot {
     Timer {
         interval: 100; running: true
         onTriggered: {
-            power.execute("reboot");
-            power.execute("logout");
-            power.execute("poweroff");
+            for (let probe = 0; probe < 6; probe++) {
+                power.arm("hibernate");
+                console.log("HIBERNATE_DENIED", !power.can("hibernate") && power.armedAction === "");
+                power.execute("hibernate");
+                power.refreshHibernate();
+            }
+            console.log("HIBERNATE_AVAILABLE", power.can("hibernate"));
+            for (const action of ["reboot", "logout", "poweroff", "suspend", "hibernate"])
+                power.execute(action);
             console.log("UNARMED");
             power.arm("reboot"); power.execute("reboot"); power.execute("reboot");
             console.log("FAST");
@@ -300,6 +330,34 @@ ShellRoot {
             power.cancel(); power.execute("logout");
             power.arm("poweroff"); power.execute("poweroff");
             console.log("POWEROFF_STILL_ARMED", power.armedAction === "poweroff");
+            power.cancel();
+            power.arm("suspend"); power.execute("suspend");
+            console.log("SUSPEND_STILL_ARMED", power.armedAction === "suspend");
+            sleepConfirm.start();
+        }
+    }
+    Timer {
+        id: sleepConfirm; interval: 450
+        onTriggered: {
+            power.execute("suspend");
+            power.arm("hibernate"); power.execute("hibernate");
+            console.log("HIBERNATE_STILL_ARMED", power.armedAction === "hibernate");
+            hibernateConfirm.start();
+        }
+    }
+    Timer {
+        id: hibernateConfirm; interval: 450
+        onTriggered: {
+            power.execute("hibernate");
+            power.arm("logout");
+            logoutConfirm.start();
+        }
+    }
+    Timer {
+        id: logoutConfirm; interval: 450
+        onTriggered: {
+            power.execute("logout"); power.execute("logout");
+            power.arm("poweroff");
             expiry.start();
         }
     }
@@ -315,10 +373,16 @@ ShellRoot {
 }
 ''', prepare)
         commands = [line.split("EXECUTED ", 1)[1] for line in output.splitlines() if "EXECUTED " in line]
-        self.assertEqual(commands, ["reboot", "suspend", "lock-session"])
+        manager = "--system call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager"
+        self.assertEqual(output.count("CAPABILITY /usr/bin/busctl " + manager + " CanHibernate"), 7)
+        self.assertEqual(output.count("HIBERNATE_DENIED true"), 6)
+        self.assertIn("HIBERNATE_AVAILABLE true", output)
+        self.assertEqual(commands, ["reboot", "suspend", manager + " Hibernate b false", "exit", "lock-session"])
         self.assertLess(output.index("FAST"), output.index("EXECUTED"))
         self.assertIn("LOGOUT_STILL_ARMED true", output)
         self.assertIn("POWEROFF_STILL_ARMED true", output)
+        self.assertIn("SUSPEND_STILL_ARMED true", output)
+        self.assertIn("HIBERNATE_STILL_ARMED true", output)
         self.assertIn("POWEROFF_EXPIRED true", output)
 
     @unittest.skipUnless(QS, "quickshell requerido")

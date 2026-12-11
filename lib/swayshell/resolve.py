@@ -25,6 +25,7 @@ def _resolve(config, modules, errors, theme, installed, lang):
     for module_id, module in modules.items():
         overrides = config["modules"].get(module_id, {})
         enabled = overrides.get("enabled", module["defaultEnabled"])
+        name = t(module["nameKey"], default=module["name"]) if "nameKey" in module else module["name"]
         requested = overrides.get("settings", {})
         rules = module["settings"]
         try:
@@ -37,7 +38,8 @@ def _resolve(config, modules, errors, theme, installed, lang):
                 for key, rule in rules.items()
             }
         except ConfigError as error:
-            report[module_id] = {"id": module_id, "status": "error", "reason": str(error),
+            report[module_id] = {"id": module_id, "name": name, "enabled": enabled,
+                                 "status": "error", "reason": str(error),
                                  **positions[module_id], "index": slots[module_id]}
             continue
         packages = module["packages"]
@@ -45,9 +47,8 @@ def _resolve(config, modules, errors, theme, installed, lang):
                    if enabled and installed is not None and not installed(package)]
         optional = [package for package in packages.get("optional", [])
                     if enabled and installed is not None and not installed(package)]
-        name = t(module["nameKey"], default=module["name"]) if "nameKey" in module else module["name"]
         entry = {
-            "id": module_id, "name": name, "network": module["network"],
+            "id": module_id, "name": name, "network": module["network"], "enabled": enabled,
             "status": "disabled", "reason": t("resolve.disabled"),
             "missing": missing, "optional": optional,
         }
@@ -143,4 +144,13 @@ def module_layout(config, modules, errors=None):
             else:
                 layout[section].append([module_id])
             previous = group
+    if config["bar"]["style"] == "gotas" and "groups" in config["bar"]:
+        # Place each pill at its first member's slot, keeping the section and member order.
+        memberships = {key: index for index, members in enumerate(config["bar"]["groups"]) for key in members}
+        for section, islands in layout.items():
+            pills = {}
+            for island in islands:
+                for key in island:
+                    pills.setdefault(memberships.get(key, key), []).append(key)
+            layout[section] = list(pills.values())
     return layout, positions

@@ -5,10 +5,30 @@ de forma predeterminada. Si la CLI indica que falta una dependencia, instala
 `python3`, `python3-gobject-base` y `glib2` desde los repositorios oficiales
 de Fedora.
 
-Pulsa el icono para abrir el menú. Escribe para buscar por nombre, nombre
-genérico o palabras clave. Intro abre el primer resultado o el seleccionado
-con las flechas. Tab y Mayús+Tab recorren los controles de energía disponibles.
-Pulsa Intro para activar el control seleccionado o Esc para cerrar el menú.
+El alto sigue el contenido, con espacio para al menos una fila debajo del
+buscador y un tope del 90 % de la pantalla. Las listas largas se desplazan
+dentro de ese tope. El ancho habitual es de unos 300 px con la fuente
+predeterminada. La fuente y el espaciado de `Theme` definen las proporciones.
+
+El buscador recibe el foco al abrir y conserva su tamaño y posición dentro
+del menú en todos los niveles. El primer nivel sigue el orden Aplicaciones,
+Instalar, Eliminar, Gaming, Actualizar, Apariencia, Módulos, Información y
+Sistema en ambos idiomas. Al escribir, aparecen las
+coincidencias del nivel actual y de sus submenús en una lista plana. Los
+resultados del nivel actual aparecen primero, seguidos de un divisor cuando
+también hay resultados en submenús. Cada resultado de un submenú muestra la
+ruta de su categoría. La búsqueda usa las etiquetas, los identificadores y
+los alias. También usa el nombre genérico y las palabras clave de las
+aplicaciones. El orden dentro de cada grupo da prioridad a las coincidencias
+más cercanas y resuelve los empates alfabéticamente.
+
+↑ y ↓ seleccionan una fila. Intro abre la seleccionada y la primera
+coincidencia queda seleccionada al empezar a escribir. → abre el submenú
+seleccionado con el campo vacío. El botón Atrás del ratón sube un nivel.
+Con el campo vacío, ←, Esc y Retroceso también suben un nivel. En la raíz,
+Esc cierra el menú. Con texto, Esc limpia el campo y Retroceso borra
+caracteres. Durante una confirmación, Esc la cancela y deja el menú abierto.
+También puedes cerrar el menú con un clic fuera.
 
 La lista se actualiza al abrir el menú. Busca archivos `.desktop` en
 `$XDG_DATA_HOME/applications` (por defecto, `~/.local/share/applications`) y en
@@ -30,16 +50,139 @@ con sus restricciones y el menú registra un aviso en el diario.
 `swayshellctl doctor` avisa si falta el ejecutable. Cualquier otro error de
 lanzamiento se muestra en el menú.
 
-La fila inferior ofrece Bloquear, Cerrar sesión y Apagar. Cada control queda
-deshabilitado si falta su herramienta. Bloquear se ejecuta con un clic. Cerrar
-sesión y Apagar muestran una pregunta con los botones Confirmar y Cancelar en la
-misma fila. Cancelar recibe el foco inicial. Pulsa Tab para enfocar Confirmar
-y luego Intro o Enter, o haz clic en Confirmar. El botón acepta la confirmación
-entre 400 ms y 5 segundos después de abrir la pregunta. Esc cancela y mantiene
-abierto el menú. Cerrar el menú también cancela. Mantener pulsado Intro o Enter
-cuenta como una sola pulsación.
+## Apariencia
+
+Tema alterna entre oscuro y claro. Acento ofrece Automático, Azul, Verde,
+Naranja, Rosa y Morado, además de un color hexadecimal. También puedes elegir
+el origen del tema (fichero de swayshell, Omarchy o paleta integrada), el
+estilo, el fondo y los grupos de la barra. Para agrupar, separa los IDs con
+comas y los grupos con `|`. Por ejemplo, `audio,network | cpu,memory`. Usa
+**Quitar grupos** para volver a las pastillas individuales.
+
+Cada cambio se guarda en `config.json` y se aplica al menú, a los paneles y a
+la barra. Al cambiar la paleta, swayshell actualiza el bloque de colores
+gestionado de Sway para su próxima recarga. Si esa escritura falla,
+Apariencia muestra un aviso y el cambio de la barra queda guardado.
+
+## Módulos
+
+Abre Módulos para ver los módulos activos y desactivados. Selecciona una
+fila para preparar el cambio y elige **Aplicar** o **Descartar** al final de
+la lista. Puedes encontrar módulos con el buscador. Borra la búsqueda para
+volver a los botones de guardado. Inicio y Ajustes usan el mismo guardado.
+
+## Información
+
+**Información** abre el panel Acerca de con las vistas de información del
+sistema (fastfetch) y atajos de teclado. También puedes acceder desde el
+icono de la barra al activar el módulo `about`.
+
+## Sistema
+
+**Sistema → Administrador de tareas** abre btop como tu usuario en el
+terminal flotante foot. Si falta, el terminal ofrece instalar el paquete
+`btop` con la confirmación de Instalar y los repositorios oficiales
+verificados de Fedora o Arch. Si no puede usar un gestor oficial, muestra
+el motivo. Tras instalarlo, vuelve a elegir **Administrador de tareas**.
+
+Sistema ofrece Bloquear, Suspender, Cerrar sesión, Reiniciar y Apagar.
+Hibernar aparece cuando logind responde `yes` a `CanHibernate`. El menú
+consulta ese permiso cada vez que se abre. Cada control queda deshabilitado
+si falta su herramienta. Bloquear
+se ejecuta con un clic. Las demás acciones muestran Confirmar y Cancelar
+debajo del espacio de las acciones del sistema. Cancelar recibe el foco
+inicial. Con Tab o las flechas puedes seleccionar Confirmar y pulsar Intro.
+También puedes hacer clic en Confirmar. La confirmación se acepta desde los
+400 ms hasta antes de los 5 s. Esc cancela y vuelve a Sistema. Cerrar el menú
+también cancela. Se ignoran las repeticiones de Intro y el teclado espera
+400 ms para aceptar otro Intro al salir de la confirmación.
 
 El widget independiente `power` está desactivado por defecto. El menú carga
 su servicio de energía aunque ese widget esté desactivado. Las configuraciones
 que activan `power` explícitamente conservan el widget. El antiguo ajuste
-`show-power` se admite por compatibilidad y la fila se muestra con ambos valores.
+`show-power` se admite por compatibilidad. Sistema está disponible con ambos valores.
+
+## Actualizar
+
+- **Actualizar sistema** ejecuta `dnf --no-plugins upgrade` en Fedora si
+  todos los repositorios habilitados con verificación de firmas usan los
+  metalinks oficiales reconocidos de Fedora, incluidos los de Rawhide. La
+  comprobación aplica también a repositorios con otro nombre. En Arch ejecuta
+  `pacman -Syu` si los repositorios activos incluyen `core` y `extra` y
+  todas las URL efectivas apuntan al espejo HTTPS `geo.mirror.pkgbuild.com`,
+  incluidas las que vienen de `Include`. También exige firmas de paquetes y
+  bases de datos tanto en la configuración global como en cada repositorio.
+  Rechaza `SigLevel` con `Never` u `Optional`, incluido `DatabaseOptional`,
+  y cualquier `XferCommand` configurado. La entrada muestra un aviso si
+  swayshell no puede verificar la configuración. Ambas actualizaciones incluyen
+  el kernel cuando el gestor ofrece una versión nueva. Tú decides si continúas
+  al confirmar en el terminal.
+- **Zona horaria** muestra las zonas devueltas por `timedatectl list-timezones`.
+  Usa el buscador para elegir la zona, por ejemplo con `mexico city`. El
+  terminal vuelve a comprobar la zona contra la lista del sistema antes de
+  ejecutar `timedatectl set-timezone`. Si el cambio tiene éxito, se reinicia
+  la unidad de usuario `swayshell.service` para actualizar el reloj y se
+  envía una notificación mediante `notify-send` del paquete `libnotify`.
+  Si ejecutas Quickshell manualmente, reinicia ese proceso para actualizar su reloj.
+- **Controladores** muestra las GPU PCI detectadas con `lspci` (`pciutils`).
+  Ofrece Mesa para equipos con GPU AMD o Intel. En Fedora instala
+  `mesa-dri-drivers` si falta y lo actualiza si ya está instalado. En Arch usa
+  `pacman -Syu extra/mesa` para mantener una actualización completa. Las
+  demás GPU muestran un aviso cuando el menú carece de una opción oficial
+  aplicable.
+- **Firmware** está disponible cuando existe el ejecutable `/usr/bin/fwupdmgr`
+  del paquete `fwupd`. Ejecuta `fwupdmgr update` con los orígenes de firmware
+  habilitados en fwupd.
+
+Elige la acción en el menú. Se abre un terminal flotante foot con la acción,
+el equipo, el origen y el comando completo. Acepta con `s` (`y` en inglés)
+en la pregunta `[s/N]`. Si el comando necesita autenticarte, `sudo` pide la
+contraseña en el terminal. El terminal se mantiene abierto para que puedas
+leer el resultado. Quickshell y el terminal se ejecutan como tu usuario.
+El instalador avisa si faltan `foot`, `sudo`, `fastfetch` o `fzf`. Las
+acciones de mantenimiento requieren `foot` y `sudo`. La vista detallada de
+información del sistema usa `foot` y `fastfetch` cuando están disponibles.
+`fzf` se usa en Instalar y Eliminar. El buscador integrado del menú
+funciona por sí solo. Instala las herramientas que uses desde los repositorios
+oficiales. Si instalaste swayshell antes de este cambio, vuelve a ejecutar
+`scripts/install.sh` para incorporar la regla flotante al bloque gestionado
+de Sway.
+
+## Instalar y Eliminar paquetes
+
+Ambas entradas abren el terminal flotante de Actualizar y muestran la lista
+del gestor en `fzf`. Usa Tab para marcar varios paquetes, las flechas para
+ver los detalles con líneas ajustadas al ancho y Esc para cancelar. Intro
+muestra la acción, el equipo, el origen y el comando. Acepta con `s`
+(`y` en inglés). El terminal vuelve a consultar la base del gestor antes
+de iniciar `sudo`.
+
+- **Instalar** consulta `dnf5 list --available` en Fedora y `pacman -Slq` en
+  Arch. Fedora limita la consulta y la instalación a los repositorios
+  oficiales estables habilitados y verificados. En Arch hace falta la
+  política de repositorios, orígenes y firmas de Actualizar, aplicada a
+  `core`, `extra` y, si está habilitado, `multilib`. Esa política también
+  cubre la resolución de dependencias. Arch usa la base sincronizada
+  existente. Mantén Arch actualizado con una actualización completa.
+- **Eliminar** lista alfabéticamente los paquetes instalados, incluidas las
+  dependencias. Fedora usa `dnf5 remove` y Arch usa `pacman -Rns`. El menú
+  simula la operación y rechaza las que afectan al kernel del sistema.
+  Consulta el resumen del gestor para revisar las dependencias afectadas.
+
+## Gaming
+
+- **Steam** usa la [referencia de Steam en Flathub](https://flathub.org/apps/com.valvesoftware.Steam)
+  cuando está disponible `flatpak`. Flatpak puede pedir autorización para
+  agregar el origen de usuario que necesita. La instalación se hace para tu usuario.
+- **Lutris** se habilita cuando el gestor encuentra `lutris` en los repositorios
+  oficiales estables. **umu-launcher** requiere que DNF5 encuentre ese paquete
+  en los repositorios oficiales estables de Fedora para tu equipo.
+- **Ejecutar un .exe de Windows** se habilita cuando el paquete oficial
+  `umu-launcher` está disponible y su ejecutable `umu-run` está instalado.
+  Escribe la ruta al archivo en el terminal y revisa el comando antes de
+  confirmar. [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher)
+  puede descargar UMU-Proton y Steam Runtime en el directorio de usuario.
+- **Proton-GE** es opcional y aparece al final. Requiere Steam y Flathub en
+  la instalación de Flatpak de tu usuario. El terminal avisa de que la
+  [compilación comunitaria de Proton-GE](https://github.com/flathub/com.valvesoftware.Steam.CompatibilityTool.Proton-GE)
+  carece de respaldo oficial y pide una confirmación adicional.

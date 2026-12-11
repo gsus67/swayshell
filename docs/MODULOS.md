@@ -166,49 +166,63 @@ Los workspaces con nombre como `2: web` ocupan el botón fijo de su número.
 El clic activa el workspace existente o crea el número ausente mediante el
 IPC de I3/Quickshell, sin ejecutar comandos de shell.
 
+## Panel de Ajustes
+
+El módulo `settings` viene activado y abre el panel desde el engranaje de la
+barra. Puedes ocultarlo con su propio interruptor y recuperarlo con
+`swayshellctl enable settings`.
+
+- **Módulos** muestra el estado configurado de cada módulo, incluidos los
+  desactivados. Si falta un paquete requerido o hay un error de configuración,
+  la fila muestra el motivo aunque el interruptor esté activo.
+- **Zona horaria** permite buscar en la lista de `timedatectl list-timezones`.
+  La confirmación y la autenticación se hacen en el mismo terminal flotante
+  que usa Actualizar → Zona horaria en el menú de inicio.
+
+**Aplicar** guarda los cambios pendientes de Módulos. **Inicio → Módulos**
+usa el mismo servicio. La lectura usa `swayshellctl list --settings` y el
+guardado ejecuta `swayshellctl apply` con las opciones `--enable` y `--disable`
+en una unidad transitoria de systemd del usuario. La CLI valida la configuración,
+conserva los demás ajustes y publica el nuevo estado de la barra.
+
+Los ajustes de paleta, acento, estilo, fondo y grupos de la barra están en
+[Inicio → Apariencia](STARTMENU.md#apariencia).
+
 ## Estilo de barra
 
-`bar.look` admite `omarchy` (predeterminado) y `catppuccin`. Omarchy usa una
-barra transparente de borde a borde. Los controles son planos y resaltan
-levemente al pasar el puntero. Usa tipografía monoespaciada, reloj centrado
-por defecto y espacios de trabajo numerados del 1 al 5 con los inactivos
-atenuados. Un cuadrado relleno marca el activo. A 26 px de alto, la celda
-para iconos con texto es de al menos 27 px, los indicadores de estado ocupan
-21 px y la tinta del glifo mide hasta 13 px en una celda de 16 px.
-
-Si una configuración omite `bar.look` y define `bar.style`, `bar.color` o
-`bar.opacity`, se aplica Catppuccin para conservar esos ajustes. Un
-`bar.look` explícito tiene prioridad.
-
-Al aplicar la configuración, la CLI busca `foreground` y `accent` primero en
-`${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current/theme/colors.toml`.
-Si de ese archivo no puede importar ningún color válido, prueba
-`~/.config/omarchy/current/theme/colors.toml`. Solo acepta cadenas `#RRGGBB`.
-Por cada campo ausente o inválido usa `#e8eff7` para primer plano y
-`#ffffff` para acento. Aplica otra vez la configuración tras cambiar el
-tema de Omarchy. Los paneles siguen usando el tema indicado por `theme`.
-
-Catppuccin conserva el aspecto anterior. Con ese estilo, `bar.style`
-admite `islands` (predeterminado) y `flat`:
+`bar.style` admite `plano` (predeterminado) y `gotas`. `plano` dibuja una
+franja continua de borde a borde. `gotas` dibuja pastillas redondeadas
+separadas y aplica `bar.margin` alrededor de la barra.
 
 ```json
-{"bar": {"look": "catppuccin", "style": "flat"}}
+{"bar": {"style": "gotas", "background": {"mode": "glass", "color": "auto"}, "groups": [["cpu", "memory"], ["audio", "network"]]}}
 ```
 
-`islands` conserva las pastillas flotantes, el margen exterior `bar.margin`
-y el radio del tema. `flat` muestra una franja continua de borde a borde,
-con un único fondo, sin radios ni márgenes exteriores; agrupa los módulos de
-cada sección sin islas separadas. En este estilo se ignora `bar.margin`,
-pero se conserva su valor para volver a `islands`. Los paneles se pegan al
-borde interior de la barra (debajo si está arriba, encima si está abajo).
-`bar.height`, la posición y las cinco secciones se aplican a todos los estilos.
+En `gotas`, cada lista de `bar.groups` reúne sus módulos en una pastilla por
+sección. Los módulos conservan su sección y el orden relativo dentro de la
+pastilla, que se coloca en el primer hueco ocupado por uno de sus miembros.
+Los módulos que quedan fuera de la lista aparecen en pastillas individuales.
+Si omites `bar.groups`, se usan los grupos de `layout`. Una lista vacía
+separa todos los módulos. Cada ID puede aparecer una sola vez. Arrastrar un
+módulo o moverlo con la CLI guarda la nueva agrupación.
+
+`bar.background.mode` admite `transparent` (predeterminado), `glass` (50 %
+de opacidad) y `solid` (100 %). Sway oficial no ofrece desenfoque de fondo.
+`bar.background.color` admite `auto` (el color `base` del tema), `black` o
+`#RRGGBB`. El fondo se aplica a la franja o a las pastillas. Consulta el
+[tema común](DISENO.md#tema-común) para editar el color base y el acento.
+
+`bar.look` ajusta la densidad y los controles. `omarchy` (predeterminado)
+atenúa los espacios de trabajo inactivos, marca el activo con un cuadrado y
+usa una celda de 27 px para iconos con texto cuando la barra mide 26 px.
+`catppuccin` dimensiona los controles según la altura de la barra.
 
 `bar.height` tiene un valor inicial de 26 px (rango 24–96), y `bar.margin`
 de 4 px (rango 0–48). En Catppuccin las medidas de los controles se derivan
 de `bar.height` (`h`): botones de `max(16, h-4)` px, celda
 de icono 4 px más pequeña que el botón (`max(12, botón-4)`), tinta del glifo al
 78 % de esa celda (mínimo 10 px), texto de `max(10, 0,48·h)` px, relleno de
-píldora `spacing/2` y radio limitado a un tercio de la altura. Con la altura
+control `spacing/2` y esquinas cuadradas. Con la altura
 por defecto (26 px) salen botones de 22 px, celdas de 18 px e iconos de 14 px;
 con otra altura las cifras cambian en proporción. Los paneles conservan sus
 controles de 28 px (iconos de 16 px en una celda de 20 px).
@@ -217,39 +231,18 @@ controles de 28 px (iconos de 16 px en una celda de 20 px).
 control de panel (28 px de alto, celda de 20 px); `true` es el control del
 tamaño de la barra descrito arriba. `BarModule` y el selector de áreas de
 trabajo usan `compact: true`; un widget que dibuje su propio botón dentro de la
-barra debe hacer lo mismo para que icono, altura y radio sigan `bar.height`.
+barra debe hacer lo mismo para que icono y altura sigan `bar.height`.
 
 Después de editar `config.json`, ejecuta `swayshellctl apply`: el cambio se
-publica en `resolved.json` y se aplica en caliente, cerrando cualquier panel
-abierto. La CLI valida `bar.look` y `bar.style` antes de publicar.
+publica en `resolved.json` y se aplica en caliente. Los cambios de disposición
+cierran el panel abierto. La CLI valida `bar.look` y `bar.style` antes de publicar.
 
-En Catppuccin, `bar.opacity` controla el fondo de las píldoras en `islands`
-y de la franja completa en `flat`. Admite números entre `0.0` y `1.0`, ambos incluidos, y su
-defecto es `1.0` en ambos estilos. Con `0` el fondo es totalmente transparente;
-los widgets siguen visibles y clicables, con el texto y los iconos sin cambios
-de opacidad. La visibilidad lógica de la barra no depende de este ajuste.
+Los paneles desplegables conservan el color RGB del tema. `bar.panelOpacity`
+fija la opacidad de su fondo entre `0.0` y `1.0` (predeterminado `1.0`).
 
-`bar.color` es opcional y admite exclusivamente cadenas `"#RRGGBB"` o
-`"#RRGGBBAA"` (hexadecimal sin distinguir mayúsculas). Si se omite, se usa el
-fondo del tema actual. El canal alfa `AA` se multiplica por `bar.opacity`;
-por ejemplo, `"#11223380"` con `opacity: 0.5` da aproximadamente un 25 % de
-opacidad de fondo. El color del tema y los paneles no se tiñen con `bar.color`.
-
-Los paneles desplegables conservan el color RGB del tema con un fondo opaco
-por defecto (100 %), independientemente del alfa de `base` y de `bar.opacity`.
-`bar.panelOpacity` fija directamente la opacidad de su fondo entre `0.0` y `1.0`
-(defecto `1.0`), sin alterar el contenido. Por ejemplo, `panelOpacity: 0.5`
-da un 50 % de opacidad incluso si el tema contiene un canal alfa:
-
-```json
-{"bar": {"look": "catppuccin", "style": "flat", "opacity": 0.5, "color": "#112233", "panelOpacity": 1.0}}
-```
-
-Los booleanos, cadenas numéricas, valores fuera de rango y colores mal
-formados causan un error en español al aplicar la configuración. Si un
-`resolved.json` antiguo omite estos campos, se usan los valores por defecto;
-si contiene valores inválidos para ellos, el consumidor también vuelve al
-defecto de cada campo sin descartar el resto del estado.
+Las configuraciones anteriores siguen aceptando `style: "flat"` y
+`style: "islands"`, así como `bar.opacity` y `bar.color` (`#RRGGBB` o
+`#RRGGBBAA`). Para elegir el fondo de forma explícita, usa `bar.background`.
 
 ## Iconos y fuentes en Fedora
 
@@ -390,7 +383,7 @@ por defecto y se añaden a la derecha al habilitarlos. Sus servicios se comparte
 entre pantallas y los widgets se ocultan con `available=false` si falta su
 herramienta o hardware. Las configuraciones que habilitan explícitamente
 `power` conservan el widget. El [menú de inicio](STARTMENU.md) carga también
-el servicio de energía para su fila fija de acciones de sesión.
+el servicio de energía para la categoría Sistema.
 
 ```sh
 bin/swayshellctl enable battery brightness bluetooth nightlight power
@@ -436,12 +429,15 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   su funcionamiento real no se ha verificado en un compositor con salida gamma.
   Un fallo retrasa el próximo arranque entre 30 y 300 segundos.
 - `power` ofrece Bloquear (`/usr/bin/loginctl lock-session`), Suspender
-  (`/usr/bin/systemctl suspend`), Reiniciar (`/usr/bin/systemctl reboot`),
-  Apagar (`/usr/bin/systemctl poweroff`) y Salir de sesión
-  (`/usr/bin/swaymsg exit`). Reiniciar, apagar y salir requieren un segundo
-  clic sobre la misma acción entre 400 ms y 5 segundos, comprobado por el
-  servicio; cancelar o cerrar el panel
-  elimina la confirmación. La autorización del sistema sigue aplicándose.
+  (`/usr/bin/systemctl suspend`), Reiniciar (`/usr/bin/systemctl reboot`) y
+  Apagar (`/usr/bin/systemctl poweroff`). Cerrar sesión usa
+  `I3.dispatch("exit")` de Quickshell. La unidad de usuario pasa a Quickshell
+  el socket de Sway como `I3SOCK`.
+- Hibernar aparece si `CanHibernate` de logind devuelve `yes`. El servicio
+  consulta al arrancar y al abrir el panel, y solicita `Hibernate` a logind
+  mediante `/usr/bin/busctl`. Salvo Bloquear, cada acción exige pulsar
+  Confirmar entre 400 ms y 5 segundos después de elegirla. Cancelar recibe
+  el foco inicial. Cancelar o cerrar el panel elimina la confirmación.
 
 Las lecturas sysfs usan `FileView` sin procesos; fuentes inválidas se reintentan
 cada 30 segundos sin avisos repetidos. Los ejecutables se comprueban una sola
@@ -457,11 +453,45 @@ configuración y pruebas QML con sysfs sintético corren con unittest.
 
 Activa `quicksettings` con `bin/swayshellctl enable quicksettings`. El icono
 abre un panel anclado a la barra con Wi-Fi, Bluetooth, luz nocturna, volumen,
-salida de audio, brillo, batería y acciones de sesión. Los controles aparecen
-según las herramientas y el hardware disponibles. La luz nocturna requiere
-una salida con control gamma Wayland. El panel funciona aunque los módulos
-individuales estén desactivados y conserva la confirmación de `power` para
-cerrar sesión y apagar.
+salida de audio, brillo y batería. Los controles aparecen según las herramientas
+y el hardware disponibles. El icono se oculta si faltan todos los controles.
+La luz nocturna requiere una salida con control gamma Wayland. El panel
+funciona aunque los módulos individuales estén desactivados. Las acciones de
+sesión están en la categoría Sistema del menú de inicio.
+
+### Acerca de y atajos (opcional, `about`)
+
+Actívalo con `swayshellctl enable about`. Se abre desde su icono o desde
+**Información** en el menú de inicio.
+
+- **Información del sistema**: abre `fastfetch` en una ventana flotante de
+  foot (`app_id` `swayshell-about`). `fastfetch.jsonc` se crea si falta. Sin
+  `fastfetch`, el panel muestra el sistema operativo, kernel, CPU, memoria y
+  el nombre del paquete disponible en los repositorios oficiales de Fedora.
+- **Atajos**: selecciona una fila para editarla. Elige Super, Ctrl, Alt o
+  Shift con los chips o pulsando y soltando cada modificador por separado.
+  Pulsa una sola tecla y comprueba la vista previa, por ejemplo
+  «Super + Shift + T». Confirma con Intro o con el botón, o cancela con Esc.
+  «Borrar último» quita primero la tecla y luego el último modificador
+  seleccionado. Si la combinación ya existe en el mismo modo, confirma la
+  sustitución o cancélala.
+- La lista parte de la configuración activa de Sway. Lee los `include` de
+  archivos regulares, patrones glob y variables sencillas, de forma recursiva
+  y en orden. Las inclusiones dinámicas con sustitución de comandos quedan
+  fuera del editor. Los `bindcode` se muestran en modo de solo lectura.
+- Sway puede consumir una tecla que tenga un atajo sin modificadores y
+  ejecutar su acción antes de entregarla al panel. Intro y Esc se reservan
+  para el editor. La entrada admite teclas sueltas que se puedan convertir a
+  un símbolo de Sway, como letras, números y teclas de función.
+
+El instalador añade la inclusión de
+`${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/keybindings.conf` al final del
+archivo principal de Sway, dentro del bloque gestionado, y crea el archivo
+vacío si falta. Conserva los bindings del usuario antes de ese bloque, incluidos
+los de otros archivos. Vuelve a ejecutar el instalador si has colocado bindings
+después del bloque. Al desinstalar se retira la inclusión y se conserva el
+archivo con las reasignaciones. El editor escribe las reglas en ese archivo y
+ejecuta `swaymsg reload`. Si Sway rechaza la recarga, restaura el archivo anterior.
 
 ### Audio y red (opcionales)
 
@@ -492,7 +522,7 @@ arrancar la barra.
 
 `network` requiere `/usr/bin/nmcli` y NetworkManager en ejecución. No usa
 `Quickshell.Networking`. `qs.core/NetworkService.qml` mantiene un único
-`Process` con lista de argumentos, entorno de salida `LC_ALL=C`, stdin cerrado,
+`Process` de nmcli con lista de argumentos, entorno de salida `LC_ALL=C`,
 un tiempo límite de 15 segundos y un máximo conservador de 128 KiB sumando stdout
 y stderr. No muestra ni registra stderr ni respuestas de activación. Las
 consultas usan `nmcli --terse --escape yes`; el parser `NetworkModel.js`
@@ -511,9 +541,39 @@ comprobar en el próximo intervalo.
 **Conexión limitada a perfiles Wi-Fi ya guardados:** el panel los enumera
 separadamente por su nombre de perfil (que puede diferir del SSID) y activa
 solo UUIDs validados y presentes en esa lista. No solicita, transmite, escribe
-ni registra contraseñas. Configura redes nuevas y credenciales fuera de la
-barra. Si falta una clave o permiso, la activación falla con un aviso genérico;
-no se abre un diálogo de contraseñas desde la barra.
+ni registra contraseñas de clientes Wi-Fi. Configura redes nuevas y credenciales
+fuera de la barra. Si falta una clave o permiso, la activación falla con un aviso
+genérico; no se abre un diálogo de contraseñas desde la barra.
+
+El panel tiene tres pestañas (`shell/modules/network/`):
+
+- **Wi-Fi** (`WifiTab.qml`): lo descrito arriba. Cada perfil guardado tiene
+  «IPv4» para abrir su formulario de configuración.
+- **Hotspot** (`HotspotTab.qml`): crea el perfil en memoria
+  `swayshell-hotspot`, con IPv4 compartida y WPA2. NetworkManager recibe la PSK
+  por stdin (`passwd-file /dev/stdin`) y el perfil tiene `psk-flags=2`.
+  Al apagar se borra el perfil. El SSID admite 1–32 bytes y la contraseña
+  8–63 caracteres ASCII imprimibles. El campo oculta la contraseña y permite
+  mostrarla mientras se edita. El QR y la copia usan la identidad de la
+  conexión activa y los datos del hotspot iniciado en esta sesión. Envían
+  esos datos por stdin a `qrencode` (SVG por stdout) y a
+  `wl-copy --sensitive`. La copia no tiene caducidad automática porque una
+  llamada diferida a `wl-copy --clear` también borraría cualquier contenido
+  copiado después. El indicador `--sensitive` depende del gestor de historial.
+  `wl-copy` usa un archivo temporal interno para su entrada estándar y lo
+  desvincula tras abrirlo. El QR evita el portapapeles y ese búfer temporal.
+  Conectarse a otra red Wi-Fi detiene el hotspot.
+- **Cableado** (`WiredTab.qml`): estado de los dispositivos Ethernet y el mismo
+  formulario IPv4, ligado al perfil guardado del cable (por nombre de conexión).
+
+**Formulario IPv4 compartido** (`shell/ui/Ipv4Form.qml`, usado en Wi-Fi y
+Cableado): Automática (DHCP) o Manual (`IP/prefijo`, puerta de enlace). El
+selector de DNS ofrece DHCP, Cloudflare (`1.1.1.1,1.0.0.1`), Google
+(`8.8.8.8,8.8.4.4`) o Personalizado (hasta 4 IPv4). El formulario aplica
+solo los grupos que edites, dirección y puerta de enlace por un lado y DNS
+por otro. Un formulario intacto no aplica cambios. La shell comprueba si el
+UUID está activo antes y después de guardar los cambios. Solo entonces ejecuta
+`nmcli connection up uuid <UUID>`.
 
 ```qml
 import qs.core
@@ -540,14 +600,35 @@ y propiedades `required property var settings`, `screen` y `services`.
 Para mostrar texto externo usa `Text.PlainText` y pásalo por
 `Theme.plainText(texto, límite)`. `IconButton` y `ListRow` ya lo hacen.
 El QML del usuario se ejecuta con sus permisos en el proceso de Quickshell.
-Instala únicamente módulos de confianza. El cargador aísla errores de carga
-de cada módulo. Los procesos y temporizadores compartidos se declaran en el
-`Scope` raíz. Para comandos locales usa `Command` con un ejecutable de su
+Instala únicamente módulos de confianza. Si un widget no se puede cargar o
+su raíz incumple el contrato de `BarModule`, `ModuleHost` muestra un aviso
+en su lugar y los demás módulos siguen funcionando. Para comandos locales usa
+`Command` con un ejecutable de su
 lista permitida y un elemento por argumento. El tiempo y el volumen de
 salida están limitados. Trata la salida recibida como datos externos.
 
 Ejecuta `bin/swayshellctl list` para comprobar el manifiesto y
 `bin/swayshellctl enable saludo` para aplicar y probar el módulo.
+
+### Límite de Quickshell
+
+Los imports directos de `Quickshell*` viven en `shell/shell.qml` y en estos
+archivos de `shell/core`. Los módulos consumen sus propiedades, métodos y
+señales mediante `qs.core` o `services`.
+
+- `PanelHost.qml` y `BarDrag.qml` integran las ventanas y el arrastre con el compositor.
+- `Command.qml`, `LocalRunner.qml` e `Icons.qml` encapsulan procesos locales y glifos.
+- `I18n.qml` y `Theme.qml` cargan los catálogos y los datos del tema.
+- `AudioService.qml`, `CpuService.qml`, `GpuService.qml`, `MemoryService.qml`,
+  `NetworkService.qml`, `NightlightService.qml`, `SensorSource.qml` y
+  `SysfsService.qml` integran los dispositivos y las lecturas del sistema.
+- `ApplicationService.qml` consulta el catálogo y lanza aplicaciones.
+- `ConfigurationService.qml` lee la configuración y comparte el borrador de módulos.
+- `ConfigurationWriterService.qml` ejecuta el guardado en una unidad de usuario.
+- `MaintenanceService.qml` consulta las capacidades y abre el terminal con el adaptador de mantenimiento.
+- `KeybindingsService.qml` lee los atajos de Sway y guarda las reasignaciones.
+- `SystemInfoService.qml` consulta la información local y abre fastfetch.
+- `WorkspaceService.qml` publica datos de espacios de trabajo y encapsula su activación por IPC.
 
 ## Traducir textos y añadir un idioma
 

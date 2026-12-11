@@ -1,15 +1,222 @@
 import json
+import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
+import sys
+import tempfile
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+QS = shutil.which("quickshell") or shutil.which("qs")
+sys.path.insert(0, str(ROOT / "lib"))
+from swayshell.config import ConfigError, load_json, parse_palette_toml, validate_config
 
 
 class ThemeTests(unittest.TestCase):
+    def test_theme_source_and_bar_background_validation(self):
+        defaults = validate_config(load_json(ROOT / "config/config.default.json"))
+        self.assertEqual(validate_config({}, defaults)["theme"], {"source": "swayshell"})
+        for source in ("swayshell", "omarchy"):
+            self.assertEqual(validate_config({"theme": {"source": source}})["theme"]["source"], source)
+        for mode in ("transparent", "glass", "solid"):
+            for color in ("auto", "black", "#aBc012"):
+                background = {"mode": mode, "color": color}
+                config = validate_config({"bar": {"background": background}}, defaults)
+                self.assertEqual(config["bar"]["background"], background)
+        for raw in ({"theme": {"source": "../omarchy"}}, {"theme": {"source": None}},
+                    {"bar": {"background": None}}, {"bar": {"background": {"mode": "blur"}}},
+                    {"bar": {"background": {"color": "#aabbcc\nexec id"}}},
+                    {"bar": {"background": {"color": "#aabbccff"}}},
+                    {"bar": {"background": {"color": True}}},
+                    {"bar": {"groups": [["clock"], ["clock"]]}}, {"bar": {"groups": [[]]}}):
+            with self.subTest(raw=raw), self.assertRaises(ConfigError):
+                validate_config(raw, defaults)
+
+    def test_minimal_toml_parser(self):
+        self.assertEqual(parse_palette_toml('  # comment\r\naccent = "#aaBBcc" # tone\r\ncolor0 = \'#123456\''),
+                         {"accent": "#aaBBcc", "color0": "#123456"})
+        for value in ('accent = "#abcdef"\naccent = "#123456"', '[palette]\naccent = "#abcdef"',
+                      'accent = "#abcd"', 'accent = "#aabbcc"; exec id', 'accent = 5'):
+            with self.subTest(value=value):
+                self.assertEqual(parse_palette_toml(value), {})
+
+    def test_sway_client_colors_validate_every_argument(self):
+        commands = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))["client_colors"]
+        palette = {key: "#abcdef" for key in ("base", "surface", "text", "muted", "accent", "critical")}
+        focused = commands({**palette, "accent": "#aB1234"})[0]
+        self.assertEqual(focused, b"client.focused #aB1234 #abcdef #abcdef #aB1234 #aB1234")
+        for key in palette:
+            for value in ("#abcdef\n", "#abcdef00", "#abcdef; exec id", "#xyzxyz", 1):
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    commands({**palette, key: value})
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar la recarga de la paleta")
+    def test_quickshell_watches_palette_and_applies_background_modes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (root / "swayshell").mkdir()
+            omarchy = root / ".config/omarchy/current/theme/colors.toml"
+            omarchy.parent.mkdir(parents=True)
+            omarchy.write_text('background = "#765432"\naccent = "#893425"\n')
+            next_theme = omarchy.parent.with_name("next-theme")
+            next_theme.mkdir()
+            (next_theme / "colors.toml").write_text('accent = "#123987"\n')
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.core
+
+ShellRoot {
+    FileView {
+        id: editor
+        path: Theme.configHome + "/swayshell/theme.json"
+    }
+
+    Process {
+        id: swapTheme
+        command: ["python3", "-c",
+            "from pathlib import Path; import sys; root = Path(sys.argv[1]); "
+            + "(root / 'theme').rename(root / 'old-theme'); (root / 'next-theme').rename(root / 'theme'); "
+            + "(root / 'theme.name').write_text('next')",
+            Theme.home + "/.config/omarchy/current"]
+    }
+
+    Component.onCompleted: Theme.source = "swayshell"
+
+    Timer {
+        property int step: 0
+        interval: 50
+        repeat: true
+        running: true
+        onTriggered: {
+            if (step === 0 && Theme.base.toString() === "#e61e1e2e") {
+                editor.setText('{"base":"#234567","accent":"#aabbcc","font":"DejaVu Sans"}');
+                step = 1;
+            } else if (step === 1 && Theme.base.toString() === "#234567") {
+                Theme.barStyle = "gotas";
+                Theme.background = {mode: "glass", color: "auto"};
+                console.log("GLASS " + JSON.stringify([Theme.barBackground.toString(), Theme.flatBar,
+                                                       Theme.barRadius, Theme.barFontFamily, Theme.accent.toString()]));
+                Theme.barStyle = "plano";
+                Theme.background = {mode: "solid", color: "black"};
+                console.log("SOLID " + JSON.stringify([Theme.barBackground.toString(), Theme.flatBar, Theme.barBorderWidth]));
+                Theme.background = {mode: "transparent", color: "#112233"};
+                console.log("CLEAR " + Theme.barBackground.a);
+                editor.setText("broken JSON");
+                step = 2;
+            } else if (step === 2 && Theme.base.toString() === "#e61e1e2e") {
+                Theme.accentChoice = "green";
+                console.log("FALLBACK " + Theme.accent.toString());
+                Theme.accentChoice = "auto";
+                Theme.source = "omarchy";
+                step = 3;
+            } else if (step === 3 && Theme.base.toString() === "#765432") {
+                console.log("OMARCHY " + Theme.accent.toString());
+                swapTheme.running = true;
+                step = 4;
+            } else if (step === 4 && Theme.accent.toString() === "#123987") {
+                console.log("SWAP " + Theme.base.toString());
+                Qt.quit();
+            }
+        }
+    }
+    Timer {
+        interval: 4000
+        running: true
+        onTriggered: Qt.quit()
+    }
+}
+""")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                env=env, capture_output=True, text=True, timeout=10,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            outputs = {}
+            for line in output.splitlines():
+                for label in ("GLASS", "SOLID", "CLEAR", "FALLBACK", "OMARCHY", "SWAP"):
+                    if f"{label} " in line:
+                        outputs[label] = line.split(f"{label} ", 1)[1]
+            self.assertEqual(set(outputs), {"GLASS", "SOLID", "CLEAR", "FALLBACK", "OMARCHY", "SWAP"}, output)
+            self.assertEqual(json.loads(outputs["GLASS"]), ["#80234567", False, 13, "DejaVu Sans", "#aabbcc"])
+            self.assertEqual(json.loads(outputs["SOLID"]), ["#000000", True, 0])
+            self.assertEqual((outputs["CLEAR"], outputs["FALLBACK"], outputs["OMARCHY"]), ("0", "#a6e3a1", "#893425"))
+            self.assertEqual(outputs["SWAP"], "#e61e1e2e")
+
+    def test_named_accents_keep_colors_in_theme(self):
+        palette = json.loads((ROOT / "themes/catppuccin-mocha.json").read_text())
+        resolved = (ROOT / "shell/core/Resolved.js").read_text()
+        self.assertEqual(list(palette["namedAccents"]), ["blue", "green", "orange", "pink", "purple"])
+        for colors in palette["namedAccents"].values():
+            for color in colors:
+                self.assertNotIn(color, resolved)
+
+    def test_panel_mode_and_accent_validation(self):
+        self.assertEqual(validate_config({})["bar"]["panelMode"], "dark")
+        self.assertEqual(validate_config({})["bar"]["accent"], "auto")
+        defaults = {"bar": {"panelMode": "light", "accent": "purple"}}
+        for accent in ("auto", "blue", "green", "orange", "pink", "purple", "#aBcDef"):
+            with self.subTest(accent=accent):
+                bar = validate_config({"bar": {"accent": accent}}, defaults)["bar"]
+                self.assertEqual((bar["panelMode"], bar["accent"]), ("light", accent))
+        for invalid in ("", "unknown", "#abcd", "#abcdef00", "#abcdefgh", "#aBcDef\n", [], True, None):
+            with self.subTest(invalid=invalid), self.assertLogs("swayshell.config", level="WARNING") as log:
+                bar = validate_config({"bar": {"accent": invalid}}, defaults)["bar"]
+                self.assertEqual((bar["panelMode"], bar["accent"]), ("light", "auto"))
+                self.assertIn("bar.accent", log.output[0])
+        with self.assertLogs("swayshell.config", level="WARNING"):
+            self.assertEqual(validate_config({"bar": {"panelMode": "sepia"}})["bar"]["panelMode"], "dark")
+
+    def test_appearance_cli_atomically_publishes_user_config_and_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = {**os.environ, "HOME": directory, "XDG_CONFIG_HOME": str(root / "config"),
+                   "XDG_STATE_HOME": str(root / "state"), "XDG_RUNTIME_DIR": directory}
+            for key in ("SWAYSOCK", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):
+                env.pop(key, None)
+            config = root / "config/swayshell/config.json"
+            runtime = root / "state/swayshell/resolved.json"
+            config.parent.mkdir(parents=True)
+            config.write_text('{"bar": {"position": "bottom"}}')
+            cli = [sys.executable, str(ROOT / "bin/swayshellctl")]
+
+            def run(*args):
+                return subprocess.run(  # noqa: S603 - fixed local CLI and test arguments
+                    [*cli, *args], text=True, capture_output=True, timeout=10, env=env,
+                )
+
+            with config.open() as previous:
+                result = run("appearance", "panelMode", "light")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.load(previous), {"bar": {"position": "bottom"}})
+            result = run("appearance", "accent", "#aBc123")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            expected = {"position": "bottom", "panelMode": "light", "accent": "#aBc123"}
+            self.assertEqual(json.loads(config.read_text()), {"bar": expected})
+            settings = json.loads(runtime.read_text())["bar"]
+            self.assertEqual({key: settings[key] for key in expected}, expected)
+            for path in (config, runtime):
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            before = (config.read_bytes(), runtime.read_bytes())
+            result = run("appearance", "accent", "#0000")
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual((config.read_bytes(), runtime.read_bytes()), before)
+
     @unittest.skipUnless(shutil.which("node"), "node requerido para evaluar el color del panel")
     def test_panel_background_is_opaque_by_default_and_configurable(self):
         theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
@@ -36,6 +243,19 @@ class ThemeTests(unittest.TestCase):
                 self.assertEqual([actual[key] for key in ("r", "g", "b")],
                                  [base[key] for key in ("r", "g", "b")])
                 self.assertAlmostEqual(actual["a"], opacity)
+
+    def test_network_and_quick_settings_sizes_use_theme(self):
+        expected = {
+            "modules/network/Panel.qml": ("networkPanelWidth", "networkPanelMaxHeight"),
+            "modules/quicksettings/Panel.qml": ("quickSettingsWidth", "quickSettingsMaxHeight", "audioMarkerSize"),
+            "ui/ThemedSlider.qml": ("sliderHeight", "sliderTrackHeight", "sliderHandleSize", "disabledControlOpacity"),
+            "ui/ThemedField.qml": ("fieldWidth",),
+        }
+        for path, tokens in expected.items():
+            source = (ROOT / "shell" / path).read_text(encoding="utf-8")
+            for token in tokens:
+                with self.subTest(path=path, token=token):
+                    self.assertIn(f"Theme.{token}", source)
 
     def test_all_shell_theme_members_exist(self):
         theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")

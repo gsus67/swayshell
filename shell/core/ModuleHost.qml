@@ -47,6 +47,10 @@ Item {
         anchors.fill: parent
         asynchronous: true
         visible: host.contractValid && status === Loader.Ready
+        onStatusChanged: {
+            if ((status === Loader.Error || status === Loader.Ready) && host.failed)
+                console.warn(warning.description);
+        }
     }
 
     // setSource initializes required properties, but does not keep them bound.
@@ -78,7 +82,7 @@ Item {
 
         anchors.fill: parent
         compact: true
-        radius: Theme.controlRadius
+        radius: Theme.radius
         visible: host.failed
         interactive: false
         urgent: true

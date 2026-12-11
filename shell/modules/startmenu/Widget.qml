@@ -2,6 +2,6 @@ import QtQuick
 import qs.core
 
 BarModule {
-    icon: Icons.useNerd ? "\uf00a" : "\u25a6"
+    icon: Icons.glyph("apps")
     tooltip: I18n.t("module.startmenu.name")
 }

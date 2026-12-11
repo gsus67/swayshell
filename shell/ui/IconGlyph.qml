@@ -16,7 +16,7 @@ Item {
         id: measure
         text: slot.text
         font.family: Icons.iconFont
-        font.pixelSize: 64
+        font.pixelSize: Theme.glyphMeasureSize
     }
 
     Text {

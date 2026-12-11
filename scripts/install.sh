@@ -62,6 +62,22 @@ if (( ${#missing[@]} )); then
     fail install.missing_dependencies "dependencies=${missing[*]}"
 fi
 
+if ! $uninstall; then
+    for executable in foot sudo fastfetch fzf; do
+        if ! command -v "$executable" >/dev/null; then
+            missing+=("$executable")
+        fi
+    done
+    if (( ${#missing[@]} )); then
+        message install.missing_optional_dependencies "dependencies=${missing[*]}" >&2
+    fi
+    for executable in wl-copy qrencode fwupdmgr lspci; do
+        if ! command -v "$executable" >/dev/null; then
+            message "install.optional_${executable//-/_}" >&2
+        fi
+    done
+fi
+
 case ${XDG_CONFIG_HOME:-} in
     /*) config_home=$XDG_CONFIG_HOME ;;
     *) config_home=$HOME/.config ;;
@@ -93,7 +109,10 @@ owns_unit() {
 matches_previous_unit() {
     # Identify copies left by older installers while preserving unrelated units.
     grep -Fxq 'WorkingDirectory=%E/swayshell/app' "$unit_path" &&
-        grep -Fxq 'ExecStart=quickshell --no-color -p %E/swayshell/app/shell/shell.qml' "$unit_path"
+        grep -Fxq \
+            -e 'ExecStart=quickshell --no-color -p %E/swayshell/app/shell/shell.qml' \
+            -e "ExecStart=/usr/bin/env \"I3SOCK=\${SWAYSOCK}\" /usr/bin/quickshell --no-color -p %E/swayshell/app/shell/shell.qml" \
+            "$unit_path"
 }
 
 ensure_directory() {
@@ -104,7 +123,7 @@ ensure_directory() {
 }
 
 edit_sway() {
-    python3 "$root/scripts/sway-autostart.py" "$@"
+    python3 "$root/scripts/sway-autostart.py" "$@" --keybindings "$config_dir/keybindings.conf"
 }
 
 in_sway() {
