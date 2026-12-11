@@ -47,7 +47,8 @@ En caso de error se omite la instancia fallida y las demás siguen activas.
 ## Configuración y control
 
 `~/.config/sway-bar/config.json` admite los grupos de islas
-`layout.left`, `layout.center` y `layout.right`. Cada grupo es una lista
+`layout.left`, `layout.center-left`, `layout.center`, `layout.center-right` y
+`layout.right`. Cada grupo es una lista
 ordenada de islas y cada isla enumera sus módulos por ID. La clave
 `modules.<id>.enabled` controla la participación de un módulo. El archivo
 `config/config.default.json` aporta los valores iniciales. La barra carece de
@@ -55,7 +56,7 @@ módulo de actualizaciones.
 
 `bin/sway-barctl` es una herramienta de gestión externa a la interfaz.
 Usa la biblioteca estándar de Python y pone la validación
-y gestión de archivos en `lib/swaybar/`. Expone `list`, `enable`, `disable`,
+y gestión de archivos en `lib/swaybar/`. Expone `list`, `move`, `enable`, `disable`,
 `apply`, `doctor` y `restart`. `doctor` comprueba el paquete, la sesión, la
 configuración y el IPC. `restart` reinicia el servicio systemd del usuario.
 

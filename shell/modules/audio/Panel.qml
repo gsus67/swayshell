@@ -57,6 +57,9 @@ Item {
 
         IconButton {
             width: parent.width
+            icon: Icons.glyph(control.input
+                ? (control.ready && !control.node.audio.muted ? "microphone" : "microphone-muted")
+                : control.ready ? Levels.icon(control.node.audio.volume, control.node.audio.muted) : "audio-unavailable")
             label: control.ready && control.node.audio.muted ? "Activar sonido" : "Silenciar"
             interactive: control.ready
             highlighted: control.ready && control.node.audio.muted

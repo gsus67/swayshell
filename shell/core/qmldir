@@ -4,6 +4,8 @@ singleton Theme 1.0 Theme.qml
 BarModule 1.0 BarModule.qml
 Command 1.0 Command.qml
 ModuleHost 1.0 ModuleHost.qml
+BarDrag 1.0 BarDrag.qml
+DragSource 1.0 DragSource.qml
 PanelHost 1.0 PanelHost.qml
 NetworkService 1.0 NetworkService.qml
 CpuService 1.0 CpuService.qml

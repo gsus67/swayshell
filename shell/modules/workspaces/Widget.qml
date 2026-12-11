@@ -8,8 +8,16 @@ import "WorkspaceModel.js" as WorkspaceModel
 BarModule {
     id: widget
 
-    implicitWidth: buttons.implicitWidth
-    available: implicitWidth > 0
+    // A Row can drop its implicit width when the bar window is hidden.
+    implicitWidth: {
+        let width = 0;
+        for (const button of buttons.children) {
+            if (button !== workspaceRepeater)
+                width += (width > 0 ? buttons.spacing : 0) + button.implicitWidth;
+        }
+        return width;
+    }
+    available: workspaceButtons.length > 0
 
     readonly property int count: Number.isInteger(widget.settings.count)
                                  && widget.settings.count >= 1 && widget.settings.count <= 10
@@ -21,9 +29,11 @@ BarModule {
         id: buttons
 
         anchors.fill: parent
-        spacing: Math.max(1, Theme.spacing / 2)
+        spacing: Theme.barControlSpacing
 
         Repeater {
+            id: workspaceRepeater
+
             model: widget.workspaceButtons
 
             IconButton {
@@ -31,14 +41,18 @@ BarModule {
 
                 readonly property var workspace: modelData.workspace
 
+                compact: true
+                workspaceIndicator: true
                 height: buttons.height
-                radius: Theme.barRadius
+                radius: Theme.controlRadius
                 label: Theme.plainText(modelData.label, 16)
                 description: workspace ? Theme.plainText(workspace.name, 128) : label
                 highlighted: workspace !== null && workspace.active
                 urgent: workspace !== null && workspace.urgent
-                opacity: workspace !== null ? 1 : 0.45
+                opacity: workspace !== null ? 1 : Theme.workspaceAbsentOpacity
                 onClicked: {
+                    if (widget.suppressClick)
+                        return;
                     if (workspace !== null)
                         workspace.activate();
                     else if (typeof widget.screen.name === "string"

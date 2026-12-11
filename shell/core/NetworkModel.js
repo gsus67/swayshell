@@ -63,3 +63,17 @@ function icon(devices, networks) {
 function hasWifi(devices) {
     return devices.some(device => device.type === "wifi");
 }
+
+function hasEthernet(devices) {
+    return devices.some(device => device.type === "ethernet");
+}
+
+// Which "no connection" icon applies: a wired-only machine is simply offline,
+// not "Wi-Fi unavailable"; Wi-Fi states only matter when there is no cable port.
+function offlineIcon(devices, wifiEnabled) {
+    if (devices.length === 0)
+        return "network-offline";
+    if (!hasWifi(devices))
+        return hasEthernet(devices) ? "network-offline" : "wifi-unavailable";
+    return wifiEnabled ? "network-offline" : "wifi-off";
+}
