@@ -1,5 +1,8 @@
 """Probe maintenance actions and run the selected action from an unprivileged terminal."""
 
+from contextlib import contextmanager
+import configparser
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,6 +14,8 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 from swayshell.i18n import t, using_language
@@ -32,8 +37,10 @@ FOOT = "/usr/bin/foot"
 BTOP = "/usr/bin/btop"
 SYSTEMD_RUN = "/usr/bin/systemd-run"
 ENV = "/usr/bin/env"
-SH = "/bin/sh"
 FLATPAK = "/usr/bin/flatpak"
+AUR_HELPERS = ("/usr/bin/paru", "/usr/bin/yay")
+WEB_BROWSERS = ("/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome-stable",
+                "/usr/bin/google-chrome", "/usr/bin/brave-browser", "/usr/bin/brave")
 UMU = "/usr/bin/umu-run"
 DNF_OPTIONS = ("--no-plugins",)
 FEDORA_REPO_HEADER = re.compile(r'^======== "([^"\n]+)" repository configuration: ========$', re.MULTILINE)
@@ -61,16 +68,35 @@ ARCH_REMOVAL_PROTECTED = re.compile(
 )
 STEAM = "com.valvesoftware.Steam"
 FLATHUB = "https://dl.flathub.org/repo"
+FLATPAK_SCOPES = ("--user", "--system")
+FLATPAK_INSTALLATION = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}")
+FLATPAK_REF = re.compile(
+    r"app/(?:[a-zA-Z_][a-zA-Z0-9_]*\.){2,}[a-zA-Z_][a-zA-Z0-9_-]*/[a-zA-Z0-9_]+/[a-zA-Z0-9_][a-zA-Z0-9_.-]*"
+)
+WEB_URL = re.compile(r"https://(?:[a-zA-Z0-9._~:/?#\[\]!&'()*+,;=@-]|%[a-fA-F0-9]{2})+")
+HOST_LABEL = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?")
+WEB_MARKER = "X-Swayshell-WebApp"
+WEB_ID = re.compile(r"io\.github\.swayshell\.WebApp\.app[a-f0-9]{32}\.desktop")
+MESSAGING = (
+    ("Telegram", "org.telegram.desktop"),
+    ("Signal", "org.signal.Signal"),
+    ("Element", "im.riot.Riot"),
+    ("WhatsApp", "https://web.whatsapp.com"),
+)
+CATALOG_ACTIONS = {
+    "install-aur", "install-flatpak", "remove-flatpak", "install-web-apps", "remove-web-apps",
+    "install-messaging", "remove-messaging",
+}
+PACKAGE_ACTIONS = {"install", "remove", "install-packages", "remove-user-packages", "remove-all-packages"}
 GAMING_ACTIONS = ("steam", "lutris", "umu-launcher", "run-exe", "proton-ge")
 ACTIONS = {
     "system-upgrade": "startmenu.update_system",
     "timezone": "startmenu.timezone",
     "mesa": "startmenu.mesa",
     "firmware": "startmenu.firmware",
-    "install": "startmenu.install",
-    "remove": "startmenu.remove",
     "task-manager": "startmenu.task_manager",
     **{name: f"startmenu.game_{name.replace('-', '_')}" for name in GAMING_ACTIONS},
+    **{action: f"startmenu.{action.split('-')[0]}" for action in PACKAGE_ACTIONS | CATALOG_ACTIONS},
 }
 
 
@@ -78,15 +104,21 @@ def available(path):
     return os.path.isfile(path) and os.access(path, os.X_OK)
 
 
-def probe(*args, timeout=2, accepted_exit_codes=(0,)):
+def probe(*args, timeout=2, accepted_exit_codes=(0,), error_key=None):
     try:
         result = subprocess.run(  # noqa: S603 - absolute executables and fixed probe arguments
             args, check=False, timeout=timeout, capture_output=True, text=True, errors="replace",
             env={**os.environ, "LC_ALL": "C"}, stdin=subprocess.DEVNULL,
         )
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return result.stdout if result.returncode in accepted_exit_codes else ""
+    except (OSError, subprocess.SubprocessError) as error:
+        if error_key:
+            raise CatalogError(error_key) from error
+    else:
+        if result.returncode in accepted_exit_codes:
+            return result.stdout
+        if error_key:
+            raise CatalogError(error_key)
+    return ""
 
 
 def parse_zones(output):
@@ -198,6 +230,11 @@ def capabilities():
         "foot": foot,
         "terminal": foot and available(SUDO),
         "fzf": available(FZF),
+        "native_packages": package_context(False) is not None,
+        "aur": bool(aur_helper()),
+        "flathub": bool(flathub_scope()),
+        "flatpak": available(FLATPAK),
+        "web_browser": bool(web_browser()),
     }
 
 
@@ -256,22 +293,25 @@ def valid_package(name, backend, installing):
     return not protected.fullmatch(name)
 
 
-def query_commands(context, installing):
+def query_commands(context, installing, *, user_only=False):
     backend, repos = context
     if backend == DNF5:
         scope = f"--repo={','.join(repos)}" if installing else "--disable-repo=*"
         base = (DNF5, *DNF_OPTIONS, scope)
         status = "--available" if installing else "--installed"
-        return (*base, "--color=never", "list", status), (*base, "info", status, "--")
+        listing = (*base, "--color=never", "list", status)
+        if user_only:
+            listing = (*base, "--color=never", "repoquery", "--userinstalled", "--queryformat=%{name}\\n")
+        return listing, (*base, "info", status, "--")
     if installing:
         return (PACMAN, "-Slq", *repos), (PACMAN, "-Si", "--")
-    return (PACMAN, "-Qq"), (PACMAN, "-Qi", "--")
+    return (PACMAN, "-Qeq" if user_only else "-Qq"), (PACMAN, "-Qi", "--")
 
 
-def package_names(context, installing, targets=()):
-    listing, _ = query_commands(context, installing)
+def package_names(context, installing, targets=(), *, user_only=False):
+    listing, _ = query_commands(context, installing, user_only=user_only)
     backend = context[0]
-    if backend == DNF5:
+    if backend == DNF5 and not user_only:
         if targets:
             listing += ("--", *targets)
         rows = (line.split() for line in probe(*listing, timeout=90).splitlines())
@@ -325,26 +365,32 @@ def package_command(context, installing, targets, names):
     return [SUDO, "--", PACMAN, operation, "--", *targets]
 
 
+def pick_rows(args, rows):
+    env = {key: value for key, value in os.environ.items() if not key.startswith("FZF_DEFAULT_")}
+    selection = subprocess.run(  # noqa: S603 - absolute fzf executable and fixed options
+        [FZF, *args], input="\n".join(rows) + "\n", stdout=subprocess.PIPE, text=True, env=env, check=False,
+    )
+    return list(dict.fromkeys(selection.stdout.splitlines())) if selection.returncode == 0 else []
+
+
 def select_packages(context, installing, names):
     _, preview = query_commands(context, installing)
-    args = [FZF, "--multi", f"--with-shell={SH} -c", "--preview", shlex.join(preview) + " {}",
+    # fzf passes one quoted preview string. GNU env splits it into argv without a shell.
+    args = ["--multi", f"--with-shell={ENV} -S", "--preview", shlex.join(preview) + " {}",
             "--preview-window=right,60%,wrap", "--header", t("startmenu.package_picker")]
     if not installing:
         # Keep removal results in the input's alphabetical order even when filtering.
         args.append("--no-sort")
-    env = {key: value for key, value in os.environ.items() if not key.startswith("FZF_DEFAULT_")}
     ordered = sorted(names, key=lambda name: (name.casefold(), name))
-    selection = subprocess.run(  # noqa: S603 - fixed fzf flags, fzf quotes its preview placeholder
-        args, input="\n".join(ordered) + "\n", stdout=subprocess.PIPE, text=True, env=env, check=False,
-    )
-    return list(dict.fromkeys(selection.stdout.splitlines())) if selection.returncode == 0 else []
+    return pick_rows(args, ordered)
 
 
 def execute_packages(action, targets=(), *, label=None):
     if not targets and not available(FZF):
         print(t("startmenu.fzf_missing"))
         return 1
-    installing = action == "install"
+    installing = action in {"install", "install-packages"}
+    query_options = {"user_only": True} if action in {"remove", "remove-user-packages"} else {}
     context = package_context(installing)
     if not context:
         print(t("startmenu.official_packages_unavailable" if installing else "startmenu.packages_unavailable"))
@@ -352,7 +398,7 @@ def execute_packages(action, targets=(), *, label=None):
     if not available(SUDO):
         print(t("startmenu.terminal_missing"))
         return 1
-    names = package_names(context, installing, targets)
+    names = package_names(context, installing, targets, **query_options)
     if not names:
         print(t("startmenu.packages_unavailable"))
         return 1
@@ -365,11 +411,318 @@ def execute_packages(action, targets=(), *, label=None):
     def recheck():
         if package_context(installing) != context:
             return None
-        return package_command(context, installing, targets, package_names(context, installing, targets))
+        return package_command(context, installing, targets, package_names(context, installing, targets, **query_options))
 
     source = ("startmenu.source_installed" if not installing else
               "startmenu.source_fedora" if context[0] == DNF5 else "startmenu.source_arch")
     return confirm_command(args, t(label or ACTIONS[action]), source, recheck)
+
+
+class CatalogError(Exception):
+    """A catalog operation failed with a message key for the terminal."""
+
+
+def aur_helper():
+    if distribution() == "arch":
+        return next((helper for helper in AUR_HELPERS if available(helper)), None)
+    return None
+
+
+def aur_catalog(query):
+    helper = aur_helper()
+    if not helper or not PACKAGE_NAME.fullmatch(query):
+        return {}
+    names = sorted(set(probe(helper, "-Ssq", "--aur", "--", query, timeout=30).splitlines()))
+    return {name: ([helper, "-S", "--aur", "--", name], "startmenu.source_aur")
+            for name in names if valid_package(name, PACMAN, True)}
+
+
+def flathub_scope(scopes=FLATPAK_SCOPES):
+    if available(FLATPAK):
+        for scope in scopes:
+            remotes = probe(FLATPAK, "remotes", scope, "--columns=name,url").splitlines()
+            if any(fields.split() in (["flathub", FLATHUB], ["flathub", FLATHUB + "/"]) for fields in remotes):
+                return scope
+    return None
+
+
+def flatpak_catalog(installing):
+    if not available(FLATPAK):
+        return {}
+    if installing:
+        scope = flathub_scope()
+        if not scope:
+            return {}
+        output = probe(FLATPAK, "remote-ls", scope, "--app", "--columns=ref", "--", "flathub", timeout=60,
+                       error_key="startmenu.flathub_query_failed")
+        rows = ((ref, scope.removeprefix("--")) for ref in output.splitlines())
+    else:
+        output = probe(FLATPAK, "list", "--app", "--columns=ref,installation", timeout=15)
+        rows = (fields for row in output.splitlines() if len(fields := row.split()) == 2)
+    catalog = {}
+    for ref, installation in sorted({tuple(row) for row in rows}):
+        if ref.count("/") == 2:
+            ref = f"app/{ref}"  # The ref column may omit the app/ prefix.
+        if (len(ref) > 512 or ".." in ref or not FLATPAK_REF.fullmatch(ref)
+                or not FLATPAK_INSTALLATION.fullmatch(installation)):
+            continue
+        scope = f"--{installation}" if installation in {"user", "system"} else f"--installation={installation}"
+        if installing:
+            args = [FLATPAK, "install", scope, "--", "flathub", ref]
+            source = "startmenu.source_flathub" if scope == "--user" else "startmenu.source_flathub_system"
+        else:
+            args = [FLATPAK, "uninstall", scope, "--", ref]
+            source = "startmenu.source_flatpak_user" if scope == "--user" else "startmenu.source_flatpak_system"
+        catalog[scope, ref] = (args, source)
+    return catalog
+
+
+def valid_web_url(url):
+    if len(url) > 2048 or not WEB_URL.fullmatch(url):
+        return False
+    try:
+        parsed = urlsplit(url)
+        if not parsed.hostname or parsed.username is not None or parsed.port == 0 or parsed.netloc.endswith(":"):
+            return False
+    except ValueError:
+        return False
+    if parsed.netloc.startswith("["):
+        # urlsplit validates the IPv6 address, but allows extra text after the closing bracket.
+        suffix = parsed.netloc.partition("]")[2]
+        return ":" in parsed.hostname and (not suffix or re.fullmatch(r":[0-9]+", suffix) is not None)
+    host = parsed.hostname.removesuffix(".")
+    return len(host) <= 253 and all(HOST_LABEL.fullmatch(label) for label in host.split("."))
+
+
+def valid_web_name(name):
+    return (0 < len(name) <= 80 and name == name.strip() and any(char.isalnum() for char in name)
+            and all(char.isalnum() or char in " .,!&'()+_-" for char in name))
+
+
+def web_browser():
+    return next((browser for browser in WEB_BROWSERS if available(browser)), None)
+
+
+def web_app_id(url):
+    return f"io.github.swayshell.WebApp.app{hashlib.sha256(url.encode()).hexdigest()[:32]}.desktop"
+
+
+def web_app_directory():
+    xdg = Path(os.environ.get("XDG_DATA_HOME", ""))
+    return (xdg if xdg.is_absolute() else Path.home() / ".local/share") / "applications"
+
+
+@contextmanager
+def open_app_directory(directory, *, create=False):
+    try:
+        if create:
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        resolved = os.path.realpath(directory, strict=True)
+        fd = os.open(resolved, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError as error:
+        if create or directory.is_symlink():
+            raise CatalogError("startmenu.web_app_directory_invalid") from error
+        yield None
+        return
+    except OSError as error:
+        raise CatalogError("startmenu.web_app_directory_invalid") from error
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.getuid() or info.st_mode & 0o022:
+            raise CatalogError("startmenu.web_app_directory_invalid")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def read_web_app(directory_fd, app_id):
+    if not WEB_ID.fullmatch(app_id):
+        return None
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.optionxform = str
+    try:
+        fd = os.open(app_id, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
+        with os.fdopen(fd, encoding="utf-8") as entry:
+            info = os.fstat(entry.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > 8192:
+                return None
+            parser.read_string(entry.read(8193))
+        fields = parser["Desktop Entry"]
+        if parser.defaults() or fields.get(WEB_MARKER) != "true" or fields.get("Type") != "Application":
+            return None
+        name, url = fields["Name"], fields[f"{WEB_MARKER}URL"]
+        if valid_web_name(name) and valid_web_url(url) and web_app_id(url) == app_id:
+            return name
+    except (OSError, KeyError, UnicodeError, configparser.Error):
+        return None
+    return None
+
+
+def web_app_entries():
+    with open_app_directory(web_app_directory()) as fd:
+        if fd is not None:
+            return {app_id: name for app_id in sorted(os.listdir(fd)) if (name := read_web_app(fd, app_id))}
+    return {}
+
+
+def web_app_exists(url):
+    with open_app_directory(web_app_directory()) as fd:
+        if fd is not None:
+            try:
+                os.stat(web_app_id(url), dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                return False
+            return True
+    return False
+
+
+def web_app_args(operation, *values):
+    return ["/usr/bin/python3", "-B", str(Path(__file__).resolve()), "web-app", operation, "--", *values]
+
+
+def web_app_command(installing, name_or_id, url="", *, required=False):
+    if installing:
+        browser = web_browser()
+        if not browser:
+            issue = "startmenu.web_browser_missing"
+        elif not valid_web_name(name_or_id):
+            issue = "startmenu.web_app_name_invalid"
+        elif not valid_web_url(url):
+            issue = "startmenu.web_app_url_invalid"
+        elif web_app_exists(url):
+            issue = "startmenu.web_app_exists"
+        else:
+            return web_app_args("create", name_or_id, url, browser)
+        if required:
+            raise CatalogError(issue)
+        return None
+    with open_app_directory(web_app_directory()) as fd:
+        if fd is not None and read_web_app(fd, name_or_id):
+            return web_app_args("remove", name_or_id)
+    return None
+
+
+def web_app_mutation(arguments):
+    directory = web_app_directory()
+    try:
+        if len(arguments) == 5 and arguments[:2] == ["create", "--"]:
+            name, url, browser = arguments[2:]
+            if not (valid_web_name(name) and valid_web_url(url) and browser in WEB_BROWSERS and available(browser)):
+                return 2
+            # Keep temporary-file creation and cleanup in the directory we checked.
+            with open_app_directory(directory, create=True) as fd, tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=f"/proc/self/fd/{fd}",
+            ) as entry:
+                # Desktop Exec field codes use %% for a literal percent. The URL allowlist excludes quote escapes.
+                exec_url = url.replace("%", "%%")
+                entry.write(f'[Desktop Entry]\nType=Application\nName={name}\nExec={browser} "--app={exec_url}"\n'
+                            f'Icon=web-browser\nTerminal=false\n{WEB_MARKER}=true\n{WEB_MARKER}URL={url}\n')
+                entry.flush()
+                os.link(Path(entry.name).name, web_app_id(url), src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+            return 0
+        if len(arguments) == 3 and arguments[:2] == ["remove", "--"]:
+            app_id = arguments[2]
+            with open_app_directory(directory) as fd:
+                if fd is not None and read_web_app(fd, app_id):
+                    os.unlink(app_id, dir_fd=fd)
+                    return 0
+    except CatalogError as error:
+        print(t(str(error)))
+    except FileExistsError:
+        print(t("startmenu.web_app_exists"))
+    except OSError:
+        print(t("startmenu.maintenance_exec_failed"))
+    return 1
+
+
+def flatpak_scope_label(scope):
+    if scope.startswith("--installation="):
+        return scope.partition("=")[2]
+    return t("startmenu.user_scope" if scope == "--user" else "startmenu.system_scope")
+
+
+def messaging_catalog(installing):
+    flatpaks = flatpak_catalog(installing)
+    catalog = {}
+    for name, target in MESSAGING:
+        if valid_web_url(target):
+            args = web_app_command(True, name, target) if installing else web_app_command(False, web_app_id(target))
+            if args:
+                catalog[t("startmenu.unofficial_web_app", name=name)] = (args, "startmenu.source_web_apps")
+            continue
+        matches = [(scope, ref, entry) for (scope, ref), entry in flatpaks.items() if ref.split("/")[1] == target]
+        for scope, ref, entry in matches:
+            label = f"{name} · {ref} · {flatpak_scope_label(scope)}" if len(matches) > 1 else name
+            catalog[label] = entry
+    return catalog
+
+
+def web_app_removals():
+    return {f"{name} · {app_id}": (web_app_args("remove", app_id), "startmenu.source_web_apps")
+            for app_id, name in web_app_entries().items()}
+
+
+def execute_catalog(action):
+    installing = action.startswith("install-")
+    category = action.split("-", 1)[1]
+    if action == "install-web-apps":
+        if not web_browser():
+            print(t("startmenu.web_browser_missing"))
+            return 1
+        name = input(t("startmenu.web_name_prompt") + " ").strip()
+        if not name:
+            return 0
+        if not valid_web_name(name):
+            raise CatalogError("startmenu.web_app_name_invalid")
+        url = input(t("startmenu.web_url_prompt") + " ").strip()
+        if not url:
+            return 0
+        args = web_app_command(True, name, url, required=True)
+        return confirm_command(args, f"{t(ACTIONS[action])} — {name}", "startmenu.source_web_apps",
+                               lambda: web_app_command(True, name, url, required=True))
+    if category in {"flatpak", "messaging"} and not available(FLATPAK):
+        print(t("startmenu.flatpak_missing"))
+        return 1
+    if not available(FZF):
+        print(t("startmenu.fzf_missing"))
+        return 1
+    if category == "aur":
+        if not aur_helper():
+            print(t("startmenu.maintenance_unavailable"))
+            return 1
+        query = input(t("startmenu.aur_query") + " ").strip()
+        if not query:
+            return 0
+        if not PACKAGE_NAME.fullmatch(query):
+            raise CatalogError("startmenu.aur_query_invalid")
+        def catalog():
+            return aur_catalog(query)
+    elif category == "flatpak":
+        def catalog():
+            return {f"{ref} · {flatpak_scope_label(scope)}": entry
+                    for (scope, ref), entry in flatpak_catalog(installing).items()}
+    elif category == "messaging":
+        def catalog():
+            return messaging_catalog(installing)
+    else:
+        catalog = web_app_removals
+    entries = catalog()
+    if not entries:
+        print(t("startmenu.no_results"))
+        return 1
+    selected = pick_rows(["--no-sort", "--header", t("startmenu.action_picker")], entries)
+    if not selected:
+        return 0
+    if len(selected) != 1 or selected[0] not in entries:
+        return 1
+    label = selected[0]
+    args, source = entries[label]
+
+    def recheck():
+        return args if catalog().get(label) == (args, source) else None
+
+    return confirm_command(args, f"{t(ACTIONS[action])} — {label}", source, recheck,
+                           warning="startmenu.aur_warning" if category == "aur" else "")
 
 
 def trusted_btop(path):
@@ -431,12 +784,12 @@ def gaming_catalog(action=None):
             "startmenu.source_flathub",
         )
     if "proton-ge" in catalog:
-        remotes = probe(FLATPAK, "remotes", "--user", "--columns=name,url").splitlines()
-        if (any(fields.split() in (["flathub", FLATHUB], ["flathub", FLATHUB + "/"]) for fields in remotes)
-                and probe(FLATPAK, "info", "--user", "--show-ref", STEAM)):
-            catalog["proton-ge"] = ([FLATPAK, "install", "--user", "flathub",
-                                     f"runtime/{STEAM}.CompatibilityTool.Proton-GE//stable"],
-                                    "startmenu.source_flathub")
+        for scope in FLATPAK_SCOPES:
+            if flathub_scope((scope,)) and probe(FLATPAK, "info", scope, "--show-ref", "--", STEAM):
+                source = "startmenu.source_flathub" if scope == "--user" else "startmenu.source_flathub_system"
+                catalog["proton-ge"] = ([FLATPAK, "install", scope, "--", "flathub",
+                                         f"runtime/{STEAM}.CompatibilityTool.Proton-GE//stable"], source)
+                break
     return catalog
 
 
@@ -521,19 +874,23 @@ def confirm_command(args, label, source, recheck, *, warning="", extra_confirm=F
 
 
 def execute(action, value):
-    if action in {"install", "remove", "task-manager"} or action in GAMING_ACTIONS:
+    if action in {"task-manager", *PACKAGE_ACTIONS, *CATALOG_ACTIONS, *GAMING_ACTIONS}:
         if value:
             return 2
         try:
             if action == "task-manager":
                 return execute_task_manager()
-            return execute_packages(action) if action in {"install", "remove"} else execute_game(action)
+            if action in PACKAGE_ACTIONS:
+                return execute_packages(action)
+            return execute_catalog(action) if action in CATALOG_ACTIONS else execute_game(action)
         except (EOFError, KeyboardInterrupt):
             print(t("startmenu.maintenance_interrupted"))
         except OSError:
             print(t("startmenu.maintenance_exec_failed"))
         except ArchRemovalPreviewError:
             print(t("startmenu.arch_removal_preview_failed"))
+        except CatalogError as error:
+            print(t(str(error)))
         except (RuntimeError, ValueError):
             print(t("startmenu.maintenance_unavailable"))
         return 1
@@ -556,6 +913,8 @@ def main(arguments):
     if arguments == ["gaming"]:
         print(json.dumps({name: bool(entry) for name, entry in gaming_catalog().items()}))
         return 0
+    if arguments[:1] == ["web-app"]:
+        return web_app_mutation(arguments[1:])
     if len(arguments) == 4 and arguments[0] == "run" and arguments[2] in ACTIONS:
         _, language, action, value = arguments
         with using_language(language):

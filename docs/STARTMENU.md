@@ -140,7 +140,8 @@ en la pregunta `[s/N]`. Si el comando necesita autenticarte, `sudo` pide la
 contraseña en el terminal. El terminal se mantiene abierto para que puedas
 leer el resultado. Quickshell y el terminal se ejecutan como tu usuario.
 El instalador avisa si faltan `foot`, `sudo`, `fastfetch` o `fzf`. Las
-acciones de mantenimiento requieren `foot` y `sudo`. La vista detallada de
+acciones que cambian paquetes del sistema requieren `sudo` cuando lo usa
+el gestor nativo. La vista detallada de
 información del sistema usa `foot` y `fastfetch` cuando están disponibles.
 `fzf` se usa en Instalar y Eliminar. El buscador integrado del menú
 funciona por sí solo. Instala las herramientas que uses desde los repositorios
@@ -148,32 +149,54 @@ oficiales. Si instalaste swayshell antes de este cambio, vuelve a ejecutar
 `scripts/install.sh` para incorporar la regla flotante al bloque gestionado
 de Sway.
 
-## Instalar y Eliminar paquetes
+## Instalar y Eliminar
 
-Ambas entradas abren el terminal flotante de Actualizar y muestran la lista
-del gestor en `fzf`. Usa Tab para marcar varios paquetes, las flechas para
-ver los detalles con líneas ajustadas al ancho y Esc para cancelar. Intro
-muestra la acción, el equipo, el origen y el comando. Acepta con `s`
-(`y` en inglés). El terminal vuelve a consultar la base del gestor antes
-de iniciar `sudo`.
+Cada acción disponible abre el terminal flotante `foot`. Intro en el selector muestra
+la acción, el equipo, el origen y el comando exacto. Confirma con `s`
+(`[s/N]`) o con `y` en inglés. En las listas de paquetes, Tab marca varios
+resultados y las flechas cambian la selección y su vista previa. Esc cancela.
+Dentro del menú, Esc, Retroceso y el botón Atrás del ratón suben un nivel.
 
-- **Instalar** consulta `dnf5 list --available` en Fedora y `pacman -Slq` en
-  Arch. Fedora limita la consulta y la instalación a los repositorios
-  oficiales estables habilitados y verificados. En Arch hace falta la
-  política de repositorios, orígenes y firmas de Actualizar, aplicada a
-  `core`, `extra` y, si está habilitado, `multilib`. Esa política también
-  cubre la resolución de dependencias. Arch usa la base sincronizada
-  existente. Mantén Arch actualizado con una actualización completa.
-- **Eliminar** lista alfabéticamente los paquetes instalados, incluidas las
-  dependencias. Fedora usa `dnf5 remove` y Arch usa `pacman -Rns`. El menú
-  simula la operación y rechaza las que afectan al kernel del sistema.
-  Consulta el resumen del gestor para revisar las dependencias afectadas.
+- **Paquetes** usa `dnf5 list --available` en Fedora y `pacman -Slq` en Arch
+  para instalar desde repositorios oficiales estables habilitados y
+  verificados. La política de Arch cubre `core`, `extra` y, si está habilitado,
+  `multilib`, incluidas sus dependencias. Arch usa la base sincronizada
+  existente. En Eliminar, **Instalados por ti** es la selección inicial y
+  usa `dnf5 repoquery --userinstalled` o `pacman -Qeq` (`pacman -Qe` sin
+  versiones). **Todo lo instalado** incluye las dependencias y avisa cuando
+  omite nombres incompatibles. Las dos vistas conservan los filtros y la
+  simulación de eliminación que protegen el kernel y, en Arch, DKMS.
+- **Web apps** crea un archivo `.desktop` por URL HTTPS en
+  `~/.local/share/applications` o `$XDG_DATA_HOME/applications`. Admite
+  enlaces simbólicos a un directorio de tu propiedad, como los que crean
+  Stow o chezmoi, siempre que solo el propietario pueda escribir allí.
+  Instalar muestra **No disponible** si falta Chromium, Chrome o Brave.
+  El terminal distingue un nombre no válido, una URL no válida y una URL
+  que ya tiene acceso. Eliminar ofrece los accesos de swayshell con la clave
+  `X-Swayshell-WebApp=true` y pide confirmación.
+- **Flatpak** instala desde un Flathub ya configurado, primero el del
+  usuario y luego el del sistema. Fedora y Arch muestran esta entrada.
+  Eliminar usa `flatpak list --app` y muestra en qué instalación está cada
+  aplicación. El terminal avisa si falla la consulta a Flathub.
+- **AUR** aparece como opción adicional de Instalar en Arch cuando está
+  instalado `paru` o `yay`. Antes de confirmar, el terminal avisa de que el
+  helper compila un PKGBUILD de terceros e invoca `sudo` internamente.
+  Una consulta con formato no válido tiene su propio mensaje. Los paquetes
+  de AUR instalados aparecen en el inventario de Paquetes de Arch.
+- **Mensajería** ofrece Telegram, Signal y Element desde Flathub y
+  WhatsApp como web app no oficial. Eliminar muestra las aplicaciones de
+  esa lista que están instaladas, incluido el acceso a WhatsApp si se
+  creó con swayshell. Cuando falta Flatpak, **Flatpak** y **Mensajería**
+  muestran **No disponible** y no abren un terminal.
+
+El terminal vuelve a verificar la selección antes de ejecutar. El submenú
+Instalar usa los orígenes ya configurados y los helpers que ya están instalados.
 
 ## Gaming
 
-- **Steam** usa la [referencia de Steam en Flathub](https://flathub.org/apps/com.valvesoftware.Steam)
-  cuando está disponible `flatpak`. Flatpak puede pedir autorización para
-  agregar el origen de usuario que necesita. La instalación se hace para tu usuario.
+- **Steam** requiere Flatpak. Instala para tu usuario desde el archivo
+  `.flatpakref` de [Flathub](https://flathub.org/apps/com.valvesoftware.Steam),
+  sin requerir que el remoto esté configurado de antemano.
 - **Lutris** se habilita cuando el gestor encuentra `lutris` en los repositorios
   oficiales estables. **umu-launcher** requiere que DNF5 encuentre ese paquete
   en los repositorios oficiales estables de Fedora para tu equipo.
@@ -182,7 +205,8 @@ de iniciar `sudo`.
   Escribe la ruta al archivo en el terminal y revisa el comando antes de
   confirmar. [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher)
   puede descargar UMU-Proton y Steam Runtime en el directorio de usuario.
-- **Proton-GE** es opcional y aparece al final. Requiere Steam y Flathub en
-  la instalación de Flatpak de tu usuario. El terminal avisa de que la
+- **Proton-GE** es opcional y aparece al final. Requiere Steam y Flathub
+  en la misma instalación de Flatpak, sea la del usuario o la del sistema.
+  El terminal avisa de que la
   [compilación comunitaria de Proton-GE](https://github.com/flathub/com.valvesoftware.Steam.CompatibilityTool.Proton-GE)
   carece de respaldo oficial y pide una confirmación adicional.
