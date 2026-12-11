@@ -1,5 +1,44 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
+
+uninstall=false
+dry_run=false
+for argument in "$@"; do
+    case $argument in
+        --uninstall) uninstall=true ;;
+        --dry-run) dry_run=true ;;
+        -h|--help)
+            printf 'Uso: %s [--uninstall] [--dry-run]\n' "${0##*/}"
+            exit 0
+            ;;
+        *)
+            printf 'Opción desconocida: %s\n' "$argument" >&2
+            exit 2
+            ;;
+    esac
+done
+
+fail() {
+    printf '%s\n' "$*" >&2
+    exit 1
+}
+
+dependencies=(python3 systemctl)
+if ! $uninstall; then
+    dependencies+=(quickshell sway)
+fi
+missing=()
+for executable in "${dependencies[@]}"; do
+    if ! command -v "$executable" >/dev/null; then
+        missing+=("$executable")
+    fi
+done
+if (( ${#missing[@]} )); then
+    fail "Faltan dependencias: ${missing[*]}. Consulta docs/INSTALACION.md."
+fi
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' ||
+    fail 'Se requiere Python 3.11 o posterior.'
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 case ${XDG_CONFIG_HOME:-} in
@@ -8,31 +47,169 @@ case ${XDG_CONFIG_HOME:-} in
 esac
 config_dir=$config_home/swayshell
 app=$config_dir/app
+cli=$HOME/.local/bin/swayshellctl
 unit_dir=$config_home/systemd/user
 legacy_unit=sway-bar.service
 unit=swayshell.service
+unit_path=$unit_dir/$unit
+sway_config=$config_home/sway/config
+legacy_sway_config=$HOME/.sway/config
 
-if [[ ( -e $app || -L $app ) && ! $app -ef $root ]]; then
-    printf 'El enlace de instalación ya existe y apunta a otra ubicación: %s\n' "$app" >&2
-    exit 1
+exists() {
+    [[ -e $1 || -L $1 ]]
+}
+
+owns_link() {
+    [[ -L $1 && ( $1 -ef $2 || $(readlink -- "$1") == "$2" ) ]]
+}
+
+owns_unit() {
+    [[ -f $unit_path && ! -L $unit_path ]] &&
+        { cmp -s -- "$root/systemd/$unit" "$unit_path" ||
+            matches_previous_unit; }
+}
+
+matches_previous_unit() {
+    # Identify copies left by older installers while preserving unrelated units.
+    grep -Fxq 'WorkingDirectory=%E/swayshell/app' "$unit_path" &&
+        grep -Fxq 'ExecStart=quickshell --no-color -p %E/swayshell/app/shell/shell.qml' "$unit_path"
+}
+
+ensure_directory() {
+    if [[ ! -d $1 ]]; then
+        ensure_directory "$(dirname -- "$1")"
+        install -d -m 700 -- "$1"
+    fi
+}
+
+edit_sway() {
+    python3 "$root/scripts/sway-autostart.py" "$@"
+}
+
+if $uninstall; then
+    # The active config may have changed since installation.
+    sway_configs=("$sway_config")
+    if [[ ! $legacy_sway_config -ef $sway_config && $legacy_sway_config != "$sway_config" ]]; then
+        sway_configs+=("$legacy_sway_config")
+    fi
+    for path in "${sway_configs[@]}"; do
+        edit_sway "$path" --uninstall --dry-run
+    done
+    if $dry_run; then
+        printf 'Se quitaría el autoarranque de %s, la unidad %s y los enlaces %s y %s si están gestionados.\n' \
+            "$sway_config" "$unit_path" "$app" "$cli"
+        exit 0
+    fi
+    if owns_unit; then
+        systemctl --user disable --now "$unit"
+    fi
+    for path in "${sway_configs[@]}"; do
+        edit_sway "$path" --uninstall
+    done
+    if owns_unit; then
+        rm -- "$unit_path"
+        systemctl --user daemon-reload
+    fi
+    if owns_link "$cli" "$root/bin/swayshellctl"; then rm -- "$cli"; fi
+    if owns_link "$app" "$root"; then rm -- "$app"; fi
+    printf 'Autoarranque y archivos de instalación retirados. Se conservan la configuración y el estado.\n'
+    exit 0
 fi
 
-# Prepare the runtime and migrate any legacy config before creating its destination.
-"$root/bin/swayshellctl" apply --if-missing
-install -d -m 700 -- "$config_dir" "$unit_dir"
-if [[ ! -e $app ]]; then
-    ln -s -- "$root" "$app"
+if exists "$legacy_sway_config"; then
+    sway_config=$legacy_sway_config
+fi
+for link in "$app" "$cli"; do
+    destination=$root
+    if [[ $link == "$cli" ]]; then destination=$root/bin/swayshellctl; fi
+    if exists "$link" && ! owns_link "$link" "$destination"; then
+        fail "Ya existe una ruta que no pertenece a este checkout: $link"
+    fi
+done
+if exists "$unit_path" && ! owns_unit; then
+    fail "Ya existe una unidad sin gestionar: $unit_path"
+fi
+edit_sway "$sway_config" --dry-run
+if exists "$unit_dir/$legacy_unit.d"; then
+    printf 'Aviso: revisa los overrides en %s. Se conservan y no se aplican a %s.\n' \
+        "$unit_dir/$legacy_unit.d" "$unit" >&2
+fi
+if $dry_run; then
+    printf 'Se prepararía %s y sus módulos, se crearía el enlace %s y se instalaría %s.\n' \
+        "$config_dir" "$cli" "$unit_path"
+    printf 'Se retiraría %s si existe y se configuraría el autoarranque en %s.\n' \
+        "$legacy_unit" "$sway_config"
+    exit 0
 fi
 
+# Check the manager before making changes, even when installing outside Sway.
+systemctl --user show-environment >/dev/null
 installed_units=$(systemctl --user list-unit-files --no-legend --no-pager)
-if [[ -e $unit_dir/$legacy_unit || -L $unit_dir/$legacy_unit ||
-      $installed_units =~ (^|$'\n')"$legacy_unit"[[:blank:]] ]]; then
-    systemctl --user disable --now "$legacy_unit"
-    rm -f -- "$unit_dir/$legacy_unit"
-    printf 'Unidad anterior deshabilitada: %s\n' "$legacy_unit" >&2
+running=false
+if systemctl --user is-active --quiet "$unit"; then
+    running=true
+else
+    # Migrate before creating the destination. On restart, ExecStartPre prepares it.
+    "$root/bin/swayshellctl" apply --if-missing
 fi
 
-install -m 644 -- "$root/systemd/$unit" "$unit_dir/$unit"
-systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK
+ensure_directory "$config_dir"
+ensure_directory "$config_dir/modules"
+ensure_directory "${cli%/*}"
+ensure_directory "$unit_dir"
+if ! exists "$app"; then ln -sT -- "$root" "$app"; fi
+if ! exists "$cli"; then ln -sT -- "$root/bin/swayshellctl" "$cli"; fi
+
+edit_sway "$sway_config"
+
+old_path=$unit_dir/$legacy_unit
+# A dangling wants/requires link may be invisible in list-unit-files.
+legacy_links=()
+for link in "$unit_dir"/*.wants/"$legacy_unit" "$unit_dir"/*.requires/"$legacy_unit"; do
+    if [[ -L $link ]]; then legacy_links+=("$link"); fi
+done
+if exists "$old_path" || (( ${#legacy_links[@]} )) ||
+    [[ $installed_units =~ (^|$'\n')"$legacy_unit"[[:blank:]] ]]; then
+    broken=false
+    for link in "$old_path" "${legacy_links[@]}"; do
+        if [[ -L $link && ! -e $link ]]; then broken=true; fi
+    done
+    if ! systemctl --user disable --now "$legacy_unit"; then
+        if ! $broken; then fail "No se pudo deshabilitar $legacy_unit."; fi
+        if systemctl --user is-active --quiet "$legacy_unit"; then
+            systemctl --user stop "$legacy_unit"
+        fi
+        if (( ${#legacy_links[@]} )); then rm -f -- "${legacy_links[@]}"; fi
+    fi
+    rm -f -- "$old_path"
+    printf 'Unidad anterior retirada: %s\n' "$legacy_unit" >&2
+fi
+
+if ! cmp -s -- "$root/systemd/$unit" "$unit_path"; then
+    temporary=$(mktemp -- "$unit_dir/.swayshell.service.XXXXXXXX")
+    trap 'rm -f -- "$temporary"' EXIT
+    install -m 644 -- "$root/systemd/$unit" "$temporary"
+    mv -fT -- "$temporary" "$unit_path"
+    trap - EXIT
+fi
+if [[ $installed_units =~ (^|$'\n')"$unit"[[:blank:]]+enabled(-runtime)?([[:blank:]]|$) ]]; then
+    # Retire the old target enablement. The Sway block starts the unit with its session environment.
+    systemctl --user disable "$unit"
+fi
 systemctl --user daemon-reload
-systemctl --user enable --now "$unit"
+
+in_sway=false
+if [[ -n ${WAYLAND_DISPLAY:-} && -n ${SWAYSOCK:-} ]]; then
+    in_sway=true
+    systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK
+fi
+if $running; then
+    systemctl --user restart "$unit"
+elif $in_sway; then
+    systemctl --user start "$unit"
+else
+    printf 'swayshell arrancará al iniciar sesión en Sway.\n'
+fi
+if [[ :$PATH: != *":${cli%/*}:"* ]]; then
+    printf 'Aviso: añade %s a PATH para usar swayshellctl por su nombre.\n' "${cli%/*}" >&2
+fi

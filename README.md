@@ -4,6 +4,20 @@ Barra de Sway basada en Quickshell para Fedora 45. La fase 1 ofrece espacios de
 trabajo por pantalla, reloj y calendario. La configuración se valida en Python
 y Quickshell observa el estado resuelto para aplicar cambios en vivo.
 
+## Instalar y actualizar
+
+Ejecuta `scripts/install.sh` desde una terminal de Sway al instalar y después
+de actualizar el checkout. El instalador comprueba las dependencias, enlaza
+`swayshellctl` en `~/.local/bin` y configura el arranque automático al iniciar
+sesión en Sway. Cierra antes cualquier instancia iniciada manualmente.
+Consulta los paquetes oficiales de Fedora, `--dry-run`, `--uninstall` y la
+recuperación en [la guía de instalación](docs/INSTALACION.md).
+
+**Cambio incompatible de IPC.** El destino `swaybar` pasó a llamarse
+`swayshell`. Actualiza las llamadas de tus scripts y atajos a
+`quickshell ipc … call swayshell …`. El alias obsoleto `sway-barctl` se
+mantiene para los comandos de la CLI.
+
 ## Arranque manual en Sway
 
 Desde la raíz del repositorio, con Quickshell y Python 3 instalados:
@@ -24,7 +38,8 @@ La CLI lee `${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/config.json` o usa
 [los valores por defecto](config/config.default.json). La CLI y la preparación
 del arranque copian la configuración y los módulos de `sway-bar` si el directorio
 `swayshell` aún no existe. El aviso aparece en stderr y el directorio original se
-conserva. Si `config.json` es un enlace, se copian sus datos a un archivo privado.
+conserva. Si `config.json` es un enlace válido, se copian sus datos a un archivo
+privado. Un enlace roto detiene la migración e indica qué archivo corregir.
 `sway-barctl` sigue funcionando como alias obsoleto de `swayshellctl`.
 
 El formato es JSON estricto. Cada sección del layout contiene listas de IDs,
@@ -51,7 +66,8 @@ reloj a la derecha:
   `0600`. Si la instancia responde por IPC antes del cambio, la CLI espera
   hasta cinco segundos a que confirme la revisión y restaura el estado
   anterior si vence el plazo. Una configuración inválida conserva la última
-  publicación. La CLI solo informa de los paquetes que falten.
+  publicación. Si se interrumpe una publicación con Ctrl+C, se restauran los
+  archivos previos. La CLI informa de los paquetes que falten.
 - `bin/swayshellctl restart` reinicia la unidad systemd del usuario.
 
 También puedes fijar posiciones parciales con
@@ -73,26 +89,12 @@ Al soltar, la barra ejecuta `swayshellctl move` con argumentos fijos. `Escape`
 cancela. Se desactiva con `"bar": {"dragReorder": false}` (por defecto `true`).
 La unidad systemd permite escribir en el directorio de configuración para
 guardar `config.json`. Los subdirectorios `app` y `modules` se montan en modo
-de solo lectura dentro del servicio. Si ya instalaste la unidad, vuelve a
-copiarla y ejecuta `systemctl --user daemon-reload`.
+de solo lectura dentro del servicio. Ejecuta `scripts/install.sh` después de
+actualizar para aplicar los cambios a la unidad.
 Detalles en [docs/MODULOS.md](docs/MODULOS.md#reordenar-con-el-ratón).
 
 Consulta [cómo crear un módulo](docs/MODULOS.md) y el
 [diseño de la barra](docs/DISENO.md).
-
-## Servicio de usuario
-
-Desde una terminal de Sway, ejecuta el instalador para enlazar este checkout
-desde el directorio XDG de configuración e instalar la unidad de usuario:
-
-```sh
-scripts/install.sh
-```
-
-Al actualizar una instalación anterior, el instalador detiene y deshabilita
-`sway-bar.service` y elimina su archivo del directorio de unidades del usuario.
-La unidad se vincula a `sway-session.target`. Cierra cualquier instancia que
-hayas iniciado manualmente antes de arrancar el servicio.
 
 ## Pruebas
 
