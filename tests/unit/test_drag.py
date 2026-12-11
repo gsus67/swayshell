@@ -219,7 +219,7 @@ ShellRoot {
 '''
 
 RECORDER = '''#!/bin/sh
-# Test double for sway-barctl: records its argument list, one per line.
+# Test double for swayshellctl: records its argument list, one per line.
 printf '%s\\n' "$@" > "$(dirname "$0")/arguments.txt"
 exit "${MOVE_EXIT:-0}"
 '''
@@ -262,7 +262,7 @@ class BarDragTests(unittest.TestCase):
                 "module qs.core\nsingleton Theme 1.0 Theme.qml\nBarDrag 1.0 BarDrag.qml\n"
                 "DragSource 1.0 DragSource.qml\n")
             (base / "shell/shell.qml").write_text(QML, encoding="utf-8")
-            recorder = base / "bin/sway-barctl"
+            recorder = base / "bin/swayshellctl"
             recorder.write_text(RECORDER, encoding="utf-8")
             recorder.chmod(recorder.stat().st_mode | stat.S_IXUSR)
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",

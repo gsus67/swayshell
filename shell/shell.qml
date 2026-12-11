@@ -119,7 +119,7 @@ ShellRoot {
             const state = Quickshell.env("XDG_STATE_HOME") || "";
             const home = Quickshell.env("HOME") || StandardPaths.writableLocation(StandardPaths.HomeLocation);
             return (state.startsWith("/") ? state : home + "/.local/state")
-                + "/sway-bar/resolved.json";
+                + "/swayshell/resolved.json";
         }
         watchChanges: true
         printErrors: false
@@ -143,13 +143,13 @@ ShellRoot {
                 panelHost.close();
                 root.runtime = candidate;
             } catch (error) {
-                console.warn("sway-bar: resolved.json inválido");
+                console.warn("swayshell: resolved.json inválido");
             }
         }
     }
 
     IpcHandler {
-        target: "swaybar"
+        target: "swayshell"
 
         function revision(): string {
             return root.runtime.revision || "";

@@ -37,7 +37,7 @@ Item {
         // with its child and refuses another owned instance without probing /proc.
         const runtime = Quickshell.env("XDG_RUNTIME_DIR");
         if (!runtime || runtime[0] !== "/") return;
-        child.command = ["/usr/bin/flock", "--nonblock", "--no-fork", runtime + "/sway-bar-nightlight.lock"]
+        child.command = ["/usr/bin/flock", "--nonblock", "--no-fork", runtime + "/swayshell-nightlight.lock"]
             .concat(Model.nightlightCommand(wlsunset.exists, targetTemperature));
         remaining = 16384; requested = true;
         child.running = true;

@@ -12,10 +12,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-CLI = runpy.run_path(str(Path(__file__).resolve().parents[2] / "bin/sway-barctl"))
-from swaybar.config import ConfigError, atomic_json, load_json, validate_config
-from swaybar.manifest import discover
-from swaybar.resolve import module_layout, resolve
+CLI = runpy.run_path(str(Path(__file__).resolve().parents[2] / "bin/swayshellctl"))
+from swayshell.config import ConfigError, atomic_json, load_json, validate_config
+from swayshell.manifest import discover
+from swayshell.resolve import module_layout, resolve
 
 ROOT = CLI["ROOT"]
 GLOBALS = CLI["main"].__globals__
@@ -89,15 +89,15 @@ class LayoutTests(unittest.TestCase):
     def test_cli_moves_orders_lists_and_preserves_bytes_on_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
-            config = directory / "config/sway-bar/config.json"
-            state = directory / "state/sway-bar/resolved.json"
+            config = directory / "config/swayshell/config.json"
+            state = directory / "state/swayshell/resolved.json"
             raw = {"modules": {"clock": {"settings": {"show-date": True}}}}
             atomic_json(config, raw)
             env = {"XDG_CONFIG_HOME": str(directory / "config"),
                    "XDG_STATE_HOME": str(directory / "state")}
 
             def command(*args):
-                with patch("sys.argv", ["sway-barctl", *args]), redirect_stdout(StringIO()) as output:
+                with patch("sys.argv", ["swayshellctl", *args]), redirect_stdout(StringIO()) as output:
                     result = CLI["main"]()
                 self.assertEqual(result, 0)
                 return output.getvalue()
@@ -162,13 +162,13 @@ class LayoutTests(unittest.TestCase):
             broken = directory / "modules"
             shutil.copytree(ROOT / "shell/modules", broken)
             (broken / "audio/module.json").write_text("{", encoding="utf-8")
-            config = directory / "config/sway-bar/config.json"
+            config = directory / "config/swayshell/config.json"
             atomic_json(config, {"layout": {"right": [["audio", "network", "clock"]]}})
             env = {"XDG_CONFIG_HOME": str(directory / "config"),
                    "XDG_STATE_HOME": str(directory / "state")}
 
             def command(*args):
-                with patch("sys.argv", ["sway-barctl", *args]), redirect_stdout(StringIO()) as output:
+                with patch("sys.argv", ["swayshellctl", *args]), redirect_stdout(StringIO()) as output:
                     self.assertEqual(CLI["main"](), 0)
                 return output.getvalue()
 

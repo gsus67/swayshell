@@ -9,9 +9,9 @@ ROOT = Path(__file__).resolve().parents[2]
 NODE = shutil.which("node")
 sys.path.insert(0, str(ROOT / "lib"))
 
-from swaybar.config import validate_config
-from swaybar.manifest import discover
-from swaybar.resolve import resolve
+from swayshell.config import validate_config
+from swayshell.manifest import discover
+from swayshell.resolve import resolve
 
 
 @unittest.skipUnless(NODE, "node requerido para probar los modelos JavaScript usados por QML")
