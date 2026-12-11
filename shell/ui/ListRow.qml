@@ -11,9 +11,8 @@ Item {
     property string detailIcon: ""
     property string contextLabel: ""
     property bool unavailable: false
-    readonly property bool badgeOnContextLine: unavailable && contextLabel !== ""
     property bool menuStyle: false
-    property bool caption: !menuStyle && (detail !== "" || detailIcon !== "")
+    property bool caption: !menuStyle && ((!unavailable && detail !== "") || detailIcon !== "")
     property color labelColor: caption ? Theme.muted : Theme.text
     opacity: unavailable ? Theme.disabledControlOpacity : 1
     implicitWidth: title.implicitWidth + subtitle.implicitWidth + leadingGlyph.implicitWidth + detailGlyph.implicitWidth + 3 * Theme.spacing
@@ -46,7 +45,7 @@ Item {
 
         anchors.left: leadingGlyph.right
         anchors.leftMargin: row.menuStyle ? Theme.spacing : row.icon ? Theme.spacing / 2 : 0
-        anchors.right: row.badgeOnContextLine ? detailGlyph.left : subtitle.left
+        anchors.right: subtitle.left
         anchors.rightMargin: row.menuStyle ? Theme.menuRowInset : Theme.spacing
         anchors.verticalCenter: parent.verticalCenter
         anchors.verticalCenterOffset: row.contextLabel ? -(context.implicitHeight + Theme.menuDetailGap) / 2 : 0
@@ -61,9 +60,8 @@ Item {
 
     Text {
         id: context
-        anchors { left: title.left; right: row.unavailable ? subtitle.left : title.right; top: title.bottom }
+        anchors { left: title.left; right: title.right; top: title.bottom }
         anchors.topMargin: Theme.menuDetailGap
-        anchors.rightMargin: row.unavailable ? Theme.spacing : 0
         visible: text !== ""
         text: row.contextLabel
         textFormat: Text.PlainText
@@ -77,10 +75,10 @@ Item {
         id: subtitle
 
         anchors.right: detailGlyph.left
-        anchors.rightMargin: row.unavailable ? Theme.menuRowInset : row.detailIcon ? Theme.spacing / 2 : 0
-        anchors.top: row.badgeOnContextLine ? context.top : undefined
-        anchors.verticalCenter: row.badgeOnContextLine ? undefined : parent.verticalCenter
-        text: row.menuStyle ? row.detail : Theme.plainText(row.detail, 80)
+        anchors.rightMargin: row.detailIcon ? Theme.spacing / 2 : 0
+        anchors.verticalCenter: parent.verticalCenter
+        visible: text !== ""
+        text: row.unavailable ? "" : row.menuStyle ? row.detail : Theme.plainText(row.detail, 80)
         textFormat: Text.PlainText
         color: row.menuStyle ? Theme.muted : Theme.text
         font.family: Theme.fontFamily
