@@ -30,11 +30,14 @@ con sus restricciones y el menú registra un aviso en el diario.
 `swayshellctl doctor` avisa si falta el ejecutable. Cualquier otro error de
 lanzamiento se muestra en el menú.
 
-La fila inferior siempre muestra Bloquear, Cerrar sesión y Apagar. Cada
-control queda deshabilitado si falta su herramienta. Cerrar sesión y apagar
-requieren volver a pulsar el mismo botón entre 400 ms y 5 segundos. Al cerrar
-el menú se cancela la confirmación. Mantener pulsado Intro o Enter cuenta
-como una sola pulsación.
+La fila inferior ofrece Bloquear, Cerrar sesión y Apagar. Cada control queda
+deshabilitado si falta su herramienta. Bloquear se ejecuta con un clic. Cerrar
+sesión y Apagar muestran una pregunta con los botones Confirmar y Cancelar en la
+misma fila. Cancelar recibe el foco inicial. Pulsa Tab para enfocar Confirmar
+y luego Intro o Enter, o haz clic en Confirmar. El botón acepta la confirmación
+entre 400 ms y 5 segundos después de abrir la pregunta. Esc cancela y mantiene
+abierto el menú. Cerrar el menú también cancela. Mantener pulsado Intro o Enter
+cuenta como una sola pulsación.
 
 El widget independiente `power` está desactivado por defecto. El menú carga
 su servicio de energía aunque ese widget esté desactivado. Las configuraciones

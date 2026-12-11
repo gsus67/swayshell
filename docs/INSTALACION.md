@@ -25,21 +25,33 @@ ruta personalizada mediante `--config`, haz que esa configuración incluya
 el bloque instalado. La primera modificación de un archivo existente deja
 una copia privada `config.swayshell.bak` junto a él.
 
-En Fedora, `/etc/sway/config` carga la barra predeterminada y puedes acabar
-con dos barras. Si usas `sway-config-fedora`, crea un archivo vacío llamado
+El instalador comenta los bloques de nivel superior `bar { … }` del archivo
+personal con el prefijo `#swayshell-disabled# `. Si quieres conservar tu barra
+al instalar, usa `scripts/install.sh --keep-original-bar`. La opción también
+restaura los bloques de barra que comentó una instalación anterior. Si el
+instalador detecta una orden `exec` o `exec_always` que lanza directamente
+`waybar`, `swaybar`, `eww` o `ags`, indica dónde revisarla. Esas órdenes y los
+paquetes se conservan.
+
+Si tu configuración carga `/etc/sway/config`, la barra predeterminada puede
+seguir apareciendo. Puedes desactivarla desde tu configuración personal.
+Si usas `sway-config-fedora`, crea un archivo vacío llamado
 `90-bar.conf` en `${XDG_CONFIG_HOME:-$HOME/.config}/sway/config.d/` para
 anular el fragmento de Fedora. Si ya tienes ese archivo, edítalo para quitar
 el arranque de la barra. Si la barra se define directamente en
 `/etc/sway/config`, sustituye la línea `include /etc/sway/config` en tu
-configuración personal por el contenido de ese archivo sin el bloque
-`bar { … }`. Conserva el bloque de swayshell y vuelve a iniciar sesión.
+configuración personal por el contenido de ese archivo y comenta el bloque
+`bar { … }` en tu copia. Conserva el bloque de autoarranque de swayshell.
 
 El bloque importa `WAYLAND_DISPLAY` y `SWAYSOCK` a systemd e inicia
 `swayshell.service` al entrar en Sway. Si ambas variables están definidas y
 `SWAYSOCK` apunta a un socket Unix, el instalador importa el entorno, limpia
 el estado de fallo del servicio y lo inicia o lo reinicia si ya está activo.
+Después ejecuta `swaymsg reload`. Usa `--no-reload` para aplazar la recarga.
+Si Waybar sigue abierto en la sesión, el instalador avisa y puedes cerrarlo
+manualmente.
 Fuera de Sway, el instalador prepara el arranque para el siguiente inicio de
-sesión. Con `--dry-run` muestra qué ocurriría.
+sesión. Con `--dry-run` muestra qué ocurriría sin escribir ni recargar Sway.
 
 ## Actualizar desde sway-bar
 
@@ -82,6 +94,11 @@ scripts/install.sh --uninstall --dry-run
 scripts/install.sh --uninstall
 ```
 
-La desinstalación retira el bloque de Sway y detiene y elimina la unidad
-instalada. También quita los enlaces a este repositorio. Conserva
-`config.json`, los módulos del usuario, el estado y las copias de seguridad.
+La desinstalación retira el bloque de autoarranque, quita los prefijos de
+los bloques de barra que comentó el instalador y detiene y elimina la unidad
+instalada. La barra se restaura incluso si ya retiraste el bloque de
+autoarranque. Si el archivo de Sway sigue tal como quedó tras instalar,
+recupera los bytes originales. Para aplicar la restauración en una sesión
+abierta, ejecuta `swaymsg reload`. La desinstalación también quita los enlaces
+a este repositorio y conserva `config.json`, los módulos del usuario, el
+estado y las copias de seguridad.

@@ -15,6 +15,8 @@ Rectangle {
     readonly property int inset: 8
     readonly property int rowHeight: 28
     readonly property var power: services?.power
+    readonly property string armedAction: power?.armedAction ?? ""
+    readonly property bool confirming: armedAction === "logout" || armedAction === "poweroff"
     readonly property string statusMessage: apps.loading ? I18n.t("startmenu.loading")
         : apps.failed ? I18n.t("startmenu.load_failed")
         : apps.entries.length === 0 ? I18n.t("startmenu.empty")
@@ -29,6 +31,14 @@ Rectangle {
     color: Theme.panelBackground
     border.color: Theme.muted
     border.width: 1
+    onConfirmingChanged: {
+        powerIndex = -1;
+        if (confirming)
+            cancelButton?.forceActiveFocus();
+        else
+            search?.forceActiveFocus();
+    }
+    Component.onCompleted: if (confirming) cancelButton.forceActiveFocus()
     Component.onDestruction: if (power?.armedAction) power.cancel()
 
     function launch(index: int): void {
@@ -54,7 +64,13 @@ Rectangle {
     function activateSelection(event: var): void {
         if (event.isAutoRepeat)
             return;
-        if (powerIndex < 0)
+        if (confirming) {
+            // The popup may lack active keyboard focus when the backdrop forwards keys.
+            if (confirmation.focus && confirmButton.focus)
+                confirmButton.clicked();
+            else if (confirmation.focus && cancelButton.focus)
+                cancelButton.clicked();
+        } else if (powerIndex < 0)
             launch(results.currentIndex);
         else
             powerButtons.itemAt(powerIndex)?.clicked();
@@ -68,7 +84,7 @@ Rectangle {
     }
 
     // The overlay receives keyboard events on Sway and forwards them here.
-    Keys.forwardTo: [search]
+    Keys.forwardTo: [confirming ? confirmation : search]
 
     Apps {
         id: apps
@@ -112,6 +128,7 @@ Rectangle {
             anchors.rightMargin: panel.inset
             verticalAlignment: TextInput.AlignVCenter
             focus: true
+            activeFocusOnPress: !panel.confirming
             clip: true
             selectByMouse: true
             color: Theme.text
@@ -121,7 +138,7 @@ Rectangle {
             font.pixelSize: 12
             Accessible.name: I18n.t("startmenu.search")
 
-            Keys.onEscapePressed: panel.dismiss()
+            Keys.onEscapePressed: event => { if (!event.isAutoRepeat) panel.dismiss(); }
             Keys.onDownPressed: {
                 panel.powerIndex = -1;
                 results.incrementCurrentIndex();
@@ -221,54 +238,127 @@ Rectangle {
             font: search.font
         }
 
-        Row {
-            spacing: 4
+        Item {
+            id: powerRow
 
-            Repeater {
-                id: powerButtons
+            readonly property int spacing: 4
+            readonly property real slotWidth: Math.max(0, (width - 2 * spacing) / 3)
+            width: parent.width
+            height: panel.rowHeight
 
-                model: [
-                    {action: "lock", label: I18n.t("startmenu.lock")},
-                    {action: "logout", label: I18n.t("startmenu.logout")},
-                    {action: "poweroff", label: I18n.t("startmenu.poweroff")}
-                ]
+            Row {
+                anchors.fill: parent
+                spacing: powerRow.spacing
+                visible: !panel.confirming
 
-                IconButton {
-                    required property int index
-                    required property var modelData
-                    interactive: !!panel.power?.can(modelData.action) && !panel.power.busy
-                    opacity: interactive ? 1 : 0.5
-                    compact: true
-                    contentColor: Theme.text
-                    border.width: panel.powerIndex === index ? 1 : 0
-                    border.color: Theme.accent
-                    height: panel.rowHeight
-                    radius: 0
-                    label: modelData.label
-                    urgent: panel.power?.armedAction === modelData.action
-                    onClicked: {
-                        if (!interactive)
-                            return;
-                        const action = modelData.action;
-                        if (action !== "lock" && panel.power.armedAction !== action)
-                            panel.power.arm(action);
-                        else
-                            panel.power.execute(action);
+                Repeater {
+                    id: powerButtons
+
+                    model: [
+                        {action: "lock", label: I18n.t("startmenu.lock")},
+                        {action: "logout", label: I18n.t("startmenu.logout")},
+                        {action: "poweroff", label: I18n.t("startmenu.poweroff")}
+                    ]
+
+                    PowerButton {
+                        required property int index
+                        required property var modelData
+                        interactive: !!panel.power?.can(modelData.action) && !panel.power.busy
+                        border.width: panel.powerIndex === index ? 1 : 0
+                        label: modelData.label
+                        onClicked: {
+                            if (!interactive || panel.confirming)
+                                return;
+                            const action = modelData.action;
+                            if (action === "lock")
+                                panel.power.execute(action);
+                            else
+                                panel.power.arm(action);
+                        }
+                    }
+                }
+            }
+
+            FocusScope {
+                id: confirmation
+
+                anchors.fill: parent
+                visible: panel.confirming
+
+                function moveFocus(event: var): void {
+                    if (!event.isAutoRepeat)
+                        (focus && cancelButton.focus ? confirmButton : cancelButton).forceActiveFocus();
+                }
+
+                Keys.onTabPressed: event => moveFocus(event)
+                Keys.onBacktabPressed: event => moveFocus(event)
+                Keys.onReturnPressed: event => panel.activateSelection(event)
+                Keys.onEnterPressed: event => panel.activateSelection(event)
+                Keys.onEscapePressed: event => { if (!event.isAutoRepeat) cancelButton.clicked(); }
+
+                Row {
+                    anchors.fill: parent
+                    spacing: powerRow.spacing
+
+                    // Confirm occupies the Lock slot, away from both actions that open this row.
+                    PowerButton {
+                        id: confirmButton
+
+                        label: I18n.t("startmenu.confirm")
+                        interactive: !!panel.power?.can(panel.armedAction) && !panel.power.busy
+                        urgent: true
+                        Keys.enabled: false
+                        border.width: confirmation.focus && focus ? 1 : 0
+                        onClicked: if (interactive && panel.confirming) panel.power.execute(panel.armedAction)
+                    }
+
+                    Text {
+                        width: powerRow.slotWidth
+                        height: powerRow.height
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        text: panel.armedAction === "logout" ? I18n.t("startmenu.confirm_logout")
+                            : I18n.t("startmenu.confirm_poweroff")
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: Theme.warning
+                        font: search.font
+                    }
+
+                    PowerButton {
+                        id: cancelButton
+
+                        label: I18n.t("startmenu.cancel")
+                        Keys.enabled: false
+                        border.width: confirmation.focus && focus ? 1 : 0
+                        onClicked: if (panel.confirming) panel.power.cancel()
                     }
                 }
             }
         }
 
         Text {
-            visible: text.length > 0
             width: parent.width
-            text: panel.power?.armedAction === "logout" ? I18n.t("startmenu.confirm_logout")
-                : panel.power?.armedAction === "poweroff" ? I18n.t("startmenu.confirm_poweroff")
-                : (panel.power?.message ?? "")
+            height: Math.ceil(messageMetrics.height)
+            text: panel.power?.message ?? ""
             textFormat: Text.PlainText
             elide: Text.ElideRight
             color: Theme.muted
             font: search.font
         }
+    }
+
+    FontMetrics { id: messageMetrics; font: search.font }
+
+    component PowerButton: IconButton {
+        width: powerRow.slotWidth
+        height: powerRow.height
+        activeFocusOnTab: false
+        opacity: interactive ? 1 : 0.5
+        clip: true
+        compact: true
+        contentColor: Theme.text
+        border.color: Theme.accent
+        radius: 0
     }
 }
