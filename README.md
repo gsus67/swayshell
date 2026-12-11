@@ -1,27 +1,84 @@
 # swayshell
 
-Barra de Sway basada en Quickshell para Fedora 45. La fase 1 ofrece espacios de
-trabajo por pantalla, reloj y calendario. La configuración se valida en Python
-y Quickshell observa el estado resuelto para aplicar cambios en vivo.
+swayshell es un shell de escritorio modular para Sway en Fedora, antes llamado
+`sway-bar`. Toda la interfaz, desde la barra hasta los paneles desplegables,
+está hecha con Quickshell. Con la barra en la parte superior, cada panel se
+abre debajo del icono que lo activa. Si colocas la barra abajo, el panel se
+abre hacia arriba. Los módulos se pueden activar, desactivar y reordenar en
+vivo.
+
+## Qué incluye
+
+| Componente | Funciones |
+| --- | --- |
+| Barra | Espacios de trabajo por pantalla (`workspaces`), reloj con calendario (`clock`) y reordenación de módulos con el ratón. |
+| Ajustes rápidos (`quicksettings`) | Wi-Fi, Bluetooth, luz nocturna, volumen, salida de audio, brillo, batería y acciones de sesión, según el equipo y las herramientas disponibles. |
+| Menú de inicio (`startmenu`) | Búsqueda por nombre, nombre genérico o palabras clave y lanzamiento de aplicaciones instaladas a partir de sus archivos `.desktop`. |
+| Controles individuales | Audio (`audio`), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`) y energía (`power`). El panel de red puede activar perfiles Wi-Fi ya guardados. |
+| Monitorización | CPU (`cpu`), memoria (`memory`), GPU (`gpu`) y temperatura de CPU (`temperature`). |
+
+La configuración predeterminada activa los espacios de trabajo y el reloj.
+Para añadir el menú de inicio y los ajustes rápidos, ejecuta
+`swayshellctl enable startmenu quicksettings` después de instalar.
+
+En el menú de inicio, Bloquear se ejecuta directamente. Cerrar sesión y
+Apagar piden confirmación con los botones Confirmar y Cancelar. Los ajustes
+rápidos también piden confirmación para cerrar sesión y apagar. El módulo
+independiente de energía pide confirmación también al reiniciar. Consulta
+[la guía del menú de inicio](docs/STARTMENU.md).
 
 ## Instalar y actualizar
 
-Ejecuta `scripts/install.sh` desde una terminal de Sway al instalar y después
-de actualizar el repositorio local. El instalador comprueba las dependencias, enlaza
-`swayshellctl` en `~/.local/bin` y configura el arranque automático al iniciar
-sesión en Sway. Cierra antes cualquier instancia iniciada manualmente.
-Desde una sesión de Sway activa, también inicia o reinicia el servicio al instalar.
-Consulta los paquetes oficiales de Fedora, `--dry-run`, `--uninstall` y la
-recuperación en [la guía de instalación](docs/INSTALACION.md).
+Instala `quickshell`, `sway` y `python3` desde los repositorios oficiales
+`fedora` y `updates`. Se requiere Python 3.11 o posterior y un gestor de
+usuario de systemd disponible. El menú de inicio requiere además
+`python3-gobject-base` y `glib2`. Entre los paquetes opcionales de ajustes
+rápidos están `NetworkManager`, `bluez`, `brightnessctl` y, para la luz
+nocturna, `wlsunset` o `gammastep`. Usa los repositorios oficiales de
+Fedora también para estas dependencias.
 
-**Cambio incompatible de IPC.** El destino `swaybar` pasó a llamarse
-`swayshell`. Actualiza las llamadas de tus scripts y atajos a
-`quickshell ipc … call swayshell …`. El alias obsoleto `sway-barctl` se
-mantiene para los comandos de la CLI.
+Desde la raíz del repositorio, en una terminal de Sway, ejecuta estos
+comandos. Cierra antes cualquier instancia iniciada manualmente.
+
+```sh
+scripts/install.sh --dry-run
+scripts/install.sh
+```
+
+El instalador enlaza `swayshellctl` en `~/.local/bin` y añade un bloque a la
+configuración personal de Sway para iniciar automáticamente
+`swayshell.service` al entrar en la sesión. En una sesión activa de Sway,
+también inicia o reinicia el servicio. Vuelve a ejecutar el instalador
+después de actualizar el repositorio local.
+
+### Barra original y desinstalación
+
+El instalador desactiva de forma reversible los bloques `bar { … }` de
+nivel superior de la configuración personal de Sway, comentándolos con
+`#swayshell-disabled#`. Usa `scripts/install.sh --keep-original-bar` para
+conservar la barra original o recuperar los bloques comentados por una
+instalación anterior. Si la barra se inicia desde un archivo incluido,
+como la configuración de Fedora, consulta [la guía de instalación](docs/INSTALACION.md).
+
+```sh
+scripts/install.sh --uninstall --dry-run
+scripts/install.sh --uninstall
+```
+
+La desinstalación retira el autoarranque y el servicio de swayshell,
+restaura los bloques de la barra que desactivó el instalador y conserva
+los paquetes instalados. Para aplicar la restauración en una sesión de
+Sway abierta, ejecuta `swaymsg reload`.
+
+Si actualizas desde `sway-bar`, consulta
+[la migración de configuración y del destino IPC](docs/INSTALACION.md#actualizar-desde-sway-bar).
+El comando antiguo `sway-barctl` sigue disponible como alias de
+`swayshellctl`.
 
 ## Arranque manual en Sway
 
-Desde la raíz del repositorio, con Quickshell y Python 3 instalados:
+Para arrancar desde la raíz del repositorio en una sesión de Sway,
+con el servicio detenido, ejecuta estos comandos.
 
 ```sh
 bin/swayshellctl doctor
@@ -35,77 +92,45 @@ También puedes abrirlo desde la misma sesión con
 
 ## Configuración
 
-La CLI lee `${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/config.json` o usa
-[los valores por defecto](config/config.default.json). La CLI y la preparación
-del arranque copian la configuración y los módulos de `sway-bar` si el directorio
-`swayshell` aún no existe. El aviso aparece en stderr y el directorio original se
-conserva. Si `config.json` es un enlace válido, se copian sus datos a un archivo
-privado. Un enlace roto detiene la migración e indica qué archivo corregir.
-`sway-barctl` sigue funcionando como alias obsoleto de `swayshellctl`.
+La configuración se guarda en
+`${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/config.json`. Consulta
+[la configuración predeterminada](config/config.default.json) para ver el
+formato. El español (`es`) es el idioma principal y predeterminado de la
+interfaz y de la CLI. Puedes cambiar a inglés (`en`) con
+`swayshellctl set lang en` y volver con `swayshellctl set lang es`.
 
-El formato es JSON estricto. Cada sección de `layout` contiene listas de IDs,
-una por isla. Este ejemplo coloca los espacios de trabajo a la izquierda y el
-reloj a la derecha:
+- `swayshellctl list` muestra el estado, la posición y las dependencias de los
+  módulos.
+- `swayshellctl enable <id>` y `swayshellctl disable <id>` cambian la activación
+  de uno o varios módulos.
+- `swayshellctl move <id> <sección>` cambia la posición de un módulo. También
+  puedes [reordenarlo con el ratón](docs/MODULOS.md#reordenar-con-el-ratón).
+- `swayshellctl apply` valida y aplica los cambios hechos en `config.json`.
+- `swayshellctl restart` reinicia el servicio de usuario.
 
-```json
-{
-  "version": 1,
-  "lang": "es",
-  "bar": {"position": "top", "height": 26, "margin": 4},
-  "layout": {"left": [["workspaces"]], "center": [], "right": [["clock"]]},
-  "modules": {"clock": {"enabled": true, "settings": {"show-date": true}}}
-}
-```
+## Hoja de ruta
 
-- `bin/swayshellctl list [--json]` muestra el estado, la sección, el índice, el orden y los paquetes de cada módulo.
-- `bin/swayshellctl move <id> <left|center-left|center|center-right|right> [--before ID|--after ID|--index N] [--new-island]`
-  guarda y aplica su posición; sin opción lo añade al final. El índice empieza
-  en cero e incluye módulos desactivados y módulos configurados con un manifiesto inválido.
-  No cambia la activación ni los ajustes.
-- `bin/swayshellctl enable <id> [<id> ...]` y `disable <id> [<id> ...]` guardan los cambios y los aplican juntos.
-- `bin/swayshellctl set lang en` cambia la interfaz y la CLI a inglés.
-  Ejecuta `bin/swayshellctl set lang es` para volver a español, el idioma
-  predeterminado. La CLI rechaza otros valores de `set lang`. Si el archivo de
-  configuración contiene un idioma inválido o falta una traducción, se usa el
-  español.
-- `bin/swayshellctl apply` valida la configuración y publica
-  `${XDG_STATE_HOME:-$HOME/.local/state}/swayshell/resolved.json` con permisos
-  `0600`. Si la instancia responde por IPC antes del cambio, la CLI espera
-  hasta cinco segundos a que confirme la revisión y restaura el estado
-  anterior si vence el plazo. Una configuración inválida conserva la última
-  publicación. Si se interrumpe una publicación con Ctrl+C, se restauran los
-  archivos previos. La CLI informa de los paquetes que falten.
-- `bin/swayshellctl restart` reinicia la unidad systemd del usuario.
+**PLANIFICADO.** Estas ampliaciones están pendientes de implementación.
 
-También puedes fijar posiciones parciales con
-`"modules": {"clock": {"section": "center", "order": 0}}`: ambos campos son
-opcionales, el orden admite enteros no negativos y los empates se resuelven de
-forma determinista. Los módulos restantes conservan su posición o sección del
-manifiesto. El reloj está centrado por defecto y el centro admite varios módulos.
+- Organizar el menú de inicio por categorías al estilo de Omarchy.
+- Unificar el tema y la apariencia de la barra, los paneles y los menús.
+- Ampliar la gestión de red desde el panel.
+- Incorporar una sección Gaming con vías oficiales de instalación.
+- Instalar y quitar aplicaciones desde el shell.
 
-El estilo predefinido `bar.look: "omarchy"` muestra una barra transparente y monoespaciada.
-Cuando omites `bar.look` y configuras `bar.style`, `bar.color` o `bar.opacity`,
-se aplica Catppuccin para conservar esos ajustes. También puedes elegir
-`bar.look: "catppuccin"` explícitamente.
-Aplica los cambios con `swayshellctl apply`.
+## Documentación
 
-Los módulos también se reordenan con el ratón: mantén pulsado uno y arrástralo
-(umbral de 6 px). Un clic corto sigue abriendo el panel. Un fantasma
-semitransparente y una línea indican en cuál de las cinco secciones caerá.
-Al soltar, la barra ejecuta `swayshellctl move` con argumentos fijos. `Escape`
-cancela. Se desactiva con `"bar": {"dragReorder": false}` (por defecto `true`).
-La unidad systemd permite escribir en el directorio de configuración para
-guardar `config.json`. Los subdirectorios `app` y `modules` se montan en modo
-de solo lectura dentro del servicio. Ejecuta `scripts/install.sh` después de
-actualizar para aplicar los cambios a la unidad.
-Detalles en [docs/MODULOS.md](docs/MODULOS.md#reordenar-con-el-ratón).
-
-Consulta [cómo crear un módulo](docs/MODULOS.md) y el
-[diseño de la barra](docs/DISENO.md).
+- [Instalación, actualización, recuperación y desinstalación](docs/INSTALACION.md)
+- [Menú de inicio, búsqueda y acciones de sesión](docs/STARTMENU.md)
+- [Módulos, disposición, estilos y traducciones](docs/MODULOS.md)
+- [Diseño y arquitectura de swayshell](docs/DISENO.md)
 
 ## Pruebas
 
-Ejecuta `python -m unittest` desde la raíz. La prueba de humo de fase 0
-queda en [tests/smoke/](tests/smoke/). En Sway, comprueba la activación y
-desactivación en vivo, la selección de espacios por pantalla y el cierre del
-calendario con Esc y con clic fuera.
+Ejecuta las pruebas desde la raíz del repositorio.
+
+```sh
+python3 -m unittest discover -s tests/unit -t .
+node tests/unit/layout.test.js
+node tests/unit/drag.test.js
+```
