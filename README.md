@@ -7,9 +7,10 @@ y Quickshell observa el estado resuelto para aplicar cambios en vivo.
 ## Instalar y actualizar
 
 Ejecuta `scripts/install.sh` desde una terminal de Sway al instalar y después
-de actualizar el checkout. El instalador comprueba las dependencias, enlaza
+de actualizar el repositorio local. El instalador comprueba las dependencias, enlaza
 `swayshellctl` en `~/.local/bin` y configura el arranque automático al iniciar
 sesión en Sway. Cierra antes cualquier instancia iniciada manualmente.
+Desde una sesión de Sway activa, también inicia o reinicia el servicio al instalar.
 Consulta los paquetes oficiales de Fedora, `--dry-run`, `--uninstall` y la
 recuperación en [la guía de instalación](docs/INSTALACION.md).
 
@@ -42,13 +43,14 @@ conserva. Si `config.json` es un enlace válido, se copian sus datos a un archiv
 privado. Un enlace roto detiene la migración e indica qué archivo corregir.
 `sway-barctl` sigue funcionando como alias obsoleto de `swayshellctl`.
 
-El formato es JSON estricto. Cada sección del layout contiene listas de IDs,
+El formato es JSON estricto. Cada sección de `layout` contiene listas de IDs,
 una por isla. Este ejemplo coloca los espacios de trabajo a la izquierda y el
 reloj a la derecha:
 
 ```json
 {
   "version": 1,
+  "lang": "es",
   "bar": {"position": "top", "height": 26, "margin": 4},
   "layout": {"left": [["workspaces"]], "center": [], "right": [["clock"]]},
   "modules": {"clock": {"enabled": true, "settings": {"show-date": true}}}
@@ -61,6 +63,11 @@ reloj a la derecha:
   en cero e incluye módulos desactivados y módulos configurados con un manifiesto inválido.
   No cambia la activación ni los ajustes.
 - `bin/swayshellctl enable <id> [<id> ...]` y `disable <id> [<id> ...]` guardan los cambios y los aplican juntos.
+- `bin/swayshellctl set lang en` cambia la interfaz y la CLI a inglés.
+  Ejecuta `bin/swayshellctl set lang es` para volver a español, el idioma
+  predeterminado. La CLI rechaza otros valores de `set lang`. Si el archivo de
+  configuración contiene un idioma inválido o falta una traducción, se usa el
+  español.
 - `bin/swayshellctl apply` valida la configuración y publica
   `${XDG_STATE_HOME:-$HOME/.local/state}/swayshell/resolved.json` con permisos
   `0600`. Si la instancia responde por IPC antes del cambio, la CLI espera
@@ -73,14 +80,14 @@ reloj a la derecha:
 También puedes fijar posiciones parciales con
 `"modules": {"clock": {"section": "center", "order": 0}}`: ambos campos son
 opcionales, el orden admite enteros no negativos y los empates se resuelven de
-forma determinista. Los módulos restantes conservan su layout o sección del
+forma determinista. Los módulos restantes conservan su posición o sección del
 manifiesto. El reloj está centrado por defecto y el centro admite varios módulos.
 
-El preset `bar.look: "omarchy"` muestra una barra transparente y monoespaciada.
+El estilo predefinido `bar.look: "omarchy"` muestra una barra transparente y monoespaciada.
 Cuando omites `bar.look` y configuras `bar.style`, `bar.color` o `bar.opacity`,
 se aplica Catppuccin para conservar esos ajustes. También puedes elegir
 `bar.look: "catppuccin"` explícitamente.
-Los presets se aplican con `swayshellctl apply`.
+Aplica los cambios con `swayshellctl apply`.
 
 Los módulos también se reordenan con el ratón: mantén pulsado uno y arrástralo
 (umbral de 6 px). Un clic corto sigue abriendo el panel. Un fantasma

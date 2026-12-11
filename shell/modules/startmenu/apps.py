@@ -1,0 +1,136 @@
+"""Discover launchable desktop entries for the start menu."""
+
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import unicodedata
+
+from gi.repository import GioUnix, GLib
+
+
+GROUP = "Desktop Entry"
+MAX_FILE_BYTES = 256 * 1024
+HIDDEN = object()
+FILTERED = object()
+
+
+def application_directories(environment):
+    home = Path(environment.get("HOME") or Path.home())
+    data_home = Path(environment.get("XDG_DATA_HOME", ""))
+    if not data_home.is_absolute():
+        data_home = home / ".local/share"
+    data_dirs = environment.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    roots = (data_home, *(Path(directory) for directory in data_dirs.split(":")))
+    return tuple(dict.fromkeys(root / "applications" for root in roots
+                               if root.is_absolute() and ".." not in root.parts))
+
+
+def read_key_file(name, directory_fd):
+    # Pin the target before opening it for reading, even if the link is changed.
+    fd = os.open(name, os.O_PATH, dir_fd=directory_fd)
+    try:
+        metadata = os.fstat(fd)
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > MAX_FILE_BYTES:
+            return None
+        with open(f"/proc/self/fd/{fd}", "rb") as stream:
+            data = stream.read(MAX_FILE_BYTES + 1)
+    finally:
+        os.close(fd)
+    if len(data) > MAX_FILE_BYTES or b"\0" in data:
+        return None
+    key_file = GLib.KeyFile()
+    key_file.load_from_data(data.decode("utf-8"), len(data), GLib.KeyFileFlags.KEEP_TRANSLATIONS)
+    return key_file if key_file.get_start_group() == GROUP else None
+
+
+def optional(read, key, *args, default=None):
+    try:
+        return read(GROUP, key, *args)
+    except GLib.Error as error:
+        if error.matches(GLib.key_file_error_quark(), GLib.KeyFileError.KEY_NOT_FOUND):
+            return default
+        raise
+
+
+def visible_on(key_file, desktops):
+    only = optional(key_file.get_string_list, "OnlyShowIn")
+    excluded = optional(key_file.get_string_list, "NotShowIn", default=[])
+    for desktop in desktops:
+        if only is not None and desktop in only:
+            return True
+        if desktop in excluded:
+            return False
+    return only is None
+
+
+def plain_text(value):
+    return "".join(char for char in value
+                   if unicodedata.category(char) not in {"Cc", "Cf", "Cs", "Zl", "Zp"}).strip()[:160]
+
+
+def application(name, directory_fd, path, desktops, language):
+    try:
+        path.encode("utf-8")
+        key_file = read_key_file(name, directory_fd)
+        if key_file is None:
+            return None
+        # Hidden entries can consist of just this key and mask lower-priority copies.
+        if optional(key_file.get_boolean, "Hidden"):
+            return HIDDEN
+        display_name = plain_text(key_file.get_locale_string(GROUP, "Name", language))
+        if not display_name:
+            return None
+
+        if (not optional(key_file.get_string, "Exec", default="").strip()
+                and not optional(key_file.get_boolean, "DBusActivatable")):
+            return None
+        # GIO validates Type, Exec and TryExec with the same parser used to launch.
+        GioUnix.DesktopAppInfo.new_from_keyfile(key_file)
+        generic = optional(key_file.get_locale_string, "GenericName", language, default="")
+        keyword_locale = key_file.get_locale_for_key(GROUP, "Keywords", language)
+        keywords = optional(key_file.get_string_list, f"Keywords[{keyword_locale}]") if keyword_locale else None
+        if keywords is None:
+            keywords = optional(key_file.get_string_list, "Keywords", default=[])
+        if optional(key_file.get_boolean, "NoDisplay") or not visible_on(key_file, desktops):
+            return FILTERED
+        return {"name": display_name, "generic": plain_text(generic),
+                "keywords": [plain_text(word) for word in keywords[:64]], "path": path}
+    except (GLib.Error, OSError, TypeError, UnicodeError):
+        return None
+
+
+def discover(environment, language=None):
+    desktops = (environment.get("XDG_CURRENT_DESKTOP") or "sway").split(":")
+    seen = set()
+    entries = []
+    for root in application_directories(environment):
+        try:
+            # XDG roots may be symlinked, but fwalk must skip links to nested directories.
+            root = root.resolve(strict=True)
+        except (OSError, RuntimeError):
+            continue
+        try:
+            for directory, subdirs, names, directory_fd in os.fwalk(root, follow_symlinks=False):
+                subdirs.sort()
+                for name in sorted(names):
+                    if not name.endswith(".desktop"):
+                        continue
+                    path = Path(directory, name)
+                    desktop_id = "-".join(path.relative_to(root).parts)
+                    if desktop_id in seen:
+                        continue
+                    entry = application(name, directory_fd, str(path), desktops, language)
+                    if entry is None:
+                        continue
+                    seen.add(desktop_id)
+                    if entry is not HIDDEN and entry is not FILTERED:
+                        entries.append(entry)
+        except OSError:
+            continue
+    return sorted(entries, key=lambda item: (item["name"].casefold(), item["path"]))
+
+
+if __name__ == "__main__":
+    print(json.dumps(discover(os.environ, sys.argv[1] if len(sys.argv) > 1 else None)))

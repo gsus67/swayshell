@@ -256,11 +256,13 @@ class BarDragTests(unittest.TestCase):
             core = base / "shell/core"
             core.mkdir(parents=True)
             (base / "bin").mkdir()
-            for name in ("BarDrag.qml", "DragModel.js", "DragSource.qml", "Theme.qml"):
+            for name in ("BarDrag.qml", "DragModel.js", "DragSource.qml", "I18n.qml",
+                         "Resolved.js", "Theme.qml"):
                 shutil.copy(ROOT / "shell/core" / name, core / name)
+            (base / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
             (core / "qmldir").write_text(
                 "module qs.core\nsingleton Theme 1.0 Theme.qml\nBarDrag 1.0 BarDrag.qml\n"
-                "DragSource 1.0 DragSource.qml\n")
+                "singleton I18n 1.0 I18n.qml\nDragSource 1.0 DragSource.qml\n")
             (base / "shell/shell.qml").write_text(QML, encoding="utf-8")
             recorder = base / "bin/swayshellctl"
             recorder.write_text(RECORDER, encoding="utf-8")
@@ -301,6 +303,7 @@ class BarDragTests(unittest.TestCase):
             self.assertEqual(actual["dropMoves"], [["move", "clock", "center", "--before", "cpu"]])
             self.assertEqual(actual["afterPhase"], "idle")
             self.assertIn("SAVE_ERROR true", output)
+            self.assertIn("swayshell: move terminó con código 1", output)
             deadline = time.monotonic() + 3
             recorded = base / "bin/arguments.txt"
             while not recorded.exists() and time.monotonic() < deadline:

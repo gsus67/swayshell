@@ -8,7 +8,7 @@ BarModule {
     readonly property var quickSettings: QuickSettings
     available: quickSettings.hasControls
     icon: Icons.glyph("active")
-    tooltip: "Ajustes rápidos"
+    tooltip: I18n.t("module.quicksettings.name")
 
     Component.onCompleted: {
         quickSettings.attach(services);

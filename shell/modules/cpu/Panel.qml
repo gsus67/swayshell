@@ -22,8 +22,8 @@ Item {
             id: contents
             width: parent.width
             spacing: Theme.spacing
-        ListRow { width: parent.width; label: "CPU total"; detail: monitor && monitor.available ? monitor.percent + "%" : "—" }
-        ListRow { width: parent.width; label: "Carga 1 / 5 / 15 min"; detail: monitor && monitor.load ? monitor.load.map(value => value.toFixed(2)).join(" / ") : "—" }
+        ListRow { width: parent.width; label: I18n.t("cpu.total"); detail: monitor && monitor.available ? monitor.percent + "%" : "—" }
+        ListRow { width: parent.width; label: I18n.t("cpu.load"); detail: monitor && monitor.load ? monitor.load.map(value => value.toFixed(2)).join(" / ") : "—" }
         Repeater {
             model: monitor ? monitor.cores.filter(row => row.name !== "cpu") : []
             ListRow {

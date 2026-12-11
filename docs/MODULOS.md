@@ -47,8 +47,8 @@ entre 0 y 2147483647) en su entrada de `modules` de `config.json`:
              "workspaces": {"section": "center", "order": 1}}}
 ```
 
-Los overrides son parciales: ambos campos son opcionales. Sin override se
-conserva la posición del layout de islas, si aparece allí; en otro caso se usa
+Ambos campos son opcionales. Si el módulo figura en las islas y no tiene
+ajustes de posición, conserva su sitio. En otro caso se usa
 `defaultSection` del manifiesto. Al declarar `layout`, sus secciones omitidas
 se consideran vacías, sin copiar secciones del layout predeterminado. Sin
 `layout` se usa el predeterminado, con el reloj en el centro. Los módulos
@@ -56,7 +56,7 @@ restantes se añaden por ID a su sección predeterminada.
 
 El orden es ascendente. Se permiten órdenes iguales: se desempata por el
 índice original de la sección y luego por ID, sin depender del orden de
-descubrimiento. Un override de posición extrae el módulo a su propia isla;
+descubrimiento. Un ajuste de posición extrae el módulo a su propia isla;
 las islas restantes conservan sus miembros adyacentes. Un `section` sin `order`
 que cambia de sección coloca el módulo al final de la sección destino, en su
 propia isla y sin partir las ajenas. Los extremos se alinean con los bordes
@@ -86,7 +86,7 @@ con `right: [["audio","network"],["battery"]]`,
 después de ella, sin partirla); con `--index` exige un límite entre islas.
 Las islas del destino y del origen conservan sus demás miembros. `--before` y
 `--after` exigen otro ID conocido en la sección destino; las tres opciones son
-excluyentes. El resultado se escribe en `layout` y se eliminan los overrides
+excluyentes. El resultado se escribe en `layout` y se eliminan los ajustes
 `section`/`order` de todos los módulos (el nuevo `layout` ya los incorpora);
 solo se listan los módulos que lo necesitan: los que siguen en su sección por
 defecto no se congelan. No activa módulos ni cambia sus ajustes. `list` muestra
@@ -139,14 +139,14 @@ destino real para poder crear el archivo temporal y reemplazar el destino
 atómicamente. Consulta la ruta con
 `readlink -f "${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/config.json"`.
 Si el destino queda fuera de la ruta escribible de la unidad, añade su
-directorio a un override con `systemctl --user edit swayshell.service`.
+directorio a un archivo de ajustes con `systemctl --user edit swayshell.service`.
 
 ```ini
 [Service]
 ReadWritePaths="/ruta/absoluta/al/directorio-del-config"
 ```
 
-Reinicia la unidad con `bin/swayshellctl restart` para aplicar el override.
+Reinicia la unidad con `bin/swayshellctl restart` para aplicar el ajuste.
 
 ## Espacios de trabajo
 
@@ -188,7 +188,7 @@ Por cada campo ausente o inválido usa `#e8eff7` para primer plano y
 `#ffffff` para acento. Aplica otra vez la configuración tras cambiar el
 tema de Omarchy. Los paneles siguen usando el tema indicado por `theme`.
 
-Catppuccin conserva el aspecto anterior. Con ese preset, `bar.style`
+Catppuccin conserva el aspecto anterior. Con ese estilo, `bar.style`
 admite `islands` (predeterminado) y `flat`:
 
 ```json
@@ -201,7 +201,7 @@ con un único fondo, sin radios ni márgenes exteriores; agrupa los módulos de
 cada sección sin islas separadas. En este estilo se ignora `bar.margin`,
 pero se conserva su valor para volver a `islands`. Los paneles se pegan al
 borde interior de la barra (debajo si está arriba, encima si está abajo).
-`bar.height`, la posición y las cinco secciones se aplican a todos los presets.
+`bar.height`, la posición y las cinco secciones se aplican a todos los estilos.
 
 `bar.height` tiene un valor inicial de 26 px (rango 24–96), y `bar.margin`
 de 4 px (rango 0–48). En Catppuccin las medidas de los controles se derivan
@@ -303,7 +303,7 @@ su celda. Los paneles usan tinta de 16 px en una celda de 20 px. En la barra,
 en la misma posición. Para nuevos módulos usa `Icons.glyph(nombre)` y
 la propiedad `icon` de `BarModule` o `IconButton`, sin incrustar glifos en etiquetas.
 
-Unicode usa símbolos estándar y el fallback de fuentes de Qt. En Fedora:
+Unicode usa símbolos estándar y fuentes alternativas de Qt. En Fedora:
 
 ```sh
 sudo dnf install google-noto-sans-symbols-2-fonts google-noto-color-emoji-fonts dejavu-sans-fonts
@@ -350,7 +350,7 @@ de rango dejan el módulo afectado con error. Después de editar, ejecuta
   `/usr/bin/nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits`.
   Limita stdout y stderr a un presupuesto conservador de 16 KiB, descarta
   stderr, cierra stdin y cancela a los 1,5 segundos. No solapa consultas.
-  Comprueba una vez que el ejecutable existe. Un fallo, timeout o salida
+  Comprueba una vez que el ejecutable existe. Un fallo, un tiempo de espera agotado o una salida
   inválida retrasa el siguiente intento 30, 60, 120, 240 y como máximo 300
   segundos; un éxito reinicia ese backoff. No registra un WARN por muestra.
   Consultar NVIDIA puede despertar una dGPU. Se aplica un mínimo global de
@@ -369,7 +369,7 @@ de rango dejan el módulo afectado con error. Después de editar, ejecuta
   `zenpower` en `/sys/class/hwmon/*/temp*_input`. Descarta lecturas no
   numéricas, cero, negativas o mayores de 150 °C. El panel muestra cada
   sensor. A partir de 75 °C usa `Theme.warning` y de 90 °C `Theme.critical`
-  (fallback a warning si el tema no define critical); solo colores del tema.
+  (`warning` si el tema no define `critical`). Usa los colores del tema.
 
 Las lecturas proc/sysfs usan `FileView`, sin procesos. El descubrimiento con
 `FolderListModel` sigue los enlaces a directorios de `/sys/class/hwmon`:
@@ -387,8 +387,10 @@ pruebas Node se ejecutan también desde `python3 -m unittest discover -s tests/u
 
 `battery`, `brightness`, `bluetooth`, `nightlight` y `power` están desactivados
 por defecto y se añaden a la derecha al habilitarlos. Sus servicios se comparten
-entre pantallas, solo existen con el módulo activo y se descargan al desactivarlo.
-Se ocultan con `available=false` si falta su herramienta o hardware.
+entre pantallas y los widgets se ocultan con `available=false` si falta su
+herramienta o hardware. Las configuraciones que habilitan explícitamente
+`power` conservan el widget. El [menú de inicio](STARTMENU.md) carga también
+el servicio de energía para su fila fija de acciones de sesión.
 
 ```sh
 bin/swayshellctl enable battery brightness bluetooth nightlight power
@@ -444,7 +446,7 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
 Las lecturas sysfs usan `FileView` sin procesos; fuentes inválidas se reintentan
 cada 30 segundos sin avisos repetidos. Los ejecutables se comprueban una sola
 vez por vida del servicio. Las operaciones cortas cierran stdin, descartan
-stderr, limitan la salida total a 64 KiB conservadores y tienen timeout de
+stderr, limitan la salida total a 64 KiB conservadores y tienen un tiempo límite de
 15 segundos mediante `Timer`; no se solapan. El proceso persistente de luz
 nocturna limita su salida a 16 KiB y termina si supera ese presupuesto.
 Los argumentos son listas, sin intérprete shell. Los parsers y las listas
@@ -491,7 +493,7 @@ arrancar la barra.
 `network` requiere `/usr/bin/nmcli` y NetworkManager en ejecución. No usa
 `Quickshell.Networking`. `qs.core/NetworkService.qml` mantiene un único
 `Process` con lista de argumentos, entorno de salida `LC_ALL=C`, stdin cerrado,
-timeout de 15 segundos y límite conservador de salida de 128 KiB sumando stdout
+un tiempo límite de 15 segundos y un máximo conservador de 128 KiB sumando stdout
 y stderr. No muestra ni registra stderr ni respuestas de activación. Las
 consultas usan `nmcli --terse --escape yes`; el parser `NetworkModel.js`
 respeta los escapes de dos puntos y barras invertidas y descarta filas
@@ -547,6 +549,27 @@ salida están limitados. Trata la salida recibida como datos externos.
 Ejecuta `bin/swayshellctl list` para comprobar el manifiesto y
 `bin/swayshellctl enable saludo` para aplicar y probar el módulo.
 
+## Traducir textos y añadir un idioma
+
+Los catálogos [es.json](../i18n/es.json) y [en.json](../i18n/en.json) son objetos
+JSON planos de clave y texto. Añade cada mensaje primero a `es.json`. La versión
+inglesa usa la misma clave y recurre al español cuando falta la traducción.
+Usa claves estables y conserva los nombres de los parámetros entre idiomas.
+
+En QML, importa `qs.core` y usa `I18n.t("clock.today")` en las propiedades
+visibles y accesibles. Para interpolar un valor, usa parámetros con nombre, por
+ejemplo `I18n.t("module.load_error", {name: nombre})`. El catálogo sustituye
+`{name}` y permite que cada idioma lo coloque donde corresponda. En Python se
+usa `t("module.load_error", name=nombre)`. En un manifiesto, el campo opcional
+`nameKey` usa `module.<id>.name` para traducir `name` en la CLI y en los avisos
+de carga. El campo `name` sirve como texto de respaldo.
+
+Para añadir otro idioma, crea `i18n/<idioma>.json`, añade el código a `LANGUAGES`
+en `lib/swayshell/i18n.py` y a la lista de `language()` en
+`shell/core/Resolved.js`. QML usa el mismo código para los nombres de meses
+y días. Ejecuta `bin/swayshellctl set lang <idioma>` y
+`python3 -m unittest tests.unit.test_i18n` para verificar la selección y las claves.
+
 ## Estado, aplicación y límites de fase 1
 
 `apply` exige confirmación si el IPC responde. Si existe `SWAYSOCK` o la
@@ -595,7 +618,7 @@ Pendientes del informe de revisión independiente:
   un sandbox. No hay aviso adicional de confianza al activar desde la CLI.
   Los errores de carga se aíslan; los errores de bindings y bucles que
   bloquean el proceso no. Instala solo módulos de confianza.
-- **9:** cada cambio de runtime recrea los widgets de todas las pantallas
+- **9:** cada cambio en la configuración resuelta recrea los widgets de todas las pantallas
   y puede perder su estado local, aunque solo cambie un módulo.
 - **13:** `restart` devuelve el resultado de systemd sin comprobar que el
   IPC vuelva a responder.

@@ -6,5 +6,5 @@ BarModule {
     available: monitor !== null && monitor !== undefined && monitor.available
     icon: Icons.glyph("memory")
     text: available ? monitor.snapshot.percent + "%" : ""
-    tooltip: "Memoria · clic para detalles"
+    tooltip: I18n.t("memory.details")
 }

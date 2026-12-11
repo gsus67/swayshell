@@ -57,12 +57,14 @@ class HardwareTests(unittest.TestCase):
 
     def run_qml(self, qml, prepare=None):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory) / "shell"
+            root.mkdir()
+            (root.parent / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
             for name in ("core", "ui", "modules"):
                 (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             if prepare:
                 prepare(root)
-            (root / "shell.qml").write_text(qml.replace("FIXTURE", json.dumps(directory)))
+            (root / "shell.qml").write_text(qml.replace("FIXTURE", json.dumps(str(root))))
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}

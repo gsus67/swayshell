@@ -7,5 +7,5 @@ BarModule {
     available: monitor !== null && monitor !== undefined && monitor.available
     icon: Icons.glyph("power")
     text: ""
-    tooltip: "Energía · clic para abrir"
+    tooltip: I18n.t("power.open")
 }

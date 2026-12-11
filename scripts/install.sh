@@ -2,6 +2,31 @@
 set -euo pipefail
 umask 077
 
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+translator=$(command -v python3) || translator=/usr/bin/python3
+if ! "$translator" -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    printf '%s\n' 'Python 3.11 or later is required. See docs/INSTALACION.md.' >&2
+    exit 1
+fi
+
+message() {
+    "$translator" -I -B -c '
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from swayshell.config import configured_language
+from swayshell.i18n import t, using_language
+
+with using_language(configured_language()):
+    print(t(sys.argv[2], **dict(arg.split("=", 1) for arg in sys.argv[3:])))
+' "$root/lib" "$@"
+}
+
+fail() {
+    message "$@" >&2
+    exit 1
+}
+
 uninstall=false
 dry_run=false
 for argument in "$@"; do
@@ -9,20 +34,15 @@ for argument in "$@"; do
         --uninstall) uninstall=true ;;
         --dry-run) dry_run=true ;;
         -h|--help)
-            printf 'Uso: %s [--uninstall] [--dry-run]\n' "${0##*/}"
+            message install.usage "script=${0##*/}"
             exit 0
             ;;
         *)
-            printf 'Opción desconocida: %s\n' "$argument" >&2
+            message install.unknown_option "option=$argument" >&2
             exit 2
             ;;
     esac
 done
-
-fail() {
-    printf '%s\n' "$*" >&2
-    exit 1
-}
 
 dependencies=(python3 systemctl)
 if ! $uninstall; then
@@ -35,12 +55,9 @@ for executable in "${dependencies[@]}"; do
     fi
 done
 if (( ${#missing[@]} )); then
-    fail "Faltan dependencias: ${missing[*]}. Consulta docs/INSTALACION.md."
+    fail install.missing_dependencies "dependencies=${missing[*]}"
 fi
-python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' ||
-    fail 'Se requiere Python 3.11 o posterior.'
 
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 case ${XDG_CONFIG_HOME:-} in
     /*) config_home=$XDG_CONFIG_HOME ;;
     *) config_home=$HOME/.config ;;
@@ -86,6 +103,10 @@ edit_sway() {
     python3 "$root/scripts/sway-autostart.py" "$@"
 }
 
+in_sway() {
+    [[ -n ${WAYLAND_DISPLAY:-} && -n ${SWAYSOCK:-} && -S $SWAYSOCK ]]
+}
+
 if $uninstall; then
     # The active config may have changed since installation.
     sway_configs=("$sway_config")
@@ -96,8 +117,10 @@ if $uninstall; then
         edit_sway "$path" --uninstall --dry-run
     done
     if $dry_run; then
-        printf 'Se quitaría el autoarranque de %s, la unidad %s y los enlaces %s y %s si están gestionados.\n' \
-            "$sway_config" "$unit_path" "$app" "$cli"
+        for path in "${sway_configs[@]}"; do
+            message install.dry_uninstall_sway "path=$path"
+        done
+        message install.dry_uninstall_files "unit=$unit_path" "app=$app" "cli=$cli"
         exit 0
     fi
     if owns_unit; then
@@ -112,7 +135,7 @@ if $uninstall; then
     fi
     if owns_link "$cli" "$root/bin/swayshellctl"; then rm -- "$cli"; fi
     if owns_link "$app" "$root"; then rm -- "$app"; fi
-    printf 'Autoarranque y archivos de instalación retirados. Se conservan la configuración y el estado.\n'
+    message install.uninstalled
     exit 0
 fi
 
@@ -123,22 +146,25 @@ for link in "$app" "$cli"; do
     destination=$root
     if [[ $link == "$cli" ]]; then destination=$root/bin/swayshellctl; fi
     if exists "$link" && ! owns_link "$link" "$destination"; then
-        fail "Ya existe una ruta que no pertenece a este checkout: $link"
+        fail install.unmanaged_path "path=$link"
     fi
 done
 if exists "$unit_path" && ! owns_unit; then
-    fail "Ya existe una unidad sin gestionar: $unit_path"
+    fail install.unmanaged_unit "unit=$unit_path"
 fi
 edit_sway "$sway_config" --dry-run
+message install.fedora_bar >&2
 if exists "$unit_dir/$legacy_unit.d"; then
-    printf 'Aviso: revisa los overrides en %s. Se conservan y no se aplican a %s.\n' \
-        "$unit_dir/$legacy_unit.d" "$unit" >&2
+    message install.legacy_dropins "path=$unit_dir/$legacy_unit.d" "unit=$unit" >&2
 fi
 if $dry_run; then
-    printf 'Se prepararía %s y sus módulos, se crearía el enlace %s y se instalaría %s.\n' \
-        "$config_dir" "$cli" "$unit_path"
-    printf 'Se retiraría %s si existe y se configuraría el autoarranque en %s.\n' \
-        "$legacy_unit" "$sway_config"
+    message install.dry_install "config=$config_dir" "cli=$cli" "unit=$unit_path"
+    message install.dry_configure_sway "legacy_unit=$legacy_unit" "path=$sway_config"
+    if in_sway; then
+        message install.dry_start "unit=$unit"
+    else
+        message install.dry_wait
+    fi
     exit 0
 fi
 
@@ -175,14 +201,14 @@ if exists "$old_path" || (( ${#legacy_links[@]} )) ||
         if [[ -L $link && ! -e $link ]]; then broken=true; fi
     done
     if ! systemctl --user disable --now "$legacy_unit"; then
-        if ! $broken; then fail "No se pudo deshabilitar $legacy_unit."; fi
+        if ! $broken; then fail install.disable_failed "unit=$legacy_unit"; fi
         if systemctl --user is-active --quiet "$legacy_unit"; then
             systemctl --user stop "$legacy_unit"
         fi
         if (( ${#legacy_links[@]} )); then rm -f -- "${legacy_links[@]}"; fi
     fi
     rm -f -- "$old_path"
-    printf 'Unidad anterior retirada: %s\n' "$legacy_unit" >&2
+    message install.legacy_removed "unit=$legacy_unit" >&2
 fi
 
 if ! cmp -s -- "$root/systemd/$unit" "$unit_path"; then
@@ -198,18 +224,18 @@ if [[ $installed_units =~ (^|$'\n')"$unit"[[:blank:]]+enabled(-runtime)?([[:blan
 fi
 systemctl --user daemon-reload
 
-in_sway=false
-if [[ -n ${WAYLAND_DISPLAY:-} && -n ${SWAYSOCK:-} ]]; then
-    in_sway=true
+if in_sway; then
     systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK
-fi
-if $running; then
-    systemctl --user restart "$unit"
-elif $in_sway; then
-    systemctl --user start "$unit"
+    # A newly installed unit may not have been loaded yet.
+    systemctl --user reset-failed "$unit" 2>/dev/null || true
+    if $running; then
+        systemctl --user restart "$unit"
+    else
+        systemctl --user start "$unit"
+    fi
 else
-    printf 'swayshell arrancará al iniciar sesión en Sway.\n'
+    message install.next_login
 fi
 if [[ :$PATH: != *":${cli%/*}:"* ]]; then
-    printf 'Aviso: añade %s a PATH para usar swayshellctl por su nombre.\n' "${cli%/*}" >&2
+    message install.cli_path "path=${cli%/*}" >&2
 fi

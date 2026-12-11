@@ -1,7 +1,8 @@
 {
   "schema": 1,
   "id": "power",
-  "name": "Power",
+  "name": "Energía",
+  "nameKey": "module.power.name",
   "widget": "Widget.qml",
   "panel": "Panel.qml",
   "network": false,

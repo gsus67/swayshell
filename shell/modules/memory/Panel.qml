@@ -23,12 +23,12 @@ Item {
             id: contents
             width: parent.width
             spacing: Theme.spacing
-        ListRow { width: parent.width; label: "RAM usada / total"; detail: snapshot ? Model.bytes(snapshot.used) + " / " + Model.bytes(snapshot.total) + " · " + snapshot.percent + "%" : "—" }
-        ListRow { width: parent.width; label: "Disponible"; detail: snapshot ? Model.bytes(snapshot.available) : "—" }
-        ListRow { width: parent.width; label: "Libre"; detail: snapshot ? Model.bytes(snapshot.free) : "—" }
-        ListRow { width: parent.width; label: "Buffers"; detail: snapshot ? Model.bytes(snapshot.buffers) : "—" }
-        ListRow { width: parent.width; label: "Caché"; detail: snapshot ? Model.bytes(snapshot.cached) : "—" }
-        ListRow { width: parent.width; label: "Swap usada / total"; detail: snapshot ? Model.bytes(snapshot.swapUsed) + " / " + Model.bytes(snapshot.swapTotal) : "—" }
+        ListRow { width: parent.width; label: I18n.t("memory.ram"); detail: snapshot ? Model.bytes(snapshot.used) + " / " + Model.bytes(snapshot.total) + " · " + snapshot.percent + "%" : "—" }
+        ListRow { width: parent.width; label: I18n.t("memory.available"); detail: snapshot ? Model.bytes(snapshot.available) : "—" }
+        ListRow { width: parent.width; label: I18n.t("memory.free"); detail: snapshot ? Model.bytes(snapshot.free) : "—" }
+        ListRow { width: parent.width; label: I18n.t("memory.buffers"); detail: snapshot ? Model.bytes(snapshot.buffers) : "—" }
+        ListRow { width: parent.width; label: I18n.t("memory.cached"); detail: snapshot ? Model.bytes(snapshot.cached) : "—" }
+        ListRow { width: parent.width; label: I18n.t("memory.swap"); detail: snapshot ? Model.bytes(snapshot.swapUsed) + " / " + Model.bytes(snapshot.swapTotal) : "—" }
         }
     }
 }

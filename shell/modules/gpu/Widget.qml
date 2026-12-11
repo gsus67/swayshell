@@ -6,5 +6,5 @@ BarModule {
     available: monitor !== null && monitor !== undefined && monitor.available
     icon: Icons.glyph("gpu")
     text: available ? Math.round(monitor.percent) + "%" : ""
-    tooltip: "GPU · clic para detalles"
+    tooltip: I18n.t("gpu.details")
 }

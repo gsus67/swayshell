@@ -76,7 +76,7 @@ function bluetoothService() {
     const source = fs.readFileSync(path.join(__dirname, '../../shell/core/BluetoothService.qml'), 'utf8');
     const calls = [];
     const ctx = vm.createContext({Model: model, snapshot: null, stage: '', nextAttempt: 0,
-        retryDelay: 30000, message: '', devicesPending: false, showOutput: '', knownOutput: '',
+        retryDelay: 30000, messageKey: '', devicesPending: false, showOutput: '', knownOutput: '',
         pairedOutput: '', connectedOutput: '', runner: {exists: true, busy: false,
             run(args) { calls.push(Array.from(args)); return this.accept !== false; }}});
     ctx.service = ctx;
@@ -102,7 +102,7 @@ test('Bluetooth action failures preserve snapshot without poll backoff', () => {
     s.setPower(); s.reply(1);
     assert.equal(s.snapshot, previous);
     assert.equal(s.nextAttempt, 0);
-    assert.ok(s.message);
+    assert.equal(s.messageKey, 'common.operation_failed');
     s.toggleDevice(previous.devices[0].address); s.reply(1);
     assert.equal(s.snapshot, previous);
     assert.equal(s.nextAttempt, 0);

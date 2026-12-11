@@ -2,6 +2,7 @@
   "schema": 1,
   "id": "temperature",
   "name": "Temperatura CPU",
+  "nameKey": "module.temperature.name",
   "widget": "Widget.qml",
   "panel": "Panel.qml",
   "network": false,

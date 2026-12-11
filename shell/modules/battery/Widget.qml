@@ -8,5 +8,5 @@ BarModule {
     icon: Icons.batteryIcon(available ? monitor.percent : 0,
         available && monitor.entries.length > 0 && monitor.entries[0].charging)
     text: available ? (monitor.percent + "%") : ""
-    tooltip: "Batería · clic para abrir"
+    tooltip: I18n.t("battery.open")
 }

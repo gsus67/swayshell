@@ -24,19 +24,19 @@ Item {
             width: parent.width
             spacing: Theme.spacing
             IconButton {
-                label: panel.monitor && panel.monitor.powered ? "Apagar Bluetooth" : "Encender Bluetooth"
+                label: panel.monitor && panel.monitor.powered ? I18n.t("bluetooth.disable") : I18n.t("bluetooth.enable")
                 interactive: !!panel.monitor && panel.monitor.available && !panel.monitor.busy
                 onClicked: panel.monitor.setPower()
             }
-            ListRow { width: parent.width; label: "Dispositivos emparejados"; detail: panel.monitor && panel.monitor.busy ? "…" : "" }
+            ListRow { width: parent.width; label: I18n.t("bluetooth.paired"); detail: panel.monitor && panel.monitor.busy ? "…" : "" }
             Repeater {
                 model: panel.monitor ? panel.monitor.devices : []
                 Column {
                     required property var modelData
                     width: contents.width
-                    ListRow { width: parent.width; label: parent.modelData.name; detail: parent.modelData.connected ? "Conectado" : "Desconectado" }
+                    ListRow { width: parent.width; label: parent.modelData.name; detail: parent.modelData.connected ? I18n.t("common.connected") : I18n.t("common.disconnected") }
                     IconButton {
-                        label: parent.modelData.connected ? "Desconectar" : "Conectar"
+                        label: parent.modelData.connected ? I18n.t("common.disconnect") : I18n.t("common.connect")
                         interactive: !!panel.monitor && panel.monitor.powered && !panel.monitor.busy
                         onClicked: panel.monitor.toggleDevice(parent.modelData.address)
                     }

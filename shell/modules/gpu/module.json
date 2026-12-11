@@ -2,6 +2,7 @@
   "schema": 1,
   "id": "gpu",
   "name": "GPU",
+  "nameKey": "module.gpu.name",
   "widget": "Widget.qml",
   "panel": "Panel.qml",
   "network": false,

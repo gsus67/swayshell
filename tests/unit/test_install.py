@@ -4,6 +4,7 @@ from pathlib import Path
 import runpy
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -57,14 +58,14 @@ class InstallTests(unittest.TestCase):
         path.write_text("#!/bin/sh\n" + script, encoding="utf-8")
         path.chmod(0o700)
 
-    def run_command(self, path, *args):
+    def run_command(self, path, *args, cwd=None):
         return subprocess.run(  # noqa: S603 - fixed path to an installer or CLI under test
-            [str(path), *args], env=self.env, capture_output=True, text=True,
+            [str(path), *args], cwd=cwd, env=self.env, capture_output=True, text=True,
             check=False, timeout=15,
         )
 
-    def install(self, *args):
-        return self.run_command(ROOT / "scripts/install.sh", *args)
+    def install(self, *args, cwd=None):
+        return self.run_command(ROOT / "scripts/install.sh", *args, cwd=cwd)
 
     def cli(self, *args):
         return self.run_command(ROOT / "bin/swayshellctl", *args)
@@ -73,6 +74,11 @@ class InstallTests(unittest.TestCase):
         self.sway_config.parent.mkdir(parents=True, exist_ok=True)
         self.sway_config.write_bytes(content)
 
+    def set_sway_session(self):
+        path = self.home / "sway.sock"
+        # The installer checks the filesystem type. The simulated manager never connects.
+        os.mknod(path, stat.S_IFSOCK | 0o600)
+        self.env.update(SWAYSOCK=str(path), WAYLAND_DISPLAY="wayland-test")
 
     def test_deprecated_cli_alias_forwards_arguments_stdout_and_status(self):
         current = subprocess.run(  # noqa: S603 - fixed path to the CLI under test
@@ -92,6 +98,57 @@ class InstallTests(unittest.TestCase):
             env=self.env, capture_output=True, text=True, check=False,
         )
         self.assertEqual(invalid.returncode, 2)
+        self.config_dir.mkdir(parents=True)
+        (self.config_dir / "config.json").write_text('{"lang":"en"}', encoding="utf-8")
+        english = self.run_command(alias, "--help")
+        self.assertEqual(english.returncode, 0, english.stderr)
+        self.assertIn("usage:", english.stdout)
+        self.assertIn("sway-barctl is deprecated", english.stderr)
+
+    def test_doctor_warns_when_systemd_run_is_missing(self):
+        self.config_dir.mkdir(parents=True)
+        (self.config_dir / "config.json").write_text('{"lang":"en"}', encoding="utf-8")
+        (self.tools / "python3").symlink_to(shutil.which("python3"))
+        self.env["PATH"] = str(self.tools)
+        result = self.cli("doctor")
+        self.assertIn("systemd-run is unavailable", result.stderr)
+
+    def test_installer_messages_ignore_python_modules_in_working_directory(self):
+        cwd = self.home / "work"
+        cwd.mkdir()
+        (cwd / "json.py").write_text('raise RuntimeError("local json.py was imported")\n', encoding="utf-8")
+        result = self.install("--help", cwd=cwd)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Uso: install.sh", result.stdout)
+
+    def test_installer_and_autostart_use_configured_language(self):
+        self.config_dir.mkdir(parents=True)
+        config = self.config_dir / "config.json"
+        config.write_text('{"lang":"en"}', encoding="utf-8")
+        help_result = self.install("--help")
+        self.assertEqual(help_result.returncode, 0, help_result.stderr)
+        self.assertIn("Usage: install.sh", help_result.stdout)
+        unknown = self.install("--unknown")
+        self.assertEqual(unknown.returncode, 2)
+        self.assertIn("Unknown option: --unknown", unknown.stderr)
+        dry_run = self.install("--dry-run")
+        self.assertEqual(dry_run.returncode, 0, dry_run.stderr)
+        self.assertIn("The installer would prepare", dry_run.stdout)
+        self.assertIn("Note: on Fedora", dry_run.stderr)
+
+        self.write_sway_config(b"# BEGIN swayshell (scripts/install.sh)\n")
+        malformed = self.install()
+        self.assertNotEqual(malformed.returncode, 0)
+        self.assertIn("incomplete or duplicate managed swayshell block", malformed.stderr)
+        self.sway_config.unlink()
+        installed = self.install()
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        self.assertIn(b"# Base Sway configuration created by swayshell\n", self.sway_config.read_bytes())
+        config.write_text('{"lang":"es"}', encoding="utf-8")
+        removed = self.install("--uninstall")
+        self.assertEqual(removed.returncode, 0, removed.stderr)
+        self.assertIn("Autoarranque y archivos de instalación retirados", removed.stdout)
+        self.assertFalse(self.sway_config.exists())
 
     def test_install_migrates_before_linking_and_retires_broken_unit_once(self):
         old_dir = self.config_home / "sway-bar"
@@ -110,7 +167,7 @@ class InstallTests(unittest.TestCase):
         old_enablement.symlink_to(old_unit)
         overrides = self.unit_dir / "sway-bar.service.d"
         overrides.mkdir()
-        self.env.update(SWAYSOCK="/fake/sway.sock", WAYLAND_DISPLAY="wayland-test")
+        self.set_sway_session()
         original = b"# user config without a final newline"
         self.write_sway_config(original)
         self.sway_config.chmod(0o640)
@@ -147,11 +204,17 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(calls.count(disable), 1)
         self.assertLess(calls.index(disable), calls.index("--user start swayshell.service"))
         self.assertEqual(calls.count("--user daemon-reload"), 2)
+        start_at = calls.index("--user start swayshell.service")
+        self.assertEqual(calls[start_at - 2:start_at], [
+            "--user import-environment WAYLAND_DISPLAY SWAYSOCK",
+            "--user reset-failed swayshell.service",
+        ])
 
     def test_active_install_restarts_and_preserves_directory_modes(self):
-        self.env.update(SWAYSOCK="/fake/sway.sock", WAYLAND_DISPLAY="wayland-test")
+        self.set_sway_session()
         (self.home / "active").touch()
         (self.home / "enabled").touch()
+        (self.home / "reset-fails").touch()
         directories = (self.config_dir, self.config_dir / "modules",
                        self.unit_dir, self.cli_link.parent)
         for directory in directories:
@@ -161,12 +224,43 @@ class InstallTests(unittest.TestCase):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.log.read_text(encoding="utf-8").splitlines()
-        self.assertIn("--user restart swayshell.service", calls)
+        self.assertEqual(calls[-4:], [
+            "--user daemon-reload",
+            "--user import-environment WAYLAND_DISPLAY SWAYSOCK",
+            "--user reset-failed swayshell.service",
+            "--user restart swayshell.service",
+        ])
         self.assertIn("--user disable swayshell.service", calls)
         self.assertFalse(any("enable --now" in call for call in calls))
         self.assertFalse(self.state_path.exists())  # ExecStartPre owns preparation on restart.
         for directory in directories:
             self.assertEqual(directory.stat().st_mode & 0o777, 0o750)
+
+    def test_install_defers_activation_without_a_sway_socket_and_wayland_display(self):
+        self.set_sway_session()
+        socket_path = self.env["SWAYSOCK"]
+        regular_file = self.home / "not-a-socket"
+        regular_file.touch()
+        (self.home / "active").touch()  # A manager-reported service is insufficient.
+        for sock, display in (
+            (None, "wayland-test"), (socket_path, None),
+            (str(self.home / "missing.sock"), "wayland-test"),
+            (str(regular_file), "wayland-test"),
+        ):
+            with self.subTest(socket=sock, display=display):
+                for key, value in (("SWAYSOCK", sock), ("WAYLAND_DISPLAY", display)):
+                    self.env.pop(key, None)
+                    if value is not None:
+                        self.env[key] = value
+                self.log.unlink(missing_ok=True)
+                result = self.install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("arrancará al iniciar sesión en Sway", result.stdout)
+                self.assertEqual(self.log.read_text().splitlines(), [
+                    "--user show-environment", "--user list-unit-files --no-legend --no-pager",
+                    "--user is-active --quiet swayshell.service", "--user daemon-reload",
+                ])
+                self.assertTrue((self.unit_dir / "swayshell.service").is_file())
 
     def test_uninstall_is_idempotent_and_preserves_user_data(self):
         original = b"# keep this"
@@ -280,20 +374,56 @@ class InstallTests(unittest.TestCase):
             "--user restart swayshell.service",
         ])
 
+    @unittest.skipIf(os.getuid() == 0, "root puede escribir pese a los permisos del archivo")
+    def test_current_block_reinstalls_without_write_permission_and_uninstall_checks_it(self):
+        self.write_sway_config(b"# keep this\n")
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        installed = self.sway_config.read_bytes()
+        for path, mode in ((self.sway_config, 0o400), (self.sway_config.parent, 0o500)):
+            with self.subTest(path=path):
+                previous_mode = path.stat().st_mode
+                path.chmod(mode)
+                try:
+                    for flags in (("--dry-run",), ()):
+                        result = self.install(*flags)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                    self.log.unlink()
+                    for flags in (("--dry-run",), ()):
+                        result = self.install("--uninstall", *flags)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(str(path), result.stderr)
+                        self.assertFalse(self.log.exists())
+                    self.assertTrue((self.unit_dir / "swayshell.service").is_file())
+                    self.assertEqual(self.sway_config.read_bytes(), installed)
+                finally:
+                    path.chmod(previous_mode)
+
     def test_dry_run_never_writes_or_calls_systemctl(self):
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("próximo inicio de sesión en Sway", result.stdout)
+
+        self.set_sway_session()
         result = self.install("--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(str(self.sway_config), result.stdout)
         self.assertIn(str(self.cli_link), result.stdout)
+        self.assertIn("Se importaría el entorno de Sway", result.stdout)
+        self.assertIn("/etc/sway/config", result.stderr)
+        self.assertIn("dos barras", result.stderr)
         self.assertFalse(self.config_home.exists())
         self.assertFalse(self.state_home.exists())
         self.assertFalse(self.log.exists())
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("/etc/sway/config", result.stderr)
         self.log.unlink()
         config = self.sway_config.read_bytes()
         result = self.install("--uninstall", "--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(str(self.sway_config), result.stdout)
+        self.assertIn(str(self.home / ".sway/config"), result.stdout)
         self.assertEqual(self.sway_config.read_bytes(), config)
         self.assertTrue(self.cli_link.is_symlink())
         self.assertFalse(self.log.exists())

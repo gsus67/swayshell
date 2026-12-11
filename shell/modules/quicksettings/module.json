@@ -2,6 +2,7 @@
   "schema": 1,
   "id": "quicksettings",
   "name": "Ajustes rápidos",
+  "nameKey": "module.quicksettings.name",
   "widget": "Widget.qml",
   "panel": "Panel.qml",
   "packages": {

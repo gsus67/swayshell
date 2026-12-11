@@ -1,11 +1,13 @@
 import QtQuick
+import qs.core as Core
 import "HardwareModel.js" as Model
 
 Item {
     id: service
     readonly property bool available: loginctl.exists || systemctl.exists || swaymsg.exists
     readonly property bool busy: loginctl.busy || systemctl.busy || swaymsg.busy
-    property string message: ""
+    property string messageKey: ""
+    readonly property string message: Core.I18n.t(messageKey)
     property string armedAction: ""
     property double armedAt: 0
     property double expiresAt: 0
@@ -33,12 +35,12 @@ Item {
             if (now - armedAt < 400) return;
         }
         cancel();
-        message = "";
+        messageKey = "";
         const runner = command[0] === loginctl.executable ? loginctl
             : command[0] === systemctl.executable ? systemctl : swaymsg;
-        if (!runner.run(command.slice(1))) message = "La operación no se pudo iniciar";
+        if (!runner.run(command.slice(1))) messageKey = "common.start_failed";
     }
-    function result(code): void { message = code === 0 ? "" : "La operación no se pudo completar"; }
+    function result(code): void { messageKey = code === 0 ? "" : "common.operation_failed"; }
     Timer { id: expiry; interval: 5000; onTriggered: service.cancel() }
     LocalRunner { id: loginctl; executable: "/usr/bin/loginctl"; onFinished: code => service.result(code) }
     LocalRunner { id: systemctl; executable: "/usr/bin/systemctl"; onFinished: code => service.result(code) }

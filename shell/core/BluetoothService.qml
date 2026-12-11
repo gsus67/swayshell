@@ -1,4 +1,5 @@
 import QtQuick
+import qs.core as Core
 import "HardwareModel.js" as Model
 
 Item {
@@ -17,7 +18,8 @@ Item {
     property bool devicesPending: false
     property double nextAttempt: 0
     property int retryDelay: 30000
-    property string message: ""
+    property string messageKey: ""
+    readonly property string message: Core.I18n.t(messageKey)
     function failure(): void {
         if (snapshot !== null) snapshot = null;
         stage = "";
@@ -28,7 +30,7 @@ Item {
         stage = kind;
         if (runner.run(args)) return true;
         stage = "";
-        if (kind === "action") message = "La operación no se pudo iniciar";
+        if (kind === "action") messageKey = "common.start_failed";
         else failure();
         return false;
     }
@@ -63,7 +65,7 @@ Item {
         onCheckedChanged: if (checked && exists) service.refresh()
         onFinished: (code, data) => {
             if (service.stage === "action") {
-                service.message = code === 0 ? "" : "La operación no se pudo completar";
+                service.messageKey = code === 0 ? "" : "common.operation_failed";
                 service.stage = "";
                 if (code === 0) service.refreshDevices();
                 return;
