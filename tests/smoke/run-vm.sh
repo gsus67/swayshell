@@ -12,12 +12,12 @@ fi
 
 vm=${FEDORA_VM:-/home/gsus/vms/fedora/fedora-vm}
 smoke_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-stage=$(mktemp -d -- "$smoke_dir/.sway-bar-smoke.XXXXXXXX")
+stage=$(mktemp -d -- "$smoke_dir/.swayshell-smoke.XXXXXXXX")
 trap 'rm -r -- "$stage"' EXIT
 
 stage_name=${stage##*/}
 # OpenSSH encodes remote arguments as a command string. Pass only validated tokens.
-[[ $stage_name =~ ^\.sway-bar-smoke\.[A-Za-z0-9]{8}$ ]] || exit 1
+[[ $stage_name =~ ^\.swayshell-smoke\.[A-Za-z0-9]{8}$ ]] || exit 1
 install -m 600 -- "$smoke_dir/shell.qml" "$smoke_dir/ExternalProbe.qml" "$stage/"
 mkdir -m 700 -- "$stage/core"
 install -m 600 -- "$smoke_dir/core/qmldir" "$smoke_dir/core/Theme.qml" "$stage/core/"
@@ -32,7 +32,7 @@ fail() {
     exit 1
 }
 
-[[ $# == 2 && $1 =~ ^\.sway-bar-smoke\.[A-Za-z0-9]{8}$ &&
+[[ $# == 2 && $1 =~ ^\.swayshell-smoke\.[A-Za-z0-9]{8}$ &&
    ( $2 == true || $2 == false ) ]] || exit 1
 [[ $(id -u) != 0 ]] || fail 'La prueba requiere el usuario de Sway.'
 run_dir=$HOME/$1
