@@ -5,7 +5,8 @@ BarModule {
     id: widget
     readonly property var monitor: services.battery
     available: monitor !== null && monitor !== undefined && monitor.available
-    icon: available && monitor.entries.length && monitor.entries[0].charging ? Icons.glyph("battery-charging") : Icons.glyph("battery")
+    icon: Icons.batteryIcon(available ? monitor.percent : 0,
+        available && monitor.entries.length > 0 && monitor.entries[0].charging)
     text: available ? (monitor.percent + "%") : ""
     tooltip: "Batería · clic para abrir"
 }

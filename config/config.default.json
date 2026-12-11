@@ -1,7 +1,7 @@
 {
   "version": 1,
   "theme": "catppuccin-mocha",
-  "bar": {"position": "top", "height": 34, "margin": 8, "style": "islands", "iconSet": "unicode", "opacity": 1.0, "panelOpacity": 1.0},
+  "bar": {"position": "top", "height": 26, "margin": 4, "look": "omarchy", "style": "islands", "iconSet": "auto", "opacity": 1.0, "panelOpacity": 1.0},
   "layout": {
     "left": [["workspaces"]],
     "center": [["clock"]],

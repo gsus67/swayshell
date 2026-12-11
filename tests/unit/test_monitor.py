@@ -67,10 +67,13 @@ ShellRoot {
     Loader { id: temperature; active: root.enabled; sourceComponent: TemperatureService { settings: ({interval: 1}) } }
     Item {
         Repeater {
+            id: widgets
             model: ["cpu", "memory", "gpu", "temperature"]
             Item {
                 required property string modelData
+                property alias widget: widgetLoader.item
                 Loader {
+                    id: widgetLoader
                     Component.onCompleted: setSource("modules/" + parent.modelData + "/Widget.qml",
                         {services: Qt.binding(() => root.services), settings: {interval: 1}, screen: null})
                 }
@@ -92,7 +95,8 @@ ShellRoot {
         interval: 2300; running: true
         onTriggered: {
             console.log("RESULT " + JSON.stringify({cpu: cpu.item.available, memory: memory.item.available,
-                gpu: gpu.item.available, temperature: temperature.item.available}));
+                gpu: gpu.item.available, temperature: temperature.item.available,
+                memoryText: widgets.itemAt(1).widget.text, memoryIcon: widgets.itemAt(1).widget.icon}));
             root.enabled = false;
             finish.start();
         }
@@ -120,8 +124,11 @@ ShellRoot {
             for error in ("ReferenceError", "TypeError", "Binding loop", "is not a type", "Cannot assign", "Failed to load"):
                 self.assertNotIn(error, output)
             payload = next(line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line)
-            self.assertTrue(json.loads(payload)["cpu"], output)
-            self.assertTrue(json.loads(payload)["memory"], output)
+            actual = json.loads(payload)
+            self.assertTrue(actual["cpu"], output)
+            self.assertTrue(actual["memory"], output)
+            self.assertRegex(actual["memoryText"], r"^\d+%$")
+            self.assertTrue(actual["memoryIcon"], output)
             self.assertIn("UNLOADED true", output)
 
     @unittest.skipUnless(QS, "quickshell requerido")

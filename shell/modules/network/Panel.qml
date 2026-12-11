@@ -38,6 +38,7 @@ Item {
                 width: parent.width
                 visible: panel.network.hasWifi
                 label: panel.network.wifiEnabled ? "Desactivar Wi-Fi" : "Activar Wi-Fi"
+                icon: Icons.glyph(panel.network.wifiEnabled ? "wifi-high" : "wifi-off")
                 interactive: panel.network.available && !panel.network.busy
                 onClicked: panel.network.setWifi(!panel.network.wifiEnabled)
             }
@@ -57,15 +58,17 @@ Item {
                 color: Theme.warning
                 font.family: Theme.fontFamily
             }
-            ListRow { width: parent.width; visible: !panel.network.hasWifi; label: "Sin Wi-Fi" }
+            ListRow { width: parent.width; visible: panel.network.devicesKnown && !panel.network.hasWifi; label: "Sin Wi-Fi"; icon: Icons.glyph("wifi-unavailable") }
             ListRow { width: parent.width; visible: panel.network.hasWifi; label: "Redes Wi-Fi"; detail: "Señal · seguridad" }
             Repeater {
                 model: panel.network.hasWifi ? panel.network.networks : []
                 ListRow {
                     required property var modelData
                     width: contents.width
-                    label: (modelData.active ? Icons.glyph("active") + " " : "") + Theme.plainText(modelData.ssid, 48)
+                    label: Theme.plainText(modelData.ssid, 48)
                     detail: modelData.signal + "% " + (modelData.secured ? "" : "Abierta")
+                    icon: Icons.glyph(modelData.active ? "active"
+                        : modelData.signal < 34 ? "wifi-low" : modelData.signal < 67 ? "wifi-medium" : "wifi-high")
                     detailIcon: modelData.secured ? Icons.glyph("locked") : ""
                 }
             }

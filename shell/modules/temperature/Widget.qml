@@ -8,5 +8,5 @@ BarModule {
     text: available ? Math.round(monitor.temperature) + " °C" : ""
     tooltip: "Temperatura CPU · clic para detalles"
     contentColor: available && monitor.severity === "critical" ? Theme.critical
-        : available && monitor.severity === "warning" ? Theme.warning : Theme.text
+        : available && monitor.severity === "warning" ? Theme.warning : Theme.barForeground
 }

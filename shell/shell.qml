@@ -4,7 +4,9 @@ import QtCore
 import Quickshell
 import Quickshell.I3
 import Quickshell.Io
+import Quickshell.Wayland
 import qs.core
+import "core/DragModel.js" as DragModel
 import "core/Resolved.js" as Resolved
 
 ShellRoot {
@@ -12,9 +14,9 @@ ShellRoot {
 
     property var runtime: ({
         revision: "",
-        bar: {position: "top", height: 34, margin: 8, style: "islands", iconSet: "unicode",
-              opacity: 1.0, panelOpacity: 1.0, color: ""},
-        layout: {left: [], center: [], right: []},
+        bar: {position: "top", height: 26, margin: 4, look: "omarchy", style: "islands", iconSet: "auto", iconFont: "",
+              opacity: 1.0, panelOpacity: 1.0, color: "", dragReorder: true},
+        layout: Resolved.emptyLayout(),
         modules: {}
     })
     readonly property var services: ({clock: minuteClock, workspaces: I3.workspaces,
@@ -128,8 +130,13 @@ ShellRoot {
                 if (candidate === null)
                     throw new Error("estado inválido");
                 Theme.palette = candidate.theme;
+                Theme.barLook = candidate.bar.look;
+                Theme.omarchyColors = candidate.bar.omarchyColors;
                 Theme.barStyle = candidate.bar.style;
+                Theme.barHeight = candidate.bar.height;
                 Theme.iconSet = candidate.bar.iconSet;
+                Theme.iconFont = candidate.bar.iconFont !== "" ? candidate.bar.iconFont
+                    : (typeof candidate.theme.iconFont === "string" ? candidate.theme.iconFont : "");
                 Theme.barOpacity = candidate.bar.opacity;
                 Theme.panelOpacity = candidate.bar.panelOpacity;
                 Theme.barColor = candidate.bar.color;
@@ -182,9 +189,20 @@ ShellRoot {
             readonly property var options: root.runtime.bar
             readonly property bool onBottom: options.position === "bottom"
             readonly property int outerMargin: Theme.flatBar ? 0 : options.margin
+            readonly property int wantedCount: Number(leftSection.wanted) + Number(centerLeftSection.wanted)
+                                               + Number(centerSection.wanted) + Number(centerRightSection.wanted)
+                                               + Number(rightSection.wanted)
+            property bool shown: false
+
+            // Showing the window can trigger Qt Quick to recalculate implicit widths.
+            function updateShown(): void {
+                shown = wantedCount > 0;
+            }
+            onWantedCountChanged: Qt.callLater(bar.updateShown)
+            Component.onCompleted: Qt.callLater(bar.updateShown)
 
             screen: modelData
-            visible: leftSection.wanted || centerSection.wanted || rightSection.wanted
+            visible: shown
             anchors { top: !bar.onBottom; bottom: bar.onBottom; left: true; right: true }
             margins {
                 left: bar.outerMargin
@@ -194,32 +212,75 @@ ShellRoot {
             }
             implicitHeight: options.height
             color: Theme.flatBar ? Theme.barBackground : "transparent"
+            // Keyboard focus only while a drag is in progress, so Escape can cancel it.
+            WlrLayershell.keyboardFocus: barDrag.dragging ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
             Section {
                 id: leftSection
 
                 anchors.left: parent.left
+                maxWidth: DragModel.sideLimit(parent.width, Theme.spacing)
                 islands: root.runtime.layout.left
                 output: bar.modelData
                 barWindow: bar
+                dragController: barDrag
+            }
+
+            Section {
+                id: centerLeftSection
+
+                readonly property real gap: centerSection.x - leftSection.width
+                x: leftSection.width + (gap - width) / 2
+                maxWidth: DragModel.innerLimit(gap, Theme.spacing)
+                islands: root.runtime.layout["center-left"]
+                output: bar.modelData
+                barWindow: bar
+                dragController: barDrag
             }
 
             Section {
                 id: centerSection
 
                 anchors.horizontalCenter: parent.horizontalCenter
+                // Keep the centred group inside the gap left by the wider side section.
+                maxWidth: DragModel.centerLimit(parent.width, leftSection.width, rightSection.width, Theme.spacing)
                 islands: root.runtime.layout.center
                 output: bar.modelData
                 barWindow: bar
+                dragController: barDrag
+            }
+
+            Section {
+                id: centerRightSection
+
+                readonly property real centerEnd: centerSection.x + centerSection.width
+                readonly property real gap: rightSection.x - centerEnd
+                x: centerEnd + (gap - width) / 2
+                maxWidth: DragModel.innerLimit(gap, Theme.spacing)
+                islands: root.runtime.layout["center-right"]
+                output: bar.modelData
+                barWindow: bar
+                dragController: barDrag
             }
 
             Section {
                 id: rightSection
 
                 anchors.right: parent.right
+                maxWidth: DragModel.sideLimit(parent.width, Theme.spacing)
                 islands: root.runtime.layout.right
                 output: bar.modelData
                 barWindow: bar
+                dragController: barDrag
+            }
+
+            BarDrag {
+                id: barDrag
+
+                runtime: root.runtime
+                sections: ({left: leftSection, "center-left": centerLeftSection,
+                            center: centerSection, "center-right": centerRightSection, right: rightSection})
+                onDragStarted: panelHost.close()
             }
         }
     }
@@ -236,45 +297,151 @@ ShellRoot {
             return groups.map(group => group.map(id => root.runtime.modules[id]));
         }
         readonly property bool wanted: children.some(child => child.wanted === true)
+        // Modules that do not fit in maxWidth are hidden one by one (and their island
+        // with them). Use the fitted widths for geometry even before Row polishes.
+        property real maxWidth: Infinity
+        // BarDrag of the bar window (null: modules are not draggable).
+        property var dragController: null
+        width: {
+            let used = 0;
+            for (let i = 0; i < islandRepeater.count; i++) {
+                const width = islandRepeater.itemAt(i)?.fittingWidth ?? 0;
+                if (width > 0)
+                    used += (used > 0 ? spacing : 0) + width;
+            }
+            return used;
+        }
         height: parent.height
-        spacing: Theme.flatBar ? 0 : Theme.spacing
+        spacing: Theme.flatBar ? 0 : Theme.barPadding
         visible: wanted
 
+        // Include clipped modules when checking which modules would fit after a move.
+        function hosts(visibleOnly = true) {
+            let found = [];
+            for (let i = 0; i < islandRepeater.count; i++) {
+                const island = islandRepeater.itemAt(i);
+                if (island && (!visibleOnly || island.visible))
+                    found = found.concat(island.hosts(visibleOnly));
+            }
+            return found;
+        }
+
+        // Intent width of the islands before islandIndex, separated by the section spacing.
+        function widthBefore(islandIndex) {
+            let used = 0;
+            for (let i = 0; i < islandIndex && i < islandRepeater.count; i++) {
+                const width = islandRepeater.itemAt(i)?.intentWidth ?? 0;
+                if (width <= 0)
+                    continue;
+                used += (used > 0 ? spacing : 0) + width;
+            }
+            return used;
+        }
+
         Repeater {
+            id: islandRepeater
+
             model: section.entries
 
             Rectangle {
                 id: island
 
                 required property var modelData
+                required property int index
                 readonly property bool wanted: controls.children.some(child => child.wanted === true)
+                // The island shows while at least one of its modules fits; modules are
+                // trimmed one by one (ModuleHost.fits), so a lone module that does not
+                // fit hides its island instead of overlapping the neighbouring sections.
+                readonly property real fittingWidth: {
+                    for (let i = moduleRepeater.count - 1; i >= 0; i--) {
+                        const item = moduleRepeater.itemAt(i);
+                        if (item && item.wanted && item.fits)
+                            return widthThrough(i);
+                    }
+                    return 0;
+                }
+                readonly property bool fits: fittingWidth > 0
+                function hosts(visibleOnly) {
+                    const found = [];
+                    for (let i = 0; i < moduleRepeater.count; i++) {
+                        const item = moduleRepeater.itemAt(i);
+                        if (item && (!visibleOnly || item.visible))
+                            found.push(item);
+                    }
+                    return found;
+                }
 
-                implicitWidth: wanted ? controls.implicitWidth + 2 * Theme.spacing : 0
+                // Width the island would have with its wanted modules up to `last`,
+                // from intent (implicitWidth), never from visibility, so trimming a
+                // module cannot feed back into its own test. 0 when none is wanted.
+                readonly property real intentWidth: widthThrough(moduleRepeater.count - 1)
+
+                function widthThrough(last) {
+                    let used = 0;
+                    let any = false;
+                    // count makes the binding re-run as sibling delegates appear.
+                    for (let i = 0; i <= last && i < moduleRepeater.count; i++) {
+                        const item = moduleRepeater.itemAt(i);
+                        if (!item || !item.wanted)
+                            continue;
+                        used += (any ? controls.spacing : 0) + item.implicitWidth;
+                        any = true;
+                    }
+                    return any ? used + 2 * Theme.barPadding : 0;
+                }
+
+                implicitWidth: fittingWidth
                 height: section.height
-                visible: wanted
+                visible: wanted && fits
                 radius: Theme.barRadius
                 color: Theme.flatBar ? "transparent" : Theme.barBackground
 
                 Row {
                     id: controls
 
-                    x: Theme.spacing
+                    x: Theme.barPadding
                     height: parent.height
-                    spacing: Math.max(1, Theme.spacing / 2)
+                    spacing: Theme.barControlSpacing
 
                     Repeater {
+                        id: moduleRepeater
+
                         model: island.modelData
 
                         ModuleHost {
                             id: module
 
                             required property var modelData
-                            height: controls.height
+                            required property int index
+                            // Cumulative intent width of the islands before this one plus the
+                            // modules of this island up to this one must fit in maxWidth. No
+                            // module is exempt: if even the first does not fit it is hidden.
+                            readonly property bool fits: {
+                                if (!module.wanted)
+                                    return false;
+                                const own = island.widthThrough(module.index);
+                                const before = section.widthBefore(island.index);
+                                return before + (before > 0 ? section.spacing : 0) + own <= section.maxWidth;
+                            }
+
+                            visible: wanted && fits
+                            // Controls are a little shorter than the island: breathing room, not a slab.
+                            height: Math.min(controls.height, Theme.controlHeight)
+                            anchors.verticalCenter: parent && parent === controls ? parent.verticalCenter : undefined
                             entry: modelData
                             screen: section.output
                             services: root.services
+                            suppressClick: section.dragController !== null && section.dragController.suppressClick
+
+                            DragSource {
+                                controller: section.dragController
+                                moduleId: module.entry.id
+                            }
 
                             onPanelRequested: {
+                                // A drag (or the click that ends one) must not open the panel.
+                                if (module.suppressClick)
+                                    return;
                                 const center = module.mapToItem(null, module.width / 2, 0).x;
                                 const margin = section.barWindow.outerMargin;
                                 const edge = section.barWindow.height + margin + Theme.panelGap;

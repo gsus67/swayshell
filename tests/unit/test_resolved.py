@@ -27,9 +27,12 @@ class ResolvedTests(unittest.TestCase):
 
     def candidate(self):
         return {"version": 1, "revision": "new", "theme": {},
-                "bar": {"position": "top", "height": 34, "margin": 8, "style": "islands",
-                        "opacity": 1, "panelOpacity": 1, "color": "", "iconSet": "unicode"},
-                "layout": {"left": [["clock"]], "center": [], "right": []},
+                "bar": {"position": "top", "height": 26, "margin": 4, "look": "omarchy", "style": "islands",
+                        "omarchyColors": {},
+                        "opacity": 1, "panelOpacity": 1, "color": "", "iconSet": "unicode", "iconFont": "",
+                        "dragReorder": True},
+                "layout": {"left": [["clock"]], "center-left": [], "center": [],
+                           "center-right": [], "right": []},
                 "modules": {"clock": {"id": "clock", "name": "Reloj", "settings": {},
                                       "widget": "file:///clock/Widget.qml", "panel": ""}}}
 
@@ -41,13 +44,63 @@ class ResolvedTests(unittest.TestCase):
         value = self.candidate()
         del value["bar"]["iconSet"]
         self.assertEqual(self.sanitize(value)["bar"]["iconSet"], "unicode")
-        for icon_set in ("unicode", "nerd"):
+        for icon_set in ("auto", "unicode", "nerd"):
             value["bar"]["iconSet"] = icon_set
             self.assertEqual(self.sanitize(value)["bar"]["iconSet"], icon_set)
         for invalid in ("", "Nerd", None, True, 1, [], {}):
             value["bar"]["iconSet"] = invalid
             with self.subTest(invalid=invalid):
                 self.assertIsNone(self.sanitize(value))
+
+    def test_icon_font_defaults_validates_and_survives(self):
+        value = self.candidate()
+        del value["bar"]["iconFont"]
+        self.assertEqual(self.sanitize(value)["bar"]["iconFont"], "")
+        for font in ("", "CaskaydiaMono NF", "JetBrainsMono Nerd Font", "a" * 64):
+            value["bar"]["iconFont"] = font
+            self.assertEqual(self.sanitize(value)["bar"]["iconFont"], font)
+        for invalid in ("a" * 65, "x/y", "Font\n", "Fönt", None, True, 1, [], {}):
+            value["bar"]["iconFont"] = invalid
+            with self.subTest(invalid=invalid):
+                self.assertIsNone(self.sanitize(value))
+
+    def test_drag_reorder_defaults_survives_and_falls_back(self):
+        value = self.candidate()
+        del value["bar"]["dragReorder"]
+        self.assertIs(self.sanitize(value)["bar"]["dragReorder"], True)
+        for flag in (True, False):
+            value["bar"]["dragReorder"] = flag
+            self.assertIs(self.sanitize(value)["bar"]["dragReorder"], flag)
+        for bad in (None, 0, 1, "false", "", [], {}):
+            value["bar"]["dragReorder"] = bad
+            actual = self.sanitize(value)
+            with self.subTest(bad=bad):
+                self.assertIs(actual["bar"]["dragReorder"], True)
+                self.assertEqual(actual["modules"], value["modules"])
+
+    def test_look_and_omarchy_colors_are_sanitized(self):
+        value = self.candidate()
+        value["bar"].update(look="catppuccin", omarchyColors={
+            "foreground": "#aabbcc", "accent": "red", "background": "#112233",
+        })
+        bar = self.sanitize(value)["bar"]
+        self.assertEqual(bar["look"], "catppuccin")
+        self.assertEqual(bar["omarchyColors"], {"foreground": "#aabbcc"})
+        value["bar"]["look"] = "other"
+        self.assertIsNone(self.sanitize(value))
+
+    def test_legacy_runtime_style_selects_catppuccin_without_explicit_look(self):
+        value = self.candidate()
+        for key in ("look", "style", "color", "opacity"):
+            del value["bar"][key]
+        self.assertEqual(self.sanitize(value)["bar"]["look"], "omarchy")
+        for key, option in (("style", "islands"), ("color", "#112233"), ("opacity", 1)):
+            with self.subTest(key=key):
+                legacy = {**value, "bar": {**value["bar"], key: option}}
+                bar = self.sanitize(legacy)["bar"]
+                self.assertEqual((bar["look"], bar[key]), ("catppuccin", option))
+                legacy["bar"]["look"] = "omarchy"
+                self.assertEqual(self.sanitize(legacy)["bar"]["look"], "omarchy")
 
     def test_bar_styles_survive_sanitization(self):
         for style in ("islands", "flat"):
@@ -151,7 +204,9 @@ class ResolvedTests(unittest.TestCase):
         value["layout"] = {"left": {}, "center": [None, "clock", ["absent", "clock", "clock"]],
                            "right": [["clock"], [], ["toString"], ["__proto__"]]}
         actual = self.sanitize(value)
-        self.assertEqual(actual["layout"], {"left": [], "center": [["clock"]], "right": []})
+        self.assertEqual(actual["layout"], {
+            "left": [], "center-left": [], "center": [["clock"]], "center-right": [], "right": [],
+        })
 
     def test_remote_widgets_are_discarded_and_remote_panels_are_removed(self):
         value = self.candidate()

@@ -5,12 +5,18 @@ import math
 import os
 from pathlib import Path
 import re
+import stat
 import tempfile
+import tomllib
 
 
-SECTIONS = ("left", "center", "right")
+SECTIONS = ("left", "center-left", "center", "center-right", "right")
 ID_PATTERN = re.compile(r"[a-z][a-z0-9-]{0,63}")
 COLOR_PATTERN = re.compile(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?")
+RGB_PATTERN = re.compile(r"#[0-9a-fA-F]{6}")
+ICON_SETS = ("auto", "unicode", "nerd")
+ICON_FONT_PATTERN = re.compile(r"[A-Za-z0-9 -]{0,64}")
+MAX_ORDER = 2147483647
 
 
 class ConfigError(ValueError):
@@ -56,6 +62,24 @@ def load_json(path):
         raise ConfigError(f"{path.name}: {reason}") from exc
 
 
+def omarchy_colors(path):
+    """Read the two RGB colors used by the transparent bar, when available."""
+    limit = 65536
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                return {}
+            raw = source.read(limit + 1)
+        if len(raw) > limit:
+            return {}
+        colors = tomllib.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return {key: colors[key] for key in ("foreground", "accent")
+            if isinstance(colors.get(key), str) and RGB_PATTERN.fullmatch(colors[key])}
+
+
 def object_fields(data, allowed, label):
     if not isinstance(data, dict):
         raise ConfigError(f"{label}: se esperaba un objeto")
@@ -70,16 +94,30 @@ def validate_config(data, defaults=None):
         raise ConfigError("config: version debe ser 1")
     defaults = defaults or {}
     theme = identifier(data.get("theme", defaults.get("theme", "catppuccin-mocha")))
-    bar = {"position": "top", "height": 34, "margin": 8, "style": "islands",
-           "opacity": 1.0, "panelOpacity": 1.0, "iconSet": "unicode"}
-    bar.update(defaults.get("bar", {}))
-    bar.update(object_fields(data.get("bar", {}), bar.keys() | {"color"}, "bar"))
+    bar = {"position": "top", "height": 26, "margin": 4, "look": "omarchy", "style": "islands",
+           "opacity": 1.0, "panelOpacity": 1.0, "iconSet": "auto", "iconFont": "",
+           "dragReorder": True}
+    legacy_style = {"style", "color", "opacity"}
+    default_bar = defaults.get("bar", {})
+    if "look" not in default_bar and legacy_style & default_bar.keys():
+        bar["look"] = "catppuccin"
+    bar.update(default_bar)
+    requested_bar = object_fields(data.get("bar", {}), bar.keys() | {"color"}, "bar")
+    if "look" not in requested_bar and legacy_style & requested_bar.keys():
+        bar["look"] = "catppuccin"
+    bar.update(requested_bar)
     if bar["position"] not in ("top", "bottom"):
         raise ConfigError("bar.position inválida")
+    if bar["look"] not in ("omarchy", "catppuccin"):
+        raise ConfigError("bar.look: debe ser omarchy o catppuccin")
     if bar["style"] not in ("islands", "flat"):
         raise ConfigError("bar.style: debe ser islands o flat")
-    if bar["iconSet"] not in ("unicode", "nerd"):
-        raise ConfigError("bar.iconSet: debe ser unicode o nerd")
+    if not isinstance(bar["iconSet"], str) or bar["iconSet"] not in ICON_SETS:
+        raise ConfigError("bar.iconSet: debe ser auto, unicode o nerd")
+    if not isinstance(bar["iconFont"], str) or not ICON_FONT_PATTERN.fullmatch(bar["iconFont"]):
+        raise ConfigError("bar.iconFont: cadena de hasta 64 letras, dígitos, espacios o guiones")
+    if type(bar["dragReorder"]) is not bool:
+        raise ConfigError("bar.dragReorder: debe ser true o false")
     for key, minimum, maximum in (("height", 24, 96), ("margin", 0, 48)):
         if type(bar[key]) is not int or not minimum <= bar[key] <= maximum:
             raise ConfigError(f"bar.{key}: valor fuera de rango")
@@ -94,8 +132,9 @@ def validate_config(data, defaults=None):
     requested = object_fields(data.get("layout", {}), set(SECTIONS), "layout")
     layout = {}
     placed = set()
+    inherited_layout = {} if "layout" in data else defaults.get("layout", {})
     for section in SECTIONS:
-        islands = requested.get(section, defaults.get("layout", {}).get(section, []))
+        islands = requested.get(section, inherited_layout.get(section, []))
         if not isinstance(islands, list):
             raise ConfigError(f"layout.{section}: se esperaba una lista de islas")
         for island in islands:
@@ -114,9 +153,15 @@ def validate_config(data, defaults=None):
         raise ConfigError("modules: se esperaba un objeto")
     for module_id, entry in overrides.items():
         identifier(module_id)
-        object_fields(entry, {"enabled", "settings"}, module_id)
+        object_fields(entry, {"enabled", "settings", "section", "order"}, module_id)
         if "enabled" in entry and type(entry["enabled"]) is not bool:
             raise ConfigError(f"{module_id}.enabled debe ser booleano")
+        if "section" in entry and entry["section"] not in SECTIONS:
+            raise ConfigError(f"{module_id}.section: debe ser una de {', '.join(SECTIONS)}")
+        if "order" in entry and (
+            type(entry["order"]) is not int or not 0 <= entry["order"] <= MAX_ORDER
+        ):
+            raise ConfigError(f"{module_id}.order: debe ser un entero entre 0 y {MAX_ORDER}")
         # Settings are checked during resolution so a bad module stays isolated.
         modules[module_id] = dict(entry)
     return {"version": 1, "theme": theme, "bar": bar, "layout": layout, "modules": modules}
