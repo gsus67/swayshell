@@ -12,6 +12,7 @@ from pathlib import Path
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -22,17 +23,24 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell.config import (
-    ConfigError, SECTIONS, atomic_bytes, atomic_json, identifier, load_json, migrate_config,
+    ConfigError, MAX_ORDER, SECTIONS, atomic_bytes, atomic_json, identifier, load_json, migrate_config,
     omarchy_colors, sync_directory, validate_config, xdg_dir,
 )
 from swayshell.manifest import discover, plain_text
 from swayshell.resolve import module_layout, resolve
 
 
+TRANSACTION_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+
+
 def read_optional(path, default):
     try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            raise ConfigError(f"{path.name}: debe ser un archivo regular")
         return load_json(path)
     except FileNotFoundError:
+        if path.is_symlink():
+            raise ConfigError(f"{path.name}: enlace roto")
         return default
 
 
@@ -121,6 +129,49 @@ def snapshot(path):
         return None
 
 
+def check_runtime_file(path):
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(mode):
+        raise ConfigError("resolved.json debe ser un archivo regular")
+
+
+def valid_runtime(path):
+    check_runtime_file(path)
+    try:
+        data = load_json(path)
+        if not isinstance(data, dict) or not isinstance(data.get("revision"), str):
+            raise ConfigError("falta la revisión")
+        if any(not isinstance(data.get(key), dict) for key in ("bar", "layout", "modules", "theme")):
+            raise ConfigError("estructura inválida")
+        bar = {key: value for key, value in data["bar"].items() if key != "omarchyColors"}
+        if not {"height", "margin", "position"} <= bar.keys():
+            raise ConfigError("faltan campos de la barra")
+        validate_config({"version": data.get("version"), "bar": bar, "layout": data["layout"]})
+        for module_id, entry in data["modules"].items():
+            identifier(module_id)
+            if (not isinstance(entry, dict) or entry.get("id") != module_id
+                    or not isinstance(entry.get("name"), str)
+                    or not isinstance(entry.get("settings"), dict)
+                    or not isinstance(entry.get("widget"), str)
+                    or not entry["widget"].startswith("file:///")):
+                raise ConfigError("módulo inválido")
+            if "section" in entry and entry["section"] not in SECTIONS:
+                raise ConfigError("sección de módulo inválida")
+            if "order" in entry and (
+                type(entry["order"]) is not int or not 0 <= entry["order"] <= MAX_ORDER
+            ):
+                raise ConfigError("orden de módulo inválido")
+    except FileNotFoundError:
+        return False
+    except ConfigError:
+        print("Aviso: resolved.json inválido. Se regenerará al preparar el arranque.", file=sys.stderr)
+        return False
+    return True
+
+
 @contextmanager
 def termination_guard():
     def interrupted(signum, frame):
@@ -128,7 +179,7 @@ def termination_guard():
 
     previous = {}
     try:
-        for signum in (signal.SIGTERM, signal.SIGHUP):
+        for signum in TRANSACTION_SIGNALS:
             previous[signum] = signal.signal(signum, interrupted)
         yield
     finally:
@@ -143,8 +194,9 @@ def publish(path, runtime, config_path, updated_config, executable, *, prepare=F
     live = current_revision is not None
     if not prepare and not live and (os.environ.get("SWAYSOCK") or service_active()):
         raise ConfigError("la barra debería estar activa pero el IPC no responde; no se aplicó nada")
+    check_runtime_file(path)
     previous = snapshot(path)
-    previous_config = snapshot(config_path)
+    previous_config = snapshot(config_path) if updated_config is not None else None
     runtime["revision"] = uuid4().hex
     config_written = False
     state_written = False
@@ -159,7 +211,7 @@ def publish(path, runtime, config_path, updated_config, executable, *, prepare=F
                 wait_for_revision(executable, runtime["revision"])
         except (Exception, KeyboardInterrupt) as failure:
             # Complete both restores even if one fails, or another signal arrives.
-            for signum in (signal.SIGTERM, signal.SIGHUP):
+            for signum in TRANSACTION_SIGNALS:
                 signal.signal(signum, signal.SIG_IGN)
             failures = []
             try:
@@ -183,8 +235,11 @@ def publish(path, runtime, config_path, updated_config, executable, *, prepare=F
             raise
 
 
-def configuration(raw, defaults, config_dir, action, module_id=None, move=None):
-    modules, errors = discover(ROOT / "shell/modules", config_dir / "modules")
+def configuration(raw, defaults, config_dir, action, module_id=None, move=None, *, safe=False):
+    roots = [ROOT / "shell/modules"]
+    if not safe:
+        roots.append(config_dir / "modules")
+    modules, errors = discover(*roots)
     changed = None
     validated = validate_config(raw, defaults)
     if module_id is not None:
@@ -354,7 +409,7 @@ def main():
                       help="crear una isla propia junto a la referencia en lugar de unirse a la suya")
     commands.add_parser("apply").add_argument(
         "--if-missing", action="store_true",
-        help="preparar solo el estado ausente antes de arrancar el servicio",
+        help="preparar o recuperar el estado antes de arrancar el servicio",
     )
     for action in ("doctor", "restart"):
         commands.add_parser(action)
@@ -388,18 +443,23 @@ def main():
 
     with state_lock(state_dir):
         prepare = args.action == "apply" and args.if_missing
-        if prepare and not migrated and (state_dir / "resolved.json").exists():
+        state_path = state_dir / "resolved.json"
+        if prepare and not migrated and valid_runtime(state_path):
             return 0
-        previous_config = read_optional(config_path, {})
-        runtime, report, changed = configuration(
-            previous_config, defaults, config_dir, args.action, getattr(args, "id", None),
-            move={key: getattr(args, key) for key in ("section", "before", "after", "index", "new_island")}
-            if args.action == "move" else None,
-        )
-        publish(
-            state_dir / "resolved.json", runtime, config_path, changed, executable,
-            prepare=prepare,
-        )
+        try:
+            runtime, report, changed = configuration(
+                read_optional(config_path, {}), defaults, config_dir, args.action,
+                getattr(args, "id", None),
+                move={key: getattr(args, key) for key in ("section", "before", "after", "index", "new_island")}
+                if args.action == "move" else None,
+            )
+        except ConfigError as error:
+            if not prepare:
+                raise
+            print(f"Aviso: {plain_text(str(error), 180)}. Arranque en modo seguro; "
+                  "corrige config.json y ejecuta swayshellctl apply.", file=sys.stderr)
+            runtime, report, changed = configuration({}, defaults, config_dir, args.action, safe=True)
+        publish(state_path, runtime, config_path, changed, executable, prepare=prepare)
     status_output(report)
     print("Configuración aplicada.")
     return 0

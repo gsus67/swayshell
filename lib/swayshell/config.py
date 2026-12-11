@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import sys
 import tempfile
 import tomllib
 
@@ -30,21 +31,30 @@ def xdg_dir(variable, fallback):
     return (path if path.is_absolute() else Path.home() / fallback) / "swayshell"
 
 
-def _copy_config_tree(source, target, *, root=False):
-    for entry in source.iterdir():
+def _copy_config_tree(source, target, *, relative=Path()):
+    root = relative == Path()
+    for entry in sorted(source.iterdir()):
+        entry_relative = relative / entry.name
         if root and entry.name == "app":
+            print(f"Migración: se omitió {str(entry_relative)!r} (enlace de instalación).",
+                  file=sys.stderr)
             continue  # The installer links the current checkout separately.
         destination = target / entry.name
         if entry.is_symlink():
             if not (root and entry.name == "config.json"):
+                print(f"Migración: se omitió {str(entry_relative)!r} (enlace simbólico).",
+                      file=sys.stderr)
                 continue
             # Linked dotfiles were supported. Copy their contents into a private file.
-            entry = entry.resolve()
+            try:
+                entry = entry.resolve(strict=True)
+            except (FileNotFoundError, NotADirectoryError, RuntimeError) as error:
+                raise ConfigError("config.json: enlace de migración roto o circular") from error
             if not entry.is_file():
-                continue
+                raise ConfigError("config.json: el enlace de migración no apunta a un archivo")
         if entry.is_dir():
             destination.mkdir(mode=0o700)
-            _copy_config_tree(entry, destination)
+            _copy_config_tree(entry, destination, relative=entry_relative)
         elif entry.is_file():
             descriptor = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(descriptor, "rb") as original:
@@ -55,6 +65,9 @@ def _copy_config_tree(source, target, *, root=False):
                     shutil.copyfileobj(original, copy)
                     copy.flush()
                     os.fsync(copy.fileno())
+        else:
+            print(f"Migración: se omitió {str(entry_relative)!r} (archivo especial).",
+                  file=sys.stderr)
     sync_directory(target)
 
 
@@ -69,7 +82,7 @@ def migrate_config(config_dir):
         if os.path.lexists(config_dir):
             return False
         with tempfile.TemporaryDirectory(prefix=".swayshell-", dir=config_dir.parent) as staging:
-            _copy_config_tree(legacy.resolve(), Path(staging), root=True)
+            _copy_config_tree(legacy.resolve(), Path(staging))
             if os.path.lexists(config_dir):
                 return False
             os.rename(staging, config_dir)
