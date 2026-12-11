@@ -175,7 +175,10 @@ class MaintenanceTests(unittest.TestCase):
             '01:00.0 "VGA compatible controller [0300]" "AMD [1002]" "Radeon [cccc]"\n',
             "mesa-dri-drivers-25.3.0-1.fc45.x86_64\n", "UTC\n",
         ])
-        with patch.dict(capabilities.__globals__, {"manager": lambda: "fedora", "available": Mock(), "probe": probe}):
+        with patch.dict(capabilities.__globals__, {
+            "manager": lambda: "fedora", "distribution": lambda: "fedora", "available": Mock(), "probe": probe,
+            "flathub_scope": lambda: None,
+        }):
             caps = capabilities()
         self.assertTrue(caps["mesa_installed"])
         self.assertEqual(caps["zones"], ["UTC"])

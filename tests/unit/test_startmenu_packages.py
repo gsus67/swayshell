@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import runpy
 import stat
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -98,6 +99,270 @@ class PackageMenuTests(unittest.TestCase):
                 self.assertEqual(command(ARCH, installing, ["foo"], {"foo"}),
                                  ["/usr/bin/sudo", "--", ARCH[0], operation, "--", "foo"])
                 probe.assert_called_with(ARCH[0], dry_run, "--print", "--print-format", "%n", "--", "foo", timeout=15)
+
+    def test_explicit_removal_lists_use_the_native_install_reason(self):
+        for backend, flags, protected in (
+            (FEDORA[0], ("repoquery", "--userinstalled", "--queryformat=%{name}\\n"), "kernel-core"),
+            (ARCH[0], ("-Qeq",), "linux-lts"),
+        ):
+            with self.subTest(backend=backend), patch.dict(self.functions, {
+                "probe": Mock(return_value=f"editor\n{protected}\n../unsafe\n"),
+            }), patch("sys.stdout", new=io.StringIO()):
+                names = self.helper["package_names"]((backend, ()), False, user_only=True)
+                self.assertEqual(names, {"editor"})
+                self.assertEqual(self.functions["probe"].call_args.args[-len(flags):], flags)
+
+    def test_aur_uses_an_existing_helper_and_validated_search_results(self):
+        helper = "/usr/bin/paru"
+        with patch.dict(self.functions, {
+            "distribution": lambda: "arch", "available": lambda path: path == helper,
+            "probe": Mock(return_value="editor-git\n--bad\nlinux-lts\n"),
+        }):
+            self.assertEqual(self.helper["aur_catalog"]("editor"), {
+                "editor-git": ([helper, "-S", "--aur", "--", "editor-git"], "startmenu.source_aur"),
+            })
+            self.functions["probe"].assert_called_once_with(helper, "-Ssq", "--aur", "--", "editor", timeout=30)
+            self.assertEqual(self.helper["aur_catalog"]("--bad"), {})
+            self.functions["distribution"] = lambda: "fedora"
+            self.assertEqual(self.helper["aur_catalog"]("editor"), {})
+            self.functions["distribution"] = lambda: "arch"
+            self.functions["available"] = lambda _path: False
+            self.assertIsNone(self.helper["aur_helper"]())
+
+    def test_arch_reports_aur_and_flathub_independently(self):
+        for helper in (None, "/usr/bin/paru", "/usr/bin/yay"):
+            for flatpak in (None, "/usr/bin/flatpak"):
+                with self.subTest(helper=helper, flatpak=flatpak), patch.dict(self.functions, {
+                    "distribution": lambda: "arch", "manager": lambda: "arch",
+                    "available": lambda path: path == helper or path == flatpak,
+                    "probe": lambda _program, operation, *_options, **_kwargs:
+                        "flathub https://dl.flathub.org/repo\n" if operation == "remotes" else "",
+                }):
+                    caps = self.helper["capabilities"]()
+                    self.assertEqual(caps["aur"], helper is not None)
+                    self.assertEqual(caps["flatpak"], flatpak is not None)
+                    self.assertEqual(caps["flathub"], flatpak is not None)
+
+    def test_aur_warns_about_the_pkgbuild_and_sudo_before_confirmation(self):
+        for language, third_party in (("es", "terceros"), ("en", "third-party")):
+            with self.subTest(language=language), patch.dict(self.functions, {
+                "distribution": lambda: "arch", "available": lambda _path: True,
+                "probe": Mock(return_value="editor-git\n"), "pick_rows": Mock(return_value=["editor-git"]),
+            }), patch("builtins.input", side_effect=["editor", ""]), \
+                    patch("sys.stdout", new=io.StringIO()) as output, patch("subprocess.run") as run:
+                self.assertEqual(self.helper["main"](["run", language, "install-aur", ""]), 0)
+                for fragment in (third_party, "PKGBUILD", "sudo"):
+                    self.assertIn(fragment, output.getvalue())
+                run.assert_not_called()
+
+    def test_invalid_aur_query_reports_an_error_without_searching(self):
+        for language, message in (("es", "Consulta de AUR no válida"), ("en", "Invalid AUR query")):
+            with self.subTest(language=language), patch.dict(self.functions, {
+                "distribution": lambda: "arch", "available": lambda _path: True, "probe": Mock(),
+            }), patch("builtins.input", return_value="--invalid"), patch("sys.stdout", new=io.StringIO()) as output:
+                self.assertEqual(self.helper["main"](["run", language, "install-aur", ""]), 1)
+                self.assertIn(message, output.getvalue())
+                self.functions["probe"].assert_not_called()
+
+    def test_flatpak_remote_timeout_is_distinct_from_an_empty_listing(self):
+        for action in ("install-flatpak", "install-messaging"):
+            for language, timeout_message, empty_message in (
+                ("es", "No se pudo consultar Flathub", "No hay resultados"),
+                ("en", "Could not query Flathub", "No results"),
+            ):
+                for times_out in (False, True):
+                    def run(args, **options):
+                        if args[1] == "remotes":
+                            return SimpleNamespace(returncode=0, stdout="flathub https://dl.flathub.org/repo\n")
+                        self.assertEqual(args[1], "remote-ls")
+                        if times_out:
+                            raise subprocess.TimeoutExpired(args, options["timeout"])
+                        return SimpleNamespace(returncode=0, stdout="")
+
+                    with self.subTest(action=action, language=language, times_out=times_out), patch.dict(self.functions, {
+                        "available": lambda path: path in {"/usr/bin/flatpak", "/usr/bin/fzf"},
+                    }), patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()) as output:
+                        self.assertEqual(self.helper["main"](["run", language, action, ""]), 1)
+                        self.assertIn(timeout_message if times_out else empty_message, output.getvalue())
+
+    def test_messaging_requires_flatpak_before_opening_the_picker(self):
+        for action in ("install-messaging", "remove-messaging"):
+            with self.subTest(action=action), patch.dict(self.functions, {
+                "available": lambda path: path != "/usr/bin/flatpak", "pick_rows": Mock(return_value=[]),
+            }), patch("sys.stdout", new=io.StringIO()) as output:
+                self.assertEqual(self.helper["main"](["run", "en", action, ""]), 1)
+                self.assertIn("requires Flatpak", output.getvalue())
+                self.functions["pick_rows"].assert_not_called()
+
+    def test_flatpak_only_uses_configured_flathub_and_valid_app_refs(self):
+        flatpak = "/usr/bin/flatpak"
+        ref = "app/org.signal.Signal/x86_64/stable"
+        def probe(_program, operation, scope, *_options, **_kwargs):
+            if operation == "remotes":
+                return "flathub https://dl.flathub.org/repo/\n" if scope == "--system" else "flathub https://other.example/repo\n"
+            if operation == "remote-ls":
+                return f"{ref.removeprefix('app/')}\nruntime/org.signal.Signal/x86_64/stable\napp/--bad/x86_64/stable\n"
+            return f"{ref}\tsystem\n{ref.removeprefix('app/')}\tuser\n{ref}\tgames\n{ref}\t--bad\n"
+
+        with patch.dict(self.functions, {"available": lambda path: path == flatpak, "probe": probe}):
+            install = self.helper["flatpak_catalog"](True)
+            self.assertEqual(list(install), [("--system", ref)])
+            self.assertEqual(install["--system", ref][0], [flatpak, "install", "--system", "--", "flathub", ref])
+            remove = self.helper["flatpak_catalog"](False)
+            self.assertEqual(remove["--user", ref][0], [flatpak, "uninstall", "--user", "--", ref])
+            self.assertEqual(set(remove), {("--user", ref), ("--system", ref), ("--installation=games", ref)})
+
+    def test_web_apps_validate_input_and_only_remove_marked_desktop_files(self):
+        valid_url = self.helper["valid_web_url"]
+        for url in ("https://example.org/path?a=b%20c&d=2#anchor", "https://example.org:443/", "https://[::1]:8443/"):
+            self.assertTrue(valid_url(url))
+        for url in ("http://example.org", "https://", "https://me@example.org", "https://example.org:99999",
+                    "https://example.org/\";id", "https://example.org/\\bad", "https://example.org/%ZZ",
+                    "https://[::1]invalid/", "https://example.org/\nExec=anything"):
+            self.assertFalse(valid_url(url), url)
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(self.functions, {
+            "web_app_directory": lambda: Path(directory), "available": lambda path: path == "/usr/bin/chromium",
+        }):
+            root = Path(directory)
+            mutation = self.helper["web_app_mutation"]
+            url = "https://example.org/?a=b%20c"
+            app_id = self.helper["web_app_id"](url)
+            self.assertEqual(mutation(["create", "--", "Vídeo", url, "/usr/bin/chromium"]), 0)
+            entry = root / app_id
+            contents = entry.read_text(encoding="utf-8")
+            self.assertIn('Exec=/usr/bin/chromium "--app=https://example.org/?a=b%%20c"', contents)
+            self.assertEqual(stat.S_IMODE(entry.stat().st_mode), 0o600)
+            with patch("sys.stdout", new=io.StringIO()):
+                self.assertEqual(mutation(["create", "--", "Vídeo", url, "/usr/bin/chromium"]), 1)
+            self.assertEqual(mutation(["create", "--", "bad\nExec=anything", "https://other.example/", "/usr/bin/chromium"]), 2)
+            unmarked = root / self.helper["web_app_id"]("https://other.example/")
+            unmarked.write_text("[Desktop Entry]\nName=Other\n", encoding="utf-8")
+            self.assertEqual(set(self.helper["web_app_entries"]()), {app_id})
+            for unsafe in (unmarked.name, f"../{app_id}"):
+                self.assertNotEqual(mutation(["remove", "--", unsafe]), 0)
+            renamed = entry.rename(root / "linked-target.desktop")
+            entry.symlink_to(renamed)
+            self.assertEqual(self.helper["web_app_entries"](), {})
+            self.assertEqual(mutation(["remove", "--", app_id]), 1)
+            self.assertEqual(renamed.read_text(encoding="utf-8"), contents)
+            renamed.replace(entry)
+            self.assertEqual(mutation(["remove", "--", app_id]), 0)
+            self.assertFalse(entry.exists())
+            self.assertTrue(unmarked.is_file())
+
+    def test_messaging_catalog_filters_flathub_and_whatsapp_to_the_fixed_apps(self):
+        refs = ("org.telegram.desktop", "org.signal.Signal", "im.riot.Riot", "org.example.Unrelated")
+        flatpaks = {("--user", f"app/{app}/x86_64/stable"): ([app], "startmenu.source_flathub") for app in refs}
+        with patch.dict(self.functions, {
+            "flatpak_catalog": Mock(return_value=flatpaks), "web_app_command": Mock(side_effect=[["web"], None, ["web"]]),
+        }):
+            with self.functions["using_language"]("en"):
+                install = self.helper["messaging_catalog"](True)
+                self.assertEqual(list(install), ["Telegram", "Signal", "Element", "WhatsApp (unofficial web app)"])
+                self.functions["web_app_command"].assert_called_once_with(True, "WhatsApp", "https://web.whatsapp.com")
+                self.assertEqual(list(self.helper["messaging_catalog"](False)), ["Telegram", "Signal", "Element"])
+                self.assertEqual(list(self.helper["messaging_catalog"](False))[-1], "WhatsApp (unofficial web app)")
+
+    def test_web_app_can_be_created_and_found_in_a_symlinked_applications_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "managed"
+            target.mkdir(mode=0o700)
+            applications = root / "applications"
+            applications.symlink_to(target, target_is_directory=True)
+            with patch.dict(os.environ, {"XDG_DATA_HOME": directory}), patch.dict(self.functions, {
+                "available": lambda path: path == "/usr/bin/chromium",
+            }):
+                url = "https://example.org/"
+                create = self.helper["web_app_command"](True, "Editor", url)
+                self.assertEqual(self.helper["web_app_mutation"](create[4:]), 0)
+                app_id = self.helper["web_app_id"](url)
+                self.assertTrue((target / app_id).is_file())
+                self.assertEqual(self.helper["web_app_entries"](), {app_id: "Editor"})
+                self.assertTrue(applications.is_symlink())
+
+    def test_web_app_reports_an_unsafe_applications_symlink_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "shared"
+            target.mkdir()
+            target.chmod(0o777)
+            (root / "applications").symlink_to(target, target_is_directory=True)
+            with patch.dict(os.environ, {"XDG_DATA_HOME": directory}), patch.dict(self.functions, {
+                "available": lambda path: path == "/usr/bin/chromium",
+            }), patch("builtins.input", side_effect=["Editor", "https://example.org/", ""]), \
+                    patch("sys.stdout", new=io.StringIO()) as output:
+                self.assertEqual(self.helper["main"](["run", "en", "install-web-apps", ""]), 1)
+                self.assertIn("applications directory", output.getvalue())
+                self.assertIn("owned by your user", output.getvalue())
+                self.assertEqual(list(target.iterdir()), [])
+
+    def test_web_app_reports_a_symlink_target_that_is_not_a_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "file"
+            target.touch()
+            (root / "applications").symlink_to(target)
+            with patch.dict(os.environ, {"XDG_DATA_HOME": directory}), patch.dict(self.functions, {
+                "available": lambda path: path == "/usr/bin/fzf",
+            }), patch("sys.stdout", new=io.StringIO()) as output:
+                self.assertEqual(self.helper["main"](["run", "en", "remove-web-apps", ""]), 1)
+                self.assertIn("applications directory", output.getvalue())
+
+    def test_web_app_rejects_a_directory_owned_by_another_user(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "managed"
+            target.mkdir(mode=0o700)
+            (root / "applications").symlink_to(target, target_is_directory=True)
+            with patch.dict(os.environ, {"XDG_DATA_HOME": directory}), patch.dict(self.functions, {
+                "available": lambda path: path == "/usr/bin/fzf",
+            }), patch("os.getuid", return_value=target.stat().st_uid + 1), patch("sys.stdout", new=io.StringIO()) as output:
+                self.assertEqual(self.helper["main"](["run", "en", "remove-web-apps", ""]), 1)
+                self.assertIn("owned by your user", output.getvalue())
+
+    def test_web_app_reports_name_url_and_duplicate_errors_in_each_language(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(self.functions, {
+            "web_app_directory": lambda: Path(directory), "available": lambda path: path == "/usr/bin/chromium",
+        }):
+            url = "https://example.org/"
+            self.assertEqual(self.helper["web_app_mutation"](["create", "--", "Editor", url, "/usr/bin/chromium"]), 0)
+            for inputs, spanish, english in (
+                (["Editor /"], "nombre del acceso no es válido", "shortcut name is invalid"),
+                (["Editor", "http://example.org/"], "URL HTTPS no es válida", "HTTPS URL is invalid"),
+                (["Editor", url], "Ya existe un acceso", "A shortcut already exists"),
+            ):
+                for language, message in (("es", spanish), ("en", english)):
+                    with self.subTest(inputs=inputs, language=language), patch("builtins.input", side_effect=inputs), \
+                            patch("sys.stdout", new=io.StringIO()) as output:
+                        self.assertEqual(self.helper["main"](["run", language, "install-web-apps", ""]), 1)
+                        self.assertIn(message, output.getvalue())
+
+    def test_web_app_operations_run_only_after_terminal_confirmation(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(self.functions, {
+            "web_app_directory": lambda: Path(directory), "available": lambda _path: True,
+        }), patch("subprocess.run") as run, patch("sys.stdout", new=io.StringIO()) as output:
+            name, url = "Editor", "https://example.org/"
+            args = self.helper["web_app_command"](True, name, url)
+            for answer, count in (("", 0), ("s", 1)):
+                with patch("builtins.input", side_effect=[name, url, answer]) as prompt:
+                    run.return_value = SimpleNamespace(returncode=0)
+                    self.assertEqual(self.helper["execute"]("install-web-apps", ""), 0)
+                    self.assertEqual(run.call_count, count)
+                    self.assertIn("[s/N]", prompt.call_args.args[0])
+            run.assert_called_once_with(args, check=False)
+            self.assertIn(url, output.getvalue())
+
+            self.assertEqual(self.helper["web_app_mutation"](args[4:]), 0)
+            removal = self.helper["web_app_removals"]()
+            with patch.dict(self.functions, {"pick_rows": Mock(return_value=list(removal))}), \
+                    patch("builtins.input", side_effect=["n", "s"]):
+                run.reset_mock()
+                self.assertEqual(self.helper["execute"]("remove-web-apps", ""), 0)
+                run.assert_not_called()
+                self.assertEqual(self.helper["execute"]("remove-web-apps", ""), 0)
+                run.assert_called_once_with(next(iter(removal.values()))[0], check=False)
 
     def test_arch_removal_rejects_protected_targets_and_dependencies(self):
         command = self.helper["package_command"]
@@ -311,7 +576,10 @@ class PackageMenuTests(unittest.TestCase):
             catalog = self.helper["gaming_catalog"]
             fedora = catalog()
             self.assertEqual(list(fedora), ["steam", "lutris", "umu-launcher", "run-exe", "proton-ge"])
-            self.assertTrue(fedora["steam"][0][-1].endswith("/com.valvesoftware.Steam.flatpakref"))
+            self.assertEqual(fedora["steam"][0], [
+                "/usr/bin/flatpak", "install", "--user", "--from",
+                "https://dl.flathub.org/repo/appstream/com.valvesoftware.Steam.flatpakref",
+            ])
             self.assertTrue(fedora["lutris"])
             self.assertIsNone(fedora["umu-launcher"])
             names.return_value.add("umu-launcher")
@@ -325,6 +593,39 @@ class PackageMenuTests(unittest.TestCase):
             self.assertIsNone(arch["run-exe"])
         with patch.dict(self.functions, {"available": lambda _path: False, "package_context": lambda _install: None}):
             self.assertFalse(any(self.helper["gaming_catalog"]().values()))
+
+    def test_steam_install_uses_a_flatpakref_without_querying_remotes(self):
+        with patch.dict(self.functions, {"available": lambda _path: True, "probe": Mock(return_value="")}):
+            args, _source = self.helper["gaming_catalog"]("steam")["steam"] or ([], "")
+            self.assertEqual(args[-2:], [
+                "--from", "https://dl.flathub.org/repo/appstream/com.valvesoftware.Steam.flatpakref",
+            ])
+            self.functions["probe"].assert_not_called()
+
+    def test_proton_ge_uses_the_flathub_scope_with_steam_installed(self):
+        for remote_scopes, steam_scope in (
+            ({"--user"}, "--user"), ({"--system"}, "--system"), ({"--user", "--system"}, "--system"),
+            ({"--system"}, "--user"),
+        ):
+            def probe(_program, operation, scope, *_options):
+                if operation == "remotes" and scope in remote_scopes:
+                    return "flathub https://dl.flathub.org/repo\n"
+                if operation == "info" and scope == steam_scope:
+                    return "app/com.valvesoftware.Steam/x86_64/stable\n"
+                return ""
+
+            with self.subTest(remote_scopes=remote_scopes, steam_scope=steam_scope), patch.dict(self.functions, {
+                "available": lambda _path: True, "probe": probe,
+            }):
+                entry = self.helper["gaming_catalog"]("proton-ge")["proton-ge"]
+                if steam_scope not in remote_scopes:
+                    self.assertIsNone(entry)
+                else:
+                    self.assertIsNotNone(entry)
+                    args, source = entry
+                    self.assertEqual(args[2], steam_scope)
+                    self.assertEqual(source, "startmenu.source_flathub" if steam_scope == "--user"
+                                     else "startmenu.source_flathub_system")
 
     def test_proton_ge_requires_its_own_consent_and_the_general_confirmation(self):
         args = ["/usr/bin/flatpak", "install", "--user", "flathub", "steam-proton-extension"]
