@@ -2,11 +2,13 @@
 
 from contextlib import contextmanager
 import configparser
+import grp
 import hashlib
 import json
 import os
 from pathlib import Path
 import platform
+import pwd
 import re
 import shlex
 import shutil
@@ -18,6 +20,7 @@ import tempfile
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+from swayshell import shell_update
 from swayshell.i18n import t, using_language
 
 
@@ -40,7 +43,9 @@ ENV = "/usr/bin/env"
 FLATPAK = "/usr/bin/flatpak"
 AUR_HELPERS = ("/usr/bin/paru", "/usr/bin/yay")
 WEB_BROWSERS = ("/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome-stable",
-                "/usr/bin/google-chrome", "/usr/bin/brave-browser", "/usr/bin/brave")
+                "/usr/bin/google-chrome", "/usr/bin/google-chrome-beta", "/usr/bin/google-chrome-unstable",
+                "/usr/bin/brave-browser", "/usr/bin/brave", "/usr/bin/brave-browser-stable",
+                "/usr/bin/brave-browser-beta", "/usr/bin/brave-browser-nightly")
 UMU = "/usr/bin/umu-run"
 DNF_OPTIONS = ("--no-plugins",)
 FEDORA_REPO_HEADER = re.compile(r'^======== "([^"\n]+)" repository configuration: ========$', re.MULTILINE)
@@ -90,6 +95,7 @@ CATALOG_ACTIONS = {
 PACKAGE_ACTIONS = {"install", "remove", "install-packages", "remove-user-packages", "remove-all-packages"}
 GAMING_ACTIONS = ("steam", "lutris", "umu-launcher", "run-exe", "proton-ge")
 ACTIONS = {
+    "shell-update": "startmenu.update_shell",
     "system-upgrade": "startmenu.update_system",
     "timezone": "startmenu.timezone",
     "mesa": "startmenu.mesa",
@@ -104,7 +110,7 @@ def available(path):
     return os.path.isfile(path) and os.access(path, os.X_OK)
 
 
-def probe(*args, timeout=2, accepted_exit_codes=(0,), error_key=None):
+def probe(*args, timeout=2, accepted_exit_codes=(0,), no_matches=None, error_key=None):
     try:
         result = subprocess.run(  # noqa: S603 - absolute executables and fixed probe arguments
             args, check=False, timeout=timeout, capture_output=True, text=True, errors="replace",
@@ -116,6 +122,8 @@ def probe(*args, timeout=2, accepted_exit_codes=(0,), error_key=None):
     else:
         if result.returncode in accepted_exit_codes:
             return result.stdout
+        if result.returncode == no_matches and not result.stderr:
+            return ""
         if error_key:
             raise CatalogError(error_key)
     return ""
@@ -215,12 +223,19 @@ def manager():
     return ""
 
 
+def installed_checkout():
+    config = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+    app = (config if config.is_absolute() else Path.home() / ".config") / "swayshell/app"
+    return app if app.exists() or app.is_symlink() else Path(__file__).resolve().parents[3]
+
+
 def capabilities():
     package_manager = manager()
     gpus = parse_gpus(probe(LSPCI, "-mm", "-nn"))
     mesa = package_manager in {"fedora", "arch"} and any(vendor in {"1002", "8086"} for vendor, _ in gpus)
     foot = all(map(available, (FOOT, SYSTEMD_RUN)))
     return {
+        "distribution": distribution(),
         "manager": package_manager,
         "gpus": [name for _, name in gpus],
         "mesa": mesa,
@@ -229,6 +244,8 @@ def capabilities():
         "zones": parse_zones(probe(TIMEDATECTL, "--no-pager", "list-timezones", timeout=8)),
         "foot": foot,
         "terminal": foot and available(SUDO),
+        "btop": bool(task_manager_binary()),
+        "shell_update": shell_update.available(installed_checkout()),
         "fzf": available(FZF),
         "native_packages": package_context(False) is not None,
         "aur": bool(aur_helper()),
@@ -385,8 +402,8 @@ def select_packages(context, installing, names):
     return pick_rows(args, ordered)
 
 
-def execute_packages(action, targets=(), *, label=None):
-    if not targets and not available(FZF):
+def execute_packages(action):
+    if not available(FZF):
         print(t("startmenu.fzf_missing"))
         return 1
     installing = action in {"install", "install-packages"}
@@ -398,14 +415,13 @@ def execute_packages(action, targets=(), *, label=None):
     if not available(SUDO):
         print(t("startmenu.terminal_missing"))
         return 1
-    names = package_names(context, installing, targets, **query_options)
+    names = package_names(context, installing, **query_options)
     if not names:
         print(t("startmenu.packages_unavailable"))
         return 1
+    targets = select_packages(context, installing, names)
     if not targets:
-        targets = select_packages(context, installing, names)
-        if not targets:
-            return 0
+        return 0
     args = package_command(context, installing, targets, names)
 
     def recheck():
@@ -415,7 +431,7 @@ def execute_packages(action, targets=(), *, label=None):
 
     source = ("startmenu.source_installed" if not installing else
               "startmenu.source_fedora" if context[0] == DNF5 else "startmenu.source_arch")
-    return confirm_command(args, t(label or ACTIONS[action]), source, recheck)
+    return confirm_command(args, t(ACTIONS[action]), source, recheck)
 
 
 class CatalogError(Exception):
@@ -432,7 +448,9 @@ def aur_catalog(query):
     helper = aur_helper()
     if not helper or not PACKAGE_NAME.fullmatch(query):
         return {}
-    names = sorted(set(probe(helper, "-Ssq", "--aur", "--", query, timeout=30).splitlines()))
+    output = probe(helper, "-Ssq", "--aur", "--", query, timeout=30, no_matches=1,
+                   error_key="startmenu.aur_query_failed")
+    names = sorted(set(output.splitlines()))
     return {name: ([helper, "-S", "--aur", "--", name], "startmenu.source_aur")
             for name in names if valid_package(name, PACMAN, True)}
 
@@ -512,6 +530,22 @@ def web_app_directory():
     return (xdg if xdg.is_absolute() else Path.home() / ".local/share") / "applications"
 
 
+def private_primary_group(gid, uid):
+    if gid != os.getgid():
+        return False
+    try:
+        members = set(grp.getgrgid(gid).gr_mem)
+        owners = set()
+        for account in pwd.getpwall():
+            if account.pw_gid == gid:
+                members.add(account.pw_name)
+                if account.pw_uid == uid:
+                    owners.add(account.pw_name)
+    except (KeyError, OSError):
+        return False
+    return len(members) == 1 and members == owners
+
+
 @contextmanager
 def open_app_directory(directory, *, create=False):
     try:
@@ -528,7 +562,8 @@ def open_app_directory(directory, *, create=False):
         raise CatalogError("startmenu.web_app_directory_invalid") from error
     try:
         info = os.fstat(fd)
-        if info.st_uid != os.getuid() or info.st_mode & 0o022:
+        if (info.st_uid != os.getuid() or info.st_mode & stat.S_IWOTH
+                or (info.st_mode & stat.S_IWGRP and not private_primary_group(info.st_gid, info.st_uid))):
             raise CatalogError("startmenu.web_app_directory_invalid")
         yield fd
     finally:
@@ -641,10 +676,11 @@ def flatpak_scope_label(scope):
     return t("startmenu.user_scope" if scope == "--user" else "startmenu.system_scope")
 
 
-def messaging_catalog(installing):
-    flatpaks = flatpak_catalog(installing)
+def messaging_catalog(installing, app=""):
+    apps = [(name, target) for name, target in MESSAGING if not app or name.lower() == app]
+    flatpaks = flatpak_catalog(installing) if any(not valid_web_url(target) for _, target in apps) else {}
     catalog = {}
-    for name, target in MESSAGING:
+    for name, target in apps:
         if valid_web_url(target):
             args = web_app_command(True, name, target) if installing else web_app_command(False, web_app_id(target))
             if args:
@@ -662,7 +698,7 @@ def web_app_removals():
             for app_id, name in web_app_entries().items()}
 
 
-def execute_catalog(action):
+def execute_catalog(action, app=""):
     installing = action.startswith("install-")
     category = action.split("-", 1)[1]
     if action == "install-web-apps":
@@ -680,10 +716,17 @@ def execute_catalog(action):
         args = web_app_command(True, name, url, required=True)
         return confirm_command(args, f"{t(ACTIONS[action])} — {name}", "startmenu.source_web_apps",
                                lambda: web_app_command(True, name, url, required=True))
-    if category in {"flatpak", "messaging"} and not available(FLATPAK):
+    if (category == "flatpak" or (category == "messaging" and app and app != "whatsapp")) and not available(FLATPAK):
         print(t("startmenu.flatpak_missing"))
         return 1
-    if not available(FZF):
+    if category == "messaging" and installing:
+        if app == "whatsapp" and not web_browser():
+            raise CatalogError("startmenu.web_browser_missing")
+        if app and app != "whatsapp" and not flathub_scope():
+            raise CatalogError("startmenu.flathub_missing")
+        if not app and not (available(FLATPAK) or web_browser()):
+            raise CatalogError("startmenu.messaging_missing")
+    if not app and not available(FZF):
         print(t("startmenu.fzf_missing"))
         return 1
     if category == "aur":
@@ -703,14 +746,19 @@ def execute_catalog(action):
                     for (scope, ref), entry in flatpak_catalog(installing).items()}
     elif category == "messaging":
         def catalog():
-            return messaging_catalog(installing)
+            return messaging_catalog(installing, app)
     else:
         catalog = web_app_removals
     entries = catalog()
     if not entries:
         print(t("startmenu.no_results"))
         return 1
-    selected = pick_rows(["--no-sort", "--header", t("startmenu.action_picker")], entries)
+    if app and len(entries) == 1:
+        selected = list(entries)
+    else:
+        if not available(FZF):
+            raise CatalogError("startmenu.fzf_missing")
+        selected = pick_rows(["--no-sort", "--header", t("startmenu.action_picker")], entries)
     if not selected:
         return 0
     if len(selected) != 1 or selected[0] not in entries:
@@ -744,12 +792,16 @@ def trusted_btop(path):
     return resolved
 
 
+def task_manager_binary():
+    return trusted_btop(BTOP) or trusted_btop(shutil.which("btop"))
+
+
 def execute_task_manager():
-    btop = trusted_btop(BTOP) or trusted_btop(shutil.which("btop"))
-    if btop:
-        return subprocess.run([btop], check=False).returncode  # noqa: S603 - btop runs as the session user
-    # Preselect btop and reuse the official package install and confirmation path.
-    return execute_packages("install", ("btop",), label="startmenu.task_manager_install")
+    btop = task_manager_binary()
+    if not btop:
+        print(t("startmenu.btop_missing"))
+        return 1
+    return subprocess.run([btop], check=False).returncode  # noqa: S603 - btop runs as the session user
 
 
 def native_games(actions):
@@ -874,15 +926,18 @@ def confirm_command(args, label, source, recheck, *, warning="", extra_confirm=F
 
 
 def execute(action, value):
+    if action == "shell-update":
+        return 2 if value else shell_update.update(installed_checkout())
     if action in {"task-manager", *PACKAGE_ACTIONS, *CATALOG_ACTIONS, *GAMING_ACTIONS}:
-        if value:
+        if value and (action not in {"install-messaging", "remove-messaging"}
+                      or value not in {name.lower() for name, _ in MESSAGING}):
             return 2
         try:
             if action == "task-manager":
                 return execute_task_manager()
             if action in PACKAGE_ACTIONS:
                 return execute_packages(action)
-            return execute_catalog(action) if action in CATALOG_ACTIONS else execute_game(action)
+            return execute_catalog(action, value) if action in CATALOG_ACTIONS else execute_game(action)
         except (EOFError, KeyboardInterrupt):
             print(t("startmenu.maintenance_interrupted"))
         except OSError:

@@ -180,6 +180,7 @@ class MaintenanceTests(unittest.TestCase):
             "flathub_scope": lambda: None,
         }):
             caps = capabilities()
+        self.assertEqual(caps["distribution"], "fedora")
         self.assertTrue(caps["mesa_installed"])
         self.assertEqual(caps["zones"], ["UTC"])
         probe.assert_called_with("/usr/bin/timedatectl", "--no-pager", "list-timezones", timeout=8)

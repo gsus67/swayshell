@@ -16,13 +16,19 @@ def table(name):
 
 
 class IconTests(unittest.TestCase):
-    def test_tables_cover_every_reference_and_have_no_duplicate_unicode(self):
+    def test_tables_cover_every_reference_and_have_unique_glyphs(self):
         unicode = table("unicode")
         nerd = table("nerd")
         self.assertEqual(unicode.keys(), nerd.keys())
         self.assertTrue(all(unicode.values()))
         self.assertTrue(all(nerd.values()))
-        self.assertEqual(len(set(unicode.values())), len(unicode))
+        for name, icons in (("unicode", unicode), ("nerd", nerd)):
+            with self.subTest(icon_set=name):
+                glyphs = [json.loads(f'"{raw}"') for raw in icons.values()]
+                self.assertEqual(len({glyph.removesuffix("\ufe0e") for glyph in glyphs}), len(icons))
+                self.assertTrue({"appearance", "timezone", "energy"} <= icons.keys())
+        for key in ("appearance", "timezone", "energy"):
+            self.assertTrue(json.loads(f'"{unicode[key]}"').endswith("\ufe0e"), key)
         declared = set(re.findall(r"\bproperty\s+\w+\s+(\w+)\s*:", SOURCE))
         declared.update(re.findall(r"\bfunction\s+(\w+)\s*\(", SOURCE))
         for path in (ROOT / "shell").rglob("*"):
@@ -147,7 +153,28 @@ class IconTests(unittest.TestCase):
                     self.assertTrue(ord(char) < 0x2800 or any(ord(char) in span for span in allowed))
 
     @unittest.skipUnless(shutil.which("fc-list") and shutil.which("fc-query"), "fontconfig requerido")
-    def test_unicode_fallback_is_covered_by_the_installed_symbol_fonts(self):
+    def test_startmenu_glyphs_exist_in_an_installed_nerd_font(self):
+        faces = subprocess.run(  # noqa: S603 - resolved fc-list, fixed format
+            [shutil.which("fc-list"), "-f", "%{family}\t%{file}\n"],
+            text=True, capture_output=True, check=True,
+        ).stdout.splitlines()
+        path = next((face.split("\t", 1)[1] for face in faces if "Nerd Font" in face.split("\t", 1)[0]), None)
+        if path is None:
+            self.skipTest("Nerd Font no instalada")
+        ranges = subprocess.run(  # noqa: S603 - resolved fc-query, local fontconfig path
+            [shutil.which("fc-query"), "-f", "%{charset}\n", path],
+            text=True, capture_output=True, check=True,
+        ).stdout.split()
+        endpoints = [tuple(int(part, 16) for part in bounds.split("-")) for bounds in ranges]
+        nerd = table("nerd")
+        for key in ("download", "trash", "package", "web", "flatpak", "chat", "aur", "shell-update",
+                    "appearance", "timezone", "energy"):
+            codepoint = ord(json.loads('"' + nerd[key] + '"'))
+            with self.subTest(icon=key, codepoint=hex(codepoint)):
+                self.assertTrue(any(bounds[0] <= codepoint <= bounds[-1] for bounds in endpoints))
+
+    @unittest.skipUnless(shutil.which("fc-list") and shutil.which("fc-match"), "fontconfig requerido")
+    def test_unicode_fallback_is_covered_by_the_installed_font_chain(self):
         checked = False
         for family in ("DejaVu Sans", "Noto Sans Symbols 2"):
             faces = subprocess.run(  # noqa: S603 - resolved fc-list, fixed family names
@@ -157,15 +184,16 @@ class IconTests(unittest.TestCase):
             if not faces:
                 continue
             checked = True
+            # Qt uses Fontconfig to find the next font when the chosen symbol face
+            # lacks an icon, for example a pictograph provided by an emoji font.
+            ranges = subprocess.run(  # noqa: S603 - resolved fc-match, fixed family names
+                [shutil.which("fc-match"), "--sort", "-f", "%{charset}\n", family],
+                text=True, capture_output=True, check=True,
+            ).stdout.split()
             charset = set()
-            for face in faces:
-                ranges = subprocess.run(  # noqa: S603 - resolved fc-query, fontconfig file
-                    [shutil.which("fc-query"), "-f", "%{charset}\n", face],
-                    text=True, capture_output=True, check=True,
-                ).stdout.split()
-                for bounds in ranges:
-                    first, _, last = bounds.partition("-")
-                    charset.update(range(int(first, 16), int(last or first, 16) + 1))
+            for bounds in ranges:
+                first, _, last = bounds.partition("-")
+                charset.update(range(int(first, 16), int(last or first, 16) + 1))
             for key, raw in table("unicode").items():
                 for char in json.loads('"' + raw + '"'):
                     if char.isascii() or char == "\ufe0e":

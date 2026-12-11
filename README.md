@@ -13,7 +13,7 @@ vivo.
 | --- | --- |
 | Barra | Espacios de trabajo por pantalla (`workspaces`), reloj con calendario (`clock`) y reordenación de módulos con el ratón. |
 | Ajustes rápidos (`quicksettings`) | Wi-Fi, Bluetooth, luz nocturna, volumen, salida de audio, brillo, batería y acciones de sesión, según el equipo y las herramientas disponibles. |
-| Menú de inicio (`startmenu`) | Búsqueda y lanzamiento de aplicaciones, submenú Apariencia para personalizar la barra y submenú Módulos para activar o desactivar módulos. |
+| Menú de inicio (`startmenu`) | Búsqueda y lanzamiento de aplicaciones, Instalar y Eliminar, Actualizar swayshell, Apariencia, Módulos, Sistema y Energía. |
 | Ajustes (`settings`) | Módulos y Zona horaria desde el engranaje de la barra. |
 | Controles individuales | Audio (`audio`), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`) y energía (`power`). El panel de red puede activar perfiles Wi-Fi ya guardados. |
 | Monitorización | CPU (`cpu`), memoria (`memory`), GPU (`gpu`) y temperatura de CPU (`temperature`). |
@@ -22,24 +22,32 @@ La configuración predeterminada activa los espacios de trabajo, el reloj y Ajus
 Para añadir el menú de inicio y los ajustes rápidos, ejecuta
 `swayshellctl enable startmenu quicksettings` después de instalar.
 
-En el menú de inicio, Bloquear se ejecuta directamente. Cerrar sesión y
-Apagar piden confirmación con los botones Confirmar y Cancelar. Los ajustes
-rápidos también piden confirmación para cerrar sesión y apagar. El módulo
-independiente de energía pide confirmación también al reiniciar. Consulta
-[la guía del menú de inicio](docs/STARTMENU.md).
+El menú de inicio mantiene el mismo tamaño al buscar y al abrir Información
+del sistema o Atajos de teclado. Las listas largas se desplazan dentro del
+menú. Las opciones atenuadas, entre ellas Hibernar si el equipo no lo admite,
+se pueden seleccionar para ver el motivo y cómo resolverlo. Instalar y Eliminar
+abren un terminal para que revises y confirmes la operación. Actualizar
+swayshell comprueba la copia Git instalada y también pide confirmación.
+[Guía del menú de inicio](docs/STARTMENU.md).
 
 ## Instalar y actualizar
 
-Instala `quickshell`, `sway` y `python3` desde los repositorios oficiales
-`fedora` y `updates`. Se requiere Python 3.11 o posterior y un gestor de
-usuario de systemd disponible. El menú de inicio requiere además
-`python3-gobject-base` y `glib2`. Entre los paquetes opcionales de ajustes
-rápidos están `NetworkManager`, `bluez`, `brightnessctl` y, para la luz
-nocturna, `wlsunset` o `gammastep`. Usa los repositorios oficiales de
-Fedora también para estas dependencias.
+```sh
+curl -fsSL https://raw.githubusercontent.com/gsus67/swayshell/main/scripts/bootstrap.sh | bash
+```
 
-Desde la raíz del repositorio, en una terminal de Sway, ejecuta estos
-comandos. Cierra antes cualquier instancia iniciada manualmente.
+- Si falta Git, pregunta si quieres instalarlo para descargar swayshell.
+- Pide confirmación para instalar las dependencias obligatorias que falten desde los repositorios oficiales de Fedora.
+- Ofrece cada herramienta opcional por separado y explica para qué sirve. En un terminal, Intro equivale a «sí» en todas las preguntas de instalación.
+
+Vuelve a usar el mismo comando para actualizar una copia limpia de `main`
+en `~/.local/share/swayshell-src`. Añade `-s -- --dry-run` después de `bash`
+para ver el plan, o `-s -- --yes` para aceptar los paquetes sin preguntas.
+Se requiere Python 3.11 o posterior y un gestor de usuario de systemd.
+El menú de inicio requiere además `python3-gobject-base` y `glib2`.
+
+Si ya tienes una copia en otra ubicación, ejecuta estos comandos desde la raíz
+del repositorio. Cierra antes cualquier instancia iniciada manualmente.
 
 ```sh
 scripts/install.sh --dry-run
@@ -118,7 +126,6 @@ interfaz y de la CLI. Puedes cambiar a inglés (`en`) con
 - Unificar el tema y la apariencia de la barra, los paneles y los menús.
 - Ampliar la gestión de red desde el panel.
 - Incorporar una sección Gaming con vías oficiales de instalación.
-- Instalar y quitar aplicaciones desde el shell.
 
 ## Documentación
 

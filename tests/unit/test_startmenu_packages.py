@@ -121,7 +121,11 @@ class PackageMenuTests(unittest.TestCase):
             self.assertEqual(self.helper["aur_catalog"]("editor"), {
                 "editor-git": ([helper, "-S", "--aur", "--", "editor-git"], "startmenu.source_aur"),
             })
-            self.functions["probe"].assert_called_once_with(helper, "-Ssq", "--aur", "--", "editor", timeout=30)
+            self.functions["probe"].assert_called_once_with(
+                helper, "-Ssq", "--aur", "--", "editor", timeout=30,
+                no_matches=1,
+                error_key="startmenu.aur_query_failed",
+            )
             self.assertEqual(self.helper["aur_catalog"]("--bad"), {})
             self.functions["distribution"] = lambda: "fedora"
             self.assertEqual(self.helper["aur_catalog"]("editor"), {})
@@ -185,14 +189,85 @@ class PackageMenuTests(unittest.TestCase):
                         self.assertEqual(self.helper["main"](["run", language, action, ""]), 1)
                         self.assertIn(timeout_message if times_out else empty_message, output.getvalue())
 
-    def test_messaging_requires_flatpak_before_opening_the_picker(self):
-        for action in ("install-messaging", "remove-messaging"):
-            with self.subTest(action=action), patch.dict(self.functions, {
-                "available": lambda path: path != "/usr/bin/flatpak", "pick_rows": Mock(return_value=[]),
-            }), patch("sys.stdout", new=io.StringIO()) as output:
-                self.assertEqual(self.helper["main"](["run", "en", action, ""]), 1)
-                self.assertIn("requires Flatpak", output.getvalue())
-                self.functions["pick_rows"].assert_not_called()
+    def test_aur_no_matches_and_helper_failures_are_distinct(self):
+        catalog = self.helper["aur_catalog"]
+        with patch.dict(self.functions, {"aur_helper": lambda: "/usr/bin/yay"}), patch("subprocess.run") as run:
+            run.return_value = SimpleNamespace(returncode=1, stdout="", stderr="")
+            self.assertEqual(catalog("editor"), {})
+            self.assertEqual(run.call_args.kwargs["env"]["LC_ALL"], "C")
+            for message in ("warning: no packages found in AUR", "Error al consultar AUR", "\n",
+                            "AUR RPC request failed", "dial tcp: lookup aur.archlinux.org: no such host",
+                            "exec: git: executable file not found in $PATH"):
+                with self.subTest(message=message):
+                    run.return_value.stderr = message
+                    with self.assertRaisesRegex(self.helper["CatalogError"], "startmenu.aur_query_failed"):
+                        catalog("editor")
+            run.return_value = SimpleNamespace(returncode=2, stdout="", stderr="")
+            with self.assertRaisesRegex(self.helper["CatalogError"], "startmenu.aur_query_failed"):
+                catalog("editor")
+            run.side_effect = subprocess.TimeoutExpired(["yay"], 30)
+            with self.assertRaisesRegex(self.helper["CatalogError"], "startmenu.aur_query_failed"):
+                catalog("editor")
+
+    def test_web_app_directory_accepts_group_writes_only_for_a_private_primary_group(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            path.chmod(0o775)
+            open_directory = self.helper["open_app_directory"]
+            group = path.stat().st_gid
+            owner = SimpleNamespace(pw_name="owner", pw_gid=group, pw_uid=os.getuid())
+            with patch("grp.getgrgid", return_value=SimpleNamespace(gr_mem=[])), \
+                    patch("pwd.getpwall", return_value=[owner]):
+                with open_directory(path) as fd:
+                    self.assertIsNotNone(fd)
+                shared = SimpleNamespace(pw_name="peer", pw_gid=group, pw_uid=os.getuid() + 1)
+                with patch("pwd.getpwall", return_value=[owner, shared]):
+                    with self.assertRaisesRegex(self.helper["CatalogError"], "startmenu.web_app_directory_invalid"):
+                        with open_directory(path):
+                            self.fail("opened a directory writable by another primary group member")
+                with patch("grp.getgrgid", return_value=SimpleNamespace(gr_mem=["peer"])):
+                    with self.assertRaisesRegex(self.helper["CatalogError"], "startmenu.web_app_directory_invalid"):
+                        with open_directory(path):
+                            self.fail("opened a directory writable by a supplementary group member")
+            with patch("os.getgid", return_value=path.stat().st_gid + 1):
+                with self.assertRaisesRegex(self.helper["CatalogError"], "startmenu.web_app_directory_invalid"):
+                    with open_directory(path):
+                        self.fail("opened a directory writable by a different group")
+            path.chmod(0o777)
+            with self.assertRaisesRegex(self.helper["CatalogError"], "startmenu.web_app_directory_invalid"):
+                with open_directory(path):
+                    self.fail("opened a world-writable directory")
+
+    def test_messaging_install_requires_flatpak_or_browser_before_opening_the_picker(self):
+        with patch.dict(self.functions, {
+            "available": lambda path: path == "/usr/bin/fzf", "pick_rows": Mock(return_value=[]),
+        }), patch("sys.stdout", new=io.StringIO()) as output:
+            self.assertEqual(self.helper["main"](["run", "en", "install-messaging", ""]), 1)
+            self.assertIn("install Flatpak and configure the Flathub remote", output.getvalue())
+            self.functions["pick_rows"].assert_not_called()
+
+    def test_whatsapp_removal_works_without_flatpak_or_browser(self):
+        with patch.dict(self.functions, {
+            "available": lambda path: False, "web_browser": Mock(return_value=None),
+            "flatpak_catalog": Mock(return_value={}),
+            "web_app_command": Mock(return_value=["remove-web"]), "confirm_command": Mock(return_value=0),
+        }):
+            self.assertEqual(self.helper["main"](["run", "en", "remove-messaging", "whatsapp"]), 0)
+            self.functions["flatpak_catalog"].assert_not_called()
+            self.functions["web_browser"].assert_not_called()
+            self.functions["web_app_command"].assert_called_once_with(
+                False, self.functions["web_app_id"]("https://web.whatsapp.com"))
+            self.assertEqual(self.functions["confirm_command"].call_args.args[0], ["remove-web"])
+
+    def test_browser_only_messaging_can_select_whatsapp_without_flatpak_or_fzf(self):
+        with patch.dict(self.functions, {
+            "available": lambda path: path == "/usr/bin/chromium", "flatpak_catalog": Mock(),
+            "web_app_command": Mock(return_value=["web"]), "confirm_command": Mock(return_value=0),
+        }):
+            self.assertEqual(self.helper["main"](["run", "en", "install-messaging", "whatsapp"]), 0)
+            self.functions["flatpak_catalog"].assert_not_called()
+            self.functions["web_app_command"].assert_called_once_with(True, "WhatsApp", "https://web.whatsapp.com")
+            self.assertEqual(self.functions["confirm_command"].call_args.args[0], ["web"])
 
     def test_flatpak_only_uses_configured_flathub_and_valid_app_refs(self):
         flatpak = "/usr/bin/flatpak"
@@ -255,7 +330,8 @@ class PackageMenuTests(unittest.TestCase):
         refs = ("org.telegram.desktop", "org.signal.Signal", "im.riot.Riot", "org.example.Unrelated")
         flatpaks = {("--user", f"app/{app}/x86_64/stable"): ([app], "startmenu.source_flathub") for app in refs}
         with patch.dict(self.functions, {
-            "flatpak_catalog": Mock(return_value=flatpaks), "web_app_command": Mock(side_effect=[["web"], None, ["web"]]),
+            "flatpak_catalog": Mock(return_value=flatpaks), "web_browser": lambda: "/usr/bin/chromium",
+            "web_app_command": Mock(side_effect=[["web"], None, ["web"]]),
         }):
             with self.functions["using_language"]("en"):
                 install = self.helper["messaging_catalog"](True)
@@ -462,7 +538,6 @@ class PackageMenuTests(unittest.TestCase):
             binary.chmod(0o700)
             link = root / "btop"
             link.symlink_to(binary)
-            install = Mock(return_value=3)
             real_stat = os.stat
 
             def fixture_stat(path, *args, **kwargs):
@@ -482,21 +557,19 @@ class PackageMenuTests(unittest.TestCase):
                 ("symlink to other-writable directory", str(root), 0o702, 0o700, False),
                 ("group-writable file", str(binary.parent), 0o700, 0o720, False),
             )
-            with chdir(root), patch.dict(self.functions, {"BTOP": str(root / "missing"), "execute_packages": install}), \
+            with chdir(root), patch.dict(self.functions, {"BTOP": str(root / "missing")}), \
                     patch("os.stat", side_effect=fixture_stat):
                 for case, path, directory_mode, file_mode, launches in cases:
                     with self.subTest(case=case), patch.dict(os.environ, {"PATH": path}), \
-                            patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+                            patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run, \
+                            patch("sys.stdout", new=io.StringIO()):
                         binary.parent.chmod(directory_mode)
                         binary.chmod(file_mode)
-                        install.reset_mock()
-                        self.assertEqual(self.helper["execute"]("task-manager", ""), 0 if launches else 3)
+                        self.assertEqual(self.helper["execute"]("task-manager", ""), 0 if launches else 1)
                         if launches:
                             run.assert_called_once_with([str(binary)], check=False)
-                            install.assert_not_called()
                         else:
                             run.assert_not_called()
-                            install.assert_called_once_with("install", ("btop",), label="startmenu.task_manager_install")
 
     def test_task_manager_rejects_btop_under_foreign_owned_directory(self):
         binary = Path("/foreign/bin/btop")
@@ -520,36 +593,14 @@ class PackageMenuTests(unittest.TestCase):
                 self.assertEqual(self.helper["execute"]("task-manager", ""), 1)
                 self.assertEqual(output.getvalue().strip(), self.functions["t"](f"startmenu.{message}"))
 
-    def test_task_manager_offers_official_btop_install_with_existing_confirmation(self):
-        for context, expected in (
-            (FEDORA, [FEDORA[0], "--no-plugins", "--repo=fedora,updates",
-                      "--exclude=kernel,kernel-*", "install"]),
-            (ARCH, [ARCH[0], "-S"]),
-        ):
-            names = Mock(return_value={"btop"})
-            with self.subTest(context=context), patch.dict(self.functions, {
-                "available": lambda path: path == "/usr/bin/sudo", "BTOP": "/nonexistent/btop",
-                "package_context": Mock(return_value=context), "package_names": names,
-                "probe": Mock(return_value="btop\n"),
-                "select_packages": Mock(side_effect=AssertionError("unexpected package picker")),
-            }), patch("shutil.which", return_value=None), \
-                    patch("sys.stdout", new=io.StringIO()) as output, patch("builtins.input", side_effect=["n", "y"]), \
-                    patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
-                self.assertEqual(self.helper["execute"]("task-manager", ""), 0)
-                run.assert_not_called()
-                self.assertEqual(self.helper["execute"]("task-manager", ""), 0)
-                run.assert_called_once_with(["/usr/bin/sudo", "--", *expected, "--", "btop"], check=False)
-                self.assertIn(self.functions["t"]("startmenu.task_manager_install"), output.getvalue())
-                self.assertEqual(names.call_count, 3)
-                names.assert_called_with(context, True, ("btop",))
-
-    def test_task_manager_reports_unavailable_official_package_manager(self):
+    def test_task_manager_reports_missing_btop(self):
         with patch.dict(self.functions, {
-            "available": lambda _path: False, "BTOP": "/nonexistent/btop", "package_context": Mock(return_value=None),
+            "BTOP": "/nonexistent/btop",
+            "package_context": Mock(side_effect=AssertionError("unexpected package manager lookup")),
         }), patch("shutil.which", return_value=None), \
                 patch("sys.stdout", new=io.StringIO()) as output, patch("subprocess.run") as run:
             self.assertEqual(self.helper["execute"]("task-manager", ""), 1)
-        self.assertIn(self.functions["t"]("startmenu.official_packages_unavailable"), output.getvalue())
+        self.assertEqual(output.getvalue().strip(), self.functions["t"]("startmenu.btop_missing"))
         run.assert_not_called()
 
     def test_packages_recheck_database_after_terminal_confirmation(self):
