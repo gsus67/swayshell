@@ -14,11 +14,13 @@ ShellRoot {
 
     property var runtime: ({
         revision: "",
+        lang: "es",
         bar: {position: "top", height: 26, margin: 4, look: "omarchy", style: "islands", iconSet: "auto", iconFont: "",
               opacity: 1.0, panelOpacity: 1.0, color: "", dragReorder: true},
         layout: Resolved.emptyLayout(),
         modules: {}
     })
+    Binding { target: I18n; property: "language"; value: root.runtime.lang }
     readonly property var services: ({clock: minuteClock, workspaces: I3.workspaces,
                                       audio: audioLoader.item, network: networkService,
                                       cpu: cpuLoader.item, memory: memoryLoader.item,
@@ -103,8 +105,8 @@ ShellRoot {
 
     Loader {
         id: powerLoader
-        active: root.runtime.modules.power !== undefined
-        sourceComponent: PowerService {  }
+        active: root.runtime.modules.power !== undefined || root.runtime.modules.startmenu !== undefined
+        sourceComponent: PowerService {}
     }
 
     SystemClock {
@@ -128,7 +130,7 @@ ShellRoot {
             try {
                 const candidate = Resolved.sanitize(JSON.parse(text()));
                 if (candidate === null)
-                    throw new Error("estado inválido");
+                    throw new Error(I18n.t("shell.invalid_runtime"));
                 Theme.palette = candidate.theme;
                 Theme.barLook = candidate.bar.look;
                 Theme.omarchyColors = candidate.bar.omarchyColors;
@@ -143,7 +145,7 @@ ShellRoot {
                 panelHost.close();
                 root.runtime = candidate;
             } catch (error) {
-                console.warn("swayshell: resolved.json inválido");
+                console.warn(I18n.t("shell.invalid_runtime"));
             }
         }
     }

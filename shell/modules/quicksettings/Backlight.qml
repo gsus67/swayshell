@@ -9,7 +9,8 @@ Item {
     property bool dragging: false
     property bool writing: false
     property int pendingPercent: -1
-    property string message: ""
+    property string messageKey: ""
+    readonly property string message: I18n.t(messageKey)
     readonly property bool available: reading !== null
     readonly property bool busy: runner.busy
     readonly property var options: ["--machine-readable", "--class=backlight"]
@@ -52,7 +53,7 @@ Item {
             const next = code === 0 ? backlight.parse(data) : null;
             if (backlight.writing) {
                 backlight.writing = false;
-                backlight.message = next === null ? "No se pudo cambiar el brillo" : "";
+                backlight.messageKey = next === null ? "brightness.failed" : "";
                 // Restore the previous slider value after a failed write.
                 backlight.reading = next ?? Object.assign({}, backlight.reading);
                 if (next === null)

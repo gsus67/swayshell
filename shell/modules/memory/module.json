@@ -2,6 +2,7 @@
   "schema": 1,
   "id": "memory",
   "name": "Memoria",
+  "nameKey": "module.memory.name",
   "widget": "Widget.qml",
   "panel": "Panel.qml",
   "network": false,

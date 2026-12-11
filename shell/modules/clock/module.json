@@ -2,6 +2,7 @@
   "schema": 1,
   "id": "clock",
   "name": "Reloj",
+  "nameKey": "module.clock.name",
   "widget": "Widget.qml",
   "panel": "Panel.qml",
   "network": false,

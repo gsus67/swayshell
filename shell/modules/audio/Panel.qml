@@ -40,8 +40,8 @@ Item {
 
         ListRow {
             width: parent.width
-            label: control.input ? "Entrada · micrófono" : "Salida"
-            detail: control.ready ? Levels.percent(control.node.audio.volume) + "%" : control.input ? "Sin micrófono" : "Sin dispositivo"
+            label: control.input ? I18n.t("audio.input") : I18n.t("audio.output")
+            detail: control.ready ? Levels.percent(control.node.audio.volume) + "%" : control.input ? I18n.t("audio.no_microphone") : I18n.t("audio.no_device")
         }
 
         Slider {
@@ -51,7 +51,7 @@ Item {
             stepSize: 0.01
             enabled: control.ready
             value: control.ready ? Math.max(0, Math.min(1, control.node.audio.volume)) : 0
-            Accessible.name: control.input ? "Volumen de entrada" : "Volumen de salida"
+            Accessible.name: control.input ? I18n.t("audio.input_volume") : I18n.t("audio.output_volume")
             onMoved: control.audio.setVolume(control.node, value)
         }
 
@@ -60,7 +60,7 @@ Item {
             icon: Icons.glyph(control.input
                 ? (control.ready && !control.node.audio.muted ? "microphone" : "microphone-muted")
                 : control.ready ? Levels.icon(control.node.audio.volume, control.node.audio.muted) : "audio-unavailable")
-            label: control.ready && control.node.audio.muted ? "Activar sonido" : "Silenciar"
+            label: control.ready && control.node.audio.muted ? I18n.t("audio.unmute") : I18n.t("audio.mute")
             interactive: control.ready
             highlighted: control.ready && control.node.audio.muted
             onClicked: control.audio.toggleMute(control.node)

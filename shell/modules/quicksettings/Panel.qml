@@ -55,7 +55,7 @@ Item {
                     objectName: "wifi"
                     visible: panel.controls.wifiReady
                     interactive: visible && !panel.network.busy
-                    label: "Wi-Fi"
+                    label: I18n.t("network.wifi")
                     icon: Icons.glyph(highlighted ? "wifi-high" : "wifi-off")
                     highlighted: visible && panel.network.wifiEnabled
                     onClicked: panel.network.setWifi(!panel.network.wifiEnabled)
@@ -65,7 +65,7 @@ Item {
                     objectName: "bluetooth"
                     visible: !!panel.bluetooth?.available
                     interactive: visible && !panel.bluetooth.busy
-                    label: "Bluetooth"
+                    label: I18n.t("module.bluetooth.name")
                     icon: Icons.glyph("bluetooth")
                     highlighted: visible && panel.bluetooth.powered
                     onClicked: panel.bluetooth.setPower()
@@ -75,7 +75,7 @@ Item {
                     objectName: "nightlight"
                     visible: panel.controls.nightlightReady
                     interactive: visible && !panel.controls.probingGamma
-                    label: "Luz nocturna"
+                    label: I18n.t("module.nightlight.name")
                     icon: Icons.glyph("nightlight")
                     highlighted: visible && panel.nightlight.active
                     onClicked: panel.nightlight.toggle()
@@ -89,14 +89,14 @@ Item {
                 ListRow {
                     width: parent.width
                     icon: panel.audio?.icon ?? ""
-                    label: "Volumen"
+                    label: I18n.t("quicksettings.volume")
                     detail: Math.round(volume.value) + "%"
                 }
                 LevelSlider {
                     id: volume
                     objectName: "volume"
                     width: parent.width
-                    Accessible.name: "Volumen de salida"
+                    Accessible.name: I18n.t("audio.output_volume")
                     value: panel.audio?.percentage ?? 0
                     onMoved: panel.audio.setVolume(panel.audio.sink, value / 100)
                 }
@@ -109,14 +109,14 @@ Item {
                 ListRow {
                     width: parent.width
                     icon: Icons.glyph("brightness")
-                    label: "Brillo"
+                    label: I18n.t("module.brightness.name")
                     detail: Math.round(brightness.position * 100) + "%"
                 }
                 LevelSlider {
                     id: brightness
                     objectName: "brightness"
                     width: parent.width
-                    Accessible.name: "Brillo de pantalla"
+                    Accessible.name: I18n.t("quicksettings.brightness_accessible")
                     live: false
                     enabled: !panel.brightness?.writing
                     value: panel.brightness?.reading?.percent ?? 0
@@ -142,7 +142,7 @@ Item {
 
                 ListRow {
                     width: parent.width
-                    label: "Salida de audio"
+                    label: I18n.t("quicksettings.audio_output")
                 }
                 Repeater {
                     model: panel.controls.outputs
@@ -193,24 +193,24 @@ Item {
                     width: implicitWidth
                     icon: visible ? Icons.batteryIcon(panel.battery.percent, panel.battery.entries[0].charging) : ""
                     label: visible ? panel.battery.percent + "%" : ""
-                    Accessible.name: "Batería " + label
+                    Accessible.name: I18n.t("quicksettings.battery", {value: label})
                 }
                 PowerAction {
                     id: lock
                     action: "lock"
-                    label: "Bloquear"
+                    label: I18n.t("power.lock")
                     icon: Icons.glyph("locked")
                 }
                 PowerAction {
                     id: logout
                     action: "logout"
-                    label: "Cerrar sesión"
+                    label: I18n.t("power.logout")
                     icon: Icons.glyph("next")
                 }
                 PowerAction {
                     id: poweroff
                     action: "poweroff"
-                    label: "Apagar"
+                    label: I18n.t("power.poweroff")
                     icon: Icons.glyph("power")
                 }
             }
@@ -222,12 +222,12 @@ Item {
 
                 ListRow {
                     Layout.fillWidth: true
-                    label: panel.power?.armedAction === "poweroff" ? "Vuelve a pulsar Apagar"
-                        : panel.power?.armedAction === "logout" ? "Vuelve a pulsar Cerrar sesión" : ""
+                    label: panel.power?.armedAction === "poweroff" ? I18n.t("quicksettings.confirm_poweroff")
+                        : panel.power?.armedAction === "logout" ? I18n.t("quicksettings.confirm_logout") : ""
                 }
                 IconButton {
                     radius: 0
-                    label: "Cancelar"
+                    label: I18n.t("common.cancel")
                     onClicked: panel.power.cancel()
                 }
             }
@@ -235,7 +235,7 @@ Item {
             ListRow {
                 readonly property string message: panel.power?.message || panel.brightness?.message
                     || panel.bluetooth?.message || (panel.network?.error && panel.controls.wifiReady
-                        ? "No se pudo cambiar el estado de Wi-Fi" : "")
+                        ? I18n.t("quicksettings.wifi_error") : "")
                 visible: message !== ""
                 width: parent.width
                 label: message
@@ -244,7 +244,7 @@ Item {
             ListRow {
                 visible: !panel.controls.hasControls
                 width: parent.width
-                label: "Sin ajustes disponibles"
+                label: I18n.t("quicksettings.unavailable")
             }
         }
     }

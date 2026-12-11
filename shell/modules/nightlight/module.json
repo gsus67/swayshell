@@ -1,7 +1,8 @@
 {
   "schema": 1,
   "id": "nightlight",
-  "name": "Nightlight",
+  "name": "Luz nocturna",
+  "nameKey": "module.nightlight.name",
   "widget": "Widget.qml",
   "panel": "Panel.qml",
   "network": false,

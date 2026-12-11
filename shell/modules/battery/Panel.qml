@@ -11,6 +11,17 @@ Item {
     readonly property var monitor: services.battery
     implicitWidth: 360
     implicitHeight: Math.min(520, contents.implicitHeight + 2 * Theme.spacing)
+
+    function batteryState(state) {
+        switch (state) {
+        case "Charging": return I18n.t("battery.charging");
+        case "Discharging": return I18n.t("battery.discharging");
+        case "Not charging": return I18n.t("battery.not_charging");
+        case "Full": return I18n.t("battery.full");
+        default: return I18n.t("common.unknown");
+        }
+    }
+
     Flickable {
         anchors.fill: parent
         anchors.margins: Theme.spacing
@@ -27,8 +38,8 @@ Item {
                     required property var modelData
                     width: contents.width
                     ListRow { width: parent.width; label: parent.modelData.name; detail: parent.modelData.percent + "%" }
-                    ListRow { width: parent.width; label: "Estado"; detail: parent.modelData.status }
-                    ListRow { width: parent.width; label: "Tiempo estimado"; detail: parent.modelData.time }
+                    ListRow { width: parent.width; label: I18n.t("common.state"); detail: panel.batteryState(parent.modelData.status) }
+                    ListRow { width: parent.width; label: I18n.t("battery.time"); detail: parent.modelData.time }
                 }
             }
         }

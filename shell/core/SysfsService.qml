@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import qs.core as Core
 import Qt.labs.folderlistmodel
 import Quickshell.Io
 import "HardwareModel.js" as Model
@@ -11,7 +12,8 @@ Item {
     property double nextWrite: 0
     property int writeRetry: 30000
     property string directory: batteryMode ? "/sys/class/power_supply" : "/sys/class/backlight"
-    property string message: ""
+    property string messageKey: ""
+    readonly property string message: Core.I18n.t(messageKey)
     property var entries: []
     function updateEntries(): void {
         const result = [];
@@ -27,9 +29,9 @@ Item {
     readonly property bool writable: !batteryMode && writerLoader.item !== null && writerLoader.item.exists
     function adjust(direction): void {
         if (!available || !writable) return;
-        if (Date.now() < nextWrite) { message = "No se pudo cambiar el brillo; espera para reintentar"; return; }
+        if (Date.now() < nextWrite) { messageKey = "brightness.retry"; return; }
         const args = Model.brightnessArgs(entries[0].name, direction);
-        if (args && !writerLoader.item.run(args)) message = "No se pudo iniciar el cambio de brillo";
+        if (args && !writerLoader.item.run(args)) messageKey = "brightness.start_failed";
     }
     Loader {
         id: writerLoader
@@ -38,11 +40,11 @@ Item {
             executable: "/usr/bin/brightnessctl"
             onFinished: (code, data) => {
                 if (code !== 0) {
-                    service.message = "No se pudo cambiar el brillo; comprueba los permisos del dispositivo";
+                    service.messageKey = "brightness.permission";
                     service.nextWrite = Date.now() + service.writeRetry;
                     service.writeRetry = Math.min(300000, service.writeRetry * 2);
                 } else {
-                    service.message = ""; service.nextWrite = 0; service.writeRetry = 30000;
+                    service.messageKey = ""; service.nextWrite = 0; service.writeRetry = 30000;
                 }
                 for (let i = 0; i < sources.count; i++) {
                     const entry = sources.itemAt(i);

@@ -26,7 +26,7 @@ class ResolvedTests(unittest.TestCase):
         return json.loads(result.stdout)
 
     def candidate(self):
-        return {"version": 1, "revision": "new", "theme": {},
+        return {"version": 1, "revision": "new", "theme": {}, "lang": "es",
                 "bar": {"position": "top", "height": 26, "margin": 4, "look": "omarchy", "style": "islands",
                         "omarchyColors": {},
                         "opacity": 1, "panelOpacity": 1, "color": "", "iconSet": "unicode", "iconFont": "",
@@ -39,6 +39,11 @@ class ResolvedTests(unittest.TestCase):
     def test_valid_runtime_survives(self):
         value = self.candidate()
         self.assertEqual(self.sanitize(value), value)
+
+    def test_legacy_runtime_defaults_to_spanish(self):
+        value = self.candidate()
+        del value["lang"]
+        self.assertEqual(self.sanitize(value)["lang"], "es")
 
     def test_icon_set_defaults_validates_and_survives(self):
         value = self.candidate()

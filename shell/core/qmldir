@@ -1,5 +1,6 @@
 module qs.core
 singleton Icons 1.0 Icons.qml
+singleton I18n 1.0 I18n.qml
 singleton Theme 1.0 Theme.qml
 BarModule 1.0 BarModule.qml
 Command 1.0 Command.qml

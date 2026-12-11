@@ -238,7 +238,7 @@ Item {
             deadline.stop();
             killDeadline.stop();
             if (status !== 0 || code !== 0) {
-                console.warn("swayshell: move terminó con código " + code);
+                console.warn(I18n.t("bar.move_failed", {code: code}));
                 saveError.restart();
             }
         }
@@ -260,7 +260,7 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             elide: Text.ElideRight
             textFormat: Text.PlainText
-            text: qsTr("No se pudo guardar el orden")
+            text: I18n.t("bar.order_failed")
             color: Theme.warning
             font.pixelSize: Theme.barFontSize
         }

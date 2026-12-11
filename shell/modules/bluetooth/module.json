@@ -2,6 +2,7 @@
   "schema": 1,
   "id": "bluetooth",
   "name": "Bluetooth",
+  "nameKey": "module.bluetooth.name",
   "widget": "Widget.qml",
   "panel": "Panel.qml",
   "network": false,

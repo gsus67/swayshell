@@ -1,10 +1,17 @@
 """Build the runtime model and report why each module is active or omitted."""
 
 from .config import ConfigError, MAX_ORDER, SECTIONS
+from .i18n import normalize_language, t, using_language
 from .manifest import setting_value
 
 
 def resolve(config, modules, errors, theme, installed=None):
+    lang = normalize_language(config.get("lang"))
+    with using_language(lang):
+        return _resolve(config, modules, errors, theme, installed, lang)
+
+
+def _resolve(config, modules, errors, theme, installed, lang):
     requested_layout, positions = module_layout(config, modules, errors)
     # Slot in the section as `move --index` counts it (disabled modules keep theirs).
     slots = {key: number for islands in requested_layout.values()
@@ -22,9 +29,9 @@ def resolve(config, modules, errors, theme, installed=None):
         rules = module["settings"]
         try:
             if not isinstance(requested, dict):
-                raise ConfigError(f"{module_id}.settings debe ser un objeto")
+                raise ConfigError(t("resolve.settings_object", module_id=module_id))
             if requested.keys() - rules.keys():
-                raise ConfigError(f"{module_id}: ajuste desconocido")
+                raise ConfigError(t("resolve.unknown_setting", module_id=module_id))
             settings = {
                 key: setting_value(f"{module_id}.{key}", rule, requested.get(key, rule["default"]))
                 for key, rule in rules.items()
@@ -38,9 +45,10 @@ def resolve(config, modules, errors, theme, installed=None):
                    if enabled and installed is not None and not installed(package)]
         optional = [package for package in packages.get("optional", [])
                     if enabled and installed is not None and not installed(package)]
+        name = t(module["nameKey"], default=module["name"]) if "nameKey" in module else module["name"]
         entry = {
-            "id": module_id, "name": module["name"], "network": module["network"],
-            "status": "disabled", "reason": "desactivado",
+            "id": module_id, "name": name, "network": module["network"],
+            "status": "disabled", "reason": t("resolve.disabled"),
             "missing": missing, "optional": optional,
         }
         entry.update(positions[module_id], index=slots[module_id])
@@ -48,11 +56,11 @@ def resolve(config, modules, errors, theme, installed=None):
         if not enabled:
             continue
         if missing:
-            entry.update(status="missing", reason="faltan paquetes requeridos")
+            entry.update(status="missing", reason=t("resolve.missing"))
             continue
-        entry.update(status="active", reason="activo")
+        entry.update(status="active", reason=t("resolve.active"))
         active[module_id] = {
-            "id": module_id, "name": module["name"], "widget": module["widget"],
+            "id": module_id, "name": name, "widget": module["widget"],
             "panel": module["panel"], "settings": settings, **positions[module_id],
         }
 
@@ -63,7 +71,7 @@ def resolve(config, modules, errors, theme, installed=None):
                 layout[section].append(visible)
 
     return {
-        "version": 1, "theme": theme, "bar": config["bar"],
+        "version": 1, "lang": lang, "theme": theme, "bar": config["bar"],
         "layout": layout, "modules": active,
     }, [report[module_id] for module_id in sorted(report)]
 
@@ -89,7 +97,7 @@ def module_layout(config, modules, errors=None):
     broken = unavailable & set(errors or {})
     unknown = unavailable - broken
     if unknown:
-        raise ConfigError("módulo desconocido: " + ", ".join(sorted(unknown)))
+        raise ConfigError(t("resolve.unknown_modules", ids=", ".join(sorted(unknown))))
     # A broken manifest cannot provide a default section. Keep its explicit slot
     # or use the same right-section fallback as the move command.
     modules = {**modules, **{key: {"defaultSection": "right"} for key in broken}}

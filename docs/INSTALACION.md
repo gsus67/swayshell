@@ -5,7 +5,7 @@ Instala `quickshell`, `sway` y `python3` desde los repositorios oficiales
 de systemd disponible. El instalador comprueba los ejecutables. Los módulos
 declaran sus propios paquetes y `swayshellctl list` indica los que faltan.
 
-Desde la raíz del checkout, en una terminal de Sway, ejecuta:
+Desde la raíz del repositorio, en una terminal de Sway, ejecuta:
 
 ```sh
 scripts/install.sh --dry-run
@@ -14,7 +14,7 @@ scripts/install.sh
 
 El instalador crea `swayshell/` y `swayshell/modules/` en
 `${XDG_CONFIG_HOME:-$HOME/.config}` si faltan. El enlace `swayshell/app` apunta
-a este checkout. Mantén el checkout en su ubicación y añade `~/.local/bin`
+a este repositorio. Mantenlo en su ubicación y añade `~/.local/bin`
 a tu `PATH` si aún falta para ejecutar `swayshellctl` por su nombre.
 
 El autoarranque usa un bloque marcado en `~/.config/sway/config` (o en
@@ -35,14 +35,15 @@ configuración personal por el contenido de ese archivo sin el bloque
 `bar { … }`. Conserva el bloque de swayshell y vuelve a iniciar sesión.
 
 El bloque importa `WAYLAND_DISPLAY` y `SWAYSOCK` a systemd e inicia
-`swayshell.service` al entrar en Sway. Durante la instalación, el servicio
-arranca de inmediato desde una terminal de Sway. Si ya está activo, el
-instalador lo reinicia. Fuera de Sway se puede preparar la instalación con
-el gestor de usuario disponible y arrancar en el siguiente inicio de sesión.
+`swayshell.service` al entrar en Sway. Si ambas variables están definidas y
+`SWAYSOCK` apunta a un socket Unix, el instalador importa el entorno, limpia
+el estado de fallo del servicio y lo inicia o lo reinicia si ya está activo.
+Fuera de Sway, el instalador prepara el arranque para el siguiente inicio de
+sesión. Con `--dry-run` muestra qué ocurriría.
 
 ## Actualizar desde sway-bar
 
-Después de actualizar el checkout, vuelve a ejecutar `scripts/install.sh`
+Después de actualizar el repositorio, vuelve a ejecutar `scripts/install.sh`
 para actualizar los enlaces, recargar las unidades y reiniciar el servicio.
 
 - Si falta el directorio de configuración nuevo, se copian la configuración
@@ -74,7 +75,7 @@ por IPC.
 
 ## Desinstalar
 
-Desde el mismo checkout, ejecuta:
+Desde el mismo repositorio, ejecuta:
 
 ```sh
 scripts/install.sh --uninstall --dry-run
@@ -82,5 +83,5 @@ scripts/install.sh --uninstall
 ```
 
 La desinstalación retira el bloque de Sway y detiene y elimina la unidad
-instalada. También quita los enlaces de este checkout. Conserva
+instalada. También quita los enlaces a este repositorio. Conserva
 `config.json`, los módulos del usuario, el estado y las copias de seguridad.

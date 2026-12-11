@@ -83,6 +83,6 @@ Item {
         interactive: false
         urgent: true
         label: "!"
-        description: "Error al cargar " + host.entry.name
+        description: I18n.t("module.load_error", {name: host.entry.name})
     }
 }
