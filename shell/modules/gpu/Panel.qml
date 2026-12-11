@@ -28,8 +28,8 @@ Item {
                 required property var modelData
                 width: contents.width
                 ListRow { width: parent.width; label: Theme.plainText(parent.modelData.name, 48); detail: parent.modelData.percent + "%" }
-                ListRow { width: parent.width; label: "VRAM usada / total"; detail: Model.bytes(parent.modelData.used) + " / " + Model.bytes(parent.modelData.total) }
-                ListRow { width: parent.width; label: "Temperatura"; detail: parent.modelData.temperature === null ? "—" : Math.round(parent.modelData.temperature) + " °C" }
+                ListRow { width: parent.width; label: I18n.t("gpu.vram"); detail: Model.bytes(parent.modelData.used) + " / " + Model.bytes(parent.modelData.total) }
+                ListRow { width: parent.width; label: I18n.t("common.temperature"); detail: parent.modelData.temperature === null ? "—" : Math.round(parent.modelData.temperature) + " °C" }
             }
         }
         }

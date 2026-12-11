@@ -21,8 +21,8 @@ Item {
             id: contents
             width: parent.width
             spacing: Theme.spacing
-            ListRow { width: parent.width; label: "Brillo"; detail: panel.monitor ? panel.monitor.percent + "%" : "—" }
-            ListRow { width: parent.width; label: panel.monitor && panel.monitor.writable ? "Rueda sobre el widget: ±5 %" : "Solo lectura" }
+            ListRow { width: parent.width; label: I18n.t("module.brightness.name"); detail: panel.monitor ? panel.monitor.percent + "%" : "—" }
+            ListRow { width: parent.width; label: panel.monitor && panel.monitor.writable ? I18n.t("brightness.scroll") : I18n.t("brightness.read_only") }
             ListRow { width: parent.width; label: panel.monitor ? panel.monitor.message : "" }
             Row {
                 visible: !!panel.monitor && panel.monitor.writable

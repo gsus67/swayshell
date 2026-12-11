@@ -40,13 +40,13 @@ Item {
                 width: implicitWidth
                 height: implicitHeight
                 icon: Icons.glyph("previous")
-                description: "Mes anterior"
+                description: I18n.t("clock.previous_month")
                 onClicked: calendar.month = calendar.firstDay(calendar.month, -1)
             }
 
             Text {
                 anchors.centerIn: parent
-                text: Theme.plainText(Qt.formatDate(calendar.month, "MMMM yyyy"), 48)
+                text: Theme.plainText(calendar.month.toLocaleDateString(I18n.locale, I18n.t("clock.month_format")), 48)
                 textFormat: Text.PlainText
                 color: Theme.text
                 font.family: Theme.fontFamily
@@ -58,7 +58,7 @@ Item {
                 width: implicitWidth
                 height: implicitHeight
                 icon: Icons.glyph("next")
-                description: "Mes siguiente"
+                description: I18n.t("clock.next_month")
                 onClicked: calendar.month = calendar.firstDay(calendar.month, 1)
             }
         }
@@ -91,7 +91,7 @@ Item {
                         anchors.centerIn: parent
                         text: {
                             if (cell.index < 7)
-                                return Theme.plainText(Qt.locale().dayName(
+                                return Theme.plainText(I18n.locale.dayName(
                                     (cell.index + 1) % 7, Locale.ShortFormat
                                 ), 8);
                             return cell.day > 0 && cell.day <= calendar.days ? String(cell.day) : "";
@@ -106,8 +106,8 @@ Item {
 
         ListRow {
             width: parent.width
-            label: "Hoy"
-            detail: Qt.formatDate(calendar.today, "ddd d MMM")
+            label: I18n.t("clock.today")
+            detail: calendar.today.toLocaleDateString(I18n.locale, I18n.t("clock.day_format"))
         }
     }
 }

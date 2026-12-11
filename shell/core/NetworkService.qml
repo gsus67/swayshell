@@ -9,8 +9,11 @@ Scope {
     property bool moduleEnabled: false
     property bool available: false
     property bool wifiEnabled: false
-    property string status: "Red deshabilitada"
-    property string error: ""
+    property string statusKey: "network.disabled"
+    property string reportedState: ""
+    property string errorKey: ""
+    readonly property string status: statusKey ? I18n.t(statusKey) : reportedState
+    readonly property string error: I18n.t(errorKey)
     property var devices: []
     property var networks: []
     property var profiles: []
@@ -37,7 +40,7 @@ Scope {
     function resetUnavailable(): void {
         available = false;
         wifiEnabled = false;
-        status = moduleEnabled ? "NetworkManager no disponible" : "Red deshabilitada";
+        statusKey = moduleEnabled ? "network.unavailable" : "network.disabled";
         updateSnapshot("devices", []);
         updateSnapshot("networks", []);
         updateSnapshot("profiles", []);
@@ -61,7 +64,7 @@ Scope {
         if (busy || !moduleEnabled)
             return;
         manualScan = scan;
-        error = "";
+        errorKey = "";
         start("status", ["--fields", "STATE", "general", "status"]);
     }
 
@@ -77,10 +80,10 @@ Scope {
             start("action", args);
     }
 
-    function abort(message: string): void {
+    function abort(key: string): void {
         failed = true;
         output = "";
-        error = message;
+        errorKey = key;
         if (process.running && Number(process.processId) > 0)
             process.signal(9);
         else {
@@ -94,7 +97,7 @@ Scope {
             return;
         remaining -= data.length * 4;
         if (remaining < 0)
-            abort("Respuesta de nmcli demasiado grande");
+            abort("network.output_limit");
         else if (stdout)
             output += data;
         // stderr is bounded but never displayed or logged (it can contain external data).
@@ -122,9 +125,8 @@ Scope {
             if (kind === "status" || code === 8 || code === 127) {
                 resetUnavailable();
             }
-            if (!error)
-                error = kind === "action" ? "No se pudo activar el perfil o cambiar Wi-Fi; comprueba sus credenciales y permisos fuera de la barra"
-                                          : "nmcli o NetworkManager no disponible";
+            if (!errorKey)
+                errorKey = kind === "action" ? "network.action_failed" : "network.nmcli_unavailable";
             return;
         }
         if (kind === "status") {
@@ -134,7 +136,18 @@ Scope {
                 return;
             }
             available = true;
-            status = parsed[0][0];
+            reportedState = parsed[0][0];
+            switch (reportedState) {
+            case "unknown": statusKey = "common.unknown"; break;
+            case "asleep": statusKey = "network.asleep"; break;
+            case "disconnected": statusKey = "common.disconnected"; break;
+            case "disconnecting": statusKey = "network.disconnecting"; break;
+            case "connecting": statusKey = "network.connecting"; break;
+            case "connected (local only)": statusKey = "network.local"; break;
+            case "connected (site only)": statusKey = "network.site"; break;
+            case "connected": statusKey = "common.connected"; break;
+            default: statusKey = "";
+            }
             start("radio", ["radio", "wifi"]);
         } else if (kind === "radio") {
             wifiEnabled = data.trim() === "enabled";
@@ -160,11 +173,11 @@ Scope {
         if (!initialized)
             return;
         if (moduleEnabled) {
-            status = "Comprobando NetworkManager";
+            statusKey = "network.checking_manager";
             refresh(false);
         } else {
             resetUnavailable();
-            error = "";
+            errorKey = "";
             if (busy) {
                 discarding = true;
                 abort("");
@@ -175,7 +188,7 @@ Scope {
     Component.onCompleted: {
         initialized = true;
         if (moduleEnabled) {
-            status = "Comprobando NetworkManager";
+            statusKey = "network.checking_manager";
             refresh(false);
         }
     }
@@ -190,7 +203,7 @@ Scope {
     Timer {
         id: deadline
         interval: 15000
-        onTriggered: network.abort("Tiempo límite de nmcli")
+        onTriggered: network.abort("network.timeout")
     }
 
     // One shared process in the root service, never one per widget, panel or screen.

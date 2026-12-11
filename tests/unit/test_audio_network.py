@@ -134,6 +134,8 @@ class AudioBindingTests(unittest.TestCase):
                 const vm = require('vm');
                 const path = require('path');
                 const root = process.argv[1];
+                const messages = JSON.parse(fs.readFileSync(path.join(root, '../i18n/es.json'), 'utf8'));
+                const I18n = {t: key => messages[key]};
                 const levels = vm.createContext({});
                 vm.runInContext(fs.readFileSync(path.join(root, 'core/AudioLevels.js'), 'utf8'), levels);
                 const pipewire = {ready: false, defaultAudioSink: null, defaultAudioSource: null,
@@ -156,14 +158,14 @@ class AudioBindingTests(unittest.TestCase):
                 const trackerExpression = fs.readFileSync(path.join(root, 'core/AudioService.qml'), 'utf8')
                     .match(/^        objects: (.*)$/m)[1];
                 Object.defineProperty(service, 'tracked', {get: () => vm.runInContext(trackerExpression, context)});
-                const widget = {services: {audio: service}};
+                const widget = {services: {audio: service}, I18n};
                 const widgetScope = vm.createContext(widget);
                 const source = bind('modules/audio/Widget.qml', widget, widgetScope);
                 for (const name of ['available', 'icon', 'text']) {
                     const expression = source.match(new RegExp('^    ' + name + ': (.*)$', 'm'))[1];
                     Object.defineProperty(widget, name, {get: () => vm.runInContext(expression, widgetScope)});
                 }
-                const panel = {audio: service, input: true, Levels: levels};
+                const panel = {audio: service, input: true, Levels: levels, I18n};
                 const panelScope = vm.createContext(panel);
                 const panelSource = fs.readFileSync(path.join(root, 'modules/audio/Panel.qml'), 'utf8');
                 for (const match of panelSource.matchAll(/^        readonly property \w+ (\w+): (.*)$/gm)) {
@@ -262,7 +264,7 @@ class NetworkRunnerTests(unittest.TestCase):
                 const signals = [];
                 const state = {
                     Model: model, moduleEnabled: true, available: false, wifiEnabled: false,
-                    status: '', error: '', devices: [], networks: [], profiles: [],
+                    statusKey: '', reportedState: '', errorKey: '', devices: [], networks: [], profiles: [],
                     task: '', output: '', remaining: 0, failed: false, manualScan: false,
                     initialized: true, discarding: false,
                     process: {running: false, processId: 123, command: [], signal: value => signals.push(value)},
@@ -320,31 +322,32 @@ class NetworkRunnerTests(unittest.TestCase):
 
     def test_reenable_waits_for_aborted_process_and_refreshes_without_stale_failure(self):
         self.assertEqual(self.scenario("""
-            available = true; wifiEnabled = true; status = 'connected';
+            available = true; wifiEnabled = true; statusKey = 'common.connected';
             refresh(false); setEnabled(false); setEnabled(true);
             const waiting = {busy, signals: signals.slice()};
             available = true;
             reply(-1, 'stale');
-            const restarted = {task, available, error, failed, output};
+            const restarted = {task, available, errorKey, failed, output};
             reply(0, 'connected\\n');
-            result = {waiting, restarted, task, status};
+            result = {waiting, restarted, task, statusKey};
         """), {"waiting": {"busy": True, "signals": [9]},
-               "restarted": {"task": "status", "available": True, "error": "", "failed": False, "output": ""},
-               "task": "radio", "status": "connected"})
+               "restarted": {"task": "status", "available": True, "errorKey": "", "failed": False, "output": ""},
+               "task": "radio", "statusKey": "common.connected"})
 
     def test_disable_and_unavailable_clear_radio_status_and_snapshots(self):
-        for end in ["setEnabled(false);", "refresh(false); reply(8, '');",
-                    "refresh(false); reply(0, '');"]:
+        for end, status_key in [("setEnabled(false);", "network.disabled"),
+                                ("refresh(false); reply(8, '');", "network.unavailable"),
+                                ("refresh(false); reply(0, '');", "network.unavailable")]:
             with self.subTest(end=end):
                 result = self.scenario("""
-                    available = true; wifiEnabled = true; status = 'connected';
+                    available = true; wifiEnabled = true; statusKey = 'common.connected';
                     devices = [{type: 'wifi'}]; networks = [{ssid: 'old'}]; profiles = [{name: 'old'}];
                 """ + end + """
-                    result = {available, wifiEnabled, status, devices, networks, profiles};
+                    result = {available, wifiEnabled, statusKey, devices, networks, profiles};
                 """)
                 self.assertFalse(result["available"])
                 self.assertFalse(result["wifiEnabled"])
-                self.assertNotEqual(result["status"], "connected")
+                self.assertEqual(result["statusKey"], status_key)
                 for name in ("devices", "networks", "profiles"):
                     self.assertEqual(result[name], [])
 
@@ -367,11 +370,11 @@ class NetworkRunnerTests(unittest.TestCase):
 
     def test_timeout_discards_partial_output_and_can_retry(self):
         self.assertEqual(self.scenario("""
-            refresh(false); collect('connected', true); abort('timeout');
+            refresh(false); collect('connected', true); abort('network.timeout');
             reply(-1, '');
-            const timedOut = !available && !busy && output === '' && error === 'timeout';
+            const timedOut = !available && !busy && output === '' && errorKey === 'network.timeout';
             refresh(false);
-            result = {timedOut, signals, task, cleared: error === ''};
+            result = {timedOut, signals, task, cleared: errorKey === ''};
         """), {"timedOut": True, "signals": [9], "task": "status", "cleared": True})
 
     def test_stdout_and_stderr_share_budget_and_are_discarded_on_overflow(self):
@@ -384,7 +387,7 @@ class NetworkRunnerTests(unittest.TestCase):
     def test_start_failure_without_exited_is_completed_by_deadline(self):
         self.assertEqual(self.scenario("""
             refresh(false); process.running = false; process.processId = null;
-            abort('missing binary');
+            abort('network.timeout');
             result = {available, busy, signals, deadline: deadline.running};
         """), {"available": False, "busy": False, "signals": [], "deadline": False})
 

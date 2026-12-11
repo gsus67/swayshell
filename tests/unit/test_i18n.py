@@ -1,0 +1,197 @@
+import ast
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[2]
+QS = shutil.which("quickshell") or shutil.which("qs")
+sys.path.insert(0, str(ROOT / "lib"))
+from swayshell.config import validate_config
+from swayshell.i18n import t, using_language
+from swayshell.manifest import discover
+from swayshell.resolve import resolve
+
+
+class I18nTests(unittest.TestCase):
+    def test_catalog_covers_python_qml_and_bundled_names(self):
+        spanish = json.loads((ROOT / "i18n/es.json").read_text())
+        english = json.loads((ROOT / "i18n/en.json").read_text())
+        used = set()
+        python_files = [*ROOT.glob("lib/swayshell/*.py"), ROOT / "scripts/sway-autostart.py",
+                        ROOT / "bin/sway-barctl", ROOT / "bin/swayshellctl"]
+        for path in python_files:
+            for node in ast.walk(ast.parse(path.read_text())):
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                        and node.func.id == "t" and isinstance(node.args[0], ast.Constant)):
+                    used.add(node.args[0].value)
+        for path in ROOT.glob("shell/**/*.qml"):
+            source = path.read_text()
+            used.update(re.findall(r'I18n\.t\("([^"]+)"', source))
+            for line in source.splitlines():
+                if re.search(r'(?:messageKey|errorKey|statusKey)\s*[:=]', line):
+                    used.update(re.findall(r'"([a-z_]+\.[a-z_.]+)"', line))
+            if path.name == "NetworkService.qml":
+                used.update(re.findall(r'\babort\("([^"]+)"', source))
+        for path in ROOT.glob("shell/modules/*/module.json"):
+            used.add(json.loads(path.read_text())["nameKey"])
+        installer = (ROOT / "scripts/install.sh").read_text()
+        used.update(re.findall(r'\b(?:message|fail) (install\.\w+)', installer))
+        self.assertFalse(used - spanish.keys(), sorted(used - spanish.keys()))
+        self.assertFalse(english.keys() - spanish.keys())
+        for key, value in english.items():
+            with self.subTest(key=key):
+                self.assertCountEqual(re.findall(r"\{\w+\}", value), re.findall(r"\{\w+\}", spanish[key]))
+
+    def test_invalid_language_and_missing_translation_fall_back(self):
+        defaults = validate_config({"lang": "en"})
+        self.assertEqual(validate_config({})["lang"], "es")
+        self.assertEqual(validate_config({}, defaults)["lang"], "en")
+        for invalid in ("../en", "", None, 42, [], {}):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(validate_config({"lang": invalid}, defaults)["lang"], "es")
+                runtime, _ = resolve({**defaults, "lang": invalid}, {}, {}, {})
+                self.assertEqual(runtime["lang"], "es")
+                with using_language(invalid):
+                    self.assertEqual(t("clock.today"), "Hoy")
+        catalogs = {"es": {"greeting": "Hola, {name}"}, "en": {}}
+        with patch("swayshell.i18n.catalog", side_effect=catalogs.__getitem__):
+            with using_language("en"):
+                self.assertEqual(t("greeting", name="Ana"), "Hola, Ana")
+
+    def test_bundled_names_and_reports_follow_resolved_language(self):
+        modules, errors = discover(ROOT / "shell/modules")
+        for lang, name, reason in (("es", "Reloj", "activo"), ("en", "Clock", "active")):
+            with self.subTest(lang=lang):
+                runtime, report = resolve(validate_config({"lang": lang}), modules, errors, {})
+                self.assertEqual(runtime["modules"]["clock"]["name"], name)
+                self.assertEqual(next(entry for entry in report if entry["id"] == "clock")["reason"], reason)
+
+    def test_cli_set_applies_language_and_preserves_partial_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            env = {**os.environ, "HOME": directory, "XDG_CONFIG_HOME": directory,
+                   "XDG_STATE_HOME": directory, "XDG_RUNTIME_DIR": directory}
+            for variable in ("SWAYSOCK", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):
+                env.pop(variable, None)
+            cli = [sys.executable, str(ROOT / "bin/swayshellctl")]
+
+            def run(*args):
+                result = subprocess.run(  # noqa: S603 - fixed local CLI and test arguments
+                    [*cli, *args], text=True, capture_output=True, timeout=10, env=env,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return result.stdout
+
+            self.assertIn("uso:", run("--help"))
+            self.assertIn("Configuration applied.", run("set", "lang", "en"))
+            self.assertIn("usage:", run("--help"))
+            self.assertIn("clock: active", run("list"))
+            config_file = base / "swayshell/config.json"
+            runtime_file = config_file.with_name("resolved.json")
+            self.assertEqual(json.loads(config_file.read_text()), {"lang": "en"})
+            self.assertEqual(json.loads(runtime_file.read_text())["lang"], "en")
+            config_file.write_text('{"lang":"en","bar":{"position":"bottom"}}')
+            previous_config = config_file.read_bytes()
+            previous_runtime = runtime_file.read_bytes()
+            for invalid in ("fr", "../en"):
+                with self.subTest(invalid=invalid):
+                    rejected = subprocess.run(  # noqa: S603 - fixed local CLI and test arguments
+                        [*cli, "set", "lang", invalid], text=True, capture_output=True, timeout=10, env=env,
+                    )
+                    self.assertEqual(rejected.returncode, 2)
+                    self.assertIn("invalid choice", rejected.stderr)
+                    self.assertIn(repr(invalid), rejected.stderr)
+                    self.assertEqual(config_file.read_bytes(), previous_config)
+                    self.assertEqual(runtime_file.read_bytes(), previous_runtime)
+            self.assertIn("Configuración aplicada.", run("set", "lang", "es"))
+            self.assertEqual(json.loads(config_file.read_text()), {"lang": "es", "bar": {"position": "bottom"}})
+            self.assertEqual(json.loads(runtime_file.read_text())["lang"], "es")
+            self.assertIn("clock: activo", run("list"))
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar la recarga de idioma")
+    def test_shell_loads_resolved_language_and_uses_spanish_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            shell = base / "shell"
+            shell.mkdir()
+            for name in ("core", "ui", "modules"):
+                (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            (base / "i18n").mkdir()
+            shutil.copy(ROOT / "i18n/es.json", base / "i18n")
+            (base / "i18n/en.json").write_text('{"clock.today":"Today"}')
+            state = base / "swayshell"
+            state.mkdir()
+            runtime = {"version": 1, "revision": "first", "lang": "en", "theme": {},
+                       "bar": {"position": "top", "height": 26, "margin": 4}, "layout": {}, "modules": {}}
+            (state / "resolved.json").write_text(json.dumps(runtime))
+            runtime.update(revision="second", lang="../en")
+            replacement = state / "next.json"
+            replacement.write_text(json.dumps(runtime))
+            source = (ROOT / "shell/shell.qml").read_text()
+            startup = source[source.index("    property var runtime:"):source.index("    readonly property var services:")]
+            loader = source[source.index("    FileView {"):source.index("    IpcHandler {")]
+            probe = '''
+    Process {
+        id: publisher
+        command: REPLACE_RUNTIME
+    }
+    Timer {
+        interval: 50
+        running: true
+        repeat: true
+        property bool changed: false
+        property int attempts: 0
+        onTriggered: {
+            if (++attempts > 100) {
+                console.log("TIMEOUT " + root.runtime.revision + " " + I18n.selectedLanguage);
+                Qt.quit();
+            }
+            if (!changed && root.runtime.revision === "first" && I18n.selectedLanguage === "en") {
+                console.log("FIRST " + JSON.stringify([
+                    I18n.t("clock.today"), I18n.t("module.load_error", {name: "$& {name}"}),
+                    new Date(2026, 0, 1).toLocaleDateString(I18n.locale, "MMMM")]));
+                changed = true;
+                publisher.running = true;
+            } else if (root.runtime.revision === "second" && I18n.selectedLanguage === "es") {
+                console.log("SECOND " + JSON.stringify([I18n.t("clock.today"),
+                    new Date(2026, 0, 1).toLocaleDateString(I18n.locale, "MMMM")]));
+                Qt.quit();
+            }
+        }
+    }
+'''
+            fixture = '''
+import QtQuick
+import QtCore
+import Quickshell
+import Quickshell.Io
+import qs.core
+import "core/Resolved.js" as Resolved
+ShellRoot {
+    id: root
+    QtObject { id: panelHost; function close() {} }
+''' + startup + loader + probe.replace("REPLACE_RUNTIME", json.dumps([
+                sys.executable, "-c", "import os, sys; os.replace(sys.argv[1], sys.argv[2])",
+                str(replacement), str(state / "resolved.json"),
+            ])) + "}\n"
+            (shell / "shell.qml").write_text(fixture)
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            result = subprocess.run(  # noqa: S603 - resolved quickshell, local QML fixture
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env,
+                text=True, capture_output=True, timeout=10,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn('FIRST ["Today","Error al cargar $& {name}","January"]', output)
+            self.assertIn('SECOND ["Hoy","enero"]', output)
+            self.assertNotIn("ReferenceError", output)

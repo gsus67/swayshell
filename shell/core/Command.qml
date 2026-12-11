@@ -49,7 +49,7 @@ Scope {
         // SplitParser decodes UTF-8. Charge four bytes per UTF-16 unit as an upper bound.
         _remaining -= 4 * chunk.length;
         if (_remaining < 0) {
-            abort("límite de salida");
+            abort(I18n.t("command.output_limit"));
         } else if (stderr) {
             _stderr += chunk;
         } else {
@@ -65,7 +65,7 @@ Scope {
     Timer {
         id: deadline
         interval: Math.max(1, Math.min(runner.timeoutMs, 60000))
-        onTriggered: runner.abort("tiempo límite")
+        onTriggered: runner.abort(I18n.t("command.timeout"))
     }
 
     Process {

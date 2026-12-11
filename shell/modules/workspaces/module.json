@@ -2,6 +2,7 @@
   "schema": 1,
   "id": "workspaces",
   "name": "Espacios de trabajo",
+  "nameKey": "module.workspaces.name",
   "widget": "Widget.qml",
   "network": false,
   "defaultEnabled": true,

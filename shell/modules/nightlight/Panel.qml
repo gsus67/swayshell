@@ -21,9 +21,9 @@ Item {
             id: contents
             width: parent.width
             spacing: Theme.spacing
-            ListRow { width: parent.width; label: "Temperatura"; detail: panel.settings.temperature + " K" }
+            ListRow { width: parent.width; label: I18n.t("common.temperature"); detail: panel.settings.temperature + " K" }
             IconButton {
-                label: panel.monitor && panel.monitor.active ? "Desactivar luz nocturna" : "Activar luz nocturna"
+                label: panel.monitor && panel.monitor.active ? I18n.t("nightlight.disable") : I18n.t("nightlight.enable")
                 interactive: panel.monitor && panel.monitor.available
                 onClicked: panel.monitor.toggle()
             }

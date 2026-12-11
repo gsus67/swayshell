@@ -7,7 +7,7 @@ BarModule {
     available: monitor !== null && monitor !== undefined && monitor.available
     icon: Icons.glyph("brightness")
     text: available ? (monitor.percent + "%") : ""
-    tooltip: "Brillo · clic para abrir"
+    tooltip: I18n.t("brightness.open")
     MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.NoButton

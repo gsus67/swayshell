@@ -22,8 +22,8 @@ Item {
             id: contents
             width: parent.width
             spacing: Theme.spacing
-        ListRow { width: parent.width; label: "Máxima CPU"; detail: monitor && monitor.available ? Math.round(monitor.temperature) + " °C" : "—" }
-        ListRow { width: parent.width; label: "Aviso / crítico"; detail: "75 / 90 °C" }
+        ListRow { width: parent.width; label: I18n.t("temperature.maximum"); detail: monitor && monitor.available ? Math.round(monitor.temperature) + " °C" : "—" }
+        ListRow { width: parent.width; label: I18n.t("temperature.threshold"); detail: "75 / 90 °C" }
         Repeater {
             model: monitor ? monitor.readings : []
             ListRow {

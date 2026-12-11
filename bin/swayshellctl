@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manage the local swayshell configuration."""
+"""Gestionar la configuración local de swayshell."""
 
 import argparse
 from contextlib import contextmanager
@@ -23,9 +23,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell.config import (
-    ConfigError, MAX_ORDER, SECTIONS, atomic_bytes, atomic_json, identifier, load_json, migrate_config,
+    ConfigError, MAX_ORDER, SECTIONS, atomic_bytes, atomic_json, configured_language, identifier, load_json, migrate_config,
     omarchy_colors, sync_directory, validate_config, xdg_dir,
 )
+from swayshell.i18n import LANGUAGES, argparse_messages, t, using_language
 from swayshell.manifest import discover, plain_text
 from swayshell.resolve import module_layout, resolve
 
@@ -36,11 +37,11 @@ TRANSACTION_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 def read_optional(path, default):
     try:
         if not stat.S_ISREG(path.stat().st_mode):
-            raise ConfigError(f"{path.name}: debe ser un archivo regular")
+            raise ConfigError(t("cli.regular_file", name=path.name))
         return load_json(path)
     except FileNotFoundError:
         if path.is_symlink():
-            raise ConfigError(f"{path.name}: enlace roto")
+            raise ConfigError(t("cli.broken_link", name=path.name))
         return default
 
 
@@ -70,9 +71,10 @@ def status_output(report, *, all_modules=False):
             position = (f' [{entry["section"]} index={entry["index"]} order={entry["order"]}]'
                         if "section" in entry else "")
             print(f'{entry["id"]}: {plain_text(entry["reason"], 160)}{position}')
-        for key, label in (("missing", "requeridos"), ("optional", "opcionales")):
-            if entry.get(key):
-                print(f'  Paquetes {label}: {", ".join(entry[key])}')
+        if entry.get("missing"):
+            print(t("cli.required_packages", packages=", ".join(entry["missing"])))
+        if entry.get("optional"):
+            print(t("cli.optional_packages", packages=", ".join(entry["optional"])))
 
 
 def revision(executable, timeout):
@@ -111,7 +113,7 @@ def wait_for_revision(executable, expected):
         if revision(executable, min(0.5, remaining)) == expected:
             return
         time.sleep(min(0.1, max(0, deadline - time.monotonic())))
-    raise ConfigError("la barra no confirmó la nueva revisión dentro de 5 s")
+    raise ConfigError(t("cli.revision_timeout"))
 
 
 def restore(path, previous):
@@ -135,7 +137,7 @@ def check_runtime_file(path):
     except FileNotFoundError:
         return
     if not stat.S_ISREG(mode):
-        raise ConfigError("resolved.json debe ser un archivo regular")
+        raise ConfigError(t("cli.runtime_regular"))
 
 
 def valid_runtime(path):
@@ -143,13 +145,14 @@ def valid_runtime(path):
     try:
         data = load_json(path)
         if not isinstance(data, dict) or not isinstance(data.get("revision"), str):
-            raise ConfigError("falta la revisión")
+            raise ConfigError(t("cli.runtime_revision"))
         if any(not isinstance(data.get(key), dict) for key in ("bar", "layout", "modules", "theme")):
-            raise ConfigError("estructura inválida")
+            raise ConfigError(t("cli.runtime_structure"))
         bar = {key: value for key, value in data["bar"].items() if key != "omarchyColors"}
         if not {"height", "margin", "position"} <= bar.keys():
-            raise ConfigError("faltan campos de la barra")
-        validate_config({"version": data.get("version"), "bar": bar, "layout": data["layout"]})
+            raise ConfigError(t("cli.runtime_fields"))
+        validate_config({"version": data.get("version"), "lang": data.get("lang"),
+                         "bar": bar, "layout": data["layout"]})
         for module_id, entry in data["modules"].items():
             identifier(module_id)
             if (not isinstance(entry, dict) or entry.get("id") != module_id
@@ -157,17 +160,17 @@ def valid_runtime(path):
                     or not isinstance(entry.get("settings"), dict)
                     or not isinstance(entry.get("widget"), str)
                     or not entry["widget"].startswith("file:///")):
-                raise ConfigError("módulo inválido")
+                raise ConfigError(t("cli.runtime_module"))
             if "section" in entry and entry["section"] not in SECTIONS:
-                raise ConfigError("sección de módulo inválida")
+                raise ConfigError(t("cli.runtime_section"))
             if "order" in entry and (
                 type(entry["order"]) is not int or not 0 <= entry["order"] <= MAX_ORDER
             ):
-                raise ConfigError("orden de módulo inválido")
+                raise ConfigError(t("cli.runtime_order"))
     except FileNotFoundError:
         return False
     except ConfigError:
-        print("Aviso: resolved.json inválido. Se regenerará al preparar el arranque.", file=sys.stderr)
+        print(t("cli.runtime_regenerate"), file=sys.stderr)
         return False
     return True
 
@@ -175,7 +178,7 @@ def valid_runtime(path):
 @contextmanager
 def termination_guard():
     def interrupted(signum, frame):
-        raise ConfigError(f"aplicación interrumpida por señal {signum}")
+        raise ConfigError(t("cli.interrupted", signum=signum))
 
     previous = {}
     try:
@@ -189,11 +192,11 @@ def termination_guard():
 
 def publish(path, runtime, config_path, updated_config, executable, *, prepare=False):
     if prepare and service_active():
-        raise ConfigError("no se puede preparar el estado mientras el servicio está activo")
+        raise ConfigError(t("cli.service_active"))
     current_revision = None if prepare else revision(executable, 0.5)
     live = current_revision is not None
     if not prepare and not live and (os.environ.get("SWAYSOCK") or service_active()):
-        raise ConfigError("la barra debería estar activa pero el IPC no responde; no se aplicó nada")
+        raise ConfigError(t("cli.ipc_unavailable"))
     check_runtime_file(path)
     previous = snapshot(path)
     previous_config = snapshot(config_path) if updated_config is not None else None
@@ -229,13 +232,14 @@ def publish(path, runtime, config_path, updated_config, executable, *, prepare=F
                 try:
                     wait_for_revision(executable, current_revision)
                 except (ConfigError, OSError) as error:
-                    failures.append(f"confirmación de rollback: {error}")
+                    failures.append(t("cli.rollback_confirmation", error=error))
             if failures:
-                raise ConfigError(f"{failure}; rollback incompleto: {'; '.join(failures)}") from failure
+                raise ConfigError(t("cli.rollback_incomplete", failure=failure,
+                                    details=" / ".join(failures))) from failure
             raise
 
 
-def configuration(raw, defaults, config_dir, action, module_id=None, move=None, *, safe=False):
+def configuration(raw, defaults, config_dir, action, module_id=None, move=None, *, safe=False, lang=None):
     roots = [ROOT / "shell/modules"]
     if not safe:
         roots.append(config_dir / "modules")
@@ -247,7 +251,7 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
         requested_ids = [identifier(value) for value in requested_ids]
         for value in requested_ids:
             if value not in modules:
-                raise ConfigError(f"{value}: {errors.get(value, 'módulo desconocido')}")
+                raise ConfigError(f'{value}: {errors.get(value, t("resolve.unknown_module"))}')
         # Preserve partial layouts and other explicit overrides in the user's file.
         changed = deepcopy(raw)
         changed.setdefault("version", 1)
@@ -257,9 +261,12 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
         for value in requested_ids if action != "move" else []:
             changed.setdefault("modules", {}).setdefault(value, {})["enabled"] = action == "enable"
         validated = validate_config(changed, defaults)
+    elif action == "set":
+        changed = {**raw, "lang": lang}
+        validated["lang"] = lang
     theme_path = ROOT / "themes" / f'{validated["theme"]}.json'
     if not theme_path.is_file():
-        raise ConfigError("tema desconocido")
+        raise ConfigError(t("cli.unknown_theme"))
     runtime, report = resolve(validated, modules, errors, load_json(theme_path), package_installed)
     if action != "list" and runtime["bar"]["look"] == "omarchy":
         state_theme = xdg_dir("XDG_STATE_HOME", ".local/state").with_name("omarchy")
@@ -281,9 +288,9 @@ def move_module(raw, validated, modules, errors, module_id, section, before=None
     are dropped, since an override would force a single-module island.
     """
     if section not in SECTIONS:
-        raise ConfigError("sección inválida")
+        raise ConfigError(t("cli.move_section"))
     if sum(value is not None for value in (before, after, index)) > 1:
-        raise ConfigError("usa solo --before, --after o --index")
+        raise ConfigError(t("cli.move_options"))
     resolved, known = module_layout(validated, modules, errors)
     islands = {name: [[key for key in group if key != module_id] for group in resolved[name]]
                for name in SECTIONS}
@@ -294,9 +301,9 @@ def move_module(raw, validated, modules, errors, module_id, section, before=None
     if anchor is not None:
         identifier(anchor)
         if anchor not in modules:
-            raise ConfigError("módulo desconocido: " + anchor)
+            raise ConfigError(t("resolve.unknown_modules", ids=anchor))
         if anchor not in flat:
-            raise ConfigError("el módulo de referencia debe ser otro módulo de la sección destino")
+            raise ConfigError(t("cli.move_anchor"))
         group = next(number for number, members in enumerate(target) if anchor in members)
         offset = target[group].index(anchor) + (1 if after is not None else 0)
         if new_island:
@@ -305,7 +312,7 @@ def move_module(raw, validated, modules, errors, module_id, section, before=None
             target[group].insert(offset, module_id)
     elif index is not None:
         if type(index) is not int or not 0 <= index <= len(flat):
-            raise ConfigError("índice fuera de rango")
+            raise ConfigError(t("cli.move_index"))
         starts, total = [], 0
         for members in target:
             starts.append(total)
@@ -316,7 +323,7 @@ def move_module(raw, validated, modules, errors, module_id, section, before=None
             elif index == len(flat):
                 group = len(target)
             else:
-                raise ConfigError("--new-island: el índice cae dentro de una isla")
+                raise ConfigError(t("cli.move_island"))
             target.insert(group, [module_id])
         elif not target:
             target.append([module_id])
@@ -364,6 +371,8 @@ def move_module(raw, validated, modules, errors, module_id, section, before=None
 
 def doctor(executable):
     ok = True
+    if shutil.which("systemd-run") is None:
+        print(t("startmenu.launch_fallback"), file=sys.stderr)
     if executable:
         result = subprocess.run(  # noqa: S603 - executable resolved on PATH, fixed flag
             [executable, "--version"], capture_output=True, text=True, timeout=5, check=False,
@@ -371,29 +380,29 @@ def doctor(executable):
         if result.returncode == 0 and result.stdout.strip():
             print(plain_text(result.stdout.strip(), 180))
         else:
-            print("Quickshell: no se pudo consultar la versión.")
+            print(t("cli.doctor_version"))
             ok = False
     else:
-        print("Quickshell: ejecutable ausente.")
+        print(t("cli.doctor_missing"))
         ok = False
 
     sway_socket = os.environ.get("SWAYSOCK")
     if not sway_socket:
-        print("SWAYSOCK: variable ausente.")
+        print(t("cli.doctor_sway_env"))
         return 1
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
             connection.settimeout(1)
             connection.connect(sway_socket)
     except OSError:
-        print("SWAYSOCK: socket inaccesible.")
+        print(t("cli.doctor_sway_socket"))
         return 1
-    print("SWAYSOCK: disponible.")
+    print(t("cli.doctor_sway_ok"))
     return 0 if ok else 1
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def parse_args():
+    parser = argparse.ArgumentParser(description=t("cli.description"))
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("list").add_argument("--json", action="store_true")
     for action in ("enable", "disable"):
@@ -406,25 +415,39 @@ def main():
     placement.add_argument("--after")
     placement.add_argument("--index", type=int)
     move.add_argument("--new-island", action="store_true",
-                      help="crear una isla propia junto a la referencia en lugar de unirse a la suya")
+                      help=t("cli.move_help"))
     commands.add_parser("apply").add_argument(
         "--if-missing", action="store_true",
-        help="preparar o recuperar el estado antes de arrancar el servicio",
+        help=t("cli.prepare_help"),
     )
+    setting = commands.add_parser("set", help=t("cli.set_help"))
+    setting.add_argument("key", choices=("lang",))
+    setting.add_argument("value", choices=LANGUAGES)
     for action in ("doctor", "restart"):
         commands.add_parser(action)
-    args = parser.parse_args()
+    return parser.parse_args()
+
+
+def main():
     config_dir = xdg_dir("XDG_CONFIG_HOME", ".config")
+    lang = configured_language(config_dir)
+    with using_language(lang), argparse_messages():
+        args = parse_args()
+    with using_language(args.value if args.action == "set" else lang):
+        return execute(args, config_dir)
+
+
+def execute(args, config_dir):
     migrated = migrate_config(config_dir)
     if migrated:
-        print("Configuración migrada de sway-bar a swayshell.", file=sys.stderr)
+        print(t("cli.config_migrated"), file=sys.stderr)
     executable = shutil.which("quickshell") or shutil.which("qs")
     if args.action == "doctor":
         return doctor(executable)
     if args.action == "restart":
         systemctl = shutil.which("systemctl")
         if systemctl is None:
-            raise ConfigError("systemctl no está disponible")
+            raise ConfigError(t("cli.systemctl_unavailable"))
         return subprocess.run(  # noqa: S603 - executable resolved on PATH, fixed service
             [systemctl, "--user", "restart", "swayshell.service"], check=False,
         ).returncode
@@ -452,16 +475,16 @@ def main():
                 getattr(args, "id", None),
                 move={key: getattr(args, key) for key in ("section", "before", "after", "index", "new_island")}
                 if args.action == "move" else None,
+                lang=getattr(args, "value", None),
             )
         except ConfigError as error:
             if not prepare:
                 raise
-            print(f"Aviso: {plain_text(str(error), 180)}. Arranque en modo seguro; "
-                  "corrige config.json y ejecuta swayshellctl apply.", file=sys.stderr)
+            print(t("cli.safe_start", error=plain_text(str(error), 180)), file=sys.stderr)
             runtime, report, changed = configuration({}, defaults, config_dir, args.action, safe=True)
         publish(state_path, runtime, config_path, changed, executable, prepare=prepare)
     status_output(report)
-    print("Configuración aplicada.")
+    print(t("cli.config_applied"))
     return 0
 
 

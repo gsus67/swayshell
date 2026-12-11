@@ -47,6 +47,7 @@ class QuickSettingsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "quick settings"
             root.mkdir()
+            (root.parent / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
             for name in ("core", "ui"):
                 (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             mod = root / "modules/quicksettings"

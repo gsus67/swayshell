@@ -42,6 +42,10 @@ function emptyLayout() {
     return {left: [], "center-left": [], center: [], "center-right": [], right: []};
 }
 
+function language(value) {
+    return ["es", "en"].includes(value) ? value : "es";
+}
+
 function sanitize(candidate) {
     if (!object(candidate) || candidate.version !== 1 || !object(candidate.bar)
         || !object(candidate.layout) || !object(candidate.modules) || !object(candidate.theme)
@@ -111,7 +115,7 @@ function sanitize(candidate) {
     if (invalidPosition)
         return null;
     return {
-        version: 1, revision: candidate.revision, theme: candidate.theme,
+        version: 1, revision: candidate.revision, theme: candidate.theme, lang: language(candidate.lang),
         bar: {
             position: bar.position, height: bar.height, margin: bar.margin, look: look, style: style, iconSet: iconSet,
             omarchyColors: omarchyColors(bar.omarchyColors),

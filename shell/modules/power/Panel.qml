@@ -23,13 +23,14 @@ Item {
             width: parent.width
             spacing: Theme.spacing
             Repeater {
-                model: [{action: "lock", label: "Bloquear"}, {action: "suspend", label: "Suspender"},
-                    {action: "reboot", label: "Reiniciar"}, {action: "poweroff", label: "Apagar"},
-                    {action: "logout", label: "Salir de sesión"}]
+                model: [{action: "lock", label: I18n.t("power.lock")}, {action: "suspend", label: I18n.t("power.suspend")},
+                    {action: "reboot", label: I18n.t("power.reboot")}, {action: "poweroff", label: I18n.t("power.poweroff")},
+                    {action: "logout", label: I18n.t("power.logout")}]
                 IconButton {
                     required property var modelData
                     width: contents.width
-                    label: panel.monitor && panel.monitor.armedAction === modelData.action ? "Confirmar: " + modelData.label : modelData.label
+                    label: panel.monitor && panel.monitor.armedAction === modelData.action
+                        ? I18n.t("power.confirm", {action: modelData.label}) : modelData.label
                     interactive: !!panel.monitor && panel.monitor.can(modelData.action) && !panel.monitor.busy
                     onClicked: {
                         const action = modelData.action;
@@ -40,7 +41,7 @@ Item {
                     }
                 }
             }
-            IconButton { visible: !!panel.monitor && panel.monitor.armedAction !== ""; label: "Cancelar"; onClicked: panel.monitor.cancel() }
+            IconButton { visible: !!panel.monitor && panel.monitor.armedAction !== ""; label: I18n.t("common.cancel"); onClicked: panel.monitor.cancel() }
             ListRow { width: parent.width; label: panel.monitor ? panel.monitor.message : "" }
         }
     }

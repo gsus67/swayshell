@@ -6,8 +6,8 @@ BarModule {
     readonly property var audio: services.audio
     available: audio !== null && audio.available
     icon: audio ? audio.icon : ""
-    text: audio && audio.sinkReady ? audio.percentage + "%" : "Sin dispositivo"
-    tooltip: "Audio: clic para abrir; rueda para volumen; clic central para silenciar"
+    text: audio && audio.sinkReady ? audio.percentage + "%" : I18n.t("audio.no_device")
+    tooltip: I18n.t("audio.tooltip")
 
     // The standard BarModule button continues to handle left click and keyboard.
     MouseArea {

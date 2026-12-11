@@ -491,7 +491,9 @@ ShellRoot {
 
     def test_unicode_fallback_and_ethernet_only_panel(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory) / "shell"
+            root.mkdir()
+            (root.parent / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
             for name in ("core", "ui", "modules"):
                 (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             (root / "shell.qml").write_text('''

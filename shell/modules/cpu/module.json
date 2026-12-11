@@ -2,6 +2,7 @@
   "schema": 1,
   "id": "cpu",
   "name": "CPU",
+  "nameKey": "module.cpu.name",
   "widget": "Widget.qml",
   "panel": "Panel.qml",
   "network": false,
