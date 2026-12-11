@@ -35,6 +35,8 @@ class InstallTests(unittest.TestCase):
         self.env["PATH"] = f'{self.tools}{os.pathsep}{os.defpath}'
         self.executable("quickshell", "exit 1\n")
         self.executable("sway", "exit 0\n")
+        self.executable("swaymsg", 'printf "%s\\n" "$*" >> "$HOME/swaymsg.log"\n')
+        self.executable("pgrep", '[ -f "$HOME/waybar-running" ]\n')
         self.executable(
             "systemctl",
             'printf "%s\\n" "$*" >> "$HOME/systemctl.log"\n'
@@ -289,22 +291,44 @@ class InstallTests(unittest.TestCase):
     def test_uninstall_removes_generated_sway_config(self):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("/etc/sway/config", result.stderr)
         self.assertIn(b"include /etc/sway/config", self.sway_config.read_bytes())
+        self.assertNotIn(b"#swayshell-disabled#", self.sway_config.read_bytes())
         result = self.install("--uninstall")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.sway_config.exists())
+
+    def test_uninstall_restores_bar_after_autostart_block_was_removed(self):
+        original = b"# keep this\r\nbar {\r\n    swaybar_command waybar\r\n}"
+        self.write_sway_config(original)
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        _, body = self.sway_config.read_bytes().split(b"# END swayshell (scripts/install.sh)\n")
+        self.assertIn(b"#swayshell-disabled# bar {", body)
+        self.sway_config.write_bytes(body)
+
+        result = self.install("--uninstall", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.sway_config.read_bytes(), body)
+
+        for _ in range(2):
+            result = self.install("--uninstall")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.sway_config.read_bytes(), original)
 
     def test_install_and_uninstall_preserve_symlinked_sway_config(self):
         sway_config = self.home / ".sway/config"
         sway_config.parent.mkdir()
         dotfile = self.home / "sway dotfile"
-        original = b"# keep this\n"
+        original = b"bar {\n    swaybar_command waybar\n}\n"
         dotfile.write_bytes(original)
+        dotfile.chmod(0o640)
         sway_config.symlink_to(dotfile)
 
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(b"BEGIN swayshell", dotfile.read_bytes())
+        self.assertIn(b"#swayshell-disabled#     swaybar_command waybar\n", dotfile.read_bytes())
         self.assertFalse(self.sway_config.exists())
         self.assertTrue(sway_config.is_symlink())
         self.assertEqual(sway_config.with_name("config.swayshell.bak").read_bytes(), original)
@@ -314,6 +338,171 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(sway_config.is_symlink())
         self.assertEqual(dotfile.read_bytes(), original + b"# another edit\n")
+        self.assertEqual(stat.S_IMODE(dotfile.stat().st_mode), 0o640)
+
+    def test_disables_only_top_level_bar_blocks_and_restores_original_bytes(self):
+        leading = (b'# bar { full-line comment }\r\n'
+                   b'set $example "bar {"\r\n'
+                   b'mode "bar test" {\r\n    bar { example }\r\n}\r\n')
+        bar = (b'  bar { # opener\r\n'
+               b'    swaybar_command waybar\r\n'
+               b'    colors {\r\n'
+               b'        # } }\r\n'
+               b'        background #112233\r\n'
+               b'    }\r\n'
+               b'    separator_symbol "\\"} #"\r\n'
+               b"    status_command printf '{'\r\n"
+               b'} # closer\r\n')
+        second_bar = b'bar\r\n\r\n{\r\n    mode dock\r\n}\r\n'
+        third_bar = b'bar { }\r\n'
+        trailing = b'bar mode hide\r\n# untranslated byte: \xff'
+        original = leading + bar + second_bar + third_bar + trailing
+        self.write_sway_config(original)
+
+        for _ in range(2):
+            result = self.install()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            installed = self.sway_config.read_bytes()
+            _, body = installed.split(b"# END swayshell (scripts/install.sh)\n")
+            commented = b"".join(b"#swayshell-disabled# " + line
+                                 for line in (bar + second_bar + third_bar).splitlines(keepends=True))
+            self.assertEqual(body, leading + commented + trailing)
+            backup = self.sway_config.with_name("config.swayshell.bak")
+            self.assertEqual(backup.read_bytes(), original)
+            self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o600)
+
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.sway_config.read_bytes(), backup.read_bytes())
+
+    def test_bar_dry_run_preserves_existing_config_and_creates_no_backup(self):
+        original = b"bar {\n    swaybar_command waybar\n}"
+        self.write_sway_config(original)
+
+        result = self.install("--dry-run")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Se comentarían", result.stdout)
+        self.assertEqual(self.sway_config.read_bytes(), original)
+        self.assertFalse(self.sway_config.with_name("config.swayshell.bak").exists())
+        self.assertFalse(self.log.exists())
+
+    def test_column_zero_comment_with_backslash_does_not_hide_bar_braces(self):
+        comment = b"# nota \\\r\n"
+        opener = b"bar {\r\n"
+        options = b"    swaybar_command waybar\r\n"
+        closer = b"}\r\n"
+        trailing = b"# keep this"
+        disabled = b"#swayshell-disabled# "
+        for position, leading, inside in (("before opener", comment, b""),
+                                          ("before closer", b"", comment)):
+            with self.subTest(position=position):
+                original = leading + opener + options + inside + closer + trailing
+                self.write_sway_config(original)
+
+                result = self.install()
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                _, body = self.sway_config.read_bytes().split(b"# END swayshell (scripts/install.sh)\n")
+                expected = leading + disabled + opener + disabled + options
+                if inside:
+                    expected += disabled + inside
+                self.assertEqual(body, expected + disabled + closer + trailing)
+
+                result = self.install("--uninstall")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.sway_config.read_bytes(), original)
+
+    def test_incomplete_bar_aborts_before_writing(self):
+        original = b"bar {\n    swaybar_command waybar\n"
+        self.write_sway_config(original)
+
+        result = self.install()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("el bloque bar de la línea 1 está incompleto", result.stderr)
+        self.assertEqual(self.sway_config.read_bytes(), original)
+        self.assertFalse(self.sway_config.with_name("config.swayshell.bak").exists())
+        self.assertFalse(self.log.exists())
+
+    def test_does_not_follow_a_config_symlink_into_etc_for_installation(self):
+        self.sway_config.parent.mkdir(parents=True)
+        self.sway_config.symlink_to("/etc", target_is_directory=True)
+
+        result = self.install()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("la ruta apunta a /etc", result.stderr)
+        self.assertEqual(self.sway_config.readlink(), Path("/etc"))
+        self.assertFalse(self.log.exists())
+
+    def test_keep_original_bar_only_adds_autostart(self):
+        original = b"bar {\n    swaybar_command waybar\n}\n"
+        self.write_sway_config(original)
+
+        result = self.install("--keep-original-bar")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        _, body = self.sway_config.read_bytes().split(b"# END swayshell (scripts/install.sh)\n")
+        self.assertEqual(body, original)
+
+    def test_keep_original_bar_restores_previously_disabled_bar(self):
+        original = b"# keep this\r\nbar {\r\n    swaybar_command waybar\r\n}"
+        self.write_sway_config(original)
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        disabled = self.sway_config.read_bytes()
+        self.assertIn(b"#swayshell-disabled# bar {", disabled)
+
+        result = self.install("--keep-original-bar", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.sway_config.read_bytes(), disabled)
+
+        for _ in range(2):
+            result = self.install("--keep-original-bar")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            _, body = self.sway_config.read_bytes().split(b"# END swayshell (scripts/install.sh)\n")
+            self.assertEqual(body, original)
+
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.sway_config.read_bytes(), original)
+
+    def test_warns_about_direct_bar_execs_and_leaves_them_intact(self):
+        original = (b'exec --no-startup-id "/usr/bin/waybar" -l error\n'
+                    b'exec_always TEST_MODE=1 /usr/bin/swaybar&\n'
+                    b'exec \\\n    eww daemon\n'
+                    b'exec_always ags run\n'
+                    b'exec echo waybar\n'
+                    b'# exec waybar\n')
+        self.write_sway_config(original)
+
+        result = self.install()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for program in ("waybar", "swaybar", "eww", "ags"):
+            self.assertIn(f"lanza {program}", result.stderr)
+        self.assertEqual(result.stderr.count("lanza "), 4)
+        self.assertIn("línea 1", result.stderr)
+        self.assertIn("línea 5", result.stderr)
+        self.assertTrue(self.sway_config.read_bytes().endswith(original))
+
+    def test_active_sway_reloads_once_and_warns_about_running_waybar(self):
+        self.write_sway_config(b"bar {\n    swaybar_command waybar\n}\n")
+        self.set_sway_session()
+        (self.home / "waybar-running").touch()
+        self.executable("pkill", 'touch "$HOME/pkill-called"\n')
+        swaymsg_log = self.home / "swaymsg.log"
+
+        for flags in (("--dry-run",), ("--no-reload",), ()):
+            result = self.install(*flags)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            if "--dry-run" not in flags:
+                self.assertIn("Waybar sigue en ejecución", result.stderr)
+            if flags:
+                self.assertFalse(swaymsg_log.exists())
+        self.assertEqual(swaymsg_log.read_text().splitlines(), ["reload"])
+        self.assertFalse((self.home / "pkill-called").exists())
 
     def test_incomplete_sway_block_aborts_before_writing(self):
         original = b"# BEGIN swayshell (scripts/install.sh)\n"
