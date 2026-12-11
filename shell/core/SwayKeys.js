@@ -1,0 +1,269 @@
+// Capa pura de atajos de Sway: parser de `swaymsg -t get_config`, combinaciones
+// canónicas, captura desde Qt y generación de keybindings.conf. Sin efectos.
+// Las funciones son globales para poder cargarse en QML y en el test de node.
+
+var SWAY_MODS = {
+    mod4: "Mod4", super: "Mod4", logo: "Mod4", win: "Mod4",
+    mod1: "Mod1", alt: "Mod1", control: "Control", ctrl: "Control",
+    shift: "Shift", mod3: "Mod3", mod5: "Mod5"
+};
+var SWAY_MOD_ORDER = ["Mod4", "Control", "Mod1", "Shift", "Mod3", "Mod5"];
+var SWAY_DISPLAY_MODS = {Mod4: "Super", Control: "Ctrl", Mod1: "Alt"};
+var SWAY_OVERRIDES_TAG = "# swayshell-overrides: ";
+var SWAY_FILE_HEADER = "# Generado por swayshell (módulo about). Se regenera al reasignar atajos; no lo edites a mano.";
+var SWAY_EDITOR_MODS = ["Mod4", "Control", "Mod1", "Shift"];
+var SWAY_BINDING_FLAGS = ["--release", "--locked", "--inhibited", "--whole-window", "--border", "--exclude-titlebar"];
+// Qt::Key values that map to keysym names; letters and digits are handled by range.
+var SWAY_QT_KEYS = {
+    0x01000001: "Tab", 0x01000003: "BackSpace", 0x01000006: "Insert", 0x01000007: "Delete", 0x01000008: "Pause",
+    0x01000009: "Print", 0x01000010: "Home", 0x01000011: "End", 0x01000012: "Left",
+    0x01000013: "Up", 0x01000014: "Right", 0x01000015: "Down", 0x01000016: "Prior",
+    0x01000017: "Next", 0x20: "space", 0x27: "apostrophe", 0x2c: "comma", 0x2d: "minus",
+    0x2e: "period", 0x2f: "slash", 0x3b: "semicolon", 0x3d: "equal", 0x5b: "bracketleft",
+    0x5c: "backslash", 0x5d: "bracketright", 0x60: "grave"
+};
+
+function swayUnquote(value) {
+    const text = String(value).trim();
+    const quote = text.charAt(0);
+    return (quote === "\"" || quote === "'") && text.length >= 2 && text.charAt(text.length - 1) === quote
+        ? text.slice(1, -1) : text;
+}
+
+// Sway continúa una línea que termina en barra invertida y omite comentarios de línea.
+function swayLogicalLines(text) {
+    const result = [];
+    let pending = null;
+    let startLine = 0;
+    String(text).split(/\r?\n/).forEach((raw, index) => {
+        if (pending === null) {
+            pending = "";
+            startLine = index + 1;
+        }
+        if (raw.endsWith("\\")) {
+            pending += raw.slice(0, -1).trim() + " ";
+            return;
+        }
+        result.push({text: pending + raw.trim(), line: startLine});
+        pending = null;
+    });
+    return result;
+}
+
+function swayExpand(text, variables) {
+    return String(text).replace(/\$([A-Za-z_][A-Za-z0-9_]*)/g, (match, name) =>
+        Object.prototype.hasOwnProperty.call(variables, name) ? variables[name] : match);
+}
+
+// Devuelve "Mod4+Shift+q" o null si la combinación no es válida. Las letras se comparan en minúscula.
+function canonicalCombo(raw) {
+    const parts = String(raw).split("+");
+    const key = parts.pop();
+    if (!/^[A-Za-z0-9_]+$/.test(key || "")) return null;
+    const mods = [];
+    for (const part of parts) {
+        const lower = part.toLowerCase();
+        const mod = Object.prototype.hasOwnProperty.call(SWAY_MODS, lower) ? SWAY_MODS[lower] : null;
+        if (!mod) return null;
+        if (!mods.includes(mod)) mods.push(mod);
+    }
+    mods.sort((a, b) => SWAY_MOD_ORDER.indexOf(a) - SWAY_MOD_ORDER.indexOf(b));
+    const name = /^[a-zA-Z]$/.test(key) ? key.toLowerCase() : key;
+    return mods.concat([name]).join("+");
+}
+
+function displayCombo(combo) {
+    const parts = String(combo).split("+");
+    const key = parts.pop();
+    const shown = parts.map(part => SWAY_DISPLAY_MODS[part] || part);
+    return shown.concat([/^[a-z]$/.test(key) ? key.toUpperCase() : key]).join(" + ");
+}
+
+function parseBinding(text) {
+    const head = /^(unbindsym|unbindcode|bindsym|bindcode)\s+(.*)$/.exec(text);
+    if (!head) return null;
+    let rest = head[2];
+    const flags = [];
+    let flag = /^(--[a-z-]+)\s+(.*)$/.exec(rest);
+    while (flag) {
+        flags.push(flag[1]);
+        rest = flag[2];
+        flag = /^(--[a-z-]+)\s+(.*)$/.exec(rest);
+    }
+    const combo = /^(\S+)(?:\s+(.+))?$/.exec(rest);
+    if (!combo) return null;
+    const removing = head[1].startsWith("unbind");
+    const command = (combo[2] || "").trim();
+    return removing || command ? {code: head[1].endsWith("code"), flags, raw: combo[1], command, removing} : null;
+}
+
+function sameBindingFlags(a, b) {
+    return SWAY_BINDING_FLAGS.every(flag => a.includes(flag) === b.includes(flag));
+}
+
+function matchesOrigin(binding, override) {
+    return !binding.code && binding.mode === override.mode && binding.origin === override.from
+        && sameBindingFlags(binding.flags, override.flags);
+}
+
+// Devuelve {variables, bindings, modes}. Cada binding: {mode, combo, origin, command, flags, code, line}.
+function parseConfig(text) {
+    const variables = {};
+    const bindings = [];
+    const blocks = [];
+    const currentMode = () => blocks.reduce((mode, block) => block.mode !== undefined ? block.mode : mode, "default");
+    swayLogicalLines(text).forEach(entry => {
+        const line = entry.text;
+        if (line === "" || line.startsWith("#")) return;
+        if (line === "}") {
+            blocks.pop();
+            return;
+        }
+        const modeBlock = /^mode\s+(?:--pango_markup\s+)?(.+?)\s*\{$/.exec(line);
+        if (modeBlock) {
+            blocks.push({mode: swayUnquote(modeBlock[1])});
+            return;
+        }
+        if (line.endsWith("{")) {
+            blocks.push({});
+            return;
+        }
+        const inner = blocks[blocks.length - 1];
+        // Bindings inside bar {} (mouse buttons) are not keyboard shortcuts.
+        if (inner && inner.mode === undefined) return;
+        const setting = /^set\s+\$([A-Za-z_][A-Za-z0-9_]*)\s+(.+)$/.exec(line);
+        if (setting) {
+            variables[setting[1]] = swayExpand(swayUnquote(setting[2]), variables);
+            return;
+        }
+        const binding = parseBinding(line);
+        if (!binding) return;
+        const combo = canonicalCombo(swayExpand(binding.raw, variables));
+        if (!combo) return;
+        const mode = currentMode();
+        const previous = bindings.findIndex(other => other.mode === mode && other.combo === combo
+            && other.code === binding.code && sameBindingFlags(other.flags, binding.flags));
+        if (previous >= 0) bindings.splice(previous, 1);
+        if (!binding.removing)
+            bindings.push({mode, combo, origin: combo, command: binding.command,
+                flags: binding.flags, code: binding.code, line: entry.line});
+    });
+    const modes = [];
+    bindings.forEach(binding => { if (!modes.includes(binding.mode)) modes.push(binding.mode); });
+    return {variables, bindings, modes};
+}
+
+function bindingTitle(binding, variables) {
+    return swayExpand(binding.command, variables || {});
+}
+
+// Modo y combinación no vacíos; no se pueden reasignar bindcode ni bindings sin combinación.
+function planReassign(bindings, binding, to) {
+    if (!binding) return {ok: false, error: "missing"};
+    if (binding.code || !validMode(binding.mode)) return {ok: false, error: "code"};
+    const combo = canonicalCombo(to);
+    if (!combo) return {ok: false, error: "invalid"};
+    if (combo === binding.combo) return {ok: false, error: "same"};
+    const conflicts = bindings.filter(other => !other.code && other.mode === binding.mode && other.combo === combo && other !== binding);
+    return {ok: true, mode: binding.mode, from: binding.origin, to: combo, command: binding.command,
+        flags: binding.flags, conflicts};
+}
+
+// Aplica las reasignaciones en orden sobre la lista base; devuelve los bindings efectivos.
+function applyOverrides(bindings, overrides) {
+    let state = bindings.map(binding => Object.assign({}, binding));
+    overrides.forEach(override => {
+        const index = state.findIndex(binding => matchesOrigin(binding, override));
+        if (index < 0) return;
+        const source = state[index];
+        state = state.filter((binding, position) => position !== index);
+        state = state.filter(binding => !(!binding.code && binding.mode === override.mode && binding.combo === override.to));
+        state.push(Object.assign({}, source, {combo: override.to}));
+    });
+    return state;
+}
+
+function upsertOverride(overrides, plan) {
+    const kept = overrides.filter(item => !(item.mode === plan.mode && item.from === plan.from
+        && sameBindingFlags(item.flags, plan.flags)));
+    if (plan.to === plan.from) return kept;
+    return kept.concat([{mode: plan.mode, from: plan.from, to: plan.to, command: plan.command, flags: plan.flags}]);
+}
+
+function statement(flags, action, combo, command) {
+    return [action].concat(flags, [combo], command ? [command] : []).join(" ");
+}
+
+// Genera el texto de keybindings.conf: simula Sway sobre la base para que cada unbindsym
+// solo quite combinaciones que existen en ese momento (si no, Sway rechaza la recarga).
+function renderOverrides(bindings, overrides) {
+    let state = bindings.map(binding => Object.assign({}, binding));
+    const body = [];
+    overrides.forEach(override => {
+        const index = state.findIndex(binding => matchesOrigin(binding, override));
+        if (index < 0) return;
+        const source = state[index];
+        const replaced = state.filter(binding => !binding.code && binding.mode === override.mode && binding.combo === override.to
+            && binding !== source);
+        state = state.filter((binding, position) => position !== index);
+        const lines = [statement(source.flags, "unbindsym", source.combo)];
+        lines.push(...replaced.map(binding => statement(binding.flags, "unbindsym", override.to)));
+        state = state.filter(binding => !replaced.includes(binding));
+        lines.push(statement(override.flags || [], "bindsym", override.to, override.command));
+        state.push(Object.assign({}, source, {combo: override.to}));
+        if (override.mode === "default") body.push(...lines);
+        else body.push("mode \"" + override.mode + "\" {", ...lines.map(line => "    " + line), "}");
+    });
+    return [SWAY_FILE_HEADER, SWAY_OVERRIDES_TAG + JSON.stringify(overrides), ...body].join("\n") + "\n";
+}
+
+function validMode(mode) {
+    return typeof mode === "string" && mode.length > 0 && mode === mode.trim()
+        && !/["\\${};#\x00-\x1f\x7f\u2028\u2029]/.test(mode);
+}
+
+// Lee las reasignaciones de un keybindings.conf generado. Un archivo no válido se ignora.
+function parseOverrides(text) {
+    const line = String(text).split("\n").find(item => item.startsWith(SWAY_OVERRIDES_TAG));
+    if (!line) return [];
+    let data;
+    try {
+        data = JSON.parse(line.slice(SWAY_OVERRIDES_TAG.length));
+    } catch (error) {
+        return [];
+    }
+    if (!Array.isArray(data)) return [];
+    const valid = data.every(item => item && validMode(item.mode) && typeof item.command === "string"
+        && !/[\r\n]/.test(item.command) && typeof item.from === "string" && canonicalCombo(item.from) === item.from
+        && typeof item.to === "string" && canonicalCombo(item.to) === item.to && Array.isArray(item.flags)
+        && item.flags.every(flag => /^--[a-z-]+$/.test(flag)));
+    return valid ? data : [];
+}
+
+function modifierFromQt(key) {
+    // Qt::Key_Shift through Qt::Key_Alt.
+    return ["Shift", "Control", "Mod4", "Mod1"][key - 0x01000020] || null;
+}
+
+function toggleModifier(modifiers, value) {
+    if (!SWAY_EDITOR_MODS.includes(value)) return modifiers;
+    return modifiers.includes(value) ? modifiers.filter(mod => mod !== value) : modifiers.concat([value]);
+}
+
+function editedCombo(modifiers, key) {
+    return key ? canonicalCombo(modifiers.concat([key]).join("+")) : null;
+}
+
+function displayDraft(modifiers, key) {
+    const combo = editedCombo(modifiers, key);
+    return combo ? displayCombo(combo) : SWAY_EDITOR_MODS.filter(mod => modifiers.includes(mod))
+        .map(mod => SWAY_DISPLAY_MODS[mod] || mod).join(" + ");
+}
+
+// A loose Qt key. Enter and Escape belong to the editor controls.
+function keyFromQt(key) {
+    if (key >= 0x41 && key <= 0x5a) return String.fromCharCode(key + 32);
+    if (key >= 0x30 && key <= 0x39) return String.fromCharCode(key);
+    if (key >= 0x01000030 && key <= 0x0100003b) return "F" + (key - 0x01000030 + 1);
+    return Object.prototype.hasOwnProperty.call(SWAY_QT_KEYS, key) ? SWAY_QT_KEYS[key] : null;
+}

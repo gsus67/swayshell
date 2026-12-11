@@ -50,7 +50,7 @@ Scope {
         // Exclusive is required for text input in the validated Sway VM setup.
         // Keep it until panels can explicitly declare that they need no text input.
         WlrLayershell.keyboardFocus: visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-        color: "transparent"
+        color: Theme.clear
 
         MouseArea {
             anchors.fill: parent
@@ -71,17 +71,11 @@ Scope {
             ))
             implicitWidth: host.panelItem ? host.panelItem.implicitWidth : 1
             implicitHeight: host.panelItem ? host.panelItem.implicitHeight : 1
-            color: "transparent"
+            color: Theme.panelBackground
 
             onVisibleChanged: {
                 if (!visible && backdrop.visible)
                     host.close();
-            }
-
-            Rectangle {
-                anchors.fill: parent
-                radius: Theme.radius
-                color: Theme.panelBackground
             }
 
             Loader {
@@ -95,6 +89,14 @@ Scope {
                     if (status === Loader.Error || (status === Loader.Ready && host.panelItem === null))
                         host.close();
                 }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                color: Theme.clear
+                radius: Theme.radius
+                border.width: Theme.borderWidth
+                border.color: Theme.accent
             }
         }
     }

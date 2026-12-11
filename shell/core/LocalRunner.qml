@@ -10,12 +10,13 @@ Item {
     property bool busy: false
     property bool failed: false
     property string output: ""
+    property int outputLimit: 65536
     property int remaining: 0
     property int timeoutMs: 15000
     signal finished(int code, string data)
     function run(args): bool {
         if (!exists || busy || child.running) return false;
-        output = ""; remaining = 65536; failed = false; busy = true;
+        output = ""; remaining = outputLimit; failed = false; busy = true;
         child.command = [executable].concat(args);
         deadline.restart(); child.running = true;
         return true;

@@ -11,7 +11,7 @@ NODE = shutil.which("node")
 
 @unittest.skipUnless(NODE, "node requerido para ejercitar el validador usado por QML")
 class ResolvedTests(unittest.TestCase):
-    def sanitize(self, value):
+    def sanitize(self, value, validator="sanitize"):
         result = subprocess.run(  # noqa: S603 - resolved node, fixed local validation script
             [NODE, "-e", """
                 const fs = require('fs');
@@ -19,8 +19,9 @@ class ResolvedTests(unittest.TestCase):
                 const context = vm.createContext({});
                 vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
                 const value = JSON.parse(fs.readFileSync(0, 'utf8'));
-                console.log(JSON.stringify(context.sanitize(value)));
-            """, str(ROOT / "shell/core/Resolved.js")],
+                const accents = JSON.parse(fs.readFileSync(process.argv[3], 'utf8')).namedAccents;
+                console.log(JSON.stringify(context[process.argv[2]](value, () => {}, accents)));
+            """, str(ROOT / "shell/core/Resolved.js"), validator, str(ROOT / "themes/catppuccin-mocha.json")],
             input=json.dumps(value), text=True, capture_output=True, check=True,
         )
         return json.loads(result.stdout)
@@ -30,7 +31,7 @@ class ResolvedTests(unittest.TestCase):
                 "bar": {"position": "top", "height": 26, "margin": 4, "look": "omarchy", "style": "islands",
                         "omarchyColors": {},
                         "opacity": 1, "panelOpacity": 1, "color": "", "iconSet": "unicode", "iconFont": "",
-                        "dragReorder": True},
+                        "dragReorder": True, "panelMode": "dark", "accent": "auto"},
                 "layout": {"left": [["clock"]], "center-left": [], "center": [],
                            "center-right": [], "right": []},
                 "modules": {"clock": {"id": "clock", "name": "Reloj", "settings": {},
@@ -39,6 +40,49 @@ class ResolvedTests(unittest.TestCase):
     def test_valid_runtime_survives(self):
         value = self.candidate()
         self.assertEqual(self.sanitize(value), value)
+
+    def test_live_theme_and_background_are_validated(self):
+        value = self.candidate()
+        value["themeSource"] = "omarchy"
+        value["bar"].update(style="gotas", groups=[["clock"]])
+        for mode in ("transparent", "glass", "solid"):
+            value["bar"]["background"] = {"mode": mode, "color": "black"}
+            self.assertEqual(self.sanitize(value), value)
+        for background in ({"mode": "blur", "color": "auto"}, {"mode": "solid", "color": "#112233\n"},
+                           {"mode": "glass", "color": "#112233ff"}, {"mode": "glass", "color": False}):
+            value["bar"]["background"] = background
+            self.assertIsNone(self.sanitize(value))
+        value["bar"]["background"] = {"mode": "solid", "color": "auto"}
+        value["bar"]["groups"] = [["clock"], ["clock"]]
+        self.assertIsNone(self.sanitize(value))
+        value["bar"]["groups"] = [["clock\n"]]
+        self.assertIsNone(self.sanitize(value))
+        value["bar"]["groups"] = []
+        value["themeSource"] = "local"
+        self.assertIsNone(self.sanitize(value))
+
+    def test_live_palette_parsers_reject_invalid_colors_and_markup(self):
+        self.assertEqual(self.sanitize('{"text":"#Aa1234","base":"#12345600","font":"<i>test</i>"}',
+                                       "paletteOverrides"), {"text": "#Aa1234"})
+        self.assertEqual(self.sanitize('background = "#123456" # valid\r\ncolor1 = \'#abcdef\'',
+                                       "omarchyPalette"), {"base": "#123456", "critical": "#abcdef"})
+        for content in ('[colors]\nbackground = "#123456"', 'foreground = "#aaaaaa"; exec id',
+                        'accent = "#123456"\naccent = "#000000"'):
+            with self.subTest(content=content):
+                self.assertEqual(self.sanitize(content, "omarchyPalette"), {})
+
+    def test_appearance_defaults_and_invalid_values_leave_the_layout_intact(self):
+        value = self.candidate()
+        del value["bar"]["panelMode"], value["bar"]["accent"]
+        self.assertEqual(self.sanitize(value), self.candidate())
+        value["bar"].update(panelMode="light", accent="#aBc123")
+        self.assertEqual(self.sanitize(value), value)
+        value["bar"]["accent"] = "green"
+        self.assertEqual(self.sanitize(value), value)
+        for accent in ("red", "toString", "#aaaaaa\n", "#001122ff", False):
+            value["bar"].update(panelMode="sepia", accent=accent)
+            with self.subTest(accent=accent):
+                self.assertEqual(self.sanitize(value), self.candidate())
 
     def test_legacy_runtime_defaults_to_spanish(self):
         value = self.candidate()

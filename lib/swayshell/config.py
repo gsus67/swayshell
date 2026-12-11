@@ -1,7 +1,10 @@
 """Validation and private, atomic storage for swayshell JSON files."""
 
 import fcntl
+from copy import deepcopy
+from functools import cache
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -12,16 +15,24 @@ import sys
 import tempfile
 import tomllib
 
-from .i18n import DEFAULT_LANGUAGE, normalize_language, t
+from .i18n import DEFAULT_LANGUAGE, normalize_language, t, using_language
 
 
 SECTIONS = ("left", "center-left", "center", "center-right", "right")
 ID_PATTERN = re.compile(r"[a-z][a-z0-9-]{0,63}")
 COLOR_PATTERN = re.compile(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?")
 RGB_PATTERN = re.compile(r"#[0-9a-fA-F]{6}")
+TOML_COLOR_LINE = re.compile(
+    r"""[ \t]*([a-zA-Z0-9_-]+)[ \t]*=[ \t]*(['"])(#[0-9a-fA-F]{6})\2[ \t]*(?:#[^\r]*)?\r?"""
+)
+DEFAULT_THEME = "catppuccin-mocha"
+THEME_SOURCES = ("swayshell", "omarchy", "builtin")
+APPEARANCE_KEYS = ("panelMode", "accent", "theme.source", "style", "background.mode", "background.color", "groups")
+PANEL_MODES = ("dark", "light")
 ICON_SETS = ("auto", "unicode", "nerd")
 ICON_FONT_PATTERN = re.compile(r"[A-Za-z0-9 -]{0,64}")
 MAX_ORDER = 2147483647
+LOG = logging.getLogger(__name__)
 
 
 class ConfigError(ValueError):
@@ -143,21 +154,74 @@ def configured_language(config_dir=None):
     return normalize_language(raw.get("lang") if isinstance(raw, dict) else None)
 
 
-def omarchy_colors(path):
-    """Read the two RGB colors used by the transparent bar, when available."""
+def palette_text(path):
+    """Read a small regular palette file without following a final symlink."""
     limit = 65536
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as source:
             if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
-                return {}
+                return ""
             raw = source.read(limit + 1)
         if len(raw) > limit:
-            return {}
-        colors = tomllib.loads(raw.decode("utf-8"))
-    except (OSError, ValueError, RecursionError):
+            return ""
+        return raw.decode("utf-8")
+    except (OSError, ValueError):
+        return ""
+
+
+def omarchy_colors(path):
+    """Preserve palette import for configurations with a legacy theme name."""
+    try:
+        colors = tomllib.loads(palette_text(path))
+    except (ValueError, RecursionError):
         return {}
     return {key: colors[key] for key in ("foreground", "accent")
+            if isinstance(colors.get(key), str) and RGB_PATTERN.fullmatch(colors[key])}
+
+
+def parse_palette_toml(text):
+    """Accept only flat, quoted RGB assignments and comments."""
+    values = {}
+    for line in text.split("\n"):
+        if re.fullmatch(r"[ \t\r]*(?:#.*)?", line):
+            continue
+        match = TOML_COLOR_LINE.fullmatch(line)
+        if not match or match[1] in values:
+            return {}
+        values[match[1]] = match[3]
+    return values
+
+
+OMARCHY_PALETTE_KEYS = {
+    "background": "base", "color0": "surface", "foreground": "text", "color15": "muted",
+    "accent": "accent", "color3": "warning", "color1": "critical",
+}
+
+
+def omarchy_palette_paths():
+    relative = "current/theme/colors.toml"
+    return (xdg_dir("XDG_STATE_HOME", ".local/state").with_name("omarchy") / relative,
+            Path.home() / ".config/omarchy" / relative)
+
+
+def palette_overrides(source, config_dir):
+    if source == "builtin":
+        return {}
+    if source == "omarchy":
+        for path in omarchy_palette_paths():
+            colors = parse_palette_toml(palette_text(path))
+            overrides = {role: colors[key] for key, role in OMARCHY_PALETTE_KEYS.items() if key in colors}
+            if overrides:
+                return overrides
+        return {}
+    try:
+        colors = json.loads(palette_text(config_dir / "theme.json"))
+    except (ValueError, RecursionError):
+        return {}
+    if not isinstance(colors, dict):
+        return {}
+    return {key: colors[key] for key in OMARCHY_PALETTE_KEYS.values()
             if isinstance(colors.get(key), str) and RGB_PATTERN.fullmatch(colors[key])}
 
 
@@ -169,31 +233,103 @@ def object_fields(data, allowed, label):
     return data
 
 
+@cache
+def bundled_accents():
+    path = Path(__file__).resolve().parents[2] / "themes" / f"{DEFAULT_THEME}.json"
+    return load_json(path)["namedAccents"]
+
+
+def valid_accent(value):
+    return isinstance(value, str) and (
+        value == "auto" or RGB_PATTERN.fullmatch(value) is not None or value in bundled_accents()
+    )
+
+
+def bar_groups(value):
+    if not isinstance(value, list) or any(not isinstance(group, list) or not group for group in value):
+        raise ConfigError(t("config.bar_groups"))
+    ids = [identifier(module_id) for group in value for module_id in group]
+    if len(ids) != len(set(ids)):
+        raise ConfigError(t("config.bar_groups"))
+    return value
+
+
+def change_appearance(raw, fields):
+    changed = deepcopy(raw)
+    bar = changed.setdefault("bar", {})
+    seen = set()
+    for key, value in fields:
+        if (key in seen or key not in APPEARANCE_KEYS
+                or (key == "panelMode" and value not in PANEL_MODES)
+                or (key == "accent" and not valid_accent(value))
+                or (key == "style" and value not in ("plano", "gotas"))):
+            raise ConfigError(t("cli.invalid_appearance", key=key))
+        seen.add(key)
+        if key == "theme.source":
+            changed["theme"] = {"source": value}
+        elif key.startswith("background."):
+            bar["background"] = {**bar.get("background", {}), key.split(".")[1]: value}
+        elif key == "groups":
+            bar[key] = [
+                [item.strip() for item in group.split(",")] for group in value.split("|")
+            ] if value.strip() else []
+        else:
+            bar[key] = value
+    return changed
+
+
 def validate_config(data, defaults=None):
     data = object_fields(data, {"version", "lang", "theme", "bar", "layout", "modules"}, "config")
     if type(data.get("version", 1)) is not int or data.get("version", 1) != 1:
         raise ConfigError(t("config.version"))
     defaults = defaults or {}
     lang = normalize_language(data.get("lang", defaults.get("lang", DEFAULT_LANGUAGE)))
-    theme = identifier(data.get("theme", defaults.get("theme", "catppuccin-mocha")))
+    theme = data.get("theme", defaults.get("theme", DEFAULT_THEME))
+    if isinstance(theme, dict):
+        theme = object_fields(theme, {"source"}, "theme")
+        source = theme.get("source", "swayshell")
+        if source not in THEME_SOURCES:
+            raise ConfigError(t("config.theme_source"))
+        theme = {"source": source}
+    else:
+        theme = identifier(theme)
     bar = {"position": "top", "height": 26, "margin": 4, "look": "omarchy", "style": "islands",
            "opacity": 1.0, "panelOpacity": 1.0, "iconSet": "auto", "iconFont": "",
-           "dragReorder": True}
-    legacy_style = {"style", "color", "opacity"}
+           "dragReorder": True, "panelMode": "dark", "accent": "auto"}
     default_bar = defaults.get("bar", {})
-    if "look" not in default_bar and legacy_style & default_bar.keys():
+    if "look" not in default_bar and ({"color", "opacity"} & default_bar.keys()
+                                      or default_bar.get("style") in ("islands", "flat")):
         bar["look"] = "catppuccin"
     bar.update(default_bar)
-    requested_bar = object_fields(data.get("bar", {}), bar.keys() | {"color"}, "bar")
-    if "look" not in requested_bar and legacy_style & requested_bar.keys():
+    requested_bar = object_fields(data.get("bar", {}), bar.keys() | {"color", "background", "groups"}, "bar")
+    legacy_style = requested_bar.get("style") in ("islands", "flat")
+    legacy_background = {"color", "opacity"} & requested_bar.keys()
+    if "look" not in requested_bar and (legacy_style or legacy_background):
         bar["look"] = "catppuccin"
+    if (legacy_style or legacy_background) and "background" not in requested_bar:
+        bar.pop("background", None)
+        if "style" not in requested_bar:
+            bar["style"] = "islands"
+    if "layout" in data and "groups" not in requested_bar:
+        bar.pop("groups", None)
     bar.update(requested_bar)
     if bar["position"] not in ("top", "bottom"):
         raise ConfigError(t("config.bar_position"))
     if bar["look"] not in ("omarchy", "catppuccin"):
         raise ConfigError(t("config.bar_look"))
-    if bar["style"] not in ("islands", "flat"):
+    if bar["style"] not in ("plano", "gotas", "islands", "flat"):
         raise ConfigError(t("config.bar_style"))
+    if "background" in bar:
+        base_background = {"mode": "transparent", "color": "auto", **default_bar.get("background", {})}
+        background = {**base_background, **object_fields(bar["background"], {"mode", "color"}, "bar.background")}
+        if background["mode"] not in ("transparent", "glass", "solid"):
+            raise ConfigError(t("config.bar_background_mode"))
+        color = background["color"]
+        if not isinstance(color, str) or (color not in ("auto", "black") and not RGB_PATTERN.fullmatch(color)):
+            raise ConfigError(t("config.bar_background_color"))
+        bar["background"] = background
+    if "groups" in bar:
+        bar["groups"] = bar_groups(bar["groups"])
     if not isinstance(bar["iconSet"], str) or bar["iconSet"] not in ICON_SETS:
         raise ConfigError(t("config.icon_set"))
     if not isinstance(bar["iconFont"], str) or not ICON_FONT_PATTERN.fullmatch(bar["iconFont"]):
@@ -210,6 +346,13 @@ def validate_config(data, defaults=None):
         not isinstance(bar["color"], str) or not COLOR_PATTERN.fullmatch(bar["color"])
     ):
         raise ConfigError(t("config.bar_color"))
+    with using_language(lang):
+        if bar["panelMode"] not in PANEL_MODES:
+            LOG.warning(t("config.panel_mode_fallback"))
+            bar["panelMode"] = "dark"
+        if not valid_accent(bar["accent"]):
+            LOG.warning(t("config.accent_fallback"))
+            bar["accent"] = "auto"
 
     requested = object_fields(data.get("layout", {}), set(SECTIONS), "layout")
     layout = {}

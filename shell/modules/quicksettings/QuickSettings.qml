@@ -1,10 +1,9 @@
 pragma Singleton
 pragma ComponentBehavior: Bound
 import QtQuick
-import Quickshell
 import qs.core
 
-Singleton {
+Item {
     id: controls
 
     property int widgets: 0
@@ -16,7 +15,6 @@ Singleton {
     readonly property var nightlight: hostServices.nightlight ?? nightlightLoader.item
     readonly property var audio: hostServices.audio ?? audioLoader.item
     readonly property var battery: hostServices.battery ?? batteryLoader.item
-    readonly property var power: hostServices.power ?? powerLoader.item
     readonly property var brightness: brightnessLoader.item
 
     readonly property bool wifiReady: network?.available === true && network.hasWifi
@@ -27,8 +25,7 @@ Singleton {
     readonly property var outputs: audio ? audio.outputs.filter(node => node.ready && node.name !== "auto_null") : []
     readonly property bool volumeReady: audio?.sinkReady === true && audio.sink.name !== "auto_null"
     readonly property bool hasControls: !!(wifiReady || bluetooth?.available || nightlightReady || volumeReady
-        || outputs.length || brightness?.available || battery?.available
-        || (power && (power.can("lock") || power.can("logout") || power.can("poweroff"))))
+        || outputs.length || brightness?.available || battery?.available)
 
     function attach(services: var): void {
         hostServices = services;
@@ -91,12 +88,6 @@ Singleton {
         id: batteryLoader
         active: controls.running && !controls.hostServices.battery
         sourceComponent: SysfsService { settings: ({}) }
-    }
-
-    Loader {
-        id: powerLoader
-        active: controls.running && !controls.hostServices.power
-        sourceComponent: PowerService {}
     }
 
     Loader {

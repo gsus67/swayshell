@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtCore
 import Quickshell
-import Quickshell.I3
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.core
@@ -13,20 +12,21 @@ ShellRoot {
     id: root
 
     property var runtime: ({
-        revision: "",
         lang: "es",
-        bar: {position: "top", height: 26, margin: 4, look: "omarchy", style: "islands", iconSet: "auto", iconFont: "",
-              opacity: 1.0, panelOpacity: 1.0, color: "", dragReorder: true},
+        bar: {position: "top", height: 26, margin: 4, look: "omarchy", style: "plano", dragReorder: true},
         layout: Resolved.emptyLayout(),
         modules: {}
     })
+    property string loadedRevision: ""
     Binding { target: I18n; property: "language"; value: root.runtime.lang }
-    readonly property var services: ({clock: minuteClock, workspaces: I3.workspaces,
+    readonly property var services: ({clock: minuteClock, workspaces: workspaceService,
                                       audio: audioLoader.item, network: networkService,
                                       cpu: cpuLoader.item, memory: memoryLoader.item,
                                       gpu: gpuLoader.item, temperature: temperatureLoader.item,
                                       battery: batteryLoader.item, brightness: brightnessLoader.item,
-                                      bluetooth: bluetoothLoader.item, nightlight: nightlightLoader.item, power: powerLoader.item})
+                                      bluetooth: bluetoothLoader.item, nightlight: nightlightLoader.item,
+                                      power: powerLoader.item, appearance: appearanceWriter, settingsWriter: settingsWriter,
+                                      openAbout: root.runtime.modules.about?.panel ? () => root.openAbout() : null})
     signal panelRequested(string moduleId, string output)
 
     // A missing optional PipeWire QML plugin must not prevent the shell loading.
@@ -109,6 +109,12 @@ ShellRoot {
         sourceComponent: PowerService {}
     }
 
+    ConfigurationWriterService { id: appearanceWriter }
+
+    ConfigurationWriterService { id: settingsWriter }
+
+    WorkspaceService { id: workspaceService }
+
     SystemClock {
         id: minuteClock
         precision: SystemClock.Minutes
@@ -128,22 +134,29 @@ ShellRoot {
         onFileChanged: reload()
         onLoaded: {
             try {
-                const candidate = Resolved.sanitize(JSON.parse(text()));
+                const candidate = Resolved.sanitize(JSON.parse(text()), key => console.warn(I18n.t(key)), Theme.namedAccents);
                 if (candidate === null)
                     throw new Error(I18n.t("shell.invalid_runtime"));
                 Theme.palette = candidate.theme;
+                Theme.source = candidate.themeSource ?? "";
                 Theme.barLook = candidate.bar.look;
                 Theme.omarchyColors = candidate.bar.omarchyColors;
                 Theme.barStyle = candidate.bar.style;
                 Theme.barHeight = candidate.bar.height;
                 Theme.iconSet = candidate.bar.iconSet;
-                Theme.iconFont = candidate.bar.iconFont !== "" ? candidate.bar.iconFont
-                    : (typeof candidate.theme.iconFont === "string" ? candidate.theme.iconFont : "");
+                Theme.configuredIconFont = candidate.bar.iconFont;
                 Theme.barOpacity = candidate.bar.opacity;
                 Theme.panelOpacity = candidate.bar.panelOpacity;
                 Theme.barColor = candidate.bar.color;
-                panelHost.close();
-                root.runtime = candidate;
+                Theme.background = candidate.bar.background ?? null;
+                Theme.panelMode = candidate.bar.panelMode;
+                Theme.accentChoice = candidate.bar.accent;
+                const nextLayout = Resolved.layoutState(candidate);
+                if (JSON.stringify(nextLayout) !== JSON.stringify(root.runtime)) {
+                    panelHost.close();
+                    root.runtime = nextLayout;
+                }
+                root.loadedRevision = candidate.revision;
             } catch (error) {
                 console.warn(I18n.t("shell.invalid_runtime"));
             }
@@ -154,15 +167,14 @@ ShellRoot {
         target: "swayshell"
 
         function revision(): string {
-            return root.runtime.revision || "";
+            return root.loadedRevision;
         }
 
         function open(moduleId: string): void {
             const screens = Quickshell.screens;
             if (screens.length === 0)
                 return;
-            const focused = I3.focusedMonitor;
-            const screen = screens.find(item => focused && item.name === focused.name) || screens[0];
+            const screen = screens.find(item => item.name === workspaceService.focusedOutput) || screens[0];
             if (!panelHost.isOpen || panelHost.entry.id !== moduleId || panelHost.targetScreen !== screen)
                 root.panelRequested(moduleId, screen.name);
         }
@@ -174,6 +186,12 @@ ShellRoot {
         function isOpen(): bool {
             return panelHost.isOpen;
         }
+    }
+
+    function openAbout(): void {
+        const entry = runtime.modules.about;
+        if (entry?.panel && panelHost.entry?.id === "startmenu")
+            panelHost.toggle(entry, panelHost.targetScreen, panelHost.centerX, panelHost.edgeY, panelHost.bottom);
     }
 
     PanelHost {
@@ -213,7 +231,7 @@ ShellRoot {
                 bottom: bar.onBottom ? bar.outerMargin : 0
             }
             implicitHeight: options.height
-            color: Theme.flatBar ? Theme.barBackground : "transparent"
+            color: Theme.flatBar ? Theme.barBackground : Theme.clear
             // Keyboard focus only while a drag is in progress, so Escape can cancel it.
             WlrLayershell.keyboardFocus: barDrag.dragging ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
@@ -284,6 +302,7 @@ ShellRoot {
                             center: centerSection, "center-right": centerRightSection, right: rightSection})
                 onDragStarted: panelHost.close()
             }
+
         }
     }
 
@@ -396,7 +415,9 @@ ShellRoot {
                 height: section.height
                 visible: wanted && fits
                 radius: Theme.barRadius
-                color: Theme.flatBar ? "transparent" : Theme.barBackground
+                color: Theme.flatBar ? Theme.clear : Theme.barBackground
+                border.width: Theme.barBorderWidth
+                border.color: Theme.barBorder
 
                 Row {
                     id: controls

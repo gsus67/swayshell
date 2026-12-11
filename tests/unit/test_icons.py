@@ -40,9 +40,8 @@ class IconTests(unittest.TestCase):
         shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
         theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
         self.assertIn("property string iconFont", theme)
-        self.assertRegex(shell, r'Theme\.iconFont = candidate\.bar\.iconFont !== ""\s*'
-                                r'\? candidate\.bar\.iconFont\s*:\s*\(typeof candidate\.theme\.iconFont === "string"'
-                                r' \? candidate\.theme\.iconFont : ""\)')
+        self.assertIn("Theme.configuredIconFont = candidate.bar.iconFont", shell)
+        self.assertIn("configuredIconFont || livePalette.iconFont || palette.iconFont", theme)
         self.assertRegex(SOURCE, r"nerdFont: findNerdFont\(Theme\.iconFont, families\)")
         self.assertIn("Theme.iconSet", SOURCE)
 

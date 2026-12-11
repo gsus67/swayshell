@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import Quickshell.I3
 import qs.core
 import qs.ui
 import "WorkspaceModel.js" as WorkspaceModel
@@ -22,7 +21,7 @@ BarModule {
     readonly property int count: Number.isInteger(widget.settings.count)
                                  && widget.settings.count >= 1 && widget.settings.count <= 10
                                  ? widget.settings.count : 5
-    readonly property var workspaceButtons: WorkspaceModel.buttons(widget.services.workspaces.values,
+    readonly property var workspaceButtons: WorkspaceModel.buttons(widget.services?.workspaces?.values ?? [],
                                                                   count, widget.screen.name)
 
     Row {
@@ -44,23 +43,14 @@ BarModule {
                 compact: true
                 workspaceIndicator: true
                 height: buttons.height
-                radius: Theme.controlRadius
+                radius: Theme.radius
                 label: Theme.plainText(modelData.label, 16)
                 description: workspace ? Theme.plainText(workspace.name, 128) : label
                 highlighted: workspace !== null && workspace.active
                 urgent: workspace !== null && workspace.urgent
                 opacity: workspace !== null ? 1 : Theme.workspaceAbsentOpacity
-                onClicked: {
-                    if (widget.suppressClick)
-                        return;
-                    if (workspace !== null)
-                        workspace.activate();
-                    else if (typeof widget.screen.name === "string"
-                             && /^[A-Za-z0-9._-]+$/.test(widget.screen.name)) {
-                        I3.dispatch("focus output " + widget.screen.name);
-                        I3.dispatch("workspace number " + modelData.number);
-                    }
-                }
+                onClicked: if (!widget.suppressClick)
+                    widget.services?.workspaces?.activate(modelData, widget.screen.name)
             }
         }
     }

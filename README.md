@@ -13,11 +13,12 @@ vivo.
 | --- | --- |
 | Barra | Espacios de trabajo por pantalla (`workspaces`), reloj con calendario (`clock`) y reordenación de módulos con el ratón. |
 | Ajustes rápidos (`quicksettings`) | Wi-Fi, Bluetooth, luz nocturna, volumen, salida de audio, brillo, batería y acciones de sesión, según el equipo y las herramientas disponibles. |
-| Menú de inicio (`startmenu`) | Búsqueda por nombre, nombre genérico o palabras clave y lanzamiento de aplicaciones instaladas a partir de sus archivos `.desktop`. |
+| Menú de inicio (`startmenu`) | Búsqueda y lanzamiento de aplicaciones, submenú Apariencia para personalizar la barra y submenú Módulos para activar o desactivar módulos. |
+| Ajustes (`settings`) | Módulos y Zona horaria desde el engranaje de la barra. |
 | Controles individuales | Audio (`audio`), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`) y energía (`power`). El panel de red puede activar perfiles Wi-Fi ya guardados. |
 | Monitorización | CPU (`cpu`), memoria (`memory`), GPU (`gpu`) y temperatura de CPU (`temperature`). |
 
-La configuración predeterminada activa los espacios de trabajo y el reloj.
+La configuración predeterminada activa los espacios de trabajo, el reloj y Ajustes.
 Para añadir el menú de inicio y los ajustes rápidos, ejecuta
 `swayshellctl enable startmenu quicksettings` después de instalar.
 
@@ -47,8 +48,9 @@ scripts/install.sh
 
 El instalador enlaza `swayshellctl` en `~/.local/bin` y añade un bloque a la
 configuración personal de Sway para iniciar automáticamente
-`swayshell.service` al entrar en la sesión. En una sesión activa de Sway,
-también inicia o reinicia el servicio. Vuelve a ejecutar el instalador
+`swayshell.service` al entrar en la sesión. El bloque incluye las
+reasignaciones de atajos al final de la configuración de Sway. En una sesión
+activa de Sway, también inicia o reinicia el servicio. Vuelve a ejecutar el instalador
 después de actualizar el repositorio local.
 
 ### Barra original y desinstalación

@@ -21,11 +21,13 @@ Rectangle {
     signal clicked()
 
     implicitWidth: compact ? Theme.barControlWidth(captionWidth, icon !== "", label !== "", workspaceIndicator)
-                           : Math.max(28, captionWidth + 2 * Theme.spacing)
-    implicitHeight: compact ? Theme.controlHeight : 28
-    radius: compact ? Theme.controlRadius : Theme.itemRadius
+                           : Math.max(Theme.rowHeight, captionWidth + 2 * Theme.spacing)
+    implicitHeight: compact ? Theme.controlHeight : Theme.rowHeight
+    radius: Theme.radius
     color: highlighted && !flatControl ? Theme.accent
-        : hover.hovered || activeFocus ? (compact ? Theme.barHover : Theme.surface) : "transparent"
+        : hover.hovered || activeFocus ? (compact ? Theme.barHover : Theme.surface) : Theme.clear
+    border.width: !compact && activeFocus ? Theme.borderWidth : 0
+    border.color: Theme.accent
     activeFocusOnTab: interactive
     Accessible.role: interactive ? Accessible.Button : Accessible.StaticText
     Accessible.name: Theme.plainText(description || label, 128)
@@ -64,16 +66,9 @@ Rectangle {
             opacity: button.showWorkspaceMarker ? 0
                 : button.workspaceIndicator && !button.urgent ? Theme.workspaceInactiveOpacity : 1
             font.family: button.compact ? Theme.barFontFamily : Theme.fontFamily
+            font.pixelSize: button.compact ? Theme.barFontSize : Theme.bodyFontSize
             font.bold: button.highlighted && !button.flatControl
         }
-    }
-
-    // Only bar-sized controls override the default text size; panels keep theirs.
-    Binding {
-        target: caption
-        property: "font.pixelSize"
-        value: Theme.barFontSize
-        when: button.compact
     }
 
     HoverHandler {

@@ -109,7 +109,9 @@ ShellRoot {
 
     def test_switching_the_bar_look_styles_existing_controls(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory) / "shell"
+            root.mkdir()
+            (root.parent / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
             for name in ("core", "ui"):
                 (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             (root / "shell.qml").write_text('''
@@ -130,6 +132,8 @@ ShellRoot {
         const marker = workspace.children[0];
         const caption = inactive.children[1].children[1];
         return {flat: Theme.flatBar, bar: Theme.barBackground.a, status: status.width,
+            barColor: Theme.barBackground.toString(),
+            barContrast: (Theme.luminance(Theme.barBackground) + 0.05) / (Theme.luminance(Theme.barForeground) + 0.05),
             clock: clock.color.a, font: Theme.barFontFamily,
             mark: [marker.visible, marker.width, marker.height, marker.color.toString()],
             inactive: caption.opacity, panel: [panel.color.toString(), panel.height, Theme.panelBackground.toString()],
@@ -146,7 +150,14 @@ ShellRoot {
             Theme.omarchyColors = {foreground: "#aabbcc", accent: "#778899"};
             const omarchy = snapshot();
             Theme.barLook = "catppuccin";
-            console.log("RESULT " + JSON.stringify([omarchy, snapshot()]));
+            const catppuccin = snapshot();
+            Theme.panelMode = "light";
+            Theme.accentChoice = "#123456";
+            const light = snapshot();
+            Theme.barLook = "omarchy";
+            Theme.barOpacity = 0;
+            Theme.barColor = "#00000000";
+            console.log("RESULT " + JSON.stringify([omarchy, catppuccin, light, snapshot()]));
             Qt.quit();
         }
     }
@@ -164,7 +175,7 @@ ShellRoot {
             self.assertEqual(result.returncode, 0, output)
             self.assertNotIn("WARN", output)
             payload = next(line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line)
-            omarchy, catppuccin = json.loads(payload)
+            omarchy, catppuccin, light, light_omarchy = json.loads(payload)
             self.assertTrue(omarchy["flat"])
             self.assertEqual((omarchy["bar"], omarchy["status"], omarchy["clock"]), (0, 21, 0))
             self.assertEqual(omarchy["font"], "monospace")
@@ -179,8 +190,160 @@ ShellRoot {
             self.assertEqual(catppuccin["bar"], 1)
             self.assertFalse(catppuccin["mark"][0])
             self.assertEqual(catppuccin["inactive"], 1)
-            self.assertEqual(omarchy["panel"], ["#445566", 28, "#112233"])
-            self.assertEqual(omarchy["panel"], catppuccin["panel"])
+            self.assertEqual(omarchy["panel"], ["#778899", 28, "#112233"])
+            self.assertEqual(catppuccin["panel"], ["#445566", 28, "#112233"])
+            self.assertEqual(light["panel"], ["#123456", 28, "#f8fafc"])
+            self.assertNotEqual(light["defaultInk"], catppuccin["defaultInk"])
+            self.assertEqual(light["font"], "monospace")
+            self.assertTrue(light_omarchy["flat"])
+            self.assertEqual((light_omarchy["bar"], light_omarchy["barColor"]), (1, light["barColor"]))
+            self.assertGreaterEqual(light_omarchy["barContrast"], 4.5)
+
+    def test_power_panel_requires_deliberate_confirmation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "shell"
+            root.mkdir()
+            (root.parent / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            for name in ("core", "modules", "ui"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            # Keep the real arming, timing and expiry logic while recording commands in memory.
+            service = (ROOT / "shell/core/PowerService.qml").read_text(encoding="utf-8")
+            service = service.replace('"HardwareModel.js"', '"core/HardwareModel.js"')
+            service = service.replace("LocalRunner {", "ProbeRunner {")
+            (root / "ProbePower.qml").write_text(service[:service.rindex("}")] + '''
+    property var executions: []
+    property string hibernateReply: 's "na"'
+    component ProbeRunner: Item {
+        required property string executable
+        readonly property bool exists: true
+        readonly property bool busy: false
+        readonly property bool checked: true
+        signal finished(int code, string data)
+        function run(args) {
+            if (args[5] === "CanHibernate")
+                finished(0, service.hibernateReply);
+            else
+                service.executions.push(args[5] || args[0]);
+            return true;
+        }
+    }
+}
+''', encoding="utf-8")
+            (root / "shell.qml").write_text('''
+import QtQuick
+import QtTest
+import Quickshell
+import qs.core
+import "modules/power" as Power
+
+ShellRoot {
+    ProbePower { id: power }
+    Window {
+        visible: true
+        width: 360
+        height: 320
+        TestEvent { id: keys }
+        Power.Panel {
+            id: panel
+            anchors.fill: parent
+            settings: ({})
+            screen: null
+            services: ({power: power})
+        }
+    }
+
+    function find(item, label) {
+        if (item.label === label)
+            return item;
+        return item.children.map(child => find(child, label)).find(Boolean);
+    }
+
+    function require(condition, message) {
+        if (!condition)
+            throw new Error(message);
+    }
+
+    Timer {
+        interval: 30
+        running: true
+        repeat: true
+        property int phase: -1
+        property double armedAt: 0
+
+        onTriggered: {
+            try {
+                check();
+            } catch (error) {
+                console.error("POWER_FAILED", phase, error);
+                Qt.exit(1);
+            }
+        }
+
+        function check() {
+            const original = find(panel, I18n.t("power.hibernate"));
+            if (phase === -1) {
+                require(!original, "unavailable hibernation has a row");
+                power.hibernateReply = 's "yes"';
+                power.refreshHibernate();
+                phase++;
+                return;
+            }
+            if (!original)
+                return;
+            const clickX = original.width / 2;
+            const clickY = original.height / 2;
+            const pos = original.mapToItem(panel, clickX, clickY);
+            const confirm = find(panel, I18n.t("common.confirm"));
+            const cancel = find(panel, I18n.t("common.cancel"));
+            if (phase === 0) {
+                const height = panel.implicitHeight;
+                keys.mouseClick(original, clickX, clickY, Qt.LeftButton, 0, 0);
+                require(power.armedAction === "hibernate" && power.executions.length === 0, "click did not arm safely");
+                require(cancel?.activeFocus && confirm?.visible, "Cancel did not receive focus");
+                require(panel.implicitHeight === height && !original.interactive, "arming changed the action row");
+                keys.keyClick(Qt.Key_Return, 0, 0);
+                require(!power.armedAction && !power.executions.length, "Enter on Cancel did not cancel");
+                keys.mouseClick(original, clickX, clickY, Qt.LeftButton, 0, 0);
+                keys.keyClick(Qt.Key_Right, 0, 0);
+                require(confirm.activeFocus, "Right did not focus Confirm");
+                keys.keyClick(Qt.Key_Return, 0, 0);
+                require(power.armedAction === "hibernate" && !power.executions.length, "confirmed inside 400 ms");
+                armedAt = power.armedAt;
+                phase++;
+            } else if (phase === 1 && Date.now() - armedAt >= 425) {
+                keys.mouseClick(panel, pos.x, pos.y, Qt.LeftButton, 0, 0);
+                require(power.armedAction === "hibernate" && !power.executions.length, "second click ran the action");
+                confirm.parent.activate({isAutoRepeat: true});
+                require(power.armedAction === "hibernate" && !power.executions.length, "repeat ran the action");
+                keys.keyClick(Qt.Key_Enter, 0, 0);
+                require(!power.armedAction && power.executions.join() === "Hibernate", "confirmation did not run once");
+                keys.mouseClick(original, clickX, clickY, Qt.LeftButton, 0, 0);
+                keys.keyClick(Qt.Key_Escape, 0, 0);
+                require(!power.armedAction && power.executions.length === 1, "Escape did not cancel");
+                keys.mouseClick(original, clickX, clickY, Qt.LeftButton, 0, 0);
+                require(cancel.activeFocus, "Cancel did not regain initial focus");
+                phase++;
+            } else if (phase === 2 && !power.armedAction) {
+                require(!confirm.visible && original.interactive && power.executions.length === 1,
+                    "expiry did not dismiss the prompt safely");
+                console.log("POWER_PASSED");
+                Qt.quit();
+            }
+        }
+    }
+}
+''', encoding="utf-8")
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved quickshell with simulated power commands
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
+                text=True, capture_output=True, timeout=12,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn("POWER_PASSED", output)
 
     def test_missing_nerd_font_uses_unicode_and_centers_ink(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -190,7 +353,8 @@ ShellRoot {
                 "module qs.core\nsingleton Icons 1.0 Icons.qml\nsingleton Theme 1.0 Theme.qml\n")
             icons = (ROOT / "shell/core/Icons.qml").read_text()
             (root / "core/Icons.qml").write_text(icons.replace("Qt.fontFamilies()", '["DejaVu Sans"]'))
-            shutil.copy(ROOT / "shell/core/Theme.qml", root / "core/Theme.qml")
+            for name in ("Theme.qml", "Resolved.js"):
+                (root / "core" / name).symlink_to(ROOT / "shell/core" / name)
             (root / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
             (root / "shell.qml").write_text('''
 import QtQuick
@@ -203,7 +367,7 @@ ShellRoot {
         running: true; interval: 100
         onTriggered: {
             Theme.iconSet = "nerd";
-            Theme.iconFont = "DejaVu Sans";
+            Theme.configuredIconFont = "DejaVu Sans";
             const child = ink.children[0];
             const b = child.bounds;
             console.log("RESULT " + JSON.stringify({nerd: Icons.useNerd,
@@ -312,11 +476,13 @@ ShellRoot {
                 {"current": True, "same": True, "audio": None},
             ])
 
-    def test_other_hosts_track_service_replacement(self):
+    def test_hosts_survive_failed_widgets_and_track_service_replacement(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name in ("core", "ui", "modules"):
                 (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            (root / "Broken.qml").write_text("import QtQuick\nItem { unresolvedProperty: true }\n")
+            (root / "WrongContract.qml").write_text("import QtQuick\nItem {}\n")
             (root / "shell.qml").write_text('''
 import QtQuick
 import Quickshell
@@ -327,6 +493,18 @@ ShellRoot {
         workspaces: {values: []}, network: {available: true, icon: "N", status: "online", error: ""}})
     Window {
         visible: true
+        ModuleHost {
+            id: broken
+            entry: ({name: "broken", widget: Qt.resolvedUrl("Broken.qml"), panel: "", settings: {}})
+            screen: ({name: "TEST"})
+            services: root.services
+        }
+        ModuleHost {
+            id: wrongContract
+            entry: ({name: "wrong contract", widget: Qt.resolvedUrl("WrongContract.qml"), panel: "", settings: {}})
+            screen: ({name: "TEST"})
+            services: root.services
+        }
         ModuleHost {
             id: clock
             entry: ({name: "clock", widget: Qt.resolvedUrl("modules/clock/Widget.qml"),
@@ -356,11 +534,14 @@ ShellRoot {
         function snapshot() {
             return {clock: clock.widget.text, network: network.widget.icon,
                 workspaces: workspaces.widget.workspaceButtons.length,
+                degraded: [broken, wrongContract].every(host =>
+                    host.failed && host.wanted && !host.contractValid && host.implicitWidth > 0),
                 wanted: [clock.wanted, workspaces.wanted, network.wanted],
                 current: [clock, workspaces, network].every(host => host.widget.services === root.services)};
         }
         onTriggered: {
-            if (![clock, workspaces, network].every(host => host.contractValid)) return;
+            if (!broken.failed || !wrongContract.failed
+                || ![clock, workspaces, network].every(host => host.contractValid)) return;
             if (!replaced) {
                 before = snapshot();
                 root.services = {clock: {date: new Date(2026, 0, 1, 13, 45)},
@@ -397,6 +578,7 @@ ShellRoot {
             self.assertEqual(after["workspaces"], 4)
             for state in (before, after):
                 self.assertTrue(state["current"])
+                self.assertTrue(state["degraded"])
                 self.assertEqual(state["wanted"], [True, True, True])
 
     def test_audio_host_tracks_delayed_service_while_ancestor_is_hidden(self):
@@ -569,6 +751,6 @@ ShellRoot {
             self.assertAlmostEqual(actual["opaque"], 1)
             self.assertAlmostEqual(actual["half"], 0.5, places=4)
             self.assertFalse(actual["hasWifi"])
-            self.assertEqual(actual["labels"], ["NetworkManager", "eth0", "Sin Wi-Fi"])
+            self.assertEqual(actual["labels"], ["NetworkManager", "eth0", "Wi-Fi", "Hotspot", "Cableado", "Sin Wi-Fi"])
             self.assertGreater(actual["height"], 16)
             self.assertLess(actual["height"], 180)

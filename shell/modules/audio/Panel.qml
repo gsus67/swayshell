@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls
 import qs.core
 import qs.ui
 import "../../core/AudioLevels.js" as Levels
@@ -10,7 +9,7 @@ Item {
     required property var settings
     required property var screen
     required property var services
-    implicitWidth: 340
+    implicitWidth: Theme.audioPanelWidth
     implicitHeight: Math.min(520, contents.implicitHeight + 2 * Theme.spacing)
 
     Flickable {
@@ -44,10 +43,8 @@ Item {
             detail: control.ready ? Levels.percent(control.node.audio.volume) + "%" : control.input ? I18n.t("audio.no_microphone") : I18n.t("audio.no_device")
         }
 
-        Slider {
+        ThemedSlider {
             width: parent.width
-            from: 0
-            to: 1
             stepSize: 0.01
             enabled: control.ready
             value: control.ready ? Math.max(0, Math.min(1, control.node.audio.volume)) : 0

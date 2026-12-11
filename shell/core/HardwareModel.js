@@ -76,11 +76,16 @@ function deviceArgs(action, address, paired) {
     return ["connect", "disconnect"].includes(action) && mac(address)
         && paired.some(row => row.address === address) ? [action, address] : null;
 }
+function logindArgs(args) {
+    return ["--system", "call", "org.freedesktop.login1", "/org/freedesktop/login1",
+        "org.freedesktop.login1.Manager"].concat(args);
+}
 function powerCommand(action) {
+    if (action === "hibernate")
+        return ["/usr/bin/busctl"].concat(logindArgs(["Hibernate", "b", "false"]));
     const commands = {
         lock: ["/usr/bin/loginctl", "lock-session"], suspend: ["/usr/bin/systemctl", "suspend"],
-        reboot: ["/usr/bin/systemctl", "reboot"], poweroff: ["/usr/bin/systemctl", "poweroff"],
-        logout: ["/usr/bin/swaymsg", "exit"]
+        reboot: ["/usr/bin/systemctl", "reboot"], poweroff: ["/usr/bin/systemctl", "poweroff"]
     };
     return Object.prototype.hasOwnProperty.call(commands, action) ? commands[action] : null;
 }

@@ -86,6 +86,19 @@ class LayoutTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             module_layout(validate_config({"modules": {"unknown": {"section": "left"}}}), self.modules)
 
+    def test_pills_group_nonadjacent_modules_by_section_and_survive_move(self):
+        raw = {"bar": {"style": "gotas", "groups": [["clock", "workspaces", "cpu"], ["add-on"]]},
+               "layout": {"left": [["clock"], ["memory"], ["workspaces"]], "right": [["cpu"]]}}
+        config = validate_config(raw, self.defaults)
+        layout, _ = module_layout(config, self.modules)
+        self.assertEqual(layout["left"], [["clock", "workspaces"], ["memory"]])
+        self.assertEqual(layout["right"][0], ["cpu"])
+        runtime, _ = resolve(config, self.modules, self.errors, {})
+        self.assertEqual(runtime["layout"]["left"], [["clock", "workspaces"]])
+        changed, layout = self.move(raw, "workspaces", "left", after="memory", new_island=True)
+        self.assertEqual(layout["left"], [["clock"], ["memory"], ["workspaces"]])
+        self.assertIn(["add-on"], changed["bar"]["groups"])
+
     def test_cli_moves_orders_lists_and_preserves_bytes_on_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
@@ -114,7 +127,7 @@ class LayoutTests(unittest.TestCase):
                 command("move", "workspaces", "center", "--after", "clock", "--new-island")
                 self.assertEqual(load_json(state)["layout"]["center"], [["clock"], ["workspaces"]])
                 command("move", "clock", "right")
-                self.assertEqual(load_json(state)["layout"]["right"], [["clock"]])
+                self.assertEqual(load_json(state)["layout"]["right"], [["settings"], ["clock"]])
                 self.assertEqual(load_json(config)["modules"]["clock"]["settings"], {"show-date": True})
                 self.assertNotIn("enabled", load_json(config).get("modules", {}).get("audio", {}))
                 listed = json.loads(command("list", "--json"))
@@ -191,9 +204,9 @@ class LayoutTests(unittest.TestCase):
             palette.parent.mkdir(parents=True)
             palette.write_text('foreground = "#aabbcc"\naccent = "#445566"\n', encoding="utf-8")
             with patch.object(Path, "home", return_value=home), patch.dict(os.environ, {"XDG_STATE_HOME": ""}):
-                omarchy, _, _ = CLI["configuration"]({}, self.defaults, home, "apply")
+                omarchy, _, _ = CLI["configuration"]({"theme": "catppuccin-mocha"}, self.defaults, home, "apply")
                 catppuccin, _, _ = CLI["configuration"](
-                    {"bar": {"look": "catppuccin"}}, self.defaults, home, "apply",
+                    {"theme": "catppuccin-mocha", "bar": {"look": "catppuccin"}}, self.defaults, home, "apply",
                 )
             self.assertEqual(omarchy["bar"]["omarchyColors"], {"foreground": "#aabbcc", "accent": "#445566"})
             self.assertNotIn("omarchyColors", catppuccin["bar"])
@@ -213,10 +226,10 @@ class LayoutTests(unittest.TestCase):
                     state_palette = base / palette_path
                     state_palette.parent.mkdir(parents=True)
                     state_palette.write_text('accent = "#aabbcc"\n', encoding="utf-8")
-                    runtime, _, _ = CLI["configuration"]({}, self.defaults, home, "apply")
+                    runtime, _, _ = CLI["configuration"]({"theme": "catppuccin-mocha"}, self.defaults, home, "apply")
                     self.assertEqual(runtime["bar"]["omarchyColors"], {"accent": "#aabbcc"})
                     state_palette.unlink()
-                    runtime, _, _ = CLI["configuration"]({}, self.defaults, home, "apply")
+                    runtime, _, _ = CLI["configuration"]({"theme": "catppuccin-mocha"}, self.defaults, home, "apply")
                     self.assertEqual(runtime["bar"]["omarchyColors"], {"foreground": "#112233"})
 
     def test_move_without_anchor_preserves_hidden_modules_in_inner_section(self):
@@ -326,8 +339,8 @@ class LayoutTests(unittest.TestCase):
             directory = Path(temporary)
             core = directory / "core"
             core.mkdir()
-            shutil.copy(ROOT / "shell/core/Theme.qml", core)
-            shutil.copy(ROOT / "shell/core/DragModel.js", core)
+            for name in ("Theme.qml", "Resolved.js", "DragModel.js"):
+                shutil.copy(ROOT / "shell/core" / name, core)
             (core / "qmldir").write_text("module qs.core\nsingleton Theme 1.0 Theme.qml\n")
             qml = '''
 pragma ComponentBehavior: Bound

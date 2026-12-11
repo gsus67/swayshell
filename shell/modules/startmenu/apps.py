@@ -126,7 +126,7 @@ def discover(environment, language=None):
                         continue
                     seen.add(desktop_id)
                     if entry is not HIDDEN and entry is not FILTERED:
-                        entries.append(entry)
+                        entries.append({**entry, "id": plain_text(desktop_id)})
         except OSError:
             continue
     return sorted(entries, key=lambda item: (item["name"].casefold(), item["path"]))
