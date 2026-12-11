@@ -96,8 +96,9 @@ Singleton {
     // Start menu dimensions follow the body font and the theme's spacing.
     readonly property int menuTextLimit: 160
     readonly property int menuWidth: Math.round(bodyFontSize * 23)
+    readonly property int menuHeight: Math.round(bodyFontSize * 42)
     readonly property int menuWideWidth: Math.round(bodyFontSize * 40)
-    readonly property int menuFallbackHeight: Math.round(bodyFontSize * 42)
+    readonly property int menuFallbackHeight: menuHeight
     readonly property real menuMaxHeightRatio: 0.9
     readonly property int menuPadding: spacing + Math.round(bodyFontSize / 3)
     readonly property int menuRowInset: spacing

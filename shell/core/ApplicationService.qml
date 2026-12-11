@@ -12,6 +12,10 @@ Scope {
     readonly property bool launchPending: launchDeadline.running
     signal launchFinished(bool success)
 
+    function iconSource(name: string): string {
+        return name ? Quickshell.iconPath(name, true) : "";
+    }
+
     function launch(entry: var): void {
         if (launchPending || launcher.running)
             return;

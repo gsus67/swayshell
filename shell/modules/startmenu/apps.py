@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 import unicodedata
@@ -12,6 +13,7 @@ from gi.repository import GioUnix, GLib
 
 GROUP = "Desktop Entry"
 MAX_FILE_BYTES = 256 * 1024
+THEME_ICON = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 HIDDEN = object()
 FILTERED = object()
 
@@ -95,8 +97,12 @@ def application(name, directory_fd, path, desktops, language):
             keywords = optional(key_file.get_string_list, "Keywords", default=[])
         if optional(key_file.get_boolean, "NoDisplay") or not visible_on(key_file, desktops):
             return FILTERED
-        return {"name": display_name, "generic": plain_text(generic),
-                "keywords": [plain_text(word) for word in keywords[:64]], "path": path}
+        icon = optional(key_file.get_string, "Icon", default="")
+        entry = {"name": display_name, "generic": plain_text(generic),
+                 "keywords": [plain_text(word) for word in keywords[:64]], "path": path}
+        if THEME_ICON.fullmatch(icon):
+            entry["icon"] = icon
+        return entry
     except (GLib.Error, OSError, TypeError, UnicodeError):
         return None
 

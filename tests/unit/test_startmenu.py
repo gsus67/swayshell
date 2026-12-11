@@ -165,6 +165,13 @@ class DesktopEntryTests(unittest.TestCase):
             "path": str(editor), "id": "nested-editor.desktop",
         }])
 
+    def test_discovery_only_exposes_theme_icon_names(self):
+        for index, icon in enumerate(("org.example.Editor", "https://example.invalid/icon.png", str(self.root / "icon.svg"))):
+            self.desktop(self.user, f"icon-{index}.desktop",
+                         f"Name=Icon {index}\nExec=/usr/bin/true\nIcon={icon}\n")
+        entries = self.apps["discover"](self.environment)
+        self.assertEqual([entry.get("icon") for entry in entries], ["org.example.Editor", None, None])
+
     def test_discovery_resolves_xdg_root_links_without_traversing_nested_links(self):
         data = self.root / "dotfiles/share"
         catalog = self.root / "dotfiles/catalog"
@@ -326,7 +333,7 @@ class DesktopEntryTests(unittest.TestCase):
         cli.chmod(0o700)
         capabilities = json.dumps({
             "foot": True, "terminal": True, "fzf": True, "manager": "fedora", "firmware": True, "mesa": True,
-            "native_packages": True, "flatpak": False, "web_browser": False,
+            "native_packages": True, "flatpak": False, "web_browser": False, "btop": False, "distribution": "fedora",
             "aur": False, "flathub": False,
             "gpus": ["AMD Radeon"], "zones": ["America/Mexico_City", "Europe/Madrid", "UTC"],
         })
@@ -347,6 +354,7 @@ class DesktopEntryTests(unittest.TestCase):
             "    function close():",
             "    function press(key, modifiers = 0) { keys.keyClick(key, modifiers, 0); }\n"
             "    function click(item, x, y, button = Qt.LeftButton) { keys.mouseClick(item, x, y, button, 0, 0); }\n\n"
+            "    function wheel(item, delta) { keys.mouseWheel(item, item.width / 2, item.height / 2, 0, 0, 0, delta, 0); }\n\n"
             "    function close():",
         )
         host = host.replace("        MouseArea {", "        TestEvent { id: keys }\n\n        MouseArea {", 1)
@@ -395,9 +403,10 @@ class DesktopEntryTests(unittest.TestCase):
         for action in ("install-web-apps", "install-flatpak", "install-messaging", "remove-flatpak", "remove-messaging"):
             self.assertFalse((self.root / f"{action}.args.json").exists(), action)
         for action, value in (("timezone", "America/Mexico_City"), ("install-packages", ""), ("remove-user-packages", ""),
-                              ("steam", ""), ("task-manager", "")):
+                              ("steam", ""), ("task-manager", ""), ("shell-update", "")):
             arguments = json.loads((self.root / f"{action}.args.json").read_text(encoding="utf-8"))
             self.assertIn("--expand-environment=no", arguments)
+            self.assertIn(f"--setenv=XDG_CONFIG_HOME={self.root}", arguments)
             self.assertIn(f"--setenv=XDG_DATA_HOME={data_home}", arguments)
             self.assertEqual(arguments[arguments.index("--") + 1:], [
                 "/usr/bin/foot", "-a", "swayshell-maintenance", "--hold", "/usr/bin/python3", "-B",
@@ -430,6 +439,11 @@ ShellRoot {
         return [pos.x, pos.y, search.width, search.height].join(",");
     }
 
+    function selectedVisible(list) {
+        const row = list.currentItem;
+        return row && row.y >= list.contentY - 1 && row.y + row.height <= list.contentY + list.height + 1;
+    }
+
     function require(condition, message) {
         if (!condition)
             throw new Error(message);
@@ -457,7 +471,7 @@ ShellRoot {
         require(!original.visible && confirm.visible && cancel.visible && cancel.focus && !confirm.focus,
             "confirmation must hide the action list and focus Cancel");
         require(confirm.mapToItem(panel, 0, 0).y >= pos.y + original.height,
-            "Confirm overlaps a system action");
+            "Confirm overlaps a power action");
         host.click(panel, clickX, clickY);
         require(power.executions.length === prior, "a second click in the original row confirmed");
         host.press(key);
@@ -468,7 +482,7 @@ ShellRoot {
         host.click(original, original.width / 2, original.height / 2);
         require(power.armedAction === action.id, "mouse did not open confirmation");
         host.press(Qt.Key_Escape);
-        require(host.isOpen && power.armedAction === "", "Escape should cancel inside System");
+        require(host.isOpen && power.armedAction === "", "Escape should cancel inside Power");
         host.click(original, original.width / 2, original.height / 2);
         require(power.armedAction === action.id, "mouse did not re-open confirmation");
         host.press(Qt.Key_Tab);
@@ -530,6 +544,7 @@ ShellRoot {
     }
     ConfigurationWriterService { id: settingsWriter }
     ConfigurationWriterService { id: appearanceProbe }
+    TextMetrics { id: fallbackGlyph; font.family: Icons.iconFont; font.pixelSize: 24 }
     ProbeHost {
         id: host
         services: ({power: power, appearance: appearance, settingsWriter: settingsWriter})
@@ -544,6 +559,9 @@ ShellRoot {
         property int actionIndex: 1
         property double nextAt: 0
         property bool verifying: false
+        property real menuHeight: 0
+        property real menuWidth: 0
+        property var originalZones: []
 
         onTriggered: {
             // QtTest key events can run a nested event loop during a step.
@@ -570,28 +588,56 @@ ShellRoot {
                 phase++;
             } else if (phase === 1 && host.isOpen && panel.pages.apps.length === 3 && panel.pages.modules.length) {
                 root.require(panel.categories.map(entry => entry.id).join(",") ===
-                    "apps,install,remove,gaming,update,appearance,modules,about,system", "wrong Spanish root order");
+                    "apps,install,remove,gaming,update,appearance,modules,system,energy", "wrong Spanish root order");
+                root.require(panel.categories[panel.categories.length - 1].divider,
+                    "Power is missing its separator");
+                root.require(panel.pages.system.map(entry => entry.id).join(",") === "task-manager,about",
+                    "System must contain Task Manager and Information");
                 root.require(panel.categories.find(entry => entry.id === "gaming").icon === "gamepad"
                     && Icons.glyph("gamepad"), "Gaming lacks its gamepad icon");
+                const entries = panel.categories.concat(panel.pages.install, panel.pages.system);
+                for (const [entry, icon] of Object.entries({install: "download", remove: "trash",
+                    "install-packages": "package", "install-web-apps": "web", "install-flatpak": "flatpak",
+                    "install-messaging": "chat", "task-manager": "cpu"})) {
+                    root.require(entries.find(row => row.id === entry)?.icon === icon && Icons.nerd[icon] && Icons.unicode[icon],
+                        entry + " lacks its dedicated icon");
+                }
+                for (const family of [Icons.nerd, Icons.unicode]) {
+                    const set = ["download", "trash", "package", "web", "flatpak", "chat", "aur", "shell-update"];
+                    root.require(new Set(set.map(id => family[id]).filter(Boolean)).size === set.length,
+                        "maintenance glyphs are missing or shared");
+                }
+                Theme.iconSet = "unicode";
+                for (const icon of ["download", "trash", "package", "web", "flatpak", "chat", "aur", "shell-update"]) {
+                    fallbackGlyph.text = Icons.glyph(icon);
+                    root.require(fallbackGlyph.tightBoundingRect.width > 0, "Unicode glyph has no painted bounds: " + icon);
+                }
+                Theme.iconSet = "auto";
                 root.require(power.hibernateChecks === 1, "opening the menu did not refresh hibernation");
-                root.require(panel.categories.every(entry => entry.icon
-                    && entry.submenu === (entry.id !== "about"))
+                root.require(panel.categories.every(entry => entry.icon && entry.submenu)
                     && root.findButton(panel, panel.categories[0].label)?.selected,
                     "missing icons, submenu affordances or initial selection: "
                     + panel.categories.map(entry => entry.id + ":" + root.findButton(panel, entry.label)?.selected));
-                const normalHeight = panel.implicitHeight;
+                const normalHeight = menuHeight = panel.implicitHeight;
+                menuWidth = panel.width;
                 const searchGeometry = root.searchGeometry(panel);
                 root.require(normalHeight <= panel.screen.height * Theme.menuMaxHeightRatio, "root menu is too tall");
+                const list = root.findButton(panel, "menuList", "objectName");
+                list.forceLayout();
+                root.require(list.contentHeight <= list.height + 1, "root rows do not all fit");
                 for (const key of [Qt.Key_T, Qt.Key_E, Qt.Key_X, Qt.Key_T, Qt.Key_O])
                     host.press(key);
                 root.require(panel.matches.length === 2 && panel.matches[0].parentLabel === "Aplicaciones"
-                    && panel.implicitHeight < normalHeight, "root search missed the application catalog");
+                    && panel.implicitHeight === normalHeight, "root search missed apps or changed the menu height");
                 host.press(Qt.Key_Escape);
                 root.require(host.isOpen && !panel.filtering && panel.implicitHeight === normalHeight,
                     "Escape did not reset the search");
                 host.press(Qt.Key_Right);
-                root.require(panel.page === "apps" && root.searchGeometry(panel) === searchGeometry,
+                root.require(panel.page === "apps" && root.searchGeometry(panel) === searchGeometry
+                    && panel.implicitHeight === normalHeight,
                     "Apps did not open with Right or search resized");
+                list.forceLayout();
+                root.require(list.contentHeight < list.height, "short lists should leave space below their rows");
                 host.press(Qt.Key_Escape);
                 root.require(panel.page === "root" && root.findButton(panel, "Aplicaciones")?.selected,
                     "Escape did not return to Apps");
@@ -599,22 +645,49 @@ ShellRoot {
                 host.click(panel, panel.width / 2, Theme.menuPadding, Qt.BackButton);
                 root.require(host.isOpen && panel.page === "root", "back gesture dismissed the root");
                 panel.setPage("timezone");
-                root.require(root.searchGeometry(panel) === searchGeometry, "timezone changed search geometry");
+                root.require(root.searchGeometry(panel) === searchGeometry && panel.implicitHeight === normalHeight,
+                    "timezone changed menu geometry");
                 host.press(Qt.Key_U);
                 host.press(Qt.Key_Backspace);
                 root.require(panel.page === "timezone" && !panel.filtering, "Backspace did not edit the query");
                 host.press(Qt.Key_Backspace);
                 root.require(panel.page === "update", "Backspace did not return to Update");
-                panel.setPage("system");
-                root.require(panel.page === "system" && panel.systemActions.map(entry => entry.id).join(",") ===
-                    "lock,suspend,logout,reboot,poweroff", "unavailable hibernation has a row");
-                root.require(!panel.searchIndex.some(item => item.entry.id === "hibernate"),
-                    "unavailable hibernation appears in search");
-                for (const entry of panel.systemActions)
+                panel.setPage("energy");
+                root.require(panel.page === "energy" && panel.powerActions.map(entry => entry.id).join(",") ===
+                    "lock,suspend,hibernate,logout,reboot,poweroff", "unavailable hibernation lost its row");
+                host.press(Qt.Key_Down);
+                host.press(Qt.Key_Down);
+                const hibernate = root.findButton(panel, "hibernate", "objectName");
+                root.require(hibernate?.selected && hibernate.opacity < 1 && hibernate.detail === "No disponible"
+                    && panel.statusMessage.includes("hibernación"), "missing hibernation selection or reason");
+                const title = root.findButton(hibernate, hibernate.label, "text");
+                const badge = root.findButton(hibernate, hibernate.detail, "text");
+                root.require(hibernate.contextLabel === "" && hibernate.height === Theme.menuRowHeight * panel.rowScale,
+                    "unavailable hibernation without context must have normal row height");
+                root.require(panel.unscaledRowHeight({reason: "Unavailable"}) === Theme.menuRowHeight,
+                    "an explicit unavailability reason must keep the normal row height");
+                root.require(title && badge && title.x + title.width <= badge.x
+                    && Math.abs(title.y + title.height / 2 - hibernate.height / 2) <= 1
+                    && Math.abs(badge.y + badge.height / 2 - hibernate.height / 2) <= 1,
+                    "unavailable hibernation title and badge must share the centered line");
+                host.press(Qt.Key_Return);
+                root.require(!power.armedAction && !power.executions.length, "Enter triggered unavailable hibernation");
+                for (const key of [Qt.Key_H, Qt.Key_I, Qt.Key_B])
+                    host.press(key);
+                root.findButton(panel, "menuList", "objectName").forceLayout();
+                const match = root.findButton(panel, "hibernate", "objectName");
+                root.require(match?.contextLabel && match.height === Theme.menuDetailHeight * panel.rowScale,
+                    "the unavailable hibernation search result must keep two lines for its context");
+                const context = root.findButton(match, match.contextLabel, "text");
+                const matchBadge = root.findButton(match, match.detail, "text");
+                root.require(context && matchBadge && Math.abs(context.y - matchBadge.y) <= 1,
+                    "the unavailable badge must share the context line in search results");
+                host.press(Qt.Key_Escape);
+                for (const entry of panel.powerActions)
                     root.require(panel.menuEntries.some(row => row.id === entry.id) && !panel.interactive(entry),
                         "unavailable action missing or enabled: " + entry.id);
                 root.require(root.searchGeometry(panel) === searchGeometry && !root.findButton(panel, "Volver"),
-                    "System changed search geometry or kept the Back button");
+                    "Power changed search geometry or kept the Back button");
                 nextAt = Date.now() + 150;
                 phase = 10;
             } else if (phase === 10 && Date.now() >= nextAt) {
@@ -622,8 +695,8 @@ ShellRoot {
                 nextAt = Date.now() + 150;
                 phase = 11;
             } else if (phase === 11 && Date.now() >= nextAt) {
-                root.require(panel.page === "root" && root.findButton(panel, "Sistema")?.selected,
-                    "mouse did not return to System");
+                root.require(panel.page === "root" && root.findButton(panel, "Energía")?.selected,
+                    "mouse did not return to Power");
                 for (const key of [Qt.Key_R, Qt.Key_E, Qt.Key_L, Qt.Key_O, Qt.Key_J])
                     host.press(key);
                 root.require(panel.matches.length === 1 && panel.matches[0].parentLabel === "Módulos",
@@ -631,6 +704,8 @@ ShellRoot {
                 host.press(Qt.Key_Return);
                 root.require(panel.page === "modules" && !panel.filtering,
                     "module search result did not open its draft");
+                root.require(panel.height === menuHeight && panel.width === menuWidth
+                    && root.findButton(panel, "menuSearch", "objectName").visible, "Modules changed menu geometry");
                 const clock = panel.menuEntries[0];
                 root.require(clock.module.enabled, "module snapshot not loaded");
                 root.require(!settingsWriter.running && panel.menuEntries.some(entry => entry.id === ":apply"),
@@ -674,11 +749,12 @@ ShellRoot {
             } else if (phase === 5 && host.isOpen && panel.pages.apps.length === 3) {
                 root.require(panel.page === "root", "reopening did not reset navigation");
                 root.require(panel.categories.map(entry => entry.id).join(",") ===
-                    "apps,install,remove,gaming,update,appearance,modules,about,system", "wrong English root order");
-                root.require(power.hibernateChecks === 2 && panel.systemActions.some(entry => entry.id === "hibernate"),
+                    "apps,install,remove,gaming,update,appearance,modules,system,energy", "wrong English root order");
+                root.require(power.hibernateChecks === 2 && panel.powerActions.some(entry => entry.id === "hibernate"),
                     "reopening did not refresh or expose supported hibernation");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance"));
-                root.require(panel.page === "appearance", "Appearance did not open");
+                root.require(panel.page === "appearance" && panel.height === menuHeight && panel.width === menuWidth
+                    && root.findButton(panel, "menuSearch", "objectName").visible, "Appearance changed menu geometry");
                 host.press(Qt.Key_Return);
                 root.require(Theme.light, "Theme did not toggle on the open panel");
                 host.press(Qt.Key_Down);
@@ -707,17 +783,17 @@ ShellRoot {
                 root.require(panel.customEntries.length === 0, "custom entry without a value");
                 host.press(Qt.Key_Left);
                 host.press(Qt.Key_Left);
-                panel.activate(panel.menuEntries.find(entry => entry.id === "system"));
+                panel.activate(panel.menuEntries.find(entry => entry.id === "energy"));
                 const lock = root.findButton(panel, "Lock");
                 host.click(lock, lock.width / 2, lock.height / 2);
                 root.require(power.executions.join(",") === "lock" && !power.armedAction, "Lock is not single-click");
                 phase++;
             } else if (phase === 6 && Date.now() >= nextAt) {
-                root.checkConfirmation(panel.systemActions[actionIndex]);
+                root.checkConfirmation(panel.powerActions[actionIndex]);
                 nextAt = Date.now() + 425;
                 phase++;
             } else if (phase === 7 && Date.now() >= nextAt) {
-                const action = panel.systemActions[actionIndex];
+                const action = panel.powerActions[actionIndex];
                 const key = action.id === "poweroff" ? Qt.Key_Enter : Qt.Key_Return;
                 panel.activateSelection({isAutoRepeat: true});
                 root.require(power.armedAction === action.id && power.executions.length === actionIndex,
@@ -728,7 +804,7 @@ ShellRoot {
                 host.press(key);
                 root.require(!power.armedAction, "Enter re-armed after confirming " + action.id);
                 nextAt = Date.now() + 425;
-                phase = ++actionIndex < panel.systemActions.length ? 6 : 8;
+                phase = ++actionIndex < panel.powerActions.length ? 6 : 8;
             } else if (phase === 8) {
                 host.press(Qt.Key_Escape);
                 root.require(panel.page === "root" && host.isOpen, "Escape did not return to the root");
@@ -752,10 +828,34 @@ ShellRoot {
                 root.require(panel.page === "drivers" && panel.menuEntries[0].label === "AMD Radeon",
                     "root search missed Drivers or the driver view missed the GPU");
                 host.press(Qt.Key_Left);
-                root.require(panel.page === "update" && panel.menuEntries.length === 4, "wrong Update entries");
+                root.require(panel.page === "update" && panel.menuEntries.map(entry => entry.id).join(",") ===
+                    "shell-update,system-upgrade,timezone,drivers,firmware", "wrong Update entries");
                 host.press(Qt.Key_Up);
                 host.press(Qt.Key_Return);
                 root.require(panel.page === "timezone" && panel.menuEntries.length === 3, "missing time zone picker");
+                originalZones = panel.maintenanceData.zones;
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
+                    {zones: originalZones.concat(Array.from({length: 24}, (_, i) => "Test/Zone_" + i))});
+                panel.setPage("timezone");
+                const list = root.findButton(panel, "menuList", "objectName");
+                list.forceLayout();
+                root.require(panel.implicitHeight === menuHeight && list.contentHeight > list.height,
+                    "an overflowing list resized the menu");
+                host.wheel(list, -960);
+                nextAt = Date.now() + 450;
+                phase = 27;
+            } else if (phase === 27 && Date.now() >= nextAt) {
+                const list = root.findButton(panel, "menuList", "objectName");
+                root.require(list.contentY > list.originY && root.selectedVisible(list),
+                    "wheel did not keep selection visible: y=" + list.contentY + " origin=" + list.originY
+                    + " moving=" + list.moving + " index=" + list.currentIndex + " rowY=" + list.currentItem?.y);
+                for (let i = 0; i < panel.menuEntries.length; i++)
+                    host.press(Qt.Key_Down);
+                list.forceLayout();
+                root.require(list.currentIndex === panel.menuEntries.length - 1 && root.selectedVisible(list),
+                    "arrow keys did not bring the last selected row into view");
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {zones: originalZones});
+                panel.setPage("timezone");
                 for (const key of [Qt.Key_M, Qt.Key_E, Qt.Key_X, Qt.Key_I, Qt.Key_C, Qt.Key_O])
                     host.press(key);
                 root.require(panel.matches.length === 1 && panel.matches[0].id === "America/Mexico_City",
@@ -771,15 +871,31 @@ ShellRoot {
                     "install-packages,install-web-apps,install-flatpak,install-messaging", "wrong Fedora Install subentries");
                 for (const [index, label, warning] of [[1, "Web apps", "Chromium, Chrome or Brave"],
                          [2, "Flatpak", "Flatpak"], [3, "Messaging", "Flatpak"]]) {
-                    panel.setPage("install", index);
+                    const row = root.findButton(panel, label);
+                    const point = row.mapToItem(panel, row.width / 2, row.height / 2);
+                    host.click(panel, point.x, point.y);
                     root.require(!panel.interactive(panel.menuEntries[index])
-                        && root.findButton(panel, label)?.detail === "Unavailable", label + " must be visibly unavailable");
+                        && row.selected && row.opacity < 1 && row.detail === "Unavailable",
+                        label + " must be selectable and visibly unavailable");
                     host.press(Qt.Key_Return);
-                    root.require(panel.statusMessage.includes(warning) && !panel.testMaintenance.launching,
+                    root.require(panel.statusMessage.includes(warning) && !panel.testMaintenance.launching
+                        && panel.implicitHeight === menuHeight,
                         label + " must show its dependency warning without launching a terminal");
                 }
+                const messaging = panel.menuEntries[3];
+                for (const web of [true, false]) {
+                    panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
+                        {flatpak: !web, flathub: !web, web_browser: web});
+                    root.require(panel.interactive(messaging), "Messaging must work with either backend");
+                    panel.activate(messaging);
+                    root.require(panel.page === "install-messaging"
+                        && panel.menuEntries.filter(entry => panel.interactive(entry)).map(entry => entry.id).join(",")
+                            === (web ? "whatsapp" : "telegram,signal,element"),
+                        "Messaging did not disable only the apps with a missing backend");
+                    panel.back();
+                }
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
-                    {manager: "arch", flatpak: true, flathub: true, aur: true, web_browser: true});
+                    {distribution: "arch", manager: "arch", flatpak: true, flathub: true, aur: true, web_browser: true});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
                     "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging",
                     "Arch with an AUR helper must keep Flatpak");
@@ -787,7 +903,8 @@ ShellRoot {
                     "Flatpak and AUR must both be usable on Arch when available");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {aur: false});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-messaging", "Arch without a helper must hide AUR");
+                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging"
+                    && !panel.interactive(panel.menuEntries[3]), "Arch without a helper must keep AUR disabled");
                 host.press(Qt.Key_Escape);
                 root.require(panel.page === "root" && host.isOpen, "Escape did not leave Install");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "install"));
@@ -800,13 +917,17 @@ ShellRoot {
                 panel.activate(panel.menuEntries.find(entry => entry.id === "remove"));
                 root.require(panel.page === "remove" && panel.menuEntries.map(entry => entry.id).join(",") ===
                     "remove-packages,remove-web-apps,remove-flatpak,remove-messaging", "wrong Remove subentries");
-                for (const [index, label] of [[2, "Flatpak"], [3, "Messaging"]]) {
+                for (const [index, label] of [[2, "Flatpak"]]) {
                     panel.setPage("remove", index);
                     root.require(!panel.interactive(panel.menuEntries[index])
                         && root.findButton(panel, label)?.detail === "Unavailable", label + " removal must be unavailable");
                     host.press(Qt.Key_Return);
                     root.require(!panel.testMaintenance.launching, label + " removal launched a terminal");
                 }
+                panel.activate(panel.menuEntries[3]);
+                root.require(panel.page === "remove-messaging"
+                    && panel.interactive(panel.menuEntries.find(entry => entry.id === "whatsapp")),
+                    "WhatsApp removal requires an installed browser");
                 panel.setPage("remove");
                 host.press(Qt.Key_Return);
                 root.require(panel.page === "remove-packages" && panel.menuEntries.map(entry => entry.id).join(",") ===
@@ -839,19 +960,61 @@ ShellRoot {
                 phase = 23;
             } else if (phase === 23 && host.isOpen && panel.maintenanceData.foot) {
                 panel.setPage("system");
+                const task = root.findButton(panel, "task-manager", "objectName");
+                root.require(task?.detail === "Unavailable" && panel.statusMessage.includes("btop"),
+                    "missing btop was not reported");
+                host.press(Qt.Key_Return);
+                root.require(!panel.testMaintenance.launching, "missing btop launched a terminal");
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {btop: true});
                 panel.activate(panel.menuEntries.find(entry => entry.id === "task-manager"));
                 phase = 24;
             } else if (phase === 24 && !host.isOpen) {
                 widget.widget.togglePanel();
                 phase = 25;
-            } else if (phase === 25 && host.isOpen) {
+            } else if (phase === 25 && host.isOpen && panel.maintenanceData.foot) {
+                panel.setPage("update");
+                const update = panel.menuEntries[0];
+                const row = root.findButton(panel, "Update swayshell");
+                const title = root.findButton(row, row.label, "text");
+                root.require(update.icon === "shell-update" && !panel.interactive(update)
+                    && row.detail === "Unavailable" && title && !title.truncated
+                    && panel.statusMessage.includes("Git checkout"),
+                    "Update swayshell must be visibly unavailable without a Git checkout");
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
+                    {shell_update: true, terminal: false});
+                root.require(panel.interactive(update), "Update swayshell must not require sudo");
+                panel.activate(update);
+                phase = 28;
+            } else if (phase === 28 && !host.isOpen) {
+                widget.widget.togglePanel();
+                phase = 29;
+            } else if (phase === 29 && host.isOpen) {
+                panel.setPage("system");
                 const information = panel.menuEntries.find(entry => entry.id === "about");
-                root.require(information?.label === "Information", "Information is missing at the root");
+                root.require(information?.label === "Information", "Information is missing from System");
                 panel.activate(information);
                 phase = 26;
             } else if (phase === 26 && host.isOpen
                 && root.findButton(panel, I18n.t("about.menu.system"))?.visible
                 && root.findButton(panel, I18n.t("about.menu.keys"))?.visible) {
+                root.require(panel.height === menuHeight && panel.width === menuWidth
+                    && !root.findButton(panel, "menuSearch", "objectName").visible, "Information resized the menu");
+                const info = root.findButton(panel, "menuInformation", "objectName");
+                const header = root.findButton(info, "informationHeader", "objectName");
+                const scroll = root.findButton(info, "informationScroll", "objectName");
+                host.press(Qt.Key_Return);
+                root.require(info.item.view === "system" && header.visible && scroll.visible
+                    && info.height === menuHeight && info.width === menuWidth, "System information changed menu geometry");
+                host.press(Qt.Key_Left);
+                host.press(Qt.Key_Down);
+                host.press(Qt.Key_Return);
+                root.require(info.item.view === "shortcuts" && panel.height === menuHeight,
+                    "shortcuts changed Information geometry");
+                host.press(Qt.Key_Escape);
+                root.require(info.item.view === "menu", "Escape did not return to the Information menu");
+                host.press(Qt.Key_Escape);
+                root.require(panel.page === "system" && root.findButton(panel, "menuSearch", "objectName").visible,
+                    "Escape did not restore the fixed menu and its search");
                 console.log("STARTMENU_PASSED", power.executions.join(","), power.armedAction === "");
                 Qt.quit();
             }

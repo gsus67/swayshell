@@ -7,11 +7,15 @@ Item {
     property string label: ""
     property string detail: ""
     property string icon: ""
+    property url iconSource: ""
     property string detailIcon: ""
     property string contextLabel: ""
+    property bool unavailable: false
+    readonly property bool badgeOnContextLine: unavailable && contextLabel !== ""
     property bool menuStyle: false
     property bool caption: !menuStyle && (detail !== "" || detailIcon !== "")
     property color labelColor: caption ? Theme.muted : Theme.text
+    opacity: unavailable ? Theme.disabledControlOpacity : 1
     implicitWidth: title.implicitWidth + subtitle.implicitWidth + leadingGlyph.implicitWidth + detailGlyph.implicitWidth + 3 * Theme.spacing
     implicitHeight: Math.max(title.implicitHeight, subtitle.implicitHeight, leadingGlyph.implicitHeight, detailGlyph.implicitHeight) + Theme.spacing
 
@@ -21,7 +25,20 @@ Item {
         anchors.leftMargin: row.menuStyle ? Theme.menuRowInset : Theme.spacing
         anchors.verticalCenter: parent.verticalCenter
         text: row.icon
+        visible: leadingImage.status !== Image.Ready
         color: row.menuStyle ? row.labelColor : Theme.muted
+    }
+
+    Image {
+        id: leadingImage
+        anchors.centerIn: leadingGlyph
+        width: leadingGlyph.slotSize
+        height: width
+        sourceSize.width: Math.ceil(width)
+        sourceSize.height: Math.ceil(height)
+        source: row.iconSource
+        fillMode: Image.PreserveAspectFit
+        visible: status === Image.Ready
     }
 
     Text {
@@ -29,7 +46,7 @@ Item {
 
         anchors.left: leadingGlyph.right
         anchors.leftMargin: row.menuStyle ? Theme.spacing : row.icon ? Theme.spacing / 2 : 0
-        anchors.right: subtitle.left
+        anchors.right: row.badgeOnContextLine ? detailGlyph.left : subtitle.left
         anchors.rightMargin: row.menuStyle ? Theme.menuRowInset : Theme.spacing
         anchors.verticalCenter: parent.verticalCenter
         anchors.verticalCenterOffset: row.contextLabel ? -(context.implicitHeight + Theme.menuDetailGap) / 2 : 0
@@ -44,8 +61,9 @@ Item {
 
     Text {
         id: context
-        anchors { left: title.left; right: title.right; top: title.bottom }
+        anchors { left: title.left; right: row.unavailable ? subtitle.left : title.right; top: title.bottom }
         anchors.topMargin: Theme.menuDetailGap
+        anchors.rightMargin: row.unavailable ? Theme.spacing : 0
         visible: text !== ""
         text: row.contextLabel
         textFormat: Text.PlainText
@@ -59,8 +77,9 @@ Item {
         id: subtitle
 
         anchors.right: detailGlyph.left
-        anchors.rightMargin: row.detailIcon ? Theme.spacing / 2 : 0
-        anchors.verticalCenter: parent.verticalCenter
+        anchors.rightMargin: row.unavailable ? Theme.menuRowInset : row.detailIcon ? Theme.spacing / 2 : 0
+        anchors.top: row.badgeOnContextLine ? context.top : undefined
+        anchors.verticalCenter: row.badgeOnContextLine ? undefined : parent.verticalCenter
         text: row.menuStyle ? row.detail : Theme.plainText(row.detail, 80)
         textFormat: Text.PlainText
         color: row.menuStyle ? Theme.muted : Theme.text

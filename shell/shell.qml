@@ -25,8 +25,7 @@ ShellRoot {
                                       gpu: gpuLoader.item, temperature: temperatureLoader.item,
                                       battery: batteryLoader.item, brightness: brightnessLoader.item,
                                       bluetooth: bluetoothLoader.item, nightlight: nightlightLoader.item,
-                                      power: powerLoader.item, appearance: appearanceWriter, settingsWriter: settingsWriter,
-                                      openAbout: root.runtime.modules.about?.panel ? () => root.openAbout() : null})
+                                      power: powerLoader.item, appearance: appearanceWriter, settingsWriter: settingsWriter})
     signal panelRequested(string moduleId, string output)
 
     // A missing optional PipeWire QML plugin must not prevent the shell loading.
@@ -186,12 +185,6 @@ ShellRoot {
         function isOpen(): bool {
             return panelHost.isOpen;
         }
-    }
-
-    function openAbout(): void {
-        const entry = runtime.modules.about;
-        if (entry?.panel && panelHost.entry?.id === "startmenu")
-            panelHost.toggle(entry, panelHost.targetScreen, panelHost.centerX, panelHost.edgeY, panelHost.bottom);
     }
 
     PanelHost {

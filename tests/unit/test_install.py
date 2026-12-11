@@ -35,6 +35,7 @@ class InstallTests(unittest.TestCase):
         self.env["PATH"] = f'{self.tools}{os.pathsep}{os.defpath}'
         self.executable("quickshell", "exit 1\n")
         self.executable("sway", "exit 0\n")
+        self.executable("foot", "exit 0\n")
         self.executable("swaymsg", 'printf "%s\\n" "$*" >> "$HOME/swaymsg.log"\n')
         self.executable("pgrep", '[ -f "$HOME/waybar-running" ]\n')
         self.executable(
@@ -127,10 +128,13 @@ class InstallTests(unittest.TestCase):
         for name in ("bash", "python3", "dirname"):
             (self.tools / name).symlink_to(shutil.which(name))
         self.env["PATH"] = str(self.tools)
+        self.executable("git", "exit 0\n")
+        (self.tools / "foot").unlink()
         self.write_sway_config(b"set $mod Mod4\n")
         result = self.install("--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("foot sudo fastfetch fzf", result.stderr)
+        self.assertIn("Faltan dependencias obligatorias: foot.", result.stderr)
+        self.assertIn("sudo fastfetch fzf", result.stderr)
         optional = {
             "wl-copy": "wl-copy (wl-clipboard). Copia los datos de conexión",
             "qrencode": "qrencode. Genera el código QR",
@@ -144,7 +148,7 @@ class InstallTests(unittest.TestCase):
             self.executable(executable, "exit 1\n")
         result = self.install("--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("herramientas opcionales", result.stderr)
+        self.assertNotIn("Herramientas de terminal que faltan", result.stderr)
         for executable in optional:
             self.assertNotIn(executable, result.stderr)
 
