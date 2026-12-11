@@ -589,8 +589,6 @@ ShellRoot {
             } else if (phase === 1 && host.isOpen && panel.pages.apps.length === 3 && panel.pages.modules.length) {
                 root.require(panel.categories.map(entry => entry.id).join(",") ===
                     "apps,install,remove,gaming,update,appearance,modules,system,energy", "wrong Spanish root order");
-                root.require(panel.categories[panel.categories.length - 1].divider,
-                    "Power is missing its separator");
                 root.require(panel.pages.system.map(entry => entry.id).join(",") === "task-manager,about",
                     "System must contain Task Manager and Information");
                 root.require(panel.categories.find(entry => entry.id === "gaming").icon === "gamepad"
@@ -625,6 +623,13 @@ ShellRoot {
                 const list = root.findButton(panel, "menuList", "objectName");
                 list.forceLayout();
                 root.require(list.contentHeight <= list.height + 1, "root rows do not all fit");
+                const system = root.findButton(panel, "system", "objectName");
+                const energy = root.findButton(panel, "energy", "objectName");
+                const lastRowGap = energy.mapToItem(list, 0, 0).y - system.mapToItem(list, 0, system.height).y;
+                const rootRowsHeight = panel.categories.length * Theme.menuRowHeight
+                    + (panel.categories.length - 1) * Theme.menuRowSpacing;
+                root.require(Math.abs(lastRowGap - panel.rowSpacing) <= 1 && panel.rootRowsHeight === rootRowsHeight,
+                    "Power must follow System with standard row spacing");
                 for (const key of [Qt.Key_T, Qt.Key_E, Qt.Key_X, Qt.Key_T, Qt.Key_O])
                     host.press(key);
                 root.require(panel.matches.length === 2 && panel.matches[0].parentLabel === "Aplicaciones"
@@ -655,34 +660,46 @@ ShellRoot {
                 panel.setPage("energy");
                 root.require(panel.page === "energy" && panel.powerActions.map(entry => entry.id).join(",") ===
                     "lock,suspend,hibernate,logout,reboot,poweroff", "unavailable hibernation lost its row");
+                power.available = true;
                 host.press(Qt.Key_Down);
                 host.press(Qt.Key_Down);
                 const hibernate = root.findButton(panel, "hibernate", "objectName");
-                root.require(hibernate?.selected && hibernate.opacity < 1 && hibernate.detail === "No disponible"
+                const suspend = root.findButton(panel, "suspend", "objectName");
+                root.require(hibernate?.selected && hibernate.opacity < 1 && hibernate.detail === ""
+                    && !root.findButton(hibernate, "No disponible", "text")
                     && panel.statusMessage.includes("hibernación"), "missing hibernation selection or reason");
                 const title = root.findButton(hibernate, hibernate.label, "text");
-                const badge = root.findButton(hibernate, hibernate.detail, "text");
-                root.require(hibernate.contextLabel === "" && hibernate.height === Theme.menuRowHeight * panel.rowScale,
+                const glyph = root.findButton(hibernate, hibernate.icon, "text");
+                const suspendTitle = root.findButton(suspend, suspend.label, "text");
+                const suspendGlyph = root.findButton(suspend, suspend.icon, "text");
+                root.require(hibernate.contextLabel === "" && suspend.opacity === 1
+                    && hibernate.height === suspend.height && hibernate.height === Theme.menuRowHeight * panel.rowScale,
                     "unavailable hibernation without context must have normal row height");
                 root.require(panel.unscaledRowHeight({reason: "Unavailable"}) === Theme.menuRowHeight,
                     "an explicit unavailability reason must keep the normal row height");
-                root.require(title && badge && title.x + title.width <= badge.x
+                root.require(title && suspendTitle && title.x === suspendTitle.x
                     && Math.abs(title.y + title.height / 2 - hibernate.height / 2) <= 1
-                    && Math.abs(badge.y + badge.height / 2 - hibernate.height / 2) <= 1,
-                    "unavailable hibernation title and badge must share the centered line");
+                    && Math.abs(title.y - suspendTitle.y) <= 1,
+                    "the hibernation title must align with the title of an available action");
+                root.require(glyph && suspendGlyph && glyph.x === suspendGlyph.x
+                    && Math.abs(glyph.y + glyph.height / 2 - hibernate.height / 2) <= 1
+                    && Math.abs(glyph.y - suspendGlyph.y) <= 1,
+                    "the hibernation icon must align with the icon of an available action");
                 host.press(Qt.Key_Return);
                 root.require(!power.armedAction && !power.executions.length, "Enter triggered unavailable hibernation");
                 for (const key of [Qt.Key_H, Qt.Key_I, Qt.Key_B])
                     host.press(key);
                 root.findButton(panel, "menuList", "objectName").forceLayout();
                 const match = root.findButton(panel, "hibernate", "objectName");
-                root.require(match?.contextLabel && match.height === Theme.menuDetailHeight * panel.rowScale,
+                root.require(match?.contextLabel === "Energía" && match.height === Theme.menuDetailHeight * panel.rowScale,
                     "the unavailable hibernation search result must keep two lines for its context");
                 const context = root.findButton(match, match.contextLabel, "text");
-                const matchBadge = root.findButton(match, match.detail, "text");
-                root.require(context && matchBadge && Math.abs(context.y - matchBadge.y) <= 1,
-                    "the unavailable badge must share the context line in search results");
+                const matchTitle = root.findButton(match, match.label, "text");
+                root.require(context?.visible && context.y >= matchTitle.y + matchTitle.height
+                    && match.detail === "" && !root.findButton(match, "No disponible", "text")
+                    && panel.statusMessage.includes("hibernación"), "the search result must show context and reason");
                 host.press(Qt.Key_Escape);
+                power.available = false;
                 for (const entry of panel.powerActions)
                     root.require(panel.menuEntries.some(row => row.id === entry.id) && !panel.interactive(entry),
                         "unavailable action missing or enabled: " + entry.id);
@@ -875,7 +892,7 @@ ShellRoot {
                     const point = row.mapToItem(panel, row.width / 2, row.height / 2);
                     host.click(panel, point.x, point.y);
                     root.require(!panel.interactive(panel.menuEntries[index])
-                        && row.selected && row.opacity < 1 && row.detail === "Unavailable",
+                        && row.selected && row.opacity < 1 && row.detail === "",
                         label + " must be selectable and visibly unavailable");
                     host.press(Qt.Key_Return);
                     root.require(panel.statusMessage.includes(warning) && !panel.testMaintenance.launching
@@ -919,8 +936,9 @@ ShellRoot {
                     "remove-packages,remove-web-apps,remove-flatpak,remove-messaging", "wrong Remove subentries");
                 for (const [index, label] of [[2, "Flatpak"]]) {
                     panel.setPage("remove", index);
+                    const row = root.findButton(panel, label);
                     root.require(!panel.interactive(panel.menuEntries[index])
-                        && root.findButton(panel, label)?.detail === "Unavailable", label + " removal must be unavailable");
+                        && row?.opacity < 1 && row.detail === "", label + " removal must be unavailable");
                     host.press(Qt.Key_Return);
                     root.require(!panel.testMaintenance.launching, label + " removal launched a terminal");
                 }
@@ -961,7 +979,7 @@ ShellRoot {
             } else if (phase === 23 && host.isOpen && panel.maintenanceData.foot) {
                 panel.setPage("system");
                 const task = root.findButton(panel, "task-manager", "objectName");
-                root.require(task?.detail === "Unavailable" && panel.statusMessage.includes("btop"),
+                root.require(task?.opacity < 1 && task.detail === "" && panel.statusMessage.includes("btop"),
                     "missing btop was not reported");
                 host.press(Qt.Key_Return);
                 root.require(!panel.testMaintenance.launching, "missing btop launched a terminal");
@@ -977,7 +995,7 @@ ShellRoot {
                 const row = root.findButton(panel, "Update swayshell");
                 const title = root.findButton(row, row.label, "text");
                 root.require(update.icon === "shell-update" && !panel.interactive(update)
-                    && row.detail === "Unavailable" && title && !title.truncated
+                    && row.opacity < 1 && row.detail === "" && title && !title.truncated
                     && panel.statusMessage.includes("Git checkout"),
                     "Update swayshell must be visibly unavailable without a Git checkout");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
