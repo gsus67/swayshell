@@ -1,0 +1,444 @@
+"""Positions, CLI transactions, and the runtime consumer's shared contract."""
+from copy import deepcopy
+from contextlib import redirect_stdout
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+CLI = runpy.run_path(str(Path(__file__).resolve().parents[2] / "bin/sway-barctl"))
+from swaybar.config import ConfigError, atomic_json, load_json, validate_config
+from swaybar.manifest import discover
+from swaybar.resolve import module_layout, resolve
+
+ROOT = CLI["ROOT"]
+GLOBALS = CLI["main"].__globals__
+
+
+class LayoutTests(unittest.TestCase):
+    def setUp(self):
+        self.modules, self.errors = discover(ROOT / "shell/modules")
+        self.defaults = validate_config(load_json(ROOT / "config/config.default.json"))
+
+    def test_partial_overrides_and_equal_orders_are_deterministic(self):
+        raw = {"modules": {"clock": {"section": "left", "order": 0}}}
+        config = validate_config(raw, self.defaults)
+        layout, positions = module_layout(config, self.modules)
+        reverse, _ = module_layout(config, dict(reversed(list(self.modules.items()))))
+        self.assertEqual(layout, reverse)
+        self.assertEqual(layout["left"], [["clock"], ["workspaces"]])
+        self.assertEqual(positions["audio"]["section"], "right")
+        runtime, report = resolve(config, self.modules, self.errors, {})
+        self.assertEqual(runtime["layout"]["left"], layout["left"])
+        self.assertEqual(next(row for row in report if row["id"] == "clock")["order"], 0)
+        self.assertEqual(raw, {"modules": {"clock": {"section": "left", "order": 0}}})
+
+    def test_section_override_without_order_goes_last_without_splitting_islands(self):
+        original = module_layout(self.defaults, self.modules)[0]
+        for target in ("left", "right"):
+            with self.subTest(target=target):
+                config = validate_config({"modules": {"clock": {"section": target}}}, self.defaults)
+                layout, positions = module_layout(config, self.modules)
+                self.assertEqual(layout[target][-1], ["clock"])
+                self.assertEqual(layout[target][:-1], original[target])
+                self.assertGreater(positions["clock"]["order"],
+                                   max(positions[key]["order"] for key in self.modules
+                                       if key != "clock" and positions[key]["section"] == target))
+                self.assertNotIn("clock", sum(layout["center"], []))
+
+    def test_relocated_order_never_exceeds_the_schema_maximum(self):
+        top = 2147483647
+        raw = {"modules": {"workspaces": {"section": "right", "order": top},
+                           "clock": {"section": "right"}}}
+        config = validate_config(raw, self.defaults)
+        layout, positions = module_layout(config, self.modules)
+        self.assertEqual(positions["workspaces"]["order"], top)
+        self.assertEqual(positions["clock"]["order"], top)
+        self.assertTrue(all(0 <= item["order"] <= top for item in positions.values()))
+        # Ties resolve deterministically and the result still validates when written back.
+        self.assertEqual(layout, module_layout(config, dict(reversed(list(self.modules.items()))))[0])
+        runtime, report = resolve(config, self.modules, self.errors, {})
+        self.assertTrue(all(row["order"] <= top for row in report if "order" in row))
+        self.assertTrue(all(entry["order"] <= top for entry in runtime["modules"].values()))
+
+    def test_legacy_islands_and_manifest_fallback(self):
+        config = validate_config({"layout": {"center": [["clock", "workspaces"]]}})
+        layout, positions = module_layout(config, self.modules)
+        self.assertEqual(layout["center"], [["clock", "workspaces"]])
+        self.assertEqual(positions["audio"]["section"], "right")
+        partial = validate_config({"layout": {"left": [["clock"]]}}, self.defaults)
+        self.assertEqual(module_layout(partial, self.modules)[0]["left"], [["clock"], ["workspaces"]])
+        config = validate_config({}, self.defaults)
+        self.assertEqual(module_layout(config, self.modules)[0]["center"], [["clock"]])
+
+    def test_invalid_positions_and_unknown_ids_fail(self):
+        for field, values in (("section", (None, True, 0, [], {}, "Left", "")),
+                              ("order", (None, True, -1, 1.5, "1", [], {}, 2147483648))):
+            for value in values:
+                with self.subTest(field=field, value=value), self.assertRaises(ConfigError):
+                    validate_config({"modules": {"clock": {field: value}}})
+        with self.assertRaises(ConfigError):
+            module_layout(validate_config({"modules": {"unknown": {"section": "left"}}}), self.modules)
+
+    def test_cli_moves_orders_lists_and_preserves_bytes_on_failure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            config = directory / "config/sway-bar/config.json"
+            state = directory / "state/sway-bar/resolved.json"
+            raw = {"modules": {"clock": {"settings": {"show-date": True}}}}
+            atomic_json(config, raw)
+            env = {"XDG_CONFIG_HOME": str(directory / "config"),
+                   "XDG_STATE_HOME": str(directory / "state")}
+
+            def command(*args):
+                with patch("sys.argv", ["sway-barctl", *args]), redirect_stdout(StringIO()) as output:
+                    result = CLI["main"]()
+                self.assertEqual(result, 0)
+                return output.getvalue()
+
+            with patch.dict(os.environ, env, clear=True), patch.dict(
+                GLOBALS, revision=lambda *args: None, service_active=lambda: False,
+            ):
+                command("move", "workspaces", "center", "--after", "clock")
+                self.assertEqual(load_json(state)["layout"]["center"], [["clock", "workspaces"]])
+                command("move", "workspaces", "center", "--before", "clock")
+                self.assertEqual(load_json(state)["layout"]["center"], [["workspaces", "clock"]])
+                command("move", "clock", "center", "--index", "0")
+                self.assertEqual(load_json(state)["layout"]["center"], [["clock", "workspaces"]])
+                command("move", "workspaces", "center", "--after", "clock", "--new-island")
+                self.assertEqual(load_json(state)["layout"]["center"], [["clock"], ["workspaces"]])
+                command("move", "clock", "right")
+                self.assertEqual(load_json(state)["layout"]["right"], [["clock"]])
+                self.assertEqual(load_json(config)["modules"]["clock"]["settings"], {"show-date": True})
+                self.assertNotIn("enabled", load_json(config).get("modules", {}).get("audio", {}))
+                listed = json.loads(command("list", "--json"))
+                self.assertEqual(next(row for row in listed if row["id"] == "clock")["section"], "right")
+                self.assertRegex(command("list"), r"right index=\d+ order=")
+                # `list` shows the very slot `move --index` takes: moving there is a no-op.
+                command("move", "clock", "right", "--index", "0")
+                rows = {row["id"]: row for row in json.loads(command("list", "--json"))}
+                self.assertEqual(rows["clock"]["index"], 0)
+                self.assertEqual(sorted(row["index"] for row in rows.values() if row.get("section") == "right"),
+                                 list(range(sum(1 for row in rows.values() if row.get("section") == "right"))))
+                slot = rows["clock"]["index"]
+                command("move", "clock", "right", "--index", str(slot))
+                self.assertEqual(
+                    {row["id"]: row["index"] for row in json.loads(command("list", "--json")) if "index" in row},
+                    {key: row["index"] for key, row in rows.items() if "index" in row})
+                for arguments in (("unknown", "left"), ("clock", "left", "--before", "unknown"),
+                                  ("clock", "left", "--after", "clock"),
+                                  ("clock", "left", "--before", "workspaces"),
+                                  ("clock", "left", "--index", "-1"),
+                                  ("clock", "left", "--index", "999")):
+                    previous = config.read_bytes(), state.read_bytes()
+                    with self.subTest(arguments=arguments), self.assertRaises(ConfigError):
+                        command("move", *arguments)
+                    self.assertEqual((config.read_bytes(), state.read_bytes()), previous)
+                before = config.read_bytes(), state.read_bytes()
+                with patch.dict(GLOBALS, revision=lambda *args: "old",
+                                wait_for_revision=lambda *args: (_ for _ in ()).throw(ConfigError("timeout"))):
+                    with self.assertRaises(ConfigError):
+                        command("move", "clock", "center")
+                self.assertEqual((config.read_bytes(), state.read_bytes()), before)
+                command("move", "clock", "center-left")
+                command("move", "workspaces", "center-right")
+                layout = load_json(state)["layout"]
+                self.assertEqual(layout["center-left"], [["clock"]])
+                self.assertEqual(layout["center-right"], [["workspaces"]])
+                rows = {row["id"]: row for row in json.loads(command("list", "--json"))}
+                self.assertEqual((rows["clock"]["section"], rows["clock"]["index"]), ("center-left", 0))
+                self.assertEqual((rows["workspaces"]["section"], rows["workspaces"]["index"]), ("center-right", 0))
+                self.assertIn("[center-right index=0 order=0]", command("list"))
+
+    def test_broken_manifest_keeps_the_same_index_for_list_and_move(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            broken = directory / "modules"
+            shutil.copytree(ROOT / "shell/modules", broken)
+            (broken / "audio/module.json").write_text("{", encoding="utf-8")
+            config = directory / "config/sway-bar/config.json"
+            atomic_json(config, {"layout": {"right": [["audio", "network", "clock"]]}})
+            env = {"XDG_CONFIG_HOME": str(directory / "config"),
+                   "XDG_STATE_HOME": str(directory / "state")}
+
+            def command(*args):
+                with patch("sys.argv", ["sway-barctl", *args]), redirect_stdout(StringIO()) as output:
+                    self.assertEqual(CLI["main"](), 0)
+                return output.getvalue()
+
+            with patch.dict(os.environ, env, clear=True), patch.dict(
+                GLOBALS, discover=lambda *_: discover(broken),
+                revision=lambda *args: None, service_active=lambda: False,
+            ):
+                rows = {row["id"]: row for row in json.loads(command("list", "--json"))}
+                self.assertEqual(rows["audio"]["status"], "error")
+                self.assertEqual(rows["network"]["status"], "disabled")
+                self.assertEqual([rows[key]["index"] for key in ("audio", "network", "clock")], [0, 1, 2])
+                command("move", "clock", "right", "--index", str(rows["clock"]["index"]))
+                self.assertEqual(load_json(config)["layout"]["right"][0], ["audio", "network", "clock"])
+                self.assertEqual(json.loads(command("list", "--json")), list(rows.values()))
+
+    def test_apply_loads_the_omarchy_palette_separately_from_the_panel_theme(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            palette = home / ".config/omarchy/current/theme/colors.toml"
+            palette.parent.mkdir(parents=True)
+            palette.write_text('foreground = "#aabbcc"\naccent = "#445566"\n', encoding="utf-8")
+            with patch.object(Path, "home", return_value=home), patch.dict(os.environ, {"XDG_STATE_HOME": ""}):
+                omarchy, _, _ = CLI["configuration"]({}, self.defaults, home, "apply")
+                catppuccin, _, _ = CLI["configuration"](
+                    {"bar": {"look": "catppuccin"}}, self.defaults, home, "apply",
+                )
+            self.assertEqual(omarchy["bar"]["omarchyColors"], {"foreground": "#aabbcc", "accent": "#445566"})
+            self.assertNotIn("omarchyColors", catppuccin["bar"])
+            self.assertEqual(omarchy["theme"], catppuccin["theme"])
+
+    def test_omarchy_palette_prefers_xdg_state_and_falls_back_to_legacy(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            palette_path = "omarchy/current/theme/colors.toml"
+            legacy = home / ".config" / palette_path
+            legacy.parent.mkdir(parents=True)
+            legacy.write_text('foreground = "#112233"\n', encoding="utf-8")
+
+            for variable, base in (("", home / ".local/state"), (str(home / "data"), home / "data")):
+                with self.subTest(state_home=variable), patch.object(Path, "home", return_value=home), \
+                        patch.dict(os.environ, {"XDG_STATE_HOME": variable}):
+                    state_palette = base / palette_path
+                    state_palette.parent.mkdir(parents=True)
+                    state_palette.write_text('accent = "#aabbcc"\n', encoding="utf-8")
+                    runtime, _, _ = CLI["configuration"]({}, self.defaults, home, "apply")
+                    self.assertEqual(runtime["bar"]["omarchyColors"], {"accent": "#aabbcc"})
+                    state_palette.unlink()
+                    runtime, _, _ = CLI["configuration"]({}, self.defaults, home, "apply")
+                    self.assertEqual(runtime["bar"]["omarchyColors"], {"foreground": "#112233"})
+
+    def test_move_without_anchor_preserves_hidden_modules_in_inner_section(self):
+        raw = {"layout": {"center-left": [["cpu", "memory"]], "center": [["clock"]]}}
+        changed, layout = self.move(raw, "clock", "center-left")
+        self.assertEqual(layout["center-left"], [["cpu", "memory"], ["clock"]])
+        runtime, report = resolve(validate_config(changed, self.defaults), self.modules, self.errors, {})
+        self.assertEqual(runtime["layout"]["center-left"], [["clock"]])
+        self.assertEqual(next(row for row in report if row["id"] == "clock")["index"], 2)
+
+    def move(self, raw, module_id, section, **placement):
+        original = deepcopy(raw)
+        changed = CLI["move_module"](
+            raw, validate_config(raw, self.defaults), self.modules, self.errors,
+            module_id, section, defaults=self.defaults, **placement,
+        )
+        self.assertEqual(raw, original)
+        layout, _ = module_layout(validate_config(changed, self.defaults), self.modules, self.errors)
+        return changed, layout
+
+    def test_move_keeps_destination_islands_and_only_pins_what_is_needed(self):
+        raw = {"layout": {"left": [["workspaces"]], "center": [["clock"]],
+                          "right": [["audio", "network"], ["battery"]]},
+               "modules": {"audio": {"enabled": True, "settings": {"step": 5}}}}
+        changed, layout = self.move(raw, "cpu", "right", after="audio")
+        self.assertEqual(layout["right"][:2], [["audio", "cpu", "network"], ["battery"]])
+        self.assertEqual(changed["modules"], raw["modules"])  # no section/order overrides added
+        self.assertEqual(changed["layout"]["left"], [["workspaces"]])
+        # Modules never listed stay implicit instead of freezing the whole section.
+        listed = {key for groups in changed["layout"].values() for group in groups for key in group}
+        self.assertEqual(listed, {"workspaces", "clock", "audio", "cpu", "network", "battery"})
+        self.assertEqual(self.move(raw, "cpu", "right", before="network")[1]["right"][:2],
+                         [["audio", "cpu", "network"], ["battery"]])
+        self.assertEqual(self.move(raw, "cpu", "right", before="audio")[1]["right"][:2],
+                         [["cpu", "audio", "network"], ["battery"]])
+        self.assertEqual(self.move(raw, "cpu", "right", after="battery")[1]["right"][:2],
+                         [["audio", "network"], ["battery", "cpu"]])
+
+    def test_move_new_island_index_and_leaving_an_island(self):
+        raw = {"layout": {"left": [["workspaces"]], "center": [["clock"]],
+                          "right": [["audio", "network"], ["battery"]]}}
+        for placement, expected in (
+            ({"after": "audio", "new_island": True}, [["audio", "network"], ["cpu"], ["battery"]]),
+            ({"before": "network", "new_island": True}, [["cpu"], ["audio", "network"], ["battery"]]),
+            ({"before": "audio", "new_island": True}, [["cpu"], ["audio", "network"], ["battery"]]),
+            ({"index": 1}, [["audio", "cpu", "network"], ["battery"]]),
+            ({"index": 2}, [["audio", "network", "cpu"], ["battery"]]),
+            ({"index": 0}, [["cpu", "audio", "network"], ["battery"]]),
+            ({"index": 3}, [["audio", "network"], ["battery", "cpu"]]),
+            ({"index": 2, "new_island": True}, [["audio", "network"], ["cpu"], ["battery"]]),
+            ({"index": 3, "new_island": True}, [["audio", "network"], ["battery"], ["cpu"]]),
+        ):
+            with self.subTest(placement=placement):
+                layout = self.move(raw, "cpu", "right", **placement)[1]["right"]
+                self.assertEqual(layout[:len(expected)], expected)
+        # Without a placement the module closes the section in its own island.
+        layout = self.move(raw, "cpu", "right")[1]["right"]
+        self.assertEqual((layout[:2], layout[-1]), ([["audio", "network"], ["battery"]], ["cpu"]))
+        # An island loses the moved member without being split.
+        changed, layout = self.move(raw, "network", "left", after="workspaces")
+        self.assertEqual((layout["left"], layout["right"][:2]),
+                         ([["workspaces", "network"]], [["audio"], ["battery"]]))
+        changed, layout = self.move(raw, "audio", "right", after="battery")
+        self.assertEqual(layout["right"][:2], [["network"], ["battery", "audio"]])
+        for placement in ({"index": 1, "new_island": True}, {"after": "clock"}, {"index": 99},
+                          {"before": "unknown"}, {"index": 1, "after": "audio"}):
+            with self.subTest(placement=placement), self.assertRaises(ConfigError):
+                self.move(raw, "cpu", "right", **placement)
+
+    def test_move_replaces_old_overrides(self):
+        raw = {"layout": {"center": [["clock", "workspaces"]]},
+               "modules": {"clock": {"section": "left", "order": 4}, "workspaces": {"order": 0}}}
+        changed, layout = self.move(raw, "audio", "left", after="clock")
+        self.assertNotIn("modules", changed)
+        self.assertEqual(layout["left"], [["clock", "audio"]])
+        self.assertEqual(layout["center"], [["workspaces"]])
+
+    def test_configuration_failure_does_not_mutate_input(self):
+        raw = {"modules": {"clock": {"enabled": True}}}
+        original = deepcopy(raw)
+        with self.assertRaises(ConfigError):
+            CLI["configuration"](raw, self.defaults, ROOT, "move", "clock",
+                                 {"section": "left", "index": -1})
+        self.assertEqual(raw, original)
+
+    @unittest.skipUnless(shutil.which("node"), "node requerido")
+    def test_node_layout_contract(self):
+        subprocess.run(  # noqa: S603 - fixed local test, executable resolved on PATH
+            [shutil.which("node"), str(ROOT / "tests/unit/layout.test.js")], check=True,
+            capture_output=True, text=True,
+        )
+
+    @unittest.skipUnless(shutil.which("quickshell") or shutil.which("qs"), "quickshell requerido")
+    def test_five_section_geometry_with_multiple_modules(self):
+        source = (ROOT / "shell/shell.qml").read_text()
+        section = source[source.index("    component Section: Row {"):].rsplit("\n}", 1)[0]
+        section = section.replace("Theme.", "Core.Theme.")
+        sections = source[source.index("            Section {"):source.index("            BarDrag {")]
+        sections = sections.replace("Theme.", "Core.Theme.")
+        fixture_islands = {"left": '[["clock"], ["workspaces"]]', "center-left": "%INNER%",
+                           "center": "%ISLANDS%", "center-right": "%INNER%",
+                           "right": '[["clock"], ["workspaces"]]'}
+        for name, islands in fixture_islands.items():
+            accessor = f".{name}" if "-" not in name else f'["{name}"]'
+            sections = sections.replace(f"islands: root.runtime.layout{accessor}\n", f"islands: {islands}\n")
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            core = directory / "core"
+            core.mkdir()
+            shutil.copy(ROOT / "shell/core/Theme.qml", core)
+            shutil.copy(ROOT / "shell/core/DragModel.js", core)
+            (core / "qmldir").write_text("module qs.core\nsingleton Theme 1.0 Theme.qml\n")
+            qml = '''
+pragma ComponentBehavior: Bound
+import QtQuick
+import Quickshell
+import qs.core as Core
+import "core/DragModel.js" as DragModel
+ShellRoot {
+    id: root
+    property var runtime: ({modules: {clock: {id: "clock"}, workspaces: {id: "workspaces"}, extra: {id: "extra"}}})
+    property var services: ({})
+    signal panelRequested(string moduleId, string output)
+    Component.onCompleted: {
+        Core.Theme.barLook = "%LOOK%";
+        Core.Theme.barStyle = "%STYLE%";
+        stage.active = true;
+    }
+    component ModuleHost: Item {
+        property var entry
+        property var screen
+        property var services
+        property bool suppressClick
+        property bool wanted: true
+        signal panelRequested()
+        function openPanel() {}
+        implicitWidth: 50
+    }
+    component DragSource: Item {
+        property var controller
+        property string moduleId
+    }
+    Loader {
+        id: stage
+        active: false
+        sourceComponent: Item {
+            id: bar
+            width: %WIDTH%; height: 26
+            property var modelData: ({name: "test"})
+            property var barDrag: null
+            property alias center: centerSection
+            property var sections: [leftSection, centerLeftSection, centerSection, centerRightSection, rightSection]
+            %SECTIONS%
+        }
+    }
+    Timer {
+        interval: 100; running: true
+        onTriggered: {
+            const centerSection = stage.item.center;
+            const hosts = [], islands = [];
+            const walk = item => {
+                for (const child of item.children) {
+                    if (child.fits !== undefined && child.visible)
+                        (child.entry !== undefined ? hosts : islands).push(child);
+                    walk(child);
+                }
+            };
+            walk(centerSection);
+            console.log("RESULT " + JSON.stringify({width: centerSection.width, x: centerSection.x,
+                wanted: centerSection.wanted, max: centerSection.maxWidth,
+                hosts: hosts.length, islands: islands.length,
+                bounds: stage.item.sections.map(item => [item.x, item.width, item.maxWidth])}));
+            Qt.quit();
+        }
+    }
+'''+section+'\n}\n'
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": temporary,
+                   "XDG_CACHE_HOME": temporary, "XDG_CONFIG_HOME": temporary}
+            # (look, flat, width, layout) -> (maxWidth, visible modules, visible islands, width).
+            # Modules are 50px; the side sections fix maxWidth.
+            # A centre that cannot hold even its first module hides it: never overlap the sides.
+            three = '[["clock"], ["workspaces"], ["extra"]]'
+            single = '[["clock", "workspaces", "extra"]]'
+            expected = {
+                ("catppuccin", False, 400, three): (144, 2, 2, 120),
+                ("catppuccin", False, 300, three): (44, 0, 0, 0),
+                ("catppuccin", True, 380, three): (144, 2, 1, 110),
+                ("catppuccin", True, 280, three): (44, 0, 0, 0),
+                ("catppuccin", False, 400, single): (144, 2, 1, 110),
+                ("catppuccin", False, 300, single): (44, 0, 0, 0),
+                ("catppuccin", True, 380, single): (144, 2, 1, 110),
+                ("catppuccin", True, 280, single): (44, 0, 0, 0),
+                ("omarchy", False, 380, three): (132, 2, 1, 116),
+                ("omarchy", False, 280, three): (32, 0, 0, 0),
+                ("omarchy", False, 900, three): (652, 3, 1, 166),
+            }
+            for (look, flat, width, shape), (maximum, hosts, islands, centre) in expected.items():
+                with self.subTest(look=look, flat=flat, width=width, islands=shape):
+                    path = directory / "shell.qml"
+                    path.write_text(qml.replace("%LOOK%", look).replace("%STYLE%", "flat" if flat else "islands")
+                                    .replace("%WIDTH%", str(width)).replace("%SECTIONS%", sections)
+                                    .replace("%ISLANDS%", shape).replace("%INNER%", three))
+                    result = subprocess.run(  # noqa: S603 - fixed local QML, executable resolved on PATH
+                        [shutil.which("quickshell") or shutil.which("qs"), "-p", str(path), "--no-color"],
+                        env=env, text=True, capture_output=True, timeout=15,
+                    )
+                    output = result.stdout + result.stderr
+                    self.assertEqual(result.returncode, 0, output)
+                    for error in ("ReferenceError", "TypeError", "Binding loop"):
+                        self.assertNotIn(error, output)
+                    actual = json.loads(next(line.split("RESULT ", 1)[1] for line in output.splitlines()
+                                             if "RESULT " in line))
+                    self.assertTrue(actual["wanted"])
+                    self.assertEqual((actual["max"], actual["hosts"], actual["islands"], actual["width"]),
+                                     (maximum, hosts, islands, centre))
+                    self.assertEqual(actual["x"], (width - actual["width"]) / 2)
+                    last_end = 0
+                    for start, visible, maximum in actual["bounds"]:
+                        self.assertLessEqual(visible, maximum)
+                        self.assertGreaterEqual(start, last_end)
+                        last_end = start + visible
+                    self.assertLessEqual(last_end, width)
+                    if width == 900:
+                        self.assertTrue(all(visible > 0 for _, visible, _ in actual["bounds"]))

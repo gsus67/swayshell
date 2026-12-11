@@ -61,6 +61,20 @@ class ModelTests(unittest.TestCase):
                                   ([{"type": "wifi", "state": "disconnected"}], True)]:
             self.assertEqual(self.network("hasWifi", devices), expected)
 
+    def test_offline_icon_for_wired_only_and_wifi_states(self):
+        cable = {"type": "ethernet", "state": "unavailable"}
+        wifi = {"type": "wifi", "state": "disconnected"}
+        for devices, enabled, expected in [
+            ([], False, "network-offline"),                      # nothing known yet
+            ([cable], False, "network-offline"),                 # unplugged Ethernet-only machine
+            ([cable], True, "network-offline"),
+            ([{"type": "loopback"}], True, "wifi-unavailable"),  # no radio, no cable port
+            ([wifi], True, "network-offline"),
+            ([wifi, cable], False, "wifi-off"),
+        ]:
+            with self.subTest(devices=devices, enabled=enabled):
+                self.assertEqual(self.network("offlineIcon", devices, enabled), expected)
+
     def test_nmcli_escaped_colons_and_backslashes(self):
         self.assertEqual(self.network("fields", r"yes:cafe\:floor\\west:82:WPA2"),
                          ["yes", "cafe:floor\\west", "82", "WPA2"])

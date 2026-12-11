@@ -8,6 +8,7 @@ Item {
     required property var entry
     required property var screen
     required property var services
+    property bool suppressClick: false
 
     signal panelRequested()
 
@@ -57,6 +58,13 @@ Item {
         when: host.contractValid
     }
 
+    Binding {
+        target: loader.item
+        property: "suppressClick"
+        value: host.suppressClick
+        when: host.contractValid
+    }
+
     Connections {
         target: host.widget
 
@@ -69,7 +77,8 @@ Item {
         id: warning
 
         anchors.fill: parent
-        radius: Theme.barRadius
+        compact: true
+        radius: Theme.controlRadius
         visible: host.failed
         interactive: false
         urgent: true

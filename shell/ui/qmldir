@@ -1,3 +1,4 @@
 module qs.ui
 IconButton 1.0 IconButton.qml
 ListRow 1.0 ListRow.qml
+IconGlyph 1.0 IconGlyph.qml

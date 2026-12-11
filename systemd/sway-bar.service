@@ -19,8 +19,11 @@ StateDirectory=sway-bar
 StateDirectoryMode=0700
 CacheDirectory=quickshell
 CacheDirectoryMode=0700
-# Quickshell IPC/logs and Qt caches, plus the state prepared above.
-ReadWritePaths=%t %S/sway-bar %C/quickshell
+# Quickshell IPC/logs and Qt caches, plus the state prepared above. The config
+# directory is writable only so the bar can persist a drag-and-drop reorder by
+# running `sway-barctl move`; the app and installed modules stay read-only.
+ReadWritePaths=%t %S/sway-bar %C/quickshell -%E/sway-bar
+ReadOnlyPaths=-%E/sway-bar/app -%E/sway-bar/modules
 UMask=0077
 
 [Install]

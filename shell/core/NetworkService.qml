@@ -14,7 +14,11 @@ Scope {
     property var devices: []
     property var networks: []
     property var profiles: []
-    readonly property string icon: Icons.glyph(Model.icon(devices, networks))
+    readonly property string connectionIcon: Model.icon(devices, networks)
+    // Until the first device snapshot arrives nothing is known about Wi-Fi.
+    readonly property bool devicesKnown: devices.length > 0
+    readonly property string icon: Icons.glyph(connectionIcon !== "network-offline" ? connectionIcon
+        : Model.offlineIcon(devices, wifiEnabled))
     readonly property bool hasWifi: Model.hasWifi(devices)
     readonly property bool busy: task !== "" || process.running
     property string task: ""

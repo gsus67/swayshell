@@ -13,6 +13,230 @@ QS = shutil.which("quickshell") or shutil.which("qs")
 
 @unittest.skipUnless(QS, "quickshell requerido para probar bindings y layout QML")
 class ShellUiTests(unittest.TestCase):
+    def test_workspace_host_drives_bar_window_visibility_without_binding_loops(self):
+        source = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
+        visibility = source[source.index("            readonly property int wantedCount:"):
+                            source.index("            anchors { top: !bar.onBottom")]
+        visibility = visibility.replace("            screen: modelData\n", "")
+        sections = source[source.index("            Section {"):source.index("            BarDrag {")]
+        sections = sections.replace("dragController: barDrag", "dragController: null")
+        section = source[source.index("    component Section: Row {"):]
+        probe = '''
+            Timer {
+                interval: 25
+                running: true
+                repeat: true
+                property var states: []
+                property int ticks: 0
+
+                function setWorkspaces(enabled) {
+                    const layout = Resolved.emptyLayout();
+                    const modules = {};
+                    if (enabled) {
+                        layout.left = [["workspaces"]];
+                        modules.workspaces = {id: "workspaces", name: "Workspaces",
+                            widget: Qt.resolvedUrl("modules/workspaces/Widget.qml"),
+                            panel: "", settings: {count: 3}};
+                    }
+                    root.runtime = Object.assign({}, root.runtime, {layout: layout, modules: modules});
+                }
+
+                onTriggered: {
+                    const hosts = leftSection.hosts(false);
+                    if (++ticks > 160) {
+                        console.log("Window state " + JSON.stringify({visible: bar.visible, wanted: bar.wantedCount,
+                            hosts: hosts.map(host => [host.wanted, host.failed, host.implicitWidth,
+                                host.widget?.available, host.widget?.workspaceButtons.length])}));
+                        console.log("RESULT " + JSON.stringify(states));
+                        Qt.quit();
+                        return;
+                    }
+                    const expected = states.length % 2 === 1;
+                    if (bar.visible !== expected || leftSection.wanted !== expected
+                            || hosts.length !== Number(expected))
+                        return;
+                    if (expected && (!hosts[0].widget || !hosts[0].widget.available
+                            || !hosts[0].wanted || !hosts[0].visible || hosts[0].implicitWidth <= 0))
+                        return;
+                    states.push(bar.visible);
+                    if (states.length === 4) {
+                        console.log("RESULT " + JSON.stringify(states));
+                        Qt.quit();
+                    } else {
+                        setWorkspaces(!expected);
+                    }
+                }
+            }
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("core", "ui", "modules"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            # PanelWindow requires a compositor. Qt Quick's offscreen Window
+            # still propagates effective visibility through the real delegates.
+            fixture = '''
+pragma ComponentBehavior: Bound
+import QtQuick
+import Quickshell
+import qs.core
+import "core/Resolved.js" as Resolved
+import "core/DragModel.js" as DragModel
+ShellRoot {
+    id: root
+    property var runtime: ({layout: Resolved.emptyLayout(), modules: {}})
+    property var services: ({workspaces: {values: []}})
+    signal panelRequested(string moduleId, string output)
+    Window {
+        id: bar
+        property var modelData: ({name: "TEST"})
+        width: 1000
+        height: 26
+''' + visibility + sections + probe + "    }\n" + section
+            (root / "shell.qml").write_text(fixture, encoding="utf-8")
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            result = subprocess.run(  # noqa: S603 - resolved quickshell, local fixed QML only
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
+                text=True, capture_output=True, timeout=15,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop"):
+                self.assertNotIn(error, output)
+            payload = next((line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line), "[]")
+            self.assertEqual(json.loads(payload), [False, True, False, True], output)
+
+    def test_switching_the_bar_look_styles_existing_controls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("core", "ui"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            (root / "shell.qml").write_text('''
+import QtQuick
+import Quickshell
+import qs.core
+import qs.ui
+ShellRoot {
+    IconButton { id: status; compact: true; icon: "E" }
+    IconButton { id: clock; compact: true; label: "13:45"; interactive: false }
+    IconButton { id: workspace; compact: true; label: "1"; workspaceIndicator: true; highlighted: true }
+    IconButton { id: inactive; compact: true; label: "2"; workspaceIndicator: true }
+    IconButton { id: urgent; compact: true; label: "3"; workspaceIndicator: true; highlighted: true; urgent: true }
+    IconButton { id: custom; compact: true; icon: "E"; label: "4"; contentColor: "#f12345" }
+    IconButton { id: panel; label: "Panel"; highlighted: true }
+
+    function snapshot() {
+        const marker = workspace.children[0];
+        const caption = inactive.children[1].children[1];
+        return {flat: Theme.flatBar, bar: Theme.barBackground.a, status: status.width,
+            clock: clock.color.a, font: Theme.barFontFamily,
+            mark: [marker.visible, marker.width, marker.height, marker.color.toString()],
+            inactive: caption.opacity, panel: [panel.color.toString(), panel.height, Theme.panelBackground.toString()],
+            defaultInk: caption.color.toString(),
+            urgentInk: urgent.children[1].children[1].color.toString(),
+            urgentMarker: urgent.children[0].visible,
+            urgentOpacity: urgent.children[1].children[1].opacity,
+            customInk: custom.children[1].children[0].color.toString()};
+    }
+    Timer {
+        interval: 100; running: true
+        onTriggered: {
+            Theme.palette = {base: "#112233", accent: "#445566", warning: "#faaa11"};
+            Theme.omarchyColors = {foreground: "#aabbcc", accent: "#778899"};
+            const omarchy = snapshot();
+            Theme.barLook = "catppuccin";
+            console.log("RESULT " + JSON.stringify([omarchy, snapshot()]));
+            Qt.quit();
+        }
+    }
+}
+''', encoding="utf-8")
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
+                text=True, capture_output=True, timeout=15,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertNotIn("WARN", output)
+            payload = next(line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line)
+            omarchy, catppuccin = json.loads(payload)
+            self.assertTrue(omarchy["flat"])
+            self.assertEqual((omarchy["bar"], omarchy["status"], omarchy["clock"]), (0, 21, 0))
+            self.assertEqual(omarchy["font"], "monospace")
+            self.assertEqual(omarchy["mark"], [True, 10, 10, "#778899"])
+            self.assertAlmostEqual(omarchy["inactive"], 0.60)
+            self.assertEqual(omarchy["defaultInk"], "#aabbcc")
+            self.assertEqual(omarchy["urgentInk"], "#faaa11")
+            self.assertFalse(omarchy["urgentMarker"])
+            self.assertEqual(omarchy["urgentOpacity"], 1)
+            self.assertEqual(omarchy["customInk"], "#f12345")
+            self.assertFalse(catppuccin["flat"])
+            self.assertEqual(catppuccin["bar"], 1)
+            self.assertFalse(catppuccin["mark"][0])
+            self.assertEqual(catppuccin["inactive"], 1)
+            self.assertEqual(omarchy["panel"], ["#445566", 28, "#112233"])
+            self.assertEqual(omarchy["panel"], catppuccin["panel"])
+
+    def test_missing_nerd_font_uses_unicode_and_centers_ink(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "core").mkdir()
+            (root / "core/qmldir").write_text(
+                "module qs.core\nsingleton Icons 1.0 Icons.qml\nsingleton Theme 1.0 Theme.qml\n")
+            icons = (ROOT / "shell/core/Icons.qml").read_text()
+            (root / "core/Icons.qml").write_text(icons.replace("Qt.fontFamilies()", '["DejaVu Sans"]'))
+            shutil.copy(ROOT / "shell/core/Theme.qml", root / "core/Theme.qml")
+            (root / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (root / "shell.qml").write_text('''
+import QtQuick
+import Quickshell
+import qs.core
+import qs.ui
+ShellRoot {
+    IconGlyph { id: ink; text: Icons.glyph("wifi-high") }
+    Timer {
+        running: true; interval: 100
+        onTriggered: {
+            Theme.iconSet = "nerd";
+            Theme.iconFont = "DejaVu Sans";
+            const child = ink.children[0];
+            const b = child.bounds;
+            console.log("RESULT " + JSON.stringify({nerd: Icons.useNerd,
+                fallback: Object.keys(Icons.unicode).every(id => Icons.glyph(id) === Icons.unicode[id]),
+                centerX: child.x + (b.x + b.width / 2) * child.scale,
+                centerY: child.y + (child.baselineOffset + b.y + b.height / 2) * child.scale,
+                size: Math.max(b.width, b.height) * child.scale,
+                width: ink.width, height: ink.height}));
+            Qt.quit();
+        }
+    }
+}
+''', encoding="utf-8")
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
+            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
+                text=True, capture_output=True, timeout=15,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop"):
+                self.assertNotIn(error, output)
+            payload = next(line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line)
+            actual = json.loads(payload)
+            self.assertFalse(actual["nerd"])
+            self.assertTrue(actual["fallback"])
+            self.assertEqual((actual["width"], actual["height"]), (20, 20))
+            self.assertAlmostEqual(actual["centerX"], 10)
+            self.assertAlmostEqual(actual["centerY"], 10)
+            self.assertAlmostEqual(actual["size"], 16)
+
     def test_open_panel_tracks_service_replacement_without_reloading(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -315,7 +539,7 @@ ShellRoot {
             const unicode = Icons.glyph("audio-high");
             const noFont = Icons.findNerdFont("missing", ["DejaVu Sans"]);
             const nerdFont = Icons.findNerdFont("missing", ["Symbols Nerd Font Mono"]);
-            const chosen = Icons.findNerdFont("Custom", ["Custom", "Symbols Nerd Font Mono"]);
+            const chosen = Icons.findNerdFont("CaskaydiaMono NF", ["CaskaydiaMono NF", "Symbols Nerd Font Mono"]);
             console.log("RESULT " + JSON.stringify({unicode, noFont, nerdFont, chosen, opaque, half,
                 labels: labels(panel), height: panel.implicitHeight, hasWifi: network.hasWifi}));
             Qt.quit();
@@ -336,10 +560,10 @@ ShellRoot {
             self.assertNotIn("TypeError", output)
             payload = next(line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line)
             actual = json.loads(payload)
-            self.assertEqual(actual["unicode"], "🔊")
+            self.assertEqual(actual["unicode"], "V3")
             self.assertEqual(actual["noFont"], "")
             self.assertEqual(actual["nerdFont"], "Symbols Nerd Font Mono")
-            self.assertEqual(actual["chosen"], "Custom")
+            self.assertEqual(actual["chosen"], "CaskaydiaMono NF")
             self.assertAlmostEqual(actual["opaque"], 1)
             self.assertAlmostEqual(actual["half"], 0.5, places=4)
             self.assertFalse(actual["hasWifi"])

@@ -13,7 +13,8 @@ Item {
     property string icon: ""
     property string text: ""
     property string tooltip: ""
-    property color contentColor: Theme.text
+    property color contentColor: Theme.barForeground
+    property bool suppressClick: false
     property string visualState: ""
     property bool hasPanel: false
     readonly property bool hasContent: icon !== "" || text !== ""
@@ -27,7 +28,8 @@ Item {
         id: defaultButton
 
         anchors.fill: parent
-        radius: Theme.barRadius
+        compact: true
+        radius: Theme.controlRadius
         visible: module.hasContent
         icon: module.icon
         label: module.text

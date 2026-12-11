@@ -8,10 +8,11 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
 
-from swaybar.config import ConfigError, atomic_json, load_json, validate_config
+from swaybar.config import ConfigError, atomic_json, load_json, omarchy_colors, validate_config
 from swaybar.manifest import discover, validate_manifest
 from swaybar.resolve import resolve
 
+ROOT = Path(__file__).resolve().parents[2]
 
 class CoreTests(unittest.TestCase):
     def setUp(self):
@@ -38,16 +39,51 @@ class CoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "missing"):
             resolve(config, {}, {}, {})
 
+    def test_default_bar_is_slim_like_omarchy_and_stays_configurable(self):
+        bundled = json.loads((ROOT / "config/config.default.json").read_text(encoding="utf-8"))["bar"]
+        for source in (validate_config({}), validate_config({}, {"bar": bundled})):
+            self.assertEqual((source["bar"]["height"], source["bar"]["margin"]), (26, 4))
+        self.assertEqual((bundled["height"], bundled["margin"]), (26, 4))
+        custom = validate_config({"bar": {"height": 40, "margin": 10}})["bar"]
+        self.assertEqual((custom["height"], custom["margin"]), (40, 10))
+        shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
+        self.assertIn("height: 26, margin: 4", shell)
+
     def test_icon_sets_validate_inherit_and_resolve(self):
-        self.assertEqual(validate_config({})["bar"]["iconSet"], "unicode")
+        self.assertEqual(validate_config({})["bar"]["iconSet"], "auto")
         self.assertEqual(validate_config({}, {"bar": {"iconSet": "nerd"}})["bar"]["iconSet"], "nerd")
-        for icon_set in ("unicode", "nerd"):
+        for icon_set in ("auto", "unicode", "nerd"):
             config = validate_config({"bar": {"iconSet": icon_set}})
             runtime, _ = resolve(config, {}, {}, {})
             self.assertEqual(runtime["bar"]["iconSet"], icon_set)
         for invalid in ("", "Nerd", None, True, 1, [], {}):
-            with self.subTest(invalid=invalid), self.assertRaisesRegex(ConfigError, r"bar\.iconSet.*unicode.*nerd"):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(
+                ConfigError, r"bar\.iconSet.*auto.*unicode.*nerd"
+            ):
                 validate_config({"bar": {"iconSet": invalid}})
+
+    def test_icon_font_validates_inherits_and_resolves(self):
+        self.assertEqual(validate_config({})["bar"]["iconFont"], "")
+        self.assertEqual(validate_config({}, {"bar": {"iconFont": "Symbols Nerd Font"}})["bar"]["iconFont"],
+                         "Symbols Nerd Font")
+        for font in ("", "CaskaydiaMono NF", "JetBrainsMono Nerd Font", "Font-2", "a" * 64):
+            with self.subTest(font=font):
+                runtime, _ = resolve(validate_config({"bar": {"iconFont": font}}), {}, {}, {})
+                self.assertEqual(runtime["bar"]["iconFont"], font)
+        for invalid in ("a" * 65, "/usr/share/fonts/x.ttf", "Font\n", "Fönt", "a;b", "a_b", None, True, 1, [], {}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ConfigError, r"bar\.iconFont"):
+                validate_config({"bar": {"iconFont": invalid}})
+
+    def test_bar_look_defaults_to_omarchy_and_survives_resolution(self):
+        self.assertEqual(validate_config({})["bar"]["look"], "omarchy")
+        for look in ("omarchy", "catppuccin"):
+            with self.subTest(look=look):
+                config = validate_config({"bar": {"look": look}})
+                runtime, _ = resolve(config, {}, {}, {})
+                self.assertEqual(runtime["bar"]["look"], look)
+        for invalid in ("flat", "Omarchy", "", None, True, [], {}):
+            with self.subTest(look=invalid), self.assertRaisesRegex(ConfigError, r"bar\.look"):
+                validate_config({"bar": {"look": invalid}})
 
     def test_bar_style_defaults_to_islands_and_inherits_defaults(self):
         self.assertEqual(validate_config({})["bar"]["style"], "islands")
@@ -55,6 +91,32 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(validate_config({}, defaults)["bar"]["style"], "flat")
         self.assertEqual(validate_config({"bar": {"style": "islands"}}, defaults)
                          ["bar"]["style"], "islands")
+
+    def test_legacy_bar_style_selects_catppuccin_without_explicit_look(self):
+        defaults = validate_config(json.loads((ROOT / "config/config.default.json").read_text()))
+        for key, value in (("style", "islands"), ("color", "#112233"), ("opacity", 1)):
+            with self.subTest(key=key):
+                config = validate_config({"bar": {key: value}, "layout": {}}, defaults)
+                runtime, _ = resolve(config, {}, {}, {})
+                self.assertEqual((runtime["bar"]["look"], runtime["bar"][key]), ("catppuccin", value))
+                explicit = validate_config({"bar": {"look": "omarchy", key: value}}, defaults)
+                self.assertEqual(explicit["bar"]["look"], "omarchy")
+        self.assertEqual(validate_config({"bar": {"height": 30, "panelOpacity": 0.5}}, defaults)
+                         ["bar"]["look"], "omarchy")
+
+    def test_omarchy_colors_import_only_valid_foreground_and_accent(self):
+        path = self.root / "colors.toml"
+        self.assertEqual(omarchy_colors(path), {})
+        path.write_text('background = "#aabbcc"\nforeground = "#ABC123"\naccent = "https://example.org"\n',
+                        encoding="utf-8")
+        self.assertEqual(omarchy_colors(path), {"foreground": "#ABC123"})
+        path.write_text("accent = '#abcdef' # comment\nforeground = 17\n", encoding="utf-8")
+        self.assertEqual(omarchy_colors(path), {"accent": "#abcdef"})
+        link = self.root / "linked.toml"
+        link.symlink_to(path)
+        self.assertEqual(omarchy_colors(link), {})
+        path.write_text("accent = [", encoding="utf-8")
+        self.assertEqual(omarchy_colors(path), {})
 
     def test_bar_styles_survive_resolution(self):
         for style in ("islands", "flat"):
@@ -94,6 +156,16 @@ class CoreTests(unittest.TestCase):
                     ConfigError, rf"bar\.{key}.*0.*1"
                 ):
                     validate_config({"bar": {key: value}})
+
+    def test_bar_drag_reorder_defaults_to_true_and_must_be_boolean(self):
+        self.assertIs(validate_config({})["bar"]["dragReorder"], True)
+        self.assertIs(validate_config({"bar": {"dragReorder": False}})["bar"]["dragReorder"], False)
+        self.assertIs(validate_config({}, {"bar": {"dragReorder": False}})["bar"]["dragReorder"], False)
+        runtime, _ = resolve(validate_config({"bar": {"dragReorder": False}}), {}, {}, {})
+        self.assertIs(runtime["bar"]["dragReorder"], False)
+        for value in (None, 0, 1, "true", "", [], {}):
+            with self.subTest(value=value), self.assertRaisesRegex(ConfigError, r"bar\.dragReorder"):
+                validate_config({"bar": {"dragReorder": value}})
 
     def test_bar_color_rejects_invalid_values(self):
         for value in (None, True, 123456, [], {}, "", "red", "123456", "#abc",

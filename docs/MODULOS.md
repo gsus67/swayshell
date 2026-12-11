@@ -26,7 +26,7 @@ Un módulo local mínimo puede declarar este `module.json`:
 }
 ```
 
-`defaultSection` admite `left`, `center` y `right`. Se usa cuando el módulo
+`defaultSection` admite `left`, `center-left`, `center`, `center-right` y `right`. Se usa cuando el módulo
 está habilitado y no figura en el layout. `settings` acepta `bool`, `int`
 y `string`; los enteros admiten `min` y `max`. Las cadenas admiten hasta 256
 caracteres imprimibles. Si el módulo usa red, declara `network: true` y
@@ -36,6 +36,117 @@ caracteres imprimibles. Si el módulo usa red, declara `network: true` y
 `optional`. La CLI omite el módulo si está habilitado y falta un paquete
 requerido. Informa de los paquetes ausentes para que el usuario decida si
 instalarlos desde los repositorios oficiales.
+
+## Posición y orden
+
+Cada módulo admite `section` (`left`, `center-left`, `center`, `center-right`, `right`) y `order` (entero
+entre 0 y 2147483647) en su entrada de `modules` de `config.json`:
+
+```json
+{"modules": {"clock": {"section": "center", "order": 0},
+             "workspaces": {"section": "center", "order": 1}}}
+```
+
+Los overrides son parciales: ambos campos son opcionales. Sin override se
+conserva la posición del layout de islas, si aparece allí; en otro caso se usa
+`defaultSection` del manifiesto. Al declarar `layout`, sus secciones omitidas
+se consideran vacías, sin copiar secciones del layout predeterminado. Sin
+`layout` se usa el predeterminado, con el reloj en el centro. Los módulos
+restantes se añaden por ID a su sección predeterminada.
+
+El orden es ascendente. Se permiten órdenes iguales: se desempata por el
+índice original de la sección y luego por ID, sin depender del orden de
+descubrimiento. Un override de posición extrae el módulo a su propia isla;
+las islas restantes conservan sus miembros adyacentes. Un `section` sin `order`
+que cambia de sección coloca el módulo al final de la sección destino, en su
+propia isla y sin partir las ajenas. Los extremos se alinean con los bordes
+y el centro conserva el punto medio de la barra. Las secciones intermedias
+se centran en el espacio libre entre el extremo de su lado y el centro.
+Cada sección muestra los módulos que caben en su ancho disponible, en orden
+de izquierda a derecha. Puede quedar vacía si el primero es demasiado ancho.
+
+```sh
+bin/sway-barctl move clock center
+bin/sway-barctl move workspaces center --after clock
+bin/sway-barctl move workspaces center-left
+bin/sway-barctl move audio center-right
+bin/sway-barctl move clock right --before audio
+bin/sway-barctl move clock left --index 0
+bin/sway-barctl move cpu right --after audio --new-island
+bin/sway-barctl list --json
+```
+
+`move` guarda y aplica en una transacción. Sin opción añade al final en una
+isla nueva. Con `--before`/`--after` el módulo entra en la isla de la
+referencia, y con `--index` (desde cero, hasta la longitud de la sección tras
+retirar el módulo) en la isla del módulo anterior a esa posición. Ejemplo:
+con `right: [["audio","network"],["battery"]]`,
+`move cpu right --after audio` produce `[["audio","cpu","network"],["battery"]]`.
+`--new-island` crea una isla propia junto a la de la referencia (antes o
+después de ella, sin partirla); con `--index` exige un límite entre islas.
+Las islas del destino y del origen conservan sus demás miembros. `--before` y
+`--after` exigen otro ID conocido en la sección destino; las tres opciones son
+excluyentes. El resultado se escribe en `layout` y se eliminan los overrides
+`section`/`order` de todos los módulos (el nuevo `layout` ya los incorpora);
+solo se listan los módulos que lo necesitan: los que siguen en su sección por
+defecto no se congelan. No activa módulos ni cambia sus ajustes. `list` muestra
+sección, `index` y orden. El índice coincide con `move --index` e incluye
+los módulos desactivados y los configurados cuyo manifiesto es inválido.
+`--json` incluye los campos `section`, `index` y `order`.
+
+IDs desconocidos, secciones inválidas, booleanos o cadenas en `order` e índices
+fuera de rango se rechazan antes de publicar. Un fallo conserva configuración
+y estado anteriores; el consumidor QML comprueba también los campos de posición.
+Tras editar JSON manualmente, ejecuta `bin/sway-barctl apply`.
+
+### Reordenar con el ratón
+
+Con `bar.dragReorder` activo (booleano, `true` por defecto) los módulos se
+reordenan arrastrándolos en la barra, como en Omarchy:
+
+- Mantén pulsado el botón izquierdo sobre un módulo y muévelo. Por debajo de
+  6 px un clic abre el panel. Al alcanzar el umbral empieza el
+  arrastre, se cierra el panel abierto y el módulo original se atenúa.
+- Un fantasma semitransparente sigue al cursor y una línea del color de acento
+  marca dónde caerá. Tiene prioridad la sección cuyos módulos están debajo
+  del cursor. En los huecos, se elige la sección más cercana según la posición
+  real de cada una, incluidas las vacías. Entre los módulos visibles, el
+  destino es antes del primero cuyo centro queda a la derecha del cursor, o
+  al final. En una sección sin módulos visibles, se inserta antes del primer
+  módulo del layout, o en una isla nueva si la sección está vacía. La línea
+  desaparece si en ese destino el módulo quedaría oculto por falta de espacio.
+- Al soltar, la barra ejecuta `sway-barctl move ID SECCIÓN [--before ID|--after ID]`
+  con una lista fija de argumentos (sin shell ni concatenar texto). Los IDs
+  deben cumplir `^[a-z][a-z0-9-]{0,63}$` y existir en `resolved.json`; soltar el
+  módulo donde ya está no ejecuta nada. El CLI valida de nuevo, escribe
+  `config.json` y publica `resolved.json`, que la barra recarga en caliente.
+- `Escape` cancela el arrastre (la barra solicita el teclado solo mientras
+  dura). Una recarga del estado o la desaparición del módulo también
+  cancela el arrastre. Con `"dragReorder": false` se desactiva el arrastre.
+- Si falla el guardado aparece un aviso en la barra. El diario de
+  `sway-bar.service` incluye el mensaje de la CLI.
+
+La unidad `systemd/sway-bar.service` añade `%E/sway-bar` a `ReadWritePaths` para
+que el proceso hijo pueda escribir `config.json` pese a `ProtectSystem=strict`.
+Los directorios `%E/sway-bar/app` y `%E/sway-bar/modules` están en `ReadOnlyPaths`.
+Si instalaste la unidad
+antes, vuelve a copiarla y ejecuta `systemctl --user daemon-reload`. La lógica
+pura está en `shell/core/DragModel.js`, el controlador y el fantasma en
+`shell/core/BarDrag.qml` y el detector de pulsación en `shell/core/DragSource.qml`.
+
+Si `config.json` es un enlace simbólico, la CLI escribe en el directorio del
+destino real para poder crear el archivo temporal y reemplazar el destino
+atómicamente. Consulta la ruta con
+`readlink -f "${XDG_CONFIG_HOME:-$HOME/.config}/sway-bar/config.json"`.
+Si el destino queda fuera de la ruta escribible de la unidad, añade su
+directorio a un override con `systemctl --user edit sway-bar.service`.
+
+```ini
+[Service]
+ReadWritePaths="/ruta/absoluta/al/directorio-del-config"
+```
+
+Reinicia la unidad con `bin/sway-barctl restart` para aplicar el override.
 
 ## Espacios de trabajo
 
@@ -57,10 +168,31 @@ IPC de I3/Quickshell, sin ejecutar comandos de shell.
 
 ## Estilo de barra
 
-El ajuste `bar.style` admite `islands` (predeterminado) y `flat`:
+`bar.look` admite `omarchy` (predeterminado) y `catppuccin`. Omarchy usa una
+barra transparente de borde a borde. Los controles son planos y resaltan
+levemente al pasar el puntero. Usa tipografía monoespaciada, reloj centrado
+por defecto y espacios de trabajo numerados del 1 al 5 con los inactivos
+atenuados. Un cuadrado relleno marca el activo. A 26 px de alto, la celda
+para iconos con texto es de al menos 27 px, los indicadores de estado ocupan
+21 px y la tinta del glifo mide hasta 13 px en una celda de 16 px.
+
+Si una configuración omite `bar.look` y define `bar.style`, `bar.color` o
+`bar.opacity`, se aplica Catppuccin para conservar esos ajustes. Un
+`bar.look` explícito tiene prioridad.
+
+Al aplicar la configuración, la CLI busca `foreground` y `accent` primero en
+`${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current/theme/colors.toml`.
+Si de ese archivo no puede importar ningún color válido, prueba
+`~/.config/omarchy/current/theme/colors.toml`. Solo acepta cadenas `#RRGGBB`.
+Por cada campo ausente o inválido usa `#e8eff7` para primer plano y
+`#ffffff` para acento. Aplica otra vez la configuración tras cambiar el
+tema de Omarchy. Los paneles siguen usando el tema indicado por `theme`.
+
+Catppuccin conserva el aspecto anterior. Con ese preset, `bar.style`
+admite `islands` (predeterminado) y `flat`:
 
 ```json
-{"bar": {"style": "flat"}}
+{"bar": {"look": "catppuccin", "style": "flat"}}
 ```
 
 `islands` conserva las pastillas flotantes, el margen exterior `bar.margin`
@@ -69,15 +201,30 @@ con un único fondo, sin radios ni márgenes exteriores; agrupa los módulos de
 cada sección sin islas separadas. En este estilo se ignora `bar.margin`,
 pero se conserva su valor para volver a `islands`. Los paneles se pegan al
 borde interior de la barra (debajo si está arriba, encima si está abajo).
-`bar.height`, la posición y las tres secciones se mantienen en ambos estilos.
+`bar.height`, la posición y las cinco secciones se aplican a todos los presets.
+
+`bar.height` tiene un valor inicial de 26 px (rango 24–96), y `bar.margin`
+de 4 px (rango 0–48). En Catppuccin las medidas de los controles se derivan
+de `bar.height` (`h`): botones de `max(16, h-4)` px, celda
+de icono 4 px más pequeña que el botón (`max(12, botón-4)`), tinta del glifo al
+78 % de esa celda (mínimo 10 px), texto de `max(10, 0,48·h)` px, relleno de
+píldora `spacing/2` y radio limitado a un tercio de la altura. Con la altura
+por defecto (26 px) salen botones de 22 px, celdas de 18 px e iconos de 14 px;
+con otra altura las cifras cambian en proporción. Los paneles conservan sus
+controles de 28 px (iconos de 16 px en una celda de 20 px).
+
+`IconButton` tiene la propiedad `compact` (por defecto `false`): `false` es el
+control de panel (28 px de alto, celda de 20 px); `true` es el control del
+tamaño de la barra descrito arriba. `BarModule` y el selector de áreas de
+trabajo usan `compact: true`; un widget que dibuje su propio botón dentro de la
+barra debe hacer lo mismo para que icono, altura y radio sigan `bar.height`.
 
 Después de editar `config.json`, ejecuta `sway-barctl apply`: el cambio se
 publica en `resolved.json` y se aplica en caliente, cerrando cualquier panel
-abierto. Un estilo desconocido causa el error `bar.style: debe ser islands o flat`
-y no se publica. Las configuraciones sin `bar.style` usan `islands`.
+abierto. La CLI valida `bar.look` y `bar.style` antes de publicar.
 
-`bar.opacity` controla solo el fondo: las píldoras en `islands` y la franja
-completa en `flat`. Admite números entre `0.0` y `1.0`, ambos incluidos, y su
+En Catppuccin, `bar.opacity` controla el fondo de las píldoras en `islands`
+y de la franja completa en `flat`. Admite números entre `0.0` y `1.0`, ambos incluidos, y su
 defecto es `1.0` en ambos estilos. Con `0` el fondo es totalmente transparente;
 los widgets siguen visibles y clicables, con el texto y los iconos sin cambios
 de opacidad. La visibilidad lógica de la barra no depende de este ajuste.
@@ -95,7 +242,7 @@ por defecto (100 %), independientemente del alfa de `base` y de `bar.opacity`.
 da un 50 % de opacidad incluso si el tema contiene un canal alfa:
 
 ```json
-{"bar": {"style": "flat", "opacity": 0.5, "color": "#112233", "panelOpacity": 1.0}}
+{"bar": {"look": "catppuccin", "style": "flat", "opacity": 0.5, "color": "#112233", "panelOpacity": 1.0}}
 ```
 
 Los booleanos, cadenas numéricas, valores fuera de rango y colores mal
@@ -106,39 +253,61 @@ defecto de cada campo sin descartar el resto del estado.
 
 ## Iconos y fuentes en Fedora
 
-`bar.iconSet` admite `"unicode"` (predeterminado) o `"nerd"`; se valida al
-aplicar y al leer el estado, igual que `bar.style`. Un estado antiguo sin
-este campo usa Unicode; un valor desconocido se rechaza.
+`bar.iconSet` admite `"auto"` (valor por defecto), `"unicode"` y `"nerd"`.
+`auto` usa Nerd si hay una familia Nerd instalada y, si no, Unicode; `nerd`
+también cae a Unicode sin fuente compatible. La familia `omarchy` no es una
+Nerd Font ni contiene estos glifos: nunca se usa para ellos.
 
 ```json
-{"bar": {"iconSet": "unicode"}}
+{"bar": {"iconSet": "nerd", "iconFont": "CaskaydiaMono NF"}}
 ```
 
-Todos los glifos de la shell están en `shell/core/Icons.qml`. Unicode usa
-símbolos estándar (altavoces, candado, barras de señal y flechas) y funciona
-con paquetes oficiales de Fedora 45:
+`bar.iconFont` selecciona una familia exacta instalada, no una ruta de archivo:
+hasta 64 letras, dígitos, espacios o guiones; vacío (por defecto) elige la
+primera familia instalada con `Nerd Font` en el nombre o, si no hay, terminada
+en `NF`/`NFM`/`NFP` (con un estilo opcional, como `Hack NF Semibold`). La cadena
+validada llega a `Theme.iconFont`; el tema puede seguir proporcionando
+`iconFont` cuando la barra no fija ninguno. Para ver las familias instaladas:
+`fc-list : family`; Cascadia Mono NF suele anunciar `CaskaydiaMono NF`.
+
+`Icons` consulta `Qt.fontFamilies()`: acepta la preferida solo si existe y su
+nombre contiene las palabras `Nerd Font` o termina en ` NF`, ` NFM` o ` NFP`,
+seguido opcionalmente de palabras de estilo (`NF Semibold`, `NFM Light Italic`;
+distingue mayúsculas; `omarchy`, `Nerd Fontastic` y `NF 2` no valen). Sin
+preferida compatible busca primero una familia con `Nerd Font` y después una
+terminada en `NF`. Una fuente normal como DejaVu Sans no habilita glifos
+privados. Los glifos Nerd son los codepoints de Nerd Fonts v3 (Font Awesome 4 y
+Material Design); `tests/unit/test_icons.py` comprueba sus rangos. Si no hay
+ninguna fuente compatible, `useNerd` es falso y tanto los glifos como su fuente
+vuelven a Unicode. La tabla usa símbolos con presentación de texto y
+etiquetas cortas como `BT`, `V0`–`V3` para volumen y `B1`–`B3` para batería.
+La prueba localiza las familias con `fc-list` y comprueba los símbolos con
+`fc-query` en DejaVu Sans y Noto Sans Symbols 2, según estén instaladas.
+La fuente elegida es `DejaVu Sans`, después
+`Noto Sans Symbols 2` y por último sans-serif; si ninguna está presente, Qt
+resuelve cada glifo con sus fuentes de sustitución. El nombre de familia no
+permite certificar fuentes modificadas o incompletas. No se redistribuye ni se
+carga la fuente de Omarchy desde una ruta del sistema.
+
+Todos los glifos están en `shell/core/Icons.qml`, con las mismas claves en
+ambas tablas. Los altavoces por niveles y el micrófono siguen las convenciones
+de Omarchy; red distingue Ethernet, intensidad Wi-Fi, desconexión (también un
+equipo solo con Ethernet sin cable), radio apagada y ausencia de Wi-Fi y de
+puerto Ethernet. Batería usa cinco niveles (10/30/60/90 %) y carga.
+CPU, memoria, GPU, temperatura, brillo, Bluetooth, luz nocturna y energía usan
+el mismo tratamiento óptico y los colores del tema.
+
+`IconGlyph` mide la tinta con `TextMetrics.tightBoundingRect` y la centra en
+su celda. Los paneles usan tinta de 16 px en una celda de 20 px. En la barra,
+`compact` usa las medidas de `bar.look`. Cambiar de nivel deja la etiqueta
+en la misma posición. Para nuevos módulos usa `Icons.glyph(nombre)` y
+la propiedad `icon` de `BarModule` o `IconButton`, sin incrustar glifos en etiquetas.
+
+Unicode usa símbolos estándar y el fallback de fuentes de Qt. En Fedora:
 
 ```sh
 sudo dnf install google-noto-sans-symbols-2-fonts google-noto-color-emoji-fonts dejavu-sans-fonts
 ```
-
-El nombre actual es
-[`google-noto-sans-symbols-2-fonts`](https://packages.fedoraproject.org/pkgs/google-noto-fonts/google-noto-sans-symbols-2-fonts/)
-(no el antiguo `google-noto-sans-symbols2-fonts`);
-[`google-noto-color-emoji-fonts`](https://packages.fedoraproject.org/pkgs/google-noto-emoji-fonts/google-noto-color-emoji-fonts/)
-aporta los emoji. Qt usa el fallback de fuentes del sistema si falta un glifo.
-
-El set `nerd` es opcional para quienes ya tengan una Nerd Font instalada;
-no hay un paquete Nerd Font en los repositorios oficiales de Fedora 45 que
-se requiera instalar para esta barra. En una instalación limitada a paquetes
-oficiales usa `unicode`. Al elegir `nerd` se detecta una familia instalada cuyo
-nombre contenga `Nerd Font`; si no existe, se vuelve automáticamente a Unicode.
-
-El tema JSON admite `"iconFont": "Noto Sans Symbols 2"` o la familia exacta de
-una Nerd Font instalada, por ejemplo `"Symbols Nerd Font Mono"`. Se comprueba
-que la familia exista antes de usarla. `Icons.iconFont` se aplica solo a los
-glifos; los textos conservan `Theme.fontFamily`. Para módulos nuevos usa
-`Icons.glyph(nombre)` y la propiedad `icon` de `BarModule` o `IconButton`.
 
 ## Widget y panel
 
@@ -173,7 +342,8 @@ de rango dejan el módulo afectado con error. Después de editar, ejecuta
   iowait puede disminuir: su delta se limita a [0, total]. Las muestras con
   delta total inválido conservan el último porcentaje; los núcleos nuevos
   necesitan una nueva pareja.
-- `memory`: RAM usada/total/porcentaje; usada es `MemTotal - MemAvailable`.
+- `memory` muestra el icono y el porcentaje de RAM en la barra. El panel muestra
+  RAM usada y total en GiB. Calcula el uso como `MemTotal - MemAvailable`.
   El panel añade disponible, libre, buffers, caché y swap usada/total. Lee
   `/proc/meminfo`; una swap total de cero significa que no hay swap.
 - `gpu`: NVIDIA usa un único `Process` compartido con argumentos fijos:

@@ -22,11 +22,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 from swaybar.config import (
-    ConfigError, atomic_bytes, atomic_json, identifier, load_json, sync_directory,
+    ConfigError, SECTIONS, atomic_bytes, atomic_json, identifier, load_json, omarchy_colors, sync_directory,
     validate_config, xdg_dir,
 )
 from swaybar.manifest import discover, plain_text
-from swaybar.resolve import resolve
+from swaybar.resolve import module_layout, resolve
 
 
 def read_optional(path, default):
@@ -59,7 +59,9 @@ def package_installed(name):
 def status_output(report, *, all_modules=False):
     for entry in report:
         if all_modules or entry["status"] in {"missing", "error"}:
-            print(f'{entry["id"]}: {plain_text(entry["reason"], 160)}')
+            position = (f' [{entry["section"]} index={entry["index"]} order={entry["order"]}]'
+                        if "section" in entry else "")
+            print(f'{entry["id"]}: {plain_text(entry["reason"], 160)}{position}')
         for key, label in (("missing", "requeridos"), ("optional", "opcionales")):
             if entry.get(key):
                 print(f'  Paquetes {label}: {", ".join(entry[key])}')
@@ -181,7 +183,7 @@ def publish(path, runtime, config_path, updated_config, executable, *, prepare=F
             raise
 
 
-def configuration(raw, defaults, config_dir, action, module_id=None):
+def configuration(raw, defaults, config_dir, action, module_id=None, move=None):
     modules, errors = discover(ROOT / "shell/modules", config_dir / "modules")
     changed = None
     validated = validate_config(raw, defaults)
@@ -194,14 +196,115 @@ def configuration(raw, defaults, config_dir, action, module_id=None):
         # Preserve partial layouts and other explicit overrides in the user's file.
         changed = deepcopy(raw)
         changed.setdefault("version", 1)
-        for value in requested_ids:
+        if action == "move":
+            changed = move_module(changed, validated, modules, errors, requested_ids[0],
+                                  defaults=defaults, **move)
+        for value in requested_ids if action != "move" else []:
             changed.setdefault("modules", {}).setdefault(value, {})["enabled"] = action == "enable"
         validated = validate_config(changed, defaults)
     theme_path = ROOT / "themes" / f'{validated["theme"]}.json'
     if not theme_path.is_file():
         raise ConfigError("tema desconocido")
     runtime, report = resolve(validated, modules, errors, load_json(theme_path), package_installed)
+    if action != "list" and runtime["bar"]["look"] == "omarchy":
+        state_theme = xdg_dir("XDG_STATE_HOME", ".local/state").with_name("omarchy")
+        legacy_theme = Path.home() / ".config/omarchy"
+        colors_file = "current/theme/colors.toml"
+        colors = omarchy_colors(state_theme / colors_file) or omarchy_colors(legacy_theme / colors_file)
+        runtime["bar"] = {**runtime["bar"], "omarchyColors": colors}
     return runtime, report, changed
+
+
+def move_module(raw, validated, modules, errors, module_id, section, before=None, after=None,
+                index=None, new_island=False, defaults=None):
+    """Return a copy of raw where module_id sits in its new place.
+
+    The resolved islands are the model: the module joins the island of its
+    reference (or of the module before --index) unless --new-island or no
+    placement was requested. Other islands and members keep their order. The
+    result is written as ``layout`` and the module's section/order overrides
+    are dropped, since an override would force a single-module island.
+    """
+    if section not in SECTIONS:
+        raise ConfigError("sección inválida")
+    if sum(value is not None for value in (before, after, index)) > 1:
+        raise ConfigError("usa solo --before, --after o --index")
+    resolved, known = module_layout(validated, modules, errors)
+    islands = {name: [[key for key in group if key != module_id] for group in resolved[name]]
+               for name in SECTIONS}
+    islands = {name: [group for group in groups if group] for name, groups in islands.items()}
+    target = islands[section]
+    flat = [key for group in target for key in group]
+    anchor = before if before is not None else after
+    if anchor is not None:
+        identifier(anchor)
+        if anchor not in modules:
+            raise ConfigError("módulo desconocido: " + anchor)
+        if anchor not in flat:
+            raise ConfigError("el módulo de referencia debe ser otro módulo de la sección destino")
+        group = next(number for number, members in enumerate(target) if anchor in members)
+        offset = target[group].index(anchor) + (1 if after is not None else 0)
+        if new_island:
+            target.insert(group + (1 if after is not None else 0), [module_id])
+        else:
+            target[group].insert(offset, module_id)
+    elif index is not None:
+        if type(index) is not int or not 0 <= index <= len(flat):
+            raise ConfigError("índice fuera de rango")
+        starts, total = [], 0
+        for members in target:
+            starts.append(total)
+            total += len(members)
+        if new_island:
+            if index in starts:
+                group = starts.index(index)
+            elif index == len(flat):
+                group = len(target)
+            else:
+                raise ConfigError("--new-island: el índice cae dentro de una isla")
+            target.insert(group, [module_id])
+        elif not target:
+            target.append([module_id])
+        elif index == 0:
+            target[0].insert(0, module_id)
+        else:
+            # Join the island of the module just before the requested slot.
+            group = max(number for number, start in enumerate(starts) if start < index)
+            target[group].insert(index - starts[group], module_id)
+    else:
+        target.append([module_id])
+
+    def candidate(layout):
+        changed = deepcopy(raw)
+        changed["layout"] = deepcopy(layout)
+        for key in list(changed.get("modules", {})):
+            entry = changed["modules"][key]
+            entry.pop("section", None)
+            entry.pop("order", None)
+            if not entry:
+                del changed["modules"][key]
+        if "modules" in changed and not changed["modules"]:
+            del changed["modules"]
+        return changed
+
+    expected = deepcopy(islands)
+    changed = candidate(islands)
+    # Drop modules that were never listed and still resolve to the same place by default.
+    listed = {key for group in (raw.get("layout") or {}).values() for members in group for key in members}
+    pinned = {key for key, entry in raw.get("modules", {}).items() if "section" in entry or "order" in entry}
+    for key in sorted(known, reverse=True):
+        if key in listed or key in pinned or key == module_id:
+            continue
+        trial = {name: [[member for member in group if member != key] for group in groups]
+                 for name, groups in islands.items()}
+        trial = {name: [group for group in groups if group] for name, groups in trial.items()}
+        try:
+            result, _ = module_layout(validate_config(candidate(trial), defaults), modules, errors)
+        except ConfigError:
+            continue
+        if result == expected:
+            islands, changed = trial, candidate(trial)
+    return changed
 
 
 def doctor(executable):
@@ -240,6 +343,15 @@ def main():
     commands.add_parser("list").add_argument("--json", action="store_true")
     for action in ("enable", "disable"):
         commands.add_parser(action).add_argument("id", nargs="+")
+    move = commands.add_parser("move")
+    move.add_argument("id")
+    move.add_argument("section", choices=SECTIONS)
+    placement = move.add_mutually_exclusive_group()
+    placement.add_argument("--before")
+    placement.add_argument("--after")
+    placement.add_argument("--index", type=int)
+    move.add_argument("--new-island", action="store_true",
+                      help="crear una isla propia junto a la referencia en lugar de unirse a la suya")
     commands.add_parser("apply").add_argument(
         "--if-missing", action="store_true",
         help="preparar solo el estado ausente antes de arrancar el servicio",
@@ -278,6 +390,8 @@ def main():
         previous_config = read_optional(config_path, {})
         runtime, report, changed = configuration(
             previous_config, defaults, config_dir, args.action, getattr(args, "id", None),
+            move={key: getattr(args, key) for key in ("section", "before", "after", "index", "new_island")}
+            if args.action == "move" else None,
         )
         publish(
             state_dir / "resolved.json", runtime, config_path, changed, executable,
