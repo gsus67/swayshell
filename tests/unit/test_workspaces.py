@@ -63,8 +63,8 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual([b["label"] for b in extras], ["chat", "6", "9", "9: web", "12"])
 
     def click(self, screen, existing=False):
-        source = (ROOT / "shell/modules/workspaces/Widget.qml").read_text(encoding="utf-8")
-        handler = re.search(r"onClicked:\s*\{(.*?)^                \}", source, re.S | re.M)
+        source = (ROOT / "shell/core/WorkspaceService.qml").read_text(encoding="utf-8")
+        handler = re.search(r"function activate\([^\n]+\{(.*?)^    \}", source, re.S | re.M)
         self.assertIsNotNone(handler)
         result = subprocess.run(  # noqa: S603 - resolved node, local QML handler in isolated context
             [NODE, "-e", """
@@ -73,10 +73,15 @@ class WorkspaceTests(unittest.TestCase):
                 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
                 const calls = [];
                 vm.runInNewContext('(function () {' + input.handler + '})()', {
-                    widget: {screen: {name: input.screen}},
-                    modelData: {number: 3},
-                    workspace: input.existing ? {activate: () => calls.push('activate')} : null,
-                    I3: {dispatch: command => calls.push(command)},
+                    output: input.screen,
+                    entry: {number: 3, workspace: input.existing ? {name: '3: web'} : null},
+                    I3: {
+                        workspaces: {values: [
+                            {name: '3: web', monitor: {name: 'HDMI-1'}, activate: () => calls.push('remote')},
+                            {name: '3: web', monitor: {name: 'DP-1'}, activate: () => calls.push('activate')},
+                        ]},
+                        dispatch: command => calls.push(command),
+                    },
                 }, {timeout: 1000});
                 console.log(JSON.stringify(calls));
             """],

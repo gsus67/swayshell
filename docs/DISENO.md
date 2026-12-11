@@ -1,11 +1,10 @@
 # Diseño de swayshell
 
-La barra usará Quickshell y mostrará islas redondeadas y translúcidas con
-Catppuccin Mocha. La distribución objetivo es Fedora 45 con Sway y el paquete
-oficial de Quickshell. La fase 0 vive en `tests/smoke/`. La arquitectura de
-producción queda para fases posteriores.
+La barra usa Quickshell sobre Sway. La distribución objetivo es Fedora 45
+con el paquete oficial de Quickshell. La barra y los paneles usan controles
+planos, tipografía monoespaciada y bordes finos del color de acento.
 
-## Estructura objetivo
+## Estructura
 
 ```text
 bin/swayshellctl
@@ -62,7 +61,7 @@ módulo de actualizaciones.
 `bin/swayshellctl` es una herramienta de gestión externa a la interfaz.
 Usa la biblioteca estándar de Python y pone la validación
 y gestión de archivos en `lib/swayshell/`. Expone `list`, `move`, `enable`, `disable`,
-`set lang`, `apply`, `doctor` y `restart`. `doctor` comprueba el paquete, la sesión, la
+`set lang`, `appearance`, `apply`, `doctor` y `restart`. `doctor` comprueba el paquete, la sesión, la
 configuración y el IPC. `restart` reinicia el servicio systemd del usuario.
 
 `apply` serializa cambios, valida el candidato y conserva la última copia
@@ -76,6 +75,68 @@ La CLI y el singleton `I18n` comparten los catálogos JSON de `i18n/`.
 La configuración resuelta incluye `lang`, que la barra observa para actualizar
 los textos y el calendario. Los estados escritos por versiones anteriores
 usan español, igual que una clave de idioma inválida.
+
+## Tema común
+
+Con `"theme": {"source": "swayshell"}` (predeterminado), crea
+`${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/theme.json`. Basta con añadir
+los campos que quieras cambiar.
+
+```json
+{"base": "#202632", "text": "#f5f0eb", "accent": "#a6e3a1", "font": "monospace"}
+```
+
+Los colores admitidos son `base`, `surface`, `text`, `muted`, `accent`,
+`warning` y `critical`. Usa seis dígitos hexadecimales en formato `#RRGGBB`.
+También puedes definir `font` e `iconFont` (nombres de familia con letras ASCII,
+dígitos, espacios o guiones, hasta 64 caracteres), `radius` (0–48 px) y
+`spacing` (2–24 px). `bar.iconFont` tiene prioridad sobre `iconFont` de la
+paleta. Al editar o retirar el archivo, la barra y los paneles se actualizan
+en vivo. Los campos ausentes o inválidos usan la paleta de fábrica.
+Con `"theme": {"source": "builtin"}` se usa directamente la paleta de fábrica.
+
+Selecciona `"theme": {"source": "omarchy"}` para importar colores de
+`${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current/theme/colors.toml`
+o, si ahí no hay colores utilizables, de
+`~/.config/omarchy/current/theme/colors.toml`. Se admiten asignaciones planas
+`clave = "#RRGGBB"`, valores entre comillas simples o dobles y comentarios
+con `#`. Se usan `background`, `color0`, `foreground`, `color15`, `accent`,
+`color3` y `color1`, respectivamente para los siete colores de la paleta.
+Un TOML con sintaxis fuera de ese formato o claves duplicadas se descarta.
+El nombre de tema antiguo `"catppuccin-mocha"` conserva la importación de
+primer plano y acento al aplicar, cuando `bar.look` es `omarchy` y el modo es oscuro.
+
+`bar.panelMode` selecciona la paleta base `dark` (predeterminada) o `light`.
+`bar.accent` admite `auto` (el acento de la paleta), `blue`, `green`, `orange`,
+`pink`, `purple` o un color `#RRGGBB`. Los nombres tienen un tono por modo.
+Un valor inválido genera un aviso y usa el predeterminado.
+Tras editar `config.json`, ejecuta `swayshellctl apply`. También puedes
+guardar el modo y el acento desde Apariencia o con
+`swayshellctl appearance panelMode light` y `swayshellctl appearance accent blue`.
+
+La instalación escribe los colores `client.*` en el bloque gestionado de la
+configuración personal de Sway. Después de cambiar la apariencia, ejecuta
+`swayshellctl apply` para refrescar ese bloque. El borde enfocado usa el
+acento y el urgente usa `critical`. Ejecuta `swaymsg reload` para leer los
+colores actualizados o para recuperar los anteriores tras desinstalar.
+
+- `Theme` lee la paleta de fábrica y observa las paletas activas con `FileView`.
+- El lector de paleta valida campos y permite el subconjunto de TOML usado por Omarchy.
+- El resolvedor de módulos coloca las pastillas en las secciones que ya usa el arrastre.
+- El script de Sway valida cada RGB antes de escribir comandos en el bloque que retira el instalador.
+
+Importa `qs.core` y, si necesitas controles compartidos, `qs.ui`. Un widget que
+extiende `BarModule` hereda el estilo de la barra. Usa `IconButton` para botones,
+`ListRow` para etiquetas y valores, y `ThemedSlider` para niveles. `PanelHost`
+dibuja el fondo y el borde del panel. El contenido del panel debe dejar un margen
+`Theme.spacing` y puede usar `Theme.surface` para resaltar una selección.
+
+Vincula el texto normal a `Theme.text`, `Theme.fontFamily` y `Theme.bodyFontSize`.
+Para etiquetas secundarias usa `Theme.muted`, `Theme.labelFontSize` y
+`Font.AllUppercase`. Para elementos activos usa `Theme.accent` y
+`Theme.accentText`. Si dibujas un control propio, sus bordes usan
+`Theme.borderWidth`, `Theme.accent` y `Theme.radius`. Obtén los glifos mediante
+`Icons.glyph()` y muestra traducciones con `I18n.t()`.
 
 ## Seguridad
 

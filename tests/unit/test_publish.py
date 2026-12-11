@@ -216,7 +216,7 @@ class PublishTests(unittest.TestCase):
             self.assertEqual(CLI["main"](), 0)
             path = state_root / "swayshell/resolved.json"
             runtime = load_json(path)
-            self.assertEqual(set(runtime["modules"]), {"clock", "workspaces"})
+            self.assertEqual(set(runtime["modules"]), {"clock", "workspaces", "settings"})
             self.assertFalse((self.root / "config/swayshell/config.json").exists())
             first = path.read_bytes()
             self.assertEqual(CLI["main"](), 0)

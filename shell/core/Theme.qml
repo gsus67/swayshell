@@ -1,30 +1,53 @@
 pragma Singleton
 import QtQuick
+import QtCore
 import Quickshell
+import Quickshell.Io
+import "Resolved.js" as Resolved
 
 Singleton {
+    id: theme
+
     property var palette: ({})
+    property string source: ""
     property string iconSet: "auto"
     // Exact installed family; bar.iconFont wins over the theme's, empty means auto.
-    property string iconFont: ""
+    property string configuredIconFont: ""
+    readonly property string iconFont: configuredIconFont || livePalette.iconFont || palette.iconFont || ""
     property string barLook: "omarchy"
     property var omarchyColors: ({})
     property string barStyle: "islands"
     property real barOpacity: 1.0
     property real panelOpacity: 1.0
     property string barColor: ""
+    property var background: null
+    property string panelMode: "dark"
+    property string accentChoice: "auto"
+    readonly property bool light: panelMode === "light"
+    readonly property var bundled: bundledPalette(bundledFile.text())
+    readonly property var namedAccents: bundled.namedAccents ?? ({})
+    readonly property var accentOptions: ["auto", ...Object.keys(namedAccents)]
+    readonly property color clear: "transparent"
+    readonly property int borderWidth: 1
     // Config uses CSS #RRGGBBAA; QML color strings use #AARRGGBB.
-    readonly property color barTint: barColor.length === 9
-        ? "#" + barColor.slice(7, 9) + barColor.slice(1, 7) : (barColor || base)
+    readonly property color black: "#000000"
+    readonly property color white: "#ffffff"
+    readonly property color barTint: background !== null
+        ? (background.color === "auto" ? base : background.color === "black" ? black : background.color)
+        : barColor.length === 9 ? "#" + barColor.slice(7, 9) + barColor.slice(1, 7) : (barColor || base)
     readonly property bool omarchy: barLook === "omarchy"
-    readonly property color barForeground: omarchy ? (omarchyColors.foreground ?? "#e8eff7") : text
-    readonly property color barAccent: omarchy ? (omarchyColors.accent ?? "#ffffff") : accent
-    readonly property color barHover: omarchy
-        ? Qt.rgba(barForeground.r, barForeground.g, barForeground.b, 0.10) : surface
-    readonly property color barBackground: omarchy ? "transparent"
+    readonly property color barForeground: text
+    readonly property color barAccent: accent
+    readonly property color barHover: Qt.rgba(text.r, text.g, text.b, 0.15)
+    readonly property color barBackground: background !== null
+        ? Qt.rgba(barTint.r, barTint.g, barTint.b, background.mode === "solid" ? 1 : background.mode === "glass" ? 0.5 : 0)
+        : omarchy ? (light ? base : clear)
         : Qt.rgba(barTint.r, barTint.g, barTint.b, barTint.a * barOpacity)
     readonly property color panelBackground: Qt.rgba(base.r, base.g, base.b, panelOpacity)
-    readonly property bool flatBar: omarchy || barStyle === "flat"
+    readonly property bool flatBar: barStyle === "plano" || barStyle === "flat" || (barStyle === "islands" && omarchy)
+    readonly property int barRadius: barStyle === "gotas" ? Math.floor(barHeight / 2) : radius
+    readonly property int barBorderWidth: flatBar ? 0 : borderWidth
+    readonly property color barBorder: accent
     property int barHeight: 26
     readonly property int controlHeight: omarchy ? barHeight : Math.max(16, barHeight - 4)
     readonly property int barPadding: omarchy ? 8 : Math.max(2, Math.round(spacing / 2))
@@ -38,23 +61,138 @@ Singleton {
     readonly property int workspaceMarkerSize: omarchy ? 10 : 0
     readonly property real workspaceInactiveOpacity: omarchy ? 0.60 : 1
     readonly property real workspaceAbsentOpacity: omarchy ? 1 : 0.45
-    readonly property string barFontFamily: omarchy ? "monospace" : fontFamily
-    readonly property int barRadius: flatBar ? 0 : Math.min(radius, Math.round(barHeight / 3))
-    readonly property int controlRadius: omarchy ? 0 : Math.min(itemRadius, Math.round(controlHeight / 3))
-    readonly property int itemRadius: radius
+    readonly property string barFontFamily: fontFamily
     readonly property int panelGap: flatBar ? 0 : spacing
 
-    readonly property color base: palette.base ?? "transparent"
-    readonly property color surface: palette.surface ?? "transparent"
-    readonly property color text: palette.text ?? "white"
-    readonly property color muted: palette.muted ?? text
-    readonly property color accent: palette.accent ?? text
-    readonly property color accentText: palette.accentText ?? "black"
-    readonly property color warning: palette.warning ?? accent
-    readonly property color critical: palette.critical ?? warning
-    readonly property int radius: palette.radius ?? 12
-    readonly property int spacing: palette.spacing ?? 8
-    readonly property string fontFamily: palette.font ?? "sans-serif"
+    readonly property color base: tone("base", light ? white : black)
+    readonly property color surface: tone("surface", base)
+    readonly property color text: (!light && !source && omarchy ? omarchyColors.foreground : undefined)
+        ?? tone("text", light ? black : white)
+    readonly property color muted: tone("muted", text)
+    readonly property color accent: accentColor()
+    readonly property color accentText: luminance(accent) > 0.179 ? black : white
+    readonly property color warning: tone("warning", text)
+    readonly property color critical: tone("critical", text)
+    readonly property int radius: livePalette.radius ?? palette.radius ?? 0
+    readonly property int spacing: livePalette.spacing ?? palette.spacing ?? bundled.spacing ?? 8
+    readonly property string fontFamily: livePalette.font ?? palette.font ?? "monospace"
+    readonly property int bodyFontSize: 13
+    readonly property int labelFontSize: 11
+    readonly property int glyphMeasureSize: 64
+    readonly property int rowHeight: 28
+    readonly property int clockPanelWidth: 280
+    readonly property int audioPanelWidth: 340
+    readonly property int powerPanelWidth: 360
+    readonly property int quickSettingsWidth: 390
+    readonly property int quickSettingsMaxHeight: 440
+    readonly property int networkPanelWidth: 380
+    readonly property int networkPanelMaxHeight: 540
+    readonly property int audioMarkerSize: 12
+    readonly property int sliderHeight: 24
+    readonly property int sliderTrackHeight: 3
+    readonly property int sliderHandleSize: 11
+    readonly property real disabledControlOpacity: 0.55
+    readonly property int fieldWidth: 200
+    // Start menu dimensions follow the body font and the theme's spacing.
+    readonly property int menuTextLimit: 160
+    readonly property int menuWidth: Math.round(bodyFontSize * 23)
+    readonly property int menuWideWidth: Math.round(bodyFontSize * 40)
+    readonly property int menuFallbackHeight: Math.round(bodyFontSize * 42)
+    readonly property real menuMaxHeightRatio: 0.9
+    readonly property int menuPadding: spacing + Math.round(bodyFontSize / 3)
+    readonly property int menuRowInset: spacing
+    readonly property int menuHeaderHeight: bodyFontSize + 2 * spacing
+    readonly property int menuRowHeight: Math.max(Math.round(bodyFontSize * 3.8), bodyFontSize + 2 * spacing)
+    readonly property int menuDetailGap: Math.round(spacing / 3)
+    readonly property int menuDetailHeight: Math.max(Math.round(bodyFontSize * 4.45), bodyFontSize + labelFontSize + 2 * spacing + menuDetailGap)
+    readonly property int menuDividerHeight: Math.round(bodyFontSize * 1.3)
+    readonly property int menuRowSpacing: Math.round(spacing / 2)
+    readonly property int menuSectionSpacing: spacing
+    readonly property int menuMinHeight: 2 * menuPadding + menuHeaderHeight + menuSectionSpacing + menuRowHeight
+
+    readonly property string home: Quickshell.env("HOME") || StandardPaths.writableLocation(StandardPaths.HomeLocation)
+    readonly property string configHome: absoluteHome("XDG_CONFIG_HOME", ".config")
+    readonly property string stateHome: absoluteHome("XDG_STATE_HOME", ".local/state")
+    readonly property var statePalette: Resolved.omarchyPalette(omarchyState.text())
+    readonly property var livePalette: source === "swayshell" ? Resolved.paletteOverrides(localFile.text())
+        : source === "omarchy" ? (Object.keys(statePalette).length ? statePalette : Resolved.omarchyPalette(omarchyConfig.text()))
+        : ({})
+
+    // The bundled palette supplies the same defaults and named accents used by Sway.
+    FileView {
+        id: bundledFile
+        path: Quickshell.shellPath("../themes/catppuccin-mocha.json")
+        blockLoading: true
+        printErrors: false
+    }
+
+    component PaletteFile: FileView {
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+    }
+
+    component OmarchyFile: PaletteFile {
+        id: colors
+        required property string directory
+        path: directory ? directory + "/theme/colors.toml" : ""
+
+        // Omarchy replaces the whole theme directory before writing this marker.
+        property FileView marker: FileView {
+            path: colors.directory ? colors.directory + "/theme.name" : ""
+            printErrors: false
+            watchChanges: true
+            onFileChanged: colors.reload()
+        }
+    }
+
+    PaletteFile {
+        id: localFile
+        path: theme.source === "swayshell" ? theme.configHome + "/swayshell/theme.json" : ""
+    }
+
+    OmarchyFile {
+        id: omarchyState
+        directory: theme.source === "omarchy" ? theme.stateHome + "/omarchy/current" : ""
+    }
+
+    OmarchyFile {
+        id: omarchyConfig
+        directory: theme.source === "omarchy" ? theme.home + "/.config/omarchy/current" : ""
+    }
+
+    function absoluteHome(variable: string, fallback: string): string {
+        const value = Quickshell.env(variable) || "";
+        return value.startsWith("/") ? value : home + "/" + fallback;
+    }
+
+    function bundledPalette(value: string): var {
+        try {
+            const data = JSON.parse(value);
+            return Resolved.object(data) ? data : {};
+        } catch (error) {
+            return {};
+        }
+    }
+
+    function tone(key: string, fallback: color): color {
+        const baseTone = light ? bundled.light?.[key] : (palette[key] ?? bundled[key]);
+        return livePalette[key] ?? (baseTone || fallback);
+    }
+
+    function accentColor(): color {
+        if (Resolved.rgbColor(accentChoice))
+            return accentChoice;
+        if (Resolved.own(namedAccents, accentChoice))
+            return namedAccents[accentChoice][light ? 1 : 0];
+        return (!light && !source && omarchy ? omarchyColors.accent : undefined)
+            ?? tone("accent", text);
+    }
+
+    function luminance(value: color): real {
+        const linear = value => value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
+        return 0.2126 * linear(value.r) + 0.7152 * linear(value.g) + 0.0722 * linear(value.b);
+    }
 
     function barControlWidth(contentWidth: real, hasIcon: bool, hasLabel: bool, workspace: bool): real {
         if (!omarchy)

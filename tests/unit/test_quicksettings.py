@@ -130,7 +130,7 @@ ShellRoot {
     property bool wifiHardware: false
     property var calls: []
     property int opens: 0
-    property int phase: 0
+    property int phase: -1
     property double dragCheckedAt: 0
     readonly property var services: ({network: network, bluetooth: bluetooth, nightlight: nightlight,
         audio: audio, battery: battery, power: power})
@@ -203,13 +203,7 @@ ShellRoot {
     }
     QtObject {
         id: power
-        property bool busy: false
-        property string armedAction: ""
-        property string message: ""
-        function can(action) { return root.hardware && action !== "poweroff"; }
-        function arm(action) { armedAction = action; root.record("arm:" + action); }
-        function execute(action) { armedAction = ""; root.record("execute:" + action); }
-        function cancel() { armedAction = ""; root.record("cancel"); }
+        function can(action) { return true; }
     }
 
     Item {
@@ -272,12 +266,21 @@ ShellRoot {
     function verify() {
         const widget = primary.item?.widget;
         const settings = widget?.quickSettings;
-        if (phase === 0 && settings?.brightness?.available && settings.widgets === 2) {
+        if (phase === -1 && settings?.brightness && settings.widgets === 2) {
+            require(!settings.hasControls && !primary.item.wanted && !primary.item.visible,
+                "el icono debe ocultarse sin controles aunque haya energía");
+            primary.item.openPanel();
+            widget.togglePanel();
+            require(opens === 0 && !panel.item, "sin controles no se abre el panel");
+            phase++;
+        } else if (phase === 0 && settings?.brightness?.available && settings.widgets === 2) {
             require(settings === second.item.widget.quickSettings, "servicios compartidos entre widgets");
             widget.togglePanel();
             require(opens === 1 && panel.item, "apertura por ModuleHost");
-            for (const name of ["wifi", "bluetooth", "nightlight", "volume", "battery", "lock", "logout", "poweroff"])
+            for (const name of ["wifi", "bluetooth", "nightlight", "volume", "battery"])
                 require(!find(panel.item, name).visible, "control ausente visible: " + name);
+            for (const name of ["lock", "logout", "poweroff"])
+                require(!find(panel.item, name), "acción de energía presente: " + name);
             require(!find(panel.item, "output"), "se ofreció la salida de audio ficticia");
             require(find(panel.item, "brightness").visible, "debe mostrar brillo válido");
             hardware = true;
@@ -286,14 +289,10 @@ ShellRoot {
             require(!find(panel.item, "wifi").visible, "Wi-Fi sin adaptador");
             wifiHardware = true;
             for (const name of ["wifi", "bluetooth", "nightlight", "volume", "output",
-                                "brightness", "battery", "lock", "logout"])
+                                "brightness", "battery"])
                 require(find(panel.item, name).visible, "control disponible oculto: " + name);
-            require(!find(panel.item, "poweroff").visible, "acción sin herramienta");
-            for (const name of ["wifi", "bluetooth", "nightlight", "lock", "logout"])
+            for (const name of ["wifi", "bluetooth", "nightlight"])
                 find(panel.item, name).clicked();
-            require(power.armedAction === "logout" && !calls.includes("execute:logout"), "primera pulsación confirma");
-            find(panel.item, "logout").clicked();
-            find(panel.item, "logout").clicked();
             const device = find(panel.item, "output");
             require(device.text === "<b>USB</b>" && device.contentItem.textFormat === Text.PlainText,
                 "nombre de salida saneado y de texto plano");
@@ -333,10 +332,9 @@ ShellRoot {
             panel.active = false;
             phase++;
         } else if (phase === 8 && !settings.brightness.dragging && settings.brightness.busy) {
-            require(power.armedAction === "", "cerrar cancela confirmación");
             require(nightlight.active && settings.running, "cerrar mantiene la luz nocturna");
             require(JSON.stringify(calls) === JSON.stringify(["wifi:true", "bluetooth", "nightlight",
-                "execute:lock", "arm:logout", "execute:logout", "arm:logout", "output", "volume:0.64", "cancel"]),
+                "output", "volume:0.64"]),
                 "acciones: " + calls);
             second.active = false;
             require(settings.widgets === 1 && settings.running, "quitar una pantalla conserva servicios");

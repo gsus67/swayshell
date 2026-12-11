@@ -265,6 +265,10 @@ class NetworkRunnerTests(unittest.TestCase):
                 const state = {
                     Model: model, moduleEnabled: true, available: false, wifiEnabled: false,
                     statusKey: '', reportedState: '', errorKey: '', devices: [], networks: [], profiles: [],
+                    wiredProfiles: [], activeHotspot: null, hotspotShareable: false, hotspotCredentials: null,
+                    startingHotspot: null, pendingIpv4: null, qrSvg: '', qrProcess: {input: ''},
+                    activeQuery: ['--fields', 'NAME,UUID,TYPE,STATE,ACTIVE-PATH', 'connection', 'show', '--active'],
+                    activeUuidQuery: ['--fields', 'UUID', 'connection', 'show', '--active'],
                     task: '', output: '', remaining: 0, failed: false, manualScan: false,
                     initialized: true, discarding: false,
                     process: {running: false, processId: 123, command: [], signal: value => signals.push(value)},
@@ -301,6 +305,7 @@ class NetworkRunnerTests(unittest.TestCase):
             reply(0, 'wlan0:wifi:connected:cafe\\n'); commands.push(process.command.slice(8));
             reply(0, 'cafe:aabbccdd-1111-2222-3333-444444444444:802-11-wireless\\n');
             commands.push(process.command.slice(8));
+            reply(0, ''); commands.push(process.command.slice(8));
             reply(0, 'yes:cafe:80:WPA2\\n');
             result = {commands, available, busy, signal: networks[0].signal, deadline: deadline.running};
         """)
@@ -308,6 +313,7 @@ class NetworkRunnerTests(unittest.TestCase):
             ["--fields", "STATE", "general", "status"], ["radio", "wifi"],
             ["--fields", "DEVICE,TYPE,STATE,CONNECTION", "device", "status"],
             ["--fields", "NAME,UUID,TYPE", "connection", "show"],
+            ["--fields", "NAME,UUID,TYPE,STATE,ACTIVE-PATH", "connection", "show", "--active"],
             ["--fields", "ACTIVE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "no"],
         ], "available": True, "busy": False, "signal": 80, "deadline": False})
 
@@ -357,6 +363,7 @@ class NetworkRunnerTests(unittest.TestCase):
                 refresh(false); reply(0, 'connected\\n'); reply(0, 'enabled\\n');
                 reply(0, 'wlan0:wifi:connected:cafe\\n');
                 reply(0, 'cafe:aabbccdd-1111-2222-3333-444444444444:802-11-wireless\\n');
+                reply(0, '');
                 reply(0, 'yes:cafe:' + signal + ':WPA2\\n');
             }
             cycle(80);
@@ -390,6 +397,47 @@ class NetworkRunnerTests(unittest.TestCase):
             abort('network.timeout');
             result = {available, busy, signals, deadline: deadline.running};
         """), {"available": False, "busy": False, "signals": [], "deadline": False})
+
+    def test_ipv4_apply_runs_modify_then_reactivate_and_stops_on_failure(self):
+        uuid = "aabbccdd-1111-2222-3333-444444444444"
+        cfg = ("{addressEdited: true, method: 'manual', address: '192.168.1.20/24', gateway: '192.168.1.1', "
+               "dnsEdited: true, dnsMode: 'cloudflare', dns: ''}")
+        setup = f"available = true; profiles = [{{name: 'cafe', uuid: '{uuid}'}}];"
+        ok = self.scenario(setup + f"""
+            applyIpv4('{uuid}', {cfg});
+            const first = process.command.slice(8);
+            reply(0, '{uuid}\\n');
+            const second = process.command.slice(8);
+            reply(0, '');
+            const third = process.command.slice(8);
+            reply(0, '{uuid}\\n');
+            const fourth = process.command.slice(8);
+            reply(0, '');
+            result = {{first, second, third, fourth, task}};
+        """)
+        self.assertEqual(ok["first"], ["--fields", "UUID", "connection", "show", "--active"])
+        self.assertEqual(ok["second"], ["connection", "modify", "uuid", uuid,
+            "ipv4.method", "manual", "ipv4.addresses", "192.168.1.20/24", "ipv4.gateway", "192.168.1.1",
+            "ipv4.dns", "1.1.1.1,1.0.0.1", "ipv4.ignore-auto-dns", "yes"])
+        self.assertEqual(ok["third"], ok["first"])
+        self.assertEqual(ok["fourth"], ["connection", "up", "uuid", uuid])
+        self.assertEqual(ok["task"], "status")  # successful chain ends with a normal refresh
+
+        failed = self.scenario(setup + f"""
+            applyIpv4('{uuid}', {cfg});
+            reply(0, '{uuid}\\n');
+            reply(8, '');
+            result = {{task, errorKey, busy}};
+        """)
+        self.assertEqual(failed, {"task": "", "errorKey": "network.action_failed", "busy": False})
+
+        for bad_uuid, bad_cfg in [("unknown", cfg), (uuid, "{addressEdited: true, method: 'manual', address: '10.0.0.1', gateway: 'x'}")]:
+            with self.subTest(bad_uuid=bad_uuid, bad_cfg=bad_cfg):
+                refused = self.scenario(setup + f"""
+                    applyIpv4('{bad_uuid}', {bad_cfg});
+                    result = {{busy, command: process.command.slice()}};
+                """)
+                self.assertEqual(refused, {"busy": False, "command": []})
 
     def test_profile_activation_uses_only_a_known_valid_uuid(self):
         self.assertEqual(self.scenario("""

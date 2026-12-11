@@ -1,8 +1,20 @@
 {
   "version": 1,
   "lang": "es",
-  "theme": "catppuccin-mocha",
-  "bar": {"position": "top", "height": 26, "margin": 4, "look": "omarchy", "style": "islands", "iconSet": "auto", "opacity": 1.0, "panelOpacity": 1.0},
+  "theme": {"source": "swayshell"},
+  "bar": {
+    "position": "top",
+    "height": 26,
+    "margin": 4,
+    "look": "omarchy",
+    "style": "plano",
+    "background": {"mode": "transparent", "color": "auto"},
+    "groups": [],
+    "iconSet": "auto",
+    "panelOpacity": 1.0,
+    "panelMode": "dark",
+    "accent": "auto"
+  },
   "layout": {
     "left": [["workspaces"]],
     "center": [["clock"]],

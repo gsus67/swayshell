@@ -1,0 +1,268 @@
+"""Envoltorio: ejecuta los tests node del módulo about y comprueba i18n y module.json."""
+
+import json
+import os
+import runpy
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+ABOUT = ROOT / "shell" / "modules" / "about"
+QS = shutil.which("quickshell") or shutil.which("qs")
+
+
+def _keys(path: Path) -> set[str]:
+    return set(json.loads(path.read_text(encoding="utf-8")).keys())
+
+
+class AboutModuleTests(unittest.TestCase):
+    def test_node_suites(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node no disponible")
+        for name in ("keybindings.test.js", "about.test.js"):
+            with self.subTest(suite=name):
+                # Binario node de shutil.which, lista fija, sin shell ni entrada externa.
+                result = subprocess.run(  # noqa: S603
+                    [node, str(ROOT / "tests" / "unit" / name)],
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+
+    def test_module_manifest(self):
+        manifest = json.loads((ABOUT / "module.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["id"], "about")
+        self.assertEqual(manifest["schema"], 1)
+        self.assertFalse(manifest["defaultEnabled"])
+        for field in ("widget", "panel", "nameKey"):
+            self.assertIn(field, manifest)
+        for qml in (manifest["widget"], manifest["panel"]):
+            self.assertTrue((ABOUT / qml).is_file(), qml)
+
+    def test_i18n_parity_for_about_keys(self):
+        es = {k for k in _keys(ROOT / "i18n" / "es.json") if k.startswith(("about.", "module.about."))}
+        en = {k for k in _keys(ROOT / "i18n" / "en.json") if k.startswith(("about.", "module.about."))}
+        self.assertTrue(es, "no hay claves about.* en es.json")
+        self.assertEqual(es, en)
+
+    def test_qml_i18n_literals_exist(self):
+        import re
+
+        es = _keys(ROOT / "i18n" / "es.json")
+        pattern = re.compile(r'I18n\.t\("((?:about|module\.about)\.[a-z_.]+)"')
+        used: set[str] = set()
+        for qml in ABOUT.glob("*.qml"):
+            used.update(pattern.findall(qml.read_text(encoding="utf-8")))
+        self.assertTrue(used)
+        self.assertEqual(used - es, set())
+
+
+class SwayIncludesTests(unittest.TestCase):
+    def setUp(self):
+        self.expand = runpy.run_path(str(ABOUT / "read_sway_config.py"))["expand_config"]
+
+    def test_preserves_include_order_and_reads_relative_to_the_active_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / "user" / "config"
+            config.parent.mkdir()
+            snippet_dir = root / "system" / "snippets"
+            snippet_dir.mkdir(parents=True)
+            (config.parent / "snippets").symlink_to(snippet_dir, target_is_directory=True)
+            (snippet_dir / "10.conf").write_text("set $mod Mod4\ninclude ../nested.conf\n")
+            (snippet_dir / "20.conf").write_text("bindsym $mod+t exec default\n")
+            (snippet_dir.parent / "nested.conf").write_text('mode "resize" {\n    bindsym t nop\n}\n')
+            keys_path = root / "config with spaces" / "keybindings.conf"
+            keys_path.parent.mkdir()
+            keys_path.write_text("bindsym $mod+t exec generated\n")
+            text = f"include snippets/*.conf\nbindsym $mod+t exec user\ninclude '{keys_path}'\n"
+            config.symlink_to(snippet_dir.parent / "config")
+            result = self.expand(text, config, keys_path)
+            self.assertTrue(result["managed"])
+            self.assertEqual(result["config"].splitlines(), ["set $mod Mod4", 'mode "resize" {',
+                             "    bindsym t nop", "}", "bindsym $mod+t exec default", "bindsym $mod+t exec user"])
+
+    def test_dynamic_include_is_refused_and_missing_managed_include_is_read_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with self.assertRaisesRegex(ValueError, "dynamic include"):
+                self.expand("include $(echo example)", root / "config", root / "keys.conf")
+            self.assertFalse(self.expand("include keys.conf", root / "config", root / "keys.conf")["managed"])
+
+
+@unittest.skipUnless(QS, "Quickshell requerido para comprobar Acerca de")
+class AboutUiTests(unittest.TestCase):
+    def run_probe(self, root, config, qml):
+        for name in ("ui", "core"):
+            if not (root / name).exists():
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+        (root / "shell.qml").write_text(qml)
+        environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                       "XDG_RUNTIME_DIR": str(root), "XDG_CONFIG_HOME": str(config), "XDG_CACHE_HOME": str(root)}
+        environment.pop("WAYLAND_DISPLAY", None)
+        result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+            [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
+            capture_output=True, text=True, timeout=10,
+        )
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign", "Cannot assign"):
+            self.assertNotIn(error, output)
+        return output
+
+    def test_system_info_generates_only_the_missing_fastfetch_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "modules").symlink_to(ROOT / "shell/modules", target_is_directory=True)
+            existing = root / "existing" / "fastfetch.jsonc"
+            existing.parent.mkdir()
+            previous = b'// Personal\n{"logo":"none"}\n'
+            existing.write_bytes(previous)
+            (root / "blocked" / "fastfetch.jsonc").mkdir(parents=True)
+            self.run_probe(root, root, SYSTEM_PROBE)
+            self.assertEqual(existing.read_bytes(), previous)
+            self.assertTrue((root / "blocked" / "fastfetch.jsonc").is_dir())
+            generated = (root / "missing" / "nested" / "fastfetch.jsonc").read_text().split("\n", 1)[1]
+            self.assertIn("kernel", json.loads(generated)["modules"])
+
+    def test_shortcut_keyboard_draft_cancel_and_confirm_conflict(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            about = root / "modules/about"
+            shutil.copytree(ABOUT, about, ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(ROOT / "shell/core", root / "core")
+            panel = about / "Panel.qml"
+            panel.write_text(panel.read_text().replace("    id: panel", "    id: panel\n    property alias editor: keys"))
+            (about / "read_sway_config.py").write_text(
+                "import json\nprint(json.dumps({'managed': True, 'config': "
+                "'bindsym Mod4+x exec selected\\nbindsym Mod4+Shift+t exec existing'}))\n"
+            )
+            reloader = root / "swaymsg"
+            reloader.write_text("#!/usr/bin/python3\nimport sys\nassert sys.argv[1:] == ['reload']\n")
+            reloader.chmod(0o700)
+            editor = root / "core/KeybindingsService.qml"
+            editor.write_text(editor.read_text().replace('"/usr/bin/swaymsg"', json.dumps(str(reloader))))
+            keys = root / "swayshell" / "keybindings.conf"
+            keys.parent.mkdir()
+            keys.touch()
+            output = self.run_probe(root, root, SHORTCUT_PROBE)
+            self.assertIn("SHORTCUT_PASSED", output)
+            self.assertEqual(keys.read_text().splitlines()[-3:],
+                             ["unbindsym Mod4+x", "unbindsym Mod4+Shift+t", "bindsym Mod4+Shift+t exec selected"])
+
+
+SYSTEM_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/about" as About
+
+ShellRoot {
+    readonly property string root: Quickshell.env("XDG_CONFIG_HOME")
+    SystemInfoService { id: missing; configDir: root + "/missing/nested" }
+    SystemInfoService { id: existing; configDir: root + "/existing" }
+    SystemInfoService { configDir: root + "/blocked" }
+    About.Panel { id: panel; settings: ({}); services: ({}); screen: null; width: 360; height: 250 }
+    Timer {
+        running: true
+        repeat: true
+        interval: 60
+        property int ticks: 0
+
+        onTriggered: {
+            if (++ticks === 1) panel.view = "system";
+            if (ticks === 2) panel.view = "shortcuts";
+            if (ticks > 4 && missing.configReady && existing.configReady && missing.memory > 0) {
+                Qt.quit();
+            } else if (ticks > 45) {
+                console.error("About timed out", missing.configReady, existing.configReady, missing.memory);
+                Qt.exit(1);
+            }
+        }
+    }
+}
+"""
+
+SHORTCUT_PROBE = """
+import QtQuick
+import QtTest
+import Quickshell
+import "modules/about" as About
+
+ShellRoot {
+    FloatingWindow {
+        implicitWidth: 360
+        implicitHeight: 400
+        About.Panel {
+            id: panel
+            anchors.fill: parent
+            settings: ({})
+            services: ({})
+            screen: null
+            Component.onCompleted: view = "shortcuts"
+        }
+        TestEvent { id: events }
+        Timer {
+            interval: 40
+            repeat: true
+            running: true
+            property int step: 0
+            property int ticks: 0
+
+            function expect(condition, description) {
+                if (condition) return true;
+                console.error(description, panel.editor.draft, panel.editor.messageKey);
+                Qt.exit(1);
+                return false;
+            }
+
+            onTriggered: {
+                const keys = panel.editor;
+                if (!expect(++ticks < 100, "Shortcut test timed out")) return;
+                if (!keys.editable) return;
+                if (step === 0) {
+                    keys.beginEdit(0);
+                    events.keyPress(Qt.Key_Meta, 0, 0);
+                    if (!expect(keys.draft === "", "Modifier selected before release")) return;
+                    events.keyRelease(Qt.Key_Meta, 0, 0);
+                    events.keyClick(Qt.Key_Shift, 0, 0);
+                    events.keyClick(Qt.Key_T, Qt.ControlModifier, 0);
+                    if (!expect(keys.draft === "Super + Shift", "Held modifiers were not ignored")) return;
+                    events.keyClick(Qt.Key_T, 0, 0);
+                    if (!expect(keys.draft === "Super + Shift + T", "Unexpected shortcut draft")) return;
+                    events.keyClick(Qt.Key_Escape, 0, 0);
+                    if (!expect(keys.editIndex < 0 && keys.draft === "", "Escape did not cancel the draft")) return;
+
+                    keys.beginEdit(0);
+                    events.keyClick(Qt.Key_Meta, 0, 0);
+                    events.keyClick(Qt.Key_Shift, 0, 0);
+                    events.keyClick(Qt.Key_T, 0, 0);
+                    keys.removeLast();
+                    if (!expect(keys.draft === "Super + Shift", "Removing the key changed modifiers")) return;
+                    events.keyClick(Qt.Key_T, 0, 0);
+                    events.keyClick(Qt.Key_Return, 0, 0);
+                    if (!expect(keys.pending !== null && keys.fileText === "", "Conflict was not deferred")) return;
+                    events.keyClick(Qt.Key_Right, 0, 0);
+                    events.keyClick(Qt.Key_Return, 0, 0);
+                    step++;
+                } else if (keys.messageKey === "about.keys.saved") {
+                    if (!expect(keys.bindings.length === 1 && keys.bindings[0].combo === "Mod4+Shift+t",
+                                "Effective binding was not replaced")) return;
+                    console.info("SHORTCUT_PASSED");
+                    Qt.quit();
+                }
+            }
+        }
+    }
+}
+"""
+
+
+if __name__ == "__main__":
+    unittest.main()

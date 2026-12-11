@@ -4,10 +4,23 @@
   "text": "#cdd6f4",
   "muted": "#a6adc8",
   "accent": "#cba6f7",
-  "accentText": "#1e1e2e",
   "warning": "#f9e2af",
-  "radius": 12,
   "spacing": 8,
-  "font": "sans-serif",
-  "critical": "#f38ba8"
+  "critical": "#f38ba8",
+  "light": {
+    "base": "#f8fafc",
+    "surface": "#dbe4ef",
+    "text": "#182333",
+    "muted": "#4f5c6f",
+    "accent": "#1d4ed8",
+    "warning": "#854000",
+    "critical": "#a01436"
+  },
+  "namedAccents": {
+    "blue": ["#89b4fa", "#1d4ed8"],
+    "green": ["#a6e3a1", "#166534"],
+    "orange": ["#fab387", "#9a3412"],
+    "pink": ["#f5c2e7", "#9d174d"],
+    "purple": ["#cba6f7", "#6b21a8"]
+  }
 }

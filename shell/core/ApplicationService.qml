@@ -12,16 +12,6 @@ Scope {
     readonly property bool launchPending: launchDeadline.running
     signal launchFinished(bool success)
 
-    function searchKey(text: string): string {
-        return text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-    }
-
-    function matching(query: string): var {
-        const words = searchKey(query).trim().split(/\s+/).filter(word => word !== "");
-        return words.length === 0 ? entries
-            : entries.filter(entry => words.every(word => entry.key.includes(word)));
-    }
-
     function launch(entry: var): void {
         if (launchPending || launcher.running)
             return;
@@ -81,10 +71,7 @@ Scope {
             try {
                 if (code !== 0 || status !== 0)
                     throw new Error();
-                apps.entries = JSON.parse(output.text).map(entry => {
-                    entry.key = apps.searchKey([entry.name, entry.generic].concat(entry.keywords).join(" "));
-                    return entry;
-                });
+                apps.entries = JSON.parse(output.text);
             } catch (error) {
                 apps.failed = true;
             }

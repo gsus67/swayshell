@@ -23,8 +23,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell.config import (
-    ConfigError, MAX_ORDER, SECTIONS, atomic_bytes, atomic_json, configured_language, identifier, load_json, migrate_config,
-    omarchy_colors, sync_directory, validate_config, xdg_dir,
+    APPEARANCE_KEYS, ConfigError, DEFAULT_THEME, MAX_ORDER, SECTIONS, atomic_bytes, atomic_json,
+    change_appearance, configured_language, identifier, load_json, migrate_config, omarchy_colors,
+    omarchy_palette_paths, sync_directory,
+    validate_config, xdg_dir,
 )
 from swayshell.i18n import LANGUAGES, argparse_messages, t, using_language
 from swayshell.manifest import discover, plain_text
@@ -151,8 +153,10 @@ def valid_runtime(path):
         bar = {key: value for key, value in data["bar"].items() if key != "omarchyColors"}
         if not {"height", "margin", "position"} <= bar.keys():
             raise ConfigError(t("cli.runtime_fields"))
-        validate_config({"version": data.get("version"), "lang": data.get("lang"),
-                         "bar": bar, "layout": data["layout"]})
+        config = {"version": data.get("version"), "lang": data.get("lang"), "bar": bar, "layout": data["layout"]}
+        if "themeSource" in data and data["themeSource"] != "":
+            config["theme"] = {"source": data["themeSource"]}
+        validate_config(config)
         for module_id, entry in data["modules"].items():
             identifier(module_id)
             if (not isinstance(entry, dict) or entry.get("id") != module_id
@@ -239,41 +243,47 @@ def publish(path, runtime, config_path, updated_config, executable, *, prepare=F
             raise
 
 
-def configuration(raw, defaults, config_dir, action, module_id=None, move=None, *, safe=False, lang=None):
+def configuration(raw, defaults, config_dir, action, module_id=None, move=None, *,
+                  safe=False, lang=None, appearance=(), toggles=()):
     roots = [ROOT / "shell/modules"]
     if not safe:
         roots.append(config_dir / "modules")
     modules, errors = discover(*roots)
-    changed = None
     validated = validate_config(raw, defaults)
+    changed = change_appearance(raw, appearance) if appearance else None
     if module_id is not None:
         requested_ids = [module_id] if isinstance(module_id, str) else module_id
-        requested_ids = [identifier(value) for value in requested_ids]
-        for value in requested_ids:
+        if action == "move":
+            value = identifier(requested_ids[0])
             if value not in modules:
                 raise ConfigError(f'{value}: {errors.get(value, t("resolve.unknown_module"))}')
-        # Preserve partial layouts and other explicit overrides in the user's file.
-        changed = deepcopy(raw)
-        changed.setdefault("version", 1)
-        if action == "move":
-            changed = move_module(changed, validated, modules, errors, requested_ids[0],
+            changed = move_module({**raw, "version": 1}, validated, modules, errors, value,
                                   defaults=defaults, **move)
-        for value in requested_ids if action != "move" else []:
-            changed.setdefault("modules", {}).setdefault(value, {})["enabled"] = action == "enable"
-        validated = validate_config(changed, defaults)
+        else:
+            toggles = [(value, action == "enable") for value in requested_ids]
     elif action == "set":
         changed = {**raw, "lang": lang}
-        validated["lang"] = lang
-    theme_path = ROOT / "themes" / f'{validated["theme"]}.json'
+    if toggles:
+        if changed is None:
+            changed = deepcopy(raw)
+        changed.setdefault("version", 1)
+        for value, enabled in toggles:
+            identifier(value)
+            if value not in modules:
+                raise ConfigError(f'{value}: {errors.get(value, t("resolve.unknown_module"))}')
+            changed.setdefault("modules", {}).setdefault(value, {})["enabled"] = enabled
+    if changed is not None:
+        validated = validate_config(changed, defaults)
+    theme = validated["theme"]
+    source = theme["source"] if isinstance(theme, dict) else ""
+    theme_path = ROOT / "themes" / f'{DEFAULT_THEME if source else theme}.json'
     if not theme_path.is_file():
         raise ConfigError(t("cli.unknown_theme"))
     runtime, report = resolve(validated, modules, errors, load_json(theme_path), package_installed)
-    if action != "list" and runtime["bar"]["look"] == "omarchy":
-        state_theme = xdg_dir("XDG_STATE_HOME", ".local/state").with_name("omarchy")
-        legacy_theme = Path.home() / ".config/omarchy"
-        colors_file = "current/theme/colors.toml"
-        colors = omarchy_colors(state_theme / colors_file) or omarchy_colors(legacy_theme / colors_file)
-        runtime["bar"] = {**runtime["bar"], "omarchyColors": colors}
+    runtime["themeSource"] = source
+    if not source and action != "list" and runtime["bar"]["look"] == "omarchy":
+        state_palette, config_palette = omarchy_palette_paths()
+        runtime["bar"] = {**runtime["bar"], "omarchyColors": omarchy_colors(state_palette) or omarchy_colors(config_palette)}
     return runtime, report, changed
 
 
@@ -339,6 +349,12 @@ def move_module(raw, validated, modules, errors, module_id, section, before=None
     def candidate(layout):
         changed = deepcopy(raw)
         changed["layout"] = deepcopy(layout)
+        if validated["bar"]["style"] == "gotas" and "groups" in validated["bar"]:
+            # Persist the pills shown during a move, including groups for unavailable add-ons.
+            groups = [[key for key in group if key not in known] for group in validated["bar"]["groups"]]
+            groups = [group for group in groups if group]
+            groups.extend(group for section in layout.values() for group in section if len(group) > 1)
+            changed.setdefault("bar", {})["groups"] = groups
         for key in list(changed.get("modules", {})):
             entry = changed["modules"][key]
             entry.pop("section", None)
@@ -404,7 +420,9 @@ def doctor(executable):
 def parse_args():
     parser = argparse.ArgumentParser(description=t("cli.description"))
     commands = parser.add_subparsers(dest="action", required=True)
-    commands.add_parser("list").add_argument("--json", action="store_true")
+    listing = commands.add_parser("list").add_mutually_exclusive_group()
+    listing.add_argument("--json", action="store_true")
+    listing.add_argument("--settings", action="store_true", help=t("cli.list_settings_help"))
     for action in ("enable", "disable"):
         commands.add_parser(action).add_argument("id", nargs="+")
     move = commands.add_parser("move")
@@ -416,16 +434,29 @@ def parse_args():
     placement.add_argument("--index", type=int)
     move.add_argument("--new-island", action="store_true",
                       help=t("cli.move_help"))
-    commands.add_parser("apply").add_argument(
+    apply = commands.add_parser("apply")
+    apply.add_argument(
         "--if-missing", action="store_true",
         help=t("cli.prepare_help"),
     )
+    apply.add_argument("--appearance", action="append", nargs=2, metavar=("KEY", "VALUE"),
+                       default=[], help=t("cli.apply_appearance_help"))
+    apply.add_argument("--enable", action="append", default=[], metavar="ID")
+    apply.add_argument("--disable", action="append", default=[], metavar="ID")
     setting = commands.add_parser("set", help=t("cli.set_help"))
     setting.add_argument("key", choices=("lang",))
     setting.add_argument("value", choices=LANGUAGES)
+    appearance = commands.add_parser("appearance", help=t("cli.appearance_help"))
+    appearance.add_argument("key", choices=APPEARANCE_KEYS)
+    appearance.add_argument("value")
     for action in ("doctor", "restart"):
         commands.add_parser(action)
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.action == "apply":
+        changes = args.appearance or args.enable or args.disable
+        if (args.if_missing and changes) or set(args.enable) & set(args.disable):
+            apply.error(t("cli.apply_conflict"))
+    return args
 
 
 def main():
@@ -438,6 +469,12 @@ def main():
 
 
 def execute(args, config_dir):
+    appearance = toggles = ()
+    if args.action == "appearance":
+        appearance = [(args.key, args.value)]
+    elif args.action == "apply":
+        appearance = args.appearance
+        toggles = [(value, True) for value in args.enable] + [(value, False) for value in args.disable]
     migrated = migrate_config(config_dir)
     if migrated:
         print(t("cli.config_migrated"), file=sys.stderr)
@@ -457,8 +494,11 @@ def execute(args, config_dir):
     defaults = validate_config(load_json(ROOT / "config/config.default.json"))
     if args.action == "list":
         raw = read_optional(config_path, {})
-        _, report, _ = configuration(raw, defaults, config_dir, "list")
-        if args.json:
+        runtime, report, _ = configuration(raw, defaults, config_dir, "list")
+        if args.settings:
+            print(json.dumps({"bar": runtime["bar"], "themeSource": runtime["themeSource"],
+                              "modules": report}, ensure_ascii=True))
+        elif args.json:
             print(json.dumps(report, ensure_ascii=True))
         else:
             status_output(report, all_modules=True)
@@ -476,6 +516,7 @@ def execute(args, config_dir):
                 move={key: getattr(args, key) for key in ("section", "before", "after", "index", "new_island")}
                 if args.action == "move" else None,
                 lang=getattr(args, "value", None),
+                appearance=appearance, toggles=toggles,
             )
         except ConfigError as error:
             if not prepare:
@@ -483,6 +524,18 @@ def execute(args, config_dir):
             print(t("cli.safe_start", error=plain_text(str(error), 180)), file=sys.stderr)
             runtime, report, changed = configuration({}, defaults, config_dir, args.action, safe=True)
         publish(state_path, runtime, config_path, changed, executable, prepare=prepare)
+        sway_colors = changed is None or any(key in {"theme.source", "accent", "panelMode"} for key, _ in appearance)
+        if args.action in {"apply", "appearance"} and not prepare and sway_colors:
+            try:
+                result = subprocess.run(  # noqa: S603 - fixed local integration script and arguments
+                    [sys.executable, str(ROOT / "scripts/sway-autostart.py"), "--colors-only"],
+                    timeout=10, check=False,
+                )
+                failed = result.returncode != 0
+            except (OSError, subprocess.SubprocessError):
+                failed = True
+            if failed:
+                print(t("cli.sway_colors_failed"), file=sys.stderr)
     status_output(report)
     print(t("cli.config_applied"))
     return 0

@@ -123,6 +123,31 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Uso: install.sh", result.stdout)
 
+    def test_optional_tools_warn_without_running_or_blocking_installation(self):
+        for name in ("bash", "python3", "dirname"):
+            (self.tools / name).symlink_to(shutil.which(name))
+        self.env["PATH"] = str(self.tools)
+        self.write_sway_config(b"set $mod Mod4\n")
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("foot sudo fastfetch fzf", result.stderr)
+        optional = {
+            "wl-copy": "wl-copy (wl-clipboard). Copia los datos de conexión",
+            "qrencode": "qrencode. Genera el código QR",
+            "fwupdmgr": "fwupdmgr (fwupd). Permite actualizar el firmware",
+            "lspci": "lspci (pciutils). Identifica las GPU",
+        }
+        for feature in optional.values():
+            self.assertIn(feature, result.stderr)
+        self.assertFalse(self.cli_link.exists())
+        for executable in ("foot", "sudo", "fastfetch", "fzf", *optional):
+            self.executable(executable, "exit 1\n")
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("herramientas opcionales", result.stderr)
+        for executable in optional:
+            self.assertNotIn(executable, result.stderr)
+
     def test_installer_and_autostart_use_configured_language(self):
         self.config_dir.mkdir(parents=True)
         config = self.config_dir / "config.json"
@@ -211,6 +236,78 @@ class InstallTests(unittest.TestCase):
             "--user import-environment WAYLAND_DISPLAY SWAYSOCK",
             "--user reset-failed swayshell.service",
         ])
+
+    def test_updates_units_from_previous_and_current_socket_launchers(self):
+        self.write_sway_config(b"# Sway config\n")
+        self.unit_dir.mkdir(parents=True)
+        unit = self.unit_dir / "swayshell.service"
+        current = (ROOT / "systemd" / unit.name).read_text(encoding="utf-8")
+        launcher = next(line for line in current.splitlines() if line.startswith("ExecStart="))
+        self.assertIn(' "I3SOCK=${SWAYSOCK}" ', launcher)
+        original = "ExecStart=quickshell --no-color -p %E/swayshell/app/shell/shell.qml"
+        for previous in (original, launcher):
+            with self.subTest(launcher=previous):
+                unit.write_text(current.replace(launcher, previous).replace("RestartSec=2", "RestartSec=3"),
+                                encoding="utf-8")
+                result = self.install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(unit.read_text(encoding="utf-8"), current)
+
+    def test_managed_keybindings_follow_user_bindings_and_survive_reinstall(self):
+        # Exercise the default configuration directory and an XDG path with spaces.
+        for config_home in (self.home / ".config", self.home / "custom config"):
+            with self.subTest(config_home=config_home):
+                self.env["XDG_CONFIG_HOME"] = str(config_home)
+                sway_config = config_home / "sway" / "config"
+                sway_config.parent.mkdir(parents=True)
+                original = b"bindsym Mod4+t exec foot"
+                sway_config.write_bytes(original)
+                keybindings = config_home / "swayshell" / "keybindings.conf"
+                result = self.install("--dry-run")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(keybindings.exists())
+                result = self.install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(keybindings.read_bytes(), b"")
+                self.assertEqual(stat.S_IMODE(keybindings.stat().st_mode), 0o600)
+                custom = config_home != self.home / ".config"
+                include = (f"include '{keybindings}'" if custom else f"include {keybindings}").encode()
+                installed = sway_config.read_bytes()
+                self.assertLess(installed.index(original), installed.index(b"# BEGIN swayshell"))
+                self.assertLess(installed.index(b"# BEGIN swayshell"), installed.index(include))
+                rule = b'for_window [app_id="^swayshell-maintenance$"] floating enable'
+                self.assertEqual(installed.count(rule), 1)
+                self.assertLess(installed.index(b"# BEGIN swayshell"), installed.index(rule))
+                self.assertLess(installed.index(rule), installed.index(b"# END swayshell"))
+                self.assertLess(installed.index(include), installed.index(b"# END swayshell"))
+                keybindings.write_bytes(b"bindsym Mod4+y exec foot\n")
+                result = self.install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(sway_config.read_bytes(), installed)
+                self.assertEqual(keybindings.read_bytes(), b"bindsym Mod4+y exec foot\n")
+                result = self.install("--uninstall")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(sway_config.read_bytes(), original)
+                self.assertEqual(keybindings.read_bytes(), b"bindsym Mod4+y exec foot\n")
+
+    def test_autostart_defaults_to_xdg_and_rejects_sway_command_separators(self):
+        sway_config = self.config_home / "sway" / "config"
+        helper = ["/usr/bin/python3", str(ROOT / "scripts/sway-autostart.py"), str(sway_config)]
+        result = subprocess.run(helper, env=self.env, capture_output=True, text=True, check=False)  # noqa: S603
+        self.assertEqual(result.returncode, 0, result.stderr)
+        keybindings = self.config_home / "swayshell" / "keybindings.conf"
+        self.assertTrue(keybindings.is_file())
+        initial = sway_config.read_bytes()
+        self.assertIn(f"include {keybindings}\n".encode(), initial)
+        for delimiter in (";", ","):
+            with self.subTest(delimiter=delimiter):
+                invalid = keybindings.with_name(f"first{delimiter}second.conf")
+                result = subprocess.run(  # noqa: S603 - fixed helper and private test paths
+                    [*helper, "--keybindings", str(invalid)], env=self.env, capture_output=True, text=True, check=False,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(sway_config.read_bytes(), initial)
+                self.assertFalse(invalid.exists())
 
     def test_active_install_restarts_and_preserves_directory_modes(self):
         self.set_sway_session()
@@ -303,8 +400,9 @@ class InstallTests(unittest.TestCase):
         self.write_sway_config(original)
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
-        _, body = self.sway_config.read_bytes().split(b"# END swayshell (scripts/install.sh)\n")
+        body = self.sway_config.read_bytes().split(b"# BEGIN swayshell (scripts/install.sh)\n")[0]
         self.assertIn(b"#swayshell-disabled# bar {", body)
+        body = body.removesuffix(b"\n")
         self.sway_config.write_bytes(body)
 
         result = self.install("--uninstall", "--dry-run")
@@ -363,10 +461,10 @@ class InstallTests(unittest.TestCase):
             result = self.install()
             self.assertEqual(result.returncode, 0, result.stderr)
             installed = self.sway_config.read_bytes()
-            _, body = installed.split(b"# END swayshell (scripts/install.sh)\n")
+            body = installed.split(b"# BEGIN swayshell (scripts/install.sh)\n")[0]
             commented = b"".join(b"#swayshell-disabled# " + line
                                  for line in (bar + second_bar + third_bar).splitlines(keepends=True))
-            self.assertEqual(body, leading + commented + trailing)
+            self.assertEqual(body, leading + commented + trailing + b"\n")
             backup = self.sway_config.with_name("config.swayshell.bak")
             self.assertEqual(backup.read_bytes(), original)
             self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o600)
@@ -403,11 +501,11 @@ class InstallTests(unittest.TestCase):
                 result = self.install()
 
                 self.assertEqual(result.returncode, 0, result.stderr)
-                _, body = self.sway_config.read_bytes().split(b"# END swayshell (scripts/install.sh)\n")
+                body = self.sway_config.read_bytes().split(b"# BEGIN swayshell (scripts/install.sh)\n")[0]
                 expected = leading + disabled + opener + disabled + options
                 if inside:
                     expected += disabled + inside
-                self.assertEqual(body, expected + disabled + closer + trailing)
+                self.assertEqual(body, expected + disabled + closer + trailing + b"\n")
 
                 result = self.install("--uninstall")
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -443,7 +541,7 @@ class InstallTests(unittest.TestCase):
         result = self.install("--keep-original-bar")
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        _, body = self.sway_config.read_bytes().split(b"# END swayshell (scripts/install.sh)\n")
+        body = self.sway_config.read_bytes().split(b"# BEGIN swayshell (scripts/install.sh)\n")[0]
         self.assertEqual(body, original)
 
     def test_keep_original_bar_restores_previously_disabled_bar(self):
@@ -461,12 +559,49 @@ class InstallTests(unittest.TestCase):
         for _ in range(2):
             result = self.install("--keep-original-bar")
             self.assertEqual(result.returncode, 0, result.stderr)
-            _, body = self.sway_config.read_bytes().split(b"# END swayshell (scripts/install.sh)\n")
-            self.assertEqual(body, original)
+            body = self.sway_config.read_bytes().split(b"# BEGIN swayshell (scripts/install.sh)\n")[0]
+            self.assertEqual(body, original + b"\n")
 
         result = self.install("--uninstall")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.sway_config.read_bytes(), original)
+
+    def test_apply_refreshes_only_managed_client_colors_and_uninstall_restores_config(self):
+        original = b"client.focused #010101 #020202 #030303 #040404 #050505"
+        self.write_sway_config(original)
+        self.config_dir.mkdir(parents=True)
+        palette = self.config_dir / "theme.json"
+        palette.write_text('{"base": "#203040", "accent": "#123456"}')
+        result = self.install("--keep-original-bar")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        installed = self.sway_config.read_bytes()
+        self.assertIn(b"client.focused #123456 #203040", installed)
+
+        palette.write_text('{"base": "#506070", "accent": "#abcdef\\nexec id"}')
+        (self.config_dir / "config.json").write_text('{"bar": {"accent": "#665544"}}')
+        for _ in range(2):
+            result = self.cli("apply")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            updated = self.sway_config.read_bytes()
+            self.assertIn(b"client.focused #665544 #506070", updated)
+            self.assertNotIn(b"exec id", updated)
+            self.assertEqual(updated.splitlines()[0], original)
+            self.assertEqual(updated.count(b"client.focused "), 2)
+            self.assertEqual([line for line in installed.splitlines() if not line.startswith(b"client.")],
+                             [line for line in updated.splitlines() if not line.startswith(b"client.")])
+        omarchy = self.state_home / "omarchy/current/theme/colors.toml"
+        omarchy.parent.mkdir(parents=True)
+        omarchy.write_text('accent = "#a1b2c3"\ncolor1 = "#aa1122"\n')
+        (self.config_dir / "config.json").write_text('{"theme": {"source": "omarchy"}, "bar": {"panelMode": "light"}}')
+        result = self.cli("apply")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"client.focused #a1b2c3 #f8fafc", self.sway_config.read_bytes())
+        self.assertIn(b"client.urgent #aa1122 #f8fafc", self.sway_config.read_bytes())
+        self.assertFalse((self.home / "swaymsg.log").exists())
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.sway_config.read_bytes(), original)
+        self.assertTrue(palette.is_file())
 
     def test_warns_about_direct_bar_execs_and_leaves_them_intact(self):
         original = (b'exec --no-startup-id "/usr/bin/waybar" -l error\n'
@@ -485,7 +620,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.stderr.count("lanza "), 4)
         self.assertIn("línea 1", result.stderr)
         self.assertIn("línea 5", result.stderr)
-        self.assertTrue(self.sway_config.read_bytes().endswith(original))
+        self.assertTrue(self.sway_config.read_bytes().startswith(original))
 
     def test_active_sway_reloads_once_and_warns_about_running_waybar(self):
         self.write_sway_config(b"bar {\n    swaybar_command waybar\n}\n")

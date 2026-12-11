@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Layouts
 import qs.core
 import qs.ui
 
@@ -19,17 +18,13 @@ Item {
     readonly property var audio: controls.audio
     readonly property var brightness: controls.brightness
     readonly property var battery: controls.battery
-    readonly property var power: controls.power
-    property var confirmationService: null
 
-    implicitWidth: 390
-    implicitHeight: Math.min(440, contents.implicitHeight + 2 * Theme.spacing)
+    implicitWidth: Theme.quickSettingsWidth
+    implicitHeight: Math.min(Theme.quickSettingsMaxHeight, contents.implicitHeight + 2 * Theme.spacing)
 
     Component.onDestruction: {
         if (panel.brightness)
             panel.brightness.dragging = false;
-        if (confirmationService)
-            confirmationService.cancel();
     }
 
     Flickable {
@@ -51,7 +46,6 @@ Item {
                 visible: !!(panel.controls.wifiReady || panel.bluetooth?.available || panel.controls.nightlightReady)
 
                 Toggle {
-                    id: wifi
                     objectName: "wifi"
                     visible: panel.controls.wifiReady
                     interactive: visible && !panel.network.busy
@@ -61,7 +55,6 @@ Item {
                     onClicked: panel.network.setWifi(!panel.network.wifiEnabled)
                 }
                 Toggle {
-                    id: bluetooth
                     objectName: "bluetooth"
                     visible: !!panel.bluetooth?.available
                     interactive: visible && !panel.bluetooth.busy
@@ -71,7 +64,6 @@ Item {
                     onClicked: panel.bluetooth.setPower()
                 }
                 Toggle {
-                    id: nightlight
                     objectName: "nightlight"
                     visible: panel.controls.nightlightReady
                     interactive: visible && !panel.controls.probingGamma
@@ -143,6 +135,7 @@ Item {
                 ListRow {
                     width: parent.width
                     label: I18n.t("quicksettings.audio_output")
+                    caption: true
                 }
                 Repeater {
                     model: panel.controls.outputs
@@ -163,77 +156,37 @@ Item {
                             elide: Text.ElideRight
                             verticalAlignment: Text.AlignVCenter
                             font.family: Theme.fontFamily
+                            font.pixelSize: Theme.bodyFontSize
                             color: Theme.text
                         }
                         Rectangle {
                             id: marker
                             x: parent.leftPadding
                             y: (parent.height - height) / 2
-                            implicitWidth: 12
-                            implicitHeight: 12
-                            color: parent.highlighted ? Theme.barAccent : "transparent"
-                            border.color: Theme.barAccent
+                            implicitWidth: Theme.audioMarkerSize
+                            implicitHeight: Theme.audioMarkerSize
+                            color: parent.highlighted ? Theme.accent : Theme.clear
+                            border.width: Theme.borderWidth
+                            border.color: Theme.accent
                         }
                         background: Rectangle {
-                            color: parent.hovered || parent.visualFocus ? Theme.surface : "transparent"
+                            color: parent.hovered || parent.visualFocus ? Theme.surface : Theme.clear
                         }
                     }
                 }
             }
 
-            Flow {
-                width: parent.width
-                spacing: Theme.spacing / 2
-                visible: !!panel.battery?.available || lock.canRun || logout.canRun || poweroff.canRun
-
-                ListRow {
-                    id: battery
-                    objectName: "battery"
-                    visible: !!panel.battery?.available
-                    width: implicitWidth
-                    icon: visible ? Icons.batteryIcon(panel.battery.percent, panel.battery.entries[0].charging) : ""
-                    label: visible ? panel.battery.percent + "%" : ""
-                    Accessible.name: I18n.t("quicksettings.battery", {value: label})
-                }
-                PowerAction {
-                    id: lock
-                    action: "lock"
-                    label: I18n.t("power.lock")
-                    icon: Icons.glyph("locked")
-                }
-                PowerAction {
-                    id: logout
-                    action: "logout"
-                    label: I18n.t("power.logout")
-                    icon: Icons.glyph("next")
-                }
-                PowerAction {
-                    id: poweroff
-                    action: "poweroff"
-                    label: I18n.t("power.poweroff")
-                    icon: Icons.glyph("power")
-                }
-            }
-
-            RowLayout {
-                width: parent.width
-                visible: !!panel.power?.armedAction
-                spacing: Theme.spacing
-
-                ListRow {
-                    Layout.fillWidth: true
-                    label: panel.power?.armedAction === "poweroff" ? I18n.t("quicksettings.confirm_poweroff")
-                        : panel.power?.armedAction === "logout" ? I18n.t("quicksettings.confirm_logout") : ""
-                }
-                IconButton {
-                    radius: 0
-                    label: I18n.t("common.cancel")
-                    onClicked: panel.power.cancel()
-                }
+            ListRow {
+                objectName: "battery"
+                visible: !!panel.battery?.available
+                width: implicitWidth
+                icon: visible ? Icons.batteryIcon(panel.battery.percent, panel.battery.entries[0].charging) : ""
+                label: visible ? panel.battery.percent + "%" : ""
+                Accessible.name: I18n.t("quicksettings.battery", {value: label})
             }
 
             ListRow {
-                readonly property string message: panel.power?.message || panel.brightness?.message
+                readonly property string message: panel.brightness?.message
                     || panel.bluetooth?.message || (panel.network?.error && panel.controls.wifiReady
                         ? I18n.t("quicksettings.wifi_error") : "")
                 visible: message !== ""
@@ -250,64 +203,13 @@ Item {
     }
 
     component Toggle: IconButton {
-        radius: 0
         Accessible.checkable: true
         Accessible.checked: highlighted
     }
 
-    component PowerAction: IconButton {
-        required property string action
-        readonly property bool canRun: !!panel.power?.can(action)
-        objectName: action
-        radius: 0
-        visible: canRun
-        interactive: visible && !panel.power.busy
-        urgent: panel.power?.armedAction === action
-
-        onClicked: {
-            const service = panel.power;
-            if (action !== "lock" && service.armedAction !== action) {
-                service.arm(action);
-                panel.confirmationService = service;
-            } else {
-                service.execute(action);
-            }
-        }
-    }
-
-    component LevelSlider: Slider {
-        id: slider
-
-        from: 0
+    component LevelSlider: ThemedSlider {
         to: 100
         stepSize: 1
         snapMode: Slider.SnapAlways
-        implicitHeight: 24
-        leftPadding: Theme.spacing
-        rightPadding: Theme.spacing
-        opacity: enabled ? 1 : 0.55
-
-        background: Rectangle {
-            x: slider.leftPadding
-            y: (slider.height - height) / 2
-            width: slider.availableWidth
-            height: 3
-            color: Theme.surface
-
-            Rectangle {
-                width: slider.visualPosition * parent.width
-                height: parent.height
-                color: Theme.barAccent
-            }
-        }
-        handle: Rectangle {
-            x: slider.leftPadding + slider.visualPosition * (slider.availableWidth - width)
-            y: (slider.height - height) / 2
-            implicitWidth: 11
-            implicitHeight: 11
-            color: Theme.barAccent
-            border.width: slider.visualFocus ? 1 : 0
-            border.color: Theme.base
-        }
     }
 }

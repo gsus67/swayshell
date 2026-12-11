@@ -250,7 +250,7 @@ Item {
         width: Math.min(parent.width, message.implicitWidth + 2 * Theme.barPadding)
         height: parent.height
         color: Theme.panelBackground
-        radius: Theme.controlRadius
+        radius: Theme.radius
 
         Text {
             id: message
@@ -262,6 +262,7 @@ Item {
             textFormat: Text.PlainText
             text: I18n.t("bar.order_failed")
             color: Theme.warning
+            font.family: Theme.barFontFamily
             font.pixelSize: Theme.barFontSize
         }
     }
@@ -272,7 +273,7 @@ Item {
         visible: drag.dragging && drag.target !== null
         width: 2
         height: drag.height
-        radius: 1
+        radius: Theme.radius
         x: drag.target ? Math.max(0, Math.min(drag.width - width, drag.target.edge - width / 2)) : 0
         color: Theme.barAccent
     }
@@ -286,9 +287,9 @@ Item {
         x: Math.max(0, Math.min(drag.width - width, drag.cursor.x - drag.grabOffset.x))
         y: (drag.height - height) / 2
         opacity: 0.7
-        radius: Theme.controlRadius
-        color: ghostImage.status === Image.Ready ? "transparent" : Theme.barHover
-        border.width: ghostImage.status === Image.Ready ? 0 : 1
+        radius: Theme.radius
+        color: ghostImage.status === Image.Ready ? Theme.clear : Theme.barHover
+        border.width: ghostImage.status === Image.Ready ? 0 : Theme.borderWidth
         border.color: Theme.barAccent
 
         Image {

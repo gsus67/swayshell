@@ -16,7 +16,7 @@ Item {
     readonly property bool currentMonth: month.getFullYear() === today.getFullYear()
                                          && month.getMonth() === today.getMonth()
 
-    implicitWidth: 280
+    implicitWidth: Theme.clockPanelWidth
     implicitHeight: contents.implicitHeight + 2 * Theme.spacing
 
     function firstDay(date: date, delta: int): date {
@@ -50,6 +50,7 @@ Item {
                 textFormat: Text.PlainText
                 color: Theme.text
                 font.family: Theme.fontFamily
+                font.pixelSize: Theme.bodyFontSize
                 font.bold: true
             }
 
@@ -85,7 +86,7 @@ Item {
                     width: grid.width / 7
                     height: grid.cellHeight
                     radius: Theme.radius
-                    color: isToday ? Theme.accent : "transparent"
+                    color: isToday ? Theme.accent : Theme.clear
 
                     Text {
                         anchors.centerIn: parent
@@ -99,6 +100,8 @@ Item {
                         textFormat: Text.PlainText
                         color: cell.isToday ? Theme.accentText : cell.index < 7 ? Theme.muted : Theme.text
                         font.family: Theme.fontFamily
+                        font.pixelSize: cell.index < 7 ? Theme.labelFontSize : Theme.bodyFontSize
+                        font.capitalization: cell.index < 7 ? Font.AllUppercase : Font.MixedCase
                     }
                 }
             }

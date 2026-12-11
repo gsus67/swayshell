@@ -1,0 +1,191 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Layouts
+import qs.core
+import qs.ui
+import "../../core/SettingsModel.js" as Model
+
+Item {
+    id: panel
+
+    required property var settings
+    required property var screen
+    required property var services
+
+    property string page: "modules"
+
+    implicitWidth: Math.min(Theme.menuWideWidth, screen ? screen.width - 2 * Theme.spacing : Theme.menuWideWidth)
+    implicitHeight: Math.min(Theme.menuFallbackHeight, screen ? screen.height * Theme.menuMaxHeightRatio : Theme.menuFallbackHeight)
+
+    Component.onCompleted: snapshot.reload()
+
+    ConfigurationService {
+        id: snapshot
+        writer: panel.services?.settingsWriter ?? null
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: Theme.spacing
+        spacing: Theme.spacing
+
+        Flow {
+            Layout.fillWidth: true
+            spacing: Theme.menuRowSpacing
+
+            Tab { key: "modules"; label: I18n.t("settings.modules") }
+            Tab { key: "timezone"; label: I18n.t("startmenu.timezone") }
+        }
+
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            ListView {
+                anchors.fill: parent
+                visible: panel.page === "modules"
+                model: snapshot.data?.modules ?? []
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+
+                delegate: RowLayout {
+                    id: entry
+                    required property var modelData
+                    readonly property string moduleId: modelData.id
+                    readonly property bool configurable: typeof modelData.enabled === "boolean"
+                    readonly property bool checked: snapshot.checked(modelData)
+
+                    width: ListView.view.width
+                    height: Theme.menuRowHeight
+                    spacing: Theme.spacing
+
+                    ListRow {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        label: entry.modelData.name ?? entry.moduleId
+                        contextLabel: entry.moduleId
+                        detail: ["missing", "error"].includes(entry.modelData.status) ? entry.modelData.reason : ""
+                    }
+                    IconButton {
+                        interactive: snapshot.canToggle(entry.modelData)
+                        highlighted: entry.checked
+                        label: entry.configurable ? I18n.t(entry.checked ? "common.on" : "common.off")
+                            : I18n.t("settings.unavailable")
+                        description: (entry.modelData.name ?? entry.moduleId) + " · " + label
+                        Accessible.role: Accessible.CheckBox
+                        Accessible.checkable: entry.configurable
+                        Accessible.checked: entry.checked
+                        onClicked: snapshot.toggle(entry.modelData)
+                    }
+                }
+            }
+
+            Loader {
+                anchors.fill: parent
+                active: panel.page === "timezone"
+                sourceComponent: zonesPage
+            }
+        }
+
+        Notice {
+            Layout.fillWidth: true
+            text: I18n.t(snapshot.moduleMessage)
+        }
+        RowLayout {
+            visible: snapshot.changes.length > 0
+            IconButton {
+                label: I18n.t("settings.discard")
+                interactive: snapshot.canDiscard
+                onClicked: snapshot.discard()
+            }
+            IconButton {
+                label: I18n.t("settings.apply")
+                interactive: snapshot.canApply
+                highlighted: interactive
+                onClicked: snapshot.apply()
+            }
+        }
+    }
+
+    component Tab: IconButton {
+        required property string key
+        highlighted: panel.page === key
+        onClicked: panel.page = key
+    }
+
+    component Notice: Text {
+        visible: text !== ""
+        textFormat: Text.PlainText
+        wrapMode: Text.WordWrap
+        color: Theme.muted
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.bodyFontSize
+    }
+
+    Component {
+        id: zonesPage
+
+        ColumnLayout {
+            id: zonePage
+            property string query: ""
+            property string selected: ""
+            property string launchMessage: ""
+            readonly property var zones: maintenance.data.zones ?? []
+            readonly property var matches: Model.matchingZones(zones, query)
+            readonly property bool canLaunch: (maintenance.data.terminal ?? false)
+                && !maintenance.launching && !snapshot.busy && snapshot.changes.length === 0
+            spacing: Theme.spacing
+
+            MaintenanceService {
+                id: maintenance
+                onTerminalStarted: success => {
+                    if (success)
+                        panel.Window.window?.close();
+                    else
+                        zonePage.launchMessage = "startmenu.terminal_failed";
+                }
+            }
+            ThemedField {
+                Layout.fillWidth: true
+                placeholder: I18n.t("startmenu.search_zones")
+                text: zonePage.query
+                onEdited: value => {
+                    zonePage.query = value;
+                    zonePage.selected = "";
+                }
+            }
+            ListView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                model: zonePage.matches
+
+                delegate: IconButton {
+                    required property string modelData
+                    width: ListView.view.width
+                    label: modelData
+                    highlighted: zonePage.selected === modelData
+                    onClicked: zonePage.selected = modelData
+                }
+            }
+            Notice {
+                Layout.fillWidth: true
+                text: I18n.t(maintenance.loading ? "startmenu.maintenance_loading"
+                    : zonePage.zones.length === 0 ? "startmenu.zones_unavailable"
+                    : !maintenance.data.terminal ? "startmenu.terminal_missing"
+                    : snapshot.changes.length > 0 ? "settings.save_before_zone"
+                    : zonePage.launchMessage || (zonePage.matches.length === 0 ? "settings.no_zones" : ""))
+            }
+            IconButton {
+                label: I18n.t("settings.change_zone")
+                interactive: zonePage.canLaunch && zonePage.matches.includes(zonePage.selected)
+                highlighted: interactive
+                onClicked: if (interactive) {
+                    zonePage.launchMessage = "";
+                    maintenance.run("timezone", zonePage.selected);
+                }
+            }
+        }
+    }
+}

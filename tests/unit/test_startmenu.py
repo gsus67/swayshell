@@ -51,6 +51,26 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(runtime["layout"]["left"][0], ["power"])
 
 
+class ProportionTests(unittest.TestCase):
+    def test_menu_sizes_come_from_named_theme_proportions(self):
+        sources = "".join((ROOT / path).read_text(encoding="utf-8") for path in (
+            "shell/modules/startmenu/Panel.qml", "shell/ui/ListRow.qml", "shell/ui/ConfirmationButtons.qml"))
+        theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
+        self.assertNotRegex(sources, r"\b(360|270|10)\b")
+        for member in ("menuWidth", "menuFallbackHeight", "menuMinHeight", "menuMaxHeightRatio",
+                       "menuPadding", "menuRowInset", "menuRowHeight", "menuDetailHeight", "menuRowSpacing",
+                       "menuSectionSpacing", "menuDividerHeight", "menuHeaderHeight"):
+            with self.subTest(member=member):
+                self.assertIn(f"Theme.{member}", sources)
+                self.assertRegex(theme, rf"readonly property \w+ {member}:")
+        # Other panels keep the shared 28 px row; the menu rows must not change it.
+        self.assertRegex(theme, r"readonly property int rowHeight: 28\b")
+
+    def test_flat_bar_has_no_accent_rule(self):
+        shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
+        self.assertNotRegex(shell, r"height: Theme\.borderWidth\s+color: Theme\.accent\s+visible: Theme\.flatBar")
+
+
 class LaunchTests(unittest.TestCase):
     launcher = runpy.run_path(str(MODULE / "launch.py"))
 
@@ -142,7 +162,7 @@ class DesktopEntryTests(unittest.TestCase):
         )
         self.assertEqual(self.apps["discover"](self.environment, "es"), [{
             "name": "Edición", "generic": "Editor de texto", "keywords": ["texto", "notas;listas"],
-            "path": str(editor),
+            "path": str(editor), "id": "nested-editor.desktop",
         }])
 
     def test_discovery_resolves_xdg_root_links_without_traversing_nested_links(self):
@@ -183,7 +203,7 @@ class DesktopEntryTests(unittest.TestCase):
         (self.user / "dangling.desktop").symlink_to(self.root / "missing.desktop")
         (self.user / "linked-oversized.desktop").symlink_to(self.user / "oversized.desktop")
         self.assertEqual(self.apps["discover"](self.environment), [{
-            "name": "Aplicación", "generic": "", "keywords": [], "path": str(alias),
+            "name": "Aplicación", "generic": "", "keywords": [], "path": str(alias), "id": "alias.desktop",
         }])
 
     def test_invalid_user_entries_do_not_mask_valid_system_copies(self):
@@ -209,7 +229,7 @@ class DesktopEntryTests(unittest.TestCase):
         )
         self.assertEqual(self.apps["discover"](self.environment), [{
             "name": '<img src="x"> Editor', "generic": "",
-            "keywords": [f"$({marker})"], "path": str(entry),
+            "keywords": [f"$({marker})"], "path": str(entry), "id": "app; false.desktop",
         }])
         self.assertFalse(marker.exists())
 
@@ -222,9 +242,13 @@ class DesktopEntryTests(unittest.TestCase):
         session = self.root / "shell-copy"
         session.mkdir()
         (self.root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
-        (session / "modules").symlink_to(ROOT / "shell/modules", target_is_directory=True)
-        for name in ("core", "ui"):
-            (session / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+        (self.root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+        menu = session / "modules/startmenu"
+        shutil.copytree(MODULE, menu, ignore=shutil.ignore_patterns("__pycache__"))
+        (menu.parent / "about").symlink_to(MODULE.parent / "about", target_is_directory=True)
+        core = session / "core"
+        shutil.copytree(ROOT / "shell/core", core)
+        (session / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
         self.desktop(user, "first.desktop", "Name=Editor\nGenericName=Texto\nExec=/usr/bin/true\n")
         probe = self.root / "probe.py"
         probe.write_text(
@@ -253,25 +277,86 @@ class DesktopEntryTests(unittest.TestCase):
         )
         launcher.chmod(0o700)
 
+        # Keep the real menu and terminal argv builder. Stand in for the
+        # systemd user manager so this test never opens a privileged command.
+        test_terminal = self.root / "test-terminal"
+        test_terminal.write_text(
+            "#!/usr/bin/python3\n"
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            f"(Path({str(self.root)!r}) / (sys.argv[-2] + '.args.json')).write_text(json.dumps(sys.argv[1:]))\n",
+            encoding="utf-8",
+        )
+        test_terminal.chmod(0o700)
+        service = core / "MaintenanceService.qml"
+        service.write_text(service.read_text().replace('"/usr/bin/systemd-run"', json.dumps(str(test_terminal))))
+        settings_unit = self.root / "settings-unit"
+        settings_unit.write_text(
+            "#!/usr/bin/python3\n"
+            "import os, sys\n"
+            "assert {'--user', '--wait', '--pipe', '--expand-environment=no'} <= set(sys.argv)\n"
+            "command = sys.argv[sys.argv.index('--') + 1:]\n"
+            "os.execv(command[0], command)\n",
+            encoding="utf-8",
+        )
+        settings_unit.chmod(0o700)
+        service = core / "ConfigurationWriterService.qml"
+        service.write_text(service.read_text().replace('"/usr/bin/systemd-run"', json.dumps(str(settings_unit))))
+        cli = self.root / "bin/swayshellctl"
+        cli.parent.mkdir()
+        cli.write_text(
+            "#!/usr/bin/python3\n"
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "saved = Path(__file__).with_name('saved.json')\n"
+            "if sys.argv[1:] == ['list', '--settings']:\n"
+            "    print(json.dumps({'modules': [{'id': 'clock', 'name': 'Reloj', 'enabled': not saved.exists()}]}))\n"
+            "elif sys.argv[1] == 'apply':\n"
+            "    saved.write_text(json.dumps(sys.argv[1:]))\n",
+            encoding="utf-8",
+        )
+        warning = json.loads((ROOT / "i18n/es.json").read_text())["cli.sway_colors_failed"]
+        with cli.open("a", encoding="utf-8") as stub:
+            stub.write(
+                "elif sys.argv[1:] == ['appearance', 'accent', '#aabbcc']:\n"
+                f"    print({warning!r}, file=sys.stderr)\n"
+                "else:\n"
+                "    raise SystemExit(1)\n",
+            )
+        cli.chmod(0o700)
+        capabilities = json.dumps({
+            "foot": True, "terminal": True, "fzf": True, "manager": "fedora", "firmware": True, "mesa": True,
+            "gpus": ["AMD Radeon"], "zones": ["America/Mexico_City", "Europe/Madrid", "UTC"],
+        })
+        (menu / "maintenance.py").write_text(
+            f"import sys\nprint('{json.dumps({'steam': True})}' if sys.argv[1:] == ['gaming'] else {capabilities!r})\n",
+            encoding="utf-8",
+        )
+
         # Offscreen Qt lacks layer shell. Replace just the backdrop window and
         # keep the real popup anchor, forwarding, loader and dismissal logic.
         host = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
         host = host.replace("import Quickshell.Wayland", "import QtTest\nimport qs.core")
         host = host.replace("PanelWindow {", "FloatingWindow {")
         start = host.index("        anchors { top:")
-        end = host.index('        color: "transparent"', start)
+        end = host.index("        color: Theme.clear", start)
         host = host[:start] + "        implicitWidth: 800\n        implicitHeight: 600\n" + host[end:]
         host = host.replace(
             "    function close():",
             "    function press(key, modifiers = 0) { keys.keyClick(key, modifiers, 0); }\n"
-            "    function click(item, x, y) { keys.mouseClick(item, x, y, Qt.LeftButton, 0, 0); }\n\n"
+            "    function click(item, x, y, button = Qt.LeftButton) { keys.mouseClick(item, x, y, button, 0, 0); }\n\n"
             "    function close():",
         )
         host = host.replace("        MouseArea {", "        TestEvent { id: keys }\n\n        MouseArea {", 1)
         (session / "ProbeHost.qml").write_text(host, encoding="utf-8")
+        # QtTest sends keys, so expose the IME composition state in the copied input.
+        panel = menu / "Panel.qml"
+        panel.write_text(panel.read_text(encoding="utf-8").replace(
+            'objectName: "menuSearch"', 'objectName: "menuSearch"\n                property string preeditText: ""',
+        ), encoding="utf-8")
         (session / "shell.qml").write_text(
-            QML_PROBE.replace("WIDGET_URL", json.dumps((MODULE / "Widget.qml").as_uri()))
-            .replace("PANEL_URL", json.dumps((MODULE / "Panel.qml").as_uri())),
+            QML_PROBE.replace("WIDGET_URL", json.dumps((menu / "Widget.qml").as_uri()))
+            .replace("PANEL_URL", json.dumps((menu / "Panel.qml").as_uri())),
             encoding="utf-8",
         )
         environment = {
@@ -282,13 +367,17 @@ class DesktopEntryTests(unittest.TestCase):
             "PATH": f"{self.root}{os.pathsep}{os.defpath}",
         }
         environment.pop("WAYLAND_DISPLAY", None)
-        result = subprocess.run(  # noqa: S603 - resolved Quickshell and local, fixed QML fixture
-            [QS, "-p", str(session / "shell.qml"), "--no-color"],
-            env=environment, text=True, capture_output=True, timeout=12,
-        )
+        try:
+            result = subprocess.run(  # noqa: S603 - resolved Quickshell and local, fixed QML fixture
+                [QS, "-p", str(session / "shell.qml"), "--no-color"],
+                env=environment, text=True, capture_output=True, timeout=12,
+            )
+        except subprocess.TimeoutExpired as error:
+            self.fail(f"Start menu probe timed out\n{error.stdout!r}\n{error.stderr!r}")
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
-        self.assertIn("STARTMENU_PASSED lock,logout,poweroff true", output)
+        self.assertIn("STARTMENU_PASSED lock,suspend,hibernate,logout,reboot,poweroff true", output)
+        self.assertEqual(json.loads(cli.with_name("saved.json").read_text()), ["apply", "--disable", "clock"])
         self.assertIn("No se pudo abrir la aplicación.", output)
         for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
             self.assertNotIn(error, output)
@@ -298,6 +387,14 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertTrue(record.is_file(), output)
         self.assertEqual(json.loads(record.read_text(encoding="utf-8")), [literal])
         self.assertFalse(marker.exists())
+        for action, value in (("timezone", "America/Mexico_City"), ("install", ""), ("remove", ""),
+                              ("steam", ""), ("task-manager", "")):
+            arguments = json.loads((self.root / f"{action}.args.json").read_text(encoding="utf-8"))
+            self.assertIn("--expand-environment=no", arguments)
+            self.assertEqual(arguments[arguments.index("--") + 1:], [
+                "/usr/bin/foot", "-a", "swayshell-maintenance", "--hold", "/usr/bin/python3", "-B",
+                str(menu / "maintenance.py"), "run", "en", action, value,
+            ])
 
 
 QML_PROBE = """
@@ -308,86 +405,101 @@ import qs.core
 ShellRoot {
     id: root
 
-    function findButton(item, label) {
-        if (item.label === label)
+    function findButton(item, value, field = "label") {
+        if (item[field] === value)
             return item;
         for (const child of item.children) {
-            const button = findButton(child, label);
+            const button = findButton(child, value, field);
             if (button)
                 return button;
         }
         return null;
     }
 
-    function checkConfirmation(label, action, key) {
+    function searchGeometry(panel) {
+        const search = findButton(panel, "menuSearch", "objectName");
+        const pos = search.mapToItem(panel, 0, 0);
+        return [pos.x, pos.y, search.width, search.height].join(",");
+    }
+
+    function require(condition, message) {
+        if (!condition)
+            throw new Error(message);
+    }
+
+    function checkConfirmation(action) {
         const panel = host.panelItem;
-        const original = findButton(panel, label);
+        const original = findButton(panel, action.label);
         const pos = original.mapToItem(panel, 0, 0);
         const clickX = pos.x + original.width / 2;
         const clickY = pos.y + original.height / 2;
         const height = panel.implicitHeight;
         const prior = power.executions.length;
+        const key = action.id === "poweroff" ? Qt.Key_Enter : Qt.Key_Return;
 
         host.press(Qt.Key_Down);
-        for (let i = 0; i < (action === "logout" ? 2 : 3); i++)
-            host.press(Qt.Key_Tab);
         panel.activateSelection({isAutoRepeat: true});
-        if (power.armedAction !== "" || power.executions.length !== prior)
-            throw new Error("La repetición inició " + label);
+        require(power.armedAction === "" && power.executions.length === prior, "repeat armed " + action.id);
         host.press(key);
-        if (power.armedAction !== action || power.executions.length !== prior)
-            throw new Error("Falta confirmación para " + label);
-        if (panel.implicitHeight !== height)
-            throw new Error("La confirmación cambió la altura del menú");
+        require(power.armedAction === action.id && power.executions.length === prior, "missing confirmation " + action.id);
+        require(panel.implicitHeight === height, "confirmation resized the popup");
 
         const confirm = findButton(panel, "Confirm");
         const cancel = findButton(panel, "Cancel");
-        if (original.visible || !confirm?.visible || !cancel?.visible || !cancel.focus || confirm.focus)
-            throw new Error("La fila de confirmación debe sustituir los botones y enfocar Cancelar");
-        const confirmPos = confirm.mapToItem(panel, 0, 0);
-        if (confirmPos.y !== pos.y || (confirmPos.x < pos.x + original.width
-                && pos.x < confirmPos.x + confirm.width))
-            throw new Error("Confirmar debe ocupar otra posición dentro de la misma fila");
-
+        require(!original.visible && confirm.visible && cancel.visible && cancel.focus && !confirm.focus,
+            "confirmation must hide the action list and focus Cancel");
+        require(confirm.mapToItem(panel, 0, 0).y >= pos.y + original.height,
+            "Confirm overlaps a system action");
+        host.click(panel, clickX, clickY);
+        require(power.executions.length === prior, "a second click in the original row confirmed");
         host.press(key);
-        if (power.armedAction !== "" || power.executions.length !== prior)
-            throw new Error("Intro sobre Cancelar confirmó " + label);
-        host.click(panel, clickX, clickY);
-        if (power.armedAction !== action)
-            throw new Error("El primer clic no inició " + label);
-        host.click(panel, clickX, clickY);
-        if (power.executions.length !== prior)
-            throw new Error("Dos clics en la misma posición confirmaron " + label);
-        if (!power.armedAction)
-            host.click(panel, clickX, clickY);
+        require(power.armedAction === "" && power.executions.length === prior, "Enter should cancel");
+        host.press(key);
+        require(power.armedAction === "" && power.executions.length === prior, "Enter re-armed after cancel");
+
+        host.click(original, original.width / 2, original.height / 2);
+        require(power.armedAction === action.id, "mouse did not open confirmation");
         host.press(Qt.Key_Escape);
-        if (!host.isOpen || power.armedAction !== "")
-            throw new Error("Esc debe cancelar y dejar abierto el menú");
-
-        host.click(panel, clickX, clickY);
+        require(host.isOpen && power.armedAction === "", "Escape should cancel inside System");
+        host.click(original, original.width / 2, original.height / 2);
+        require(power.armedAction === action.id, "mouse did not re-open confirmation");
         host.press(Qt.Key_Tab);
-        if (!confirm.focus || cancel.focus)
-            throw new Error("Tab debe enfocar Confirmar");
+        require(confirm.focus && !cancel.focus, "Tab did not focus Confirm");
         host.press(Qt.Key_Backtab, Qt.ShiftModifier);
-        if (!cancel.focus || confirm.focus)
-            throw new Error("Mayús+Tab debe volver a Cancelar");
-        host.press(Qt.Key_Tab);
-        panel.activateSelection({isAutoRepeat: true});
-        if (power.armedAction !== action || power.executions.length !== prior)
-            throw new Error("La repetición confirmó " + label);
-        host.press(key);
-        if (power.armedAction !== "" || power.executions.length !== prior + 1)
-            throw new Error("Intro sobre Confirmar no ejecutó " + label);
+        require(cancel.focus && !confirm.focus, "Shift-Tab did not focus Cancel");
+        host.press(Qt.Key_Left);
+        require(cancel.focus && power.armedAction === action.id, "Left on Cancel dismissed confirmation");
+        host.press(Qt.Key_Right);
+        require(confirm.focus, "Right did not focus Confirm");
+        host.press(Qt.Key_Left);
+        host.press(Qt.Key_Up);
+        require(confirm.focus, "Up did not focus Confirm");
+    }
+
+    QtObject {
+        id: appearance
+        property bool running: false
+        property string messageKey: ""
+        property var writes: []
+        function save(key, value) {
+            writes.push(key + ":" + value);
+            if (key === "panelMode") Theme.panelMode = value;
+            else Theme.accentChoice = value;
+        }
     }
 
     QtObject {
         id: power
         property bool available: false
+        property bool hibernateAvailable: false
+        property int hibernateChecks: 0
         property bool busy: false
         property string armedAction: ""
         property string message: ""
         property var executions: []
-        function can(action) { return available; }
+        function refreshHibernate() { hibernateChecks++; }
+        function can(action) { return action === "hibernate" ? hibernateAvailable : available; }
+        function needsConfirmation(action) { return action !== "lock"; }
         function arm(action) { armedAction = action; }
         function cancel() { armedAction = ""; }
         function execute(action) {
@@ -408,75 +520,283 @@ ShellRoot {
             onPanelRequested: host.toggle(entry, screen, 220, 30, false)
         }
     }
-    ProbeHost { id: host; services: ({power: power}) }
+    ConfigurationWriterService { id: settingsWriter }
+    ConfigurationWriterService { id: appearanceProbe }
+    ProbeHost {
+        id: host
+        services: ({power: power, appearance: appearance, settingsWriter: settingsWriter})
+    }
 
     Timer {
-        interval: 40
+        interval: 35
         repeat: true
         running: true
         property int phase: 0
         property int ticks: 0
-        property real panelHeight: 0
+        property int actionIndex: 1
+        property double nextAt: 0
+        property bool verifying: false
 
         onTriggered: {
-            if (++ticks > 100) {
-                console.error("STARTMENU_TIMEOUT", phase, host.isOpen, host.panelItem?.matches.length,
-                    host.panelItem?.visible, host.panelItem?.power,
-                    root.findButton(host.panelItem ?? widget, "Cerrar sesión")?.visible);
-                Qt.quit();
+            // QtTest key events can run a nested event loop during a step.
+            if (verifying)
                 return;
+            verifying = true;
+            try {
+                verify();
+            } catch (error) {
+                console.error("STARTMENU_FAILED", phase, error);
+                stop();
+                Qt.callLater(() => Qt.exit(1));
+            } finally {
+                verifying = false;
             }
+        }
+
+        function verify() {
+            const panel = host.panelItem;
+            if (++ticks > 230)
+                throw new Error("timed out");
             if (phase === 0 && widget.contractValid && widget.widget.tooltip === "Menú de inicio") {
                 widget.widget.togglePanel();
                 phase++;
-            } else if (phase === 1 && host.isOpen && host.panelItem.matches.length === 3) {
-                for (const label of ["Bloquear", "Cerrar sesión", "Apagar"]) {
-                    const button = root.findButton(host.panelItem, label);
-                    if (!button?.visible || button.interactive)
-                        throw new Error("Falta un control visible y deshabilitado: " + label);
-                }
+            } else if (phase === 1 && host.isOpen && panel.pages.apps.length === 3 && panel.pages.modules.length) {
+                root.require(panel.categories.map(entry => entry.id).join(",") ===
+                    "apps,install,remove,gaming,update,appearance,modules,about,system", "wrong Spanish root order");
+                root.require(panel.categories.find(entry => entry.id === "gaming").icon === "gamepad"
+                    && Icons.glyph("gamepad"), "Gaming lacks its gamepad icon");
+                root.require(power.hibernateChecks === 1, "opening the menu did not refresh hibernation");
+                root.require(panel.categories.every(entry => entry.icon
+                    && entry.submenu === !["install", "remove", "about"].includes(entry.id))
+                    && root.findButton(panel, panel.categories[0].label)?.selected,
+                    "missing icons, submenu affordances or initial selection: "
+                    + panel.categories.map(entry => entry.id + ":" + root.findButton(panel, entry.label)?.selected));
+                const normalHeight = panel.implicitHeight;
+                const searchGeometry = root.searchGeometry(panel);
+                root.require(normalHeight <= panel.screen.height * Theme.menuMaxHeightRatio, "root menu is too tall");
                 for (const key of [Qt.Key_T, Qt.Key_E, Qt.Key_X, Qt.Key_T, Qt.Key_O])
                     host.press(key);
-                phase++;
-            } else if (phase === 2 && host.panelItem?.matches.length === 2) {
+                root.require(panel.matches.length === 2 && panel.matches[0].parentLabel === "Aplicaciones"
+                    && panel.implicitHeight < normalHeight, "root search missed the application catalog");
+                host.press(Qt.Key_Escape);
+                root.require(host.isOpen && !panel.filtering && panel.implicitHeight === normalHeight,
+                    "Escape did not reset the search");
+                host.press(Qt.Key_Right);
+                root.require(panel.page === "apps" && root.searchGeometry(panel) === searchGeometry,
+                    "Apps did not open with Right or search resized");
+                host.press(Qt.Key_Escape);
+                root.require(panel.page === "root" && root.findButton(panel, "Aplicaciones")?.selected,
+                    "Escape did not return to Apps");
+                host.press(Qt.Key_Backspace);
+                host.click(panel, panel.width / 2, Theme.menuPadding, Qt.BackButton);
+                root.require(host.isOpen && panel.page === "root", "back gesture dismissed the root");
+                panel.setPage("timezone");
+                root.require(root.searchGeometry(panel) === searchGeometry, "timezone changed search geometry");
+                host.press(Qt.Key_U);
+                host.press(Qt.Key_Backspace);
+                root.require(panel.page === "timezone" && !panel.filtering, "Backspace did not edit the query");
+                host.press(Qt.Key_Backspace);
+                root.require(panel.page === "update", "Backspace did not return to Update");
+                panel.setPage("system");
+                root.require(panel.page === "system" && panel.systemActions.map(entry => entry.id).join(",") ===
+                    "lock,suspend,logout,reboot,poweroff", "unavailable hibernation has a row");
+                root.require(!panel.searchIndex.some(item => item.entry.id === "hibernate"),
+                    "unavailable hibernation appears in search");
+                for (const entry of panel.systemActions)
+                    root.require(panel.menuEntries.some(row => row.id === entry.id) && !panel.interactive(entry),
+                        "unavailable action missing or enabled: " + entry.id);
+                root.require(root.searchGeometry(panel) === searchGeometry && !root.findButton(panel, "Volver"),
+                    "System changed search geometry or kept the Back button");
+                nextAt = Date.now() + 150;
+                phase = 10;
+            } else if (phase === 10 && Date.now() >= nextAt) {
+                host.click(panel, panel.width / 2, Theme.menuPadding, Qt.BackButton);
+                nextAt = Date.now() + 150;
+                phase = 11;
+            } else if (phase === 11 && Date.now() >= nextAt) {
+                root.require(panel.page === "root" && root.findButton(panel, "Sistema")?.selected,
+                    "mouse did not return to System");
+                for (const key of [Qt.Key_R, Qt.Key_E, Qt.Key_L, Qt.Key_O, Qt.Key_J])
+                    host.press(key);
+                root.require(panel.matches.length === 1 && panel.matches[0].parentLabel === "Módulos",
+                    "root search missed module toggles");
+                host.press(Qt.Key_Return);
+                root.require(panel.page === "modules" && !panel.filtering,
+                    "module search result did not open its draft");
+                const clock = panel.menuEntries[0];
+                root.require(clock.module.enabled, "module snapshot not loaded");
+                root.require(!settingsWriter.running && panel.menuEntries.some(entry => entry.id === ":apply"),
+                    "module toggle did not stage a draft");
+                panel.activate(panel.menuEntries.find(entry => entry.id === ":discard"));
+                root.require(panel.menuEntries.length === 1, "discard did not clear the draft");
+                panel.activate(clock);
+                panel.activate(panel.menuEntries.find(entry => entry.id === ":apply"));
+                phase = 21;
+            } else if (phase === 21 && panel?.pages.modules[0]?.module.enabled === false) {
+                root.require(panel.menuEntries.length === 1 && settingsWriter.messageKey === "settings.saved",
+                    "module save did not refresh the snapshot");
+                appearanceProbe.save("accent", "#aabbcc");
+                phase = 22;
+            } else if (phase === 22 && !appearanceProbe.running) {
+                root.require(appearanceProbe.messageKey === "cli.sway_colors_failed",
+                    "successful appearance write did not surface the Sway color warning");
+                panel.back();
+                panel.activate(panel.menuEntries.find(entry => entry.id === "apps"));
+                root.require(panel.page === "apps", "Apps did not open");
+                for (const key of [Qt.Key_T, Qt.Key_E, Qt.Key_X, Qt.Key_T, Qt.Key_O])
+                    host.press(key);
+                phase = 2;
+            } else if (phase === 2 && panel?.matches.length === 2) {
                 host.press(Qt.Key_Down);
                 host.press(Qt.Key_Up);
                 host.press(Qt.Key_Down);
                 host.press(Qt.Key_Return);
                 phase++;
-            } else if (phase === 3 && host.isOpen && host.panelItem.launchFailed) {
+            } else if (phase === 3 && host.isOpen && panel.localMessage === "startmenu.launch_failed") {
                 host.press(Qt.Key_Return);
                 phase++;
             } else if (phase === 4 && !host.isOpen) {
                 I18n.language = "en";
                 if (widget.widget.tooltip === "Start menu") {
                     power.available = true;
+                    power.hibernateAvailable = true;
                     widget.widget.togglePanel();
                     phase++;
                 }
-            } else if (phase === 5 && host.isOpen && host.panelItem.matches.length === 3) {
-                panelHeight = host.panelItem.implicitHeight;
-                power.arm("logout");
-                phase++;
-            } else if (phase === 6) {
-                phase++;
-                if (host.panelItem.implicitHeight !== panelHeight)
-                    throw new Error("La confirmación cambió la altura del menú");
-                power.cancel();
-                power.message = "Operation failed";
-            } else if (phase === 7) {
-                phase++;
-                if (host.panelItem.implicitHeight !== panelHeight)
-                    throw new Error("El mensaje de estado cambió la altura del menú");
-                power.message = "";
-                const lock = root.findButton(host.panelItem, "Lock");
+            } else if (phase === 5 && host.isOpen && panel.pages.apps.length === 3) {
+                root.require(panel.page === "root", "reopening did not reset navigation");
+                root.require(panel.categories.map(entry => entry.id).join(",") ===
+                    "apps,install,remove,gaming,update,appearance,modules,about,system", "wrong English root order");
+                root.require(power.hibernateChecks === 2 && panel.systemActions.some(entry => entry.id === "hibernate"),
+                    "reopening did not refresh or expose supported hibernation");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "appearance"));
+                root.require(panel.page === "appearance", "Appearance did not open");
+                host.press(Qt.Key_Return);
+                root.require(Theme.light, "Theme did not toggle on the open panel");
+                host.press(Qt.Key_Down);
+                host.press(Qt.Key_Return);
+                root.require(panel.page === "accents" && panel.menuEntries.length === 6, "accent list missing");
+                host.press(Qt.Key_Down);
+                host.press(Qt.Key_Return);
+                root.require(Theme.accentChoice === "blue" && appearance.writes.join(",") ===
+                    "panelMode:light,accent:blue", "appearance arguments changed");
+                const blue = root.findButton(panel, panel.menuEntries[1].label);
+                root.require(blue?.selected && blue.detail === "✓", "appearance update changed the selection");
+                host.press(Qt.Key_Left);
+                host.press(Qt.Key_Down);
+                host.press(Qt.Key_Down);
+                host.press(Qt.Key_Return);
+                root.require(panel.page === "style" && panel.menuEntries.length === 2, "style list missing");
+                host.press(Qt.Key_Down);
+                host.press(Qt.Key_Return);
+                root.require(appearance.writes.join(",") === "panelMode:light,accent:blue,style:gotas",
+                    "style arguments changed");
+                host.press(Qt.Key_Left);
+                host.press(Qt.Key_Down);
+                host.press(Qt.Key_Down);
+                host.press(Qt.Key_Return);
+                root.require(panel.page === "bgcolor", "background color page missing");
+                root.require(panel.customEntries.length === 0, "custom entry without a value");
+                host.press(Qt.Key_Left);
+                host.press(Qt.Key_Left);
+                panel.activate(panel.menuEntries.find(entry => entry.id === "system"));
+                const lock = root.findButton(panel, "Lock");
                 host.click(lock, lock.width / 2, lock.height / 2);
-                if (power.executions.join(",") !== "lock" || power.armedAction)
-                    throw new Error("Bloquear requiere un solo clic");
-                root.checkConfirmation("Log out", "logout", Qt.Key_Return);
-                root.checkConfirmation("Shut down", "poweroff", Qt.Key_Enter);
+                root.require(power.executions.join(",") === "lock" && !power.armedAction, "Lock is not single-click");
+                phase++;
+            } else if (phase === 6 && Date.now() >= nextAt) {
+                root.checkConfirmation(panel.systemActions[actionIndex]);
+                nextAt = Date.now() + 425;
+                phase++;
+            } else if (phase === 7 && Date.now() >= nextAt) {
+                const action = panel.systemActions[actionIndex];
+                const key = action.id === "poweroff" ? Qt.Key_Enter : Qt.Key_Return;
+                panel.activateSelection({isAutoRepeat: true});
+                root.require(power.armedAction === action.id && power.executions.length === actionIndex,
+                    "auto-repeat confirmed " + action.id);
+                host.press(key);
+                root.require(!power.armedAction && power.executions[actionIndex] === action.id,
+                    "Enter did not confirm " + action.id);
+                host.press(key);
+                root.require(!power.armedAction, "Enter re-armed after confirming " + action.id);
+                nextAt = Date.now() + 425;
+                phase = ++actionIndex < panel.systemActions.length ? 6 : 8;
+            } else if (phase === 8) {
                 host.press(Qt.Key_Escape);
-            } else if (phase === 8 && !host.isOpen) {
+                root.require(panel.page === "root" && host.isOpen, "Escape did not return to the root");
+                const search = root.findButton(panel, "menuSearch", "objectName");
+                search.preeditText = "あ";
+                root.require(!search.text, "the search must contain only IME composition");
+                host.press(Qt.Key_Escape);
+                root.require(panel.page === "root" && host.isOpen, "Escape dismissed the root during IME composition");
+                search.preeditText = "";
+                host.press(Qt.Key_Escape);
+                nextAt = Date.now() + 150;
+                phase++;
+            } else if (phase === 9 && Date.now() >= nextAt) {
+                root.require(!host.isOpen, "Escape did not dismiss the unfiltered root");
+                widget.widget.togglePanel();
+                phase = 12;
+            } else if (phase === 12 && host.isOpen && panel.maintenanceData.zones?.length === 3) {
+                for (const key of [Qt.Key_D, Qt.Key_R, Qt.Key_I, Qt.Key_V, Qt.Key_E, Qt.Key_R, Qt.Key_S])
+                    host.press(key);
+                host.press(Qt.Key_Return);
+                root.require(panel.page === "drivers" && panel.menuEntries[0].label === "AMD Radeon",
+                    "root search missed Drivers or the driver view missed the GPU");
+                host.press(Qt.Key_Left);
+                root.require(panel.page === "update" && panel.menuEntries.length === 4, "wrong Update entries");
+                host.press(Qt.Key_Up);
+                host.press(Qt.Key_Return);
+                root.require(panel.page === "timezone" && panel.menuEntries.length === 3, "missing time zone picker");
+                for (const key of [Qt.Key_M, Qt.Key_E, Qt.Key_X, Qt.Key_I, Qt.Key_C, Qt.Key_O])
+                    host.press(key);
+                root.require(panel.matches.length === 1 && panel.matches[0].id === "America/Mexico_City",
+                    "time zone search did not select Mexico City");
+                host.press(Qt.Key_Return);
+                phase = 13;
+            } else if (phase === 13 && !host.isOpen) {
+                widget.widget.togglePanel();
+                phase = 14;
+            } else if (phase === 14 && host.isOpen && panel.maintenanceData.terminal) {
+                panel.activate(panel.menuEntries.find(entry => entry.id === "install"));
+                phase = 15;
+            } else if (phase === 15 && !host.isOpen) {
+                widget.widget.togglePanel();
+                phase = 16;
+            } else if (phase === 16 && host.isOpen && panel.maintenanceData.terminal) {
+                panel.activate(panel.menuEntries.find(entry => entry.id === "remove"));
+                phase = 17;
+            } else if (phase === 17 && !host.isOpen) {
+                widget.widget.togglePanel();
+                phase = 18;
+            } else if (phase === 18 && host.isOpen && panel.maintenanceData.terminal) {
+                panel.activate(panel.menuEntries.find(entry => entry.id === "gaming"));
+                phase = 19;
+            } else if (phase === 19 && host.isOpen && panel.interactive(panel.menuEntries[0])) {
+                const last = panel.menuEntries[panel.menuEntries.length - 1];
+                root.require(panel.page === "gaming" && last.id === "proton-ge"
+                    && !panel.interactive(panel.menuEntries.find(entry => entry.id === "umu-launcher")),
+                    "gaming did not retain disabled entries or place Proton-GE last");
+                host.press(Qt.Key_Return);
+                phase = 20;
+            } else if (phase === 20 && !host.isOpen) {
+                widget.widget.togglePanel();
+                phase = 23;
+            } else if (phase === 23 && host.isOpen && panel.maintenanceData.foot) {
+                panel.setPage("system");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "task-manager"));
+                phase = 24;
+            } else if (phase === 24 && !host.isOpen) {
+                widget.widget.togglePanel();
+                phase = 25;
+            } else if (phase === 25 && host.isOpen) {
+                const information = panel.menuEntries.find(entry => entry.id === "about");
+                root.require(information?.label === "Information", "Information is missing at the root");
+                panel.activate(information);
+                phase = 26;
+            } else if (phase === 26 && host.isOpen
+                && root.findButton(panel, I18n.t("about.menu.system"))?.visible
+                && root.findButton(panel, I18n.t("about.menu.keys"))?.visible) {
                 console.log("STARTMENU_PASSED", power.executions.join(","), power.armedAction === "");
                 Qt.quit();
             }

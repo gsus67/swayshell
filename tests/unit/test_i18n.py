@@ -44,6 +44,11 @@ class I18nTests(unittest.TestCase):
             used.add(json.loads(path.read_text())["nameKey"])
         installer = (ROOT / "scripts/install.sh").read_text()
         used.update(re.findall(r'\b(?:message|fail) (install\.\w+)', installer))
+        # Un prefijo dinámico ("startmenu.accent_" + valor) debe tener claves en el catálogo.
+        prefixes = {key for key in used if key.endswith("_")}
+        used -= prefixes
+        for prefix in prefixes:
+            self.assertTrue(any(key.startswith(prefix) for key in spanish), prefix)
         self.assertFalse(used - spanish.keys(), sorted(used - spanish.keys()))
         self.assertFalse(english.keys() - spanish.keys())
         for key, value in english.items():
@@ -132,35 +137,44 @@ class I18nTests(unittest.TestCase):
             runtime = {"version": 1, "revision": "first", "lang": "en", "theme": {},
                        "bar": {"position": "top", "height": 26, "margin": 4}, "layout": {}, "modules": {}}
             (state / "resolved.json").write_text(json.dumps(runtime))
+            runtime["bar"].update(panelMode="light", accent="#123456")
+            runtime["revision"] = "theme"
+            theme = state / "theme.json"
+            theme.write_text(json.dumps(runtime))
             runtime.update(revision="second", lang="../en")
-            replacement = state / "next.json"
-            replacement.write_text(json.dumps(runtime))
+            language = state / "language.json"
+            language.write_text(json.dumps(runtime))
             source = (ROOT / "shell/shell.qml").read_text()
             startup = source[source.index("    property var runtime:"):source.index("    readonly property var services:")]
             loader = source[source.index("    FileView {"):source.index("    IpcHandler {")]
             probe = '''
     Process {
         id: publisher
-        command: REPLACE_RUNTIME
+        readonly property var commands: REPLACE_RUNTIME
     }
     Timer {
         interval: 50
         running: true
         repeat: true
-        property bool changed: false
+        property int phase: 0
         property int attempts: 0
         onTriggered: {
             if (++attempts > 100) {
-                console.log("TIMEOUT " + root.runtime.revision + " " + I18n.selectedLanguage);
+                console.log("TIMEOUT " + root.loadedRevision + " " + I18n.selectedLanguage);
                 Qt.quit();
             }
-            if (!changed && root.runtime.revision === "first" && I18n.selectedLanguage === "en") {
+            if (phase === 0 && root.loadedRevision === "first" && I18n.selectedLanguage === "en") {
                 console.log("FIRST " + JSON.stringify([
                     I18n.t("clock.today"), I18n.t("module.load_error", {name: "$& {name}"}),
                     new Date(2026, 0, 1).toLocaleDateString(I18n.locale, "MMMM")]));
-                changed = true;
+                publisher.command = publisher.commands[phase++];
                 publisher.running = true;
-            } else if (root.runtime.revision === "second" && I18n.selectedLanguage === "es") {
+            } else if (phase === 1 && root.loadedRevision === "theme" && !publisher.running) {
+                console.log("THEME " + JSON.stringify([
+                    Theme.panelMode, Theme.accent.toString(), panelHost.closeCalls]));
+                publisher.command = publisher.commands[phase++];
+                publisher.running = true;
+            } else if (root.loadedRevision === "second" && I18n.selectedLanguage === "es") {
                 console.log("SECOND " + JSON.stringify([I18n.t("clock.today"),
                     new Date(2026, 0, 1).toLocaleDateString(I18n.locale, "MMMM")]));
                 Qt.quit();
@@ -177,10 +191,14 @@ import qs.core
 import "core/Resolved.js" as Resolved
 ShellRoot {
     id: root
-    QtObject { id: panelHost; function close() {} }
+    QtObject {
+        id: panelHost
+        property int closeCalls: 0
+        function close() { closeCalls++; }
+    }
 ''' + startup + loader + probe.replace("REPLACE_RUNTIME", json.dumps([
-                sys.executable, "-c", "import os, sys; os.replace(sys.argv[1], sys.argv[2])",
-                str(replacement), str(state / "resolved.json"),
+                [sys.executable, "-c", "import os, sys; os.replace(sys.argv[1], sys.argv[2])",
+                 str(replacement), str(state / "resolved.json")] for replacement in (theme, language)
             ])) + "}\n"
             (shell / "shell.qml").write_text(fixture)
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
@@ -193,5 +211,6 @@ ShellRoot {
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
             self.assertIn('FIRST ["Today","Error al cargar $& {name}","January"]', output)
+            self.assertIn('THEME ["light","#123456",1]', output)
             self.assertIn('SECOND ["Hoy","enero"]', output)
             self.assertNotIn("ReferenceError", output)

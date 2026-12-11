@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "about",
+  "name": "Acerca de",
+  "nameKey": "module.about.name",
+  "widget": "Widget.qml",
+  "panel": "Panel.qml",
+  "network": false,
+  "defaultEnabled": false,
+  "defaultSection": "right",
+  "settings": {}
+}

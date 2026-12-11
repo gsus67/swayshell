@@ -9,8 +9,12 @@ import sys
 from tempfile import NamedTemporaryFile
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from swayshell.config import configured_language
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+from swayshell.config import (
+    ConfigError, DEFAULT_THEME, RGB_PATTERN, configured_language, load_json,
+    omarchy_colors, omarchy_palette_paths, palette_overrides, validate_config, xdg_dir,
+)
 from swayshell.i18n import LANGUAGES, argparse_messages, t, using_language
 
 
@@ -18,15 +22,76 @@ BEGIN = b"# BEGIN swayshell (scripts/install.sh)"
 END = b"# END swayshell (scripts/install.sh)"
 DISABLED = b"#swayshell-disabled# "
 BAR_PROGRAMS = ("waybar", "swaybar", "eww", "ags")
-BLOCK = b"\n".join((
-    BEGIN,
+SEPARATOR = b"# swayshell added the preceding newline"
+AUTOSTART = (
     b"exec --no-startup-id systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK"
     # An installed unit may not be loaded yet on the first login.
     b" && (systemctl --user reset-failed swayshell.service || true)"
-    b" && systemctl --user restart swayshell.service",
-    END,
-    b"",
-))
+    b" && systemctl --user restart swayshell.service"
+)
+FLOAT_MAINTENANCE = b'for_window [app_id="^swayshell-maintenance$"] floating enable'
+FLOAT_ABOUT = b'for_window [app_id="^swayshell-about$"] floating enable'
+
+
+def client_colors(palette):
+    """Emit fixed Sway commands using only validated six-digit RGB arguments."""
+    base, surface, text, muted, accent, critical = (
+        palette[key] for key in ("base", "surface", "text", "muted", "accent", "critical")
+    )
+    if any(not isinstance(value, str) or not RGB_PATTERN.fullmatch(value)
+           for value in (base, surface, text, muted, accent, critical)):
+        raise ValueError(t("autostart.invalid_client_colors"))
+    colors = {
+        "focused": (accent, base, text, accent, accent),
+        "focused_inactive": (surface, base, text, surface, surface),
+        "focused_tab_title": (surface, base, text),
+        "unfocused": (surface, base, muted, surface, surface),
+        "urgent": (critical, base, text, critical, critical),
+    }
+    return [f"client.{name} {' '.join(values)}".encode("ascii") for name, values in colors.items()]
+
+
+def sway_palette(config_dir):
+    defaults = validate_config(load_json(ROOT / "config/config.default.json"))
+    settings = config_dir / "config.json"
+    try:
+        config = validate_config(load_json(settings), defaults) if settings.is_file() else defaults
+    except (FileNotFoundError, ConfigError):
+        config = defaults
+    theme = config["theme"]
+    bundled = load_json(ROOT / "themes" / f"{DEFAULT_THEME}.json")
+    light = config["bar"]["panelMode"] == "light"
+    palette = {**bundled, **(bundled["light"] if light else {})}
+    # The bundled dark base has Qt alpha first, whereas Sway decorations are opaque.
+    palette["base"] = "#" + palette["base"][-6:]
+    if isinstance(theme, dict):
+        palette.update(palette_overrides(theme["source"], config_dir))
+    elif not light:
+        try:
+            legacy = load_json(ROOT / "themes" / f"{theme}.json")
+        except (FileNotFoundError, ConfigError):
+            legacy = {}
+        palette.update({key: value for key, value in legacy.items()
+                        if isinstance(value, str) and RGB_PATTERN.fullmatch(value)})
+        if config["bar"]["look"] == "omarchy":
+            state_palette, config_palette = omarchy_palette_paths()
+            colors = omarchy_colors(state_palette) or omarchy_colors(config_palette)
+            palette.update(text=colors.get("foreground", palette["text"]),
+                           accent=colors.get("accent", palette["accent"]))
+    accent = config["bar"]["accent"]
+    if accent != "auto":
+        palette["accent"] = bundled["namedAccents"][accent][light] if accent in bundled["namedAccents"] else accent
+    return palette
+
+
+def with_block(content, keybindings, colors):
+    include = shlex.quote(str(keybindings))
+    block = [BEGIN]
+    if content and not content.endswith(b"\n"):
+        content += b"\n"
+        block.append(SEPARATOR)
+    block.extend((AUTOSTART, FLOAT_ABOUT, FLOAT_MAINTENANCE, b"include " + os.fsencode(include), *colors, END, b""))
+    return content + b"\n".join(block)
 
 
 def default_config():
@@ -50,7 +115,11 @@ def split_block(content):
         return None
     if len(start) != 1 or len(end) != 1 or start[0] >= end[0]:
         raise ValueError(t("autostart.block"))
-    return b"".join(lines[:start[0]]), b"".join(lines[end[0] + 1:])
+    before = b"".join(lines[:start[0]])
+    after = b"".join(lines[end[0] + 1:])
+    if not after and start[0] + 1 < end[0] and lines[start[0] + 1].rstrip(b"\r\n") == SEPARATOR:
+        before = before.removesuffix(b"\n")
+    return before, after
 
 
 def logical_lines(lines):
@@ -190,7 +259,44 @@ def check_writable_directory(path):
         raise PermissionError(t("autostart.directory_writable", path=path))
 
 
-def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False):
+def ensure_keybindings(path):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except FileExistsError:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise ValueError(t("autostart.regular_file")) from None
+
+
+def update_client_colors(path, colors, *, preview=False):
+    """Refresh only the client commands in a block the installer already owns."""
+    if not path.exists():
+        return
+    target = path.resolve(strict=True)
+    if target.is_relative_to("/etc") or path.parent.resolve().is_relative_to("/etc"):
+        return
+    metadata = target.stat()
+    if not stat.S_ISREG(metadata.st_mode):
+        raise ValueError(t("autostart.regular_file"))
+    original = target.read_bytes()
+    if split_block(original) is None:
+        return
+    lines = original.splitlines(keepends=True)
+    markers = [line.rstrip(b"\r\n") for line in lines]
+    start, end = markers.index(BEGIN) + 1, markers.index(END)
+    commands = tuple(line.split(b" ", 1)[0] + b" " for line in colors)
+    lines[start:end] = [line for line in lines[start:end] if not line.startswith(commands)] + [
+        line + b"\n" for line in colors
+    ]
+    updated = b"".join(lines)
+    if updated != original:
+        if not os.access(target, os.W_OK):
+            raise PermissionError(t("autostart.file_writable", target=target))
+        if not preview:
+            write_file(target, updated, metadata.st_mode & 0o777)
+
+
+def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, keybindings=None):
     original = None
     mode = 0o600
     exists = os.path.lexists(path)
@@ -221,8 +327,11 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False):
         converted_parts = split_block(converted)
         if parts is not None and converted_parts is None:
             raise ValueError(t("autostart.block"))
-        before, after = converted_parts or (b"", converted)
-        updated = before + BLOCK + after
+        keybindings = keybindings or xdg_dir("XDG_CONFIG_HOME", ".config") / "keybindings.conf"
+        if not keybindings.is_absolute() or any(char in str(keybindings) for char in "\r\n;,"):
+            raise ValueError(t("autostart.regular_file"))
+        updated = with_block(b"".join(converted_parts) if converted_parts is not None else converted,
+                             keybindings, client_colors(sway_palette(keybindings.parent)))
         if not check:
             if bar_count and dry_run:
                 print(t("autostart.dry_disable_bars", count=bar_count, path=path))
@@ -230,7 +339,15 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False):
                 print(t("install.fedora_bar"), file=sys.stderr)
             for line, program in direct_execs:
                 print(t("autostart.bar_exec", path=path, line=line, program=program), file=sys.stderr)
+    if not uninstall:
+        missing_keys = not os.path.lexists(keybindings)
+        if not missing_keys and not stat.S_ISREG(keybindings.lstat().st_mode):
+            raise ValueError(t("autostart.regular_file"))
+        if missing_keys:
+            check_writable_directory(keybindings.parent)
     if updated == original:
+        if not uninstall and missing_keys and not (dry_run or check):
+            ensure_keybindings(keybindings)
         return
 
     remove_file = uninstall and parts is not None and not path.is_symlink() and generated_config(updated)
@@ -244,6 +361,8 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False):
     if dry_run or check:
         return
 
+    if not uninstall and missing_keys:
+        ensure_keybindings(keybindings)
     if remove_file:
         target.unlink()
     else:
@@ -259,13 +378,19 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False):
 
 def parse_args():
     parser = argparse.ArgumentParser(description=t("autostart.description"))
-    parser.add_argument("path", type=Path)
-    parser.add_argument("--uninstall", action="store_true")
+    parser.add_argument("path", nargs="?", type=Path)
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument("--uninstall", action="store_true")
+    operation.add_argument("--colors-only", action="store_true")
     preview = parser.add_mutually_exclusive_group()
     preview.add_argument("--dry-run", action="store_true")
     preview.add_argument("--check", action="store_true")
     parser.add_argument("--keep-original-bar", action="store_true")
-    return parser.parse_args()
+    parser.add_argument("--keybindings", type=Path)
+    args = parser.parse_args()
+    if args.path is None and not args.colors_only:
+        parser.error(t("autostart.path_required"))
+    return args
 
 
 def main():
@@ -273,8 +398,15 @@ def main():
         with argparse_messages():
             args = parse_args()
         try:
-            update(args.path, uninstall=args.uninstall, dry_run=args.dry_run,
-                   check=args.check, keep_original_bar=args.keep_original_bar)
+            if args.colors_only:
+                config_dir = xdg_dir("XDG_CONFIG_HOME", ".config")
+                colors = client_colors(sway_palette(config_dir))
+                paths = (args.path,) if args.path else (config_dir.with_name("sway") / "config", Path.home() / ".sway/config")
+                for path in paths:
+                    update_client_colors(path, colors, preview=args.dry_run or args.check)
+            else:
+                update(args.path, uninstall=args.uninstall, dry_run=args.dry_run,
+                       check=args.check, keep_original_bar=args.keep_original_bar, keybindings=args.keybindings)
         except (OSError, RuntimeError, ValueError) as error:
             print(f"{str(args.path)!r}: {str(error)!r}", file=sys.stderr)
             return 1

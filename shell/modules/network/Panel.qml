@@ -9,8 +9,10 @@ Item {
     required property var screen
     required property var services
     readonly property var network: services.network
-    implicitWidth: 380
-    implicitHeight: Math.min(540, contents.implicitHeight + 2 * Theme.spacing)
+    // 0 = Wi-Fi, 1 = hotspot, 2 = wired. Each tab is its own component; the panel only switches them.
+    property int tab: 0
+    implicitWidth: Theme.networkPanelWidth
+    implicitHeight: Math.min(Theme.networkPanelMaxHeight, contents.implicitHeight + 2 * Theme.spacing)
 
     function deviceState(state) {
         switch (state) {
@@ -55,20 +57,27 @@ Item {
                     detail: Theme.plainText(modelData.connection + " · " + panel.deviceState(modelData.state), 64)
                 }
             }
-            IconButton {
+            Row {
                 width: parent.width
-                visible: panel.network.hasWifi
-                label: panel.network.wifiEnabled ? I18n.t("network.disable_wifi") : I18n.t("network.enable_wifi")
-                icon: Icons.glyph(panel.network.wifiEnabled ? "wifi-high" : "wifi-off")
-                interactive: panel.network.available && !panel.network.busy
-                onClicked: panel.network.setWifi(!panel.network.wifiEnabled)
-            }
-            IconButton {
-                width: parent.width
-                visible: panel.network.hasWifi
-                label: panel.network.busy ? I18n.t("network.checking") : I18n.t("network.refresh")
-                interactive: !panel.network.busy
-                onClicked: panel.network.refresh(true)
+                spacing: Theme.spacing
+                IconButton {
+                    width: (contents.width - 2 * Theme.spacing) / 3
+                    label: I18n.t("network.tab_wifi")
+                    highlighted: panel.tab === 0
+                    onClicked: panel.tab = 0
+                }
+                IconButton {
+                    width: (contents.width - 2 * Theme.spacing) / 3
+                    label: I18n.t("network.tab_hotspot")
+                    highlighted: panel.tab === 1
+                    onClicked: panel.tab = 1
+                }
+                IconButton {
+                    width: (contents.width - 2 * Theme.spacing) / 3
+                    label: I18n.t("network.tab_wired")
+                    highlighted: panel.tab === 2
+                    onClicked: panel.tab = 2
+                }
             }
             Text {
                 width: parent.width
@@ -78,41 +87,11 @@ Item {
                 wrapMode: Text.Wrap
                 color: Theme.warning
                 font.family: Theme.fontFamily
+                font.pixelSize: Theme.bodyFontSize
             }
-            ListRow { width: parent.width; visible: panel.network.devicesKnown && !panel.network.hasWifi; label: I18n.t("network.no_wifi"); icon: Icons.glyph("wifi-unavailable") }
-            ListRow { width: parent.width; visible: panel.network.hasWifi; label: I18n.t("network.wifi_networks"); detail: I18n.t("network.signal_security") }
-            Repeater {
-                model: panel.network.hasWifi ? panel.network.networks : []
-                ListRow {
-                    required property var modelData
-                    width: contents.width
-                    label: Theme.plainText(modelData.ssid, 48)
-                    detail: modelData.signal + "% " + (modelData.secured ? "" : I18n.t("network.open_wifi"))
-                    icon: Icons.glyph(modelData.active ? "active"
-                        : modelData.signal < 34 ? "wifi-low" : modelData.signal < 67 ? "wifi-medium" : "wifi-high")
-                    detailIcon: modelData.secured ? Icons.glyph("locked") : ""
-                }
-            }
-            ListRow { width: parent.width; visible: panel.network.hasWifi; label: I18n.t("network.connect_saved") }
-            Repeater {
-                model: panel.network.hasWifi ? panel.network.profiles : []
-                IconButton {
-                    required property var modelData
-                    width: contents.width
-                    label: Theme.plainText(modelData.name, 48)
-                    interactive: panel.network.available && panel.network.wifiEnabled && !panel.network.busy
-                    onClicked: panel.network.connectProfile(modelData.uuid)
-                }
-            }
-            Text {
-                width: parent.width
-                visible: panel.network.hasWifi
-                text: I18n.t("network.saved_only")
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                color: Theme.muted
-                font.family: Theme.fontFamily
-            }
+            WifiTab { visible: panel.tab === 0; width: contents.width; network: panel.network }
+            HotspotTab { visible: panel.tab === 1; width: contents.width; network: panel.network }
+            WiredTab { visible: panel.tab === 2; width: contents.width; network: panel.network }
         }
     }
 }
