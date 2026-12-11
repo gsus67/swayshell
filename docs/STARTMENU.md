@@ -5,15 +5,20 @@ de forma predeterminada. Si la CLI indica que falta una dependencia, instala
 `python3`, `python3-gobject-base` y `glib2` desde los repositorios oficiales
 de Fedora.
 
-El alto sigue el contenido, con espacio para al menos una fila debajo del
-buscador y un tope del 90 % de la pantalla. Las listas largas se desplazan
-dentro de ese tope. El ancho habitual es de unos 300 px con la fuente
-predeterminada. La fuente y el espaciado de `Theme` definen las proporciones.
+El tamaño se calcula con todas las filas del menú raíz y el buscador.
+Las páginas cortas dejan espacio vacío abajo. En las listas largas puedes
+desplazarte con la rueda o las flechas sin cambiar el tamaño del menú. La fila
+seleccionada queda a la vista. Los avisos y las confirmaciones usan el espacio
+del menú. El ancho habitual es de unos 300 px. La fuente y el espaciado de
+`Theme` definen las proporciones y, en pantallas bajas, las filas se ajustan
+para que la raíz quepa en el 90 % de la altura de la pantalla.
 
 El buscador recibe el foco al abrir y conserva su tamaño y posición dentro
 del menú en todos los niveles. El primer nivel sigue el orden Aplicaciones,
-Instalar, Eliminar, Gaming, Actualizar, Apariencia, Módulos, Información y
-Sistema en ambos idiomas. Al escribir, aparecen las
+Instalar, Eliminar, Gaming, Actualizar, Apariencia, Módulos, Sistema y
+Energía en ambos idiomas. Un separador distingue Energía al final. Los iconos
+usan Nerd Fonts v3 cuando hay una fuente compatible y tienen alternativa Unicode.
+Al escribir, aparecen las
 coincidencias del nivel actual y de sus submenús en una lista plana. Los
 resultados del nivel actual aparecen primero, seguidos de un divisor cuando
 también hay resultados en submenús. Cada resultado de un submenú muestra la
@@ -22,8 +27,10 @@ los alias. También usa el nombre genérico y las palabras clave de las
 aplicaciones. El orden dentro de cada grupo da prioridad a las coincidencias
 más cercanas y resuelve los empates alfabéticamente.
 
-↑ y ↓ seleccionan una fila. Intro abre la seleccionada y la primera
-coincidencia queda seleccionada al empezar a escribir. → abre el submenú
+↑ y ↓ seleccionan una fila. Intro abre la acción disponible seleccionada y
+la primera coincidencia queda seleccionada al empezar a escribir. Las filas
+atenuadas se pueden seleccionar con las flechas o con un clic. La línea
+inferior muestra por qué falta la acción y cómo habilitarla. → abre el submenú
 seleccionado con el campo vacío. El botón Atrás del ratón sube un nivel.
 Con el campo vacío, ←, Esc y Retroceso también suben un nivel. En la raíz,
 Esc cierra el menú. Con texto, Esc limpia el campo y Retroceso borra
@@ -71,39 +78,58 @@ fila para preparar el cambio y elige **Aplicar** o **Descartar** al final de
 la lista. Puedes encontrar módulos con el buscador. Borra la búsqueda para
 volver a los botones de guardado. Inicio y Ajustes usan el mismo guardado.
 
-## Información
-
-**Información** abre el panel Acerca de con las vistas de información del
-sistema (fastfetch) y atajos de teclado. También puedes acceder desde el
-icono de la barra al activar el módulo `about`.
-
 ## Sistema
 
 **Sistema → Administrador de tareas** abre btop como tu usuario en el
-terminal flotante foot. Si falta, el terminal ofrece instalar el paquete
-`btop` con la confirmación de Instalar y los repositorios oficiales
-verificados de Fedora o Arch. Si no puede usar un gestor oficial, muestra
-el motivo. Tras instalarlo, vuelve a elegir **Administrador de tareas**.
+terminal flotante foot. Si falta, la fila queda atenuada y la línea inferior
+indica que puedes instalar `btop` desde los repositorios de tu sistema.
+Cierra y vuelve a abrir el menú para actualizar la disponibilidad.
 
-Sistema ofrece Bloquear, Suspender, Cerrar sesión, Reiniciar y Apagar.
-Hibernar aparece cuando logind responde `yes` a `CanHibernate`. El menú
-consulta ese permiso cada vez que se abre. Cada control queda deshabilitado
-si falta su herramienta. Bloquear
+**Sistema → Información** abre **Información del sistema** y **Atajos de
+teclado** dentro del mismo menú. Cada vista conserva los aproximadamente
+300 × 550 píxeles del menú y tiene una cabecera fija sobre el contenido
+desplazable. Usa ↑, ↓ e Intro
+para navegar, y ←, Esc, Retroceso o el botón Atrás para volver. El icono
+del módulo opcional `about` también abre estas vistas desde la barra.
+
+## Energía
+
+Energía ofrece Bloquear, Suspender, Hibernar, Cerrar sesión, Reiniciar y
+Apagar. El menú consulta `CanHibernate` de logind cada vez que se abre.
+Hibernar permanece visible. Si logind no lo permite, selecciona la fila
+atenuada para ver qué revisar. Cada control queda deshabilitado si falta su herramienta. Bloquear
 se ejecuta con un clic. Las demás acciones muestran Confirmar y Cancelar
-debajo del espacio de las acciones del sistema. Cancelar recibe el foco
+dentro del menú. Cancelar recibe el foco
 inicial. Con Tab o las flechas puedes seleccionar Confirmar y pulsar Intro.
 También puedes hacer clic en Confirmar. La confirmación se acepta desde los
-400 ms hasta antes de los 5 s. Esc cancela y vuelve a Sistema. Cerrar el menú
+400 ms hasta antes de los 5 s. Esc cancela y vuelve a Energía. Cerrar el menú
 también cancela. Se ignoran las repeticiones de Intro y el teclado espera
 400 ms para aceptar otro Intro al salir de la confirmación.
 
 El widget independiente `power` está desactivado por defecto. El menú carga
 su servicio de energía aunque ese widget esté desactivado. Las configuraciones
 que activan `power` explícitamente conservan el widget. El antiguo ajuste
-`show-power` se admite por compatibilidad. Sistema está disponible con ambos valores.
+`show-power` se admite por compatibilidad. Energía está disponible con ambos valores.
 
 ## Actualizar
 
+- **Actualizar swayshell** abre foot con la copia instalada, normalmente la
+  ruta resuelta de `$XDG_CONFIG_HOME/swayshell/app`
+  (`~/.config/swayshell/app` por defecto). La entrada figura como
+  **No disponible** si falta una copia Git utilizable. Instala swayshell
+  desde una copia del repositorio oficial para habilitarla. Exige un árbol limpio, una
+  rama que siga a `origin` y el origen exacto
+  `https://github.com/gsus67/swayshell.git`. Git solo usa HTTPS, ignora la
+  configuración global y del sistema, desactiva los hooks y rechaza
+  opciones locales que puedan alterar esas garantías.
+  Compara el historial en una copia temporal. Si hay una actualización
+  que puede aplicarse directamente, muestra los commits actual y nuevo,
+  la lista de cambios de `git log --oneline` y los comandos completos.
+  Con tu confirmación, descarga el commit mostrado, lo aplica con
+  `git merge --ff-only` y ejecuta `swayshellctl apply` y
+  `swayshellctl restart`. Si ya está al día, hay cambios locales, el historial
+  se ha desviado o el origen no coincide, el terminal explica el motivo.
+  Rechazar la confirmación deja intacta la copia instalada.
 - **Actualizar sistema** ejecuta `dnf --no-plugins upgrade` en Fedora si
   todos los repositorios habilitados con verificación de firmas usan los
   metalinks oficiales reconocidos de Fedora, incluidos los de Rawhide. La
@@ -169,7 +195,8 @@ Dentro del menú, Esc, Retroceso y el botón Atrás del ratón suben un nivel.
 - **Web apps** crea un archivo `.desktop` por URL HTTPS en
   `~/.local/share/applications` o `$XDG_DATA_HOME/applications`. Admite
   enlaces simbólicos a un directorio de tu propiedad, como los que crean
-  Stow o chezmoi, siempre que solo el propietario pueda escribir allí.
+  Stow o chezmoi. Admite escritura para tu grupo principal, por ejemplo con
+  permisos 0775, y rechaza escritura para otros usuarios.
   Instalar muestra **No disponible** si falta Chromium, Chrome o Brave.
   El terminal distingue un nombre no válido, una URL no válida y una URL
   que ya tiene acceso. Eliminar ofrece los accesos de swayshell con la clave
@@ -178,16 +205,18 @@ Dentro del menú, Esc, Retroceso y el botón Atrás del ratón suben un nivel.
   usuario y luego el del sistema. Fedora y Arch muestran esta entrada.
   Eliminar usa `flatpak list --app` y muestra en qué instalación está cada
   aplicación. El terminal avisa si falla la consulta a Flathub.
-- **AUR** aparece como opción adicional de Instalar en Arch cuando está
-  instalado `paru` o `yay`. Antes de confirmar, el terminal avisa de que el
+- **AUR** aparece como opción adicional de Instalar en Arch. La fila queda
+  atenuada si faltan `paru` y `yay`. Antes de confirmar, el terminal avisa de que el
   helper compila un PKGBUILD de terceros e invoca `sudo` internamente.
-  Una consulta con formato no válido tiene su propio mensaje. Los paquetes
+  El terminal distingue una consulta no válida, un fallo del helper y una
+  búsqueda sin resultados. Los paquetes
   de AUR instalados aparecen en el inventario de Paquetes de Arch.
-- **Mensajería** ofrece Telegram, Signal y Element desde Flathub y
-  WhatsApp como web app no oficial. Eliminar muestra las aplicaciones de
-  esa lista que están instaladas, incluido el acceso a WhatsApp si se
-  creó con swayshell. Cuando falta Flatpak, **Flatpak** y **Mensajería**
-  muestran **No disponible** y no abren un terminal.
+- **Mensajería** abre un submenú si detecta un navegador compatible o Flatpak
+  con el remoto Flathub en Instalar.
+  Telegram, Signal y Element requieren Flatpak. WhatsApp, como web app no
+  oficial, requiere Chromium, Chrome o Brave. Las filas muestran
+  **No disponible** cuando falta su dependencia. El terminal comprueba si
+  la aplicación seleccionada está instalada antes de ofrecer eliminarla.
 
 El terminal vuelve a verificar la selección antes de ejecutar. El submenú
 Instalar usa los orígenes ya configurados y los helpers que ya están instalados.

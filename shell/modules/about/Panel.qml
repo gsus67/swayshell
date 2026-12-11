@@ -1,18 +1,23 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls as Controls
 import qs.core
 import qs.ui
 import "../../core/SwayKeys.js" as Sway
 
-Item {
+FocusScope {
     id: panel
 
     required property var settings
     required property var screen
     required property var services
+    property bool embedded: false
+    signal backRequested()
 
-    // "menu", "system" o "shortcuts"
     property string view: "menu"
+    property Item selectedItem: null
+    readonly property var buttons: contents.visibleChildren.filter(child => child.interactive && typeof child.clicked === "function")
+    readonly property var currentItem: buttons.includes(selectedItem) ? selectedItem : buttons[0]
 
     property string heldModifier: ""
     readonly property int modifierMask: Qt.MetaModifier | Qt.ControlModifier | Qt.AltModifier | Qt.ShiftModifier
@@ -32,6 +37,9 @@ Item {
     onViewChanged: {
         if (view === "shortcuts") keys.refresh();
         else keys.cancelEdit();
+        selectedItem = null;
+        viewport.contentY = 0;
+        panel.forceActiveFocus();
     }
 
     Connections {
@@ -46,23 +54,65 @@ Item {
         }
     }
 
-    implicitWidth: Theme.menuWidth
-    implicitHeight: Math.min(panel.screen ? panel.screen.height * Theme.menuMaxHeightRatio : Theme.menuFallbackHeight,
-        contents.implicitHeight + 2 * Theme.spacing)
+    implicitWidth: Math.min(Theme.menuWidth, screen?.width ?? Theme.menuWidth)
+    implicitHeight: Math.min(Theme.menuHeight, (screen?.height ?? Theme.menuFallbackHeight) * Theme.menuMaxHeightRatio)
 
+    function back(): bool {
+        if (keys.editIndex >= 0 || keys.pending !== null)
+            keys.cancelEdit();
+        else if (view !== "menu") {
+            const previous = view === "system" ? systemButton : shortcutsButton;
+            view = "menu";
+            selectedItem = previous;
+        } else if (embedded)
+            backRequested();
+        else
+            return false;
+        return true;
+    }
+
+    function navigate(event: var): bool {
+        const index = buttons.indexOf(currentItem);
+        const step = Theme.menuRowHeight;
+        const scrollEnd = Math.max(0, viewport.contentHeight - viewport.height);
+        if (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) {
+            const direction = event.key === Qt.Key_PageUp ? -1 : 1;
+            selectedItem = null;
+            viewport.contentY = Math.max(0, Math.min(scrollEnd, viewport.contentY + direction * viewport.height));
+            return true;
+        }
+        if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
+            const direction = event.key === Qt.Key_Up ? -1 : 1;
+            if (buttons.length) {
+                selectedItem = buttons[Math.max(0, Math.min(index + direction, buttons.length - 1))];
+                viewport.contentY = Math.min(selectedItem.y, Math.max(viewport.contentY,
+                    selectedItem.y + selectedItem.height - viewport.height));
+            } else {
+                viewport.contentY = Math.max(0, Math.min(scrollEnd, viewport.contentY + direction * step));
+            }
+            return true;
+        }
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Right) {
+            if (!event.isAutoRepeat && buttons.length)
+                currentItem.clicked();
+            return true;
+        }
+        return false;
+    }
+
+    Keys.forwardTo: keys.pending === null ? [] : [confirmation.focusedButton]
     Keys.onPressed: event => {
-        if (event.key === Qt.Key_Escape) {
-            event.accepted = true;
-            if (event.isAutoRepeat) return;
-            if (keys.editIndex >= 0 || keys.pending !== null)
-                keys.cancelEdit();
-            else if (panel.view !== "menu")
-                panel.view = "menu";
-            else
-                event.accepted = false;
+        if (event.key === Qt.Key_Escape || keys.editIndex < 0 && keys.pending === null
+                && (event.key === Qt.Key_Left || event.key === Qt.Key_Backspace)) {
+            event.accepted = event.isAutoRepeat || panel.back();
             return;
         }
-        if (keys.editIndex < 0) return;
+        if (keys.pending !== null)
+            return;
+        if (keys.editIndex < 0) {
+            event.accepted = panel.navigate(event);
+            return;
+        }
         event.accepted = true;
         if (event.isAutoRepeat) return;
 
@@ -86,44 +136,90 @@ Item {
         panel.heldModifier = "";
     }
 
+    Rectangle {
+        id: header
+        objectName: "informationHeader"
+        anchors { top: parent.top; left: parent.left; right: parent.right; margins: Theme.menuPadding }
+        height: Theme.menuHeaderHeight
+        radius: Theme.radius
+        color: Theme.clear
+        border.color: Theme.accent
+        border.width: Theme.borderWidth
+
+        IconButton {
+            id: backButton
+            anchors { top: parent.top; bottom: parent.bottom; left: parent.left }
+            width: visible ? height : 0
+            visible: panel.embedded || panel.view !== "menu"
+            icon: Icons.glyph("previous")
+            description: I18n.t("about.back")
+            onClicked: panel.back()
+        }
+
+        Text {
+            anchors { top: parent.top; bottom: parent.bottom; left: backButton.right; right: parent.right }
+            anchors.leftMargin: backButton.visible ? 0 : Theme.menuRowInset
+            anchors.rightMargin: Theme.menuRowInset
+            verticalAlignment: Text.AlignVCenter
+            text: I18n.t(panel.view === "system" ? "about.menu.system"
+                : panel.view === "shortcuts" ? "about.menu.keys" : "startmenu.information")
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            color: Theme.text
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.bodyFontSize
+            Accessible.role: Accessible.Heading
+        }
+    }
+
     Flickable {
         id: viewport
+        objectName: "informationScroll"
 
-        anchors.fill: parent
-        anchors.margins: Theme.spacing
+        anchors { top: header.bottom; bottom: parent.bottom; left: parent.left; right: parent.right }
+        anchors.margins: Theme.menuPadding
+        anchors.topMargin: Theme.menuSectionSpacing
         clip: true
+        contentWidth: width
         contentHeight: contents.implicitHeight
         boundsBehavior: Flickable.StopAtBounds
+        Controls.ScrollBar.vertical: Controls.ScrollBar {}
 
         Column {
             id: contents
 
-            width: parent.width
+            width: viewport.width - Theme.menuRowInset
             spacing: Theme.spacing
 
             // Menú principal
             IconButton {
+                id: systemButton
                 visible: panel.view === "menu"
                 width: contents.width
                 icon: Icons.glyph("about")
                 label: I18n.t("about.menu.system")
+                highlighted: panel.currentItem === systemButton
                 onClicked: panel.view = "system"
             }
 
             IconButton {
+                id: shortcutsButton
                 visible: panel.view === "menu"
                 width: contents.width
                 icon: Icons.glyph("keyboard")
                 label: I18n.t("about.menu.keys")
+                highlighted: panel.currentItem === shortcutsButton
                 onClicked: panel.view = "shortcuts"
             }
 
             // Información del sistema
             IconButton {
+                id: fastfetchButton
                 visible: panel.view === "system" && info.hasFastfetch
                 width: contents.width
                 icon: Icons.glyph("about")
                 label: I18n.t("about.system.open")
+                highlighted: panel.currentItem === fastfetchButton
                 onClicked: info.open()
             }
 
@@ -134,8 +230,10 @@ Item {
                     required property var modelData
 
                     width: contents.width
+                    height: Theme.menuDetailHeight
+                    menuStyle: true
                     label: I18n.t(modelData.key)
-                    detail: modelData.value
+                    contextLabel: modelData.value
                 }
             }
 
@@ -218,6 +316,7 @@ Item {
             }
 
             ConfirmationButtons {
+                id: confirmation
                 active: panel.view === "shortcuts" && keys.pending !== null
                 canConfirm: !keys.busy
                 onCanceled: keys.cancelEdit()
@@ -237,20 +336,19 @@ Item {
                     label: Sway.displayCombo(modelData.combo)
                     description: Sway.bindingTitle(modelData, keys.variables)
                     interactive: !modelData.code && Sway.validMode(modelData.mode) && keys.editable && keys.pending === null
-                    highlighted: index === keys.editIndex
+                    highlighted: index === keys.editIndex || panel.currentItem === shortcut
                     onClicked: keys.beginEdit(index)
                 }
             }
-
-            IconButton {
-                visible: panel.view !== "menu"
-                width: contents.width
-                icon: Icons.glyph("previous")
-                label: I18n.t("about.back")
-                onClicked: panel.view = "menu"
-            }
         }
     }
+
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.BackButton
+        onClicked: panel.back()
+    }
+
     component Notice: Text {
         textFormat: Text.PlainText
         wrapMode: Text.Wrap

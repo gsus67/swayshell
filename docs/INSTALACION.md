@@ -1,16 +1,49 @@
 # Instalar swayshell en Fedora
 
-Instala `quickshell`, `sway` y `python3` desde los repositorios oficiales
-`fedora` y `updates`. Se requiere Python 3.11 o posterior y un gestor de usuario
-de systemd disponible. El instalador comprueba los ejecutables. Los módulos
-declaran sus propios paquetes y `swayshellctl list` indica los que faltan.
+```sh
+curl -fsSL https://raw.githubusercontent.com/gsus67/swayshell/main/scripts/bootstrap.sh | bash
+```
 
-Desde la raíz del repositorio, en una terminal de Sway, ejecuta:
+`bootstrap.sh` ofrece instalar Git si falta y descarga la rama `main` del
+repositorio oficial en `~/.local/share/swayshell-src`. El origen es fijo. Al
+repetir el comando, comprueba el `origin` y que la copia esté limpia, y
+actualiza con `--ff-only`. Ejecuta el instalador publicado en `main` en ese
+momento, por lo que la confianza recae en el repositorio oficial.
+
+El instalador ofrece instalar `quickshell`, `sway`, `foot`, `git` y `python3`
+desde `fedora` y `updates`. Requiere Python 3.11 o posterior y un gestor de
+usuario de systemd disponible.
+
+El instalador ofrece por separado Chromium (si falta un navegador compatible),
+Flatpak, btop, BlueZ, luz nocturna (`gammastep` si faltan `wlsunset` y
+`gammastep`), fastfetch y fzf. Puedes rechazar cualquiera y continuar. En un
+terminal, Intro acepta cada propuesta de instalación (`[S/n]`). Sin terminal o
+al recibir fin de entrada, la propuesta se rechaza. El instalador muestra el
+comando exacto antes de ejecutar `sudo` y usa los repositorios oficiales de
+Fedora. Si vas a usar Flatpak, configura los remotos que necesites por separado.
+
+Las acciones del menú que dependen de estas herramientas quedan atenuadas
+cuando falta alguna. Selecciona la fila para ver el requisito en la línea
+inferior. Para instalar aplicaciones de Flathub desde el menú, configura ese
+remoto en Flatpak. Tras añadir una herramienta o un remoto, vuelve a abrir
+el menú. **Actualizar swayshell** requiere que la instalación apunte a una
+copia Git del repositorio oficial.
+
+Para automatizar la instalación, pasa `--yes`. Para previsualizar el bootstrap
+sin actualizar ni descargar la copia, pasa `--dry-run`. Con la tubería, los
+argumentos van después de `bash -s --`, por ejemplo `bash -s -- --dry-run`.
+Desde una copia local, `scripts/install.sh --dry-run` muestra los paquetes
+faltantes y los cambios de configuración previstos.
+
+Para instalar desde una copia ya descargada, ejecuta desde su raíz:
 
 ```sh
 scripts/install.sh --dry-run
 scripts/install.sh
 ```
+
+Los módulos declaran sus propios paquetes y `swayshellctl list` indica los que
+faltan.
 
 El instalador crea `swayshell/` y `swayshell/modules/` en
 `${XDG_CONFIG_HOME:-$HOME/.config}` si faltan. El enlace `swayshell/app` apunta

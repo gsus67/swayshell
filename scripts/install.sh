@@ -3,13 +3,29 @@ set -euo pipefail
 umask 077
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-translator=$(command -v python3) || translator=/usr/bin/python3
-if ! "$translator" -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
-    printf '%s\n' 'Python 3.11 or later is required. See docs/INSTALACION.md.' >&2
-    exit 1
-fi
+
+python_available() {
+    translator=$(type -P python3) &&
+        "$translator" -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null
+}
+
+if ! python_available; then translator=; fi
 
 message() {
+    if [[ -z $translator ]]; then
+        # These messages are needed before Python can load the catalogs.
+        case $1 in
+            install.missing_dependencies) printf 'Faltan dependencias obligatorias: %s\n' "${2#*=}" ;;
+            install.required_prompt) printf '¿Instalar las dependencias obligatorias? [S/n]\n' ;;
+            install.package_command) printf 'Comando de instalación:\n' ;;
+            install.package_manager_missing) printf 'Instala las dependencias desde los repositorios oficiales del sistema.\n' ;;
+            install.required_unavailable|install.python_required)
+                printf 'Se necesita Python 3.11 o posterior. Consulta docs/INSTALACION.md.\n' ;;
+            install.unknown_option) printf 'Opción desconocida: %s\n' "${2#*=}" ;;
+            install.usage) printf 'Uso: %s [--yes] [--dry-run] [--uninstall] [--keep-original-bar] [--no-reload]\n' "${2#*=}" ;;
+        esac
+        return
+    fi
     "$translator" -I -B -c '
 import sys
 
@@ -29,12 +45,14 @@ fail() {
 
 uninstall=false
 dry_run=false
+yes=false
 no_reload=false
 sway_options=()
 for argument in "$@"; do
     case $argument in
         --uninstall) uninstall=true ;;
         --dry-run) dry_run=true ;;
+        --yes) yes=true ;;
         --no-reload) no_reload=true ;;
         --keep-original-bar) sway_options+=(--keep-original-bar) ;;
         -h|--help)
@@ -48,29 +66,123 @@ for argument in "$@"; do
     esac
 done
 
-dependencies=(python3 systemctl)
-if ! $uninstall; then
-    dependencies+=(quickshell sway)
-fi
-missing=()
-for executable in "${dependencies[@]}"; do
-    if ! command -v "$executable" >/dev/null; then
-        missing+=("$executable")
-    fi
-done
-if (( ${#missing[@]} )); then
-    fail install.missing_dependencies "dependencies=${missing[*]}"
-fi
+has_command() {
+    type -P "$1" >/dev/null
+}
 
-if ! $uninstall; then
-    for executable in foot sudo fastfetch fzf; do
-        if ! command -v "$executable" >/dev/null; then
-            missing+=("$executable")
-        fi
+available() {
+    case $1 in
+        python3) [[ -n $translator ]] ;;
+        chromium)
+            local browser
+            for browser in chromium chromium-browser google-chrome google-chrome-stable google-chrome-beta \
+                google-chrome-unstable brave brave-browser brave-browser-stable brave-browser-beta brave-browser-nightly; do
+                if has_command "$browser"; then return 0; fi
+            done
+            return 1
+            ;;
+        bluez) has_command bluetoothctl ;;
+        nightlight) has_command wlsunset || has_command gammastep ;;
+        *) has_command "$1" ;;
+    esac
+}
+
+# Each adapter sets the package table and the command prefix for a transaction.
+declare -A packages=()
+manager_command=()
+detect_package_manager() {
+    local sudo_bin repo channel
+    if has_command dnf && sudo_bin=$(type -P sudo); then
+        [[ $sudo_bin = /* ]] || sudo_bin=$PWD/$sudo_bin
+        packages=([quickshell]=quickshell [sway]=sway [foot]=foot [git]=git [python3]=python3
+            [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [nightlight]=gammastep
+            [fastfetch]=fastfetch [fzf]=fzf)
+        # Run the system's DNF, even if the interactive PATH has a wrapper.
+        manager_command=("$sudo_bin" /usr/bin/dnf --no-plugins --repo=fedora --repo=updates
+            '--exclude=kernel,kernel-*' --setopt=install_weak_deps=False -y)
+        for repo in fedora updates; do
+            case $repo in
+                fedora) channel="fedora-\$releasever" ;;
+                updates) channel="updates-released-f\$releasever" ;;
+            esac
+            manager_command+=("--setopt=$repo.baseurl=" "--setopt=$repo.mirrorlist="
+                "--setopt=$repo.metalink=https://mirrors.fedoraproject.org/metalink?repo=$channel&arch=\$basearch"
+                "--setopt=$repo.sslverify=True" "--setopt=$repo.pkg_gpgcheck=True"
+                "--setopt=$repo.gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-\$releasever-\$basearch")
+        done
+        manager_command+=(install)
+    fi
+}
+
+offer_packages() {
+    local prompt=$1 dependency answer
+    shift
+    if (( ${#manager_command[@]} == 0 )); then
+        if [[ $prompt == install.required_prompt ]]; then message install.package_manager_missing >&2; fi
+        return 1
+    fi
+    local -a command=("${manager_command[@]}")
+    for dependency in "$@"; do command+=("${packages[$dependency]}"); done
+    message install.package_command >&2
+    printf '%q ' "${command[@]}" >&2
+    printf '\n' >&2
+    if ! $yes && ! $dry_run; then
+        message "$prompt" >&2
+        { IFS= read -r answer </dev/tty; } 2>/dev/null || return 1
+        answer=${answer#"${answer%%[![:space:]]*}"}
+        answer=${answer%"${answer##*[![:space:]]}"}
+        case $answer in
+            ''|[sS]|[sS][iI]|[yY]|[yY][eE][sS]) ;;
+            *) return 1 ;;
+        esac
+    fi
+    if $dry_run; then return 0; fi
+    "${command[@]}"
+}
+
+if ! has_command systemctl; then fail install.missing_dependencies dependencies=systemctl; fi
+
+if $uninstall; then
+    if [[ -z $translator ]]; then fail install.python_required; fi
+else
+    detect_package_manager
+    required=(quickshell sway foot git python3)
+    missing=()
+    for dependency in "${required[@]}"; do
+        if ! available "$dependency"; then missing+=("$dependency"); fi
     done
     if (( ${#missing[@]} )); then
-        message install.missing_optional_dependencies "dependencies=${missing[*]}" >&2
+        message install.missing_dependencies "dependencies=${missing[*]}" >&2
+        if ! offer_packages install.required_prompt "${missing[@]}" && ! $dry_run; then
+            fail install.required_unavailable
+        fi
+        if ! $dry_run; then
+            if ! python_available; then fail install.python_required; fi
+            for dependency in "${missing[@]}"; do
+                if ! available "$dependency"; then fail install.missing_dependencies "dependencies=$dependency"; fi
+            done
+        fi
     fi
+    if [[ -z $translator ]]; then exit 0; fi
+
+    # Keep the dry-run summary of tools used by the terminal and its pickers.
+    if $dry_run; then
+        missing=()
+        for dependency in foot sudo fastfetch fzf; do
+            if ! available "$dependency"; then missing+=("$dependency"); fi
+        done
+        if (( ${#missing[@]} )); then message install.missing_tools "dependencies=${missing[*]}" >&2; fi
+    fi
+    for dependency in chromium flatpak btop bluez nightlight fastfetch fzf; do
+        if available "$dependency"; then continue; fi
+        reason=$(message "install.optional_$dependency")
+        name=$dependency
+        if [[ $dependency == nightlight ]]; then name=wlsunset/gammastep; fi
+        message install.optional_offer "name=$name" "reason=$reason" >&2
+        if ! offer_packages install.optional_prompt "$dependency" || { ! $dry_run && ! available "$dependency"; }; then
+            message install.optional_unavailable "name=$name" "reason=$reason" >&2
+        fi
+    done
     for executable in wl-copy qrencode fwupdmgr lspci; do
         if ! command -v "$executable" >/dev/null; then
             message "install.optional_${executable//-/_}" >&2
