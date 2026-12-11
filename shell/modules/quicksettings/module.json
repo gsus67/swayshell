@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "quicksettings",
+  "name": "Ajustes rápidos",
+  "widget": "Widget.qml",
+  "panel": "Panel.qml",
+  "packages": {
+    "optional": ["NetworkManager", "bluez", "brightnessctl", "wlsunset", "gammastep"]
+  },
+  "network": true,
+  "defaultEnabled": false,
+  "defaultSection": "right",
+  "settings": {}
+}

@@ -8,4 +8,4 @@ import sys
 
 print("Aviso: sway-barctl está obsoleto. Usa swayshellctl.", file=sys.stderr, flush=True)
 cli = Path(__file__).resolve().with_name("swayshellctl")
-os.execv(sys.executable, [sys.executable, str(cli), *sys.argv[1:]])
+os.execv(sys.executable, [sys.executable, str(cli), *sys.argv[1:]])  # noqa: S606 - fixed interpreter and sibling CLI, no shell

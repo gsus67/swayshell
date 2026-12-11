@@ -1,0 +1,353 @@
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import runpy
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+ROOT = Path(__file__).resolve().parents[2]
+MODULE = ROOT / "shell/modules/quicksettings"
+QS = shutil.which("quickshell") or shutil.which("qs")
+sys.path.insert(0, str(ROOT / "lib"))
+from swayshell.config import validate_config
+from swayshell.manifest import discover
+from swayshell.resolve import resolve
+
+
+class QuickSettingsTests(unittest.TestCase):
+    def test_opt_in_without_required_packages_or_other_modules(self):
+        manifests, errors = discover(MODULE.parent)
+        self.assertEqual(errors, {})
+        self.assertTrue(manifests["quicksettings"]["network"])
+        defaults = json.loads((ROOT / "config/config.default.json").read_text())
+        runtime, _ = resolve(validate_config(defaults), manifests, errors, {})
+        self.assertNotIn("quicksettings", runtime["modules"])
+
+        config = validate_config({"modules": {"quicksettings": {"enabled": True}}}, defaults)
+        runtime, report = resolve(config, manifests, errors, {}, installed=lambda _package: False)
+        quicksettings = next(entry for entry in report if entry["id"] == "quicksettings")
+        self.assertEqual(quicksettings["status"], "active")
+        self.assertTrue(quicksettings["optional"])
+        self.assertIn("gammastep", manifests["quicksettings"]["packages"]["optional"])
+        self.assertIn(["quicksettings"], runtime["layout"]["right"])
+        entry = runtime["modules"]["quicksettings"]
+        for key, filename in (("widget", "Widget.qml"), ("panel", "Panel.qml")):
+            self.assertEqual(entry[key], (MODULE / filename).as_uri())
+        for name in ("audio", "network", "battery", "brightness", "bluetooth", "nightlight", "power"):
+            self.assertNotIn(name, runtime["modules"])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_panel_interaction_visibility_and_shared_lifetime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "quick settings"
+            root.mkdir()
+            for name in ("core", "ui"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            mod = root / "modules/quicksettings"
+            shutil.copytree(MODULE, mod)
+            (mod / "gamma_probe.py").write_text("raise SystemExit(0)\n")
+            backlight = root / "brightnessctl"
+            backlight.write_text(f"""#!{sys.executable}
+from pathlib import Path
+import json
+import sys
+import time
+path = Path(__file__).with_name("brightness-write.json")
+args = sys.argv[1:]
+time.sleep(0.25)
+if args[-2:-1] == ["set"]:
+    path.write_text(json.dumps(args))
+target = int(json.loads(path.read_text())[-1][:-1]) if path.exists() else 42
+print(f"test_backlight,backlight,{{target}},{{target}}%,100")
+""")
+            backlight.chmod(0o700)
+            component = mod / "Backlight.qml"
+            component.write_text(component.read_text()
+                                 .replace('"/usr/bin/brightnessctl"', json.dumps(str(backlight)))
+                                 .replace("interval: 10000", "interval: 100"))
+            shell = root / "shell.qml"
+            shell.write_text(QML_PANEL.replace("WIDGET_URL", json.dumps((mod / "Widget.qml").as_uri()))
+                             .replace("PANEL_URL", json.dumps((mod / "Panel.qml").as_uri())))
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved Quickshell, fixed local test fixture
+                [QS, "-p", str(shell), "--no-color"], env=env,
+                capture_output=True, text=True, timeout=12,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn("QUICK_SETTINGS_PASSED", output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign"):
+                self.assertNotIn(error, output)
+            self.assertEqual(json.loads((root / "brightness-write.json").read_text()), [
+                "--machine-readable", "--class=backlight", "--device", "test_backlight", "--min-value=1", "set", "1%",
+            ])
+
+    def test_gamma_probe_uses_real_ramps_and_releases_controls(self):
+        probe = SimpleNamespace(**runpy.run_path(MODULE / "gamma_probe.py"))
+
+        def event(obj, opcode, payload=b""):
+            return probe.words(obj, ((len(payload) + 8) << 16) | opcode) + payload
+
+        def global_event(name, interface):
+            length = len(interface) + 1
+            return event(2, 0, probe.words(name, length) + interface.ljust((length + 3) & ~3, b"\0")
+                         + probe.words(1))
+
+        for ramp_event, expected in ((event(6, 0, probe.words(256)), True), (event(6, 1), False)):
+            with self.subTest(supported=expected):
+                transcript = (
+                    global_event(8, probe.GAMMA_MANAGER) + global_event(9, probe.OUTPUT)
+                    + event(3, 0, probe.words(0)) + ramp_event + event(7, 0, probe.words(0))
+                    + event(8, 0, probe.words(0))
+                )
+                client = Mock()
+                self.assertEqual(probe.supports_gamma(probe.Registry(client, io.BytesIO(transcript))), expected)
+                commands = [call.args[0] for call in client.sendall.call_args_list]
+                self.assertEqual(commands[-4], event(4, 0, probe.words(6, 5)))
+                self.assertEqual(commands[-2], event(6, 1))  # destroy, no set_gamma
+                self.assertEqual(commands[-1], event(1, 0, probe.words(8)))
+
+
+QML_PANEL = r'''
+pragma ComponentBehavior: Bound
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    property bool hardware: false
+    property bool wifiHardware: false
+    property var calls: []
+    property int opens: 0
+    property int phase: 0
+    property double dragCheckedAt: 0
+    readonly property var services: ({network: network, bluetooth: bluetooth, nightlight: nightlight,
+        audio: audio, battery: battery, power: power})
+
+    function record(call) { calls = calls.concat([call]); }
+    function find(item, name) {
+        if (item.objectName === name)
+            return item;
+        for (const child of item.children) {
+            const match = find(child, name);
+            if (match)
+                return match;
+        }
+        return null;
+    }
+    function require(condition, message) {
+        if (!condition)
+            throw new Error(message + " (fase " + phase + ")");
+    }
+
+    QtObject {
+        id: network
+        property bool moduleEnabled: true
+        property bool available: root.hardware
+        property bool hasWifi: root.wifiHardware
+        property bool wifiEnabled: false
+        property bool busy: false
+        property string error: ""
+        function setWifi(value) { wifiEnabled = value; root.record("wifi:" + value); }
+    }
+    QtObject {
+        id: bluetooth
+        property bool available: root.hardware
+        property bool powered: false
+        property bool busy: false
+        property string message: ""
+        function setPower() { powered = !powered; root.record("bluetooth"); }
+    }
+    QtObject {
+        id: nightlight
+        property bool available: root.hardware
+        property bool active: false
+        function toggle() { active = !active; root.record("nightlight"); }
+    }
+    QtObject {
+        id: audio
+        readonly property QtObject dummy: QtObject {
+            property string name: "auto_null"
+            property string description: "Dummy Output"
+            property bool ready: true
+        }
+        readonly property QtObject device: QtObject {
+            property string name: "usb"
+            property string description: "<b>USB</b>\u0001"
+            property bool ready: true
+        }
+        readonly property var outputs: root.hardware ? [device, dummy] : [dummy]
+        readonly property var sink: root.hardware ? device : dummy
+        property bool sinkReady: true
+        property int percentage: 42
+        property string icon: ""
+        function setVolume(node, value) { if (node === device) root.record("volume:" + value); }
+        function select(node, input) { if (node === device && !input) root.record("output"); }
+    }
+    QtObject {
+        id: battery
+        property bool available: root.hardware
+        property int percent: 72
+        property var entries: [{charging: true}]
+    }
+    QtObject {
+        id: power
+        property bool busy: false
+        property string armedAction: ""
+        property string message: ""
+        function can(action) { return root.hardware && action !== "poweroff"; }
+        function arm(action) { armedAction = action; root.record("arm:" + action); }
+        function execute(action) { armedAction = ""; root.record("execute:" + action); }
+        function cancel() { armedAction = ""; root.record("cancel"); }
+    }
+
+    Item {
+        width: 390
+        height: 440
+        Loader {
+            id: primary
+            sourceComponent: hostComponent
+        }
+        Loader {
+            id: second
+            sourceComponent: hostComponent
+        }
+        Loader {
+            id: panel
+            width: parent.width
+            height: parent.height
+            active: false
+            function open() {
+                setSource(PANEL_URL, {settings: {}, screen: null, services: root.services});
+                active = true;
+            }
+        }
+    }
+    Component {
+        id: hostComponent
+        ModuleHost {
+            entry: ({id: "quicksettings", widget: WIDGET_URL, panel: PANEL_URL, settings: {}})
+            screen: null
+            services: root.services
+            onPanelRequested: {
+                root.opens++;
+                panel.open();
+            }
+        }
+    }
+
+    Timer {
+        interval: 25
+        running: true
+        repeat: true
+        onTriggered: {
+            try {
+                root.verify();
+            } catch (error) {
+                console.error(error);
+                Qt.exit(1);
+            }
+        }
+    }
+    Timer {
+        interval: 8000
+        running: true
+        onTriggered: {
+            console.error("Tiempo agotado en fase " + root.phase);
+            Qt.exit(2);
+        }
+    }
+
+    function verify() {
+        const widget = primary.item?.widget;
+        const settings = widget?.quickSettings;
+        if (phase === 0 && settings?.brightness?.available && settings.widgets === 2) {
+            require(settings === second.item.widget.quickSettings, "servicios compartidos entre widgets");
+            widget.togglePanel();
+            require(opens === 1 && panel.item, "apertura por ModuleHost");
+            for (const name of ["wifi", "bluetooth", "nightlight", "volume", "battery", "lock", "logout", "poweroff"])
+                require(!find(panel.item, name).visible, "control ausente visible: " + name);
+            require(!find(panel.item, "output"), "se ofreció la salida de audio ficticia");
+            require(find(panel.item, "brightness").visible, "debe mostrar brillo válido");
+            hardware = true;
+            phase++;
+        } else if (phase === 1 && settings.nightlightReady && !settings.probingGamma) {
+            require(!find(panel.item, "wifi").visible, "Wi-Fi sin adaptador");
+            wifiHardware = true;
+            for (const name of ["wifi", "bluetooth", "nightlight", "volume", "output",
+                                "brightness", "battery", "lock", "logout"])
+                require(find(panel.item, name).visible, "control disponible oculto: " + name);
+            require(!find(panel.item, "poweroff").visible, "acción sin herramienta");
+            for (const name of ["wifi", "bluetooth", "nightlight", "lock", "logout"])
+                find(panel.item, name).clicked();
+            require(power.armedAction === "logout" && !calls.includes("execute:logout"), "primera pulsación confirma");
+            find(panel.item, "logout").clicked();
+            find(panel.item, "logout").clicked();
+            const device = find(panel.item, "output");
+            require(device.text === "<b>USB</b>" && device.contentItem.textFormat === Text.PlainText,
+                "nombre de salida saneado y de texto plano");
+            device.clicked();
+            const volume = find(panel.item, "volume");
+            volume.value = 64;
+            volume.moved();
+            phase++;
+        } else if (phase === 2 && settings.brightness.busy) {
+            const brightness = find(panel.item, "brightness");
+            require(brightness.enabled, "el sondeo no deshabilita el deslizador");
+            brightness.pressed = true;
+            brightness.value = 73;
+            require(!settings.brightness.writing, "el arrastre no escribe hasta soltar");
+            phase++;
+        } else if (phase === 3 && !settings.brightness.busy) {
+            dragCheckedAt = Date.now();
+            phase++;
+        } else if (phase === 4) {
+            require(!settings.brightness.busy, "no debe iniciarse otro sondeo durante el arrastre");
+            if (Date.now() - dragCheckedAt < 350)
+                return;
+            find(panel.item, "brightness").pressed = false;
+            phase++;
+        } else if (phase === 5 && settings.brightness.writing) {
+            require(!find(panel.item, "brightness").enabled, "la escritura deshabilita el deslizador");
+            phase++;
+        } else if (phase === 6 && settings.brightness.reading?.percent === 73 && settings.brightness.busy) {
+            const brightness = find(panel.item, "brightness");
+            brightness.pressed = true;
+            brightness.value = 0;
+            brightness.pressed = false;
+            phase++;
+        } else if (phase === 7 && settings.brightness.reading?.percent === 1) {
+            find(panel.item, "brightness").pressed = true;
+            require(settings.brightness.dragging, "pulsar pausa el sondeo");
+            panel.active = false;
+            phase++;
+        } else if (phase === 8 && !settings.brightness.dragging && settings.brightness.busy) {
+            require(power.armedAction === "", "cerrar cancela confirmación");
+            require(nightlight.active && settings.running, "cerrar mantiene la luz nocturna");
+            require(JSON.stringify(calls) === JSON.stringify(["wifi:true", "bluetooth", "nightlight",
+                "execute:lock", "arm:logout", "execute:logout", "arm:logout", "output", "volume:0.64", "cancel"]),
+                "acciones: " + calls);
+            second.active = false;
+            require(settings.widgets === 1 && settings.running, "quitar una pantalla conserva servicios");
+            primary.active = false;
+            Qt.callLater(function () {
+                root.require(!settings.running && settings.widgets === 0 && !settings.brightness,
+                    "descarga de servicios al quitar el último widget");
+                console.log("QUICK_SETTINGS_PASSED");
+                Qt.exit(0);
+            });
+            phase++;
+        }
+    }
+}
+'''

@@ -129,10 +129,10 @@ reordenan arrastrándolos en la barra, como en Omarchy:
 La unidad `systemd/swayshell.service` añade `%E/swayshell` a `ReadWritePaths` para
 que el proceso hijo pueda escribir `config.json` pese a `ProtectSystem=strict`.
 Los directorios `%E/swayshell/app` y `%E/swayshell/modules` están en `ReadOnlyPaths`.
-Si instalaste la unidad
-antes, vuelve a copiarla y ejecuta `systemctl --user daemon-reload`. La lógica
-pura está en `shell/core/DragModel.js`, el controlador y el fantasma en
-`shell/core/BarDrag.qml` y el detector de pulsación en `shell/core/DragSource.qml`.
+Si ya instalaste la unidad, vuelve a ejecutar `scripts/install.sh` para
+actualizarla. La lógica pura está en `shell/core/DragModel.js`, el controlador
+y el fantasma en `shell/core/BarDrag.qml` y el detector de pulsación en
+`shell/core/DragSource.qml`.
 
 Si `config.json` es un enlace simbólico, la CLI escribe en el directorio del
 destino real para poder crear el archivo temporal y reemplazar el destino
@@ -450,6 +450,16 @@ nocturna limita su salida a 16 KiB y termina si supera ese presupuesto.
 Los argumentos son listas, sin intérprete shell. Los parsers y las listas
 permitidas residen en `HardwareModel.js`; sus fixtures Node, pruebas de
 configuración y pruebas QML con sysfs sintético corren con unittest.
+
+### Ajustes rápidos (opcional)
+
+Activa `quicksettings` con `bin/swayshellctl enable quicksettings`. El icono
+abre un panel anclado a la barra con Wi-Fi, Bluetooth, luz nocturna, volumen,
+salida de audio, brillo, batería y acciones de sesión. Los controles aparecen
+según las herramientas y el hardware disponibles. La luz nocturna requiere
+una salida con control gamma Wayland. El panel funciona aunque los módulos
+individuales estén desactivados y conserva la confirmación de `power` para
+cerrar sesión y apagar.
 
 ### Audio y red (opcionales)
 
