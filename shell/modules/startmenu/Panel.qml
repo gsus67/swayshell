@@ -23,7 +23,7 @@ FocusScope {
         item("appearance", "startmenu.appearance", "appearance", "Appearance", true, 5),
         item("modules", "settings.modules", "setup", "Modules", true, 6),
         item("system", "startmenu.system", "system", "System", true, 7),
-        Object.assign(item("energy", "module.power.name", "energy", "Power Energy", true, 8), {divider: true})
+        item("energy", "module.power.name", "energy", "Power Energy", true, 8)
     ].sort((a, b) => a.order - b.order)
     readonly property var powerActions: [
         item("lock", "power.lock", "locked", "Lock"),
@@ -647,13 +647,13 @@ FocusScope {
                     height: cell.height - (entry.divider ? panel.dividerHeight : 0)
                     menuStyle: true
                     label: entry.label
-                    contextLabel: entry.parentLabel || entry.reason || ""
+                    contextLabel: entry.parentLabel || ""
                     unavailable: !entry.displayOnly && !interactive
                     icon: Icons.glyph(entry.icon ?? "")
                     iconSource: apps.iconSource(entry.iconName ?? "")
                     detail: {
                         if (unavailable)
-                            return I18n.t("settings.unavailable");
+                            return "";
                         if (entry.module && typeof entry.module.enabled === "boolean")
                             return I18n.t(configuration.checked(entry.module) ? "common.on" : "common.off");
                         if (entry.id === "mode") return Theme.light ? I18n.t("startmenu.light") : I18n.t("startmenu.dark");

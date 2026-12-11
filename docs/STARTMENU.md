@@ -16,7 +16,7 @@ para que la raíz quepa en el 90 % de la altura de la pantalla.
 El buscador recibe el foco al abrir y conserva su tamaño y posición dentro
 del menú en todos los niveles. El primer nivel sigue el orden Aplicaciones,
 Instalar, Eliminar, Gaming, Actualizar, Apariencia, Módulos, Sistema y
-Energía en ambos idiomas. Un separador distingue Energía al final. Los iconos
+Energía en ambos idiomas. Los iconos
 usan Nerd Fonts v3 cuando hay una fuente compatible y tienen alternativa Unicode.
 Al escribir, aparecen las
 coincidencias del nivel actual y de sus submenús en una lista plana. Los
@@ -115,8 +115,8 @@ que activan `power` explícitamente conservan el widget. El antiguo ajuste
 
 - **Actualizar swayshell** abre foot con la copia instalada, normalmente la
   ruta resuelta de `$XDG_CONFIG_HOME/swayshell/app`
-  (`~/.config/swayshell/app` por defecto). La entrada figura como
-  **No disponible** si falta una copia Git utilizable. Instala swayshell
+  (`~/.config/swayshell/app` por defecto). La fila queda atenuada
+  si falta una copia Git utilizable. Instala swayshell
   desde una copia del repositorio oficial para habilitarla. Exige un árbol limpio, una
   rama que siga a `origin` y el origen exacto
   `https://github.com/gsus67/swayshell.git`. Git solo usa HTTPS, ignora la
@@ -197,7 +197,7 @@ Dentro del menú, Esc, Retroceso y el botón Atrás del ratón suben un nivel.
   enlaces simbólicos a un directorio de tu propiedad, como los que crean
   Stow o chezmoi. Admite escritura para tu grupo principal, por ejemplo con
   permisos 0775, y rechaza escritura para otros usuarios.
-  Instalar muestra **No disponible** si falta Chromium, Chrome o Brave.
+  La fila de instalación queda atenuada si falta Chromium, Chrome o Brave.
   El terminal distingue un nombre no válido, una URL no válida y una URL
   que ya tiene acceso. Eliminar ofrece los accesos de swayshell con la clave
   `X-Swayshell-WebApp=true` y pide confirmación.
@@ -214,8 +214,8 @@ Dentro del menú, Esc, Retroceso y el botón Atrás del ratón suben un nivel.
 - **Mensajería** abre un submenú si detecta un navegador compatible o Flatpak
   con el remoto Flathub en Instalar.
   Telegram, Signal y Element requieren Flatpak. WhatsApp, como web app no
-  oficial, requiere Chromium, Chrome o Brave. Las filas muestran
-  **No disponible** cuando falta su dependencia. El terminal comprueba si
+  oficial, requiere Chromium, Chrome o Brave. Las filas quedan atenuadas
+  cuando falta su dependencia. El terminal comprueba si
   la aplicación seleccionada está instalada antes de ofrecer eliminarla.
 
 El terminal vuelve a verificar la selección antes de ejecutar. El submenú
