@@ -263,7 +263,9 @@ class DesktopEntryTests(unittest.TestCase):
         host = host[:start] + "        implicitWidth: 800\n        implicitHeight: 600\n" + host[end:]
         host = host.replace(
             "    function close():",
-            "    function press(key) { keys.keyClick(key, 0, 0); }\n\n    function close():",
+            "    function press(key, modifiers = 0) { keys.keyClick(key, modifiers, 0); }\n"
+            "    function click(item, x, y) { keys.mouseClick(item, x, y, Qt.LeftButton, 0, 0); }\n\n"
+            "    function close():",
         )
         host = host.replace("        MouseArea {", "        TestEvent { id: keys }\n\n        MouseArea {", 1)
         (session / "ProbeHost.qml").write_text(host, encoding="utf-8")
@@ -317,11 +319,73 @@ ShellRoot {
         return null;
     }
 
+    function checkConfirmation(label, action, key) {
+        const panel = host.panelItem;
+        const original = findButton(panel, label);
+        const pos = original.mapToItem(panel, 0, 0);
+        const clickX = pos.x + original.width / 2;
+        const clickY = pos.y + original.height / 2;
+        const height = panel.implicitHeight;
+        const prior = power.executions.length;
+
+        host.press(Qt.Key_Down);
+        for (let i = 0; i < (action === "logout" ? 2 : 3); i++)
+            host.press(Qt.Key_Tab);
+        panel.activateSelection({isAutoRepeat: true});
+        if (power.armedAction !== "" || power.executions.length !== prior)
+            throw new Error("La repetición inició " + label);
+        host.press(key);
+        if (power.armedAction !== action || power.executions.length !== prior)
+            throw new Error("Falta confirmación para " + label);
+        if (panel.implicitHeight !== height)
+            throw new Error("La confirmación cambió la altura del menú");
+
+        const confirm = findButton(panel, "Confirm");
+        const cancel = findButton(panel, "Cancel");
+        if (original.visible || !confirm?.visible || !cancel?.visible || !cancel.focus || confirm.focus)
+            throw new Error("La fila de confirmación debe sustituir los botones y enfocar Cancelar");
+        const confirmPos = confirm.mapToItem(panel, 0, 0);
+        if (confirmPos.y !== pos.y || (confirmPos.x < pos.x + original.width
+                && pos.x < confirmPos.x + confirm.width))
+            throw new Error("Confirmar debe ocupar otra posición dentro de la misma fila");
+
+        host.press(key);
+        if (power.armedAction !== "" || power.executions.length !== prior)
+            throw new Error("Intro sobre Cancelar confirmó " + label);
+        host.click(panel, clickX, clickY);
+        if (power.armedAction !== action)
+            throw new Error("El primer clic no inició " + label);
+        host.click(panel, clickX, clickY);
+        if (power.executions.length !== prior)
+            throw new Error("Dos clics en la misma posición confirmaron " + label);
+        if (!power.armedAction)
+            host.click(panel, clickX, clickY);
+        host.press(Qt.Key_Escape);
+        if (!host.isOpen || power.armedAction !== "")
+            throw new Error("Esc debe cancelar y dejar abierto el menú");
+
+        host.click(panel, clickX, clickY);
+        host.press(Qt.Key_Tab);
+        if (!confirm.focus || cancel.focus)
+            throw new Error("Tab debe enfocar Confirmar");
+        host.press(Qt.Key_Backtab, Qt.ShiftModifier);
+        if (!cancel.focus || confirm.focus)
+            throw new Error("Mayús+Tab debe volver a Cancelar");
+        host.press(Qt.Key_Tab);
+        panel.activateSelection({isAutoRepeat: true});
+        if (power.armedAction !== action || power.executions.length !== prior)
+            throw new Error("La repetición confirmó " + label);
+        host.press(key);
+        if (power.armedAction !== "" || power.executions.length !== prior + 1)
+            throw new Error("Intro sobre Confirmar no ejecutó " + label);
+    }
+
     QtObject {
         id: power
         property bool available: false
         property bool busy: false
         property string armedAction: ""
+        property string message: ""
         property var executions: []
         function can(action) { return available; }
         function arm(action) { armedAction = action; }
@@ -352,6 +416,7 @@ ShellRoot {
         running: true
         property int phase: 0
         property int ticks: 0
+        property real panelHeight: 0
 
         onTriggered: {
             if (++ticks > 100) {
@@ -390,29 +455,28 @@ ShellRoot {
                     phase++;
                 }
             } else if (phase === 5 && host.isOpen && host.panelItem.matches.length === 3) {
-                host.press(Qt.Key_Tab);
-                host.press(Qt.Key_Return);
-                const actions = [["Log out", "logout", Qt.Key_Return], ["Shut down", "poweroff", Qt.Key_Enter]];
-                for (const [label, action, key] of actions) {
-                    const prior = power.executions.length;
-                    host.press(Qt.Key_Tab);
-                    host.panelItem.activateSelection({key, isAutoRepeat: true});
-                    if (power.armedAction !== "" || power.executions.length !== prior)
-                        throw new Error("La repetición inició " + label);
-                    host.press(key);
-                    if (power.executions.length !== prior || power.armedAction !== action)
-                        throw new Error("Falta confirmación para " + label);
-                    host.panelItem.activateSelection({key, isAutoRepeat: true});
-                    if (power.armedAction !== action || power.executions.length !== prior)
-                        throw new Error("La repetición confirmó " + label);
-                    host.press(key);
-                    if (power.executions.length !== prior + 1)
-                        throw new Error("Una nueva pulsación no confirmó " + label);
-                }
-                host.press(Qt.Key_Return);
-                host.press(Qt.Key_Escape);
+                panelHeight = host.panelItem.implicitHeight;
+                power.arm("logout");
                 phase++;
-            } else if (phase === 6 && !host.isOpen) {
+            } else if (phase === 6) {
+                phase++;
+                if (host.panelItem.implicitHeight !== panelHeight)
+                    throw new Error("La confirmación cambió la altura del menú");
+                power.cancel();
+                power.message = "Operation failed";
+            } else if (phase === 7) {
+                phase++;
+                if (host.panelItem.implicitHeight !== panelHeight)
+                    throw new Error("El mensaje de estado cambió la altura del menú");
+                power.message = "";
+                const lock = root.findButton(host.panelItem, "Lock");
+                host.click(lock, lock.width / 2, lock.height / 2);
+                if (power.executions.join(",") !== "lock" || power.armedAction)
+                    throw new Error("Bloquear requiere un solo clic");
+                root.checkConfirmation("Log out", "logout", Qt.Key_Return);
+                root.checkConfirmation("Shut down", "poweroff", Qt.Key_Enter);
+                host.press(Qt.Key_Escape);
+            } else if (phase === 8 && !host.isOpen) {
                 console.log("STARTMENU_PASSED", power.executions.join(","), power.armedAction === "");
                 Qt.quit();
             }

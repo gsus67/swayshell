@@ -29,10 +29,14 @@ fail() {
 
 uninstall=false
 dry_run=false
+no_reload=false
+sway_options=()
 for argument in "$@"; do
     case $argument in
         --uninstall) uninstall=true ;;
         --dry-run) dry_run=true ;;
+        --no-reload) no_reload=true ;;
+        --keep-original-bar) sway_options+=(--keep-original-bar) ;;
         -h|--help)
             message install.usage "script=${0##*/}"
             exit 0
@@ -152,8 +156,9 @@ done
 if exists "$unit_path" && ! owns_unit; then
     fail install.unmanaged_unit "unit=$unit_path"
 fi
-edit_sway "$sway_config" --dry-run
-message install.fedora_bar >&2
+preview=--check
+if $dry_run; then preview=--dry-run; fi
+edit_sway "$sway_config" "$preview" "${sway_options[@]}"
 if exists "$unit_dir/$legacy_unit.d"; then
     message install.legacy_dropins "path=$unit_dir/$legacy_unit.d" "unit=$unit" >&2
 fi
@@ -162,6 +167,7 @@ if $dry_run; then
     message install.dry_configure_sway "legacy_unit=$legacy_unit" "path=$sway_config"
     if in_sway; then
         message install.dry_start "unit=$unit"
+        if ! $no_reload; then message install.dry_reload; fi
     else
         message install.dry_wait
     fi
@@ -186,7 +192,7 @@ ensure_directory "$unit_dir"
 if ! exists "$app"; then ln -sT -- "$root" "$app"; fi
 if ! exists "$cli"; then ln -sT -- "$root/bin/swayshellctl" "$cli"; fi
 
-edit_sway "$sway_config"
+edit_sway "$sway_config" "${sway_options[@]}"
 
 old_path=$unit_dir/$legacy_unit
 # A dangling wants/requires link may be invisible in list-unit-files.
@@ -232,6 +238,12 @@ if in_sway; then
         systemctl --user restart "$unit"
     else
         systemctl --user start "$unit"
+    fi
+    if ! $no_reload && ! swaymsg reload >/dev/null 2>&1; then
+        message install.reload_failed >&2
+    fi
+    if command -v pgrep >/dev/null && pgrep -u "$EUID" -x waybar >/dev/null; then
+        message install.waybar_running >&2
     fi
 else
     message install.next_login

@@ -295,13 +295,18 @@ ShellRoot {
         id: confirm; interval: 450
         onTriggered: {
             power.execute("reboot"); power.execute("reboot");
-            power.arm("logout"); power.cancel(); power.execute("logout");
-            power.arm("poweroff"); expiry.start();
+            power.arm("logout"); power.execute("logout");
+            console.log("LOGOUT_STILL_ARMED", power.armedAction === "logout");
+            power.cancel(); power.execute("logout");
+            power.arm("poweroff"); power.execute("poweroff");
+            console.log("POWEROFF_STILL_ARMED", power.armedAction === "poweroff");
+            expiry.start();
         }
     }
     Timer {
         id: expiry; interval: 5100
         onTriggered: {
+            console.log("POWEROFF_EXPIRED", power.armedAction === "");
             power.execute("poweroff");
             power.execute("suspend"); power.execute("lock");
             Qt.quit();
@@ -312,6 +317,9 @@ ShellRoot {
         commands = [line.split("EXECUTED ", 1)[1] for line in output.splitlines() if "EXECUTED " in line]
         self.assertEqual(commands, ["reboot", "suspend", "lock-session"])
         self.assertLess(output.index("FAST"), output.index("EXECUTED"))
+        self.assertIn("LOGOUT_STILL_ARMED true", output)
+        self.assertIn("POWEROFF_STILL_ARMED true", output)
+        self.assertIn("POWEROFF_EXPIRED true", output)
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_bluetooth_queries_and_allowlisted_actions(self):
