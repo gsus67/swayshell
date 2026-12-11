@@ -17,7 +17,7 @@ Scope {
     function run(action: string, value: string): void {
         if (launching || !data.foot)
             return;
-        const session = ["WAYLAND_DISPLAY", "SWAYSOCK", "XDG_CURRENT_DESKTOP"]
+        const session = ["WAYLAND_DISPLAY", "SWAYSOCK", "XDG_CURRENT_DESKTOP", "XDG_DATA_HOME"]
             .map(name => [name, Quickshell.env(name)])
             .filter(pair => pair[1])
             .map(pair => "--setenv=" + pair.join("="));

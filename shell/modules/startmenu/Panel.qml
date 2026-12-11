@@ -15,8 +15,8 @@ FocusScope {
     readonly property var appearance: services?.appearance
     readonly property var categories: [
         item("apps", "startmenu.apps", "apps", "Apps Applications", true, 0),
-        item("install", "startmenu.install", "install", "Install Packages", false, 1),
-        item("remove", "startmenu.remove", "remove", "Remove Uninstall Packages", false, 2),
+        item("install", "startmenu.install", "install", "Install Packages", true, 1),
+        item("remove", "startmenu.remove", "remove", "Remove Uninstall Packages", true, 2),
         item("gaming", "startmenu.gaming", "gamepad", "Gaming Games", true, 3),
         item("update", "startmenu.update", "update", "Update Maintenance", true, 4),
         item("appearance", "startmenu.appearance", "appearance", "Appearance", true, 5),
@@ -53,6 +53,23 @@ FocusScope {
         : []
     readonly property var pages: Object.assign({
         root: categories,
+        install: [
+            item("install-packages", "startmenu.packages", "install", "Official Packages dnf pacman"),
+            item("install-web-apps", "startmenu.web_apps", "apps", "Web apps"),
+            item("install-flatpak", "startmenu.flatpak", "install", "Flatpak Flathub"),
+            ...(maintenanceData.aur ? [item("install-aur", "startmenu.aur", "install", "AUR yay paru")] : []),
+            item("install-messaging", "startmenu.messaging", "apps", "Messaging")
+        ],
+        remove: [
+            item("remove-packages", "startmenu.packages", "remove", "Packages dnf pacman", true),
+            item("remove-web-apps", "startmenu.web_apps", "apps", "Web apps"),
+            item("remove-flatpak", "startmenu.flatpak", "remove", "Flatpak"),
+            item("remove-messaging", "startmenu.messaging", "apps", "Messaging")
+        ],
+        "remove-packages": [
+            item("remove-user-packages", "startmenu.user_packages", "remove", "User installed packages"),
+            item("remove-all-packages", "startmenu.all_packages", "remove", "All installed packages")
+        ],
         apps: apps.entries.map(entry => ({
             id: entry.id, label: entry.name, path: entry.path, aliases: [entry.generic, ...entry.keywords]
         })),
@@ -132,6 +149,9 @@ FocusScope {
         }
         if (page === "gaming" && (maintenance.loading || maintenance.gamingLoading))
             return I18n.t("startmenu.maintenance_loading");
+        const dependency = catalogDependency(visibleEntries[menuList.currentIndex]?.id ?? "");
+        if (dependency)
+            return I18n.t(dependency);
         return visibleEntries.length === 0 ? I18n.t("startmenu.no_results") : "";
     }
     property string page: "root"
@@ -211,7 +231,7 @@ FocusScope {
         if (page === "root" || confirming)
             return;
         const parent = page in choices || page === "groups" ? "appearance"
-            : ({timezone: "update", drivers: "update"})[page] ?? "root";
+            : ({timezone: "update", drivers: "update", "remove-packages": "remove"})[page] ?? "root";
         setPage(parent, pages[parent].findIndex(entry => entry.id === page));
     }
 
@@ -228,7 +248,25 @@ FocusScope {
             return !!appearance && !appearance.running;
         if (level === "gaming")
             return !maintenance.gamingLoading && !!maintenanceData.foot && !!maintenance.games[entry.id];
-        return true;
+        return !catalogDependency(entry.id);
+    }
+
+    function catalogDependency(action: string): string {
+        switch (action) {
+        case "install-web-apps":
+            if (maintenance.loading) return "startmenu.maintenance_loading";
+            return maintenanceData.web_browser ? "" : "startmenu.web_browser_missing";
+        case "install-flatpak":
+        case "remove-flatpak":
+        case "install-messaging":
+        case "remove-messaging":
+            if (maintenance.loading) return "startmenu.maintenance_loading";
+            if (!maintenanceData.flatpak) return "startmenu.flatpak_missing";
+            if (action === "install-flatpak" && !maintenanceData.flathub) return "startmenu.flathub_missing";
+            return "";
+        default:
+            return "";
+        }
     }
 
     function maintenanceReason(entry: var): string {
@@ -236,8 +274,21 @@ FocusScope {
             return "startmenu.maintenance_loading";
         if (entry.id === "task-manager")
             return maintenanceData.foot ? "" : "startmenu.foot_missing";
-        const packageAction = entry.id === "install" || entry.id === "remove";
-        if (entry.id === "system-upgrade" || packageAction) {
+        const level = entry.page ?? page;
+        if (level === "install" || level === "remove" || level === "remove-packages") {
+            if (!maintenanceData.foot)
+                return "startmenu.foot_missing";
+            if (level === "remove-packages" || entry.id === "install-packages") {
+                if (!maintenanceData.native_packages)
+                    return "startmenu.manager_missing";
+                if (!maintenanceData.terminal)
+                    return "startmenu.terminal_missing";
+            }
+            if (entry.id === "install-web-apps")
+                return "";
+            return maintenanceData.fzf ? "" : "startmenu.fzf_missing";
+        }
+        if (entry.id === "system-upgrade") {
             if (maintenanceData.manager === "arch-external")
                 return "startmenu.arch_external";
             if (maintenanceData.manager === "fedora-external")
@@ -249,8 +300,6 @@ FocusScope {
             return "startmenu.firmware_missing";
         if (!maintenanceData.terminal)
             return "startmenu.terminal_missing";
-        if (packageAction && !maintenanceData.fzf)
-            return "startmenu.fzf_missing";
         return "";
     }
 
@@ -292,7 +341,8 @@ FocusScope {
         } else if (level === "gaming") {
             maintenance.run(entry.id, "");
         } else if (level === "update" || level === "timezone" || level === "drivers"
-                   || entry.id === "install" || entry.id === "remove" || entry.id === "task-manager") {
+                   || level === "install" || level === "remove" || level === "remove-packages"
+                   || entry.id === "task-manager") {
             localMessage = maintenanceReason(entry);
             if (!localMessage)
                 maintenance.run(level === "timezone" ? "timezone" : entry.id, level === "timezone" ? entry.id : "");
@@ -511,6 +561,8 @@ FocusScope {
                         if (entry.submenu) return ">";
                         if (entry.page === "gaming" && !interactive && !maintenance.gamingLoading)
                             return I18n.t("startmenu.game_unavailable");
+                        if (!maintenance.loading && panel.catalogDependency(entry.id))
+                            return I18n.t("startmenu.game_unavailable");
                         return entry.page in panel.choices && entry.id === panel.currentChoice(entry.page) ? "✓" : "";
                     }
                     Accessible.role: entry.module && typeof entry.module.enabled === "boolean" ? Accessible.CheckBox
@@ -518,7 +570,8 @@ FocusScope {
                     Accessible.checkable: typeof entry.module?.enabled === "boolean"
                     Accessible.checked: entry.module ? configuration.checked(entry.module) : false
                     Accessible.name: label
-                    Accessible.description: contextLabel || (entry.page === "gaming" ? detail : "")
+                    Accessible.description: contextLabel || I18n.t(panel.catalogDependency(entry.id))
+                        || (entry.page === "gaming" ? detail : "")
                     Accessible.onPressAction: activate()
 
                     function activate(): void {

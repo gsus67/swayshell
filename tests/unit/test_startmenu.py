@@ -326,6 +326,8 @@ class DesktopEntryTests(unittest.TestCase):
         cli.chmod(0o700)
         capabilities = json.dumps({
             "foot": True, "terminal": True, "fzf": True, "manager": "fedora", "firmware": True, "mesa": True,
+            "native_packages": True, "flatpak": False, "web_browser": False,
+            "aur": False, "flathub": False,
             "gpus": ["AMD Radeon"], "zones": ["America/Mexico_City", "Europe/Madrid", "UTC"],
         })
         (menu / "maintenance.py").write_text(
@@ -353,6 +355,9 @@ class DesktopEntryTests(unittest.TestCase):
         panel = menu / "Panel.qml"
         panel.write_text(panel.read_text(encoding="utf-8").replace(
             'objectName: "menuSearch"', 'objectName: "menuSearch"\n                property string preeditText: ""',
+        ).replace(
+            "    id: panel", "    id: panel\n    property alias testMaintenance: maintenance",
+            1,
         ), encoding="utf-8")
         (session / "shell.qml").write_text(
             QML_PROBE.replace("WIDGET_URL", json.dumps((menu / "Widget.qml").as_uri()))
@@ -387,10 +392,13 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertTrue(record.is_file(), output)
         self.assertEqual(json.loads(record.read_text(encoding="utf-8")), [literal])
         self.assertFalse(marker.exists())
-        for action, value in (("timezone", "America/Mexico_City"), ("install", ""), ("remove", ""),
+        for action in ("install-web-apps", "install-flatpak", "install-messaging", "remove-flatpak", "remove-messaging"):
+            self.assertFalse((self.root / f"{action}.args.json").exists(), action)
+        for action, value in (("timezone", "America/Mexico_City"), ("install-packages", ""), ("remove-user-packages", ""),
                               ("steam", ""), ("task-manager", "")):
             arguments = json.loads((self.root / f"{action}.args.json").read_text(encoding="utf-8"))
             self.assertIn("--expand-environment=no", arguments)
+            self.assertIn(f"--setenv=XDG_DATA_HOME={data_home}", arguments)
             self.assertEqual(arguments[arguments.index("--") + 1:], [
                 "/usr/bin/foot", "-a", "swayshell-maintenance", "--hold", "/usr/bin/python3", "-B",
                 str(menu / "maintenance.py"), "run", "en", action, value,
@@ -567,7 +575,7 @@ ShellRoot {
                     && Icons.glyph("gamepad"), "Gaming lacks its gamepad icon");
                 root.require(power.hibernateChecks === 1, "opening the menu did not refresh hibernation");
                 root.require(panel.categories.every(entry => entry.icon
-                    && entry.submenu === !["install", "remove", "about"].includes(entry.id))
+                    && entry.submenu === (entry.id !== "about"))
                     && root.findButton(panel, panel.categories[0].label)?.selected,
                     "missing icons, submenu affordances or initial selection: "
                     + panel.categories.map(entry => entry.id + ":" + root.findButton(panel, entry.label)?.selected));
@@ -759,12 +767,59 @@ ShellRoot {
                 phase = 14;
             } else if (phase === 14 && host.isOpen && panel.maintenanceData.terminal) {
                 panel.activate(panel.menuEntries.find(entry => entry.id === "install"));
+                root.require(panel.page === "install" && panel.menuEntries.map(entry => entry.id).join(",") ===
+                    "install-packages,install-web-apps,install-flatpak,install-messaging", "wrong Fedora Install subentries");
+                for (const [index, label, warning] of [[1, "Web apps", "Chromium, Chrome or Brave"],
+                         [2, "Flatpak", "Flatpak"], [3, "Messaging", "Flatpak"]]) {
+                    panel.setPage("install", index);
+                    root.require(!panel.interactive(panel.menuEntries[index])
+                        && root.findButton(panel, label)?.detail === "Unavailable", label + " must be visibly unavailable");
+                    host.press(Qt.Key_Return);
+                    root.require(panel.statusMessage.includes(warning) && !panel.testMaintenance.launching,
+                        label + " must show its dependency warning without launching a terminal");
+                }
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
+                    {manager: "arch", flatpak: true, flathub: true, aur: true, web_browser: true});
+                root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
+                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging",
+                    "Arch with an AUR helper must keep Flatpak");
+                root.require(panel.interactive(panel.menuEntries[2]) && panel.interactive(panel.menuEntries[3]),
+                    "Flatpak and AUR must both be usable on Arch when available");
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {aur: false});
+                root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
+                    "install-packages,install-web-apps,install-flatpak,install-messaging", "Arch without a helper must hide AUR");
+                host.press(Qt.Key_Escape);
+                root.require(panel.page === "root" && host.isOpen, "Escape did not leave Install");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "install"));
+                host.press(Qt.Key_Return);
                 phase = 15;
             } else if (phase === 15 && !host.isOpen) {
                 widget.widget.togglePanel();
                 phase = 16;
             } else if (phase === 16 && host.isOpen && panel.maintenanceData.terminal) {
                 panel.activate(panel.menuEntries.find(entry => entry.id === "remove"));
+                root.require(panel.page === "remove" && panel.menuEntries.map(entry => entry.id).join(",") ===
+                    "remove-packages,remove-web-apps,remove-flatpak,remove-messaging", "wrong Remove subentries");
+                for (const [index, label] of [[2, "Flatpak"], [3, "Messaging"]]) {
+                    panel.setPage("remove", index);
+                    root.require(!panel.interactive(panel.menuEntries[index])
+                        && root.findButton(panel, label)?.detail === "Unavailable", label + " removal must be unavailable");
+                    host.press(Qt.Key_Return);
+                    root.require(!panel.testMaintenance.launching, label + " removal launched a terminal");
+                }
+                panel.setPage("remove");
+                host.press(Qt.Key_Return);
+                root.require(panel.page === "remove-packages" && panel.menuEntries.map(entry => entry.id).join(",") ===
+                    "remove-user-packages,remove-all-packages" && root.findButton(panel, "Installed by you")?.selected,
+                    "user-installed packages are not selected by default");
+                host.click(panel, panel.width / 2, Theme.menuPadding, Qt.BackButton);
+                root.require(panel.page === "remove" && root.findButton(panel, "Packages")?.selected,
+                    "mouse Back did not go up one level");
+                host.press(Qt.Key_Backspace);
+                root.require(panel.page === "root" && host.isOpen, "Backspace did not leave Remove");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "remove"));
+                host.press(Qt.Key_Return);
+                host.press(Qt.Key_Return);
                 phase = 17;
             } else if (phase === 17 && !host.isOpen) {
                 widget.widget.togglePanel();
