@@ -83,7 +83,7 @@ function dropPoint(section, slots, x, sourceId, span) {
     return {section: section, anchor: last.id, side: "after", edge: last.x + last.width};
 }
 
-// Fixed argument list for `sway-barctl`, or null when anything is not a known
+// Fixed argument list for `swayshellctl`, or null when anything is not a known
 // module/section or the move changes nothing. Every value is a literal of this
 // function or an ID that matched both the ID grammar and a known module.
 function moveArguments(modules, layout, sourceId, target) {

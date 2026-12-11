@@ -1,15 +1,16 @@
+import json
 import os
 from pathlib import Path
 import runpy
 import signal
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from unittest.mock import patch
 
-CLI = runpy.run_path(str(Path(__file__).resolve().parents[2] / "bin/sway-barctl"))
-from swaybar.config import ConfigError, atomic_json, load_json
+CLI = runpy.run_path(str(Path(__file__).resolve().parents[2] / "bin/swayshellctl"))
+from swayshell.config import ConfigError, atomic_json, load_json
 
 publish = CLI["publish"]
 GLOBALS = publish.__globals__
@@ -33,7 +34,7 @@ class PublishTests(unittest.TestCase):
         defaults = CLI["validate_config"](CLI["load_json"](
             GLOBALS["ROOT"] / "config/config.default.json"))
         for action, enabled in [("enable", True), ("disable", False)]:
-            with self.subTest(action=action), patch("sys.argv", ["sway-barctl", action, "audio", "network"]), \
+            with self.subTest(action=action), patch("sys.argv", ["swayshellctl", action, "audio", "network"]), \
                     patch.dict(GLOBALS, xdg_dir=lambda *args: self.root,
                                read_optional=lambda *args: {},
                                load_json=lambda path: defaults if path.name == "config.default.json" else {}), \
@@ -141,7 +142,7 @@ class PublishTests(unittest.TestCase):
                 signal.signal(signum, old_handler)
 
     def test_ipc_path_preserves_installed_symlink(self):
-        app = self.root / "sway-bar" / "app"
+        app = self.root / "swayshell" / "app"
         app.parent.mkdir()
         app.symlink_to(CLI["ROOT"], target_is_directory=True)
         with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root), "SWAYSOCK": "socket"}), \
@@ -209,14 +210,14 @@ class PublishTests(unittest.TestCase):
         state_root = self.root / "state"
         env = {"XDG_STATE_HOME": str(state_root), "XDG_CONFIG_HOME": str(self.root / "config"),
                "SWAYSOCK": "session-present"}
-        argv = ["sway-barctl", "apply", "--if-missing"]
+        argv = ["swayshellctl", "apply", "--if-missing"]
         with patch.dict(os.environ, env, clear=True), patch.object(CLI["sys"], "argv", argv), \
                 patch.dict(GLOBALS, service_active=lambda: False), redirect_stdout(StringIO()):
             self.assertEqual(CLI["main"](), 0)
-            path = state_root / "sway-bar/resolved.json"
+            path = state_root / "swayshell/resolved.json"
             runtime = load_json(path)
             self.assertEqual(set(runtime["modules"]), {"clock", "workspaces"})
-            self.assertFalse((self.root / "config/sway-bar/config.json").exists())
+            self.assertFalse((self.root / "config/swayshell/config.json").exists())
             first = path.read_bytes()
             self.assertEqual(CLI["main"](), 0)
             self.assertEqual(path.read_bytes(), first)
@@ -224,8 +225,8 @@ class PublishTests(unittest.TestCase):
     def test_apply_publishes_style_changes_and_rejects_unknown_style(self):
         env = {"XDG_STATE_HOME": str(self.root / "state"),
                "XDG_CONFIG_HOME": str(self.root / "config")}
-        config = self.root / "config/sway-bar/config.json"
-        state = self.root / "state/sway-bar/resolved.json"
+        config = self.root / "config/swayshell/config.json"
+        state = self.root / "state/swayshell/resolved.json"
         accepted = []
 
         def acknowledge(executable, revision):
@@ -234,7 +235,7 @@ class PublishTests(unittest.TestCase):
             accepted.append(runtime["bar"]["style"])
 
         with patch.dict(os.environ, env, clear=True), \
-                patch.object(CLI["sys"], "argv", ["sway-barctl", "apply"]), \
+                patch.object(CLI["sys"], "argv", ["swayshellctl", "apply"]), \
                 patch.dict(GLOBALS, revision=lambda *args: "running", wait_for_revision=acknowledge), \
                 redirect_stdout(StringIO()):
             for style in ("islands", "flat", "islands"):
@@ -247,6 +248,89 @@ class PublishTests(unittest.TestCase):
                 CLI["main"]()
             self.assertEqual(state.read_bytes(), previous)
         self.assertEqual(accepted, ["islands", "flat", "islands"])
+
+    def test_startup_migrates_config_before_preparing_runtime(self):
+        self.addCleanup(os.umask, os.umask(0o077))
+        config_home = self.root / ".config"
+        old = config_home / "sway-bar"
+        new = config_home / "swayshell"
+        old.mkdir(parents=True)
+        dotfile = self.root / "bar.json"
+        original = b'{ "bar": {"height": 34} }\n'
+        dotfile.write_bytes(original)
+        (old / "config.json").symlink_to(dotfile)
+        (old / "app").symlink_to(CLI["ROOT"], target_is_directory=True)
+        module = old / "modules/custom"
+        module.mkdir(parents=True)
+        (module / "Widget.qml").write_text("import QtQuick\nItem {}\n", encoding="utf-8")
+        (module / "linked.qml").symlink_to(dotfile)
+        state = self.root / ".local/state/swayshell/resolved.json"
+        atomic_json(state, {"bar": {"height": 26}})
+        env = {"HOME": str(self.root), "XDG_CONFIG_HOME": "relative", "SWAYSOCK": "session-present"}
+        with patch.dict(os.environ, env, clear=True), \
+                patch("sys.argv", ["swayshellctl", "apply", "--if-missing"]), \
+                patch.dict(GLOBALS, service_active=lambda: False), redirect_stdout(StringIO()), \
+                redirect_stderr(StringIO()) as notices:
+            self.assertEqual(CLI["main"](), 0)
+            self.assertIn("migrada", notices.getvalue())
+            notices.truncate(0)
+            notices.seek(0)
+            self.assertEqual(CLI["main"](), 0)
+            self.assertEqual(notices.getvalue(), "")
+        self.assertEqual((new / "config.json").read_bytes(), original)
+        self.assertFalse((new / "config.json").is_symlink())
+        self.assertTrue((old / "config.json").is_symlink())
+        self.assertEqual(dotfile.read_bytes(), original)
+        self.assertFalse((new / "app").is_symlink())
+        self.assertTrue((old / "app").is_symlink())
+        self.assertEqual((new / "modules/custom/Widget.qml").read_bytes(), (module / "Widget.qml").read_bytes())
+        self.assertFalse((new / "modules/custom/linked.qml").is_symlink())
+        self.assertEqual((new / "modules/custom").stat().st_mode & 0o777, 0o700)
+        self.assertEqual((new / "config.json").stat().st_mode & 0o777, 0o600)
+        self.assertEqual(load_json(state)["bar"]["height"], 34)
+
+    def test_cli_list_migrates_without_changing_json_output(self):
+        old = self.root / "sway-bar/config.json"
+        new = self.root / "swayshell/config.json"
+        original = {"modules": {"clock": {"enabled": False}}}
+        atomic_json(old, original)
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root)}, clear=True), \
+                patch("sys.argv", ["swayshellctl", "list", "--json"]), \
+                redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as notices:
+            self.assertEqual(CLI["main"](), 0)
+            self.assertIn("migrada", notices.getvalue())
+        clock = next(entry for entry in json.loads(output.getvalue()) if entry["id"] == "clock")
+        self.assertEqual(clock["status"], "disabled")
+        self.assertEqual(load_json(new), original)
+        self.assertEqual(load_json(old), original)
+
+    def test_cli_keeps_existing_new_config(self):
+        old = self.root / "sway-bar/config.json"
+        new = self.root / "swayshell/config.json"
+        atomic_json(old, {"bar": {"height": 34}})
+        new.parent.mkdir()
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root)}, clear=True), \
+                patch("sys.argv", ["swayshellctl", "list"]), redirect_stdout(StringIO()), \
+                redirect_stderr(StringIO()) as notices:
+            self.assertEqual(CLI["main"](), 0)
+            self.assertEqual(notices.getvalue(), "")
+        self.assertFalse(new.exists())
+        self.assertEqual(load_json(old)["bar"]["height"], 34)
+
+    def test_failed_config_copy_leaves_no_partial_migration(self):
+        old = self.root / "sway-bar/config.json"
+        new = self.root / "swayshell"
+        original = {"bar": {"height": 34}}
+        atomic_json(old, original)
+        migrate_config = CLI["migrate_config"]
+        with patch("swayshell.config.shutil.copyfileobj", side_effect=OSError("copy failed")):
+            with self.assertRaisesRegex(OSError, "copy failed"):
+                migrate_config(new)
+        self.assertFalse(new.exists())
+        self.assertEqual(list(self.root.glob(".swayshell-*")), [])
+        self.assertTrue(migrate_config(new))
+        self.assertEqual(load_json(new / "config.json"), original)
+        self.assertEqual(load_json(old), original)
 
     def test_prepare_cannot_bypass_active_service_health_check(self):
         self.state.unlink()

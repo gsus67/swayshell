@@ -10,9 +10,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
-from swaybar.config import validate_config
-from swaybar.manifest import discover
-from swaybar.resolve import resolve
+from swayshell.config import validate_config
+from swayshell.manifest import discover
+from swayshell.resolve import resolve
 
 NODE = shutil.which("node")
 QS = shutil.which("quickshell") or shutil.which("qs")

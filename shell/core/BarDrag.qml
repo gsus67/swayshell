@@ -8,7 +8,7 @@ import "DragModel.js" as DragModel
 // through DragSource; a press that travels less than DragModel.threshold() pixels
 // stays a click. While dragging this item draws a translucent ghost under the
 // cursor and a drop indicator; on release the move is persisted by running
-// `sway-barctl move ID SECTION [--before|--after ID]` as an argument list (never
+// `swayshellctl move ID SECTION [--before|--after ID]` as an argument list (never
 // through a shell), with IDs validated against the modules of the runtime state.
 // It has no input handlers of its own, so it never intercepts pointer events.
 Item {
@@ -34,7 +34,7 @@ Item {
     property point cursor: Qt.point(0, 0)
 
     signal dragStarted()
-    // Emitted with the validated argument list just before sway-barctl runs.
+    // Emitted with the validated argument list just before swayshellctl runs.
     signal moveRequested(var args)
 
     anchors.fill: parent
@@ -169,7 +169,7 @@ Item {
 
     function persist(args): void {
         moveRequested(args);
-        mover.command = [Quickshell.shellPath("../bin/sway-barctl")].concat(args);
+        mover.command = [Quickshell.shellPath("../bin/swayshellctl")].concat(args);
         deadline.restart();
         mover.running = true;
     }
@@ -226,7 +226,7 @@ Item {
         stdinEnabled: false
         environment: ({LC_ALL: "C", LANG: "C"})
         stderr: SplitParser {
-            onRead: line => console.warn("sway-bar: move: " + line.slice(0, 200))
+            onRead: line => console.warn("swayshell: move: " + line.slice(0, 200))
         }
         onRunningChanged: if (!running) Qt.callLater(() => {
             if (!mover.running && deadline.running) {
@@ -238,7 +238,7 @@ Item {
             deadline.stop();
             killDeadline.stop();
             if (status !== 0 || code !== 0) {
-                console.warn("sway-bar: move terminó con código " + code);
+                console.warn("swayshell: move terminó con código " + code);
                 saveError.restart();
             }
         }

@@ -1,10 +1,12 @@
-"""Validation and private, atomic storage for sway-bar JSON files."""
+"""Validation and private, atomic storage for swayshell JSON files."""
 
+import fcntl
 import json
 import math
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import tempfile
 import tomllib
@@ -20,12 +22,61 @@ MAX_ORDER = 2147483647
 
 
 class ConfigError(ValueError):
-    """Invalid sway-bar input."""
+    """Invalid swayshell input."""
 
 
 def xdg_dir(variable, fallback):
     path = Path(os.environ.get(variable, ""))
-    return (path if path.is_absolute() else Path.home() / fallback) / "sway-bar"
+    return (path if path.is_absolute() else Path.home() / fallback) / "swayshell"
+
+
+def _copy_config_tree(source, target, *, root=False):
+    for entry in source.iterdir():
+        if root and entry.name == "app":
+            continue  # The installer links the current checkout separately.
+        destination = target / entry.name
+        if entry.is_symlink():
+            if not (root and entry.name == "config.json"):
+                continue
+            # Linked dotfiles were supported. Copy their contents into a private file.
+            entry = entry.resolve()
+            if not entry.is_file():
+                continue
+        if entry.is_dir():
+            destination.mkdir(mode=0o700)
+            _copy_config_tree(entry, destination)
+        elif entry.is_file():
+            descriptor = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(descriptor, "rb") as original:
+                if not stat.S_ISREG(os.fstat(original.fileno()).st_mode):
+                    raise ConfigError("un archivo cambió durante la migración")
+                descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(descriptor, "wb") as copy:
+                    shutil.copyfileobj(original, copy)
+                    copy.flush()
+                    os.fsync(copy.fileno())
+    sync_directory(target)
+
+
+def migrate_config(config_dir):
+    """Publish a private copy of the legacy config once, leaving the source intact."""
+    legacy = config_dir.with_name("sway-bar")
+    if os.path.lexists(config_dir) or not legacy.is_dir():
+        return False
+    descriptor = os.open(config_dir.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        if os.path.lexists(config_dir):
+            return False
+        with tempfile.TemporaryDirectory(prefix=".swayshell-", dir=config_dir.parent) as staging:
+            _copy_config_tree(legacy.resolve(), Path(staging), root=True)
+            if os.path.lexists(config_dir):
+                return False
+            os.rename(staging, config_dir)
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+    return True
 
 
 def identifier(value):

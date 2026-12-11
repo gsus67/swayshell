@@ -8,9 +8,9 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
 
-from swaybar.config import ConfigError, atomic_json, load_json, omarchy_colors, validate_config
-from swaybar.manifest import discover, validate_manifest
-from swaybar.resolve import resolve
+from swayshell.config import ConfigError, atomic_json, load_json, omarchy_colors, validate_config
+from swayshell.manifest import discover, validate_manifest
+from swayshell.resolve import resolve
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -299,7 +299,7 @@ class CoreTests(unittest.TestCase):
 
     def test_atomic_write_syncs_parent_directory(self):
         from unittest.mock import patch
-        from swaybar import config
+        from swayshell import config
 
         synced_directory = []
         real_fsync = os.fsync

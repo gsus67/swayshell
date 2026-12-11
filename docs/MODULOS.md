@@ -1,7 +1,7 @@
 # Crear un módulo
 
 Crea un directorio `<id>` en `shell/modules/` para distribuir el módulo con la
-barra, o en `${XDG_CONFIG_HOME:-$HOME/.config}/sway-bar/modules/` para usarlo
+barra, o en `${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/modules/` para usarlo
 solo en tu sesión. El ID empieza por una letra minúscula y admite hasta 64
 letras minúsculas, dígitos y guiones. Debe coincidir con el nombre del directorio
 y ser único entre ambos árboles. Los manifiestos y archivos QML se guardan en
@@ -66,14 +66,14 @@ Cada sección muestra los módulos que caben en su ancho disponible, en orden
 de izquierda a derecha. Puede quedar vacía si el primero es demasiado ancho.
 
 ```sh
-bin/sway-barctl move clock center
-bin/sway-barctl move workspaces center --after clock
-bin/sway-barctl move workspaces center-left
-bin/sway-barctl move audio center-right
-bin/sway-barctl move clock right --before audio
-bin/sway-barctl move clock left --index 0
-bin/sway-barctl move cpu right --after audio --new-island
-bin/sway-barctl list --json
+bin/swayshellctl move clock center
+bin/swayshellctl move workspaces center --after clock
+bin/swayshellctl move workspaces center-left
+bin/swayshellctl move audio center-right
+bin/swayshellctl move clock right --before audio
+bin/swayshellctl move clock left --index 0
+bin/swayshellctl move cpu right --after audio --new-island
+bin/swayshellctl list --json
 ```
 
 `move` guarda y aplica en una transacción. Sin opción añade al final en una
@@ -97,7 +97,7 @@ los módulos desactivados y los configurados cuyo manifiesto es inválido.
 IDs desconocidos, secciones inválidas, booleanos o cadenas en `order` e índices
 fuera de rango se rechazan antes de publicar. Un fallo conserva configuración
 y estado anteriores; el consumidor QML comprueba también los campos de posición.
-Tras editar JSON manualmente, ejecuta `bin/sway-barctl apply`.
+Tras editar JSON manualmente, ejecuta `bin/swayshellctl apply`.
 
 ### Reordenar con el ratón
 
@@ -115,7 +115,7 @@ reordenan arrastrándolos en la barra, como en Omarchy:
   al final. En una sección sin módulos visibles, se inserta antes del primer
   módulo del layout, o en una isla nueva si la sección está vacía. La línea
   desaparece si en ese destino el módulo quedaría oculto por falta de espacio.
-- Al soltar, la barra ejecuta `sway-barctl move ID SECCIÓN [--before ID|--after ID]`
+- Al soltar, la barra ejecuta `swayshellctl move ID SECCIÓN [--before ID|--after ID]`
   con una lista fija de argumentos (sin shell ni concatenar texto). Los IDs
   deben cumplir `^[a-z][a-z0-9-]{0,63}$` y existir en `resolved.json`; soltar el
   módulo donde ya está no ejecuta nada. El CLI valida de nuevo, escribe
@@ -124,11 +124,11 @@ reordenan arrastrándolos en la barra, como en Omarchy:
   dura). Una recarga del estado o la desaparición del módulo también
   cancela el arrastre. Con `"dragReorder": false` se desactiva el arrastre.
 - Si falla el guardado aparece un aviso en la barra. El diario de
-  `sway-bar.service` incluye el mensaje de la CLI.
+  `swayshell.service` incluye el mensaje de la CLI.
 
-La unidad `systemd/sway-bar.service` añade `%E/sway-bar` a `ReadWritePaths` para
+La unidad `systemd/swayshell.service` añade `%E/swayshell` a `ReadWritePaths` para
 que el proceso hijo pueda escribir `config.json` pese a `ProtectSystem=strict`.
-Los directorios `%E/sway-bar/app` y `%E/sway-bar/modules` están en `ReadOnlyPaths`.
+Los directorios `%E/swayshell/app` y `%E/swayshell/modules` están en `ReadOnlyPaths`.
 Si instalaste la unidad
 antes, vuelve a copiarla y ejecuta `systemctl --user daemon-reload`. La lógica
 pura está en `shell/core/DragModel.js`, el controlador y el fantasma en
@@ -137,16 +137,16 @@ pura está en `shell/core/DragModel.js`, el controlador y el fantasma en
 Si `config.json` es un enlace simbólico, la CLI escribe en el directorio del
 destino real para poder crear el archivo temporal y reemplazar el destino
 atómicamente. Consulta la ruta con
-`readlink -f "${XDG_CONFIG_HOME:-$HOME/.config}/sway-bar/config.json"`.
+`readlink -f "${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/config.json"`.
 Si el destino queda fuera de la ruta escribible de la unidad, añade su
-directorio a un override con `systemctl --user edit sway-bar.service`.
+directorio a un override con `systemctl --user edit swayshell.service`.
 
 ```ini
 [Service]
 ReadWritePaths="/ruta/absoluta/al/directorio-del-config"
 ```
 
-Reinicia la unidad con `bin/sway-barctl restart` para aplicar el override.
+Reinicia la unidad con `bin/swayshellctl restart` para aplicar el override.
 
 ## Espacios de trabajo
 
@@ -219,7 +219,7 @@ tamaño de la barra descrito arriba. `BarModule` y el selector de áreas de
 trabajo usan `compact: true`; un widget que dibuje su propio botón dentro de la
 barra debe hacer lo mismo para que icono, altura y radio sigan `bar.height`.
 
-Después de editar `config.json`, ejecuta `sway-barctl apply`: el cambio se
+Después de editar `config.json`, ejecuta `swayshellctl apply`: el cambio se
 publica en `resolved.json` y se aplica en caliente, cerrando cualquier panel
 abierto. La CLI valida `bar.look` y `bar.style` antes de publicar.
 
@@ -318,10 +318,10 @@ uno se habilita por separado, se añade a la sección derecha y abre su propio
 panel al hacer clic:
 
 ```sh
-bin/sway-barctl enable cpu
-bin/sway-barctl enable memory
-bin/sway-barctl enable gpu
-bin/sway-barctl enable temperature
+bin/swayshellctl enable cpu
+bin/swayshellctl enable memory
+bin/swayshellctl enable gpu
+bin/swayshellctl enable temperature
 ```
 
 Los cuatro aceptan `interval`: segundos enteros entre 1 y 10, con defecto 2.
@@ -334,7 +334,7 @@ Por ejemplo:
 El esquema del manifiesto usa la validación habitual de ajustes enteros
 (`config.py` y resolución del manifiesto); booleanos, cadenas y valores fuera
 de rango dejan el módulo afectado con error. Después de editar, ejecuta
-`bin/sway-barctl apply`.
+`bin/swayshellctl apply`.
 
 - `cpu`: porcentaje total por diferencia entre muestras de `/proc/stat`, sin
   contar guest dos veces. El panel muestra cada núcleo y la carga de 1, 5 y
@@ -391,7 +391,7 @@ entre pantallas, solo existen con el módulo activo y se descargan al desactivar
 Se ocultan con `available=false` si falta su herramienta o hardware.
 
 ```sh
-bin/sway-barctl enable battery brightness bluetooth nightlight power
+bin/swayshellctl enable battery brightness bluetooth nightlight power
 ```
 
 `battery` y `brightness` aceptan `interval`: segundos enteros de 1 a 300;
@@ -457,8 +457,8 @@ configuración y pruebas QML con sysfs sintético corren con unittest.
 `config.default.json`. Se incorporan a la sección derecha al activarlos:
 
 ```sh
-bin/sway-barctl enable audio network
-bin/sway-barctl disable audio network
+bin/swayshellctl enable audio network
+bin/swayshellctl disable audio network
 ```
 
 Ambos usan el mismo contrato `BarModule`/`PanelHost` que `clock`: clic en el
@@ -511,7 +511,7 @@ BarModule {
 }
 ```
 
-Los únicos imports de sway-bar permitidos para un módulo son `qs.core` y
+Los únicos imports de swayshell permitidos para un módulo son `qs.core` y
 `qs.ui`. Usa `QtQuick` para sus componentes visuales. `BarModule` recibe
 `settings`, `screen` y `services`. Su widget estándar toma `text`, `icon`,
 `tooltip` (descripción accesible) y `visualState` (`active` o `warning`).
@@ -534,8 +534,8 @@ de cada módulo. Los procesos y temporizadores compartidos se declaran en el
 lista permitida y un elemento por argumento. El tiempo y el volumen de
 salida están limitados. Trata la salida recibida como datos externos.
 
-Ejecuta `bin/sway-barctl list` para comprobar el manifiesto y
-`bin/sway-barctl enable saludo` para aplicar y probar el módulo.
+Ejecuta `bin/swayshellctl list` para comprobar el manifiesto y
+`bin/swayshellctl enable saludo` para aplicar y probar el módulo.
 
 ## Estado, aplicación y límites de fase 1
 

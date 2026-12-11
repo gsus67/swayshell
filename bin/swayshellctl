@@ -1,0 +1,413 @@
+#!/usr/bin/env python3
+"""Manage the local swayshell configuration."""
+
+import argparse
+from contextlib import contextmanager
+from copy import deepcopy
+import fcntl
+from functools import cache
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+from uuid import uuid4
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+
+from swayshell.config import (
+    ConfigError, SECTIONS, atomic_bytes, atomic_json, identifier, load_json, migrate_config,
+    omarchy_colors, sync_directory, validate_config, xdg_dir,
+)
+from swayshell.manifest import discover, plain_text
+from swayshell.resolve import module_layout, resolve
+
+
+def read_optional(path, default):
+    try:
+        return load_json(path)
+    except FileNotFoundError:
+        return default
+
+
+@contextmanager
+def state_lock(directory):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    descriptor = os.open(directory / "apply.lock", os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
+    with os.fdopen(descriptor, "r+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+@cache
+def package_installed(name):
+    rpm = shutil.which("rpm")
+    if rpm is None:
+        return False
+    return subprocess.run(  # noqa: S603 - rpm resolved on PATH, validated package name after --
+        [rpm, "-q", "--", name], stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, timeout=5, check=False,
+    ).returncode == 0
+
+
+def status_output(report, *, all_modules=False):
+    for entry in report:
+        if all_modules or entry["status"] in {"missing", "error"}:
+            position = (f' [{entry["section"]} index={entry["index"]} order={entry["order"]}]'
+                        if "section" in entry else "")
+            print(f'{entry["id"]}: {plain_text(entry["reason"], 160)}{position}')
+        for key, label in (("missing", "requeridos"), ("optional", "opcionales")):
+            if entry.get(key):
+                print(f'  Paquetes {label}: {", ".join(entry[key])}')
+
+
+def revision(executable, timeout):
+    if not executable:
+        return None
+    installed = xdg_dir("XDG_CONFIG_HOME", ".config") / "app/shell/shell.qml"
+    shell = ROOT / "shell/shell.qml"
+    if installed.resolve() == shell:
+        shell = installed
+    try:
+        result = subprocess.run(  # noqa: S603 - executable resolved on PATH, fixed IPC command
+            [executable, "ipc", "-p", str(shell), "call", "swayshell", "revision"],
+            capture_output=True, text=True, timeout=timeout, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def service_active():
+    executable = shutil.which("systemctl")
+    if not executable:
+        return False
+    try:
+        return subprocess.run(  # noqa: S603 - resolved executable, fixed service query
+            [executable, "--user", "is-active", "--quiet", "swayshell.service"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False,
+        ).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def wait_for_revision(executable, expected):
+    deadline = time.monotonic() + 5
+    while (remaining := deadline - time.monotonic()) > 0:
+        if revision(executable, min(0.5, remaining)) == expected:
+            return
+        time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+    raise ConfigError("la barra no confirmó la nueva revisión dentro de 5 s")
+
+
+def restore(path, previous):
+    if previous is None:
+        path.unlink(missing_ok=True)
+        sync_directory(path.parent)
+    else:
+        atomic_bytes(path, previous)
+
+
+def snapshot(path):
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+@contextmanager
+def termination_guard():
+    def interrupted(signum, frame):
+        raise ConfigError(f"aplicación interrumpida por señal {signum}")
+
+    previous = {}
+    try:
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            previous[signum] = signal.signal(signum, interrupted)
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
+def publish(path, runtime, config_path, updated_config, executable, *, prepare=False):
+    if prepare and service_active():
+        raise ConfigError("no se puede preparar el estado mientras el servicio está activo")
+    current_revision = None if prepare else revision(executable, 0.5)
+    live = current_revision is not None
+    if not prepare and not live and (os.environ.get("SWAYSOCK") or service_active()):
+        raise ConfigError("la barra debería estar activa pero el IPC no responde; no se aplicó nada")
+    previous = snapshot(path)
+    previous_config = snapshot(config_path)
+    runtime["revision"] = uuid4().hex
+    config_written = False
+    state_written = False
+    with termination_guard():
+        try:
+            if updated_config is not None:
+                config_written = True
+                atomic_json(config_path, updated_config)
+            state_written = True
+            atomic_json(path, runtime)
+            if live:
+                wait_for_revision(executable, runtime["revision"])
+        except (Exception, KeyboardInterrupt) as failure:
+            # Complete both restores even if one fails, or another signal arrives.
+            for signum in (signal.SIGTERM, signal.SIGHUP):
+                signal.signal(signum, signal.SIG_IGN)
+            failures = []
+            try:
+                if state_written:
+                    restore(path, previous)
+            except Exception as error:
+                failures.append(f"resolved.json: {error}")
+            finally:
+                try:
+                    if config_written:
+                        restore(config_path, previous_config)
+                except Exception as error:
+                    failures.append(f"config.json: {error}")
+            if live and state_written and not failures:
+                try:
+                    wait_for_revision(executable, current_revision)
+                except (ConfigError, OSError) as error:
+                    failures.append(f"confirmación de rollback: {error}")
+            if failures:
+                raise ConfigError(f"{failure}; rollback incompleto: {'; '.join(failures)}") from failure
+            raise
+
+
+def configuration(raw, defaults, config_dir, action, module_id=None, move=None):
+    modules, errors = discover(ROOT / "shell/modules", config_dir / "modules")
+    changed = None
+    validated = validate_config(raw, defaults)
+    if module_id is not None:
+        requested_ids = [module_id] if isinstance(module_id, str) else module_id
+        requested_ids = [identifier(value) for value in requested_ids]
+        for value in requested_ids:
+            if value not in modules:
+                raise ConfigError(f"{value}: {errors.get(value, 'módulo desconocido')}")
+        # Preserve partial layouts and other explicit overrides in the user's file.
+        changed = deepcopy(raw)
+        changed.setdefault("version", 1)
+        if action == "move":
+            changed = move_module(changed, validated, modules, errors, requested_ids[0],
+                                  defaults=defaults, **move)
+        for value in requested_ids if action != "move" else []:
+            changed.setdefault("modules", {}).setdefault(value, {})["enabled"] = action == "enable"
+        validated = validate_config(changed, defaults)
+    theme_path = ROOT / "themes" / f'{validated["theme"]}.json'
+    if not theme_path.is_file():
+        raise ConfigError("tema desconocido")
+    runtime, report = resolve(validated, modules, errors, load_json(theme_path), package_installed)
+    if action != "list" and runtime["bar"]["look"] == "omarchy":
+        state_theme = xdg_dir("XDG_STATE_HOME", ".local/state").with_name("omarchy")
+        legacy_theme = Path.home() / ".config/omarchy"
+        colors_file = "current/theme/colors.toml"
+        colors = omarchy_colors(state_theme / colors_file) or omarchy_colors(legacy_theme / colors_file)
+        runtime["bar"] = {**runtime["bar"], "omarchyColors": colors}
+    return runtime, report, changed
+
+
+def move_module(raw, validated, modules, errors, module_id, section, before=None, after=None,
+                index=None, new_island=False, defaults=None):
+    """Return a copy of raw where module_id sits in its new place.
+
+    The resolved islands are the model: the module joins the island of its
+    reference (or of the module before --index) unless --new-island or no
+    placement was requested. Other islands and members keep their order. The
+    result is written as ``layout`` and the module's section/order overrides
+    are dropped, since an override would force a single-module island.
+    """
+    if section not in SECTIONS:
+        raise ConfigError("sección inválida")
+    if sum(value is not None for value in (before, after, index)) > 1:
+        raise ConfigError("usa solo --before, --after o --index")
+    resolved, known = module_layout(validated, modules, errors)
+    islands = {name: [[key for key in group if key != module_id] for group in resolved[name]]
+               for name in SECTIONS}
+    islands = {name: [group for group in groups if group] for name, groups in islands.items()}
+    target = islands[section]
+    flat = [key for group in target for key in group]
+    anchor = before if before is not None else after
+    if anchor is not None:
+        identifier(anchor)
+        if anchor not in modules:
+            raise ConfigError("módulo desconocido: " + anchor)
+        if anchor not in flat:
+            raise ConfigError("el módulo de referencia debe ser otro módulo de la sección destino")
+        group = next(number for number, members in enumerate(target) if anchor in members)
+        offset = target[group].index(anchor) + (1 if after is not None else 0)
+        if new_island:
+            target.insert(group + (1 if after is not None else 0), [module_id])
+        else:
+            target[group].insert(offset, module_id)
+    elif index is not None:
+        if type(index) is not int or not 0 <= index <= len(flat):
+            raise ConfigError("índice fuera de rango")
+        starts, total = [], 0
+        for members in target:
+            starts.append(total)
+            total += len(members)
+        if new_island:
+            if index in starts:
+                group = starts.index(index)
+            elif index == len(flat):
+                group = len(target)
+            else:
+                raise ConfigError("--new-island: el índice cae dentro de una isla")
+            target.insert(group, [module_id])
+        elif not target:
+            target.append([module_id])
+        elif index == 0:
+            target[0].insert(0, module_id)
+        else:
+            # Join the island of the module just before the requested slot.
+            group = max(number for number, start in enumerate(starts) if start < index)
+            target[group].insert(index - starts[group], module_id)
+    else:
+        target.append([module_id])
+
+    def candidate(layout):
+        changed = deepcopy(raw)
+        changed["layout"] = deepcopy(layout)
+        for key in list(changed.get("modules", {})):
+            entry = changed["modules"][key]
+            entry.pop("section", None)
+            entry.pop("order", None)
+            if not entry:
+                del changed["modules"][key]
+        if "modules" in changed and not changed["modules"]:
+            del changed["modules"]
+        return changed
+
+    expected = deepcopy(islands)
+    changed = candidate(islands)
+    # Drop modules that were never listed and still resolve to the same place by default.
+    listed = {key for group in (raw.get("layout") or {}).values() for members in group for key in members}
+    pinned = {key for key, entry in raw.get("modules", {}).items() if "section" in entry or "order" in entry}
+    for key in sorted(known, reverse=True):
+        if key in listed or key in pinned or key == module_id:
+            continue
+        trial = {name: [[member for member in group if member != key] for group in groups]
+                 for name, groups in islands.items()}
+        trial = {name: [group for group in groups if group] for name, groups in trial.items()}
+        try:
+            result, _ = module_layout(validate_config(candidate(trial), defaults), modules, errors)
+        except ConfigError:
+            continue
+        if result == expected:
+            islands, changed = trial, candidate(trial)
+    return changed
+
+
+def doctor(executable):
+    ok = True
+    if executable:
+        result = subprocess.run(  # noqa: S603 - executable resolved on PATH, fixed flag
+            [executable, "--version"], capture_output=True, text=True, timeout=5, check=False,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            print(plain_text(result.stdout.strip(), 180))
+        else:
+            print("Quickshell: no se pudo consultar la versión.")
+            ok = False
+    else:
+        print("Quickshell: ejecutable ausente.")
+        ok = False
+
+    sway_socket = os.environ.get("SWAYSOCK")
+    if not sway_socket:
+        print("SWAYSOCK: variable ausente.")
+        return 1
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(1)
+            connection.connect(sway_socket)
+    except OSError:
+        print("SWAYSOCK: socket inaccesible.")
+        return 1
+    print("SWAYSOCK: disponible.")
+    return 0 if ok else 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    commands.add_parser("list").add_argument("--json", action="store_true")
+    for action in ("enable", "disable"):
+        commands.add_parser(action).add_argument("id", nargs="+")
+    move = commands.add_parser("move")
+    move.add_argument("id")
+    move.add_argument("section", choices=SECTIONS)
+    placement = move.add_mutually_exclusive_group()
+    placement.add_argument("--before")
+    placement.add_argument("--after")
+    placement.add_argument("--index", type=int)
+    move.add_argument("--new-island", action="store_true",
+                      help="crear una isla propia junto a la referencia en lugar de unirse a la suya")
+    commands.add_parser("apply").add_argument(
+        "--if-missing", action="store_true",
+        help="preparar solo el estado ausente antes de arrancar el servicio",
+    )
+    for action in ("doctor", "restart"):
+        commands.add_parser(action)
+    args = parser.parse_args()
+    config_dir = xdg_dir("XDG_CONFIG_HOME", ".config")
+    migrated = migrate_config(config_dir)
+    if migrated:
+        print("Configuración migrada de sway-bar a swayshell.", file=sys.stderr)
+    executable = shutil.which("quickshell") or shutil.which("qs")
+    if args.action == "doctor":
+        return doctor(executable)
+    if args.action == "restart":
+        systemctl = shutil.which("systemctl")
+        if systemctl is None:
+            raise ConfigError("systemctl no está disponible")
+        return subprocess.run(  # noqa: S603 - executable resolved on PATH, fixed service
+            [systemctl, "--user", "restart", "swayshell.service"], check=False,
+        ).returncode
+
+    state_dir = xdg_dir("XDG_STATE_HOME", ".local/state")
+    config_path = config_dir / "config.json"
+    defaults = validate_config(load_json(ROOT / "config/config.default.json"))
+    if args.action == "list":
+        raw = read_optional(config_path, {})
+        _, report, _ = configuration(raw, defaults, config_dir, "list")
+        if args.json:
+            print(json.dumps(report, ensure_ascii=True))
+        else:
+            status_output(report, all_modules=True)
+        return 0
+
+    with state_lock(state_dir):
+        prepare = args.action == "apply" and args.if_missing
+        if prepare and not migrated and (state_dir / "resolved.json").exists():
+            return 0
+        previous_config = read_optional(config_path, {})
+        runtime, report, changed = configuration(
+            previous_config, defaults, config_dir, args.action, getattr(args, "id", None),
+            move={key: getattr(args, key) for key in ("section", "before", "after", "index", "new_island")}
+            if args.action == "move" else None,
+        )
+        publish(
+            state_dir / "resolved.json", runtime, config_path, changed, executable,
+            prepare=prepare,
+        )
+    status_output(report)
+    print("Configuración aplicada.")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (ConfigError, OSError, subprocess.SubprocessError) as error:
+        print(plain_text(str(error), 240), file=sys.stderr)
+        raise SystemExit(1) from None
