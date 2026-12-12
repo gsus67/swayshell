@@ -30,6 +30,8 @@ Scope {
     property var hotspotCredentials: null
     readonly property bool hotspotShareable: Model.hotspotShareable(hotspotCredentials, activeHotspot)
     property var pendingIpv4: null
+    property var pendingGlobalDns: null
+    signal globalDnsApplied(string mode, string custom)
     property string qrSvg: ""
     property bool qrMissing: false
     readonly property string connectionIcon: Model.icon(devices, networks)
@@ -118,6 +120,27 @@ Scope {
         if (!available || !ipv4Ready(uuid, cfg) || !start("ipv4Before", activeUuidQuery))
             return false;
         pendingIpv4 = {uuid, args: Model.ipv4Plan(uuid, cfg), wasActive: false};
+        return true;
+    }
+
+    function clientProfiles(): var {
+        const hotspotUuid = activeHotspot ? activeHotspot.uuid : "";
+        return profiles.concat(wiredProfiles).filter(profile => profile.uuid !== hotspotUuid);
+    }
+
+    function dnsValid(mode: string, custom: string): bool {
+        return Model.dnsServers(mode, custom) !== null;
+    }
+
+    function globalDnsReady(mode: string, custom: string): bool {
+        return Model.globalDnsPlan(clientProfiles(), mode, custom, "").length > 0;
+    }
+
+    function applyGlobalDns(mode: string, custom: string): bool {
+        if (!available || !globalDnsReady(mode, custom) || !start("globalDnsBefore", activeUuidQuery))
+            return false;
+        errorKey = "";
+        pendingGlobalDns = {mode, custom, steps: []};
         return true;
     }
 
@@ -213,6 +236,7 @@ Scope {
         if (discarding) {
             startingHotspot = null;
             pendingIpv4 = null;
+            pendingGlobalDns = null;
             discarding = false;
             if (moduleEnabled)
                 refresh(false);
@@ -226,6 +250,7 @@ Scope {
                 return;
             }
             pendingIpv4 = null;
+            pendingGlobalDns = null;
             const failedHotspot = startingHotspot;
             startingHotspot = null;
             if (kind === "status" || code === 8 || code === 127)
@@ -235,6 +260,11 @@ Scope {
                     ? "network.nmcli_unavailable" : "network.action_failed";
             if (kind === "hotspotActivate" && failedHotspot?.uuid && available)
                 start("hotspotCleanup", Model.hotspotStopArgs(failedHotspot.uuid));
+            else if (kind === "globalDnsStep" && available) {
+                const keptError = errorKey;
+                refresh(false);
+                errorKey = keptError;
+            }
             return;
         }
         if (kind === "status") {
@@ -298,6 +328,28 @@ Scope {
                 start("action", args);
             else
                 refresh(false);
+        } else if (kind === "globalDnsBefore") {
+            const steps = pendingGlobalDns
+                ? Model.globalDnsPlan(clientProfiles(), pendingGlobalDns.mode, pendingGlobalDns.custom, data)
+                : [];
+            if (steps.length > 0) {
+                pendingGlobalDns.steps = steps.slice(1);
+                start("globalDnsStep", steps[0]);
+            } else {
+                pendingGlobalDns = null;
+                refresh(false);
+            }
+        } else if (kind === "globalDnsStep") {
+            if (pendingGlobalDns && pendingGlobalDns.steps.length > 0) {
+                const next = pendingGlobalDns.steps.shift();
+                start("globalDnsStep", next);
+            } else {
+                const applied = pendingGlobalDns;
+                pendingGlobalDns = null;
+                if (applied)
+                    globalDnsApplied(applied.mode, applied.custom);
+                refresh(false);
+            }
         } else if (kind === "hotspotAdd") {
             const uuid = Model.addedHotspotUuid(data);
             if (!uuid) {

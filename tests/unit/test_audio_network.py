@@ -124,6 +124,34 @@ class ModelTests(unittest.TestCase):
         for signal, expected in [(0, "wifi-low"), (33, "wifi-low"), (34, "wifi-medium"), (66, "wifi-medium"), (67, "wifi-high"), (100, "wifi-high")]:
             self.assertEqual(self.network("icon", [wifi], [{"active": True, "signal": signal}]), expected)
 
+    def test_global_dns_plan_uses_profiles_output_and_excludes_swayshell_hotspot(self):
+        wifi_uuid = "aabbccdd-1111-2222-3333-444444444444"
+        wired_uuid = "11111111-1111-2222-3333-444444444444"
+        hotspot_uuid = "bbbbbbbb-1111-2222-3333-444444444444"
+        vpn_uuid = "cccccccc-1111-2222-3333-444444444444"
+        raw = (
+            f"cafe\\:west:{wifi_uuid}:802-11-wireless\n"
+            f"swayshell-hotspot:{hotspot_uuid}:802-11-wireless\n"
+            f"wired:{wired_uuid}:802-3-ethernet\n"
+            f"corp-vpn:{vpn_uuid}:vpn\n"
+        )
+        wifi_profiles = self.network("profiles", raw)
+        wired_profiles = self.network("profiles", raw, "802-3-ethernet")
+        self.assertEqual(wifi_profiles, [{"name": "cafe:west", "uuid": wifi_uuid}])
+        self.assertEqual(wired_profiles, [{"name": "wired", "uuid": wired_uuid}])
+        plan = self.network(
+            "globalDnsPlan",
+            wifi_profiles + wired_profiles + [{"name": "swayshell-hotspot", "uuid": hotspot_uuid}],
+            "cloudflare",
+            "",
+            f"{wifi_uuid}\n{hotspot_uuid}\n",
+        )
+        self.assertEqual(plan, [
+            ["connection", "modify", "uuid", wifi_uuid, "ipv4.dns", "1.1.1.1,1.0.0.1", "ipv4.ignore-auto-dns", "yes"],
+            ["connection", "modify", "uuid", wired_uuid, "ipv4.dns", "1.1.1.1,1.0.0.1", "ipv4.ignore-auto-dns", "yes"],
+            ["connection", "up", "uuid", wifi_uuid],
+        ])
+
 
 @unittest.skipUnless(NODE, "node requerido para ejercitar expresiones de audio sin Quickshell")
 class AudioBindingTests(unittest.TestCase):
@@ -262,12 +290,15 @@ class NetworkRunnerTests(unittest.TestCase):
                 const methods = [...source.matchAll(/^    function (\w+)\((.*?)\): \w+ \{([\s\S]*?)^    \}/gm)]
                     .map(match => 'function ' + match[1] + '(' + match[2].replace(/:\s*\w+/g, '') + ') {' + match[3] + '}').join('\n');
                 const signals = [];
+                const globalDnsAppliedEvents = [];
                 const state = {
                     Model: model, moduleEnabled: true, available: false, wifiEnabled: false,
                     statusKey: '', reportedState: '', errorKey: '', devices: [], networks: [], profiles: [],
                     wiredProfiles: [], connectionDetails: [], activeHotspot: null, hotspotShareable: false,
                     hotspotCredentials: null,
-                    startingHotspot: null, pendingIpv4: null, qrSvg: '', qrProcess: {input: ''},
+                    startingHotspot: null, pendingIpv4: null, pendingGlobalDns: null, qrSvg: '', qrProcess: {input: ''},
+                    globalDnsApplied: (mode, custom) => globalDnsAppliedEvents.push({mode, custom}),
+                    globalDnsAppliedEvents,
                     activeQuery: ['--fields', 'NAME,UUID,TYPE,STATE,ACTIVE-PATH', 'connection', 'show', '--active'],
                     activeUuidQuery: ['--fields', 'UUID', 'connection', 'show', '--active'],
                     task: '', output: '', remaining: 0, failed: false, manualScan: false,
@@ -458,3 +489,65 @@ class NetworkRunnerTests(unittest.TestCase):
             result = {refusedUnknown, args: process.command.slice(8)};
         """), {"refusedUnknown": True,
                "args": ["connection", "up", "uuid", "aabbccdd-1111-2222-3333-444444444444"]})
+
+    def test_global_dns_apply_updates_saved_profiles_reactivates_active_and_stops_on_failure(self):
+        wifi_uuid = "aabbccdd-1111-2222-3333-444444444444"
+        wired_uuid = "11111111-1111-2222-3333-444444444444"
+        hotspot_uuid = "bbbbbbbb-1111-2222-3333-444444444444"
+        setup = (
+            f"available = true; "
+            f"profiles = [{{name: 'cafe', uuid: '{wifi_uuid}'}}]; "
+            f"wiredProfiles = [{{name: 'eth', uuid: '{wired_uuid}'}}]; "
+            f"activeHotspot = {{uuid: '{hotspot_uuid}', path: '/org/freedesktop/NetworkManager/ActiveConnection/3'}};"
+        )
+        ok = self.scenario(setup + f"""
+            const rejected = applyGlobalDns('custom', 'bad');
+            const started = applyGlobalDns('cloudflare', '');
+            const commands = [process.command.slice(8)];
+            reply(0, '{wifi_uuid}\\n{hotspot_uuid}\\n'); commands.push(process.command.slice(8));
+            reply(0, ''); commands.push(process.command.slice(8));
+            reply(0, ''); commands.push(process.command.slice(8));
+            reply(0, '');
+            result = {{rejected, started, commands, task, globalDnsAppliedEvents}};
+        """)
+        self.assertEqual(ok, {
+            "rejected": False,
+            "started": True,
+            "commands": [
+                ["--fields", "UUID", "connection", "show", "--active"],
+                ["connection", "modify", "uuid", wifi_uuid, "ipv4.dns", "1.1.1.1,1.0.0.1", "ipv4.ignore-auto-dns", "yes"],
+                ["connection", "modify", "uuid", wired_uuid, "ipv4.dns", "1.1.1.1,1.0.0.1", "ipv4.ignore-auto-dns", "yes"],
+                ["connection", "up", "uuid", wifi_uuid],
+            ],
+            "task": "status",
+            "globalDnsAppliedEvents": [{"mode": "cloudflare", "custom": ""}],
+        })
+
+        step_failed = self.scenario(setup + f"""
+            applyGlobalDns('dhcp', '');
+            reply(0, '{wifi_uuid}\\n');
+            reply(0, '');
+            reply(1, '');
+            result = {{task, errorKey, busy, pendingGlobalDns, globalDnsAppliedEvents}};
+        """)
+        self.assertEqual(step_failed, {
+            "task": "status",
+            "errorKey": "network.action_failed",
+            "busy": True,
+            "pendingGlobalDns": None,
+            "globalDnsAppliedEvents": [],
+        })
+
+        failed = self.scenario(setup + f"""
+            applyGlobalDns('dhcp', '');
+            reply(0, '{wifi_uuid}\\n');
+            reply(8, '');
+            result = {{task, errorKey, busy, pendingGlobalDns, globalDnsAppliedEvents}};
+        """)
+        self.assertEqual(failed, {
+            "task": "",
+            "errorKey": "network.action_failed",
+            "busy": False,
+            "pendingGlobalDns": None,
+            "globalDnsAppliedEvents": [],
+        })

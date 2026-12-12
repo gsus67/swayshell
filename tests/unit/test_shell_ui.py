@@ -757,7 +757,12 @@ ShellRoot {
             self.assertAlmostEqual(actual["opaque"], 1)
             self.assertAlmostEqual(actual["half"], 0.5, places=4)
             self.assertFalse(actual["hasWifi"])
-            self.assertEqual(actual["labels"], ["Red", "Wi-Fi", "Hotspot", "Cableado", "eth0",
-                                                "Sin perfil guardado para el cable. Conéctalo primero."])
+            self.assertEqual(actual["labels"], [
+                "Red", "Wi-Fi", "Hotspot", "Cableado", "eth0",
+                "Sin perfil guardado para el cable. Conéctalo primero.",
+                "DNS para todas las conexiones", "DHCP", "Cloudflare", "Google", "Personalizado",
+                "Aplicar a todas",
+            ])
             self.assertGreater(actual["height"], 16)
-            self.assertLess(actual["height"], 180)
+            # Compact panel including the "DNS para todas las conexiones" section.
+            self.assertLess(actual["height"], 320)

@@ -175,6 +175,38 @@ function ipv4Reactivate(uuid, activeUuids) {
     return rows(activeUuids, 1).some(row => row[0] === uuid) ? connectionArgs(uuid) : [];
 }
 
+// Fixed nmcli argv lists to apply one DNS mode to saved Wi-Fi/Ethernet profiles
+// (excluding swayshell's hotspot) and reactivate only those currently active.
+function globalDnsPlan(profiles, mode, custom, activeUuids) {
+    if (!Array.isArray(profiles) || dnsServers(mode, custom) === null)
+        return [];
+    const activeText = Array.isArray(activeUuids)
+        ? activeUuids.filter(item => typeof item === "string").join("\n")
+        : typeof activeUuids === "string" ? activeUuids : "";
+    const modifies = [];
+    const reactivates = [];
+    const seen = Object.create(null);
+    for (let i = 0; i < profiles.length && modifies.length < 128; ++i) {
+        const profile = profiles[i];
+        if (!profile || typeof profile !== "object" || !validUuid(profile.uuid) || seen[profile.uuid])
+            continue;
+        if (profile.name === HOTSPOT_NAME)
+            continue;
+        if (profile.type !== undefined
+                && !["802-11-wireless", "802-3-ethernet", "wifi", "ethernet"].includes(profile.type))
+            continue;
+        const modify = ipv4Plan(profile.uuid, {dnsEdited: true, dnsMode: mode, dns: custom});
+        if (!modify.length)
+            continue;
+        seen[profile.uuid] = true;
+        modifies.push(modify);
+        const up = ipv4Reactivate(profile.uuid, activeText);
+        if (up.length)
+            reactivates.push(up);
+    }
+    return modifies.concat(reactivates);
+}
+
 // Wired profile bound to the Ethernet device (matched by connection name); "" when none.
 function wiredUuid(profiles, devices) {
     const device = devices.find(item => item.type === "ethernet" && item.connection !== "" && item.connection !== "--");
