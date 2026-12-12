@@ -291,8 +291,13 @@ ShellRoot {
             for (const name of ["wifi", "bluetooth", "nightlight", "volume", "output",
                                 "brightness", "battery"])
                 require(find(panel.item, name).visible, "control disponible oculto: " + name);
-            for (const name of ["wifi", "bluetooth", "nightlight"])
-                find(panel.item, name).clicked();
+            for (const name of ["wifi", "bluetooth", "nightlight"]) {
+                const toggle = find(panel.item, name);
+                const before = toggle.switchChecked;
+                require(toggle.switchVisible && toggle.switchInteractive, "control sin interruptor: " + name);
+                toggle.switchRequested();
+                require(toggle.switchChecked !== before, "el interruptor no refleja el estado: " + name);
+            }
             const device = find(panel.item, "output");
             require(device.text === "<b>USB</b>" && device.contentItem.textFormat === Text.PlainText,
                 "nombre de salida saneado y de texto plano");

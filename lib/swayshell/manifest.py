@@ -3,7 +3,7 @@
 import re
 import unicodedata
 
-from .config import ConfigError, SECTIONS, identifier, load_json, object_fields
+from .config import ConfigError, RETIRED_MODULES, SECTIONS, identifier, load_json, object_fields
 from .i18n import t
 
 
@@ -118,7 +118,8 @@ def discover(*roots):
             continue
         for directory in directories:
             module_id = directory.name
-            if not (directory.is_symlink() or directory.is_dir()) or module_id.startswith("."):
+            if (module_id in RETIRED_MODULES or module_id.startswith(".")
+                    or not (directory.is_symlink() or directory.is_dir())):
                 continue
             if module_id in modules or module_id in errors:
                 modules.pop(module_id, None)

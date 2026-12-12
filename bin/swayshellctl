@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from swayshell.config import (
     APPEARANCE_KEYS, ConfigError, DEFAULT_THEME, MAX_ORDER, SECTIONS, atomic_bytes, atomic_json,
     change_appearance, configured_language, identifier, load_json, migrate_config, omarchy_colors,
-    omarchy_palette_paths, sync_directory,
+    omarchy_palette_paths, retire_bar_modules, sync_directory,
     validate_config, xdg_dir,
 )
 from swayshell.i18n import LANGUAGES, argparse_messages, t, using_language
@@ -45,6 +45,15 @@ def read_optional(path, default):
         if path.is_symlink():
             raise ConfigError(t("cli.broken_link", name=path.name))
         return default
+
+
+def config_needs_no_retirement(path):
+    """True unless the user's config still lists retired modules; a corrupt config keeps the valid runtime."""
+    try:
+        existing = read_optional(path, {})
+    except ConfigError:
+        return True
+    return retire_bar_modules(existing) is existing
 
 
 @contextmanager
@@ -79,7 +88,7 @@ def status_output(report, *, all_modules=False):
             print(t("cli.optional_packages", packages=", ".join(entry["optional"])))
 
 
-def revision(executable, timeout):
+def shell_ipc(executable, method, *arguments, timeout):
     if not executable:
         return None
     installed = xdg_dir("XDG_CONFIG_HOME", ".config") / "app/shell/shell.qml"
@@ -87,13 +96,17 @@ def revision(executable, timeout):
     if installed.resolve() == shell:
         shell = installed
     try:
-        result = subprocess.run(  # noqa: S603 - executable resolved on PATH, fixed IPC command
-            [executable, "ipc", "-p", str(shell), "call", "swayshell", "revision"],
+        return subprocess.run(  # noqa: S603 - executable resolved on PATH, fixed IPC command
+            [executable, "ipc", "-p", str(shell), "call", "swayshell", method, *arguments],
             capture_output=True, text=True, timeout=timeout, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def revision(executable, timeout):
+    result = shell_ipc(executable, "revision", timeout=timeout)
+    return result.stdout.strip() if result is not None and result.returncode == 0 else None
 
 
 def service_active():
@@ -150,6 +163,8 @@ def valid_runtime(path):
             raise ConfigError(t("cli.runtime_revision"))
         if any(not isinstance(data.get(key), dict) for key in ("bar", "layout", "modules", "theme")):
             raise ConfigError(t("cli.runtime_structure"))
+        if retire_bar_modules(data) is not data:
+            return False
         bar = {key: value for key, value in data["bar"].items() if key != "omarchyColors"}
         if not {"height", "margin", "position"} <= bar.keys():
             raise ConfigError(t("cli.runtime_fields"))
@@ -245,12 +260,16 @@ def publish(path, runtime, config_path, updated_config, executable, *, prepare=F
 
 def configuration(raw, defaults, config_dir, action, module_id=None, move=None, *,
                   safe=False, lang=None, appearance=(), toggles=()):
+    migrated = retire_bar_modules(raw)
+    changed = migrated if migrated is not raw and action != "list" else None
+    raw = migrated
     roots = [ROOT / "shell/modules"]
     if not safe:
         roots.append(config_dir / "modules")
     modules, errors = discover(*roots)
     validated = validate_config(raw, defaults)
-    changed = change_appearance(raw, appearance) if appearance else None
+    if appearance:
+        changed = change_appearance(raw, appearance)
     if module_id is not None:
         requested_ids = [module_id] if isinstance(module_id, str) else module_id
         if action == "move":
@@ -451,6 +470,7 @@ def parse_args():
     appearance.add_argument("value")
     for action in ("doctor", "restart"):
         commands.add_parser(action)
+    commands.add_parser("files", help=t("cli.files_help"))
     args = parser.parse_args()
     if args.action == "apply":
         changes = args.appearance or args.enable or args.disable
@@ -469,6 +489,13 @@ def main():
 
 
 def execute(args, config_dir):
+    executable = shutil.which("quickshell") or shutil.which("qs")
+    if args.action == "files":
+        result = shell_ipc(executable, "open", "thispc", timeout=5)
+        if result is None or result.returncode != 0:
+            raise ConfigError(t("cli.files_ipc_failed"))
+        return 0
+
     appearance = toggles = ()
     if args.action == "appearance":
         appearance = [(args.key, args.value)]
@@ -478,7 +505,6 @@ def execute(args, config_dir):
     migrated = migrate_config(config_dir)
     if migrated:
         print(t("cli.config_migrated"), file=sys.stderr)
-    executable = shutil.which("quickshell") or shutil.which("qs")
     if args.action == "doctor":
         return doctor(executable)
     if args.action == "restart":
@@ -507,7 +533,7 @@ def execute(args, config_dir):
     with state_lock(state_dir):
         prepare = args.action == "apply" and args.if_missing
         state_path = state_dir / "resolved.json"
-        if prepare and not migrated and valid_runtime(state_path):
+        if prepare and not migrated and valid_runtime(state_path) and config_needs_no_retirement(config_path):
             return 0
         try:
             runtime, report, changed = configuration(

@@ -22,10 +22,15 @@ Item {
             width: parent.width
             spacing: Theme.spacing
             ListRow { width: parent.width; label: I18n.t("common.temperature"); detail: panel.settings.temperature + " K" }
-            IconButton {
-                label: panel.monitor && panel.monitor.active ? I18n.t("nightlight.disable") : I18n.t("nightlight.enable")
-                interactive: panel.monitor && panel.monitor.available
-                onClicked: panel.monitor.toggle()
+            ListRow {
+                width: parent.width
+                label: I18n.t("module.nightlight.name")
+                icon: Icons.glyph("nightlight")
+                switchVisible: true
+                switchChecked: !!panel.monitor?.active
+                switchInteractive: !!panel.monitor?.available
+                unavailable: !switchInteractive
+                onSwitchRequested: panel.monitor.toggle()
             }
         }
     }

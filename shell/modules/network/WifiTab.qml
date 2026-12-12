@@ -12,13 +12,16 @@ Column {
     property string detailUuid: ""
     spacing: Theme.spacing
 
-    IconButton {
+    ListRow {
         width: parent.width
         visible: wifi.network.hasWifi
-        label: wifi.network.wifiEnabled ? I18n.t("network.disable_wifi") : I18n.t("network.enable_wifi")
+        label: I18n.t("network.wifi")
         icon: Icons.glyph(wifi.network.wifiEnabled ? "wifi-high" : "wifi-off")
-        interactive: wifi.network.available && !wifi.network.busy
-        onClicked: wifi.network.setWifi(!wifi.network.wifiEnabled)
+        switchVisible: true
+        switchChecked: wifi.network.wifiEnabled
+        switchInteractive: wifi.network.available && !wifi.network.busy
+        unavailable: !switchInteractive
+        onSwitchRequested: wifi.network.setWifi(!wifi.network.wifiEnabled)
     }
     IconButton {
         width: parent.width

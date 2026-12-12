@@ -40,7 +40,7 @@ Item {
             width: parent.width
             spacing: Theme.spacing
 
-            Flow {
+            Column {
                 width: parent.width
                 spacing: Theme.spacing
                 visible: !!(panel.controls.wifiReady || panel.bluetooth?.available || panel.controls.nightlightReady)
@@ -48,29 +48,29 @@ Item {
                 Toggle {
                     objectName: "wifi"
                     visible: panel.controls.wifiReady
-                    interactive: visible && !panel.network.busy
+                    switchInteractive: visible && !panel.network.busy
                     label: I18n.t("network.wifi")
-                    icon: Icons.glyph(highlighted ? "wifi-high" : "wifi-off")
-                    highlighted: visible && panel.network.wifiEnabled
-                    onClicked: panel.network.setWifi(!panel.network.wifiEnabled)
+                    icon: Icons.glyph(switchChecked ? "wifi-high" : "wifi-off")
+                    switchChecked: visible && panel.network.wifiEnabled
+                    onSwitchRequested: panel.network.setWifi(!panel.network.wifiEnabled)
                 }
                 Toggle {
                     objectName: "bluetooth"
                     visible: !!panel.bluetooth?.available
-                    interactive: visible && !panel.bluetooth.busy
+                    switchInteractive: visible && !panel.bluetooth.busy
                     label: I18n.t("module.bluetooth.name")
                     icon: Icons.glyph("bluetooth")
-                    highlighted: visible && panel.bluetooth.powered
-                    onClicked: panel.bluetooth.setPower()
+                    switchChecked: visible && panel.bluetooth.powered
+                    onSwitchRequested: panel.bluetooth.setPower()
                 }
                 Toggle {
                     objectName: "nightlight"
                     visible: panel.controls.nightlightReady
-                    interactive: visible && !panel.controls.probingGamma
+                    switchInteractive: visible && !panel.controls.probingGamma
                     label: I18n.t("module.nightlight.name")
                     icon: Icons.glyph("nightlight")
-                    highlighted: visible && panel.nightlight.active
-                    onClicked: panel.nightlight.toggle()
+                    switchChecked: visible && panel.nightlight.active
+                    onSwitchRequested: panel.nightlight.toggle()
                 }
             }
 
@@ -202,9 +202,10 @@ Item {
         }
     }
 
-    component Toggle: IconButton {
-        Accessible.checkable: true
-        Accessible.checked: highlighted
+    component Toggle: ListRow {
+        width: parent.width
+        switchVisible: true
+        unavailable: !switchInteractive
     }
 
     component LevelSlider: ThemedSlider {

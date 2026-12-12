@@ -3,15 +3,16 @@ import Quickshell
 import Quickshell.Io
 import "SettingsModel.js" as Model
 
-// A configuration snapshot and module draft shared by the Start menu and Settings.
+// A configuration snapshot shared by the Start menu and Settings.
 Scope {
     id: snapshot
 
     property var writer: null
+    property bool applyOnToggle: false
     property var data: null
     property bool failed: false
     readonly property bool loading: reader.running
-    readonly property bool busy: loading || writer?.running === true
+    readonly property bool busy: saving || loading || writer?.running === true
     readonly property var changes: Model.changesFor(moduleEdits)
     readonly property bool canDiscard: !busy && changes.length > 0
     readonly property bool canApply: canDiscard && !!writer && !failed
@@ -19,9 +20,11 @@ Scope {
         : failed ? "settings.load_failed" : writer?.messageKey ?? ""
     property var moduleEdits: ({})
     property bool saving: false
+    property bool reloadPending: false
 
     function reload(): void {
-        if (!reader.running)
+        reloadPending = reader.running;
+        if (!reloadPending)
             reader.running = true;
     }
 
@@ -43,6 +46,8 @@ Scope {
         else
             next[entry.id] = !entry.enabled;
         moduleEdits = next;
+        if (applyOnToggle)
+            apply();
     }
 
     function discard(): void {
@@ -60,11 +65,11 @@ Scope {
     Connections {
         target: snapshot.writer
         function onFinished(success: bool): void {
-            if (success) {
-                if (snapshot.saving)
-                    snapshot.moduleEdits = {};
+            const immediateWrite = snapshot.saving && snapshot.applyOnToggle;
+            if (snapshot.saving && (success || immediateWrite))
+                snapshot.moduleEdits = {};
+            if (success || snapshot.applyOnToggle)
                 snapshot.reload();
-            }
             snapshot.saving = false;
         }
     }
@@ -77,6 +82,10 @@ Scope {
         stdout: StdioCollector { id: output }
         stderr: StdioCollector {}
         onExited: (code, status) => {
+            if (snapshot.reloadPending) {
+                snapshot.reload();
+                return;
+            }
             snapshot.failed = true;
             if (code === 0 && status === 0) {
                 try {

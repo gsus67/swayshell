@@ -7,6 +7,7 @@ from functools import cache
 import json
 from pathlib import Path
 import re
+import sys
 
 
 CATALOG_DIR = Path(__file__).resolve().parents[2] / "i18n"
@@ -43,6 +44,16 @@ def t(key, /, *, default=None, **args):
     if message is None:
         message = catalog(DEFAULT_LANGUAGE).get(key, key if default is None else default)
     return _placeholder.sub(lambda match: str(args[match[1]]) if match[1] in args else match[0], message)
+
+
+def confirm(key, **args):
+    if sys.stdin is None or not sys.stdin.isatty():
+        return False
+    try:
+        answer = input(t(key, **args) + " ").strip().casefold()
+    except EOFError:
+        return False
+    return answer in {"", "s", "si", "sí", "y", "yes"}
 
 
 @contextmanager

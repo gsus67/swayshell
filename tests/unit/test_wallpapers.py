@@ -1,0 +1,394 @@
+import os
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "lib"))
+
+from swayshell.sway_config import BEGIN, END, preserved_wallpaper_lines
+from swayshell import wallpapers as bg
+from shell.modules.startmenu import wallpapers as wallpaper_cli
+
+
+def png(width=2560, height=1440):
+    return (b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"
+            + width.to_bytes(4, "big") + height.to_bytes(4, "big") + b"\x08\x06\x00\x00\x00\x00\x00\x00\x00")
+
+
+class WallpaperTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name)
+        self.home = self.base / "home with spaces"
+        self.assets = ROOT / "assets/wallpapers"
+        self.library = self.home / ".local/share/swayshell/wallpapers"
+        self.sway_config = self.home / ".config/sway/config"
+        self.lock_config = self.home / ".config/swaylock/config"
+        self.sway_config.parent.mkdir(parents=True)
+        self.lock_config.parent.mkdir(parents=True)
+        self.original_sway = b"# user settings\noutput * bg #181825 solid_color\n" + BEGIN + (
+            b"\nclient.focused #000000 #000000 #ffffff #000000 #000000\n"
+            + END + b"\n# keep trailing settings\n"
+        )
+        self.original_lock = b"# personal options\r\nimage=DP-1:/custom/original.png\ncolor=abcdef\nscaling=tile\nclock"
+        self.sway_config.write_bytes(self.original_sway)
+        self.lock_config.write_bytes(self.original_lock)
+        self.lock_config.chmod(0o644)
+
+    def image(self, name, content=None):
+        path = self.home / name
+        path.write_bytes(png() if content is None else content)
+        return path
+
+    def change(self, action, target="desktop", mode="fill", value=""):
+        return bg.change(action, target, mode, value, home=self.home, assets=self.assets,
+                         library=self.library, sway_config=self.sway_config, lock_config=self.lock_config)
+
+    def test_magic_dimensions_and_mismatched_extension(self):
+        jpeg = b"\xff\xd8\xff\xe0\x00\x04ab\xff\xc2\x00\x0b\x08\x00\x18\x00\x20\x01\x01\x11\x00"
+        gif = b"GIF89a\x20\x00\x18\x00\x00\x00\x00"
+        webp = b"RIFF\x16\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x00\x00\x00\x00\x1f\x00\x00\x17\x00\x00"
+        for suffix, payload in ((".png", png()), (".jpg", jpeg), (".gif", gif), (".webp", webp)):
+            with self.subTest(suffix=suffix):
+                image = self.image("magic.txt", payload)
+                self.assertEqual(bg.read_image(str(image), self.home, self.assets)[2], suffix)
+        with self.assertRaisesRegex(bg.WallpaperError, "invalid_image"):
+            bg.read_image(str(self.image("fake.png", b"PNG in the name only")), self.home, self.assets)
+        for payload in (png(16385, 1), png(1, 0), b"GIF87a\xff\xff\x01\x00\x00\x00\x00"):
+            with self.subTest(payload=payload):
+                with self.assertRaisesRegex(bg.WallpaperError, "image_dimensions"):
+                    bg.image_format(payload)
+        for width, height in ((16384, 1), (10000, 10000)):
+            self.assertEqual(bg.image_format(png(width, height)), ".png")
+        for width, height in ((16384, 16384), (10000, 10001)):
+            with self.assertRaisesRegex(bg.WallpaperError, "image_dimensions"):
+                bg.image_format(png(width, height))
+        for payload in (b"GIF89a", b"\xff\xd8\xff\xc0\x00\xff", webp[:-1]):
+            with self.assertRaisesRegex(bg.WallpaperError, "invalid_image"):
+                bg.image_format(payload)
+
+    def test_bounded_regular_file_reads_and_symlinks(self):
+        large = self.image("large.png")
+        with large.open("ab") as image:
+            image.truncate(bg.MAX_BYTES + 1)
+        with self.assertRaisesRegex(bg.WallpaperError, "image_size"):
+            bg.read_image(str(large), self.home, self.assets)
+        fifo = self.home / "named-pipe.png"
+        os.mkfifo(fifo)
+        with self.assertRaisesRegex(bg.WallpaperError, "invalid_path"):
+            bg.read_image(str(fifo), self.home, self.assets)
+        outside = self.base / "outside.png"
+        outside.write_bytes(png())
+        link = self.home / "link.png"
+        link.symlink_to(outside)
+        linked_directory = self.home / "linked-directory"
+        linked_directory.symlink_to(self.base, target_is_directory=True)
+        for path in (link, linked_directory / outside.name, self.home / "missing.png"):
+            with self.assertRaisesRegex(bg.WallpaperError, "invalid_path"):
+                bg.read_image(str(path), self.home, self.assets)
+        link.unlink()
+        link.symlink_to(self.image("inside.png"))
+        self.assertEqual(bg.read_image(str(link), self.home, self.assets)[2], ".png")
+
+    def test_path_safety_and_durable_copy(self):
+        original = self.image("-foto á; $ fiesta.png")
+        copied = bg.store_image(original.name, self.home, self.assets, self.library)
+        self.assertEqual(copied.read_bytes(), original.read_bytes())
+        self.assertRegex(copied.name, r"^[a-zA-Z0-9_-]+\.png$")
+        self.assertEqual(copied.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(self.library.stat().st_mode & 0o777, 0o700)
+        original.unlink()
+        self.assertEqual(bg.store_image(str(copied), self.home, self.assets, self.library), copied)
+        same = self.library / "-with spaces.png"
+        same.write_bytes(png())
+        self.assertEqual(bg.store_image(str(same), self.home, self.assets, self.library), same)
+        self.assertEqual(bg.desktop_arguments("fit", bg.COLOR, same)[3], f'"{same}"')
+        for name in ('double"quote.png', "single'quote.png", "line\nbreak.png"):
+            path = self.image(name)
+            with self.assertRaisesRegex(bg.WallpaperError, "invalid_path"):
+                bg.store_image(str(path), self.home, self.assets, self.library)
+        link = self.home / "library-parent-link"
+        link.symlink_to(self.base, target_is_directory=True)
+        with self.assertRaisesRegex(bg.WallpaperError, "invalid_path"):
+            bg.store_image(str(same), self.home, self.assets, link / "wallpapers")
+        self.assertFalse((self.base / "wallpapers").exists())
+
+    def test_wallpaper_library_resolves_a_home_data_link_and_keeps_final_directory_private(self):
+        dotfiles = self.home / "dotfiles/data"
+        dotfiles.mkdir(parents=True, mode=0o750)
+        default_data = self.home / ".local/share"
+        default_data.parent.mkdir()
+        xdg_data = self.home / "custom-data"
+        source = self.image("wallpaper.png")
+        for data_home in (default_data, xdg_data):
+            with self.subTest(data_home=data_home):
+                data_home.symlink_to(dotfiles, target_is_directory=True)
+                library = data_home / data_home.name / "swayshell/wallpapers"
+                previous_umask = os.umask(0)
+                try:
+                    copied = bg.store_image(str(source), self.home, self.assets, library)
+                finally:
+                    os.umask(previous_umask)
+                actual_library = dotfiles / data_home.name / "swayshell/wallpapers"
+                self.assertEqual(copied.parent, actual_library)
+                self.assertEqual(copied.read_bytes(), source.read_bytes())
+                self.assertEqual(actual_library.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(actual_library.parent.stat().st_mode & 0o777, 0o755)
+                self.assertEqual(actual_library.parent.parent.stat().st_mode & 0o777, 0o755)
+
+    def test_wallpaper_library_rejects_final_symlinks_inside_home(self):
+        existing = self.home / "existing-library"
+        existing.mkdir(mode=0o755)
+        self.library.parent.mkdir(parents=True)
+        source = self.image("wallpaper.png")
+        for target in (existing, self.home / "missing-library"):
+            with self.subTest(target=target):
+                self.library.symlink_to(target, target_is_directory=True)
+                with self.assertRaisesRegex(bg.WallpaperError, "invalid_path"):
+                    bg.store_image(str(source), self.home, self.assets, self.library)
+                self.assertEqual(self.library.readlink(), target)
+                self.library.unlink()
+        self.assertEqual(list(existing.iterdir()), [])
+
+    def test_catalog_includes_bundle_picture_directories_and_library(self):
+        for directory in (self.home / "Pictures", self.home / "Imágenes", self.library):
+            directory.mkdir(parents=True)
+            (directory / f"{directory.name}.JPEG").write_bytes(png())
+            (directory / "unsupported.txt").write_text("skip")
+        items = bg.catalog(self.home, self.assets, self.library)
+        self.assertEqual({item["name"] for item in items}, {
+            "swayshell-maple-1.png", "swayshell-maple-2.png", "Pictures.JPEG", "Imágenes.JPEG", "wallpapers.JPEG",
+        })
+
+    @patch("swayshell.wallpapers.apply_live", return_value=True)
+    def test_both_writes_backup_and_restore(self, live):
+        image = self.image("forest with spaces.png")
+        self.assertEqual(self.change("apply", "both", "fit", str(image)), "wallpaper.saved")
+        copied, = list(self.library.iterdir())
+        arguments = ["output", "*", "bg", f'"{copied}"', "fit"]
+        live.assert_called_once_with(arguments)
+        sway = self.sway_config.read_bytes()
+        self.assertIn(b"# user settings\noutput * bg #181825 solid_color\n", sway)
+        self.assertIn((" ".join(arguments) + "\n").encode(), sway.split(END)[0])
+        self.assertTrue(sway.endswith(b"# keep trailing settings\n"))
+        self.assertIn(b"client.focused", sway)
+        swaylock = self.lock_config.read_bytes()
+        self.assertIn(b"scaling=fit\ncolor=181825\nimage=" + os.fsencode(copied), swaylock)
+        self.assertIn(bg.LOCK_DISABLED + b"image=DP-1:/custom/original.png\n", swaylock)
+        self.assertTrue(swaylock.endswith(b"clock"))
+        self.assertEqual(self.lock_config.stat().st_mode & 0o777, 0o644)
+
+        self.assertEqual(self.change("apply", "both", "solid", "#AABBCC"), "wallpaper.saved")
+        live.assert_called_with(["output", "*", "bg", "#AABBCC", "solid_color"])
+        self.assertNotIn(os.fsencode(copied), self.sway_config.read_bytes())
+        self.assertIn(b"scaling=solid_color\ncolor=AABBCC\n", self.lock_config.read_bytes())
+        for config, original in ((self.sway_config, self.original_sway), (self.lock_config, self.original_lock)):
+            backup = config.with_name(config.name + ".swayshell-wallpaper.bak")
+            self.assertEqual(backup.read_bytes(), original)
+            self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.change("restore"), "wallpaper.restored")
+        live.assert_called_with(["reload"])
+        self.assertEqual(self.sway_config.read_bytes(), self.original_sway)
+        self.assertEqual(self.lock_config.read_bytes(), self.original_lock)
+        self.assertEqual(self.change("restore"), "wallpaper.restored")
+        self.assertEqual(live.call_args_list[-1].args, (["reload"],))
+        self.assertEqual(live.call_count, 4)
+
+    @patch("swayshell.wallpapers.apply_live", return_value=False)
+    def test_offline_saves_and_lock_target_does_not_touch_sway(self, live):
+        self.assertEqual(self.change("apply", "lock", "solid", "#001122"), "wallpaper.saved")
+        self.assertEqual(self.sway_config.read_bytes(), self.original_sway)
+        live.assert_not_called()
+        self.assertEqual(self.change("apply", "desktop", "solid", "#334455"), "wallpaper.saved_offline")
+        live.assert_called_once_with(["output", "*", "bg", "#334455", "solid_color"])
+        self.assertIn(b"output * bg #334455 solid_color", self.sway_config.read_bytes())
+
+    @patch("swayshell.wallpapers.apply_live", return_value=True)
+    def test_gif_and_webp_are_rejected_before_copying_for_lock_destinations(self, live):
+        formats = (
+            b"GIF89a\x20\x00\x18\x00\x00\x00\x00",
+            b"RIFF\x16\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x00\x00\x00\x00\x1f\x00\x00\x17\x00\x00",
+        )
+        for payload in formats:
+            source = self.image("disguised.png", payload)
+            for target in ("lock", "both"):
+                with self.assertRaisesRegex(bg.WallpaperError, "lock_image_format"):
+                    self.change("apply", target, value=str(source))
+        self.assertFalse(self.library.exists())
+        self.assertEqual(self.sway_config.read_bytes(), self.original_sway)
+        self.assertEqual(self.lock_config.read_bytes(), self.original_lock)
+        live.assert_not_called()
+        for suffix, payload in zip((".gif", ".webp"), formats):
+            source = self.image("disguised.png", payload)
+            self.assertEqual(self.change("apply", value=str(source)), "wallpaper.saved")
+            self.assertEqual(len(list(self.library.glob(f"*{suffix}"))), 1)
+
+    @patch("swayshell.wallpapers.run_command", side_effect=[False, True, True])
+    @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}" if name != "swayidle" else None)
+    @patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "/run/user/1000/sway.sock"})
+    def test_lock_without_managed_block_and_repeated_click_use_one_locker(self, executable, run):
+        user_config = b"# user's Sway configuration\n"
+        self.sway_config.write_bytes(user_config)
+        with patch.object(Path, "home", return_value=self.home), patch.object(wallpaper_cli, "config_lock") as lock:
+            self.assertEqual(wallpaper_cli.execute("lock", []), {"message": ""})
+            self.assertEqual(wallpaper_cli.execute("lock", []), {"message": ""})
+        lock.assert_not_called()
+        self.assertEqual(self.sway_config.read_bytes(), user_config)
+        self.assertEqual(self.lock_config.read_bytes(), self.original_lock)
+        self.assertEqual(list(self.sway_config.parent.iterdir()), [self.sway_config])
+        first_probe, launch, second_probe = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(first_probe, ["/usr/bin/pgrep", "-u", str(os.geteuid()), "-x", "swaylock"])
+        self.assertEqual(second_probe, first_probe)
+        self.assertEqual(launch[0], "/usr/bin/systemd-run")
+        self.assertIn("--user", launch)
+        self.assertEqual(launch[-3:], ["--", "/usr/bin/swaylock", "-f"])
+        self.assertNotIn("swayidle", [call.args[0] for call in executable.call_args_list])
+
+    @patch("swayshell.wallpapers.run_command", side_effect=[False, True, False, True])
+    @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
+    @patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "/run/user/1000/sway.sock"})
+    def test_separate_lock_launches_use_distinct_units(self, _, run):
+        bg.lock_session()
+        bg.lock_session()
+        units = [argument for call in run.call_args_list for argument in call.args[0]
+                 if argument.startswith("--unit=swayshell-session-lock-")]
+        self.assertEqual(len(set(units)), 2)
+
+    @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
+    def test_wallpapers_adds_one_listener_and_tolerates_missing_block_for_lock_only(self, _):
+        self.assertEqual(self.change("apply", "lock", "solid", "#112233"), "wallpaper.saved")
+        updated = self.sway_config.read_bytes()
+        line = b"exec /usr/bin/swayidle -w lock '/usr/bin/swaylock -f'"
+        self.assertIn(line + b"\n" + END, updated)
+        self.assertEqual(preserved_wallpaper_lines(updated), [bg.IDLE_MARKER, line])
+        self.change("apply", "lock", "solid", "#223344")
+        self.assertEqual(self.sway_config.read_bytes(), updated)
+        unmanaged = b"# unmanaged Sway configuration\n"
+        self.sway_config.write_bytes(unmanaged)
+        self.assertEqual(self.change("apply", "lock", "solid", "#334455"), "wallpaper.saved")
+        self.assertEqual(self.sway_config.read_bytes(), unmanaged)
+        with self.assertRaisesRegex(bg.WallpaperError, "sway_config_missing"):
+            self.change("apply", "desktop", "solid", "#445566")
+        self.sway_config.unlink()
+        self.assertEqual(self.change("apply", "lock", "solid", "#445566"), "wallpaper.saved")
+        self.assertFalse(self.sway_config.exists())
+
+    @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
+    def test_existing_listener_is_preserved(self, _):
+        for listener in (b'exec swayidle -w lock "swaylock -f"\n',
+                         b'exec_always /usr/bin/swayidle -w \\\n    lock "swaylock -f"\n',
+                         b'exec swayidle -w lock\n',
+                         b'exec swayidle -w "lock" "swaylock -f"\n',
+                         b"exec swayidle -w 'lock'\n"):
+            config = self.original_sway.replace(END, listener + END)
+            self.assertEqual(bg.sway_content(config, ensure_listener=True), config)
+            self.assertEqual(preserved_wallpaper_lines(config), listener.splitlines())
+        for other_event in (b"unlock", b'"lockdown"', b"lock-screen"):
+            config = b"exec swayidle -w " + other_event + b"\n" + self.original_sway
+            self.assertIn(bg.IDLE_MARKER, bg.sway_content(config, ensure_listener=True))
+
+    @patch("swayshell.wallpapers.run_command", return_value=True)
+    @patch("swayshell.wallpapers.executable", return_value="/usr/bin/swaymsg")
+    def test_live_ipc_receives_a_list_with_the_quoted_path(self, _, run):
+        path = self.library / "-a wallpaper.png"
+        self.assertTrue(bg.apply_live(bg.desktop_arguments("tile", bg.COLOR, path)))
+        run.assert_called_once_with(["/usr/bin/swaymsg", "--", "output", "*", "bg", f'"{path}"', "tile"])
+
+    @patch("swayshell.wallpapers.apply_live")
+    def test_both_rolls_back_sway_if_the_lock_config_cannot_be_replaced(self, live):
+        original_write = bg.write_file
+
+        def fail_lock_write(path, *args, **kwargs):
+            if path == self.lock_config:
+                raise PermissionError("read-only swaylock config")
+            return original_write(path, *args, **kwargs)
+
+        with patch("swayshell.wallpapers.write_file", side_effect=fail_lock_write):
+            with self.assertRaises(PermissionError):
+                self.change("apply", "both", "solid", "#AABBCC")
+        live.assert_not_called()
+        self.assertEqual(self.sway_config.read_bytes(), self.original_sway)
+        self.assertEqual(self.lock_config.read_bytes(), self.original_lock)
+
+    def test_lock_config_permissions_are_preserved_or_restricted(self):
+        for original, expected in ((0o644, 0o644), (0o600, 0o600), (0o640, 0o640), (0o777, 0o644)):
+            with self.subTest(original=original):
+                self.lock_config.chmod(original)
+                self.change("apply", "lock", "solid", "#445566")
+                self.assertEqual(self.lock_config.stat().st_mode & 0o777, expected)
+        self.lock_config.unlink()
+        self.change("apply", "lock", "solid", "#445566")
+        self.assertEqual(self.lock_config.stat().st_mode & 0o777, 0o600)
+
+    def test_lock_config_symlink_is_rejected_without_editing_link_or_target(self):
+        target = self.home / "personal-lock-config"
+        target.write_bytes(self.original_lock)
+        self.lock_config.unlink()
+        for destination in (target, self.home / "absent-lock-config"):
+            with self.subTest(destination=destination):
+                self.lock_config.symlink_to(destination)
+                with self.assertRaisesRegex(bg.WallpaperError, "lock_config_symlink"):
+                    self.change("apply", "lock", "solid", "#445566")
+                self.assertEqual(self.lock_config.readlink(), destination)
+                self.assertEqual(target.read_bytes(), self.original_lock)
+                self.assertEqual(list(self.lock_config.parent.iterdir()), [self.lock_config])
+                self.lock_config.unlink()
+
+    def test_config_edit_detects_changed_mtime_size_inode_mode_or_new_file(self):
+        for changed in ("mtime", "size", "inode", "mode", "new"):
+            with self.subTest(changed=changed):
+                if changed == "new":
+                    self.lock_config.unlink()
+                else:
+                    self.lock_config.write_bytes(self.original_lock)
+                edit = bg.ConfigEdit.prepare(self.lock_config, lambda _: b"replacement", private=True)
+                if changed == "new":
+                    self.lock_config.write_bytes(b"added by user")
+                else:
+                    metadata = self.lock_config.stat()
+                    if changed == "mtime":
+                        os.utime(self.lock_config, ns=(metadata.st_atime_ns, metadata.st_mtime_ns + 1_000_000))
+                    elif changed == "size":
+                        self.lock_config.write_bytes(b"edited by user")
+                        os.utime(self.lock_config, ns=(metadata.st_atime_ns, metadata.st_mtime_ns))
+                    elif changed == "mode":
+                        self.lock_config.chmod(0o600)
+                    else:
+                        replacement = self.lock_config.with_name("replacement")
+                        replacement.write_bytes(b"x" * metadata.st_size)
+                        os.utime(replacement, ns=(metadata.st_atime_ns, metadata.st_mtime_ns))
+                        replacement.replace(self.lock_config)
+                user_config = self.lock_config.read_bytes()
+                with self.assertRaisesRegex(bg.WallpaperError, "config_changed"):
+                    edit.commit()
+                self.assertEqual(self.lock_config.read_bytes(), user_config)
+                self.assertEqual(list(self.lock_config.parent.iterdir()), [self.lock_config])
+
+    @patch("swayshell.wallpapers.apply_live")
+    def test_concurrent_lock_config_change_during_backup_rolls_back_sway(self, live):
+        original_write = bg.write_file
+        user_config = b"color=aabbcc\n# external edit\n"
+
+        def write_then_edit(path, *args, **kwargs):
+            result = original_write(path, *args, **kwargs)
+            if path == self.lock_config.with_name("config.swayshell-wallpaper.bak"):
+                self.lock_config.write_bytes(user_config)
+            return result
+
+        with patch("swayshell.wallpapers.write_file", side_effect=write_then_edit):
+            with self.assertRaisesRegex(bg.WallpaperError, "config_changed"):
+                self.change("apply", "both", "solid", "#445566")
+        self.assertEqual(self.lock_config.read_bytes(), user_config)
+        self.assertEqual(self.sway_config.read_bytes(), self.original_sway)
+        live.assert_not_called()
+
+    @patch("swayshell.wallpapers.executable", return_value=None)
+    def test_missing_locker_disables_lock_without_editing(self, _):
+        self.assertEqual(bg.lock_dependencies(), "wallpaper.lock_tools_missing")
+        with self.assertRaisesRegex(bg.WallpaperError, "lock_tools_missing"):
+            bg.lock_session()
+        self.assertEqual(self.sway_config.read_bytes(), self.original_sway)

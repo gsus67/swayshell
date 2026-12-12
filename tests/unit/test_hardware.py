@@ -265,11 +265,23 @@ ShellRoot {
             (mock / "HardwareModel.js").symlink_to(ROOT / "shell/core/HardwareModel.js")
             service = (ROOT / "shell/core/PowerService.qml").read_text()
             service = service.replace("import Quickshell.I3\n", "").replace("I3.", "fakeI3.")
+            service = service.replace("Core.WallpaperService", "WallpaperService")
             (mock / "PowerService.qml").write_text(service[:service.rindex("}")] + '''
     QtObject {
         id: fakeI3
         readonly property string socketPath: "fake-sway.sock"
         function dispatch(command) { console.log("EXECUTED " + command); }
+    }
+}
+''')
+            (mock / "WallpaperService.qml").write_text('''import QtQuick
+QtObject {
+    property string lockReason: ""
+    readonly property bool running: false
+    signal finished(string action, string message)
+    function run(action, args) {
+        console.log("EXECUTED " + action);
+        finished(action, "");
     }
 }
 ''')
@@ -377,7 +389,7 @@ ShellRoot {
         self.assertEqual(output.count("CAPABILITY /usr/bin/busctl " + manager + " CanHibernate"), 7)
         self.assertEqual(output.count("HIBERNATE_DENIED true"), 6)
         self.assertIn("HIBERNATE_AVAILABLE true", output)
-        self.assertEqual(commands, ["reboot", "suspend", manager + " Hibernate b false", "exit", "lock-session"])
+        self.assertEqual(commands, ["reboot", "suspend", manager + " Hibernate b false", "exit", "lock"])
         self.assertLess(output.index("FAST"), output.index("EXECUTED"))
         self.assertIn("LOGOUT_STILL_ARMED true", output)
         self.assertIn("POWEROFF_STILL_ARMED true", output)

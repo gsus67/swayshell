@@ -11,12 +11,15 @@ actualiza con `--ff-only`. Ejecuta el instalador publicado en `main` en ese
 momento, por lo que la confianza recae en el repositorio oficial.
 
 El instalador ofrece instalar `quickshell`, `sway`, `foot`, `git` y `python3`
-desde `fedora` y `updates`. Requiere Python 3.11 o posterior y un gestor de
-usuario de systemd disponible.
+desde `fedora` y `updates`. El bootstrap y el instalador ejecutan el gestor de
+paquetes en la terminal actual. Si `foot` ya está instalado y hay una sesión
+Sway activa, lo abren en una ventana flotante de `foot`. swayshell requiere
+Python 3.11 o posterior y un gestor de usuario de systemd.
 
 El instalador ofrece por separado Chromium (si falta un navegador compatible),
 Flatpak, btop, BlueZ, luz nocturna (`gammastep` si faltan `wlsunset` y
-`gammastep`), fastfetch y fzf. Puedes rechazar cualquiera y continuar. En un
+`gammastep`), fastfetch, fzf y el grupo Thunar, GVfs y Papirus-Dark. Puedes
+rechazar cualquiera y continuar. En un
 terminal, Intro acepta cada propuesta de instalación (`[S/n]`). Sin terminal o
 al recibir fin de entrada, la propuesta se rechaza. El instalador muestra el
 comando exacto antes de ejecutar `sudo` y usa los repositorios oficiales de

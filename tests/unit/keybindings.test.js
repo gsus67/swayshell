@@ -64,6 +64,7 @@ const CONFIG = [
 
 assert.deepEqual(combos('exec x\nbindsym $mod+x exec y'), [], 'no variable means the combo is invalid');
 assert.deepEqual(combos('set $mod Mod4\nbindsym $mod+x exec y\nbindsym'), ['Mod4+x'], 'malformed lines are skipped');
+assert.equal(keys.shortcutAction('exec --no-startup-id ~/.local/bin/swayshellctl files'), 'files');
 
 // --- Planning and conflicts ---
 const base = keys.parseConfig(CONFIG).bindings;

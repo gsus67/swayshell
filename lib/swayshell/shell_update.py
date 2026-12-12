@@ -10,7 +10,7 @@ import socket
 import subprocess
 import tempfile
 
-from swayshell.i18n import t
+from swayshell.i18n import confirm, t
 
 
 GIT = "/usr/bin/git"
@@ -203,7 +203,7 @@ def update_checkout(path):
     restart = [str(cli), "restart"]
     for command in (fetch, merge, apply, restart):
         show_command(command)
-    if input(t("startmenu.terminal_confirm") + " ").strip().lower() not in {"s", "y"}:
+    if not confirm("startmenu.terminal_confirm"):
         return 0
     if locate(path) != repo or checkout_state(repo) != state:
         raise UpdateError("startmenu.shell_update_changed")

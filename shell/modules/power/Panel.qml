@@ -50,6 +50,7 @@ Item {
                     width: contents.width
                     label: modelData.label
                     interactive: !panel.confirming && !!panel.power?.can(modelData.id) && !panel.power.busy
+                    opacity: modelData.id === "lock" && panel.power?.lockReason ? Theme.disabledControlOpacity : 1
                     onClicked: {
                         if (!interactive)
                             return;
@@ -71,7 +72,7 @@ Item {
                 width: parent.width
                 label: panel.confirming ? I18n.t("power.confirm", {
                     action: panel.actions.find(entry => entry.id === panel.armedAction)?.label ?? ""
-                }) : (panel.power?.message ?? "")
+                }) : (panel.power?.message || I18n.t(panel.power?.lockReason ?? ""))
             }
             Item {
                 width: parent.width
