@@ -356,7 +356,7 @@ class DesktopEntryTests(unittest.TestCase):
         capabilities = json.dumps({
             "foot": True, "terminal": True, "fzf": True, "manager": "fedora", "firmware": True, "mesa": True,
             "native_packages": True, "flatpak": False, "web_browser": False, "btop": False, "distribution": "fedora",
-            "aur": False, "flathub": False, "thunar": True, "files_launch": True,
+            "aur": False, "flathub": False, "lutris": False, "thunar": True, "files_launch": True,
             "ai": {"antigravity": "", "claude": "installed", "grok": "", "codex": "", "hermes": "",
                    "chatgpt": ""},
             "gpus": ["AMD Radeon"], "zones": ["America/Mexico_City", "Europe/Madrid", "UTC"],
@@ -1107,7 +1107,23 @@ ShellRoot {
                 phase = 19;
             } else if (phase === 19 && host.isOpen && panel.interactive(panel.menuEntries[0])) {
                 root.require(panel.page === "gaming" && panel.menuEntries.map(entry => entry.id).join(",")
-                    === "steam,lutris,proton-ge", "Gaming must list Steam, Lutris and Proton-GE");
+                    === "steam,lutris,battlenet,proton-ge", "Gaming must list Steam, Lutris, Battle.net and Proton-GE");
+                const list = root.findButton(panel, "menuList", "objectName");
+                panel.setPage("gaming", 2);
+                list.forceLayout();
+                const battlenetRow = root.findButton(panel, "battlenet", "objectName");
+                root.require(battlenetRow && !panel.interactive(panel.menuEntries[2]) && battlenetRow.opacity < 1
+                    && panel.statusMessage === I18n.t("startmenu.lutris_missing"),
+                    "Battle.net must stay visible, dimmed and report missing Lutris");
+                host.press(Qt.Key_Return);
+                root.require(!panel.testMaintenance.launching, "unavailable Battle.net launched a terminal");
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {lutris: true});
+                list.forceLayout();
+                root.require(panel.interactive(panel.menuEntries[2])
+                    && root.findButton(panel, "battlenet", "objectName")?.opacity === 1,
+                    "Battle.net must be interactive when Lutris is installed");
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {lutris: false});
+                panel.setPage("gaming", 0);
                 host.press(Qt.Key_Return);
                 phase = 20;
             } else if (phase === 20 && !host.isOpen) {
