@@ -607,12 +607,21 @@ NetworkManager se consulta cada 60 segundos sin forzar escaneos.
 
 La rejilla usa IPv4 y puerta de enlace de la interfaz activa de la pestaña,
 con la otra conexión activa como respaldo. Toma los contadores de la interfaz
-de `/proc/net/dev` y calcula las tasas a partir de dos muestras. Solo al pulsar
-el botón de medir, se usa `ping`, si está disponible, contra la puerta de enlace
-y la dirección fija `1.1.1.1`. Envía tres paquetes por destino y espera un
-máximo de cuatro segundos por destino. Muestra la media y la pérdida de la
-prueba de Internet o, si esta no devuelve estadísticas, las de la puerta de
-enlace. Los valores sin datos aparecen atenuados.
+de `/proc/net/dev` y calcula las tasas a partir de dos muestras. Mientras el
+panel está abierto y hay puerta de enlace, lanza un `ping` periódico de un
+paquete cada dos segundos contra la puerta de enlace sin solapar sondas y
+mantiene una ventana deslizante de hasta 20 muestras para calcular la media de
+latencia y el porcentaje de pérdida; al cerrarse el panel o cambiar de enlace
+detiene las sondas y reinicia la ventana. Ni `1.1.1.1` ni el servicio externo
+de terceros `speed.cloudflare.com` se consultan en segundo plano: solo al
+pulsar el botón de medir se ejecuta la prueba completa contra la puerta de
+enlace y `1.1.1.1` (tres paquetes y hasta cuatro segundos por destino), seguida
+de un test de velocidad de bajada y subida contra `speed.cloudflare.com`
+mediante `/usr/bin/curl` (IPv4, ligado a la interfaz activa y con límite de 10
+segundos por dirección, sin solapar sondas y cancelable al cerrar el panel).
+Los resultados de velocidad se muestran en Mbit/s y el ping manual sustituye
+temporalmente a las lecturas en vivo antes de reanudar el seguimiento de la
+puerta de enlace. Los valores sin datos aparecen atenuados.
 
 **Proveedor DNS** está encima de las pestañas. Permite aplicar DHCP, Cloudflare
 (`1.1.1.1,1.0.0.1`), Google (`8.8.8.8,8.8.4.4`) o Personalizado (hasta cuatro

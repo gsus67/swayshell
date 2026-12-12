@@ -7,17 +7,22 @@ Rectangle {
 
     required property var network
     required property string uuid
-    readonly property var saved: network.ipv4Profiles[uuid]
+    readonly property var saved: network && network.ipv4Profiles && uuid !== ""
+        ? (network.ipv4Profiles[uuid] || null) : null
+    readonly property string savedMethod: saved && saved.method ? saved.method : ""
+    readonly property string savedAddress: saved && saved.address ? saved.address : ""
+    readonly property string savedGateway: saved && saved.gateway ? saved.gateway : ""
+    readonly property string savedDns: saved && saved.dns ? saved.dns : ""
     property string draftMethod: ""
     property string address: ""
     property string gateway: ""
     property string dns: ""
     property bool addressEdited: false
     property bool dnsEdited: false
-    readonly property string method: draftMethod || saved?.method || ""
+    readonly property string method: draftMethod !== "" ? draftMethod : savedMethod
     readonly property var cfg: ({
-        method: method, address: addressEdited ? address : saved?.address || "",
-        gateway: addressEdited ? gateway : saved?.gateway || "",
+        method: method, address: addressEdited ? address : savedAddress,
+        gateway: addressEdited ? gateway : savedGateway,
         dnsMode: dns.trim() ? "custom" : "dhcp", dns: dns,
         addressEdited: addressEdited, dnsEdited: method === "manual" && dnsEdited
     })
@@ -26,7 +31,7 @@ Rectangle {
     implicitHeight: fields.implicitHeight + 2 * Theme.spacing
     radius: Theme.radius
     color: Theme.surface
-    enabled: network.pendingIpv4?.uuid !== uuid
+    enabled: !network || !network.pendingIpv4 || network.pendingIpv4.uuid !== uuid
     onUuidChanged: resetDraft()
 
     function resetDraft() {
@@ -42,11 +47,11 @@ Rectangle {
         if (!saved || method === value)
             return;
         if (!addressEdited) {
-            address = saved?.address || "";
-            gateway = saved?.gateway || "";
+            address = savedAddress;
+            gateway = savedGateway;
         }
         draftMethod = value;
-        addressEdited = value !== (saved?.method || "");
+        addressEdited = value !== savedMethod;
     }
 
     Timer {
@@ -82,7 +87,7 @@ Rectangle {
                 width: (parent.width - Theme.spacing) / 2
                 height: Theme.menuHeaderHeight
                 label: I18n.t("network.ipv4_auto")
-                interactive: !!form.saved
+                interactive: form.saved !== null
                 opacity: interactive ? 1 : Theme.disabledControlOpacity
                 highlighted: form.method === "auto"
                 onClicked: form.chooseMethod("auto")
@@ -91,7 +96,7 @@ Rectangle {
                 width: (parent.width - Theme.spacing) / 2
                 height: Theme.menuHeaderHeight
                 label: I18n.t("network.ipv4_manual")
-                interactive: !!form.saved
+                interactive: form.saved !== null
                 opacity: interactive ? 1 : Theme.disabledControlOpacity
                 highlighted: form.method === "manual"
                 onClicked: form.chooseMethod("manual")
@@ -128,7 +133,7 @@ Rectangle {
             ListRow { width: parent.width; label: I18n.t("network.ipv4_dns") }
             ThemedField {
                 width: parent.width
-                text: form.dnsEdited ? form.dns : form.saved?.dns || ""
+                text: form.dnsEdited ? form.dns : form.savedDns
                 placeholder: "1.1.1.1, 9.9.9.9"
                 onEdited: value => {
                     form.dns = value;
@@ -141,8 +146,8 @@ Rectangle {
             width: parent.width
             visible: text !== ""
             text: form.edited && !form.ready ? I18n.t("network.ipv4_invalid")
-                : form.saved?.method === "auto" ? I18n.t("network.ipv4_using_dhcp")
-                : form.saved?.method === "manual" ? I18n.t("network.ipv4_using_manual") : ""
+                : form.savedMethod === "auto" ? I18n.t("network.ipv4_using_dhcp")
+                : form.savedMethod === "manual" ? I18n.t("network.ipv4_using_manual") : ""
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             color: form.edited && !form.ready ? Theme.warning : Theme.muted

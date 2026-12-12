@@ -99,6 +99,261 @@ class NetworkPanelModelTests(unittest.TestCase):
                          {"loss": 100, "latency": None})
         self.assertIsNone(self.call("pingSample", "ping: Operation not permitted"))
 
+    def test_ping_args_supports_single_packet_and_rejects_invalid_counts(self):
+        self.assertEqual(self.call("pingArgs", "wlan0", "192.0.2.1", 1),
+                         ["/usr/bin/ping", "-4", "-n", "-I", "wlan0", "-c", "1", "-W", "1", "-w", "2", "192.0.2.1"])
+        self.assertEqual(self.call("pingArgs", "wlan0", "192.0.2.1", 1, 1),
+                         ["/usr/bin/ping", "-4", "-n", "-I", "wlan0", "-c", "1", "-W", "1", "-w", "1", "192.0.2.1"])
+        for bad in [0, -1, 11, "1", None]:
+            with self.subTest(bad=bad):
+                self.assertEqual(self.call("pingArgs", "wlan0", "192.0.2.1", bad), [])
+        self.assertEqual(self.call("pingArgs", "wlan0", "192.0.2.1", 1, 0), [])
+
+    def test_ping_window_computes_loss_average_slides_and_resets(self):
+        self.assertIsNone(self.call("pingWindow", None, None))
+        w = self.call("pingWindow", None, {"loss": 0, "latency": 4})
+        self.assertEqual((w["loss"], w["latency"], len(w["samples"])), (0, 4, 1))
+        w = self.call("pingWindow", w, {"loss": 0, "latency": 8})
+        self.assertEqual((w["loss"], w["latency"], len(w["samples"])), (0, 6, 2))
+        w = self.call("pingWindow", w, {"loss": 100, "latency": None})
+        self.assertAlmostEqual(w["loss"], 100 / 3)
+        self.assertEqual(w["latency"], 6)
+        w = self.call("pingWindow", w, {"loss": 0, "latency": 12})
+        self.assertEqual((w["loss"], w["latency"], len(w["samples"])), (25, 8, 4))
+        self.assertEqual(self.call("pingWindow", w, None), w)
+
+        small = None
+        for sample in [{"loss": 0, "latency": 10}, {"loss": 100, "latency": None}, {"loss": 100, "latency": None}]:
+            small = self.call("pingWindow", small, sample, 2)
+        self.assertEqual((small["loss"], small["latency"], len(small["samples"])), (100, None, 2))
+        small = self.call("pingWindow", small, {"loss": 0, "latency": 6}, 2)
+        self.assertEqual((small["loss"], small["latency"], len(small["samples"])), (50, 6, 2))
+
+        window = None
+        for i in range(25):
+            sample = {"loss": 100, "latency": None} if i < 5 else {"loss": 0, "latency": 10}
+            window = self.call("pingWindow", window, sample)
+        self.assertEqual((window["loss"], window["latency"], len(window["samples"])), (0, 10, 20))
+
+        reset = self.call("pingWindow", None, {"loss": 0, "latency": 2})
+        self.assertEqual((reset["loss"], reset["latency"], len(reset["samples"])), (0, 2, 1))
+
+    def test_stat_formatters_use_fixed_decimals_and_handle_missing_values(self):
+        live = {"loss": 0, "latency": 0.083}
+        router = {"loss": 0, "latency": 4.2}
+        internet = {"loss": 0, "latency": 25.0}
+        self.assertIsNone(self.call("activePingResult", None, None, None))
+        self.assertEqual(self.call("activePingResult", None, None, live), live)
+        self.assertEqual(self.call("activePingResult", None, router, live), router)
+        self.assertEqual(self.call("activePingResult", internet, router, live), internet)
+
+        self.assertEqual(self.call("formatLatency", live), "0.1 ms")
+        self.assertEqual(self.call("formatLatency", {"loss": 0, "latency": 0}), "0.0 ms")
+        self.assertEqual(self.call("formatLatency", {"loss": 0, "latency": 25}), "25.0 ms")
+        for bad in [None, {}, {"loss": 100, "latency": None}, {"loss": 0, "latency": -1}, {"latency": "5"}]:
+            with self.subTest(latency_bad=bad):
+                self.assertEqual(self.call("formatLatency", bad), "")
+
+        self.assertEqual(self.call("formatLoss", live), "0%")
+        self.assertEqual(self.call("formatLoss", {"loss": 33.3333, "latency": 8}), "33%")
+        self.assertEqual(self.call("formatLoss", {"loss": 100, "latency": None}), "100%")
+        for bad in [None, {}, {"loss": -1}, {"loss": 101}, {"loss": "0"}]:
+            with self.subTest(loss_bad=bad):
+                self.assertEqual(self.call("formatLoss", bad), "")
+
+        self.assertEqual(self.call("formatAmount", 0, False), "0 B")
+        self.assertEqual(self.call("formatAmount", 0, True), "0 B/s")
+        self.assertEqual(self.call("formatAmount", 98.1, True), "98 B/s")
+        self.assertEqual(self.call("formatAmount", 1024, False), "1.0 KiB")
+        self.assertEqual(self.call("formatAmount", 1536, True), "1.5 KiB/s")
+        self.assertEqual(self.call("formatAmount", 664024071, False), "633.3 MiB")
+        self.assertEqual(self.call("formatAmount", 3634357, False), "3.5 MiB")
+        self.assertEqual(self.call("formatAmount", 1024 ** 6, False), "1024.0 PiB")
+        for bad in [None, -1, "100"]:
+            with self.subTest(amount_bad=bad):
+                self.assertEqual(self.call("formatAmount", bad, False), "")
+
+        sample = {"rx": 664024071, "tx": 3634357, "rxRate": 98.1, "txRate": None}
+        self.assertEqual(self.call("formatTraffic", sample, "rx", False), "633.3 MiB")
+        self.assertEqual(self.call("formatTraffic", sample, "tx", False), "3.5 MiB")
+        self.assertEqual(self.call("formatTraffic", sample, "rxRate", True), "98 B/s")
+        self.assertEqual(self.call("formatTraffic", sample, "txRate", True), "")
+        self.assertEqual(self.call("formatTraffic", None, "rx", False), "")
+        self.assertEqual(self.call("formatTraffic", sample, "toString", False), "")
+
+    def test_format_amount_rounds_before_choosing_unit(self):
+        cases = [
+            (1023.4, True, "1023 B/s"),
+            (1023.5, False, "1.0 KiB"),
+            (1023.6, True, "1.0 KiB/s"),
+            (1023.94 * 1024, True, "1023.9 KiB/s"),
+            (1023.96 * 1024, True, "1.0 MiB/s"),
+            (1023.96 * 1024 * 1024, False, "1.0 GiB"),
+            (1024 ** 6, False, "1024.0 PiB"),
+        ]
+        for value, rate, expected in cases:
+            with self.subTest(value=value, rate=rate):
+                self.assertEqual(self.call("formatAmount", value, rate), expected)
+
+    def test_speed_args_sample_and_formatter(self):
+        download = self.call("speedArgs", "wlan0", "download")
+        self.assertEqual(
+            download,
+            ["/usr/bin/curl", "-q", "-4", "--interface", "if!wlan0",
+             "--noproxy", "*", "--proto", "=https", "--max-time", "10",
+             "-sS", "-f", "-o", "/dev/null", "-w", "%{speed_download}",
+             "https://speed.cloudflare.com/__down?bytes=25000000"],
+        )
+        upload = self.call("speedArgs", "wlan0", "upload")
+        self.assertEqual(
+            upload,
+            ["/usr/bin/curl", "-q", "-4", "--interface", "if!wlan0",
+             "--noproxy", "*", "--proto", "=https", "--max-time", "10",
+             "-sS", "-f", "-o", "/dev/null", "-w", "%{speed_upload}",
+             "-X", "POST", "--data-binary", "@-",
+             "https://speed.cloudflare.com/__up"],
+        )
+        custom_down = self.call("speedArgs", "enp1s0", "download", 1000000, 5)
+        self.assertEqual(
+            custom_down,
+            ["/usr/bin/curl", "-q", "-4", "--interface", "if!enp1s0",
+             "--noproxy", "*", "--proto", "=https", "--max-time", "5",
+             "-sS", "-f", "-o", "/dev/null", "-w", "%{speed_download}",
+             "https://speed.cloudflare.com/__down?bytes=1000000"],
+        )
+        custom_up = self.call("speedArgs", "enp1s0", "upload", 500000, 8)
+        self.assertEqual(
+            custom_up,
+            ["/usr/bin/curl", "-q", "-4", "--interface", "if!enp1s0",
+             "--noproxy", "*", "--proto", "=https", "--max-time", "8",
+             "-sS", "-f", "-o", "/dev/null", "-w", "%{speed_upload}",
+             "-X", "POST", "--data-binary", "@-",
+             "https://speed.cloudflare.com/__up"],
+        )
+        for argv in (download, upload, custom_down, custom_up):
+            self.assertTrue(argv[argv.index("--interface") + 1].startswith("if!"))
+        for bad in [
+            ("-wlan", "download"),
+            ("wlan0;id", "download"),
+            ("", "upload"),
+            (None, "download"),
+            ("wlan0", "both"),
+            ("wlan0", ""),
+            ("wlan0", None),
+            ("wlan0", "download", 0),
+            ("wlan0", "download", -1),
+            ("wlan0", "download", 100000001),
+            ("wlan0", "download", "100"),
+            ("wlan0", "upload", 1.5),
+            ("wlan0", "download", 1000, 0),
+            ("wlan0", "download", 1000, 31),
+            ("wlan0", "download", 1000, "10"),
+        ]:
+            with self.subTest(bad_args=bad):
+                self.assertEqual(self.call("speedArgs", *bad), [])
+
+        self.assertEqual(self.call("speedSample", "0"), 0)
+        self.assertEqual(self.call("speedSample", "0.000\n"), 0)
+        self.assertEqual(self.call("speedSample", "12500000.000"), 12500000)
+        self.assertEqual(self.call("speedSample", " 1562500.5 \n"), 1562500.5)
+        for bad in ["", "   ", "-1", "-0.5", "NaN", "Infinity", "1e5", "12.3.4", "12,5", "curl: error", None, 123]:
+            with self.subTest(bad_sample=bad):
+                self.assertIsNone(self.call("speedSample", bad))
+
+        self.assertEqual(self.call("formatSpeed", 0), "0.0 Mbit/s")
+        self.assertEqual(self.call("formatSpeed", 125000), "1.0 Mbit/s")
+        self.assertEqual(self.call("formatSpeed", 1562500), "12.5 Mbit/s")
+        self.assertEqual(self.call("formatSpeed", 12500000), "100.0 Mbit/s")
+        for bad in [None, -1, "100", False]:
+            with self.subTest(bad_speed=bad):
+                self.assertEqual(self.call("formatSpeed", bad), "")
+
+    def test_measurements_internet_failure_returns_to_live_window(self):
+        result = subprocess.run(  # noqa: S603 - resolved node, fixed local QML/JS
+            [NODE, "-e", r"""
+                const fs = require('fs');
+                const vm = require('vm');
+                const model = vm.createContext({});
+                vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), model);
+                const source = fs.readFileSync(process.argv[2], 'utf8');
+                const methods = [...source.matchAll(/^    function (\w+)\((.*?)\) \{([\s\S]*?)^    \}/gm)]
+                    .map(match => 'function ' + match[1] + '(' + match[2] + ') {' + match[3] + '}').join('\n');
+                const onRunningBody = source.match(/^        id: probe[\s\S]*?^        onRunningChanged: (if \([\s\S]*?^        \})/m)[1];
+                const onExitedExpr = source.match(/^        id: probe[\s\S]*?^        onExited: (\([\s\S]*?^        \})/m)[1];
+                const state = {
+                    Model: model, monitoring: true, initialized: true,
+                    ifname: 'wlan0', address: '192.168.1.20', gateway: '192.168.1.1',
+                    speedDownloadBytes: 25000000, speedUploadBytes: 5000000, speedTimeoutSeconds: 10,
+                    manualActive: false, sample: null, liveWindow: null, routerResult: null, internetResult: null,
+                    downloadSpeed: null, uploadSpeed: null,
+                    liveProbe: {running: false, processId: 101, command: [], link: '', output: '',
+                                signal() { this.running = false; }},
+                    probe: {running: false, processId: 102, command: [], link: '', output: '',
+                            phase: '', uploadBytes: 0, pending: false, stdinEnabled: false,
+                            signal() { this.running = false; }},
+                    internetHold: {running: false, restart() { this.running = true; }, stop() { this.running = false; }},
+                };
+                Object.defineProperty(state, 'link', {get() { return [this.ifname, this.address, this.gateway].join('/'); }});
+                state.measurements = state;
+                const context = vm.createContext(state);
+                for (const name of ['measuring', 'measurable', 'liveReady', 'result']) {
+                    const expr = source.match(new RegExp('^    readonly property \\w+ ' + name + ': (.*)$', 'm'))[1];
+                    Object.defineProperty(state, name, {get: () => vm.runInContext(expr, context), configurable: true});
+                }
+                vm.runInContext(methods, context);
+                const onRunningChanged = vm.runInContext('(function() {' + onRunningBody + '})', context);
+                const onExited = vm.runInContext('(' + onExitedExpr + ')', context);
+                const routerOut = '3 packets transmitted, 3 received, 0% packet loss\nrtt min/avg/max/mdev = 5.0/5.0/5.0/0.0 ms\n';
+                state.liveWindow = model.pingWindow(null, {loss: 0, latency: 4});
+
+                vm.runInContext('measure()', context);
+                state.probe.pending = false;
+                state.probe.running = false;
+                state.probe.output = routerOut;
+                onExited(0, 0);
+                const afterRouter = {phase: state.probe.phase, routerLatency: state.routerResult.latency};
+                state.probe.pending = false;
+                state.probe.running = false;
+                state.probe.output = '';
+                onExited(0, 1);
+                const afterCrash = {measuring: state.measuring, routerResult: state.routerResult,
+                                    resultLatency: state.result.latency, hold: state.internetHold.running};
+
+                vm.runInContext('measure()', context);
+                state.probe.pending = false;
+                state.probe.running = false;
+                state.probe.output = routerOut;
+                onExited(0, 0);
+                state.probe.running = false;
+                onRunningChanged();
+                const afterStartFail = {measuring: state.measuring, routerResult: state.routerResult,
+                                        resultLatency: state.result.latency, hold: state.internetHold.running};
+
+                vm.runInContext('measure()', context);
+                state.probe.pending = false;
+                state.probe.running = false;
+                state.probe.output = routerOut;
+                onExited(0, 0);
+                state.monitoring = false;
+                state.probe.pending = false;
+                state.probe.running = false;
+                onExited(0, 0);
+                const afterMonitoringFalse = {measuring: state.measuring, routerResult: state.routerResult};
+                state.monitoring = true;
+                const afterResume = {resultLatency: state.result.latency};
+
+                console.log(JSON.stringify({afterRouter, afterCrash, afterStartFail, afterMonitoringFalse, afterResume}));
+            """, str(ROOT / "shell/core/NetworkModel.js"), str(ROOT / "shell/core/NetworkMeasurements.qml")],
+            text=True, capture_output=True, check=True, timeout=5,
+        )
+        self.assertEqual(json.loads(result.stdout), {
+            "afterRouter": {"phase": "internet", "routerLatency": 5},
+            "afterCrash": {"measuring": False, "routerResult": None, "resultLatency": 4, "hold": False},
+            "afterStartFail": {"measuring": False, "routerResult": None, "resultLatency": 4, "hold": False},
+            "afterMonitoringFalse": {"measuring": False, "routerResult": None},
+            "afterResume": {"resultLatency": 4},
+        })
+
     def test_ipv4_plan_updates_only_edited_groups(self):
         untouched = {"method": "auto", "address": "", "gateway": "", "dnsMode": "dhcp", "dns": ""}
         self.assertEqual(self.call("ipv4Plan", UUID, untouched), [])
@@ -398,6 +653,119 @@ class NetworkServiceTests(unittest.TestCase):
                 "client-up", "status",
                 "modify-dns", "reapply-fail", "ipv4-up-fail", "status",
             ])
+
+    def test_measurements_live_ping_respects_monitoring_overlap_and_link_reset(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("core", "ui", "modules"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            source = (ROOT / "shell/core/NetworkMeasurements.qml").read_text()
+            model = (ROOT / "shell/core/NetworkModel.js").read_text()
+            ping = root / "ping"
+            ping.write_text("#!/usr/bin/python3\n" + PING_PROCESS)
+            ping.chmod(0o700)
+            curl = root / "curl"
+            curl.write_text("#!/usr/bin/python3\n" + CURL_PROCESS)
+            curl.chmod(0o700)
+            model = model.replace('"/usr/bin/ping"', json.dumps(str(ping)))
+            model = model.replace('"/usr/bin/curl"', json.dumps(str(curl)))
+            (root / "NetworkModel.js").write_text(model)
+            (root / "TestMeasurements.qml").write_text(source)
+            (root / "shell.qml").write_text(MEASUREMENTS_PROBE)
+            environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                           "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
+            environment.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
+                capture_output=True, text=True, timeout=10,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                self.assertNotIn(error, output)
+            self.assertFalse((root / "overlap").exists(), "overlapping measurement processes detected")
+            calls = (root / "calls").read_text().splitlines()
+            self.assertFalse(any("192.0.2.99" in line for line in calls), calls)
+            self.assertFalse(any("10.0.0.2" in line for line in calls), calls)
+            self.assertNotIn("1:1.1.1.1", calls)
+            self.assertEqual(calls.count("3:1.1.1.1"), 1)
+            self.assertEqual(calls.count("down"), 1)
+            self.assertEqual(calls.count("up"), 1)
+            self.assertGreaterEqual(calls.count("1:192.168.1.1"), 3)
+            self.assertGreaterEqual(calls.count("1:10.0.0.1"), 1)
+
+    def test_measurements_internet_crash_returns_to_live_window(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("core", "ui", "modules"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            source = (ROOT / "shell/core/NetworkMeasurements.qml").read_text()
+            model = (ROOT / "shell/core/NetworkModel.js").read_text()
+            ping = root / "ping"
+            ping.write_text("#!/usr/bin/python3\n" + CRASH_PING_PROCESS)
+            ping.chmod(0o700)
+            curl = root / "curl"
+            curl.write_text("#!/usr/bin/python3\nfrom pathlib import Path; import sys\n"
+                            "(Path(sys.argv[0]).parent / 'curl_called').touch()\n")
+            curl.chmod(0o700)
+            model = model.replace('"/usr/bin/ping"', json.dumps(str(ping)))
+            model = model.replace('"/usr/bin/curl"', json.dumps(str(curl)))
+            (root / "NetworkModel.js").write_text(model)
+            (root / "TestMeasurements.qml").write_text(source)
+            (root / "shell.qml").write_text(CRASH_PROBE)
+            environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                           "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
+            environment.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
+                capture_output=True, text=True, timeout=10,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                self.assertNotIn(error, output)
+            self.assertFalse((root / "curl_called").exists())
+
+    def test_network_stats_metrics_update_from_live_measurements(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("core", "ui", "modules"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            net_dev = root / "net_dev"
+            net_dev.write_text("  wlan0: 664024071 10 0 0 0 0 0 0 3634357 12 0 0 0 0 0 0\n")
+            ping = root / "ping"
+            ping.write_text("#!/usr/bin/python3\n" + STATS_PING_PROCESS)
+            ping.chmod(0o700)
+            curl = root / "curl"
+            curl.write_text("#!/usr/bin/python3\nfrom pathlib import Path; import sys\n"
+                            "(Path(sys.argv[0]).parent / 'curl_called').touch()\n")
+            curl.chmod(0o700)
+            model = (ROOT / "shell/core/NetworkModel.js").read_text()
+            model = model.replace('"/usr/bin/ping"', json.dumps(str(ping)))
+            model = model.replace('"/usr/bin/curl"', json.dumps(str(curl)))
+            (root / "NetworkModel.js").write_text(model)
+            measurements = (ROOT / "shell/core/NetworkMeasurements.qml").read_text()
+            measurements = (
+                measurements.replace('"/proc/net/dev"', json.dumps(str(net_dev)))
+                .replace("property int liveInterval: 2000", "property int liveInterval: 80")
+                .replace("interval: 1000", "interval: 80")
+            )
+            (root / "TestMeasurements.qml").write_text(measurements)
+            stats = (ROOT / "shell/modules/network/NetworkStats.qml").read_text()
+            (root / "TestStats.qml").write_text(stats.replace("NetworkMeasurements", "TestMeasurements"))
+            (root / "shell.qml").write_text(STATS_PROBE)
+            environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                           "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
+            environment.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
+                capture_output=True, text=True, timeout=10,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                self.assertNotIn(error, output)
+            self.assertFalse((root / "curl_called").exists())
 
 
 NETWORK_PROCESS = r"""
@@ -737,14 +1105,20 @@ ShellRoot {
                 return;
             }
             if (service.busy || !service.available) return;
+            const methodRow = form.children[0].children[1];
+            const autoBtn = methodRow.children[0];
+            const manualBtn = methodRow.children[1];
             switch (step) {
             case 0:
                 service.readIpv4(CLIENT_UUID);
                 break;
             case 1:
-                if (form.saved?.method !== "auto" || service.errorKey !== ""
+                if (form.saved?.method !== "auto" || form.method !== "auto"
+                        || !autoBtn.interactive || !autoBtn.highlighted || manualBtn.highlighted
+                        || service.errorKey !== ""
                         || service.needsIpv4(CLIENT_UUID)) {
-                    console.error("transient read retry failed", JSON.stringify(form.saved), service.errorKey);
+                    console.error("transient read retry failed", JSON.stringify(form.saved), form.method,
+                                  autoBtn.highlighted, manualBtn.highlighted, service.errorKey);
                     Qt.exit(1);
                     return;
                 }
@@ -759,6 +1133,11 @@ ShellRoot {
                     return;
                 }
                 form.chooseMethod("manual");
+                if (form.method !== "manual" || autoBtn.highlighted || !manualBtn.highlighted) {
+                    console.error("manual highlight did not update", form.method, autoBtn.highlighted, manualBtn.highlighted);
+                    Qt.exit(1);
+                    return;
+                }
                 form.address = "192.168.1.20/24";
                 form.gateway = "192.168.1.1";
                 form.addressEdited = true;
@@ -773,6 +1152,7 @@ ShellRoot {
             case 3:
                 if (observer.savedEvents !== 1 || !observer.savedManualOk
                         || form.method !== "manual"
+                        || autoBtn.highlighted || !manualBtn.highlighted
                         || form.cfg.address !== "192.168.1.20/24"
                         || form.cfg.gateway !== "192.168.1.1"
                         || form.edited
@@ -814,6 +1194,350 @@ ShellRoot {
                 break;
             }
             step++;
+        }
+    }
+}
+"""
+
+PING_PROCESS = r"""
+import fcntl
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[0]).parent
+args = sys.argv[1:]
+with (root / "lock").open("w") as handle:
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        (root / "overlap").touch()
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    count = args[args.index("-c") + 1]
+    target = args[-1]
+    calls = root / "calls"
+    with calls.open("a") as log:
+        print(f"{count}:{target}", file=log)
+    if target == "1.1.1.1":
+        print("3 packets transmitted, 3 received, 0% packet loss, time 10ms")
+        print("rtt min/avg/max/mdev = 20.000/25.000/30.000/1.000 ms")
+    elif target == "10.0.0.1":
+        print("1 packets transmitted, 1 received, 0% packet loss, time 0ms")
+        print("rtt min/avg/max/mdev = 2.000/2.000/2.000/0.000 ms")
+    elif count == "1" and target == "192.168.1.1":
+        live_n = sum(1 for line in calls.read_text().splitlines() if line == "1:192.168.1.1")
+        if live_n == 2:
+            print("1 packets transmitted, 0 received, 100% packet loss, time 0ms")
+            sys.exit(1)
+        ms = "4.000" if live_n == 1 else "8.000"
+        print("1 packets transmitted, 1 received, 0% packet loss, time 0ms")
+        print(f"rtt min/avg/max/mdev = {ms}/{ms}/{ms}/0.000 ms")
+    else:
+        print(f"{count} packets transmitted, {count} received, 0% packet loss, time 0ms")
+        print("rtt min/avg/max/mdev = 5.000/5.000/5.000/0.000 ms")
+"""
+
+CURL_PROCESS = r"""
+import fcntl
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[0]).parent
+args = sys.argv[1:]
+with (root / "lock").open("w") as handle:
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        (root / "overlap").touch()
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    assert args[:8] == ["-q", "-4", "--interface", "if!wlan0", "--noproxy", "*", "--proto", "=https"], args
+    assert "--max-time" in args and "-sS" in args and "-f" in args and "-o" in args and "/dev/null" in args, args
+    calls = root / "calls"
+    if args[-1].startswith("https://speed.cloudflare.com/__down?bytes="):
+        assert args[args.index("-w") + 1] == "%{speed_download}", args
+        with calls.open("a") as log:
+            print("down", file=log)
+        print("12500000.000")
+    else:
+        assert args[-1] == "https://speed.cloudflare.com/__up", args
+        assert args[args.index("-w") + 1] == "%{speed_upload}", args
+        assert "-X" in args and "POST" in args and "--data-binary" in args and "@-" in args, args
+        assert sys.stdin.read() == "0" * 1024
+        with calls.open("a") as log:
+            print("up", file=log)
+        print("3125000.000")
+"""
+
+CRASH_PING_PROCESS = r"""
+import os
+import signal
+import sys
+
+args = sys.argv[1:]
+target = args[-1]
+count = args[args.index("-c") + 1]
+if target == "1.1.1.1":
+    os.kill(os.getpid(), signal.SIGKILL)
+ms = "4.000" if count == "1" else "5.000"
+print(f"{count} packets transmitted, {count} received, 0% packet loss, time 0ms")
+print(f"rtt min/avg/max/mdev = {ms}/{ms}/{ms}/0.000 ms")
+"""
+
+CRASH_PROBE = """
+import QtQuick
+import Quickshell
+
+ShellRoot {
+    TestMeasurements {
+        id: m
+        monitoring: true
+        liveInterval: 100
+        internetHoldMs: 5000
+        connection: ({name: "wlan0", address: ["192.168.1.20/24"], gateway: ["192.168.1.1"]})
+    }
+    Timer {
+        running: true
+        repeat: true
+        interval: 40
+        property int step: 0
+        property int ticks: 0
+
+        onTriggered: {
+            if (++ticks > 150) {
+                console.error("Crash probe timed out at step", step, JSON.stringify(m.result));
+                Qt.exit(1);
+                return;
+            }
+            if (step === 0) {
+                if (!m.liveWindow)
+                    return;
+                m.measure();
+                step = 1;
+            } else if (step === 1) {
+                if (m.measuring)
+                    return;
+                if (m.routerResult !== null || m.internetResult !== null
+                        || !m.result || m.result.latency !== 4 || m.pingText !== "4.0 ms") {
+                    console.error("Did not return to live window after internet crash",
+                                  JSON.stringify(m.routerResult), JSON.stringify(m.result), m.pingText);
+                    Qt.exit(1);
+                    return;
+                }
+                Qt.quit();
+            }
+        }
+    }
+}
+"""
+
+MEASUREMENTS_PROBE = """
+import QtQuick
+import Quickshell
+
+ShellRoot {
+    TestMeasurements {
+        id: m
+        monitoring: false
+        liveInterval: 120
+        internetHoldMs: 250
+        speedUploadBytes: 1024
+        connection: ({name: "wlan0", address: ["192.0.2.2/24"], gateway: ["192.0.2.99"]})
+        property var seenLive: []
+        onLiveWindowChanged: if (liveWindow) seenLive.push({
+            count: liveWindow.samples.length,
+            loss: liveWindow.loss,
+            latency: liveWindow.latency,
+            gw: gateway
+        })
+    }
+    Timer {
+        running: true
+        repeat: true
+        interval: 40
+        property int step: 0
+        property int ticks: 0
+        property int idleTicks: 0
+
+        onTriggered: {
+            if (++ticks > 180) {
+                console.error("Measurements test timed out at step", step, JSON.stringify(m.result));
+                Qt.exit(1);
+                return;
+            }
+            switch (step) {
+            case 0:
+                m.measure();
+                if (++idleTicks < 5)
+                    return;
+                if (m.result !== null || m.measuring || m.seenLive.length !== 0
+                        || m.pingText !== "" || m.lossText !== ""
+                        || m.downloadSpeedText !== "" || m.uploadSpeedText !== "") {
+                    console.error("Unexpected ping while monitoring=false");
+                    Qt.exit(1);
+                    return;
+                }
+                m.connection = ({name: "wlan0", address: ["192.168.1.20/24"], gateway: ["192.168.1.1"]});
+                m.monitoring = true;
+                step++;
+                break;
+            case 1:
+                if (m.seenLive.length < 3)
+                    return;
+                if (m.seenLive[0].count !== 1 || m.seenLive[0].loss !== 0 || m.seenLive[0].latency !== 4
+                        || m.seenLive[1].count !== 2 || m.seenLive[1].loss !== 50 || m.seenLive[1].latency !== 4
+                        || m.seenLive[2].count !== 3 || Math.abs(m.seenLive[2].loss - 100 / 3) > 0.1
+                        || m.seenLive[2].latency !== 6
+                        || !m.pingText.endsWith(" ms") || !m.lossText.endsWith("%")
+                        || m.downloadSpeedText !== "" || m.uploadSpeedText !== "") {
+                    console.error("Unexpected live history", JSON.stringify(m.seenLive), m.pingText, m.lossText);
+                    Qt.exit(1);
+                    return;
+                }
+                m.measure();
+                step++;
+                break;
+            case 2:
+                if (m.measuring || !m.internetResult)
+                    return;
+                if (m.result.latency !== 25 || m.result.loss !== 0
+                        || m.pingText !== "25.0 ms" || m.lossText !== "0%"
+                        || m.downloadSpeedText !== "100.0 Mbit/s"
+                        || m.uploadSpeedText !== "25.0 Mbit/s") {
+                    console.error("Unexpected manual result", JSON.stringify(m.result), m.pingText,
+                                  m.lossText, m.downloadSpeedText, m.uploadSpeedText);
+                    Qt.exit(1);
+                    return;
+                }
+                step++;
+                break;
+            case 3:
+                if (m.internetResult !== null)
+                    return;
+                if (!m.result || m.result.latency === 25
+                        || m.downloadSpeedText !== "100.0 Mbit/s"
+                        || m.uploadSpeedText !== "25.0 Mbit/s") {
+                    console.error("Did not resume live window", JSON.stringify(m.result));
+                    Qt.exit(1);
+                    return;
+                }
+                m.connection = ({name: "eth0", address: ["10.0.0.2/24"], gateway: ["10.0.0.1"]});
+                step++;
+                break;
+            case 4: {
+                const eth = m.seenLive.find(item => item.gw === "10.0.0.1");
+                if (!eth)
+                    return;
+                if (eth.count !== 1 || eth.loss !== 0 || eth.latency !== 2
+                        || m.downloadSpeedText !== "" || m.uploadSpeedText !== "") {
+                    console.error("Window did not reset on link change", JSON.stringify(eth));
+                    Qt.exit(1);
+                    return;
+                }
+                m.monitoring = false;
+                m.connection = ({name: "eth0", address: ["10.0.0.3/24"], gateway: ["10.0.0.2"]});
+                m.measure();
+                idleTicks = 0;
+                step++;
+                break;
+            }
+            case 5:
+                if (m.result !== null || m.measuring || m.pingText !== "" || m.lossText !== ""
+                        || m.downloadSpeedText !== "" || m.uploadSpeedText !== "") {
+                    console.error("Did not stop cleanly on monitoring=false");
+                    Qt.exit(1);
+                    return;
+                }
+                if (++idleTicks < 5)
+                    return;
+                Qt.quit();
+                break;
+            }
+        }
+    }
+}
+"""
+
+STATS_PING_PROCESS = r"""
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[0]).parent
+step_file = root / "step"
+step = int(step_file.read_text()) + 1 if step_file.exists() else 1
+step_file.write_text(str(step))
+rx = 664024071 + step * 512
+tx = 3634357 + step * 512
+tmp = root / "net_dev.tmp"
+tmp.write_text(f"  wlan0: {rx} 10 0 0 0 0 0 0 {tx} 12 0 0 0 0 0 0\n")
+tmp.replace(root / "net_dev")
+print("1 packets transmitted, 1 received, 0% packet loss, time 0ms")
+print("rtt min/avg/max/mdev = 0.083/0.083/0.083/0.000 ms")
+"""
+
+STATS_PROBE = """
+import QtQuick
+import Quickshell
+
+ShellRoot {
+    FloatingWindow {
+        implicitWidth: 320
+        implicitHeight: 200
+        TestStats {
+            id: stats
+            width: 320
+            visible: true
+            connection: ({name: "wlan0", address: ["192.168.1.20/24"], gateway: ["192.168.1.1"]})
+        }
+    }
+    Timer {
+        running: true
+        repeat: true
+        interval: 40
+        property int ticks: 0
+
+        onTriggered: {
+            if (++ticks > 150) {
+                const values = [];
+                for (let i = 0; i < stats.children.length; ++i)
+                    values.push(stats.children[i].value);
+                console.error("NetworkStats test timed out", JSON.stringify(values));
+                Qt.exit(1);
+                return;
+            }
+            if (stats.children.length !== 10) {
+                console.error("Unexpected metric count", stats.children.length);
+                Qt.exit(1);
+                return;
+            }
+            for (let i = 0; i < 8; ++i) {
+                if (!stats.children[i].value)
+                    return;
+            }
+            const m = stats.children;
+            if (m[0].value !== "0.1 ms" || m[1].value !== "0%"
+                    || !m[2].value.endsWith("/s") || !m[3].value.endsWith("/s")
+                    || m[4].value !== "633.3 MiB" || m[5].value !== "3.5 MiB"
+                    || m[6].value !== "192.168.1.20" || m[7].value !== "192.168.1.1"
+                    || m[8].value !== "" || m[9].value !== "") {
+                console.error("Unexpected metric values", m[0].value, m[1].value, m[2].value, m[3].value,
+                              m[4].value, m[5].value, m[6].value, m[7].value, m[8].value, m[9].value);
+                Qt.exit(1);
+                return;
+            }
+            for (let i = 0; i < 8; ++i) {
+                if (m[i].opacity !== 1 || m[i].children[1].text !== m[i].value) {
+                    console.error("Metric visual state mismatch", i, m[i].opacity, m[i].children[1].text, m[i].value);
+                    Qt.exit(1);
+                    return;
+                }
+            }
+            for (let i = 8; i < 10; ++i) {
+                if (m[i].opacity >= 1 || m[i].children[1].text !== "—") {
+                    console.error("Speed metric visual state mismatch", i, m[i].opacity, m[i].children[1].text);
+                    Qt.exit(1);
+                    return;
+                }
+            }
+            Qt.quit();
         }
     }
 }

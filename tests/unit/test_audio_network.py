@@ -680,3 +680,107 @@ class NetworkRunnerTests(unittest.TestCase):
             "pendingGlobalDns": None,
             "globalDnsAppliedEvents": [],
         })
+
+
+@unittest.skipUnless(NODE, "node requerido para ejercitar NetworkMeasurements.qml sin Quickshell")
+class NetworkMeasurementsTests(unittest.TestCase):
+    def scenario(self, script):
+        result = subprocess.run(  # noqa: S603 - resolved node, fixed local QML, test scenarios only
+            [NODE, "-e", r"""
+                const fs = require('fs');
+                const vm = require('vm');
+                const model = vm.createContext({});
+                vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), model);
+                const source = fs.readFileSync(process.argv[2], 'utf8');
+                const methods = [...source.matchAll(/^    function (\w+)\((.*?)\) \{([\s\S]*?)^    \}/gm)]
+                    .map(match => 'function ' + match[1] + '(' + match[2] + ') {' + match[3] + '}').join('\n');
+                const signals = [];
+                const state = {
+                    Model: model, monitoring: false, initialized: true,
+                    ifname: 'wlan0', address: '192.168.1.20', gateway: '192.168.1.1',
+                    manualActive: false, sample: null, liveWindow: null, routerResult: null, internetResult: null,
+                    liveProbe: {running: false, processId: 101, command: [], link: '', output: '',
+                                signal(sig) { signals.push(['live', sig]); this.running = false; }},
+                    probe: {running: false, processId: 102, command: [], link: '', output: '',
+                            internet: false, pending: false,
+                            signal(sig) { signals.push(['probe', sig]); this.running = false; }},
+                    internetHold: {running: false, restart() { this.running = true; }, stop() { this.running = false; }},
+                    signals, out: null,
+                };
+                Object.defineProperty(state, 'link', {get() { return [this.ifname, this.address, this.gateway].join('/'); }});
+                state.measurements = state;
+                const context = vm.createContext(state);
+                for (const name of ['measuring', 'measurable', 'liveReady', 'result']) {
+                    const expr = source.match(new RegExp('^    readonly property \\w+ ' + name + ': (.*)$', 'm'))[1];
+                    Object.defineProperty(state, name, {get: () => vm.runInContext(expr, context), configurable: true});
+                }
+                const liveTimerExpr = source.match(/^        id: liveTimer[\s\S]*?^        running: (.*)$/m)[1];
+                Object.defineProperty(state, 'liveTimerRunning', {get: () => vm.runInContext(liveTimerExpr, context)});
+                vm.runInContext(methods, context);
+                vm.runInContext(fs.readFileSync(0, 'utf8'), context, {timeout: 1000});
+                console.log(JSON.stringify(state.out));
+            """, str(ROOT / "shell/core/NetworkModel.js"), str(ROOT / "shell/core/NetworkMeasurements.qml")],
+            input=script, text=True, capture_output=True, check=True, timeout=5,
+        )
+        return json.loads(result.stdout)
+
+    def test_no_ping_runs_when_monitoring_is_false_or_without_gateway(self):
+        self.assertEqual(self.scenario("""
+            monitoring = false;
+            runLiveProbe();
+            measure();
+            const closed = {liveReady, liveTimerRunning, liveRunning: liveProbe.running,
+                            probeRunning: probe.running, liveCmd: liveProbe.command, probeCmd: probe.command};
+            monitoring = true;
+            gateway = '';
+            runLiveProbe();
+            const noGateway = {liveReady, liveTimerRunning, liveRunning: liveProbe.running};
+            measure();
+            const manualOnly = {probeRunning: probe.running, target: probe.command[probe.command.length - 1],
+                                measuring, liveTimerRunning};
+            out = {closed, noGateway, manualOnly};
+        """), {
+            "closed": {"liveReady": False, "liveTimerRunning": False, "liveRunning": False,
+                       "probeRunning": False, "liveCmd": [], "probeCmd": []},
+            "noGateway": {"liveReady": False, "liveTimerRunning": False, "liveRunning": False},
+            "manualOnly": {"probeRunning": True, "target": "1.1.1.1", "measuring": True, "liveTimerRunning": False},
+        })
+
+    def test_live_probe_avoids_overlap_and_resets_window_on_stop(self):
+        self.assertEqual(self.scenario("""
+            monitoring = true;
+            runLiveProbe();
+            const firstCmd = liveProbe.command.slice();
+            liveProbe.command = ['sentinel'];
+            runLiveProbe();
+            const noLiveOverlap = liveProbe.command[0] === 'sentinel';
+            liveWindow = Model.pingWindow(null, {loss: 0, latency: 5});
+            measure();
+            const duringManual = {measuring, liveTimerRunning, liveRunning: liveProbe.running,
+                                  probeCmd: probe.command.slice(), signals: signals.slice()};
+            runLiveProbe();
+            const noManualOverlap = !liveProbe.running;
+            monitoring = false;
+            resetPing();
+            out = {firstCmd, noLiveOverlap, duringManual, noManualOverlap,
+                   afterStop: {liveReady, liveTimerRunning, measuring, liveWindow, result, signals}};
+        """), {
+            "firstCmd": ["/usr/bin/ping", "-4", "-n", "-I", "wlan0", "-c", "1", "-W", "1", "-w", "2", "192.168.1.1"],
+            "noLiveOverlap": True,
+            "duringManual": {
+                "measuring": True,
+                "liveTimerRunning": False,
+                "liveRunning": False,
+                "probeCmd": ["/usr/bin/ping", "-4", "-n", "-I", "wlan0", "-c", "3", "-W", "1", "-w", "4", "192.168.1.1"],
+                "signals": [["live", 9]],
+            },
+            "noManualOverlap": True,
+            "afterStop": {
+                "liveReady": False,
+                "liveTimerRunning": False,
+                "measuring": False,
+                "liveWindow": None,
+                "result": None,
+                "signals": [["live", 9], ["probe", 9]],
+            },
+        })
