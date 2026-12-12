@@ -11,11 +11,12 @@ Singleton {
     // Qt supplies a Latin face for labels if the symbol family has no letters.
     readonly property string iconFont: useNerd ? nerdFont
         : families.includes("DejaVu Sans") ? "DejaVu Sans"
-        : families.includes("Noto Sans Symbols 2") ? "Noto Sans Symbols 2" : "sans-serif"
+        : families.includes("Noto Sans Symbols 2") ? "Noto Sans Symbols 2"
+        : families.includes("Symbola") ? "Symbola" : "sans-serif"
 
     readonly property var unicode: ({
         "about": "i", "keyboard": "K",
-        "audio-unavailable": "🔇\uFE0E", "audio-muted": "V0", "audio-low": "V1", "audio-medium": "V2", "audio-high": "V3",
+        "audio-unavailable": "V?", "audio-muted": "V0", "audio-low": "V1", "audio-medium": "V2", "audio-high": "V3",
         "ethernet": "E", "wifi-low": "◔", "wifi-medium": "◑", "wifi-high": "◕",
         "network-offline": "X", "wifi-off": "W0", "wifi-unavailable": "W?", "locked": "✱", "active": "●",
         "microphone": "◉", "microphone-muted": "M0",
@@ -40,7 +41,7 @@ Singleton {
     // Font Awesome 4 (U+F000-F2E0) and Material Design (U+F0001-F1AF0, as surrogate pairs).
     readonly property var nerd: ({
         "about": "", "keyboard": "",
-        "audio-unavailable": "\uDB81\uDF5F", "audio-muted": "\uDB81\uDD81",
+        "audio-unavailable": "󰝟", "audio-muted": "󰖁",
         "audio-low": "", "audio-medium": "", "audio-high": "",
         "ethernet": "󰈀", "wifi-low": "󰤟", "wifi-medium": "󰤢", "wifi-high": "󰤨",
         "network-offline": "󰲛", "wifi-off": "󰤭", "wifi-unavailable": "󰤮", "locked": "󰌾", "active": "●",
@@ -66,12 +67,14 @@ Singleton {
     function findNerdFont(preferred: string, installed: var): string {
         // Only real Nerd families carry the PUA icons; "omarchy" and plain text fonts do not.
         // "Nerd Font" names win over the short NF/NFM/NFP forms, which may carry a style
-        // suffix ("CaskaydiaMono NF Semibold").
+        // suffix ("CaskaydiaMono NF Semibold"). Base short names ("Cascadia Mono NF") win
+        // over styled weights when both are installed.
         const nerdName = family => /\bNerd Font\b/.test(family);
+        const shortBase = family => /^.+ NF[MP]?$/.test(family);
         const shortName = family => /^.+ NF[MP]?( [A-Za-z]+)*$/.test(family);
         if (preferred && installed.includes(preferred) && (nerdName(preferred) || shortName(preferred)))
             return preferred;
-        return installed.find(nerdName) || installed.find(shortName) || "";
+        return installed.find(nerdName) || installed.find(shortBase) || installed.find(shortName) || "";
     }
 
     function batteryIcon(percent: real, charging: bool): string {

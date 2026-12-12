@@ -216,7 +216,9 @@ módulo o moverlo con la CLI guarda la nueva agrupación.
 `bar.background.mode` admite `transparent` (predeterminado), `glass` (50 %
 de opacidad) y `solid` (100 %). Sway oficial no ofrece desenfoque de fondo.
 `bar.background.color` admite `auto` (el color `base` del tema), `black` o
-`#RRGGBB`. El fondo se aplica a la franja o a las pastillas. Consulta el
+`#RRGGBB`. En `plano` el fondo y el color se aplican a la franja completa; en
+`gotas` la franja de la barra permanece transparente y el fondo y el color se
+aplican a cada pastilla. Consulta el
 [tema común](DISENO.md#tema-común) para editar el color base y el acento.
 
 `bar.look` ajusta la densidad y los controles. `omarchy` (predeterminado)

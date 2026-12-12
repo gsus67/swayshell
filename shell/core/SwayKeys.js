@@ -160,27 +160,47 @@ function bindingTitle(binding, variables) {
 }
 
 function shortcutAction(expanded) {
-    const exec = /^exec\s+(?:--no-startup-id\s+)?(?:["']?(?:[^\s"']*\/))?([^\s"']+)/.exec(expanded);
+    const text = String(expanded || "").trim();
+    const exec = /^exec\s+(?:--no-startup-id\s+)?(?:["']?(?:[^\s"']*\/))?([^\s"']+)/.exec(text);
     if (exec) {
-        if (exec[1] === "swayshellctl" && expanded.slice(exec[0].length).trim() === "files")
+        if (exec[1] === "swayshellctl" && text.slice(exec[0].length).trim() === "files")
             return "files";
+        if (exec[1] === "swaynag" && /\bexit\b/.test(text))
+            return "exit";
         return ({
             foot: "terminal", footclient: "terminal", alacritty: "terminal", kitty: "terminal",
             wezterm: "terminal", "xdg-terminal-exec": "terminal", ghostty: "terminal",
             thunar: "files", nautilus: "files", dolphin: "files", pcmanfm: "files",
             firefox: "browser", chromium: "browser", "google-chrome-stable": "browser", brave: "browser",
             wofi: "launcher", fuzzel: "launcher", bemenu: "launcher", "bemenu-run": "launcher",
-            swaylock: "lock", grim: "screenshot"
+            rofi: "launcher", dmenu: "launcher", dmenu_run: "launcher", tofi: "launcher",
+            swaylock: "lock", grim: "screenshot", grimshot: "screenshot"
         })[exec[1]] || "";
     }
-    if (/^workspace\s/.test(expanded)) return "workspace";
-    if (/^move\s+(?:container\s+)?to\s+workspace\s/.test(expanded)) return "move_workspace";
-    if (/^focus\s/.test(expanded)) return "focus";
-    if (/^move\s/.test(expanded)) return "move";
-    if (/^fullscreen(?:\s|$)/.test(expanded)) return "fullscreen";
-    if (/^floating\s+toggle$/.test(expanded)) return "floating";
-    if (/^mode\s/.test(expanded)) return "mode";
-    return /^(kill|reload|exit)$/.test(expanded) ? expanded : "";
+    if (/^workspace\s/.test(text)) return "workspace";
+    if (/^move\s+(?:container\s+)?to\s+workspace\s/.test(text)) return "move_workspace";
+    if (/^move\s+(?:container\s+to\s+)?scratchpad$/.test(text)) return "move_scratchpad";
+    if (/^scratchpad\s+show$/.test(text)) return "scratchpad_show";
+    if (/^focus\s+mode_toggle$/.test(text)) return "focus_mode_toggle";
+    if (/^focus\s+parent$/.test(text)) return "focus_parent";
+    if (/^focus\s+child$/.test(text)) return "focus_child";
+    if (/^focus\s/.test(text)) return "focus";
+    if (/^move\s/.test(text)) return "move";
+    if (/^fullscreen(?:\s|$)/.test(text)) return "fullscreen";
+    if (/^floating(?:\s|$)/.test(text)) return "floating";
+    if (/^(?:splith|split\s+(?:h|horizontal))$/.test(text)) return "splith";
+    if (/^(?:splitv|split\s+(?:v|vertical))$/.test(text)) return "splitv";
+    if (/^(?:splitt|split\s+toggle)$/.test(text)) return "split_toggle";
+    if (/^layout\s+stacking$/.test(text)) return "layout_stacking";
+    if (/^layout\s+tabbed$/.test(text)) return "layout_tabbed";
+    if (/^layout\s+toggle\s+split$/.test(text)) return "layout_toggle_split";
+    if (/^layout\s+default$/.test(text)) return "layout_default";
+    if (/^layout\s/.test(text)) return "layout";
+    if (/^resize\s/.test(text)) return "resize";
+    if (/^sticky(?:\s|$)/.test(text)) return "sticky";
+    if (/^border(?:\s|$)/.test(text)) return "border";
+    if (/^mode\s/.test(text)) return "mode";
+    return /^(kill|reload|exit)$/.test(text) ? text : "";
 }
 
 // Modo y combinación no vacíos; no se pueden reasignar bindcode ni bindings sin combinación.

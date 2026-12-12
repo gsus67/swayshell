@@ -264,9 +264,19 @@ ShellRoot {
                 bottom: bar.onBottom ? bar.outerMargin : 0
             }
             implicitHeight: options.height
-            color: Theme.flatBar ? Theme.barBackground : Theme.clear
+            // Keep an alpha-capable Wayland surface across live style and opacity changes.
+            surfaceFormat.opaque: false
+            color: Theme.clear
             // Keyboard focus only while a drag is in progress, so Escape can cancel it.
             WlrLayershell.keyboardFocus: barDrag.dragging ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+
+            Rectangle {
+                id: flatBackground
+
+                anchors.fill: parent
+                visible: Theme.flatBar
+                color: Theme.barBackground
+            }
 
             Section {
                 id: leftSection

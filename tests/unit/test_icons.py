@@ -69,9 +69,12 @@ class IconTests(unittest.TestCase):
             ("auto", "Symbols Nerd Font Mono", ["DejaVu Sans"], True, "Symbols Nerd Font Mono"),
             ("nerd", "Symbols Nerd Font Mono", ["DejaVu Sans"], True, "Symbols Nerd Font Mono"),
             ("unicode", "Symbols Nerd Font Mono", ["DejaVu Sans"], False, "DejaVu Sans"),
+            ("auto", "Cascadia Mono NF", ["Noto Sans Symbols 2"], True, "Cascadia Mono NF"),
+            ("unicode", "Cascadia Mono NF", ["Noto Sans Symbols 2"], False, "Noto Sans Symbols 2"),
             # No Nerd family: both auto and nerd degrade to Unicode.
             ("auto", "", ["DejaVu Sans", "Noto Sans Symbols 2"], False, "DejaVu Sans"),
             ("nerd", "", ["Noto Sans Symbols 2"], False, "Noto Sans Symbols 2"),
+            ("auto", "", ["Symbola"], False, "Symbola"),
             ("auto", "", ["omarchy", "Liberation Sans"], False, "sans-serif"),
         ]
         result = subprocess.run(  # noqa: S603 - resolved node, fixed local evaluator
@@ -88,6 +91,9 @@ class IconTests(unittest.TestCase):
             ["", [], ""], ["DejaVu Sans", ["DejaVu Sans"], ""],
             ["missing", ["CaskaydiaMono NF"], "CaskaydiaMono NF"],
             ["", ["CaskaydiaMono NFM"], "CaskaydiaMono NFM"],
+            ["", ["Cascadia Mono NF"], "Cascadia Mono NF"],
+            ["", ["Cascadia Mono NF ExtraLight", "Cascadia Mono NF", "Cascadia Mono NF SemiBold"], "Cascadia Mono NF"],
+            ["Cascadia Mono NF", ["Cascadia Mono NF", "Symbols Nerd Font Mono"], "Cascadia Mono NF"],
             ["", ["Symbols Nerd Font Mono"], "Symbols Nerd Font Mono"],
             # omarchy is not a Nerd family: never selected, not even when requested.
             ["", ["Symbols Nerd Font Mono", "omarchy"], "Symbols Nerd Font Mono"],
@@ -158,7 +164,13 @@ class IconTests(unittest.TestCase):
             [shutil.which("fc-list"), "-f", "%{family}\t%{file}\n"],
             text=True, capture_output=True, check=True,
         ).stdout.splitlines()
-        path = next((face.split("\t", 1)[1] for face in faces if "Nerd Font" in face.split("\t", 1)[0]), None)
+        entries = [(face.split("\t", 1)[0].split(","), face.split("\t", 1)[1]) for face in faces if "\t" in face]
+        patterns = (r"\bNerd Font\b", r"^.+ NF[MP]?$", r"^.+ NF[MP]?( [A-Za-z]+)*$")
+        path = next(
+            (file_path for pattern in patterns for names, file_path in entries
+             if any(re.search(pattern, name) for name in names)),
+            None,
+        )
         if path is None:
             self.skipTest("Nerd Font no instalada")
         ranges = subprocess.run(  # noqa: S603 - resolved fc-query, local fontconfig path

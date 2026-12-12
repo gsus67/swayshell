@@ -52,6 +52,12 @@ Item {
         messageArgs = args || ({});
     }
 
+    function commandLabel(binding: var): string {
+        const command = Sway.bindingTitle(binding, variables);
+        const action = Sway.shortcutAction(command);
+        return action ? I18n.t("startmenu.shortcut_" + action) : command;
+    }
+
     function refresh(): void {
         if (busy) return;
         cancelEdit();
@@ -124,7 +130,7 @@ Item {
             editIndex = -1;
             pending = plan;
             return message("about.keys.conflict", {combo: Sway.displayCombo(combo),
-                command: Sway.bindingTitle(plan.conflicts[0], variables)});
+                command: commandLabel(plan.conflicts[0])});
         }
         saveOverrides(Sway.upsertOverride(overrides, plan));
     }
@@ -136,7 +142,7 @@ Item {
             const combo = Sway.displayCombo(bindings[editIndex].origin);
             editIndex = -1;
             pending = plan;
-            message("about.keys.conflict", {combo, command: Sway.bindingTitle(plan.conflicts[0], variables)});
+            message("about.keys.conflict", {combo, command: commandLabel(plan.conflicts[0])});
             return;
         }
         saveOverrides(plan.overrides);

@@ -24,6 +24,7 @@ MAX_PIXELS = 100_000_000
 MODES = ("fill", "fit", "center", "tile", "solid")
 DESTINATIONS = ("desktop", "lock", "both")
 COLOR = "#181825"
+DEFAULT_IMAGE = Path(__file__).resolve().parents[2] / "assets/wallpapers/swayshell-maple-1.png"
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 UNSAFE_TEXT = re.compile(r"[\x00-\x1f\x7f\"']")
 UNSAFE_CONFIG_PATH = re.compile(r'''[\\$\x60;,:#~*?\[\]{}]''')
@@ -210,7 +211,14 @@ def desktop_arguments(mode, color, image):
     return ["output", "*", "bg", f'"{safe_config_path(image)}"', mode]
 
 
-def default_desktop_line():
+def default_desktop_line(image=DEFAULT_IMAGE):
+    if image is not None:
+        candidate = Path(image)
+        if candidate.is_file():
+            try:
+                return os.fsencode(" ".join(desktop_arguments("fill", None, candidate)))
+            except WallpaperError:
+                pass
     return os.fsencode(" ".join(desktop_arguments("solid", "#000000", None)))
 
 
