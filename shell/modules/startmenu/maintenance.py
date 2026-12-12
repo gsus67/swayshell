@@ -57,6 +57,7 @@ WEB_BROWSERS = ("/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/goog
                 "/usr/bin/brave-browser", "/usr/bin/brave", "/usr/bin/brave-browser-stable",
                 "/usr/bin/brave-browser-beta", "/usr/bin/brave-browser-nightly")
 WINE = "/usr/bin/wine"
+LUTRIS = "/usr/bin/lutris"
 NPM = "/usr/bin/npm"
 ROOT = Path(__file__).resolve().parents[3]
 FASTFETCH = "/usr/bin/fastfetch"
@@ -86,6 +87,7 @@ ARCH_REMOVAL_PROTECTED = re.compile(
 )
 STEAM = "com.valvesoftware.Steam"
 PROTON_GE = f"{STEAM}.CompatibilityTool.Proton-GE"
+BATTLENET = "lutris:battlenet"
 FLATHUB = "https://dl.flathub.org/repo"
 FLATPAK_SCOPES = ("--user", "--system")
 FLATPAK_INSTALLATION = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}")
@@ -109,7 +111,7 @@ CATALOG_ACTIONS = {
 PACKAGE_ACTIONS = {"install", "remove", "install-packages", "remove-user-packages", "remove-all-packages"}
 GAMING_PACKAGES = {"lutris": "lutris"}
 GAMING_FLATPAKS = {"steam": f"app/{STEAM}", "proton-ge": f"runtime/{PROTON_GE}//stable"}
-GAMING_ACTIONS = ("steam", "lutris", "run-exe", "proton-ge")
+GAMING_ACTIONS = ("steam", "lutris", "battlenet", "run-exe", "proton-ge")
 CORE_MODULES = {"startmenu", "workspaces", "power", "settings", "clock", "about", "quicksettings"}
 COMPONENTS = {
     "flatpak": (FLATPAK, "Flatpak", ("flatpak",)),
@@ -323,6 +325,7 @@ def capabilities():
         "flathub": bool(flathub_scope()),
         "flatpak": available(FLATPAK),
         "wine": available(WINE),
+        "lutris": available(LUTRIS),
         "thunar": available(THUNAR),
         "files_launch": available(SYSTEMD_RUN),
         "component_install": foot and available(SUDO) and package_context(True) is not None,
@@ -1077,6 +1080,8 @@ def gaming_catalog(action=None):
     native = catalog.keys() & GAMING_PACKAGES.keys()
     if native:
         catalog.update(native_games(native))
+    if "battlenet" in catalog and available(LUTRIS):
+        catalog["battlenet"] = ([LUTRIS, BATTLENET], "startmenu.source_lutris_battlenet")
     if "run-exe" in catalog and available(WINE):
         catalog["run-exe"] = ([WINE], "startmenu.source_wine")
     if not available(FLATPAK):
@@ -1131,7 +1136,7 @@ def execute_game(action):
                 return result
     entry = game_command(action, path)
     if not entry:
-        print(t("startmenu.maintenance_unavailable"))
+        print(t("startmenu.lutris_missing" if action == "battlenet" else "startmenu.maintenance_unavailable"))
         return 1
     args, source = entry
 

@@ -1,5 +1,6 @@
 from contextlib import chdir
 import io
+import json
 import os
 from pathlib import Path
 import runpy
@@ -740,21 +741,116 @@ class PackageMenuTests(unittest.TestCase):
         }):
             catalog = self.helper["gaming_catalog"]
             fedora = catalog()
-            self.assertEqual(list(fedora), ["steam", "lutris", "run-exe", "proton-ge"])
+            self.assertEqual(list(fedora), ["steam", "lutris", "battlenet", "run-exe", "proton-ge"])
             self.assertEqual(fedora["steam"][0], [
                 "/usr/bin/flatpak", "install", "--user", "--from",
                 "https://dl.flathub.org/repo/appstream/com.valvesoftware.Steam.flatpakref",
             ])
             self.assertTrue(fedora["lutris"])
+            self.assertEqual(fedora["battlenet"], (
+                ["/usr/bin/lutris", "lutris:battlenet"], "startmenu.source_lutris_battlenet",
+            ))
             self.assertEqual(fedora["run-exe"][0], ["/usr/bin/wine"])
             self.assertTrue(fedora["proton-ge"][0][-1].endswith(".Proton-GE//stable"))
             context.return_value = ARCH
             with patch.dict(self.functions, {"available": lambda path: path != "/usr/bin/wine"}):
                 arch = catalog()
             self.assertTrue(arch["lutris"])
+            self.assertTrue(arch["battlenet"])
             self.assertIsNone(arch["run-exe"])
         with patch.dict(self.functions, {"available": lambda _path: False, "package_context": lambda _install: None}):
             self.assertFalse(any(self.helper["gaming_catalog"]().values()))
+
+    def test_battlenet_requires_lutris_and_reports_missing_message(self):
+        with patch.dict(self.functions, {"available": lambda path: path == "/usr/bin/lutris"}):
+            self.assertEqual(
+                self.helper["gaming_catalog"]("battlenet")["battlenet"],
+                (["/usr/bin/lutris", "lutris:battlenet"], "startmenu.source_lutris_battlenet"),
+            )
+        for installed in (True, False):
+            with patch.dict(self.functions, {
+                "distribution": lambda: "fedora", "manager": lambda: "fedora",
+                "available": lambda path, present=installed: present and path == "/usr/bin/lutris",
+                "probe": lambda *_args, **_kwargs: "",
+            }):
+                self.assertEqual(self.helper["capabilities"]()["lutris"], installed)
+            with patch.dict(self.functions, {
+                "available": lambda path, present=installed: present and path == "/usr/bin/lutris",
+                "package_context": lambda _installing: None,
+            }), patch("sys.stdout", new=io.StringIO()) as output:
+                self.assertEqual(self.helper["main"](["gaming"]), 0)
+                self.assertEqual(json.loads(output.getvalue())["battlenet"], installed)
+        with patch.dict(self.functions, {"available": lambda _path: False}), \
+                patch("os.geteuid", return_value=1000), patch("subprocess.run") as run:
+            self.assertIsNone(self.helper["gaming_catalog"]("battlenet")["battlenet"])
+            self.assertEqual(self.helper["execute"]("battlenet", "extra"), 2)
+            for language, message in (
+                ("es", "Instala Lutris desde los repositorios de paquetes de tu sistema."),
+                ("en", "Install Lutris from your system’s package repositories."),
+            ):
+                with self.subTest(language=language), patch("builtins.input", return_value="") as pause, \
+                        patch("sys.stdout", new=io.StringIO()) as output:
+                    self.assertEqual(self.helper["main"](["run", language, "battlenet", ""]), 1)
+                    self.assertIn(message, output.getvalue())
+                    pause.assert_called_once_with()
+            run.assert_not_called()
+
+    def test_battlenet_confirmation_and_fixed_arguments(self):
+        args = ["/usr/bin/lutris", "lutris:battlenet"]
+        for answer, tty, should_run in (("", True, True), ("s", True, True), ("yes", True, True),
+                                        ("n", True, False), ("continuar", True, False),
+                                        (EOFError(), True, False), ("", False, False)):
+            with (
+                self.subTest(answer=answer, tty=tty),
+                patch.dict(self.functions, {"available": lambda path: path == "/usr/bin/lutris"}),
+                patch("sys.stdin.isatty", return_value=tty),
+                patch("builtins.input", side_effect=[answer]) as prompt,
+                patch("sys.stdout", new=io.StringIO()) as output,
+                patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run,
+            ):
+                self.assertEqual(self.helper["execute"]("battlenet", ""), 0 if should_run else None)
+                text = output.getvalue()
+                for fragment in ("Battle.net", "lutris.net", "Blizzard", "/usr/bin/lutris lutris:battlenet"):
+                    self.assertIn(fragment, text)
+                self.assertNotIn("sudo", text)
+                if tty:
+                    prompt.assert_called_once_with("¿Continuar? [S/n] ")
+                else:
+                    prompt.assert_not_called()
+                if should_run:
+                    run.assert_called_once_with(args, check=False)
+                else:
+                    run.assert_not_called()
+        lutris_present = iter([True, False])
+        with (
+            patch.dict(self.functions, {
+                "available": lambda path: next(lutris_present) if path == "/usr/bin/lutris" else False,
+            }),
+            patch("builtins.input", return_value=""),
+            patch("sys.stdout", new=io.StringIO()),
+            patch("subprocess.run") as run,
+        ):
+            self.assertEqual(self.helper["execute"]("battlenet", ""), 1)
+            run.assert_not_called()
+
+    def test_battlenet_present_in_panel_and_i18n_catalogs(self):
+        root = HELPER.parents[3]
+        panel = HELPER.with_name("Panel.qml").read_text(encoding="utf-8")
+        games_block = panel[panel.index("readonly property var installGames:"):panel.index("readonly property var choices:")]
+        self.assertIn('item("battlenet", "startmenu.game_battlenet",', games_block)
+        self.assertLess(games_block.index('"battlenet"'), games_block.index('"proton-ge"'))
+        self.assertIn('entry.id === "battlenet"', panel)
+        self.assertIn("!maintenanceData.lutris", panel)
+        self.assertIn('"startmenu.lutris_missing"', panel)
+        self.assertNotIn("lutris:battlenet", panel)
+        for language in ("es", "en"):
+            catalog = json.loads((root / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            with self.subTest(language=language):
+                for key in ("startmenu.game_battlenet", "startmenu.lutris_missing", "startmenu.source_lutris_battlenet"):
+                    self.assertTrue(catalog.get(key), key)
+                self.assertIn("Battle.net", catalog["startmenu.game_battlenet"])
+                self.assertIn("lutris.net", catalog["startmenu.source_lutris_battlenet"])
+                self.assertIn("Blizzard", catalog["startmenu.source_lutris_battlenet"])
 
     def test_steam_install_uses_a_flatpakref_without_querying_remotes(self):
         with patch.dict(self.functions, {"available": lambda _path: True, "probe": Mock(return_value="")}):
