@@ -15,7 +15,7 @@ import sys
 import tempfile
 import tomllib
 
-from .i18n import DEFAULT_LANGUAGE, normalize_language, t, using_language
+from .i18n import DEFAULT_LANGUAGE, LANGUAGES, normalize_language, t, using_language
 
 
 SECTIONS = ("left", "center-left", "center", "center-right", "right")
@@ -141,7 +141,7 @@ def load_json(path):
         raise ConfigError(f"{path.name}: {reason}") from exc
 
 
-def configured_language(config_dir=None):
+def configured_language(config_dir=None, *, fallback=DEFAULT_LANGUAGE):
     if config_dir is None:
         config_dir = xdg_dir("XDG_CONFIG_HOME", ".config")
     if not os.path.lexists(config_dir):
@@ -151,8 +151,9 @@ def configured_language(config_dir=None):
         # Help and diagnostics should still work if the settings file is damaged.
         raw = load_json(path) if stat.S_ISREG(path.stat().st_mode) else {}
     except (ConfigError, OSError):
-        return DEFAULT_LANGUAGE
-    return normalize_language(raw.get("lang") if isinstance(raw, dict) else None)
+        raw = {}
+    language = raw.get("lang") if isinstance(raw, dict) else None
+    return language if language in LANGUAGES else normalize_language(fallback)
 
 
 def palette_text(path):

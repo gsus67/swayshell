@@ -8,7 +8,7 @@
     "margin": 4,
     "look": "omarchy",
     "style": "plano",
-    "background": {"mode": "transparent", "color": "auto"},
+    "background": {"mode": "solid", "color": "auto"},
     "groups": [],
     "iconSet": "auto",
     "panelOpacity": 1.0,
@@ -16,16 +16,17 @@
     "accent": "auto"
   },
   "layout": {
-    "left": [["workspaces"]],
+    "left": [["startmenu"], ["workspaces"]],
     "center": [["clock"]],
-    "right": []
+    "right": [["bluetooth"], ["network"], ["audio"], ["battery"]]
   },
   "modules": {
-    "audio": {"enabled": false}, "network": {"enabled": false},
+    "startmenu": {"enabled": true},
+    "audio": {"enabled": true}, "network": {"enabled": true},
     "cpu": {"enabled": false}, "memory": {"enabled": false},
     "gpu": {"enabled": false}, "temperature": {"enabled": false},
-    "battery": {"enabled": false}, "brightness": {"enabled": false},
-    "bluetooth": {"enabled": false}, "nightlight": {"enabled": false},
+    "battery": {"enabled": true}, "brightness": {"enabled": false},
+    "bluetooth": {"enabled": true}, "nightlight": {"enabled": false},
     "power": {"enabled": false}
   }
 }

@@ -15,8 +15,11 @@ Item {
     readonly property string keysPath: configDir + "/keybindings.conf"
     readonly property bool busy: reader.busy || reloader.busy || saving || loadingFile
     readonly property bool editable: managed && fileReadable && !busy
-    readonly property string draft: Sway.displayDraft(draftModifiers, draftKey)
-    readonly property bool canConfirm: Sway.editedCombo(draftModifiers, draftKey) !== null
+    readonly property string draft: typedText || Sway.displayDraft(draftModifiers, draftKey)
+    readonly property var draftCombo: typedText ? Sway.typedCombo(typedText) : Sway.editedCombo(draftModifiers, draftKey)
+    readonly property bool canConfirm: draftCombo !== null
+    readonly property var restorePlan: editIndex >= 0 && bindings[editIndex]
+        ? Sway.restoreOverride(overrides, bindings[editIndex]) : null
     // Bindings efectivos: los del config del usuario con las reasignaciones aplicadas.
     readonly property var bindings: Sway.applyOverrides(base, overrides)
 
@@ -28,6 +31,7 @@ Item {
     property int editIndex: -1
     property var draftModifiers: []
     property string draftKey: ""
+    property string typedText: ""
     property bool managed: false
     property bool fileReadable: false
     property bool loadingFile: false
@@ -77,23 +81,30 @@ Item {
         editIndex = -1;
         draftModifiers = [];
         draftKey = "";
+        typedText = "";
         pending = null;
         message("");
     }
 
     function toggleModifier(modifier: string): void {
-        if (editIndex >= 0)
+        if (editIndex >= 0) {
+            typedText = "";
             draftModifiers = Sway.toggleModifier(draftModifiers, modifier);
+        }
     }
 
     function selectKey(key: int): void {
         const symbol = Sway.keyFromQt(key);
-        if (editIndex >= 0 && symbol !== null)
+        if (editIndex >= 0 && symbol !== null) {
+            typedText = "";
             draftKey = symbol;
+        }
     }
 
     function removeLast(): void {
-        if (draftKey !== "")
+        if (typedText)
+            typedText = "";
+        else if (draftKey !== "")
             draftKey = "";
         else
             draftModifiers = draftModifiers.slice(0, -1);
@@ -101,7 +112,11 @@ Item {
 
     function confirmEdit(): void {
         if (editIndex < 0 || !editable || !canConfirm) return;
-        const combo = Sway.editedCombo(draftModifiers, draftKey);
+        const combo = draftCombo;
+        if (combo === bindings[editIndex].origin && restorePlan !== null) {
+            restoreDefault();
+            return;
+        }
         const plan = Sway.planReassign(bindings, bindings[editIndex], combo);
         if (!plan.ok)
             return message(plan.error === "same" ? "about.keys.same" : "about.keys.invalid");
@@ -111,20 +126,33 @@ Item {
             return message("about.keys.conflict", {combo: Sway.displayCombo(combo),
                 command: Sway.bindingTitle(plan.conflicts[0], variables)});
         }
-        commit(plan);
+        saveOverrides(Sway.upsertOverride(overrides, plan));
+    }
+
+    function restoreDefault(): void {
+        if (!editable || restorePlan === null) return;
+        const plan = restorePlan;
+        if (plan.conflicts.length > 0) {
+            const combo = Sway.displayCombo(bindings[editIndex].origin);
+            editIndex = -1;
+            pending = plan;
+            message("about.keys.conflict", {combo, command: Sway.bindingTitle(plan.conflicts[0], variables)});
+            return;
+        }
+        saveOverrides(plan.overrides);
     }
 
     function confirmPending(): void {
         if (pending === null || !editable) return;
         const plan = pending;
         pending = null;
-        commit(plan);
+        saveOverrides(plan.overrides ?? Sway.upsertOverride(overrides, plan));
     }
 
-    function commit(plan: var): void {
+    function saveOverrides(next: var): void {
         lastGood = overrides;
         lastGoodText = fileText;
-        pendingOverrides = Sway.upsertOverride(overrides, plan);
+        pendingOverrides = next;
         pendingText = Sway.renderOverrides(base, pendingOverrides);
         editIndex = -1;
         saving = true;
@@ -188,12 +216,17 @@ Item {
         onCheckedChanged: if (checked && service.waitingForReader) service.readConfig()
         onFinished: (code, data) => {
             if (code !== 0) return service.message("about.keys.unavailable");
-            const result = JSON.parse(data);
-            const parsed = Sway.parseConfig(result.config);
-            service.base = parsed.bindings;
-            service.variables = parsed.variables;
-            service.managed = result.managed;
-            if (!service.managed) service.message("about.keys.include_missing");
+            try {
+                const result = JSON.parse(data);
+                const parsed = Sway.parseConfig(result.config);
+                service.base = parsed.bindings;
+                service.variables = parsed.variables;
+                service.managed = result.managed;
+                if (!service.managed) service.message("about.keys.include_missing");
+                else if (!service.fileReadable && !service.loadingFile) service.message("about.keys.file_unavailable");
+            } catch (error) {
+                service.message("about.keys.unavailable");
+            }
         }
     }
 

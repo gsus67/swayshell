@@ -20,8 +20,12 @@ import tempfile
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from default_apps import RECOMMENDED, set_recommended
 from swayshell import shell_update
+from swayshell.config import configured_language, identifier, xdg_dir
 from swayshell.i18n import confirm, t, using_language
+from swayshell.manifest import discover, plain_text
 from swayshell.system_information import show_system_information
 
 
@@ -46,11 +50,15 @@ THUNAR = "/usr/bin/thunar"
 CURL = "/usr/bin/curl"
 BASH = "/usr/bin/bash"
 AUR_HELPERS = ("/usr/bin/paru", "/usr/bin/yay")
+GIT = "/usr/bin/git"
+MAKEPKG = "/usr/bin/makepkg"
 WEB_BROWSERS = ("/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome-stable",
                 "/usr/bin/google-chrome", "/usr/bin/google-chrome-beta", "/usr/bin/google-chrome-unstable",
                 "/usr/bin/brave-browser", "/usr/bin/brave", "/usr/bin/brave-browser-stable",
                 "/usr/bin/brave-browser-beta", "/usr/bin/brave-browser-nightly")
-UMU = "/usr/bin/umu-run"
+WINE = "/usr/bin/wine"
+NPM = "/usr/bin/npm"
+ROOT = Path(__file__).resolve().parents[3]
 FASTFETCH = "/usr/bin/fastfetch"
 DNF_OPTIONS = ("--no-plugins",)
 FEDORA_REPO_HEADER = re.compile(r'^======== "([^"\n]+)" repository configuration: ========$', re.MULTILINE)
@@ -77,6 +85,7 @@ ARCH_REMOVAL_PROTECTED = re.compile(
     r"|dkms|.*-dkms(?:-.*)?"
 )
 STEAM = "com.valvesoftware.Steam"
+PROTON_GE = f"{STEAM}.CompatibilityTool.Proton-GE"
 FLATHUB = "https://dl.flathub.org/repo"
 FLATPAK_SCOPES = ("--user", "--system")
 FLATPAK_INSTALLATION = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}")
@@ -95,22 +104,27 @@ MESSAGING = (
 )
 CATALOG_ACTIONS = {
     "install-aur", "install-flatpak", "remove-flatpak", "install-web-apps", "remove-web-apps",
-    "install-messaging", "remove-messaging",
+    "install-messaging", "remove-messaging", "install-flatpak-app",
 }
 PACKAGE_ACTIONS = {"install", "remove", "install-packages", "remove-user-packages", "remove-all-packages"}
+GAMING_PACKAGES = {"lutris": "lutris"}
+GAMING_FLATPAKS = {"steam": f"app/{STEAM}", "proton-ge": f"runtime/{PROTON_GE}//stable"}
 GAMING_ACTIONS = ("steam", "lutris", "run-exe", "proton-ge")
-# umu-launcher is not a menu entry any more; the catalog only reports whether it can be installed
-# so that "Programa de Windows" can offer to install it.
-GAMING_CATALOG = ("steam", "lutris", "umu-launcher", "run-exe", "proton-ge")
+CORE_MODULES = {"startmenu", "workspaces", "power", "settings"}
 COMPONENTS = {
     "flatpak": (FLATPAK, "Flatpak", ("flatpak",)),
     "thunar": (THUNAR, "Thunar", ("Thunar", "gvfs", "papirus-icon-theme")),
     "btop": (BTOP, "btop", ("btop",)),
     "fastfetch": (FASTFETCH, "fastfetch", ("fastfetch",)),
-    "umu-launcher": (UMU, "umu-launcher", ("umu-launcher",)),
     "fzf": (FZF, "fzf", ("fzf",)),
     "chromium": (WEB_BROWSERS[0], "Chromium", ("chromium",)),
     "fwupd": (FWUPDMGR, "fwupd", ("fwupd",)),
+    "wine": (WINE, "Wine", ("wine",)),
+    "npm": (NPM, "npm", ("npm",)),
+    "curl": (CURL, "curl", ("curl",)),
+    "yay": (AUR_HELPERS[1], "yay", ("yay",)),
+    **{binary: (f"/usr/bin/{binary}", name, (binary, "xdg-utils"))
+       for binary, name, _ in RECOMMENDED.values()},
 }
 AI_TOOLS = {
     "antigravity": ("agy", "script", "https://antigravity.google/cli/install.sh"),
@@ -125,6 +139,9 @@ CHATGPT_RPM_MAX_BYTES = 512 * 1024 * 1024
 ACTIONS = {
     "install-component": "startmenu.install",
     "install-ai": "startmenu.ai",
+    "install-default": "startmenu.defaults",
+    "remove-gaming": "startmenu.gaming",
+    "remove-modules": "settings.modules",
     "add-flathub": "startmenu.add_flathub",
     "shell-update": "startmenu.update_shell",
     "system-upgrade": "startmenu.update_system",
@@ -213,31 +230,50 @@ def arch_manager(*, stable=False):
     repos = set(probe(PACMAN_CONF, "--repo-list").split())
     if not repos:
         return ""
-    if not ({"core", "extra"} <= repos <= (ARCH_STABLE_REPOS if stable else ARCH_REPOS)):
+    vendor = supported_arch_vendor()
+    allowed = (ARCH_STABLE_REPOS if stable else ARCH_REPOS) | ({"omarchy"} if vendor else set())
+    if not ({"core", "extra"} <= repos <= allowed):
         return "arch-external"
     # pacman-conf resolves Includes and reports package and database signature levels separately.
     policy = probe(PACMAN_CONF, "--verbose", "SigLevel", "XferCommand")
     global_settings = {line.rstrip() for line in policy.splitlines()}
-    if not ARCH_REQUIRED_SIGLEVEL <= global_settings <= ARCH_SIGLEVEL | {"XferCommand ="}:
+    required = ARCH_REQUIRED_SIGLEVEL
+    allowed_signatures = ARCH_SIGLEVEL
+    if vendor:
+        allowed_signatures = ARCH_SIGLEVEL | {"SigLevel = DatabaseOptional"}
+        if "SigLevel = DatabaseOptional" in global_settings:
+            required = (ARCH_REQUIRED_SIGLEVEL - {"SigLevel = DatabaseRequired"}) | {"SigLevel = DatabaseOptional"}
+    if not required <= global_settings <= allowed_signatures | {"XferCommand ="}:
         return "arch-external"
     for repo in sorted(repos):
         settings = set(probe(PACMAN_CONF, "--repo", repo, "--verbose", "Server", "CacheServer", "SigLevel").splitlines())
         # A repository without SigLevel output inherits the global policy.
         signatures = {line for line in settings if line.startswith("SigLevel = ")}
-        if signatures and not ARCH_REQUIRED_SIGLEVEL <= signatures <= ARCH_SIGLEVEL:
+        if signatures and not required <= signatures <= allowed_signatures:
             return "arch-external"
         sources = settings - signatures
-        official = f"https://geo.mirror.pkgbuild.com/{repo}/os/x86_64"
-        if not sources or any(line.rstrip("/") != f"Server = {official}" for line in sources):
+        mirrors = {f"https://geo.mirror.pkgbuild.com/{repo}/os/x86_64"}
+        if vendor:
+            mirrors = ({"https://pkgs.omarchy.org/stable/x86_64"} if repo == "omarchy" else
+                       mirrors | {f"https://stable-mirror.omarchy.org/{repo}/os/x86_64"})
+        if not sources or any(line.rstrip("/") not in {f"Server = {mirror}" for mirror in mirrors} for line in sources):
             return "arch-external"
     return "arch"
 
 
-def distribution():
+def os_release():
     try:
-        os_info = platform.freedesktop_os_release()
+        return platform.freedesktop_os_release()
     except OSError:
-        return ""
+        return {}
+
+
+def supported_arch_vendor():
+    return os_release().get("ID") == "omarchy"
+
+
+def distribution():
+    os_info = os_release()
     os_id = os_info.get("ID", "")
     if os_id == "fedora":
         return "fedora"
@@ -286,10 +322,13 @@ def capabilities():
         "aur": bool(aur_helper()),
         "flathub": bool(flathub_scope()),
         "flatpak": available(FLATPAK),
+        "wine": available(WINE),
         "thunar": available(THUNAR),
         "files_launch": available(SYSTEMD_RUN),
-        "component_install": foot and available(SUDO) and dnf_install_context() is not None,
+        "component_install": foot and available(SUDO) and package_context(True) is not None,
+        "recommended_apps": {role: {"name": name, "ids": ids} for role, (_, name, ids) in RECOMMENDED.items()},
         "ai": {name: ai_status(name) for name in AI_TOOLS},
+        "ai_icons": ai_icons(),
         "web_browser": bool(web_browser()),
     }
 
@@ -334,7 +373,8 @@ def package_context(installing):
             return PACMAN, ()
         if arch_manager(stable=True) == "arch":
             repos = tuple(sorted(set(probe(PACMAN_CONF, "--repo-list").split())))
-            if {"core", "extra"} <= set(repos) <= ARCH_STABLE_REPOS:
+            allowed = ARCH_STABLE_REPOS | ({"omarchy"} if supported_arch_vendor() else set())
+            if {"core", "extra"} <= set(repos) <= allowed:
                 return PACMAN, repos
     return None
 
@@ -346,15 +386,34 @@ def dnf_install_context():
 
 def component_command(component):
     binary, _, packages = COMPONENTS[component]
-    if component == "btop":
-        installed = bool(task_manager_binary())
-    elif component == "chromium":
-        installed = bool(web_browser())
-    else:
-        installed = available(binary)
-    if not installed and available(SUDO) and (context := dnf_install_context()):
+    if not component_available(component) and available(SUDO) and (context := package_context(True)):
+        if context[0] == PACMAN and component == "thunar":
+            packages = ("thunar", *packages[1:])
         return package_command(context, True, packages, packages, assume_yes=True)
     return None
+
+
+def component_available(component):
+    if component == "btop":
+        return bool(task_manager_binary())
+    if component == "chromium":
+        return bool(web_browser())
+    binary, _, packages = COMPONENTS[component]
+    return available(binary) and ("xdg-utils" not in packages or available("/usr/bin/xdg-mime"))
+
+
+def ensure_component(component):
+    if component_available(component):
+        return 0
+    context = package_context(True)
+    source = "startmenu.source_local" if context is None else package_source(context)
+    result = confirm_command(component_command(component), COMPONENTS[component][1], source,
+                             lambda: component_command(component), install=True)
+    return 1 if result == 0 and not component_available(component) else result
+
+
+def package_source(context):
+    return "startmenu.source_fedora" if context[0] == DNF5 else "startmenu.source_arch"
 
 
 def valid_package(name, backend, installing):
@@ -406,7 +465,7 @@ class ArchRemovalPreviewError(Exception):
     """Pacman could not produce a removal transaction to validate."""
 
 
-def package_command(context, installing, targets, names, *, assume_yes=False):
+def package_command(context, installing, targets, names, *, assume_yes=False, keep_dependencies=False):
     backend, repos = context
     if not targets or any(not valid_package(name, backend, installing) or name not in names for name in targets):
         return None
@@ -414,6 +473,8 @@ def package_command(context, installing, targets, names, *, assume_yes=False):
         scope = f"--repo={','.join(repos)}" if installing else "--disable-repo=*"
         operation = "install" if installing else "remove"
         base = (DNF5, *DNF_OPTIONS, scope)
+        if not installing and keep_dependencies:
+            base += ("--setopt=clean_requirements_on_remove=False",)
         if not installing:
             # Leave kernel packages visible in the transaction printed by --assumeno.
             output = probe(*base, "--color=never", "remove", "--assumeno", "--", *targets,
@@ -426,10 +487,10 @@ def package_command(context, installing, targets, names, *, assume_yes=False):
                 return None
         consent = ("--assumeyes",) if assume_yes else ()
         return [SUDO, "--", *base, "--exclude=kernel,kernel-*", *consent, operation, "--", *targets]
-    operation = "-S" if installing else "-Rns"
+    operation = "-S" if installing else "-R" if keep_dependencies else "-Rns"
     # Include dependent packages in the kernel check, in particular for recursive removals.
     # Pacman forbids --nosave with --print. --nosave only controls .pacsave files.
-    dry_run = "-S" if installing else "-Rs"
+    dry_run = "-S" if installing else "-R" if keep_dependencies else "-Rs"
     transaction = set(probe(PACMAN, dry_run, "--print", "--print-format", "%n", "--", *targets,
                             timeout=15).splitlines())
     if not transaction and not installing:
@@ -437,7 +498,8 @@ def package_command(context, installing, targets, names, *, assume_yes=False):
     if (not transaction or (not installing and not transaction.issuperset(targets))
             or any(not valid_package(name, PACMAN, installing) for name in transaction)):
         return None
-    return [SUDO, "--", PACMAN, operation, "--", *targets]
+    consent = ("--noconfirm",) if assume_yes else ()
+    return [SUDO, "--", PACMAN, operation, *consent, "--", *targets]
 
 
 def pick_rows(args, rows):
@@ -458,7 +520,7 @@ def select_executable():
     if not available(FZF):
         raise CatalogError("startmenu.fzf_missing")
     result = subprocess.run(  # noqa: S603 - absolute fzf executable and fixed picker options
-        [FZF, "--walker=file,hidden", "--query=.exe$", "-i", "--print0", "--header", t("startmenu.exe_path")],
+        [FZF, "--walker=file,hidden", "--query=.exe$ | .msi$", "-i", "--print0", "--header", t("startmenu.exe_path")],
         cwd=Path.home(), stdout=subprocess.PIPE, text=True, env=picker_environment(), check=False,
     )
     if result.returncode not in {0, 1, 130}:
@@ -479,10 +541,12 @@ def select_packages(context, installing, names):
 
 
 def execute_packages(action):
-    if not available(FZF):
+    installing = action in {"install", "install-packages"}
+    if installing and (result := ensure_component("fzf")) != 0:
+        return result
+    if not installing and not available(FZF):
         print(t("startmenu.fzf_missing"))
         return 1
-    installing = action in {"install", "install-packages"}
     query_options = {"user_only": True} if action in {"remove", "remove-user-packages"} else {}
     context = package_context(installing)
     if not context:
@@ -518,6 +582,40 @@ def aur_helper():
     if distribution() == "arch":
         return next((helper for helper in AUR_HELPERS if available(helper)), None)
     return None
+
+
+def ensure_aur_helper():
+    if aur_helper():
+        return 0
+    context = package_context(True)
+    if not context or context[0] != PACMAN or not available(SUDO):
+        raise CatalogError("startmenu.aur_helper_missing")
+    if "yay" in package_names(context, True, ("yay",)):
+        return ensure_component("yay")
+    packages = ["git", "base-devel"]
+
+    def prerequisites():
+        return (package_command(context, True, packages, package_names(context, True, packages), assume_yes=True)
+                if package_context(True) == context else None)
+
+    if not available(GIT) or not probe(PACMAN, "-Qq", "--", "base-devel"):
+        result = confirm_command(prerequisites(), "Git + base-devel", package_source(context), prerequisites, install=True)
+        if result != 0:
+            return result
+    with tempfile.TemporaryDirectory(prefix="swayshell-aur-") as temporary:
+        directory = Path(temporary) / "yay"
+        args = [GIT, "clone", "--depth=1", "--", "https://aur.archlinux.org/yay.git", str(directory)]
+        result = confirm_command(args, "yay", "startmenu.source_aur", lambda: args, warning="startmenu.aur_warning")
+        if result != 0:
+            return result
+        # Give the user the recipe and a separate decision before Makepkg interprets it.
+        with (directory / "PKGBUILD").open(encoding="utf-8", errors="replace") as recipe:
+            for line in recipe:
+                print(plain_text(line, 400))
+        if not confirm("startmenu.aur_build_helper"):
+            return None
+        result = subprocess.run([MAKEPKG, "--syncdeps", "--install"], cwd=directory, check=False)  # noqa: S603
+        return result.returncode if result.returncode or aur_helper() else 1
 
 
 def aur_catalog(query):
@@ -569,6 +667,61 @@ def flatpak_catalog(installing):
             source = "startmenu.source_flatpak_user" if scope == "--user" else "startmenu.source_flatpak_system"
         catalog[scope, ref] = (args, source)
     return catalog
+
+
+def flatpak_install_entries():
+    scope = flathub_scope()
+    if not scope:
+        return {}
+    output = probe(FLATPAK, "remote-ls", scope, "--app", "--arch=" + platform.machine(),
+                   "--columns=ref,name,description", "--", "flathub", timeout=60,
+                   error_key="startmenu.flathub_query_failed")
+    entries = {}
+    for row in output.splitlines():
+        fields = row.split("\t", 2)
+        ref = fields[0]
+        if ref.count("/") == 2:
+            ref = f"app/{ref}"
+        if len(ref) > 512 or ".." in ref or not FLATPAK_REF.fullmatch(ref):
+            continue
+        app_id = ref.split("/")[1]
+        name = plain_text(fields[1], 80).strip() if len(fields) > 1 else ""
+        if not name or name == app_id:
+            name = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", app_id.rsplit(".", 1)[-1]).replace("_", " ")
+        summary = plain_text(fields[2], 140).strip() if len(fields) > 2 else ""
+        entries[ref] = {"ref": ref, "name": name[:80], "summary": summary}
+    return dict(sorted(entries.items(), key=lambda item: (item[1]["name"].casefold(), item[0])))
+
+
+def ensure_flathub():
+    result = ensure_component("flatpak")
+    if result != 0 or flathub_scope():
+        return result
+    return execute("add-flathub", "")
+
+
+def install_flatpak_app(ref, entry):
+    scope = flathub_scope()
+    if not scope:
+        raise CatalogError("startmenu.flathub_missing")
+    args = [FLATPAK, "install", scope, "--", "flathub", ref]
+    source = "startmenu.source_flathub" if scope == "--user" else "startmenu.source_flathub_system"
+    return confirm_command(args, f"{t(ACTIONS['install-flatpak-app'])} — {entry['name']}", source,
+                           lambda: args if flathub_scope() == scope else None)
+
+
+def pick_flatpak():
+    entries = flatpak_install_entries()
+    if not entries:
+        raise CatalogError("startmenu.no_results")
+    rows = {f"{ref}\t{entry['name']}" + (f" — {entry['summary']}" if entry["summary"] else ""): entry
+            for ref, entry in entries.items()}
+    selected = pick_rows(["--delimiter=\t", "--with-nth=2..", "--no-sort", "--header",
+                          t("startmenu.flatpak_install_picker")], rows)
+    if len(selected) == 1 and selected[0] in rows:
+        entry = rows[selected[0]]
+        return install_flatpak_app(entry["ref"], entry)
+    return None
 
 
 def valid_web_url(url):
@@ -777,10 +930,16 @@ def web_app_removals():
 def execute_catalog(action, app=""):
     installing = action.startswith("install-")
     category = action.split("-", 1)[1]
+    if action == "install-flatpak-app":
+        entry = flatpak_install_entries().get(app)
+        return install_flatpak_app(app, entry) if entry else 2
+    if action == "install-flatpak":
+        if (result := ensure_flathub()) != 0 or (result := ensure_component("fzf")) != 0:
+            return result
+        return pick_flatpak()
     if action == "install-web-apps":
-        if not web_browser():
-            print(t("startmenu.web_browser_missing"))
-            return 1
+        if (result := ensure_component("chromium")) != 0:
+            return result
         name = input(t("startmenu.web_name_prompt") + " ").strip()
         if not name:
             return None
@@ -792,11 +951,13 @@ def execute_catalog(action, app=""):
         args = web_app_command(True, name, url, required=True)
         return confirm_command(args, f"{t(ACTIONS[action])} — {name}", "startmenu.source_web_apps",
                                lambda: web_app_command(True, name, url, required=True))
+    if action == "install-messaging" and app:
+        result = ensure_component("chromium") if app == "whatsapp" else ensure_flathub()
+        if result != 0:
+            return result
     if (category == "flatpak" or (category == "messaging" and app and app != "whatsapp")) and not available(FLATPAK):
         print(t("startmenu.flatpak_missing"))
         return 1
-    if action == "install-flatpak" and not flathub_scope():
-        raise CatalogError("startmenu.flathub_missing")
     if category == "messaging" and installing:
         if app == "whatsapp" and not web_browser():
             raise CatalogError("startmenu.web_browser_missing")
@@ -804,13 +965,14 @@ def execute_catalog(action, app=""):
             raise CatalogError("startmenu.flathub_missing")
         if not app and not (available(FLATPAK) or web_browser()):
             raise CatalogError("startmenu.messaging_missing")
+    if action == "install-aur" and (result := ensure_component("fzf")) != 0:
+        return result
     if not app and not available(FZF):
         print(t("startmenu.fzf_missing"))
         return 1
     if category == "aur":
-        if not aur_helper():
-            print(t("startmenu.maintenance_unavailable"))
-            return 1
+        if (result := ensure_aur_helper()) != 0:
+            return result
         query = input(t("startmenu.aur_query") + " ").strip()
         if not query:
             return None
@@ -888,17 +1050,17 @@ def execute_task_manager():
 
 
 def native_games(actions):
-    requested = set(actions)
     context = package_context(True)
     if not context or not available(SUDO):
         return {}
     fedora = context[0] == DNF5
-    candidates = sorted(requested if fedora else requested & {"lutris"})
+    packages = {name: GAMING_PACKAGES[name] for name in actions}
+    candidates = sorted(packages.values())
     if not candidates:
         return {}
     names = package_names(context, True, candidates)
     source = "startmenu.source_fedora" if fedora else "startmenu.source_arch"
-    entries = {name: (args, source) for name in candidates
+    entries = {action: (args, source) for action, name in packages.items()
                if (args := package_command(context, True, [name], names))}
     return entries
 
@@ -906,16 +1068,17 @@ def native_games(actions):
 def steam_scopes():
     if not available(FLATPAK):
         return ()
-    return tuple(scope for scope in FLATPAK_SCOPES if probe(FLATPAK, "info", scope, "--show-ref", "--", STEAM))
+    return tuple(scope for scope in FLATPAK_SCOPES
+                 if probe(FLATPAK, "info", scope, "--show-ref", "--", GAMING_FLATPAKS["steam"]))
 
 
 def gaming_catalog(action=None):
-    catalog = dict.fromkeys((action,) if action else GAMING_CATALOG)
-    native = catalog.keys() & {"lutris", "umu-launcher"}
+    catalog = dict.fromkeys((action,) if action else GAMING_ACTIONS)
+    native = catalog.keys() & GAMING_PACKAGES.keys()
     if native:
         catalog.update(native_games(native))
-    if "run-exe" in catalog and available(UMU) and probe(RPM, "-qf", "--qf", "%{NAME}", UMU) == "umu-launcher":
-        catalog["run-exe"] = ([ENV, "PROTONPATH=UMU-Proton", UMU], "startmenu.source_umu")
+    if "run-exe" in catalog and available(WINE):
+        catalog["run-exe"] = ([WINE], "startmenu.source_wine")
     if not available(FLATPAK):
         return catalog
     if "steam" in catalog:
@@ -928,7 +1091,7 @@ def gaming_catalog(action=None):
             if flathub_scope((scope,)):
                 source = "startmenu.source_flathub" if scope == "--user" else "startmenu.source_flathub_system"
                 catalog["proton-ge"] = ([FLATPAK, "install", scope, "--", "flathub",
-                                         f"runtime/{STEAM}.CompatibilityTool.Proton-GE//stable"], source)
+                                         GAMING_FLATPAKS["proton-ge"]], source)
                 break
     return catalog
 
@@ -936,30 +1099,33 @@ def gaming_catalog(action=None):
 def game_command(action, path):
     entry = gaming_catalog(action)[action]
     if entry and action == "run-exe":
-        if not path.is_file() or path.suffix.lower() != ".exe" or not str(path).isprintable():
+        if not path.is_file() or path.suffix.lower() not in {".exe", ".msi"} or not str(path).isprintable():
             return None
-        return [*entry[0], str(path)], entry[1]
+        arguments = ["msiexec", "/i"] if path.suffix.lower() == ".msi" else []
+        return [*entry[0], *arguments, str(path)], entry[1]
     return entry
 
 
 def execute_game(action):
     path = None
     if action == "run-exe":
-        if not gaming_catalog(action)[action]:
-            result = execute("install-component", "umu-launcher")
-            if result != 0:
-                return result
+        if (result := ensure_component("wine")) != 0:
+            return result
+        if (result := ensure_component("fzf")) != 0:
+            return result
         value = select_executable()
         if not value:
             return None
         path = Path(value).expanduser().resolve(strict=True)
+    if action == "steam" and not gaming_catalog(action)[action] and (result := ensure_component("flatpak")) != 0:
+        return result
     if action == "proton-ge" and not gaming_catalog(action)[action]:
-        if not steam_scopes():
+        scopes = steam_scopes()
+        if not scopes or scopes == ("--system",):
             result = execute_game("steam")
             if result != 0:
                 return result
-        scopes = steam_scopes()
-        if "--user" in scopes and not flathub_scope(("--user",)):
+        if "--user" in steam_scopes() and not flathub_scope(("--user",)):
             result = execute("add-flathub", "--user")
             if result != 0:
                 return result
@@ -975,6 +1141,115 @@ def execute_game(action):
     warning = {"proton-ge": "startmenu.proton_warning", "run-exe": "startmenu.exe_warning"}.get(action, "")
     return confirm_command(args, t(ACTIONS[action]), source, recheck,
                            warning=warning, extra_confirm=action == "proton-ge")
+
+
+def gaming_removal(action, scope=""):
+    if action in GAMING_FLATPAKS:
+        if scope not in FLATPAK_SCOPES or (action == "steam" and scope != "--user") or not available(FLATPAK):
+            return None
+        ref = GAMING_FLATPAKS[action]
+        if not probe(FLATPAK, "info", scope, "--show-ref", "--", ref):
+            return None
+        return [FLATPAK, "uninstall", scope, "--", ref]
+    if action in GAMING_PACKAGES and available(SUDO) and (context := package_context(False)):
+        targets = [GAMING_PACKAGES[action]]
+        return package_command(context, False, targets, package_names(context, False, targets), keep_dependencies=True)
+    return None
+
+
+def execute_gaming_removal():
+    choices = [(action, "", t(ACTIONS[action])) for action in GAMING_PACKAGES]
+    choices += [(action, scope, f"{t(ACTIONS[action])} · {flatpak_scope_label(scope)}")
+                for action in GAMING_FLATPAKS for scope in FLATPAK_SCOPES]
+    entries = {label: (action, scope, args) for action, scope, label in choices
+               if (args := gaming_removal(action, scope))}
+    label = pick_removal(entries)
+    if label is None:
+        return None
+    action, scope, args = entries[label]
+    source = "startmenu.source_installed"
+    if scope:
+        source = "startmenu.source_flatpak_user" if scope == "--user" else "startmenu.source_flatpak_system"
+    return confirm_command(args, f"{t('startmenu.remove')} — {label}", source,
+                           lambda: gaming_removal(action, scope))
+
+
+def pick_removal(entries):
+    if not entries:
+        raise CatalogError("startmenu.no_results")
+    if available(FZF):
+        selected = pick_rows(["--no-sort", "--header", t("startmenu.action_picker")], entries)
+        return selected[0] if len(selected) == 1 and selected[0] in entries else None
+    if not sys.stdin.isatty():
+        return None
+    labels = {str(index): label for index, label in enumerate(entries, 1)}
+    for index, label in labels.items():
+        print(f"{index}. {label}")
+    return labels.get(input(t("startmenu.removal_number") + " ").strip())
+
+
+def removable_modules(directory):
+    bundled, _ = discover(ROOT / "shell/modules")
+    modules, _ = discover(ROOT / "shell/modules", directory)
+    return {f"{t(module.get('nameKey', ''), default=module['name'])} · {name}": (name, name in bundled)
+            for name, module in modules.items() if name not in CORE_MODULES}
+
+
+def module_command(*args):
+    return [sys.executable, "-B", str(ROOT / "bin/swayshellctl"), *args]
+
+
+def archive_module(directory, name):
+    if identifier(name) in CORE_MODULES:
+        raise CatalogError("startmenu.module_unavailable")
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        root = os.fstat(fd)
+        if root.st_uid != os.geteuid() or root.st_mode & 0o022:
+            raise CatalogError("startmenu.module_unavailable")
+        source = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        if not stat.S_ISDIR(source.st_mode) or source.st_uid != os.geteuid() or source.st_mode & 0o022:
+            raise CatalogError("startmenu.module_unavailable")
+        # A private hidden directory in the same filesystem keeps removal reversible.
+        backup = Path(tempfile.mkdtemp(prefix=".removed-", dir=directory))
+        backup_fd = os.open(backup.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+        try:
+            os.rename(name, name, src_dir_fd=fd, dst_dir_fd=backup_fd)
+            try:
+                result = subprocess.run(module_command("apply"), check=False).returncode  # noqa: S603
+            except BaseException:
+                os.rename(name, name, src_dir_fd=backup_fd, dst_dir_fd=fd)
+                raise
+            if result != 0:
+                os.rename(name, name, src_dir_fd=backup_fd, dst_dir_fd=fd)
+            else:
+                print(t("startmenu.module_archived", path=backup / name))
+            return result
+        finally:
+            os.close(backup_fd)
+            if not any(backup.iterdir()):
+                backup.rmdir()
+    finally:
+        os.close(fd)
+
+
+def execute_module_removal():
+    directory = xdg_dir("XDG_CONFIG_HOME", ".config") / "modules"
+    entries = removable_modules(directory)
+    label = pick_removal(entries)
+    if label is None:
+        return None
+    name, bundled = entries[label]
+    if bundled:
+        args = module_command("disable", "--", name)
+        return confirm_command(args, label, "startmenu.source_local",
+                               lambda: args if removable_modules(directory).get(label) == entries[label] else None,
+                               warning="startmenu.module_disable_detail")
+    if not confirm("startmenu.module_remove_confirm", name=label):
+        return None
+    if removable_modules(directory).get(label) != entries[label]:
+        raise CatalogError("startmenu.module_unavailable")
+    return archive_module(directory, name)
 
 
 def refresh_timezone(zone):
@@ -1044,6 +1319,17 @@ def ai_status(name):
     return ""
 
 
+def ai_icons(root=Path("/usr/share/omarchy/shell/plugins/agents/assets")):
+    icons = {}
+    for name in AI_TOOLS:
+        provider = {"antigravity": "agy", "chatgpt": "codex"}.get(name, name)
+        for variant in (provider, f"{provider}-light"):
+            path = root / f"{variant}.svg"
+            if path.is_file():
+                icons.setdefault(name, {})["light" if variant.endswith("-light") else "standard"] = path.as_uri()
+    return icons
+
+
 def confirm_ai_install(name):
     try:
         return confirm("startmenu.component_install_prompt", name=t(f"startmenu.ai_{name}"))
@@ -1099,6 +1385,12 @@ def execute_ai(name):
         print(t("startmenu.foot_missing"))
         return 1
     status = ai_status(name)
+    dependency = {"startmenu.ai_npm_missing": "npm", "startmenu.ai_script_tools_missing": "curl",
+                  "startmenu.ai_rpm_tools_missing": "curl"}.get(status)
+    if dependency and not component_available(dependency):
+        if (result := ensure_component(dependency)) != 0:
+            return result
+        status = ai_status(name)
     if status:
         print(t("startmenu.ai_installed" if status == "installed" else status))
         return None
@@ -1109,7 +1401,8 @@ def execute_ai(name):
         if not npm:
             print(t("startmenu.ai_npm_missing"))
             return 1
-        args = [npm, "install", "-g", "--prefix", str(Path.home() / ".local"), target]
+        args = [npm, "install", "-g", "--ignore-scripts", "--include=optional", "--prefix",
+                str(Path.home() / ".local"), target]
         print(t("startmenu.terminal_command", command=shlex.join(args)))
     else:
         if installer == "rpm":
@@ -1138,17 +1431,31 @@ def execute(action, value):
         return show_system_information(FASTFETCH, value, distribution())
     if action == "shell-update":
         return 2 if value else shell_update.update(installed_checkout())
-    if action in {"install-component", "add-flathub", "task-manager",
+    if action in {"install-component", "install-default", "remove-modules", "remove-gaming", "add-flathub", "task-manager",
                   *PACKAGE_ACTIONS, *CATALOG_ACTIONS, *GAMING_ACTIONS}:
         try:
             if action == "install-component":
                 if value not in COMPONENTS:
                     return 2
-                return confirm_command(component_command(value), COMPONENTS[value][1], "startmenu.source_fedora",
+                context = package_context(True)
+                source = package_source(context) if context else "startmenu.source_local"
+                return confirm_command(component_command(value), COMPONENTS[value][1], source,
                                        lambda: component_command(value), install=True)
+            if action == "install-default":
+                if value not in RECOMMENDED:
+                    return 2
+                component, name, _ = RECOMMENDED[value]
+                installed = component_available(component)
+                if (result := ensure_component(component)) != 0:
+                    return result
+                if installed and not confirm("startmenu.default_use_confirm", name=name):
+                    return None
+                return set_recommended(value, configured_language())
             if action == "add-flathub":
                 if value not in {"", "--user"}:
                     return 2
+                if (result := ensure_component("flatpak")) != 0:
+                    return result
 
                 def add_remote_args():
                     if not available(FLATPAK) or flathub_scope(("--user",) if value else FLATPAK_SCOPES):
@@ -1157,11 +1464,19 @@ def execute(action, value):
                             f"{FLATHUB}/flathub.flatpakrepo"]
 
                 return confirm_command(add_remote_args(), t(ACTIONS[action]), "startmenu.source_flathub", add_remote_args)
+            if action == "install-flatpak-app":
+                if len(value) > 512 or ".." in value or not FLATPAK_REF.fullmatch(value):
+                    return 2
+                return execute_catalog(action, value)
             if value and (action not in {"install-messaging", "remove-messaging"}
                           or value not in {name.lower() for name, _ in MESSAGING}):
                 return 2
             if action == "task-manager":
                 return execute_task_manager()
+            if action == "remove-gaming":
+                return execute_gaming_removal()
+            if action == "remove-modules":
+                return execute_module_removal()
             if action in PACKAGE_ACTIONS:
                 return execute_packages(action)
             return execute_catalog(action, value) if action in CATALOG_ACTIONS else execute_game(action)
@@ -1208,6 +1523,9 @@ def has_foot_parent():
 
 
 def main(arguments):
+    if arguments == ["installer-arch"]:
+        context = package_context(True)
+        return 0 if context and context[0] == PACMAN else 1
     if arguments == ["probe"]:
         print(json.dumps(capabilities()))
         return 0
@@ -1217,6 +1535,12 @@ def main(arguments):
         games["steam_installed"] = bool(scopes)
         games["steam_user"] = "--user" in scopes
         print(json.dumps(games))
+        return 0
+    if arguments == ["flatpak-apps"]:
+        try:
+            print(json.dumps(list(flatpak_install_entries().values())))
+        except CatalogError:
+            return 1
         return 0
     if arguments[:1] == ["web-app"]:
         return web_app_mutation(arguments[1:])

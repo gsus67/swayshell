@@ -10,8 +10,6 @@ Scope {
     property bool probeOnStart: true
     property var data: ({})
     property bool loading: true
-    property var games: ({})
-    readonly property bool gamingLoading: gamingProbe.running
     readonly property bool launching: terminal.running
     signal launchFinished(bool success, bool files)
 
@@ -23,14 +21,15 @@ Scope {
             "/usr/bin/python3", "-B", helper, entrypoint, I18n.selectedLanguage, action, value]);
     }
 
-    function openFiles(path: string): bool {
-        if (launching || !data.files_launch || !data.thunar)
-            return false;
-        const args = ["/usr/bin/python3", "-B", Quickshell.shellPath("../scripts/gtk-appearance.py"), "files"];
-        if (path)
-            args.push(path);
-        launch(args, true);
-        return true;
+    function openComputer(): void {
+        if (data.thunar)
+            launch(["/usr/bin/thunar", "computer:///"], true);
+    }
+
+    function openTaskManager(): void {
+        if (data.foot)
+            launch(["/usr/bin/foot", "-a", "swayshell-maintenance", "--", "/bin/sh", "-c",
+                "if command -v btop >/dev/null 2>&1; then exec btop; fi; exec top"]);
     }
 
     function launch(args: var, files = false): void {
@@ -46,11 +45,6 @@ Scope {
             "-p", "Type=exec", ...session, "--", ...args];
         terminal.files = files;
         terminal.running = true;
-    }
-
-    function probeGames(): void {
-        if (!gamingProbe.running)
-            gamingProbe.running = true;
     }
 
     // Relaunch the data probe so maintenance.data (btop/thunar...) reflects installs made since startup.
@@ -75,19 +69,6 @@ Scope {
                 }
             }
             maintenance.loading = false;
-        }
-    }
-
-    Process {
-        id: gamingProbe
-        command: ["/usr/bin/python3", "-B", maintenance.helper, "gaming"]
-        stdout: StdioCollector { id: gamingOutput }
-        onExited: (code, status) => {
-            try {
-                maintenance.games = code === 0 && status === 0 ? JSON.parse(gamingOutput.text) : {};
-            } catch (error) {
-                maintenance.games = {};
-            }
         }
     }
 

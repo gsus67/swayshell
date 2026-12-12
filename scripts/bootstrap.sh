@@ -74,22 +74,28 @@ install_git() {
     if ! $yes; then
         say '¿Instalar Git desde los repositorios oficiales? [S/n] ' \
             'Install Git from the official repositories? [Y/n] ' >&2
-        if ! { IFS= read -r answer </dev/tty; } 2>/dev/null; then answer=n; fi
+        if [[ -t 0 ]]; then
+            IFS= read -r answer || answer=n
+        else
+            { IFS= read -r answer </dev/tty; } 2>/dev/null || answer=n
+        fi
         answer=${answer#"${answer%%[![:space:]]*}"}
         answer=${answer%"${answer##*[![:space:]]}"}
         case $answer in
-            ''|[sS]|[sS][iI]|[yY]|[yY][eE][sS]) ;;
+            ''|[sS]|[sS][iI]|sí|Sí|sÍ|SÍ|[yY]|[yY][eE][sS]) ;;
             *) fail 'Se necesita Git para descargar swayshell.' 'Git is required to download swayshell.' ;;
         esac
     fi
-    if type -P foot >/dev/null && [[ -S ${SWAYSOCK:-} ]]; then
-        if ! swaymsg -q 'for_window [app_id="^swayshell-maintenance$"] floating enable'; then
-            fail 'No se pudo activar la regla flotante de la terminal de instalación.' \
-                'Could not enable the floating rule for the installation terminal.'
-        fi
+    if [[ -S ${SWAYSOCK:-} ]] && type -P foot >/dev/null && type -P swaymsg >/dev/null &&
+        swaymsg -q 'for_window [app_id="^swayshell-maintenance$"] floating enable'; then
         foot -a swayshell-maintenance -- "${command[@]}"
-    else
+    elif [[ -t 0 ]]; then
         "${command[@]}"
+    elif ( : </dev/tty ) 2>/dev/null; then
+        "${command[@]}" </dev/tty
+    else
+        fail 'La instalación de paquetes requiere una terminal interactiva o una sesión de Sway con foot.' \
+            'Package installation requires an interactive terminal or a Sway session with foot.'
     fi
     git_bin=$(type -P git) || fail 'Git sigue sin estar disponible.' 'Git is still unavailable.'
 }
@@ -169,6 +175,9 @@ main() {
     else
         mkdir -p -- "${source%/*}"
         isolated_git clone --template= --branch main --single-branch -- "$origin" "$source"
+    fi
+    if [[ ! -t 0 ]] && ( : </dev/tty ) 2>/dev/null; then
+        exec bash "$source/scripts/install.sh" "$@" </dev/tty
     fi
     exec bash "$source/scripts/install.sh" "$@"
 }

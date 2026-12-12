@@ -108,40 +108,23 @@ y las conmutaciones se bloquean hasta verificar la configuración actualizada.
 
 ## Archivos
 
-**Archivos**, la primera entrada de **Aplicaciones**, abre **Este equipo** en
-una ventana centrada. Es la pantalla de inicio de Archivos y muestra las unidades
-en mosaico. También puedes abrirla con `swayshellctl files`,
+**Este equipo**, la primera entrada de **Aplicaciones**, abre `computer:///`
+en Thunar para consultar las unidades y su capacidad. Si falta Thunar, la
+entrada se atenúa y la línea de estado indica el motivo. También puedes
+abrirla con `swayshellctl files`,
 `qs ipc -p /ruta/a/swayshell/shell/shell.qml call swayshell open thispc` o
 **Super+E** si tu configuración de Sway deja libre ese atajo.
 
-Las tarjetas se actualizan al conectar o retirar unidades. Los iconos distinguen
-discos internos, extraíbles y medios ópticos. Cada tarjeta indica el espacio
-libre y el porcentaje usado cuando se pueden medir. Las capacidades inferiores
-a 1 GB se muestran en MB. La barra usa el acento del tema hasta el 75 %, ámbar
-por encima del 75 % y rojo por encima del 90 %. Al pulsar una tarjeta, Thunar abre el
-punto de montaje. Si la unidad está
-desmontada, se intenta montar primero. Para volúmenes con varios puntos de
-montaje, la tarjeta abre `/` si está disponible o el punto de montaje más corto
-fuera de `/boot`, `/efi` y los subdirectorios de `/var`.
-
-**Carpeta personal** abre Thunar en tu directorio de inicio al pulsarla.
-Es la selección inicial y puedes volver a ella con Arriba desde la primera
-fila de unidades. Intro abre la opción seleccionada. Cierra la ventana con Esc
-o un clic fuera.
-
 ## Sistema
 
-**Sistema → Administrador de tareas** abre btop como tu usuario en el
-terminal flotante foot. Si falta, la fila sigue opaca y clicable («Falta btop.
-Clic para instalar.»): el terminal pregunta «¿Instalar btop? [S/n]» y, tras
-instalarlo, abre btop.
+**Sistema → Administrador de tareas** abre `btop` si está disponible o
+`top` en el terminal flotante foot.
 
-Todas las acciones del terminal flotante terminan igual: «Completado. Pulsa
-Enter para cerrar.», «Falló (código N). Pulsa Enter para cerrar.» o, si
-respondes N, «Cancelado.» y se cierra solo.
+Las acciones de mantenimiento del terminal muestran su resultado al terminar
+y se cierran automáticamente si se cancelan.
 
 **Sistema → Información del sistema** muestra fastfetch; **Sistema → Atajos**
-lista los atajos de Sway y **Sistema → Predeterminadas** elige el navegador,
+permite editar o restaurar los atajos de Sway y **Sistema → Predeterminadas** elige el navegador,
 el gestor de archivos, el terminal, el editor, el visor de imágenes y el
 reproductor de vídeo. Las preferencias se guardan en `${XDG_CONFIG_HOME:-$HOME/.config}`.
 Si el archivo está enlazado con Stow, se actualiza su destino y se conserva el enlace.
@@ -258,34 +241,47 @@ Dentro del menú, Esc, Retroceso y el botón Atrás del ratón suben un nivel.
   enlaces simbólicos a un directorio de tu propiedad, como los que crean
   Stow o chezmoi. Admite escritura para tu grupo principal, por ejemplo con
   permisos 0775, y rechaza escritura para otros usuarios.
-  La fila de instalación queda atenuada si falta Chromium, Chrome o Brave.
+  Si falta un navegador compatible, el terminal ofrece instalar Chromium.
   El terminal distingue un nombre no válido, una URL no válida y una URL
   que ya tiene acceso. Eliminar ofrece los accesos de swayshell con la clave
   `X-Swayshell-WebApp=true` y pide confirmación.
-- **Flatpak** aparece siempre y usa primero el remoto Flathub del usuario y
-  luego el del sistema. Si falta Flatpak o el remoto, la fila queda atenuada
-  y la línea inferior indica el motivo. Si Flatpak está instalado, **Añadir
-  Flathub** abre el terminal flotante, pide confirmación y añade el remoto
-  para tu usuario. Vuelve a abrir el menú para instalar aplicaciones.
+- **Flatpak** usa primero el remoto Flathub del usuario y luego el del sistema.
+  Si falta Flatpak o el remoto, el terminal flotante ofrece prepararlos para
+  tu usuario. Vuelve a abrir el menú para ver el catálogo, que muestra el
+  nombre y un resumen de cada aplicación. Selecciona una aplicación y pulsa
+  **Instalar**. El terminal muestra el identificador y el origen al pedir
+  confirmación.
   Eliminar usa `flatpak list --app` y muestra en qué instalación está cada
   aplicación. El terminal avisa si falla la consulta a Flathub.
-- **AUR** aparece como opción adicional de Instalar en Arch. La fila queda
-  atenuada si faltan `paru` y `yay`. Antes de confirmar, el terminal avisa de que el
+- **AUR** aparece como opción adicional de Instalar en Arch. El terminal ofrece
+  preparar `yay` si falta un asistente. Antes de confirmar, avisa de que el
   helper compila un PKGBUILD de terceros e invoca `sudo` internamente.
   El terminal distingue una consulta no válida, un fallo del helper y una
   búsqueda sin resultados. Los paquetes
   de AUR instalados aparecen en el inventario de Paquetes de Arch.
-- **Mensajería** abre un submenú si detecta un navegador compatible o Flatpak
-  con el remoto Flathub en Instalar.
+- **Mensajería** abre un submenú con las aplicaciones disponibles.
   Telegram, Signal y Element requieren Flatpak. WhatsApp, como web app no
-  oficial, requiere Chromium, Chrome o Brave. Las filas quedan atenuadas
-  cuando falta su dependencia. El terminal comprueba si
+  oficial, requiere Chromium, Chrome o Brave. El terminal ofrece instalar las
+  dependencias que falten y comprueba si
   la aplicación seleccionada está instalada antes de ofrecer eliminarla.
+- **Eliminar → Módulos** desactiva los módulos integrados que se pueden quitar
+  y archiva los módulos de usuario en un directorio privado junto a sus archivos.
+  El terminal muestra la ubicación del archivo para poder recuperarlo. Los
+  módulos nucleares quedan protegidos.
 
 El terminal vuelve a verificar la selección antes de ejecutar. El submenú
 Instalar usa los orígenes configurados y los helpers instalados.
 
-### Instalar → AI
+### Aplicaciones predeterminadas
+
+En **Sistema → Aplicaciones predeterminadas** puedes elegir un editor de texto,
+un visor de imágenes o un reproductor de vídeo. El menú ofrece instalar Mousepad,
+imv o mpv si faltan y registra los tipos compatibles con `xdg-mime`. Mousepad es
+un editor GTK ligero, imv abre imágenes en Wayland y mpv reproduce vídeo.
+El instalador los ofrece como paquetes opcionales y conserva las asociaciones
+que ya estén configuradas para el usuario.
+
+### Instalar → IA
 
 Las entradas disponibles abren el terminal flotante y preguntan «¿Instalar
 …? [S/n]». Intro, `s`, `si`, `sí`, `y` y `yes` confirman. Cualquier otra
@@ -295,24 +291,26 @@ a que pulses Intro para cerrar.
 
 - Google (Antigravity), Claude y Grok ejecutan sus instaladores oficiales como
   tu usuario. [Antigravity](https://antigravity.google/cli/install.sh) · [Claude Code](https://code.claude.com/docs/en/overview) · [Grok Build](https://docs.grok.com/build/overview)
-- Codex usa npm con el prefijo de usuario `~/.local`. [Codex CLI](https://openai.com/codex/)
+- Codex usa npm con el prefijo de usuario `~/.local`, incluye las dependencias
+  opcionales de cada plataforma y omite los scripts de instalación con
+  `--ignore-scripts`. [Codex CLI](https://openai.com/codex/)
 - Hermes instala la aplicación como tu usuario. Al terminar, el terminal indica
   que puedes abrirla con `hermes desktop`. [Hermes Agent](https://github.com/NousResearch/hermes-agent/blob/main/scripts/install.sh)
 - ChatGPT instala la vista previa oficial para Fedora 43 y 44. Con el adaptador
   DNF disponible, el terminal descarga el RPM de `x86_64` o `aarch64` a un
   directorio temporal privado. Muestra el SHA-256 y los metadatos si `rpm` está
   disponible, pide confirmación y solicita permisos con `sudo`. La descarga se
-  elimina al terminar. Si falta el adaptador DNF, la opción se atenúa y la
-  barra inferior indica el motivo. [ChatGPT para Linux](https://learn.chatgpt.com/docs/linux/linux-app)
+  elimina al terminar. La opción aparece en sistemas y arquitecturas compatibles.
+  [ChatGPT para Linux](https://learn.chatgpt.com/docs/linux/linux-app)
 
 Si el comando de una entrada está en el `PATH` o en `~/.local/bin`, el menú
-indica **Instalado**.
+indica **Instalado**. El grupo usa un icono de robot y las herramientas usan
+sus logotipos locales de Omarchy cuando están disponibles, con una letra como
+alternativa.
 
 ## Apariencia de Thunar
 
-El instalador ofrece Thunar, GVfs y Papirus-Dark juntos. Si falta Thunar y están
-disponibles el adaptador DNF y el terminal, Archivos ofrece instalar ese grupo
-al elegir una unidad o **Carpeta personal**.
+El instalador ofrece Thunar, GVfs y Papirus-Dark juntos.
 El paquete oficial se llama `Thunar` en Fedora. [Paquete Thunar](https://packages.fedoraproject.org/pkgs/Thunar/Thunar/)
 La vista predeterminada es de iconos y el panel lateral de accesos directos
 incluye los dispositivos detectados. La barra de menú se oculta y la barra de
@@ -338,19 +336,14 @@ iniciar pueden necesitar que las vuelvas a abrir.
 - **Steam** requiere Flatpak. Instala para tu usuario desde el archivo
   `.flatpakref` de [Flathub](https://flathub.org/apps/com.valvesoftware.Steam),
   sin requerir que el remoto esté configurado de antemano.
-- **Lutris** se habilita cuando el gestor encuentra `lutris` en los repositorios
-  oficiales estables. Gaming solo lista Steam y Lutris; umu-launcher ya no es
-  una entrada propia.
+- **Lutris** se instala desde los repositorios estables verificados del gestor.
+- **Proton-GE (Steam)** está disponible en Gaming y en Compatibilidad. El
+  terminal ofrece instalar Steam y preparar Flathub si hacen falta. El
+  complemento se instala en el mismo ámbito de Flatpak que Steam. El terminal
+  identifica la compilación comunitaria y pide una confirmación adicional.
 - **Instalar → Compatibilidad** agrupa dos entradas:
-  - **Programa de Windows** (antes «Ejecutar .exe») aparece opaca y clicable
-    aunque falte `umu-launcher`: el terminal ofrece «¿Instalar umu-launcher?
-    [S/n]» y después abre un selector de archivo. Revisa el comando antes de
-    confirmar; el terminal recuerda que solo debes ejecutar archivos de
-    confianza. [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher)
-    puede descargar UMU-Proton y Steam Runtime en el directorio de usuario.
-  - **Proton-GE (Steam)** requiere Steam y Flathub
-    en la misma instalación de Flatpak, sea la del usuario o la del sistema.
-    Si Steam falta, el terminal ofrece instalarlo primero.
-    El terminal avisa de que la
-  [compilación comunitaria de Proton-GE](https://github.com/flathub/com.valvesoftware.Steam.CompatibilityTool.Proton-GE)
-  carece de respaldo oficial y pide una confirmación adicional.
+  **Programa de Windows** y **Proton-GE (Steam)**. Para un programa de Windows,
+  el terminal ofrece instalar Wine y el selector si faltan. Elige un `.exe`
+  o un `.msi`, revisa el comando y confirma con Intro.
+- **Eliminar → Gaming** enumera Steam, Lutris y Proton-GE instalados por las
+  vías del menú y pide confirmación antes de quitar el elemento elegido.

@@ -31,8 +31,16 @@ function fallbackRows(info) {
     return [
         {key: "about.row.system", value: info.os || ""},
         {key: "about.row.kernel", value: info.kernel || ""},
+        {key: "about.row.host", value: info.host || ""},
+        {key: "about.row.uptime", value: info.uptime || ""},
         {key: "about.row.cpu", value: info.cpu || ""},
-        {key: "about.row.memory", value: kibToText(info.memory)}
+        {key: "about.row.gpu", value: info.gpu || ""},
+        {key: "about.row.memory", value: kibToText(info.memory)},
+        {key: "about.row.disk", value: info.disk || ""},
+        {key: "about.row.resolution", value: info.resolution || ""},
+        {key: "about.row.shell", value: info.shell || ""},
+        {key: "about.row.wm", value: info.wm || ""},
+        {key: "about.row.packages", value: info.packages ? String(info.packages) : ""}
     ].filter(row => row.value !== "");
 }
 
@@ -57,7 +65,7 @@ function fastfetchConfig(palette) {
             "title", "separator",
             "host", "cpu", "gpu", "display", "disk", "memory", "swap",
             "break",
-            "os", "kernel", "wm", "de", "terminal", "packages", "theme", "font"
+            "os", "kernel", "uptime", "shell", "wm", "de", "terminal", "packages", "theme", "font"
         ]
     };
     return "// Generado por swayshell; puedes editarlo. Solo se crea si no existe.\n"

@@ -133,8 +133,13 @@ class I18nTests(unittest.TestCase):
             self.assertIn("clock: active", run("list"))
             config_file = base / "swayshell/config.json"
             runtime_file = config_file.with_name("resolved.json")
-            self.assertEqual(json.loads(config_file.read_text()), {"lang": "en"})
+            defaults = json.loads((ROOT / "config/config.default.json").read_text())
+            self.assertEqual(json.loads(config_file.read_text()), {
+                "lang": "en", "layout": defaults["layout"], "modules": defaults["modules"],
+                "bar": {"background": {"mode": "solid", "color": "auto"}},
+            })
             self.assertEqual(json.loads(runtime_file.read_text())["lang"], "en")
+            self.assertEqual(json.loads(run("list", "--settings"))["bar"]["background"]["mode"], "solid")
             config_file.write_text('{"lang":"en","bar":{"position":"bottom"}}')
             previous_config = config_file.read_bytes()
             previous_runtime = runtime_file.read_bytes()

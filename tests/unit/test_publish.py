@@ -212,11 +212,14 @@ class PublishTests(unittest.TestCase):
                "SWAYSOCK": "session-present"}
         argv = ["swayshellctl", "apply", "--if-missing"]
         with patch.dict(os.environ, env, clear=True), patch.object(CLI["sys"], "argv", argv), \
-                patch.dict(GLOBALS, service_active=lambda: False), redirect_stdout(StringIO()):
+                patch.dict(GLOBALS, service_active=lambda: False, package_installed=lambda _: True), \
+                redirect_stdout(StringIO()):
             self.assertEqual(CLI["main"](), 0)
             path = state_root / "swayshell/resolved.json"
             runtime = load_json(path)
-            self.assertEqual(set(runtime["modules"]), {"clock", "workspaces"})
+            self.assertEqual(runtime["layout"]["left"], [["startmenu"], ["workspaces"]])
+            self.assertEqual(runtime["layout"]["center"], [["clock"]])
+            self.assertEqual(runtime["layout"]["right"], [["bluetooth"], ["network"], ["audio"], ["battery"]])
             self.assertFalse((self.root / "config/swayshell/config.json").exists())
             first = path.read_bytes()
             self.assertEqual(CLI["main"](), 0)

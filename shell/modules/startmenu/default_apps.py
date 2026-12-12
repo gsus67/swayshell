@@ -30,6 +30,15 @@ ROLES = {
     "images": ("image/png", "image/jpeg"),
     "video": ("video/mp4", "video/webm"),
 }
+RECOMMENDED = {
+    "editor": ("mousepad", "Mousepad", ("org.xfce.mousepad.desktop", "mousepad.desktop")),
+    "images": ("imv", "imv", ("imv.desktop",)),
+    "video": ("mpv", "mpv", ("mpv.desktop",)),
+}
+EDITOR_TYPES = {
+    "application/json", "application/toml", "application/x-shellscript", "application/xml",
+    "application/yaml", "application/x-yaml",
+}
 
 
 def supported_types(role, app):
@@ -38,6 +47,10 @@ def supported_types(role, app):
         prefix = "image/" if role == "images" else "video/"
         return sorted(mime for mime in declared if mime.startswith(prefix) and MIME_TYPE.fullmatch(mime))
     required = ROLES[role]
+    if role == "editor" and set(required) <= declared:
+        return (*required, *sorted(mime for mime in declared - set(required)
+                                   if MIME_TYPE.fullmatch(mime) and (mime in EDITOR_TYPES or (
+                                       mime.startswith("text/") and mime not in {"text/html", "text/uri-list"}))))
     if role == "browser" and set(required) <= declared and "text/html" in declared:
         return (*required, "text/html")
     return required if set(required) <= declared else ()
@@ -134,7 +147,28 @@ def set_default(role, app, env):
         os.close(fd)
 
 
+def set_recommended(role, language, *, only_missing=False):
+    env = xdg_environment()
+    apps = candidates(discover(env, language, associations=True), role)
+    app = next((app for app in apps if app["id"] in RECOMMENDED[role][2]), None)
+    if app is None:
+        return 0 if only_missing else 2
+    if not only_missing or not current_default(role, env, apps):
+        set_default(role, app, env)
+    return 0
+
+
 def main(arguments):
+    if (len(arguments) == 3 and arguments[0] in {"recommended", "seed"}
+            and arguments[2] in RECOMMENDED and os.geteuid() != 0):
+        operation, language, role = arguments
+        with using_language(language):
+            try:
+                return set_recommended(role, language, only_missing=operation == "seed")
+            except (ConfigError, OSError, subprocess.SubprocessError) as error:
+                if isinstance(error, ConfigError):
+                    print(error, file=sys.stderr)
+                return 1
     if not 3 <= len(arguments) <= 4 or arguments[2] not in ROLES:
         return 2
     operation, language, role, *selection = arguments

@@ -70,7 +70,7 @@ Item {
             readonly property var reader: loader.item
             Loader {
                 id: loader
-                active: service.batteryMode ? /^BAT[0-9]+$/.test(entry.fileName) : Model.deviceName(entry.fileName)
+                active: Model.deviceName(entry.fileName)
                 sourceComponent: Item {
                     id: source
                     readonly property string base: service.directory + "/" + entry.fileName + "/"
@@ -78,7 +78,7 @@ Item {
                     property var row: null
                     onValuesChanged: {
                         const percent = service.batteryMode ? null : Model.brightness(values);
-                        const next = service.batteryMode ? Model.battery(values)
+                        const next = service.batteryMode ? Model.battery(values, entry.fileName)
                             : percent === null ? null : ({percent: percent});
                         if (JSON.stringify(row) !== JSON.stringify(next)) row = next;
                     }
@@ -88,7 +88,7 @@ Item {
                     }
                     Instantiator {
                         id: files
-                        model: service.batteryMode ? ["capacity", "status", "energy_now", "energy_full", "power_now", "charge_now", "charge_full", "current_now"]
+                        model: service.batteryMode ? ["type", "present", "scope", "capacity", "status", "energy_now", "energy_full", "power_now", "charge_now", "charge_full", "current_now"]
                             : ["brightness", "max_brightness"]
                         delegate: FileView {
                             required property string modelData

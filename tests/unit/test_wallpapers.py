@@ -199,6 +199,16 @@ class WallpaperTests(unittest.TestCase):
         self.assertEqual(live.call_count, 4)
 
     @patch("swayshell.wallpapers.apply_live", return_value=False)
+    def test_restore_keeps_managed_black_fallback(self, live):
+        original = BEGIN + b"\n" + bg.DEFAULT_WALLPAPER + b"\n" + bg.default_desktop_line() + b"\n" + END + b"\n"
+        self.sway_config.write_bytes(original)
+        self.change("apply", "desktop", "solid", "#AABBCC")
+        self.assertIn(bg.default_desktop_line(), self.sway_config.read_bytes())
+        self.change("restore")
+        self.assertEqual(self.sway_config.read_bytes(), original)
+        self.assertEqual(live.call_args.args, (["reload"],))
+
+    @patch("swayshell.wallpapers.apply_live", return_value=False)
     def test_offline_saves_and_lock_target_does_not_touch_sway(self, live):
         self.assertEqual(self.change("apply", "lock", "solid", "#001122"), "wallpaper.saved")
         self.assertEqual(self.sway_config.read_bytes(), self.original_sway)

@@ -15,7 +15,7 @@ Singleton {
 
     readonly property var unicode: ({
         "about": "i", "keyboard": "K",
-        "audio-unavailable": "V?", "audio-muted": "V0", "audio-low": "V1", "audio-medium": "V2", "audio-high": "V3",
+        "audio-unavailable": "🔇\uFE0E", "audio-muted": "V0", "audio-low": "V1", "audio-medium": "V2", "audio-high": "V3",
         "ethernet": "E", "wifi-low": "◔", "wifi-medium": "◑", "wifi-high": "◕",
         "network-offline": "X", "wifi-off": "W0", "wifi-unavailable": "W?", "locked": "✱", "active": "●",
         "microphone": "◉", "microphone-muted": "M0",
@@ -34,13 +34,14 @@ Singleton {
         "lutris": "🏆\uFE0E", "umu-launcher": "⚗\uFE0E", "run-exe": "⊞\uFE0E", "proton-ge": "🚀\uFE0E",
         "mesa": "⚙\uFE0E", "telegram": "📨\uFE0E", "signal": "🛡\uFE0E", "element": "🔗\uFE0E",
         "whatsapp": "☎\uFE0E", "application": "↗\uFE0E", "apply": "✓\uFE0E", "discard": "✕\uFE0E",
-        "system-update": "⤒\uFE0E", "module-toggle": "⏼\uFE0E", "wallpaper": "🖼\uFE0E"
+        "system-update": "⤒\uFE0E", "module-toggle": "⏼\uFE0E", "wallpaper": "🖼\uFE0E", "robot": "🤖"
     })
     // Nerd Fonts v3 (stable) codepoints, written as escapes so they stay auditable:
     // Font Awesome 4 (U+F000-F2E0) and Material Design (U+F0001-F1AF0, as surrogate pairs).
     readonly property var nerd: ({
         "about": "", "keyboard": "",
-        "audio-unavailable": "󰝟", "audio-muted": "󰖁", "audio-low": "", "audio-medium": "", "audio-high": "",
+        "audio-unavailable": "\uDB81\uDF5F", "audio-muted": "\uDB81\uDD81",
+        "audio-low": "", "audio-medium": "", "audio-high": "",
         "ethernet": "󰈀", "wifi-low": "󰤟", "wifi-medium": "󰤢", "wifi-high": "󰤨",
         "network-offline": "󰲛", "wifi-off": "󰤭", "wifi-unavailable": "󰤮", "locked": "󰌾", "active": "●",
         "microphone": "󰍬", "microphone-muted": "󰍭",
@@ -59,7 +60,7 @@ Singleton {
         "lutris": "\uF091", "umu-launcher": "\uF0C3", "run-exe": "\uF17A", "proton-ge": "\uF135",
         "mesa": "\uF085", "telegram": "\uF1D8", "signal": "\uF132", "element": "\uF0C1",
         "whatsapp": "\uF232", "application": "\uF08E", "apply": "\uF00C", "discard": "\uF00D",
-        "system-update": "\uF093", "module-toggle": "\uF204", "wallpaper": "\uF03E"
+        "system-update": "\uF093", "module-toggle": "\uF204", "wallpaper": "\uF03E", "robot": "\uDB81\uDEA9"
     })
 
     function findNerdFont(preferred: string, installed: var): string {

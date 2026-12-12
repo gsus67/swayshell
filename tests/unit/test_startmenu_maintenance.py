@@ -7,6 +7,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -145,7 +146,7 @@ class MaintenanceTests(unittest.TestCase):
 
             with self.subTest(global_policy=global_policy, repo_policy=repo_policy), patch.dict(manager.__globals__, {
                 "probe": probe,
-            }):
+            }), patch("platform.freedesktop_os_release", return_value={"ID": "arch"}):
                 self.assertEqual(manager(), expected)
 
     def test_fedora_checks_effective_enabled_sources_without_using_repo_ids(self):
@@ -183,7 +184,7 @@ class MaintenanceTests(unittest.TestCase):
         ])
         with patch.dict(capabilities.__globals__, {
             "manager": lambda: "fedora", "distribution": lambda: "fedora", "available": Mock(), "probe": probe,
-            "flathub_scope": lambda: None, "dnf_install_context": lambda: None,
+            "flathub_scope": lambda: None, "package_context": lambda _installing: None,
         }):
             caps = capabilities()
         self.assertEqual(caps["distribution"], "fedora")
@@ -208,6 +209,52 @@ class MaintenanceTests(unittest.TestCase):
         self.assertIsInstance(capabilities["gpus"], list)
         self.assertIsInstance(capabilities["terminal"], bool)
         self.assertEqual(list(capabilities["ai"]), ["antigravity", "claude", "grok", "codex", "hermes", "chatgpt"])
+
+    def test_ai_icons_use_local_filenames_and_theme_variants(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name in ("agy.svg", "agy-light.svg", "claude.svg", "codex.svg"):
+            (directory / name).touch()
+        self.assertEqual(self.helper["ai_icons"](directory), {
+            "antigravity": {"standard": (directory / "agy.svg").as_uri(), "light": (directory / "agy-light.svg").as_uri()},
+            "claude": {"standard": (directory / "claude.svg").as_uri()},
+            "codex": {"standard": (directory / "codex.svg").as_uri()},
+            "chatgpt": {"standard": (directory / "codex.svg").as_uri()},
+        })
+
+    def test_recommended_apps_register_only_supported_types_and_seed_preserves_defaults(self):
+        seed = self.helper["set_recommended"]
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        existing = directory / "mimeapps.list"
+        existing.write_text("[Default Applications]\ninode/directory=existing.desktop;\n")
+        for role, desktop_id, declared, expected in (
+            ("editor", "org.xfce.mousepad.desktop", ["text/plain", "text/html", "text/markdown", "application/json"],
+             ["text/plain", "application/json", "text/markdown"]),
+            ("images", "imv.desktop", ["image/png", "image/jpeg", "image/*", "text/plain"], ["image/jpeg", "image/png"]),
+            ("video", "mpv.desktop", ["video/mp4", "video/x-matroska", "audio/mpeg"], ["video/mp4", "video/x-matroska"]),
+        ):
+            app = {"id": desktop_id, "mime": declared}
+
+            def register(args, env, *, required):
+                self.assertTrue(required)
+                self.assertEqual(args, ["/usr/bin/xdg-mime", "default", desktop_id, *expected])
+                path = Path(env["XDG_CONFIG_HOME"]) / "mimeapps.list"
+                self.assertNotEqual(path, existing)
+                with path.open("a") as stream:
+                    for mime in expected:
+                        stream.write(f"{mime}={desktop_id};\n")
+
+            with self.subTest(role=role), patch.dict(seed.__globals__, {
+                "xdg_environment": lambda: {"XDG_CONFIG_HOME": str(directory)},
+                "discover": Mock(return_value=[app]), "xdg": register,
+                "current_default": Mock(side_effect=["existing.desktop", ""]),
+            }):
+                original = existing.read_bytes()
+                self.assertEqual(seed(role, "en", only_missing=True), 0)
+                self.assertEqual(existing.read_bytes(), original)
+                self.assertEqual(seed(role, "en", only_missing=True), 0)
+                for mime in expected:
+                    self.assertIn(f"{mime}={desktop_id};", existing.read_text())
+        self.assertIn("inode/directory=existing.desktop;", existing.read_text())
 
     def test_ai_install_requires_foot_and_confirmed_tty_input(self):
         main = self.helper["main"]
@@ -246,7 +293,8 @@ class MaintenanceTests(unittest.TestCase):
                 self.assertEqual([call.args for call in prompt.call_args_list], [("¿Instalar Codex? [S/n] ",), ()])
                 self.assertIn(f"{message}. Pulsa Enter para cerrar.", output.getvalue())
                 process.assert_called_with(
-                    ["/usr/bin/npm", "install", "-g", "--prefix", str(Path.home() / ".local"), "@openai/codex"],
+                    ["/usr/bin/npm", "install", "-g", "--ignore-scripts", "--include=optional", "--prefix",
+                     str(Path.home() / ".local"), "@openai/codex"],
                     check=False,
                 )
 

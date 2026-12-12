@@ -13,7 +13,9 @@ import subprocess
 from uuid import uuid4
 
 from swayshell.config import RGB_PATTERN
-from swayshell.sway_config import IDLE, IDLE_MARKER, WALLPAPER, block_bounds, logical_lines, write_file
+from swayshell.sway_config import (
+    DEFAULT_WALLPAPER, IDLE, IDLE_MARKER, WALLPAPER, block_bounds, logical_lines, write_file,
+)
 
 
 MAX_BYTES = 64 * 1024 * 1024
@@ -208,6 +210,10 @@ def desktop_arguments(mode, color, image):
     return ["output", "*", "bg", f'"{safe_config_path(image)}"', mode]
 
 
+def default_desktop_line():
+    return os.fsencode(" ".join(desktop_arguments("solid", "#000000", None)))
+
+
 def sway_content(original, arguments=None, *, ensure_listener=False, allow_missing=False):
     lines = original.splitlines(keepends=True)
     bounds = block_bounds(lines)
@@ -218,7 +224,9 @@ def sway_content(original, arguments=None, *, ensure_listener=False, allow_missi
     start, end = bounds
     interior = lines[start + 1:end]
     if arguments is not None or not ensure_listener:
-        interior = [line for line in interior if not line.startswith(WALLPAPER)]
+        interior = [line for index, line in enumerate(interior)
+                    if not line.startswith(WALLPAPER)
+                    or (index > 0 and interior[index - 1].rstrip(b"\r\n") == DEFAULT_WALLPAPER)]
         if arguments:
             interior.append(os.fsencode(" ".join(arguments)) + b"\n")
     if ensure_listener:

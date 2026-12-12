@@ -18,6 +18,7 @@ Scope {
     property var networks: []
     property var profiles: []
     property var wiredProfiles: []
+    property var connectionDetails: []
     readonly property var activeQuery: ["--fields", "NAME,UUID,TYPE,STATE,ACTIVE-PATH",
                                         "connection", "show", "--active"]
     readonly property var activeUuidQuery: ["--fields", "UUID", "connection", "show", "--active"]
@@ -59,6 +60,7 @@ Scope {
         updateSnapshot("networks", []);
         updateSnapshot("profiles", []);
         updateSnapshot("wiredProfiles", []);
+        updateSnapshot("connectionDetails", []);
         updateActiveHotspot(null);
     }
 
@@ -84,6 +86,14 @@ Scope {
         manualScan = scan;
         errorKey = "";
         start("status", ["--fields", "STATE", "general", "status"]);
+    }
+
+    function refreshDetails(): void {
+        if (devices.some(device => ["wifi", "ethernet"].includes(device.type)
+                && device.state.startsWith("connected")))
+            start("details", ["--fields", "GENERAL.DEVICE,IP4,IP6", "device", "show"]);
+        else
+            updateSnapshot("connectionDetails", []);
     }
 
     function setWifi(value: bool): void {
@@ -211,6 +221,10 @@ Scope {
         if (!moduleEnabled)
             return;
         if (failed || code !== 0) {
+            if (kind === "details" && code !== 8 && code !== 127) {
+                updateSnapshot("connectionDetails", []);
+                return;
+            }
             pendingIpv4 = null;
             const failedHotspot = startingHotspot;
             startingHotspot = null;
@@ -258,10 +272,15 @@ Scope {
             if (wifiEnabled && devices.some(device => device.type === "wifi"))
                 start("networks", ["--fields", "ACTIVE,SSID,SIGNAL,SECURITY", "device", "wifi", "list",
                                    "--rescan", manualScan ? "yes" : "no"]);
-            else
+            else {
                 updateSnapshot("networks", []);
+                refreshDetails();
+            }
         } else if (kind === "networks") {
             updateSnapshot("networks", Model.networks(data));
+            refreshDetails();
+        } else if (kind === "details") {
+            updateSnapshot("connectionDetails", Model.connectionDetails(data, devices));
         } else if (kind === "ipv4Before") {
             pendingIpv4.wasActive = Model.ipv4Reactivate(pendingIpv4.uuid, data).length > 0;
             start("ipv4Modify", pendingIpv4.args);

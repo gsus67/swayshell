@@ -43,7 +43,7 @@ class InstallerPackagesTests(unittest.TestCase):
         # Keep the production lookup fixed to system directories and redirect only the test copies.
         checkout = self.home / "checkout"
         (checkout / "scripts").mkdir(parents=True)
-        for name in ("bin", "config", "i18n", "lib", "systemd", "scripts/sway-autostart.py"):
+        for name in ("bin", "config", "i18n", "lib", "shell", "systemd", "scripts/sway-autostart.py"):
             (checkout / name).symlink_to(ROOT / name)
         for name in ("install.sh", "bootstrap.sh"):
             script = (ROOT / "scripts" / name).read_text(encoding="utf-8")
@@ -58,16 +58,20 @@ class InstallerPackagesTests(unittest.TestCase):
         for name in ("bash", "dirname", "env", "mkdir", "install", "ln", "cmp", "readlink", "mktemp", "mv", "rm"):
             (self.bin / name).symlink_to(shutil.which(name))
         (self.bin / "python3").symlink_to(sys.executable)
+        self.stub("swaybg")
         self.stub("dnf", 'printf "dnf <%s>\\n" "$@" >> "$LOG"\n'
                   'case ${!#} in\n'
                   '  git) mv "$STUB_BIN/git.next" "$STUB_BIN/git" ;;\n'
                   '  foot|btop) ln -s sway "$STUB_BIN/${!#}" ;;\n'
                   '  papirus-icon-theme) ln -s sway "$STUB_BIN/thunar" ;;\n'
+                  '  xdg-utils) ln -s sway "$STUB_BIN/xdg-mime"; ln -s sway "$STUB_BIN/${@: -2:1}" ;;\n'
+                  '  mousepad|imv|mpv) ln -s sway "$STUB_BIN/${!#}" ;;\n'
                   'esac\n')
         self.stub("sudo", 'printf "sudo <%s>\\n" "$@" >> "$LOG"\n'
                   '[[ $1 == /usr/bin/dnf ]] || exit 90\n'
                   'shift\nexec "$STUB_BIN/dnf" "$@"\n')
         self.stub("systemctl", '[[ $2 != is-active ]]\n')
+        self.stub("swaybg")
 
     def stub(self, name, body="exit 0\n"):
         path = self.bin / name
@@ -78,6 +82,12 @@ class InstallerPackagesTests(unittest.TestCase):
         self.stub("foot", 'printf "foot <%s>\\n" "$@" >> "$LOG"\n'
                   '[[ $1 == -a && $2 == swayshell-maintenance && $3 == -- ]] || exit 90\n'
                   'shift 3\nexec "$@"\n')
+
+    def floating_terminal(self):
+        self.foot()
+        self.env["SWAYSOCK"] = str(self.home / "sway.sock")
+        os.mknod(self.env["SWAYSOCK"], stat.S_IFSOCK | 0o600)
+        self.stub("swaymsg", 'printf "swaymsg <%s>\\n" "$@" >> "$LOG"\n')
 
     def fake_git(self, name="git", *, origin=ORIGIN, dirty=False, local_config=""):
         self.stub(name, f'log={shlex.quote(str(self.log))}\n'
@@ -121,7 +131,8 @@ class InstallerPackagesTests(unittest.TestCase):
         pid, terminal = pty.fork()
         if pid == 0:
             os.close(writer)
-            os.dup2(reader, 0)
+            if piped:
+                os.dup2(reader, 0)
             os.close(reader)
             args = ["bash", "-s"] if piped else ["bash", str(script)]
             os.execve(self.bin / "bash", args, self.env)  # noqa: S606 - fixed Bash and local script
@@ -162,11 +173,13 @@ class InstallerPackagesTests(unittest.TestCase):
         return os.waitstatus_to_exitcode(status), output.decode()
 
     def test_missing_git_accepts_enter_from_tty_while_script_is_piped(self):
+        self.floating_terminal()
         self.fake_git("git.next")
         status, output = self.run_in_terminal(self.bootstrap_script, b"\n", piped=True)
         self.assertEqual(status, 0, output)
         log = self.log.read_text()
         self.assertIn("dnf <git>", log)
+        self.assertIn("foot <-a>\nfoot <swayshell-maintenance>\nfoot <-->", log)
         self.assertIn(f"git <{ORIGIN}>", log)
         self.assertIn("installer <>", log)
         printed = next(line for line in output.splitlines() if line.startswith(str(self.bin / "sudo")))
@@ -175,13 +188,27 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertEqual(shlex.split(printed), [str(self.bin / "sudo"), *executed])
 
     def test_missing_git_accepts_explicit_yes_from_tty(self):
-        self.foot()
+        self.floating_terminal()
         self.fake_git("git.next")
         status, output = self.run_in_terminal(self.bootstrap_script, b" \tS \t\n", piped=True)
         self.assertEqual(status, 0, output)
         log = self.log.read_text()
         self.assertIn("dnf <git>", log)
-        self.assertNotIn("foot <-a>", log)
+        self.assertIn("foot <-a>", log)
+
+    def test_bootstrap_installs_git_in_the_current_terminal_outside_sway(self):
+        self.fake_git("git.next")
+        status, output = self.run_in_terminal(self.bootstrap_script, b"\n", piped=True)
+        self.assertEqual(status, 0, output)
+        self.assertIn("dnf <git>", self.log.read_text())
+        self.assertNotIn("foot <", self.log.read_text())
+
+    def test_bootstrap_yes_skips_git_install_without_a_terminal_or_sway(self):
+        self.fake_git("git.next")
+        result = self.bootstrap("--yes")
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.log.exists())
+        self.assertFalse(self.source.exists())
 
     def test_missing_git_rejects_declines_unknown_answers_and_tty_eof(self):
         for answer in (b"n\n", b"no\n", b"N\n", b"NO\n", b"No\n", b"nO\n", b"nope\n", b"n \n", b"\x04"):
@@ -193,9 +220,9 @@ class InstallerPackagesTests(unittest.TestCase):
                 self.assertFalse(installed)
 
     def test_required_package_accepts_only_enter_or_explicit_yes_from_tty(self):
-        self.foot()
+        self.floating_terminal()
         for name in ("quickshell", "sway", "chromium", "flatpak", "btop",
-                     "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar"):
+                     "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar", "mousepad", "imv", "mpv", "xdg-mime"):
             self.stub(name)
         script = self.install_script
         accepted_answers = (b"\n", b"s\n", b"S\n", b" \tSI \t\n", b"y\n", b"YES\n")
@@ -272,7 +299,7 @@ class InstallerPackagesTests(unittest.TestCase):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Necesario para Web apps y Mensajería", result.stderr)
-        self.assertEqual(result.stderr.count("[S/n]"), 7)
+        self.assertEqual(result.stderr.count("[S/n]"), 10)
         self.assertIn("btop", result.stderr)
         self.assertIn("No disponible", result.stderr)
         self.assertNotIn("Chromium", result.stderr)
@@ -280,9 +307,9 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertTrue((self.home / ".local/bin/swayshellctl").is_symlink())
 
     def test_optional_btop_accepts_enter_from_tty(self):
-        self.foot()
+        self.floating_terminal()
         for name in ("quickshell", "sway", "git", "chromium", "flatpak",
-                     "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar"):
+                     "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar", "mousepad", "imv", "mpv", "xdg-mime"):
             self.stub(name)
         status, output = self.run_in_terminal(self.install_script, b"\n")
         self.assertEqual(status, 0, output)
@@ -344,10 +371,7 @@ class InstallerPackagesTests(unittest.TestCase):
                     self.assertFalse((self.home / ".local/bin/swayshellctl").exists())
 
     def test_yes_installs_optional_thunar_group_inside_foot(self):
-        self.foot()
-        self.env["SWAYSOCK"] = str(self.home / "sway.sock")
-        os.mknod(self.env["SWAYSOCK"], stat.S_IFSOCK | 0o600)
-        self.stub("swaymsg", 'printf "swaymsg <%s>\\n" "$@" >> "$LOG"\n')
+        self.floating_terminal()
         for name in ("quickshell", "sway", "git", "chromium-browser", "flatpak", "btop",
                      "bluetoothctl", "wlsunset", "fastfetch", "fzf"):
             self.stub(name)
@@ -355,6 +379,9 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         log = self.log.read_text()
         self.assertIn("dnf <Thunar>\ndnf <gvfs>\ndnf <papirus-icon-theme>", log)
+        self.assertIn("dnf <mousepad>\ndnf <xdg-utils>", log)
+        self.assertIn("dnf <imv>", log)
+        self.assertIn("dnf <mpv>", log)
         self.assertTrue(log.startswith(
             'swaymsg <-q>\nswaymsg <for_window [app_id="^swayshell-maintenance$"] floating enable>\n'
             'foot <-a>\nfoot <swayshell-maintenance>\nfoot <-->\n'
@@ -362,9 +389,10 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertNotIn("Chromium", result.stderr)
         self.assertNotIn("[S/n]", result.stderr)
 
-    def test_missing_foot_installs_directly_only_after_confirmation(self):
+    def test_missing_foot_can_be_installed_in_the_current_terminal(self):
         for name in ("quickshell", "sway", "git", "chromium", "flatpak", "btop",
-                     "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar"):
+                     "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar",
+                     "mousepad", "imv", "mpv", "xdg-mime"):
             self.stub(name)
         script = self.install_script
         for answer in (b"n\n", b"\x04"):
@@ -375,10 +403,40 @@ class InstallerPackagesTests(unittest.TestCase):
 
         status, output = self.run_in_terminal(script, b"\n")
         self.assertEqual(status, 0, output)
-        log = self.log.read_text()
-        self.assertTrue(log.startswith("sudo </usr/bin/dnf>\n"))
-        self.assertIn("dnf <install>\ndnf <foot>\n", log)
-        self.assertTrue((self.bin / "foot").is_file())
+        self.assertIn("dnf <foot>", self.log.read_text())
+        self.assertTrue((self.bin / "foot").exists())
+
+    def test_install_yes_skips_packages_without_a_terminal_or_sway(self):
+        for name in ("quickshell", "sway", "git"):
+            self.stub(name)
+        result = self.install("--yes")
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.log.exists())
+
+    def test_default_app_seeding_uses_configured_language_then_lang(self):
+        for name in ("quickshell", "sway", "foot", "git", "chromium", "flatpak", "btop",
+                     "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar",
+                     "mousepad", "imv", "mpv", "xdg-mime"):
+            self.stub(name)
+        (self.bin / "python3").unlink()
+        self.stub("python3", 'if [[ $2 == */default_apps.py ]]; then\n'
+                  '  shift 2; printf "%s\\n" "$@" >> "$LOG"; exit 0\nfi\n'
+                  f'exec {shlex.quote(sys.executable)} "$@"\n')
+        config = self.home / ".config/swayshell/config.json"
+        config.parent.mkdir(parents=True)
+        for settings, locale, expected in (('{"lang":"en"}', "es_ES.UTF-8", "en"),
+                                            ('{"lang":"es"}', "en_US.UTF-8", "es"),
+                                            ("{}", "en_US.UTF-8", "en"),
+                                            ("{}", "fr_FR.UTF-8", "es")):
+            with self.subTest(settings=settings, locale=locale):
+                self.log.unlink(missing_ok=True)
+                config.write_text(settings)
+                self.env["LANG"] = locale
+                result = self.install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.log.read_text().splitlines(),
+                                 ["seed", expected, "editor", "seed", expected, "images",
+                                  "seed", expected, "video"])
 
     def test_dry_run_can_list_python_without_a_translator(self):
         for name in ("quickshell", "sway", "foot", "git"):

@@ -8,6 +8,7 @@ Item {
     property string detail: ""
     property string icon: ""
     property url iconSource: ""
+    readonly property bool hasLeadingIcon: icon !== "" || leadingImage.status === Image.Ready
     property string detailIcon: ""
     property string contextLabel: ""
     property bool unavailable: false
@@ -75,7 +76,7 @@ Item {
         id: title
 
         anchors.left: leadingGlyph.right
-        anchors.leftMargin: row.menuStyle ? Theme.spacing : row.icon ? Theme.spacing / 2 : 0
+        anchors.leftMargin: !row.hasLeadingIcon ? 0 : row.menuStyle ? Theme.spacing : Theme.spacing / 2
         anchors.right: subtitle.left
         anchors.rightMargin: row.menuStyle ? Theme.menuRowInset : Theme.spacing
         anchors.verticalCenter: parent.verticalCenter
