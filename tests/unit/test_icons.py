@@ -76,7 +76,7 @@ class IconTests(unittest.TestCase):
             ("auto", "", ["DejaVu Sans"], False, "DejaVu Sans"),
             ("nerd", "", ["Noto Sans Symbols 2"], False, "Noto Sans Symbols 2"),
             ("auto", "", ["Symbola"], False, "Symbola"),
-            ("auto", "", ["omarchy", "Liberation Sans"], False, "sans-serif"),
+            ("auto", "", ["Liberation Mono", "Liberation Sans"], False, "sans-serif"),
         ]
         result = subprocess.run(  # noqa: S603 - resolved node, fixed local evaluator
             [shutil.which("node"), "-e", script], text=True, capture_output=True, check=True,
@@ -96,12 +96,12 @@ class IconTests(unittest.TestCase):
             ["", ["Cascadia Mono NF ExtraLight", "Cascadia Mono NF", "Cascadia Mono NF SemiBold"], "Cascadia Mono NF"],
             ["Cascadia Mono NF", ["Cascadia Mono NF", "Symbols Nerd Font Mono"], "Cascadia Mono NF"],
             ["", ["Symbols Nerd Font Mono"], "Symbols Nerd Font Mono"],
-            # omarchy is not a Nerd family: never selected, not even when requested.
-            ["", ["Symbols Nerd Font Mono", "omarchy"], "Symbols Nerd Font Mono"],
-            ["", ["omarchy", "DejaVu Sans"], ""],
-            ["omarchy", ["omarchy"], ""],
-            ["omarchy", ["omarchy", "Symbols Nerd Font Mono"], "Symbols Nerd Font Mono"],
-            ["omarchy", ["Symbols Nerd Font Mono"], "Symbols Nerd Font Mono"],
+            # A requested plain font still falls back to an installed Nerd Font.
+            ["", ["Symbols Nerd Font Mono", "Liberation Mono"], "Symbols Nerd Font Mono"],
+            ["", ["Liberation Mono", "DejaVu Sans"], ""],
+            ["Liberation Mono", ["Liberation Mono"], ""],
+            ["Liberation Mono", ["Liberation Mono", "Symbols Nerd Font Mono"], "Symbols Nerd Font Mono"],
+            ["Liberation Mono", ["Symbols Nerd Font Mono"], "Symbols Nerd Font Mono"],
             # Strict family pattern: "Nerd Font" words, or " NF"/" NFM"/" NFP" optionally
             # followed by style words ("NF Semibold").
             ["", ["Nerd Font"], "Nerd Font"],
@@ -117,10 +117,10 @@ class IconTests(unittest.TestCase):
             ["", ["Hack NF Semibold", "Some Nerd Font"], "Some Nerd Font"],
             ["", ["Fantasque Sans Mono", "Hack NFM"], "Hack NFM"],
             ["Nerd Fontastic", ["Nerd Fontastic", "DejaVu Sans"], ""],
-            ["JetBrainsMono Nerd Font", ["DejaVu Sans", "JetBrainsMono Nerd Font", "omarchy"], "JetBrainsMono Nerd Font"],
+            ["JetBrainsMono Nerd Font", ["DejaVu Sans", "JetBrainsMono Nerd Font", "Liberation Mono"], "JetBrainsMono Nerd Font"],
             ["", ["Noto Sans", "CaskaydiaMono NF", "JetBrainsMono Nerd Font"], "JetBrainsMono Nerd Font"],
             ["DejaVu Sans", ["DejaVu Sans", "CaskaydiaMono NF"], "CaskaydiaMono NF"],
-            ["CaskaydiaMono NF", ["omarchy", "CaskaydiaMono NF"], "CaskaydiaMono NF"],
+            ["CaskaydiaMono NF", ["Liberation Mono", "CaskaydiaMono NF"], "CaskaydiaMono NF"],
         ]
         script = functions + """
             const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));

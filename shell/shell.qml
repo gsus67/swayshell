@@ -13,7 +13,7 @@ ShellRoot {
 
     property var runtime: ({
         lang: "es",
-        bar: {position: "top", height: 26, margin: 4, look: "omarchy", style: "plano", dragReorder: true},
+        bar: {position: "top", height: 26, margin: 4, look: "swayshell", style: "plano", dragReorder: true},
         layout: Resolved.emptyLayout(),
         modules: {}
     })

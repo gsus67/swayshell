@@ -98,12 +98,10 @@ tenías `theme.json`, puedes renombrarlo a `palette.json`. Se sigue leyendo
 Con `"theme": {"source": "builtin"}` se usa directamente la paleta de fábrica,
 cuyo fondo por defecto es negro puro (`base` `#e6000000`, `surface` `#141414`).
 
-En **Apariencia → Origen del tema**, selecciona **Omarchy** para importar sus
-colores en vivo. También puedes usar `swayshellctl appearance theme.source omarchy`.
-La integración está desactivada de fábrica. Solo esa opción consulta
-`omarchy/current/theme/colors.toml` en `$XDG_STATE_HOME` (por defecto
-`~/.local/state`) o en `~/.config`. Para volver a la paleta propia, selecciona
-**Fichero de swayshell**. El antiguo nombre `"catppuccin-mocha"` usa la paleta propia.
+En **Apariencia → Origen del tema**, elige **Fichero de swayshell** o
+**Predeterminada**. También puedes usar `swayshellctl appearance theme.source builtin`
+para seleccionar la paleta de fábrica. El antiguo nombre `"catppuccin-mocha"`
+usa la paleta propia.
 
 `bar.panelMode` selecciona la paleta base `dark` (predeterminada) o `light`.
 En modo claro, el fondo de la barra usa el color elegido con opacidad completa.
@@ -132,7 +130,7 @@ colores actualizados o para recuperar los anteriores tras desinstalar.
   estado y cabeceras de listas. Según la luminosidad del color base, el helper
   escribe `gtk-application-prefer-dark-theme` en los `settings.ini` y ejecuta
   `gsettings set org.gnome.desktop.interface color-scheme` (si falta, se omite).
-- El lector de paleta valida campos y permite el subconjunto de TOML usado por Omarchy.
+- El lector de paleta valida los colores y los ajustes de `palette.json`.
 - El resolvedor de módulos coloca las pastillas en las secciones que ya usa el arrastre.
 - El script de Sway valida cada RGB antes de escribir comandos en el bloque que retira el instalador.
 

@@ -163,23 +163,23 @@ ShellRoot {
         interval: 100; running: true
         onTriggered: {
             Theme.palette = {base: "#112233", accent: "#445566", warning: "#faaa11"};
-            const omarchy = snapshot();
+            const swayLook = snapshot();
             Theme.barLook = "catppuccin";
             const catppuccin = snapshot();
             Theme.panelMode = "light";
             Theme.accentChoice = "#123456";
             const light = snapshot();
-            Theme.barLook = "omarchy";
+            Theme.barLook = "swayshell";
             Theme.barOpacity = 0;
             Theme.barColor = "#00000000";
-            const lightOmarchy = snapshot();
+            const lightSwayLook = snapshot();
             Theme.background = {mode: "transparent", color: "auto"};
             const lightFlat = snapshot();
             Theme.barStyle = "gotas";
             Theme.background = {mode: "glass", color: "auto"};
             const lightGotas = snapshot();
             Theme.background = {mode: "transparent", color: "black"};
-            console.log("RESULT " + JSON.stringify([omarchy, catppuccin, light, lightOmarchy, lightFlat, lightGotas, snapshot()]));
+            console.log("RESULT " + JSON.stringify([swayLook, catppuccin, light, lightSwayLook, lightFlat, lightGotas, snapshot()]));
             Qt.quit();
         }
     }
@@ -197,29 +197,29 @@ ShellRoot {
             self.assertEqual(result.returncode, 0, output)
             self.assertNotIn("WARN", output)
             payload = next(line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line)
-            omarchy, catppuccin, light, light_omarchy, light_flat, light_gotas, light_black = json.loads(payload)
-            self.assertTrue(omarchy["flat"])
-            self.assertEqual((omarchy["bar"], omarchy["status"], omarchy["clock"]), (0, 21, 0))
-            self.assertEqual(omarchy["font"], "monospace")
-            self.assertEqual(omarchy["mark"], [True, 10, 10, "#445566"])
-            self.assertAlmostEqual(omarchy["inactive"], 0.60)
-            self.assertEqual(omarchy["defaultInk"], catppuccin["defaultInk"])
-            self.assertEqual(omarchy["urgentInk"], "#faaa11")
-            self.assertFalse(omarchy["urgentMarker"])
-            self.assertEqual(omarchy["urgentOpacity"], 1)
-            self.assertEqual(omarchy["customInk"], "#f12345")
+            sway_look, catppuccin, light, light_sway_look, light_flat, light_gotas, light_black = json.loads(payload)
+            self.assertTrue(sway_look["flat"])
+            self.assertEqual((sway_look["bar"], sway_look["status"], sway_look["clock"]), (0, 21, 0))
+            self.assertEqual(sway_look["font"], "monospace")
+            self.assertEqual(sway_look["mark"], [True, 10, 10, "#445566"])
+            self.assertAlmostEqual(sway_look["inactive"], 0.60)
+            self.assertEqual(sway_look["defaultInk"], catppuccin["defaultInk"])
+            self.assertEqual(sway_look["urgentInk"], "#faaa11")
+            self.assertFalse(sway_look["urgentMarker"])
+            self.assertEqual(sway_look["urgentOpacity"], 1)
+            self.assertEqual(sway_look["customInk"], "#f12345")
             self.assertFalse(catppuccin["flat"])
             self.assertEqual(catppuccin["bar"], 1)
             self.assertFalse(catppuccin["mark"][0])
             self.assertEqual(catppuccin["inactive"], 1)
-            self.assertEqual(omarchy["panel"], ["#445566", 28, "#112233"])
+            self.assertEqual(sway_look["panel"], ["#445566", 28, "#112233"])
             self.assertEqual(catppuccin["panel"], ["#445566", 28, "#112233"])
             self.assertEqual(light["panel"], ["#123456", 28, "#f8fafc"])
             self.assertNotEqual(light["defaultInk"], catppuccin["defaultInk"])
             self.assertEqual(light["font"], "monospace")
-            self.assertTrue(light_omarchy["flat"])
-            self.assertEqual((light_omarchy["bar"], light_omarchy["barColor"]), (1, light["barColor"]))
-            self.assertGreaterEqual(light_omarchy["barContrast"], 4.5)
+            self.assertTrue(light_sway_look["flat"])
+            self.assertEqual((light_sway_look["bar"], light_sway_look["barColor"]), (1, light["barColor"]))
+            self.assertGreaterEqual(light_sway_look["barContrast"], 4.5)
             self.assertTrue(light_flat["flat"])
             self.assertFalse(light_gotas["flat"])
             for variant in (light_flat, light_gotas):

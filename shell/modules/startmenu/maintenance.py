@@ -240,33 +240,23 @@ def arch_manager(*, stable=False):
     repos = set(probe(PACMAN_CONF, "--repo-list").split())
     if not repos:
         return ""
-    vendor = supported_arch_vendor()
-    allowed = (ARCH_STABLE_REPOS if stable else ARCH_REPOS) | ({"omarchy"} if vendor else set())
+    allowed = ARCH_STABLE_REPOS if stable else ARCH_REPOS
     if not ({"core", "extra"} <= repos <= allowed):
         return "arch-external"
     # pacman-conf resolves Includes and reports package and database signature levels separately.
     policy = probe(PACMAN_CONF, "--verbose", "SigLevel", "XferCommand")
     global_settings = {line.rstrip() for line in policy.splitlines()}
-    required = ARCH_REQUIRED_SIGLEVEL
-    allowed_signatures = ARCH_SIGLEVEL
-    if vendor:
-        allowed_signatures = ARCH_SIGLEVEL | {"SigLevel = DatabaseOptional"}
-        if "SigLevel = DatabaseOptional" in global_settings:
-            required = (ARCH_REQUIRED_SIGLEVEL - {"SigLevel = DatabaseRequired"}) | {"SigLevel = DatabaseOptional"}
-    if not required <= global_settings <= allowed_signatures | {"XferCommand ="}:
+    if not ARCH_REQUIRED_SIGLEVEL <= global_settings <= ARCH_SIGLEVEL | {"XferCommand ="}:
         return "arch-external"
     for repo in sorted(repos):
         settings = set(probe(PACMAN_CONF, "--repo", repo, "--verbose", "Server", "CacheServer", "SigLevel").splitlines())
         # A repository without SigLevel output inherits the global policy.
         signatures = {line for line in settings if line.startswith("SigLevel = ")}
-        if signatures and not required <= signatures <= allowed_signatures:
+        if signatures and not ARCH_REQUIRED_SIGLEVEL <= signatures <= ARCH_SIGLEVEL:
             return "arch-external"
         sources = settings - signatures
-        mirrors = {f"https://geo.mirror.pkgbuild.com/{repo}/os/x86_64"}
-        if vendor:
-            mirrors = ({"https://pkgs.omarchy.org/stable/x86_64"} if repo == "omarchy" else
-                       mirrors | {f"https://stable-mirror.omarchy.org/{repo}/os/x86_64"})
-        if not sources or any(line.rstrip("/") not in {f"Server = {mirror}" for mirror in mirrors} for line in sources):
+        mirror = f"Server = https://geo.mirror.pkgbuild.com/{repo}/os/x86_64"
+        if not sources or any(line.rstrip("/") != mirror for line in sources):
             return "arch-external"
     return "arch"
 
@@ -276,10 +266,6 @@ def os_release():
         return platform.freedesktop_os_release()
     except OSError:
         return {}
-
-
-def supported_arch_vendor():
-    return os_release().get("ID") == "omarchy"
 
 
 def distribution():
@@ -339,7 +325,6 @@ def capabilities():
         "component_install": foot and available(SUDO) and package_context(True) is not None,
         "recommended_apps": {role: {"name": name, "ids": ids} for role, (_, name, ids) in RECOMMENDED.items()},
         "ai": {name: ai_status(name) for name in AI_TOOLS},
-        "ai_icons": ai_icons(),
         "web_browser": bool(web_browser()),
     }
 
@@ -384,8 +369,7 @@ def package_context(installing):
             return PACMAN, ()
         if arch_manager(stable=True) == "arch":
             repos = tuple(sorted(set(probe(PACMAN_CONF, "--repo-list").split())))
-            allowed = ARCH_STABLE_REPOS | ({"omarchy"} if supported_arch_vendor() else set())
-            if {"core", "extra"} <= set(repos) <= allowed:
+            if {"core", "extra"} <= set(repos) <= ARCH_STABLE_REPOS:
                 return PACMAN, repos
     return None
 
@@ -1332,17 +1316,6 @@ def ai_status(name):
     if installer == "script" and not all(map(available, (CURL, BASH))):
         return "startmenu.ai_script_tools_missing"
     return ""
-
-
-def ai_icons(root=Path("/usr/share/omarchy/shell/plugins/agents/assets")):
-    icons = {}
-    for name in AI_TOOLS:
-        provider = {"antigravity": "agy", "chatgpt": "codex"}.get(name, name)
-        for variant in (provider, f"{provider}-light"):
-            path = root / f"{variant}.svg"
-            if path.is_file():
-                icons.setdefault(name, {})["light" if variant.endswith("-light") else "standard"] = path.as_uri()
-    return icons
 
 
 def confirm_ai_install(name):

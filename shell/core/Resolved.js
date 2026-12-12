@@ -20,18 +20,6 @@ function opacity(value) {
         ? value : 1;
 }
 
-function omarchyColors(value) {
-    const colors = {};
-    if (object(value)) {
-        for (const key of ["foreground", "accent"]) {
-            const color = value[key];
-            if (rgbColor(color))
-                colors[key] = color;
-        }
-    }
-    return colors;
-}
-
 function paletteOverrides(text) {
     const palette = {};
     if (text.length > 65536)
@@ -54,26 +42,6 @@ function paletteOverrides(text) {
             palette.spacing = data.spacing;
     } catch (error) {
         // An invalid edit or missing file uses the bundled palette.
-    }
-    return palette;
-}
-
-function omarchyPalette(text) {
-    if (text.length > 65536)
-        return {};
-    const keys = {background: "base", color0: "surface", foreground: "text", color15: "muted",
-                  accent: "accent", color3: "warning", color1: "critical"};
-    const seen = Object.create(null);
-    const palette = {};
-    for (const line of text.split("\n")) {
-        if (/^[ \t\r]*(?:#.*)?$/.test(line))
-            continue;
-        const match = /^[ \t]*([a-zA-Z0-9_-]+)[ \t]*=[ \t]*(['"])(#[0-9a-fA-F]{6})\2[ \t]*(?:#[^\r]*)?\r?$/.exec(line);
-        if (!match || own(seen, match[1]))
-            return {};
-        seen[match[1]] = true;
-        if (own(keys, match[1]))
-            palette[keys[match[1]]] = match[3];
     }
     return palette;
 }
@@ -125,13 +93,14 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
     const bar = candidate.bar;
     // Old resolved files remain usable until the next apply.
     const legacyStyle = ["islands", "flat"].includes(bar.style) || ["color", "opacity"].some(key => own(bar, key));
-    const look = own(bar, "look") ? bar.look : (legacyStyle ? "catppuccin" : "omarchy");
+    const look = own(bar, "look") ? bar.look : (legacyStyle ? "catppuccin" : "swayshell");
     const style = own(bar, "style") ? bar.style : "islands";
     const iconSet = own(bar, "iconSet") ? bar.iconSet : "unicode";
     const iconFont = own(bar, "iconFont") ? bar.iconFont : "";
     const panelMode = own(bar, "panelMode") ? bar.panelMode : "dark";
     const accent = own(bar, "accent") ? bar.accent : "auto";
-    const source = own(candidate, "themeSource") ? candidate.themeSource : "";
+    const hasThemeSource = own(candidate, "themeSource");
+    const source = hasThemeSource ? candidate.themeSource : "swayshell";
     const background = bar.background;
     const validBackground = object(background) && ["transparent", "glass", "solid"].includes(background.mode)
         && (["auto", "black"].includes(background.color) || rgbColor(background.color))
@@ -141,11 +110,11 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
     if (!modeValid) warn("config.panel_mode_fallback");
     if (!accentValid) warn("config.accent_fallback");
     if ((bar.position !== "top" && bar.position !== "bottom")
-        || (look !== "omarchy" && look !== "catppuccin")
+        || typeof look !== "string"
         || (iconSet !== "unicode" && iconSet !== "nerd" && iconSet !== "auto")
         || !fontName(iconFont)
         || !["plano", "gotas", "islands", "flat"].includes(style)
-        || !["", "swayshell", "omarchy", "builtin"].includes(source)
+        || typeof source !== "string"
         || (own(bar, "background") && !validBackground)
         || (own(bar, "groups") && !validGroups(bar.groups))
         || !Number.isInteger(bar.height) || bar.height < 24 || bar.height > 96
@@ -201,10 +170,10 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
         return null;
     return {
         version: 1, revision: candidate.revision, theme: candidate.theme, lang: language(candidate.lang),
-        themeSource: source || undefined,
+        themeSource: hasThemeSource ? (source === "builtin" ? source : "swayshell") : undefined,
         bar: {
-            position: bar.position, height: bar.height, margin: bar.margin, look: look, style: style, iconSet: iconSet,
-            omarchyColors: omarchyColors(bar.omarchyColors),
+            position: bar.position, height: bar.height, margin: bar.margin,
+            look: look === "catppuccin" ? look : "swayshell", style: style, iconSet: iconSet,
             background: validBackground ? background : undefined,
             groups: bar.groups,
             iconFont: iconFont,

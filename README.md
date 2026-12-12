@@ -155,7 +155,7 @@ Consulta [la guía para crear e instalar un módulo](docs/MODULOS.md#crear-e-ins
 
 **PLANIFICADO.** Estas ampliaciones están pendientes de implementación.
 
-- Organizar el menú de inicio por categorías al estilo de Omarchy.
+- Organizar el menú de inicio por categorías.
 - Unificar el tema y la apariencia de la barra, los paneles y los menús.
 - Ampliar la gestión de red desde el panel.
 - Incorporar una sección Gaming con vías oficiales de instalación.

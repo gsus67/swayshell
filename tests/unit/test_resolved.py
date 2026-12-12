@@ -28,8 +28,7 @@ class ResolvedTests(unittest.TestCase):
 
     def candidate(self):
         return {"version": 1, "revision": "new", "theme": {}, "lang": "es",
-                "bar": {"position": "top", "height": 26, "margin": 4, "look": "omarchy", "style": "islands",
-                        "omarchyColors": {},
+                "bar": {"position": "top", "height": 26, "margin": 4, "look": "swayshell", "style": "islands",
                         "opacity": 1, "panelOpacity": 1, "color": "", "iconSet": "unicode", "iconFont": "",
                         "dragReorder": True, "panelMode": "dark", "accent": "auto"},
                 "layout": {"left": [["clock"]], "center-left": [], "center": [],
@@ -43,7 +42,7 @@ class ResolvedTests(unittest.TestCase):
 
     def test_live_theme_and_background_are_validated(self):
         value = self.candidate()
-        value["themeSource"] = "omarchy"
+        value["themeSource"] = "builtin"
         value["bar"].update(style="gotas", groups=[["clock"]])
         for mode in ("transparent", "glass", "solid"):
             value["bar"]["background"] = {"mode": mode, "color": "black"}
@@ -57,19 +56,16 @@ class ResolvedTests(unittest.TestCase):
         self.assertIsNone(self.sanitize(value))
         value["bar"]["groups"] = [["clock\n"]]
         self.assertIsNone(self.sanitize(value))
-        value["bar"]["groups"] = []
-        value["themeSource"] = "local"
-        self.assertIsNone(self.sanitize(value))
 
-    def test_live_palette_parsers_reject_invalid_colors_and_markup(self):
+    def test_unknown_theme_source_falls_back_without_discarding_the_runtime(self):
+        for source in ("legacy", "", "../builtin"):
+            with self.subTest(source=source):
+                value = {**self.candidate(), "themeSource": source}
+                self.assertEqual(self.sanitize(value), {**value, "themeSource": "swayshell"})
+
+    def test_live_palette_parser_rejects_invalid_colors_and_markup(self):
         self.assertEqual(self.sanitize('{"text":"#Aa1234","base":"#12345600","font":"<i>test</i>"}',
                                        "paletteOverrides"), {"text": "#Aa1234"})
-        self.assertEqual(self.sanitize('background = "#123456" # valid\r\ncolor1 = \'#abcdef\'',
-                                       "omarchyPalette"), {"base": "#123456", "critical": "#abcdef"})
-        for content in ('[colors]\nbackground = "#123456"', 'foreground = "#aaaaaa"; exec id',
-                        'accent = "#123456"\naccent = "#000000"'):
-            with self.subTest(content=content):
-                self.assertEqual(self.sanitize(content, "omarchyPalette"), {})
 
     def test_appearance_defaults_and_invalid_values_leave_the_layout_intact(self):
         value = self.candidate()
@@ -127,29 +123,34 @@ class ResolvedTests(unittest.TestCase):
                 self.assertIs(actual["bar"]["dragReorder"], True)
                 self.assertEqual(actual["modules"], value["modules"])
 
-    def test_look_and_omarchy_colors_are_sanitized(self):
+    def test_unknown_look_falls_back_without_discarding_the_runtime(self):
         value = self.candidate()
-        value["bar"].update(look="catppuccin", omarchyColors={
-            "foreground": "#aabbcc", "accent": "red", "background": "#112233",
-        })
-        bar = self.sanitize(value)["bar"]
-        self.assertEqual(bar["look"], "catppuccin")
-        self.assertEqual(bar["omarchyColors"], {"foreground": "#aabbcc"})
         value["bar"]["look"] = "other"
-        self.assertIsNone(self.sanitize(value))
+        self.assertEqual(self.sanitize(value), self.candidate())
+        value["bar"]["look"] = "catppuccin"
+        self.assertEqual(self.sanitize(value), value)
+
+    def test_bar_look_and_theme_source_require_strings(self):
+        for invalid in (None, True, 1, [], {}):
+            with self.subTest(value=invalid):
+                value = {**self.candidate(), "themeSource": invalid}
+                self.assertIsNone(self.sanitize(value))
+                value = self.candidate()
+                value["bar"]["look"] = invalid
+                self.assertIsNone(self.sanitize(value))
 
     def test_legacy_runtime_style_selects_catppuccin_without_explicit_look(self):
         value = self.candidate()
         for key in ("look", "style", "color", "opacity"):
             del value["bar"][key]
-        self.assertEqual(self.sanitize(value)["bar"]["look"], "omarchy")
+        self.assertEqual(self.sanitize(value)["bar"]["look"], "swayshell")
         for key, option in (("style", "islands"), ("color", "#112233"), ("opacity", 1)):
             with self.subTest(key=key):
                 legacy = {**value, "bar": {**value["bar"], key: option}}
                 bar = self.sanitize(legacy)["bar"]
                 self.assertEqual((bar["look"], bar[key]), ("catppuccin", option))
-                legacy["bar"]["look"] = "omarchy"
-                self.assertEqual(self.sanitize(legacy)["bar"]["look"], "omarchy")
+                legacy["bar"]["look"] = "swayshell"
+                self.assertEqual(self.sanitize(legacy)["bar"]["look"], "swayshell")
 
     def test_bar_styles_survive_sanitization(self):
         for style in ("islands", "flat"):

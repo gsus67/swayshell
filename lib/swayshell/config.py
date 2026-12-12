@@ -13,7 +13,6 @@ import shutil
 import stat
 import sys
 import tempfile
-import tomllib
 
 from .i18n import DEFAULT_LANGUAGE, LANGUAGES, normalize_language, t, using_language
 
@@ -23,11 +22,9 @@ RETIRED_MODULES = {"about", "settings"}
 ID_PATTERN = re.compile(r"[a-z][a-z0-9-]{0,63}")
 COLOR_PATTERN = re.compile(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?")
 RGB_PATTERN = re.compile(r"#[0-9a-fA-F]{6}")
-TOML_COLOR_LINE = re.compile(
-    r"""[ \t]*([a-zA-Z0-9_-]+)[ \t]*=[ \t]*(['"])(#[0-9a-fA-F]{6})\2[ \t]*(?:#[^\r]*)?\r?"""
-)
 DEFAULT_THEME = "catppuccin-mocha"
-THEME_SOURCES = ("swayshell", "builtin", "omarchy")
+THEME_SOURCES = ("swayshell", "builtin")
+PALETTE_COLOR_KEYS = ("base", "surface", "text", "muted", "accent", "warning", "critical")
 APPEARANCE_KEYS = ("panelMode", "accent", "theme.source", "style", "background.mode", "background.color", "groups")
 PANEL_MODES = ("dark", "light")
 ICON_SETS = ("auto", "unicode", "nerd")
@@ -172,50 +169,8 @@ def palette_text(path):
         return ""
 
 
-def omarchy_colors(path):
-    """Preserve palette import for configurations with a legacy theme name."""
-    try:
-        colors = tomllib.loads(palette_text(path))
-    except (ValueError, RecursionError):
-        return {}
-    return {key: colors[key] for key in ("foreground", "accent")
-            if isinstance(colors.get(key), str) and RGB_PATTERN.fullmatch(colors[key])}
-
-
-def parse_palette_toml(text):
-    """Accept only flat, quoted RGB assignments and comments."""
-    values = {}
-    for line in text.split("\n"):
-        if re.fullmatch(r"[ \t\r]*(?:#.*)?", line):
-            continue
-        match = TOML_COLOR_LINE.fullmatch(line)
-        if not match or match[1] in values:
-            return {}
-        values[match[1]] = match[3]
-    return values
-
-
-OMARCHY_PALETTE_KEYS = {
-    "background": "base", "color0": "surface", "foreground": "text", "color15": "muted",
-    "accent": "accent", "color3": "warning", "color1": "critical",
-}
-
-
-def omarchy_palette_paths():
-    relative = "current/theme/colors.toml"
-    return (xdg_dir("XDG_STATE_HOME", ".local/state").with_name("omarchy") / relative,
-            Path.home() / ".config/omarchy" / relative)
-
-
 def palette_overrides(source, config_dir):
     if source == "builtin":
-        return {}
-    if source == "omarchy":
-        for path in omarchy_palette_paths():
-            colors = parse_palette_toml(palette_text(path))
-            palette = {target: colors[key] for key, target in OMARCHY_PALETTE_KEYS.items() if key in colors}
-            if palette:
-                return palette
         return {}
     try:
         colors = json.loads(palette_text(config_dir / "palette.json") or palette_text(config_dir / "theme.json"))
@@ -223,7 +178,7 @@ def palette_overrides(source, config_dir):
         return {}
     if not isinstance(colors, dict):
         return {}
-    return {key: colors[key] for key in OMARCHY_PALETTE_KEYS.values()
+    return {key: colors[key] for key in PALETTE_COLOR_KEYS
             if isinstance(colors.get(key), str) and RGB_PATTERN.fullmatch(colors[key])}
 
 
@@ -328,12 +283,14 @@ def validate_config(data, defaults=None):
     if isinstance(theme, dict):
         theme = object_fields(theme, {"source"}, "theme")
         source = theme.get("source", "swayshell")
-        if source not in THEME_SOURCES:
+        if not isinstance(source, str):
             raise ConfigError(t("config.theme_source"))
+        if source not in THEME_SOURCES:
+            source = "swayshell"
         theme = {"source": source}
     else:
         theme = identifier(theme)
-    bar = {"position": "top", "height": 26, "margin": 4, "look": "omarchy", "style": "islands",
+    bar = {"position": "top", "height": 26, "margin": 4, "look": "swayshell", "style": "islands",
            "opacity": 1.0, "panelOpacity": 1.0, "iconSet": "auto", "iconFont": "",
            "dragReorder": True, "panelMode": "dark", "accent": "auto"}
     default_bar = defaults.get("bar", {})
@@ -355,8 +312,10 @@ def validate_config(data, defaults=None):
     bar.update(requested_bar)
     if bar["position"] not in ("top", "bottom"):
         raise ConfigError(t("config.bar_position"))
-    if bar["look"] not in ("omarchy", "catppuccin"):
+    if not isinstance(bar["look"], str):
         raise ConfigError(t("config.bar_look"))
+    if bar["look"] not in ("swayshell", "catppuccin"):
+        bar["look"] = "swayshell"
     if bar["style"] not in ("plano", "gotas", "islands", "flat"):
         raise ConfigError(t("config.bar_style"))
     if "background" in bar:

@@ -66,7 +66,7 @@ FocusScope {
     ]
     readonly property var choices: ({
         accents: {key: "accent", icon: "palette", options: Theme.accentOptions},
-        source: {key: "theme.source", icon: "theme-source", options: ["swayshell", "builtin", "omarchy"]},
+        source: {key: "theme.source", icon: "theme-source", options: ["swayshell", "builtin"]},
         style: {key: "style", icon: "bar-style", options: ["plano", "gotas"]},
         bgmode: {key: "background.mode", icon: "background-mode", options: ["transparent", "glass", "solid"]},
         bgcolor: {key: "background.color", icon: "background-color", options: ["auto", "black"]}
@@ -100,14 +100,11 @@ FocusScope {
         "install-flatpak": flatpakEntries,
         "install-gaming": installGames,
         ai: Object.keys(maintenanceData.ai ?? {}).filter(id => maintenanceData.ai[id] !== "startmenu.ai_dnf_required"
-            && maintenanceData.ai[id] !== "startmenu.ai_arch_unsupported").map(id => {
-                const logos = maintenanceData.ai_icons?.[id];
-                return Object.assign(item(id, "startmenu.ai_" + id, "", ""), {
+            && maintenanceData.ai[id] !== "startmenu.ai_arch_unsupported").map(id =>
+                Object.assign(item(id, "startmenu.ai_" + id, "", ""), {
                     glyph: ({antigravity: "A", claude: "C", grok: "G", codex: "X", hermes: "H", chatgpt: "O"})[id],
-                    iconFile: (Theme.light ? logos?.light : "") || logos?.standard || logos?.light || "",
                     detail: maintenanceData.ai[id] === "installed" ? I18n.t("startmenu.ai_installed") : ""
-                });
-            }),
+                })),
         compatibility: [
             ...(nativeInstaller || maintenanceData.wine ? [Object.assign(
                 item("run-exe", "startmenu.game_run_exe", "run-exe", "Run Windows exe msi"),
@@ -152,7 +149,7 @@ FocusScope {
         appearance: [
             item("mode", "startmenu.theme", "nightlight", "Theme Light Dark Claro Oscuro"),
             item("accents", "startmenu.accent", "palette", "Accent", true),
-            item("source", "startmenu.theme_source", "theme-source", "Theme source default builtin Omarchy", true),
+            item("source", "startmenu.theme_source", "theme-source", "Theme source swayshell default builtin", true),
             item("style", "startmenu.bar_style", "bar-style", "Bar style flat pills", true),
             item("bgmode", "startmenu.background_mode", "background-mode", "Bar background transparent glass solid", true),
             item("bgcolor", "startmenu.background_color", "background-color", "Background color", true),
@@ -864,7 +861,7 @@ FocusScope {
                         || (entry.id === "mode" && entry.page === "appearance")
                     switchChecked: entry.module ? configuration.checked(entry.module) : Theme.light
                     icon: entry.glyph ?? Icons.glyph(entry.icon ?? "")
-                    iconSource: entry.iconFile || apps.iconSource(entry.iconName ?? "")
+                    iconSource: apps.iconSource(entry.iconName ?? "")
                     plainDetail: !!entry.displayOnly
                     detail: {
                         if (entry.detail) return entry.detail;
