@@ -294,13 +294,16 @@ class NetworkRunnerTests(unittest.TestCase):
                 const state = {
                     Model: model, moduleEnabled: true, available: false, wifiEnabled: false,
                     statusKey: '', reportedState: '', errorKey: '', devices: [], networks: [], profiles: [],
-                    wiredProfiles: [], connectionDetails: [], activeHotspot: null, hotspotShareable: false,
+                    wiredProfiles: [], activeWifiProfiles: [], connectionDetails: [], activeHotspot: null, hotspotShareable: false,
                     hotspotCredentials: null,
                     startingHotspot: null, pendingIpv4: null, pendingGlobalDns: null, qrSvg: '', qrProcess: {input: ''},
                     globalDnsApplied: (mode, custom) => globalDnsAppliedEvents.push({mode, custom}),
                     globalDnsAppliedEvents,
+                    ipv4Saved: () => {}, copyStatusKey: '',
                     activeQuery: ['--fields', 'NAME,UUID,TYPE,STATE,ACTIVE-PATH', 'connection', 'show', '--active'],
                     activeUuidQuery: ['--fields', 'UUID', 'connection', 'show', '--active'],
+                    activeLinkQuery: ['--fields', 'UUID,DEVICE,ACTIVE-PATH', 'connection', 'show', '--active'],
+                    ipv4Profiles: {}, ipv4Reads: {}, readingIpv4: '',
                     task: '', output: '', remaining: 0, failed: false, manualScan: false,
                     initialized: true, discarding: false,
                     process: {running: false, processId: 123, command: [], signal: value => signals.push(value)},
@@ -437,30 +440,136 @@ class NetworkRunnerTests(unittest.TestCase):
             result = {available, busy, signals, deadline: deadline.running};
         """), {"available": False, "busy": False, "signals": [], "deadline": False})
 
-    def test_ipv4_apply_runs_modify_then_reactivate_and_stops_on_failure(self):
+    def test_ipv4_refresh_keeps_a_saved_profile_until_its_new_read_succeeds(self):
+        self.assertEqual(self.scenario(r"""
+            available = true;
+            const uuid = 'aabbccdd-1111-2222-3333-444444444444';
+            const saved = `cafe:${uuid}:802-11-wireless\n`;
+            profiles = [{name: 'cafe', uuid}];
+            readIpv4(uuid);
+            reply(0, 'ipv4.method:manual\nipv4.dns:8.8.8.8,8.8.4.4\nipv4.ignore-auto-dns:yes\n');
+            function poll() {
+                refresh(false);
+                const during = ipv4Profiles[uuid]?.method;
+                reply(0, 'disconnected\n');
+                reply(0, 'disabled\n');
+                reply(0, '');
+                reply(0, saved);
+                reply(0, '');
+                readIpv4(uuid);
+                return [during, task, ipv4Profiles[uuid]?.dnsMode];
+            }
+            const first = poll();
+            reply(10, '');
+            const retrying = {busy, task, errorKey, method: ipv4Profiles[uuid]?.method};
+            reply(10, '');
+            const afterRetryFailure = {busy, method: ipv4Profiles[uuid]?.method, errorKey};
+            readIpv4(uuid);
+            const retriedAgain = busy;
+            const second = poll();
+            reply(0, 'ipv4.method:auto\nipv4.ignore-auto-dns:no\n');
+            result = {first, retrying, afterRetryFailure, retriedAgain, second, errorKey, current: ipv4Profiles[uuid]};
+        """), {
+            "first": ["manual", "ipv4Read", "google"],
+            "retrying": {"busy": True, "task": "ipv4Read", "errorKey": "", "method": "manual"},
+            "afterRetryFailure": {"busy": False, "method": "manual", "errorKey": "network.ipv4_read_failed"},
+            "retriedAgain": False,
+            "second": ["manual", "ipv4Read", "google"],
+            "errorKey": "",
+            "current": {"method": "auto", "address": "", "gateway": "", "dns": "", "dnsMode": "dhcp"},
+        })
+
+        self.assertEqual(self.scenario(r"""
+            available = true;
+            const uuid = 'aabbccdd-1111-2222-3333-444444444444';
+            profiles = [{name: 'cafe', uuid}];
+            readIpv4(uuid);
+            reply(0, 'ipv4.method:manual\nipv4.dns:8.8.8.8,8.8.4.4\nipv4.ignore-auto-dns:yes\n');
+            ipv4Reads = {};
+            readIpv4(uuid);
+            reply(10, '');
+            const retrying = {busy, task, errorKey, method: ipv4Profiles[uuid]?.method};
+            reply(0, 'ipv4.method:auto\nipv4.ignore-auto-dns:no\n');
+            result = {retrying, busy, errorKey, needs: needsIpv4(uuid), current: ipv4Profiles[uuid]};
+        """), {
+            "retrying": {"busy": True, "task": "ipv4Read", "errorKey": "", "method": "manual"},
+            "busy": False,
+            "errorKey": "",
+            "needs": False,
+            "current": {"method": "auto", "address": "", "gateway": "", "dns": "", "dnsMode": "dhcp"},
+        })
+
+    def test_ipv4_read_marks_network_unavailable_when_nmcli_is_missing_or_stopped(self):
+        for code in (8, 127):
+            with self.subTest(code=code):
+                self.assertEqual(self.scenario(f"""
+                    available = true;
+                    const uuid = 'aabbccdd-1111-2222-3333-444444444444';
+                    profiles = [{{name: 'cafe', uuid}}];
+                    readIpv4(uuid);
+                    reply({code}, '');
+                    result = {{available, busy, statusKey, profiles, ipv4Profiles, readingIpv4}};
+                """), {"available": False, "busy": False, "statusKey": "network.unavailable",
+                       "profiles": [], "ipv4Profiles": {}, "readingIpv4": ""})
+
+    def test_ipv4_apply_reapplies_the_same_active_link_and_stops_on_failure(self):
         uuid = "aabbccdd-1111-2222-3333-444444444444"
         cfg = ("{addressEdited: true, method: 'manual', address: '192.168.1.20/24', gateway: '192.168.1.1', "
                "dnsEdited: true, dnsMode: 'cloudflare', dns: ''}")
         setup = f"available = true; profiles = [{{name: 'cafe', uuid: '{uuid}'}}];"
+        active = f"{uuid}:wlan0:/org/freedesktop/NetworkManager/ActiveConnection/3"
         ok = self.scenario(setup + f"""
+            readIpv4('{uuid}');
+            reply(0, 'ipv4.method:auto\\n');
             applyIpv4('{uuid}', {cfg});
             const first = process.command.slice(8);
-            reply(0, '{uuid}\\n');
+            reply(0, '{active}\\n');
             const second = process.command.slice(8);
             reply(0, '');
             const third = process.command.slice(8);
-            reply(0, '{uuid}\\n');
+            reply(0, '{active}\\n');
             const fourth = process.command.slice(8);
             reply(0, '');
-            result = {{first, second, third, fourth, task}};
+            result = {{first, second, third, fourth, task, cachedMethod: ipv4Profiles['{uuid}']?.method,
+                cachedProfile: ipv4Profiles['{uuid}'], needsRead: needsIpv4('{uuid}')}};
         """)
-        self.assertEqual(ok["first"], ["--fields", "UUID", "connection", "show", "--active"])
+        self.assertEqual(ok["first"], ["--fields", "UUID,DEVICE,ACTIVE-PATH", "connection", "show", "--active"])
         self.assertEqual(ok["second"], ["connection", "modify", "uuid", uuid,
             "ipv4.method", "manual", "ipv4.addresses", "192.168.1.20/24", "ipv4.gateway", "192.168.1.1",
             "ipv4.dns", "1.1.1.1,1.0.0.1", "ipv4.ignore-auto-dns", "yes"])
         self.assertEqual(ok["third"], ok["first"])
-        self.assertEqual(ok["fourth"], ["connection", "up", "uuid", uuid])
-        self.assertEqual(ok["task"], "status")  # successful chain ends with a normal refresh
+        self.assertEqual(ok["fourth"], ["device", "reapply", "wlan0"])
+        self.assertEqual(ok["task"], "status")
+        self.assertEqual(ok["cachedMethod"], "manual")
+        self.assertEqual(ok["cachedProfile"], {
+            "method": "manual",
+            "address": "192.168.1.20/24",
+            "gateway": "192.168.1.1",
+            "dns": "1.1.1.1, 1.0.0.1",
+            "dnsMode": "cloudflare",
+        })
+        self.assertTrue(ok["needsRead"])
+
+        for current in (active, active.replace("/3", "/8"), ""):
+            with self.subTest(active_path=current):
+                fallback = self.scenario(setup + f"""
+                    applyIpv4('{uuid}', {cfg});
+                    reply(0, '{active}\\n');
+                    reply(0, '');
+                    reply(0, '{active}\\n');
+                    reply(1, '');
+                    const check = process.command.slice(8);
+                    reply(0, '{current}\\n');
+                    result = {{check, cmd: process.command.slice(8), task, errorKey}};
+                """)
+                self.assertEqual(fallback["check"], ok["first"])
+                if current == active:
+                    self.assertEqual(fallback["cmd"], ["connection", "up", "uuid", uuid, "ifname", "wlan0"])
+                    self.assertEqual(fallback["task"], "ipv4Up")
+                    self.assertEqual(fallback["errorKey"], "")
+                else:
+                    self.assertEqual(fallback["task"], "status")
+                    self.assertEqual(fallback["errorKey"], "network.ipv4_reapply_failed")
 
         failed = self.scenario(setup + f"""
             applyIpv4('{uuid}', {cfg});
@@ -468,7 +577,23 @@ class NetworkRunnerTests(unittest.TestCase):
             reply(8, '');
             result = {{task, errorKey, busy}};
         """)
-        self.assertEqual(failed, {"task": "", "errorKey": "network.action_failed", "busy": False})
+        self.assertEqual(failed, {"task": "", "errorKey": "network.ipv4_save_failed", "busy": False})
+
+        for failure, expected in [
+            ("reply(8, '');", {"errorKey": "network.ipv4_reapply_failed", "busy": False, "task": "", "available": False}),
+            (f"reply(1, ''); reply(0, '{active}\\n'); reply(1, '');",
+             {"errorKey": "network.ipv4_reapply_failed", "busy": True, "task": "status", "available": True}),
+        ]:
+            with self.subTest(failure=failure):
+                failed_after_save = self.scenario(setup + f"""
+                    applyIpv4('{uuid}', {cfg});
+                    reply(0, '{active}\\n');
+                    reply(0, '');
+                    reply(0, '{active}\\n');
+                    {failure}
+                    result = {{errorKey, busy, task, available}};
+                """)
+                self.assertEqual(failed_after_save, expected)
 
         for bad_uuid, bad_cfg in [("unknown", cfg), (uuid, "{addressEdited: true, method: 'manual', address: '10.0.0.1', gateway: 'x'}")]:
             with self.subTest(bad_uuid=bad_uuid, bad_cfg=bad_cfg):
@@ -501,6 +626,8 @@ class NetworkRunnerTests(unittest.TestCase):
             f"activeHotspot = {{uuid: '{hotspot_uuid}', path: '/org/freedesktop/NetworkManager/ActiveConnection/3'}};"
         )
         ok = self.scenario(setup + f"""
+            readIpv4('{wifi_uuid}');
+            reply(0, 'ipv4.method:manual\\nipv4.ignore-auto-dns:no\\n');
             const rejected = applyGlobalDns('custom', 'bad');
             const started = applyGlobalDns('cloudflare', '');
             const commands = [process.command.slice(8)];
@@ -508,7 +635,8 @@ class NetworkRunnerTests(unittest.TestCase):
             reply(0, ''); commands.push(process.command.slice(8));
             reply(0, ''); commands.push(process.command.slice(8));
             reply(0, '');
-            result = {{rejected, started, commands, task, globalDnsAppliedEvents}};
+            result = {{rejected, started, commands, task, globalDnsAppliedEvents,
+                cachedMode: ipv4Profiles['{wifi_uuid}']?.dnsMode}};
         """)
         self.assertEqual(ok, {
             "rejected": False,
@@ -521,6 +649,7 @@ class NetworkRunnerTests(unittest.TestCase):
             ],
             "task": "status",
             "globalDnsAppliedEvents": [{"mode": "cloudflare", "custom": ""}],
+            "cachedMode": "dhcp",
         })
 
         step_failed = self.scenario(setup + f"""

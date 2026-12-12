@@ -351,7 +351,8 @@ class DesktopEntryTests(unittest.TestCase):
         cli.chmod(0o700)
         capabilities = json.dumps({
             "foot": True, "terminal": True, "fzf": True, "manager": "fedora", "firmware": True, "mesa": True,
-            "native_packages": True, "flatpak": False, "web_browser": False, "btop": False, "distribution": "fedora",
+            "native_packages": True, "native_installer": True, "aur_supported": False,
+            "flatpak": False, "web_browser": False, "btop": False, "distribution": "fedora",
             "aur": False, "flathub": False, "lutris": False, "thunar": True, "files_launch": True,
             "ai": {"antigravity": "", "claude": "installed", "grok": "", "codex": "", "hermes": "",
                    "chatgpt": ""},
@@ -1046,7 +1047,8 @@ ShellRoot {
                     "Windows programs must be available before installing Wine");
                 panel.back();
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
-                    {distribution: "arch", manager: "arch", flatpak: true, flathub: true, aur: true, web_browser: true});
+                    {distribution: "arch", manager: "arch", native_installer: true, aur_supported: true,
+                        flatpak: true, flathub: true, aur: true, web_browser: true});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
                     "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai",
                     "Arch with an AUR helper must keep Flatpak");
@@ -1056,6 +1058,12 @@ ShellRoot {
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
                     "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai"
                     && panel.interactive(panel.menuEntries[3]), "AUR must offer setup when its helper is missing");
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
+                    {native_installer: false, aur_supported: false});
+                root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
+                    "install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai",
+                    "systems without a native installer must hide native package and AUR entries");
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {native_installer: true});
                 host.press(Qt.Key_Escape);
                 root.require(panel.page === "root" && host.isOpen, "Escape did not leave Install");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "install"));
@@ -1204,7 +1212,7 @@ ShellRoot {
                 const chatgpt = panel.menuEntries.find(entry => entry.id === "chatgpt");
                 root.require(chatgpt && panel.interactive(chatgpt), "ChatGPT must be interactive on supported systems");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {ai: Object.assign(
-                    {}, panel.maintenanceData.ai, {chatgpt: "startmenu.ai_dnf_required"})});
+                    {}, panel.maintenanceData.ai, {chatgpt: "startmenu.ai_installer_required"})});
                 root.require(!panel.menuEntries.some(entry => entry.id === "chatgpt"),
                     "ChatGPT must be hidden when its adapter does not apply");
                 host.press(Qt.Key_Escape);

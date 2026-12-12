@@ -57,7 +57,7 @@ FocusScope {
     }, {})
     readonly property var messagingApps: ["telegram", "signal", "element", "whatsapp"].map(id =>
         item(id, "startmenu.messaging_" + id, id, id))
-    readonly property bool nativeInstaller: ["arch", "fedora"].includes(maintenanceData.distribution)
+    readonly property bool nativeInstaller: Boolean(maintenanceData.native_installer)
     readonly property var installGames: [
         item("steam", "startmenu.game_steam", "steam", "Steam"),
         ...(nativeInstaller ? [item("lutris", "startmenu.game_lutris", "lutris", "Lutris")] : []),
@@ -91,7 +91,7 @@ FocusScope {
             item("install-flatpak", "startmenu.flatpak", "flatpak", "Flatpak", true),
             ...(maintenanceData.flatpak && !maintenanceData.flathub
                 ? [item("add-flathub", "startmenu.add_flathub", "flatpak", "Add Flathub")] : []),
-            ...(maintenanceData.distribution === "arch" ? [item("install-aur", "startmenu.aur", "aur", "AUR yay paru")] : []),
+            ...(maintenanceData.aur_supported ? [item("install-aur", "startmenu.aur", "aur", "AUR")] : []),
             item("install-messaging", "startmenu.messaging", "chat", "Messaging", true),
             item("install-gaming", "startmenu.gaming", "gamepad", "Gaming Games", true),
             item("compatibility", "startmenu.compatibility", "run-exe", "Compatibility", true),
@@ -99,7 +99,7 @@ FocusScope {
         ],
         "install-flatpak": flatpakEntries,
         "install-gaming": installGames,
-        ai: Object.keys(maintenanceData.ai ?? {}).filter(id => maintenanceData.ai[id] !== "startmenu.ai_dnf_required"
+        ai: Object.keys(maintenanceData.ai ?? {}).filter(id => maintenanceData.ai[id] !== "startmenu.ai_installer_required"
             && maintenanceData.ai[id] !== "startmenu.ai_arch_unsupported").map(id =>
                 Object.assign(item(id, "startmenu.ai_" + id, "", ""), {
                     glyph: ({antigravity: "A", claude: "C", grok: "G", codex: "X", hermes: "H", chatgpt: "O"})[id],
@@ -112,7 +112,7 @@ FocusScope {
             item("proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE Flathub Steam")
         ],
         remove: [
-            item("remove-packages", "startmenu.packages", "package", "Packages dnf pacman", true),
+            item("remove-packages", "startmenu.packages", "package", "paquetes packages", true),
             item("remove-web-apps", "startmenu.web_apps", "web", "Web apps"),
             item("remove-flatpak", "startmenu.flatpak", "flatpak", "Flatpak"),
             item("remove-messaging", "startmenu.messaging", "chat", "Messaging", true),
@@ -180,7 +180,7 @@ FocusScope {
         ],
         update: [
             item("shell-update", "startmenu.update_shell", "shell-update", "Update swayshell Git"),
-            item("system-upgrade", "startmenu.update_system", "system-update", "System upgrade dnf pacman"),
+            item("system-upgrade", "startmenu.update_system", "system-update", "System actualizar upgrade"),
             item("timezone", "startmenu.timezone", "timezone", "Time zone timezone", true),
             item("drivers", "startmenu.drivers", "gpu", "Drivers GPU", true),
             item("firmware", "startmenu.firmware", "firmware", "fwupd fwupdmgr")

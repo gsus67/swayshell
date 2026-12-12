@@ -171,6 +171,8 @@ class PackageMenuTests(unittest.TestCase):
                         "flathub https://dl.flathub.org/repo\n" if operation == "remotes" else "",
                 }):
                     caps = self.helper["capabilities"]()
+                    self.assertTrue(caps["native_installer"])
+                    self.assertTrue(caps["aur_supported"])
                     self.assertEqual(caps["aur"], helper is not None)
                     self.assertEqual(caps["flatpak"], flatpak is not None)
                     self.assertEqual(caps["flathub"], flatpak is not None)

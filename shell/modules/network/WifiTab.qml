@@ -3,101 +3,98 @@ import QtQuick
 import qs.core
 import qs.ui
 
-// Wi-Fi tab: toggle, scan, networks and saved profiles. A saved profile can open its IPv4 details.
 Column {
     id: wifi
 
     required property var network
-    // UUID whose IPv4 details are open; "" when none.
-    property string detailUuid: ""
-    spacing: Theme.spacing
+    property string selectedUuid: ""
+    readonly property var known: network.hasWifi ? network.wifiProfiles : []
+    readonly property string uuid: known.some(profile => profile.uuid === selectedUuid)
+        ? selectedUuid : known[0]?.uuid || ""
+    readonly property bool canConnect: network.available && network.wifiEnabled && !network.busy
+    spacing: Theme.menuRowSpacing
 
-    ListRow {
+    Text {
         width: parent.width
-        visible: wifi.network.hasWifi
-        label: I18n.t("network.wifi")
-        icon: Icons.glyph(wifi.network.wifiEnabled ? "wifi-high" : "wifi-off")
-        switchVisible: true
-        switchChecked: wifi.network.wifiEnabled
-        switchInteractive: wifi.network.available && !wifi.network.busy
-        unavailable: !switchInteractive
-        onSwitchRequested: wifi.network.setWifi(!wifi.network.wifiEnabled)
+        text: I18n.t("network.known_networks")
+        textFormat: Text.PlainText
+        color: Theme.muted
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.labelFontSize
+        font.capitalization: Font.AllUppercase
     }
-    IconButton {
-        width: parent.width
-        visible: wifi.network.hasWifi
-        label: wifi.network.busy ? I18n.t("network.checking") : I18n.t("network.refresh")
-        interactive: !wifi.network.busy
-        onClicked: wifi.network.refresh(true)
-    }
-    ListRow { width: parent.width; visible: wifi.network.devicesKnown && !wifi.network.hasWifi; label: I18n.t("network.no_wifi"); icon: Icons.glyph("wifi-unavailable") }
-    ConnectionDetails { width: parent.width; network: wifi.network; deviceType: "wifi" }
-    ListRow {
-        width: parent.width
-        visible: wifi.network.hasWifi && wifi.network.wifiEnabled
-        label: I18n.t("network.wifi_networks")
-        detail: I18n.t("network.signal_security")
-    }
+
     Repeater {
-        model: wifi.network.hasWifi && wifi.network.wifiEnabled ? wifi.network.networks : []
-        ListRow {
-            required property var modelData
-            width: wifi.width
-            label: Theme.plainText(modelData.ssid, 48)
-            height: modelData.active ? Theme.menuDetailHeight : implicitHeight
-            contextLabel: modelData.active ? I18n.t("common.connected") : ""
-            detail: modelData.signal + "% · " + Theme.plainText(modelData.security
-                || (modelData.secured ? I18n.t("network.secured_wifi") : I18n.t("network.open_wifi")), 24)
-            icon: Icons.glyph(modelData.signal < 34 ? "wifi-low"
-                : modelData.signal < 67 ? "wifi-medium" : "wifi-high")
-            detailIcon: modelData.secured ? Icons.glyph("locked") : ""
-        }
-    }
-    ListRow { width: parent.width; visible: wifi.network.hasWifi; label: I18n.t("network.connect_saved") }
-    Repeater {
-        model: wifi.network.hasWifi ? wifi.network.profiles : []
-        Column {
+        model: wifi.known
+        Row {
             id: saved
 
             required property var modelData
+            readonly property bool connected: wifi.network.wifiEnabled && wifi.network.wifiProfileActive(modelData.uuid)
+            readonly property var accessPoint: connected && wifi.network.activeWifiProfiles.length === 1
+                ? wifi.network.networks.find(ap => ap.active) || null
+                : wifi.network.wifiEnabled ? wifi.network.networks.find(ap => ap.active === connected
+                    && ap.ssid === modelData.name) || null : null
             width: wifi.width
-            spacing: Theme.spacing
+            spacing: Theme.menuRowSpacing
 
-            Row {
-                width: parent.width
-                spacing: Theme.spacing
-                IconButton {
-                    width: parent.width - details.width - Theme.spacing
-                    label: Theme.plainText(saved.modelData.name, 48)
-                    interactive: wifi.network.available && wifi.network.wifiEnabled && !wifi.network.busy
-                    onClicked: wifi.network.connectProfile(saved.modelData.uuid)
+            ListRow {
+                id: profileRow
+                width: parent.width - (connectButton.visible ? connectButton.width + saved.spacing : 0)
+                height: saved.connected ? Theme.menuDetailHeight : implicitHeight
+                label: saved.accessPoint?.ssid || saved.modelData.name
+                contextLabel: saved.connected ? I18n.t("common.connected") : ""
+                icon: saved.accessPoint ? wifi.network.wifiSignalIcon(saved.accessPoint.signal)
+                    : Icons.glyph("wifi-unavailable")
+                detailIcon: saved.accessPoint?.secured ? Icons.glyph("locked") : ""
+                caption: false
+                activeFocusOnTab: true
+                Accessible.role: Accessible.RadioButton
+                Accessible.checkable: true
+                Accessible.checked: wifi.uuid === saved.modelData.uuid
+                Accessible.onPressAction: wifi.selectedUuid = saved.modelData.uuid
+                Keys.onReturnPressed: wifi.selectedUuid = saved.modelData.uuid
+                Keys.onSpacePressed: wifi.selectedUuid = saved.modelData.uuid
+
+                Rectangle {
+                    anchors.fill: parent
+                    z: -1
+                    radius: Theme.radius
+                    color: profileRow.activeFocus || wifi.uuid === saved.modelData.uuid
+                        ? Theme.surface : Theme.clear
                 }
-                IconButton {
-                    id: details
-                    label: I18n.t("network.details")
-                    highlighted: wifi.detailUuid === saved.modelData.uuid
-                    onClicked: wifi.detailUuid = highlighted ? "" : saved.modelData.uuid
-                }
+                TapHandler { onTapped: wifi.selectedUuid = saved.modelData.uuid }
             }
-            Loader {
-                width: parent.width
-                active: wifi.detailUuid === saved.modelData.uuid
-                sourceComponent: Ipv4Form {
-                    width: wifi.width
-                    network: wifi.network
-                    uuid: saved.modelData.uuid
-                }
+
+            IconButton {
+                id: connectButton
+                anchors.verticalCenter: parent.verticalCenter
+                visible: !saved.connected
+                label: I18n.t("network.connect_profile")
+                interactive: wifi.canConnect
+                opacity: interactive ? 1 : Theme.disabledControlOpacity
+                onClicked: wifi.network.connectProfile(saved.modelData.uuid)
             }
         }
     }
+
     Text {
         width: parent.width
-        visible: wifi.network.hasWifi
-        text: I18n.t("network.saved_only")
+        visible: text !== ""
+        text: !wifi.network.hasWifi ? I18n.t("network.no_wifi")
+            : !wifi.network.wifiEnabled ? I18n.t("network.wifi_off")
+            : !wifi.known.length ? I18n.t("network.saved_only") : ""
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         color: Theme.muted
         font.family: Theme.fontFamily
         font.pixelSize: Theme.labelFontSize
+    }
+
+    Ipv4Form {
+        width: parent.width
+        visible: wifi.uuid !== ""
+        network: wifi.network
+        uuid: wifi.uuid
     }
 }

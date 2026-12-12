@@ -17,11 +17,14 @@ Scope {
     property var devices: []
     property var networks: []
     property var profiles: []
+    property var activeWifiProfiles: []
+    readonly property var wifiProfiles: activeWifiProfiles.concat(profiles.filter(profile => !wifiProfileActive(profile.uuid)))
     property var wiredProfiles: []
     property var connectionDetails: []
     readonly property var activeQuery: ["--fields", "NAME,UUID,TYPE,STATE,ACTIVE-PATH",
                                         "connection", "show", "--active"]
     readonly property var activeUuidQuery: ["--fields", "UUID", "connection", "show", "--active"]
+    readonly property var activeLinkQuery: ["--fields", "UUID,DEVICE,ACTIVE-PATH", "connection", "show", "--active"]
     property var activeHotspot: null
     readonly property bool hotspotActive: activeHotspot !== null
     readonly property string wifiName: Model.wifiDevice(devices)
@@ -30,10 +33,16 @@ Scope {
     property var hotspotCredentials: null
     readonly property bool hotspotShareable: Model.hotspotShareable(hotspotCredentials, activeHotspot)
     property var pendingIpv4: null
+    property string readingIpv4: ""
+    property var ipv4Profiles: ({})
+    // A refresh requests new reads without discarding the last successful values.
+    property var ipv4Reads: ({})
+    signal ipv4Saved(string uuid)
     property var pendingGlobalDns: null
     signal globalDnsApplied(string mode, string custom)
     property string qrSvg: ""
     property bool qrMissing: false
+    property string copyStatusKey: ""
     readonly property string connectionIcon: Model.icon(devices, networks)
     // Until the first device snapshot arrives nothing is known about Wi-Fi.
     readonly property bool devicesKnown: devices.length > 0
@@ -61,8 +70,11 @@ Scope {
         updateSnapshot("devices", []);
         updateSnapshot("networks", []);
         updateSnapshot("profiles", []);
+        updateSnapshot("activeWifiProfiles", []);
         updateSnapshot("wiredProfiles", []);
         updateSnapshot("connectionDetails", []);
+        updateSnapshot("ipv4Profiles", {});
+        ipv4Reads = {};
         updateActiveHotspot(null);
     }
 
@@ -87,6 +99,7 @@ Scope {
             return;
         manualScan = scan;
         errorKey = "";
+        ipv4Reads = {};
         start("status", ["--fields", "STATE", "general", "status"]);
     }
 
@@ -110,16 +123,48 @@ Scope {
             start("action", args);
     }
 
-    function ipv4Ready(uuid: string, cfg: var): bool {
-        const known = profiles.some(profile => profile.uuid === uuid)
+    function wifiProfileActive(uuid: string): bool {
+        return activeWifiProfiles.some(profile => profile.uuid === uuid);
+    }
+
+    function wifiSignalIcon(signal: int): string {
+        return Icons.glyph(Model.wifiSignalIcon(signal));
+    }
+
+    function knownProfile(uuid: string): bool {
+        return wifiProfileActive(uuid) || profiles.some(profile => profile.uuid === uuid)
             || wiredProfiles.some(profile => profile.uuid === uuid);
-        return known && Model.ipv4Plan(uuid, cfg).length > 0;
+    }
+
+    function needsIpv4(uuid: string): bool {
+        return ipv4Reads[uuid] !== "done";
+    }
+
+    function startIpv4Read(uuid: string): bool {
+        if (available && Model.validUuid(uuid) && knownProfile(uuid)
+                && start("ipv4Read", ["--fields", "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.ignore-auto-dns",
+                                     "connection", "show", "uuid", uuid])) {
+            readingIpv4 = uuid;
+            return true;
+        }
+        return false;
+    }
+
+    function readIpv4(uuid: string): void {
+        if (needsIpv4(uuid))
+            startIpv4Read(uuid);
+    }
+
+    function ipv4Ready(uuid: string, cfg: var): bool {
+        return knownProfile(uuid) && Model.ipv4Plan(uuid, cfg).length > 0;
     }
 
     function applyIpv4(uuid: string, cfg: var): bool {
-        if (!available || !ipv4Ready(uuid, cfg) || !start("ipv4Before", activeUuidQuery))
+        const args = Model.ipv4Plan(uuid, cfg);
+        if (!available || !knownProfile(uuid) || !args.length || !start("ipv4Before", activeLinkQuery))
             return false;
-        pendingIpv4 = {uuid, args: Model.ipv4Plan(uuid, cfg), wasActive: false};
+        errorKey = "";
+        pendingIpv4 = {uuid, args, cfg: Object.assign({}, cfg), link: null};
         return true;
     }
 
@@ -162,6 +207,7 @@ Scope {
             hotspotCredentials = null;
             qrSvg = "";
             qrProcess.input = "";
+            copyStatusKey = "";
         }
     }
 
@@ -171,13 +217,15 @@ Scope {
     }
 
     function showQr(): void {
-        if (hotspotShareable && !qrProcess.running)
-            start("shareQr", activeQuery);
+        if (hotspotShareable && !qrProcess.running && start("shareQr", activeQuery)) {
+            qrSvg = "";
+            qrMissing = false;
+        }
     }
 
     function copyPassword(): void {
-        if (hotspotShareable && !copyProcess.running)
-            start("shareCopy", activeQuery);
+        if (hotspotShareable && !copyProcess.running && start("shareCopy", activeQuery))
+            copyStatusKey = "";
     }
 
     function shareHotspot(kind: string): void {
@@ -236,6 +284,7 @@ Scope {
         if (discarding) {
             startingHotspot = null;
             pendingIpv4 = null;
+            readingIpv4 = "";
             pendingGlobalDns = null;
             discarding = false;
             if (moduleEnabled)
@@ -244,7 +293,33 @@ Scope {
         }
         if (!moduleEnabled)
             return;
+        if (kind === "ipv4Read") {
+            const uuid = readingIpv4;
+            readingIpv4 = "";
+            if (code === 8 || code === 127) {
+                resetUnavailable();
+            } else if (!failed && code === 0) {
+                ipv4Reads = Object.assign({}, ipv4Reads, {[uuid]: "done"});
+                updateSnapshot("ipv4Profiles", Object.assign({}, ipv4Profiles, {[uuid]: Model.profileIpv4(data)}));
+            } else if (!failed && !ipv4Reads[uuid] && available && knownProfile(uuid)) {
+                ipv4Reads = Object.assign({}, ipv4Reads, {[uuid]: "retry"});
+                if (!startIpv4Read(uuid)) {
+                    ipv4Reads = Object.assign({}, ipv4Reads, {[uuid]: "done"});
+                    if (!errorKey)
+                        errorKey = "network.ipv4_read_failed";
+                }
+            } else {
+                ipv4Reads = Object.assign({}, ipv4Reads, {[uuid]: "done"});
+                if (!errorKey)
+                    errorKey = "network.ipv4_read_failed";
+            }
+            return;
+        }
         if (failed || code !== 0) {
+            if (kind === "ipv4Reapply" && !failed && code !== 8 && code !== 127) {
+                start("ipv4FallbackCheck", activeLinkQuery);
+                return;
+            }
             if (kind === "details" && code !== 8 && code !== 127) {
                 updateSnapshot("connectionDetails", []);
                 return;
@@ -255,12 +330,16 @@ Scope {
             startingHotspot = null;
             if (kind === "status" || code === 8 || code === 127)
                 resetUnavailable();
+            if (["ipv4After", "ipv4Reapply", "ipv4FallbackCheck", "ipv4Up"].includes(kind))
+                errorKey = "network.ipv4_reapply_failed";
+            else if (!errorKey && kind.startsWith("ipv4"))
+                errorKey = "network.ipv4_save_failed";
             if (!errorKey)
                 errorKey = ["status", "radio", "devices", "profiles", "active", "networks"].includes(kind)
                     ? "network.nmcli_unavailable" : "network.action_failed";
             if (kind === "hotspotActivate" && failedHotspot?.uuid && available)
                 start("hotspotCleanup", Model.hotspotStopArgs(failedHotspot.uuid));
-            else if (kind === "globalDnsStep" && available) {
+            else if (["globalDnsStep", "ipv4After", "ipv4Reapply", "ipv4FallbackCheck", "ipv4Up"].includes(kind) && available) {
                 const keptError = errorKey;
                 refresh(false);
                 errorKey = keptError;
@@ -298,7 +377,14 @@ Scope {
             updateSnapshot("wiredProfiles", Model.profiles(data, "802-3-ethernet"));
             start("active", activeQuery);
         } else if (kind === "active") {
+            updateSnapshot("activeWifiProfiles", Model.activeWifiProfiles(data));
             updateActiveHotspot(Model.activeHotspot(data));
+            const knownIpv4 = {};
+            for (const uuid of Object.keys(ipv4Profiles)) {
+                if (knownProfile(uuid))
+                    knownIpv4[uuid] = ipv4Profiles[uuid];
+            }
+            updateSnapshot("ipv4Profiles", knownIpv4);
             if (wifiEnabled && devices.some(device => device.type === "wifi"))
                 start("networks", ["--fields", "ACTIVE,SSID,SIGNAL,SECURITY", "device", "wifi", "list",
                                    "--rescan", manualScan ? "yes" : "no"]);
@@ -312,22 +398,36 @@ Scope {
         } else if (kind === "details") {
             updateSnapshot("connectionDetails", Model.connectionDetails(data, devices));
         } else if (kind === "ipv4Before") {
-            pendingIpv4.wasActive = Model.ipv4Reactivate(pendingIpv4.uuid, data).length > 0;
+            pendingIpv4.link = Model.activeLink(data, pendingIpv4.uuid);
             start("ipv4Modify", pendingIpv4.args);
         } else if (kind === "ipv4Modify") {
-            if (pendingIpv4.wasActive)
-                start("ipv4After", activeUuidQuery);
+            const uuid = pendingIpv4.uuid;
+            const updated = Model.appliedProfileIpv4(ipv4Profiles[uuid], pendingIpv4.cfg);
+            updateSnapshot("ipv4Profiles", Object.assign({}, ipv4Profiles, {[uuid]: updated}));
+            ipv4Reads = Object.assign({}, ipv4Reads, {[uuid]: ""});
+            ipv4Saved(uuid);
+            if (pendingIpv4.link)
+                start("ipv4After", activeLinkQuery);
             else {
                 pendingIpv4 = null;
                 refresh(false);
             }
-        } else if (kind === "ipv4After") {
-            const args = Model.ipv4Reactivate(pendingIpv4.uuid, data);
-            pendingIpv4 = null;
-            if (args.length)
-                start("action", args);
-            else
+        } else if (kind === "ipv4After" || kind === "ipv4FallbackCheck") {
+            const link = Model.activeLink(data, pendingIpv4.uuid);
+            if (Model.sameActiveLink(pendingIpv4.link, link)) {
+                if (kind === "ipv4After")
+                    start("ipv4Reapply", ["device", "reapply", link[1]]);
+                else
+                    start("ipv4Up", Model.connectionArgs(link[0]).concat(["ifname", link[1]]));
+            } else {
+                pendingIpv4 = null;
                 refresh(false);
+                if (kind === "ipv4FallbackCheck")
+                    errorKey = "network.ipv4_reapply_failed";
+            }
+        } else if (kind === "ipv4Reapply" || kind === "ipv4Up") {
+            pendingIpv4 = null;
+            refresh(false);
         } else if (kind === "globalDnsBefore") {
             const steps = pendingGlobalDns
                 ? Model.globalDnsPlan(clientProfiles(), pendingGlobalDns.mode, pendingGlobalDns.custom, data)
@@ -441,7 +541,16 @@ Scope {
             input = "";
             stdinEnabled = false;
         }
-        onRunningChanged: if (!running) input = ""
+        onRunningChanged: if (!running && input !== "") {
+            input = "";
+            if (network.hotspotShareable)
+                network.copyStatusKey = "network.hotspot_copy_failed";
+        }
+        onExited: (code, status) => {
+            if (network.hotspotShareable)
+                network.copyStatusKey = code === 0 && status === 0
+                    ? "network.hotspot_copied" : "network.hotspot_copy_failed";
+        }
     }
 
     Timer {

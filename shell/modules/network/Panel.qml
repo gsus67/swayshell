@@ -9,24 +9,60 @@ Item {
     required property var screen
     required property var services
     readonly property var network: services.network
-    // 0 = Wi-Fi, 1 = hotspot, 2 = wired. Each tab is its own component; the panel only switches them.
-    property int tab: network.devicesKnown && !network.hasWifi ? 2 : 0
-    property string globalDnsMode: ""
-    property string globalDns: ""
-    property bool globalDnsEdited: false
-    readonly property bool hasSavedProfiles: network.profiles.length > 0 || network.wiredProfiles.length > 0
-    readonly property bool globalDnsValid: network.dnsValid(globalDnsMode, globalDns)
-    readonly property bool globalDnsReady: globalDnsEdited && hasSavedProfiles
-        && network.globalDnsReady(globalDnsMode, globalDns)
+    property int chosenTab: -1
+    readonly property int tab: chosenTab >= 0 ? chosenTab : network.devicesKnown && !network.hasWifi ? 2 : 0
+    property bool qrOpen: false
+    readonly property bool showingQr: qrOpen && network.hotspotShareable
+    property string draftDnsMode: ""
+    property string draftDns: ""
+    readonly property var activeWifi: network.wifiEnabled && network.hasWifi && !network.hotspotActive
+        ? network.networks.find(ap => ap.active) || null : null
+    readonly property var cable: network.connectionDetails.find(item => item.type === "ethernet")
+    readonly property var wifi: network.connectionDetails.find(item => item.type === "wifi"
+        && item.connection !== "swayshell-hotspot")
+    readonly property var connection: tab === 2 ? cable || wifi : wifi || cable
+    readonly property var activeDevice: network.devices.find(item => item.type === (tab === 2 ? "ethernet" : "wifi")
+        && item.state.startsWith("connected") && item.connection && item.connection !== "--")
+    readonly property string title: activeWifi?.ssid || activeDevice?.connection || connection?.connection
+        || I18n.t("network.title")
+    readonly property var dnsProfiles: network.clientProfiles()
+    readonly property string unreadDnsUuid: dnsProfiles.find(profile => network.needsIpv4(profile.uuid))?.uuid || ""
+    readonly property var savedDns: {
+        const first = network.ipv4Profiles[dnsProfiles[0]?.uuid];
+        if (!first)
+            return null;
+        return dnsProfiles.every(profile => {
+            const saved = network.ipv4Profiles[profile.uuid];
+            return saved && saved.dnsMode === first.dnsMode && saved.dns === first.dns;
+        }) ? first : null;
+    }
+    readonly property string dnsMode: draftDnsMode || savedDns?.dnsMode || ""
+    readonly property bool dnsValid: network.dnsValid(draftDnsMode, draftDns)
+
     implicitWidth: Theme.networkPanelWidth
-    implicitHeight: Math.min(Theme.networkPanelMaxHeight, contents.implicitHeight + 2 * Theme.spacing)
+    implicitHeight: Math.min(Theme.networkPanelMaxHeight,
+        header.implicitHeight + contents.implicitHeight + 3 * Theme.spacing)
+    onTabChanged: {
+        qrOpen = false;
+        body.contentY = 0;
+    }
+    onVisibleChanged: if (!visible) qrOpen = false
+    onShowingQrChanged: if (!showingQr) qrOpen = false
 
     Connections {
         target: panel.network
         function onGlobalDnsApplied(mode, custom) {
-            if (panel.globalDnsMode === mode && panel.globalDns === custom)
-                panel.globalDnsEdited = false;
+            if (panel.draftDnsMode === mode && panel.draftDns === custom)
+                panel.draftDnsMode = "";
         }
+    }
+
+    Timer {
+        interval: 250
+        repeat: true
+        running: panel.visible && panel.network.available && panel.unreadDnsUuid !== ""
+        triggeredOnStart: true
+        onTriggered: panel.network.readIpv4(panel.unreadDnsUuid)
     }
 
     function deviceState(state) {
@@ -50,8 +86,208 @@ Item {
         }
     }
 
+    component Divider: Rectangle {
+        height: Theme.borderWidth
+        color: Theme.muted
+        opacity: Theme.disabledControlOpacity
+    }
+
+    component TabButton: IconButton {
+        required property int index
+        width: (tabs.width - 2 * tabs.spacing) / 3
+        highlighted: panel.tab === index
+        color: highlighted ? Theme.accent : Theme.surface
+        Accessible.role: Accessible.PageTab
+        Accessible.checkable: true
+        Accessible.checked: highlighted
+        onClicked: {
+            panel.qrOpen = false;
+            panel.chosenTab = index;
+        }
+    }
+
+    Column {
+        id: header
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: Theme.spacing
+        spacing: Theme.spacing
+
+        Row {
+            id: headline
+            width: parent.width
+            spacing: Theme.menuRowSpacing
+
+            IconGlyph {
+                id: lead
+                anchors.verticalCenter: parent.verticalCenter
+                slotSize: Theme.menuDetailHeight
+                inkSize: Math.round(slotSize * 0.7)
+                text: panel.activeWifi ? panel.network.wifiSignalIcon(panel.activeWifi.signal)
+                    : panel.network.hasWifi ? Icons.glyph(panel.network.wifiEnabled ? "wifi-high" : "wifi-off")
+                    : panel.network.icon
+                color: Theme.accent
+            }
+
+            Column {
+                width: Math.max(0, headline.width - lead.width - actions.width - 2 * headline.spacing)
+                anchors.verticalCenter: parent.verticalCenter
+                Text {
+                    width: parent.width
+                    text: Theme.plainText(panel.title, 80)
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: Theme.text
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize + Theme.menuRowSpacing
+                    font.bold: true
+                }
+                Text {
+                    width: parent.width
+                    text: Theme.plainText(panel.network.status, 80)
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                }
+            }
+
+            Row {
+                id: actions
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.menuRowSpacing
+
+                IconButton {
+                    icon: Icons.glyph("network-qr")
+                    description: I18n.t("network.hotspot_qr")
+                    highlighted: panel.showingQr
+                    interactive: panel.network.hotspotShareable && (panel.qrOpen || !panel.network.busy)
+                    opacity: interactive ? 1 : Theme.disabledControlOpacity
+                    onClicked: {
+                        panel.qrOpen = !panel.qrOpen;
+                        body.contentY = 0;
+                        if (panel.qrOpen)
+                            panel.network.showQr();
+                    }
+                }
+                IconButton {
+                    icon: Icons.glyph("network-measure")
+                    description: I18n.t("network.measure")
+                    highlighted: stats.measuring
+                    interactive: stats.measurable && !stats.measuring
+                    opacity: interactive ? 1 : Theme.disabledControlOpacity
+                    onClicked: stats.measure()
+                }
+                IconButton {
+                    icon: Icons.glyph("wifi-high")
+                    description: I18n.t("network.refresh")
+                    interactive: panel.network.available && panel.network.hasWifi
+                        && panel.network.wifiEnabled && !panel.network.busy
+                    opacity: interactive ? 1 : Theme.disabledControlOpacity
+                    onClicked: {
+                        panel.qrOpen = false;
+                        panel.chosenTab = 0;
+                        panel.network.refresh(true);
+                    }
+                }
+                ListRow {
+                    width: 2 * (Theme.labelFontSize + 2) + 2 * Theme.spacing
+                    switchVisible: true
+                    switchChecked: panel.network.wifiEnabled
+                    switchInteractive: panel.network.available && panel.network.hasWifi && !panel.network.busy
+                    opacity: panel.network.hasWifi ? 1 : Theme.disabledControlOpacity
+                    Accessible.name: I18n.t("network.wifi")
+                    onSwitchRequested: panel.network.setWifi(!panel.network.wifiEnabled)
+                }
+            }
+        }
+
+        NetworkStats { id: stats; width: parent.width; connection: panel.connection }
+        Divider { width: parent.width }
+
+        Text {
+            text: I18n.t("network.global_dns")
+            textFormat: Text.PlainText
+            color: Theme.muted
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.labelFontSize
+            font.capitalization: Font.AllUppercase
+        }
+        Row {
+            id: dnsButtons
+            width: parent.width
+            spacing: Theme.menuRowSpacing / 2
+
+            Repeater {
+                model: ["dhcp", "cloudflare", "google", "custom"]
+                IconButton {
+                    required property string modelData
+                    width: (dnsButtons.width - 3 * dnsButtons.spacing) / 4
+                    label: I18n.t("network.dns_" + modelData)
+                    labelFontSize: Theme.labelFontSize
+                    highlighted: panel.dnsMode === modelData
+                    color: highlighted ? Theme.accent : Theme.surface
+                    interactive: panel.network.available && !panel.network.busy
+                        && (panel.network.profiles.length > 0 || panel.network.wiredProfiles.length > 0)
+                    opacity: interactive || highlighted ? 1 : Theme.disabledControlOpacity
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.checkable: true
+                    Accessible.checked: highlighted
+                    onClicked: {
+                        if (modelData === "custom" && panel.draftDnsMode !== "custom")
+                            panel.draftDns = panel.savedDns?.dnsMode === "custom" ? panel.savedDns.dns : "";
+                        panel.draftDnsMode = modelData;
+                    }
+                }
+            }
+        }
+        ThemedField {
+            width: parent.width
+            visible: panel.draftDnsMode === "custom"
+            text: panel.draftDns
+            placeholder: "1.1.1.1, 9.9.9.9"
+            invalid: text !== "" && !panel.dnsValid
+            onEdited: value => panel.draftDns = value
+        }
+        Text {
+            width: parent.width
+            visible: panel.draftDnsMode === "custom" && panel.draftDns !== "" && !panel.dnsValid
+            text: I18n.t("network.global_dns_invalid")
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: Theme.warning
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.labelFontSize
+        }
+        IconButton {
+            width: parent.width
+            visible: panel.draftDnsMode !== ""
+            label: I18n.t("network.global_dns_apply")
+            highlighted: interactive
+            interactive: panel.dnsValid && panel.network.available && !panel.network.busy
+            opacity: interactive ? 1 : Theme.disabledControlOpacity
+            onClicked: panel.network.applyGlobalDns(panel.draftDnsMode, panel.draftDns)
+        }
+        Divider { width: parent.width }
+
+        Row {
+            id: tabs
+            width: parent.width
+            spacing: Theme.menuRowSpacing
+            TabButton { index: 0; label: I18n.t("network.tab_wifi") }
+            TabButton { index: 1; label: I18n.t("network.tab_hotspot") }
+            TabButton { index: 2; label: I18n.t("network.tab_wired") }
+        }
+    }
+
     Flickable {
-        anchors.fill: parent
+        id: body
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: header.bottom
+        anchors.bottom: parent.bottom
         anchors.margins: Theme.spacing
         clip: true
         contentHeight: contents.implicitHeight
@@ -59,39 +295,9 @@ Item {
 
         Column {
             id: contents
-            width: parent.width
+            width: body.width
             spacing: Theme.spacing
 
-            ListRow {
-                width: parent.width
-                label: I18n.t("network.title")
-                icon: panel.network.icon
-                detail: panel.network.status
-            }
-            Row {
-                width: parent.width
-                spacing: Theme.spacing
-                IconButton {
-                    width: (contents.width - 2 * Theme.spacing) / 3
-                    label: I18n.t("network.tab_wifi")
-                    icon: Icons.glyph("wifi-high")
-                    highlighted: panel.tab === 0
-                    onClicked: panel.tab = 0
-                }
-                IconButton {
-                    width: (contents.width - 2 * Theme.spacing) / 3
-                    label: I18n.t("network.tab_hotspot")
-                    highlighted: panel.tab === 1
-                    onClicked: panel.tab = 1
-                }
-                IconButton {
-                    width: (contents.width - 2 * Theme.spacing) / 3
-                    label: I18n.t("network.tab_wired")
-                    icon: Icons.glyph("ethernet")
-                    highlighted: panel.tab === 2
-                    onClicked: panel.tab = 2
-                }
-            }
             Text {
                 width: parent.width
                 text: Theme.plainText(panel.network.error, 256)
@@ -100,95 +306,41 @@ Item {
                 wrapMode: Text.Wrap
                 color: Theme.warning
                 font.family: Theme.fontFamily
-                font.pixelSize: Theme.bodyFontSize
+                font.pixelSize: Theme.labelFontSize
             }
-            WifiTab { visible: panel.tab === 0; width: contents.width; network: panel.network }
-            HotspotTab { visible: panel.tab === 1; width: contents.width; network: panel.network }
+            Column {
+                width: parent.width
+                visible: panel.showingQr
+                spacing: Theme.spacing
+
+                Image {
+                    width: Math.min(parent.width, Theme.fieldWidth)
+                    height: width
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    visible: parent.visible && panel.network.qrSvg !== ""
+                    source: visible ? "data:image/svg+xml;base64," + Qt.btoa(panel.network.qrSvg) : ""
+                    fillMode: Image.PreserveAspectFit
+                    cache: false
+                    smooth: false
+                }
+                Text {
+                    width: parent.width
+                    visible: parent.visible && panel.network.qrSvg === ""
+                    text: I18n.t(panel.network.qrMissing ? "network.hotspot_qr_unavailable" : "network.checking")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                }
+            }
+            WifiTab { visible: panel.tab === 0 && !panel.showingQr; width: contents.width; network: panel.network }
+            HotspotTab { visible: panel.tab === 1 && !panel.showingQr; width: contents.width; network: panel.network }
             WiredTab {
-                visible: panel.tab === 2
+                visible: panel.tab === 2 && !panel.showingQr
                 width: contents.width
                 network: panel.network
                 deviceState: state => panel.deviceState(state)
-            }
-            ListRow { width: parent.width; label: I18n.t("network.global_dns") }
-            Row {
-                id: globalDnsRow
-                width: parent.width
-                spacing: Theme.spacing
-                readonly property int optionWidth: Math.floor((width - 3 * Theme.spacing) / 4)
-
-                IconButton {
-                    width: globalDnsRow.optionWidth
-                    label: I18n.t("network.dns_dhcp")
-                    highlighted: panel.globalDnsMode === "dhcp"
-                    onClicked: {
-                        panel.globalDnsMode = "dhcp";
-                        panel.globalDnsEdited = true;
-                    }
-                }
-                IconButton {
-                    width: globalDnsRow.optionWidth
-                    label: I18n.t("network.dns_cloudflare")
-                    highlighted: panel.globalDnsMode === "cloudflare"
-                    onClicked: {
-                        panel.globalDnsMode = "cloudflare";
-                        panel.globalDnsEdited = true;
-                    }
-                }
-                IconButton {
-                    width: globalDnsRow.optionWidth
-                    label: I18n.t("network.dns_google")
-                    highlighted: panel.globalDnsMode === "google"
-                    onClicked: {
-                        panel.globalDnsMode = "google";
-                        panel.globalDnsEdited = true;
-                    }
-                }
-                IconButton {
-                    width: globalDnsRow.optionWidth
-                    label: I18n.t("network.dns_custom")
-                    highlighted: panel.globalDnsMode === "custom"
-                    onClicked: {
-                        panel.globalDnsMode = "custom";
-                        panel.globalDnsEdited = true;
-                    }
-                }
-            }
-            ThemedField {
-                width: parent.width
-                visible: panel.globalDnsMode === "custom"
-                text: panel.globalDns
-                placeholder: "1.1.1.1, 9.9.9.9"
-                invalid: panel.globalDnsMode === "custom" && panel.globalDnsEdited && !panel.globalDnsValid
-                onEdited: value => {
-                    panel.globalDns = value;
-                    panel.globalDnsEdited = true;
-                }
-            }
-            Text {
-                width: parent.width
-                visible: panel.globalDnsMode === "custom" && panel.globalDnsEdited && !panel.globalDnsValid
-                text: I18n.t("network.global_dns_invalid")
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                color: Theme.warning
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.labelFontSize
-            }
-            IconButton {
-                width: parent.width
-                label: I18n.t("network.global_dns_apply")
-                interactive: panel.globalDnsReady && panel.network.available && !panel.network.busy
-                onClicked: panel.network.applyGlobalDns(panel.globalDnsMode, panel.globalDns)
-            }
-            Text {
-                width: parent.width
-                text: I18n.t("network.global_dns_note")
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                color: Theme.muted
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.labelFontSize
             }
         }
     }

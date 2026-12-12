@@ -52,8 +52,9 @@ class NetworkPanelModelTests(unittest.TestCase):
     def test_gateway_may_be_empty_otherwise_must_be_ipv4(self):
         self.assertTrue(self.call("validGateway", ""))
         self.assertTrue(self.call("validGateway", "192.168.1.1"))
-        self.assertFalse(self.call("validGateway", "gateway.local"))
-        self.assertFalse(self.call("validGateway", "192.168.1.1/24"))
+        for bad in ["gateway.local", "192.168.1.1/24", "0.0.0.0", "127.0.0.1", "127.255.255.254"]:  # noqa: S104
+            with self.subTest(bad=bad):
+                self.assertFalse(self.call("validGateway", bad))
 
     def test_dns_list_splits_and_rejects_bad_or_too_many_entries(self):
         self.assertEqual(self.call("dnsList", "1.1.1.1, 1.0.0.1;9.9.9.9 4.4.4.4"),
@@ -70,6 +71,34 @@ class NetworkPanelModelTests(unittest.TestCase):
         self.assertIsNone(self.call("dnsServers", "custom", "bad"))
         self.assertIsNone(self.call("dnsServers", "toString", ""))
 
+    def test_dns_preset_requires_ignoring_automatic_dns(self):
+        fields = "ipv4.method:auto\nipv4.dns:8.8.8.8,8.8.4.4\nipv4.ignore-auto-dns:"
+        self.assertEqual(self.call("profileIpv4", fields + "yes")["dnsMode"], "google")
+        self.assertEqual(self.call("profileIpv4", fields + "no")["dnsMode"], "custom")
+
+    def test_traffic_rates_use_elapsed_time_and_reset_when_counters_wrap(self):
+        line = "  enp1s0: 4200 10 0 0 0 0 0 0 2200 12 0 0 0 0 0 0\n"
+        counters = self.call("trafficCounters", line, "enp1s0")
+        self.assertEqual(counters, {"rx": 4200, "tx": 2200})
+        self.assertIsNone(self.call("trafficCounters", line, "enp1"))
+        self.assertIsNone(self.call("trafficCounters", "enp1s0: 400", "enp1s0"))
+        rates = self.call("trafficSample", {"rx": 200, "tx": 200, "time": 500}, counters, 2500)
+        self.assertEqual((rates["rxRate"], rates["txRate"]), (2000, 1000))
+        reset = self.call("trafficSample", rates, {"rx": 12, "tx": 1}, 3500)
+        self.assertEqual((reset["rx"], reset["rxRate"], reset["txRate"]), (12, None, None))
+
+    def test_ping_distinguishes_total_loss_from_unavailable_output(self):
+        self.assertEqual(self.call("pingArgs", "wlan0", "192.0.2.1"),
+                         ["/usr/bin/ping", "-4", "-n", "-I", "wlan0", "-c", "3", "-W", "1", "-w", "4", "192.0.2.1"])
+        self.assertEqual(self.call("pingArgs", "-w", "192.0.2.1"), [])
+        self.assertEqual(self.call("pingArgs", "wlan0", "--help"), [])
+        summary = ("3 packets transmitted, 2 received, 33.3333% packet loss, time 2000ms\n"
+                   "rtt min/avg/max/mdev = 7.000/8.000/9.000/1.000 ms\n")
+        self.assertEqual(self.call("pingSample", summary), {"loss": 33.3333, "latency": 8})
+        self.assertEqual(self.call("pingSample", "3 packets transmitted, 0 received, 100% packet loss"),
+                         {"loss": 100, "latency": None})
+        self.assertIsNone(self.call("pingSample", "ping: Operation not permitted"))
+
     def test_ipv4_plan_updates_only_edited_groups(self):
         untouched = {"method": "auto", "address": "", "gateway": "", "dnsMode": "dhcp", "dns": ""}
         self.assertEqual(self.call("ipv4Plan", UUID, untouched), [])
@@ -84,6 +113,42 @@ class NetworkPanelModelTests(unittest.TestCase):
         self.assertEqual(self.call("ipv4Reactivate", UUID, "aaaaaaaa-1111-2222-3333-444444444444\n"), [])
         self.assertEqual(self.call("ipv4Reactivate", UUID, UUID + "\n"),
                          ["connection", "up", "uuid", UUID])
+
+    def test_applied_profile_ipv4_merges_only_edited_groups(self):
+        current = {"method": "auto", "address": "", "gateway": "", "dns": "1.1.1.1, 1.0.0.1", "dnsMode": "cloudflare"}
+        manual = self.call("appliedProfileIpv4", current, {
+            "addressEdited": True, "method": "manual", "address": "192.168.1.20/24", "gateway": "192.168.1.1",
+            "dnsEdited": False, "dnsMode": "dhcp", "dns": "",
+        })
+        self.assertEqual(manual, {
+            "method": "manual", "address": "192.168.1.20/24", "gateway": "192.168.1.1",
+            "dns": "1.1.1.1, 1.0.0.1", "dnsMode": "cloudflare",
+        })
+        back_to_auto = self.call("appliedProfileIpv4", manual, {
+            "addressEdited": True, "method": "auto", "address": "192.168.1.20/24", "gateway": "192.168.1.1",
+            "dnsEdited": False,
+        })
+        self.assertEqual(back_to_auto, current)
+        custom_dns = self.call("appliedProfileIpv4", manual, {
+            "addressEdited": False, "dnsEdited": True, "dnsMode": "custom", "dns": "9.9.9.9 4.4.4.4",
+        })
+        self.assertEqual(custom_dns, {
+            "method": "manual", "address": "192.168.1.20/24", "gateway": "192.168.1.1",
+            "dns": "9.9.9.9, 4.4.4.4", "dnsMode": "custom",
+        })
+        google_dns = self.call("appliedProfileIpv4", None, {
+            "dnsEdited": True, "dnsMode": "google", "dns": "",
+        })
+        self.assertEqual(google_dns, {
+            "method": "", "address": "", "gateway": "", "dns": "8.8.8.8, 8.8.4.4", "dnsMode": "google",
+        })
+        dhcp_dns = self.call("appliedProfileIpv4", custom_dns, {
+            "dnsEdited": True, "dnsMode": "dhcp", "dns": "",
+        })
+        self.assertEqual(dhcp_dns, {
+            "method": "manual", "address": "192.168.1.20/24", "gateway": "192.168.1.1",
+            "dns": "", "dnsMode": "dhcp",
+        })
 
     def test_ipv4_plan_refuses_any_invalid_part(self):
         good = {"method": "manual", "address": "192.168.1.20/24", "gateway": "192.168.1.1",
@@ -235,6 +300,17 @@ class NetworkPanelModelTests(unittest.TestCase):
         self.assertEqual(self.call("wiredUuid", profiles, [unplugged]), "")
         self.assertEqual(self.call("wiredUuid", profiles, []), "")
 
+    def test_active_wifi_preserves_uuid_when_profiles_have_the_same_name(self):
+        other = "bbbbbbbb-1111-2222-3333-444444444444"
+        path = "/org/freedesktop/NetworkManager/ActiveConnection/3"
+        active = "\n".join([
+            f"office\\:east:{UUID}:802-11-wireless:activated:{path}",
+            f"office\\:east:{other}:802-11-wireless:activating:{path}",
+            f"swayshell-hotspot:{other}:802-11-wireless:activated:{path}",
+            f"office\\:east:{other}:802-3-ethernet:activated:{path}",
+        ])
+        self.assertEqual(self.call("activeWifiProfiles", active), [{"name": "office:east", "uuid": UUID}])
+
     def test_hotspot_detection_and_hidden_client_profile(self):
         wifi = {"name": "wlan0", "type": "wifi", "state": "connected", "connection": "swayshell-hotspot"}
         path = "/org/freedesktop/NetworkManager/ActiveConnection/3"
@@ -281,8 +357,47 @@ class NetworkServiceTests(unittest.TestCase):
                 self.assertNotIn(error, output)
             self.assertNotIn("sample input", output)
             self.assertEqual((root / "calls").read_text().splitlines(),
-                             ["modify", "client-up", "modify", "client-up", "add", "activate",
+                             ["read", "modify", "client-up", "modify", "reapply", "add", "activate",
                               "qr-failure", "qr", "copy", "delete"])
+
+    def test_ipv4_saved_updates_form_immediately_and_errors_recover(self):
+        fail_uuid = "11111111-2222-3333-4444-555555555555"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("core", "ui", "modules"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            source = (ROOT / "shell/core/NetworkService.qml").read_text()
+            model = (ROOT / "shell/core/NetworkModel.js").read_text()
+            nmcli = root / "nmcli"
+            nmcli.write_text("#!/usr/bin/python3\n" + IPV4_EDGE_PROCESS)
+            nmcli.chmod(0o700)
+            source = source.replace('"/usr/bin/nmcli"', json.dumps(str(nmcli)))
+            (root / "NetworkModel.js").write_text(model)
+            (root / "TestNetwork.qml").write_text("import qs.core\n" + source)
+            (root / "shell.qml").write_text(
+                IPV4_EDGE_PROBE.replace("CLIENT_UUID", json.dumps(UUID))
+                .replace("FAIL_UUID", json.dumps(fail_uuid))
+            )
+            environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                           "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
+            environment.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
+                capture_output=True, text=True, timeout=10,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                self.assertNotIn(error, output)
+            self.assertEqual((root / "calls").read_text().splitlines(), [
+                "status",
+                "read-transient-fail", "read-ok",
+                "read-fail", "read-fail",
+                "modify-manual", "status",
+                "read-after-save",
+                "client-up", "status",
+                "modify-dns", "reapply-fail", "ipv4-up-fail", "status",
+            ])
 
 
 NETWORK_PROCESS = r"""
@@ -331,15 +446,30 @@ else:
               "\nIP4.DNS[1]:192.168.1.1\nIP6.ADDRESS[1]:fe80\\:01\\:\\:20/64")
     elif args == ["--fields", "NAME,UUID,TYPE", "connection", "show"]:
         print(f"client:{client_id}:802-11-wireless")
+    elif args[:2] == ["--fields", "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.ignore-auto-dns"]:
+        assert args[2:] == ["connection", "show", "uuid", client_id]
+        print("ipv4.method:auto\nipv4.addresses:\nipv4.gateway:\nipv4.dns:\nipv4.ignore-auto-dns:no")
+        called("read")
     elif args[-3:] == ["connection", "show", "--active"]:
-        if args[1] == "UUID" and client.exists():
-            print(client_id)
-        elif args[1] != "UUID" and active.exists():
+        if args[1] == "UUID,DEVICE,ACTIVE-PATH":
+            if client.exists():
+                print(f"{client_id}:wlan0:{path}")
+        elif args[1] == "UUID":
+            if client.exists():
+                print(client_id)
+            if active.exists():
+                print(hotspot_id)
+        elif client.exists():
+            print(f"client:{client_id}:802-11-wireless:activated:{path}")
+        elif active.exists():
             print(f"swayshell-hotspot:{hotspot_id}:802-11-wireless:activated:{path}")
     elif args[:2] == ["connection", "modify"]:
         assert args == ["connection", "modify", "uuid", client_id,
                         "ipv4.dns", "8.8.8.8,8.8.4.4", "ipv4.ignore-auto-dns", "yes"]
         called("modify")
+    elif args == ["device", "reapply", "wlan0"]:
+        assert client.exists()
+        called("reapply")
     elif args[:2] == ["connection", "add"]:
         assert args[2:4] == ["save", "no"] and "Example AP" in args and args[-1] == "2"
         called("add")
@@ -398,6 +528,14 @@ ShellRoot {
             if (network.busy || !network.available) return;
             switch (step) {
             case 0:
+                network.readIpv4(CLIENT_UUID);
+                break;
+            case 1:
+                if (network.ipv4Profiles[CLIENT_UUID]?.method !== "auto"
+                        || network.ipv4Profiles[CLIENT_UUID]?.dnsMode !== "dhcp") {
+                    Qt.exit(1);
+                    return;
+                }
                 if (field.children[0].echoMode !== TextInput.Password) {
                     Qt.exit(1);
                     return;
@@ -418,38 +556,257 @@ ShellRoot {
                     return;
                 }
                 break;
-            case 1:
+            case 2:
                 network.connectProfile(CLIENT_UUID);
                 break;
-            case 2:
-                if (!network.applyIpv4(CLIENT_UUID, {dnsEdited: true, dnsMode: "google"})) {
-                    Qt.exit(1);
-                    return;
-                }
-                break;
             case 3:
-                if (!network.startHotspot("Example AP", "sample input")) {
+                if (!network.wifiProfileActive(CLIENT_UUID) ||
+                    !network.applyIpv4(CLIENT_UUID, {dnsEdited: true, dnsMode: "google"})) {
                     Qt.exit(1);
                     return;
                 }
                 break;
             case 4:
+                if (!network.startHotspot("Example AP", "sample input")) {
+                    Qt.exit(1);
+                    return;
+                }
+                break;
+            case 5:
                 if (!network.hotspotShareable) return;
                 network.showQr();
                 break;
-            case 5:
+            case 6:
                 if (!network.qrMissing) return;
                 network.showQr();
                 break;
-            case 6:
+            case 7:
                 if (network.qrMissing || !network.qrSvg.startsWith("<svg")) return;
                 network.copyPassword();
                 break;
-            case 7:
+            case 8:
+                if (network.copyStatusKey !== "network.hotspot_copied") return;
                 network.stopHotspot();
                 break;
-            case 8:
-                if (network.hotspotActive || network.hotspotShareable || network.qrSvg) {
+            case 9:
+                if (network.hotspotActive || network.hotspotShareable || network.qrSvg || network.copyStatusKey) {
+                    Qt.exit(1);
+                    return;
+                }
+                Qt.quit();
+                break;
+            }
+            step++;
+        }
+    }
+}
+"""
+
+IPV4_EDGE_PROCESS = r"""
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[0]).parent
+args = sys.argv[1:][7:]
+path = "/org/freedesktop/NetworkManager/ActiveConnection/3"
+client_id = "aabbccdd-1111-2222-3333-444444444444"
+fail_id = "11111111-2222-3333-4444-555555555555"
+active = root / "active"
+saved_manual = root / "saved-manual"
+
+def called(action):
+    with (root / "calls").open("a") as log:
+        print(action, file=log)
+
+if args == ["--fields", "STATE", "general", "status"]:
+    called("status")
+    print("connected")
+elif args == ["radio", "wifi"]:
+    print("enabled")
+elif args[-2:] == ["device", "status"]:
+    print("wlan0:wifi:" + ("connected:client" if active.exists() else "disconnected:--"))
+elif args == ["--fields", "GENERAL.DEVICE,IP4,IP6", "device", "show"]:
+    print("GENERAL.DEVICE:wlan0\nIP4.ADDRESS[1]:192.168.1.20/24\nIP4.GATEWAY:192.168.1.1")
+elif args == ["--fields", "NAME,UUID,TYPE", "connection", "show"]:
+    print(f"client:{client_id}:802-11-wireless")
+    print(f"broken:{fail_id}:802-11-wireless")
+elif args[:2] == ["--fields", "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.ignore-auto-dns"]:
+    uuid = args[-1]
+    if uuid == fail_id:
+        called("read-fail")
+        sys.exit(10)
+    assert uuid == client_id
+    if saved_manual.exists():
+        called("read-after-save")
+        print("ipv4.method:manual\nipv4.addresses:192.168.1.20/24\nipv4.gateway:192.168.1.1"
+              "\nipv4.dns:9.9.9.9\nipv4.ignore-auto-dns:yes")
+    elif not (root / "read-once").exists():
+        (root / "read-once").touch()
+        called("read-transient-fail")
+        sys.exit(10)
+    else:
+        called("read-ok")
+        print("ipv4.method:auto\nipv4.addresses:\nipv4.gateway:\nipv4.dns:\nipv4.ignore-auto-dns:no")
+elif args[-3:] == ["connection", "show", "--active"]:
+    if args[1] == "UUID,DEVICE,ACTIVE-PATH":
+        if active.exists():
+            print(f"{client_id}:wlan0:{path}")
+    elif active.exists():
+        print(f"client:{client_id}:802-11-wireless:activated:{path}")
+elif args == ["connection", "modify", "uuid", client_id,
+              "ipv4.method", "manual", "ipv4.addresses", "192.168.1.20/24",
+              "ipv4.gateway", "192.168.1.1", "ipv4.dns", "9.9.9.9", "ipv4.ignore-auto-dns", "yes"]:
+    saved_manual.touch()
+    called("modify-manual")
+elif args == ["connection", "modify", "uuid", client_id,
+              "ipv4.dns", "1.1.1.1,1.0.0.1", "ipv4.ignore-auto-dns", "yes"]:
+    called("modify-dns")
+elif args == ["connection", "up", "uuid", client_id]:
+    active.touch()
+    called("client-up")
+elif args == ["device", "reapply", "wlan0"]:
+    called("reapply-fail")
+    sys.exit(1)
+elif args == ["connection", "up", "uuid", client_id, "ifname", "wlan0"]:
+    called("ipv4-up-fail")
+    sys.exit(1)
+else:
+    assert args[2:5] == ["device", "wifi", "list"], args
+"""
+
+IPV4_EDGE_PROBE = """
+import QtQuick
+import Quickshell
+import qs.ui
+
+ShellRoot {
+    TestNetwork {
+        id: service
+        moduleEnabled: true
+        property int profileChanges: 0
+        onIpv4ProfilesChanged: profileChanges++
+    }
+    FloatingWindow {
+        implicitWidth: 260
+        implicitHeight: 200
+        Ipv4Form {
+            id: form
+            width: 260
+            visible: false
+            network: service
+            uuid: CLIENT_UUID
+        }
+    }
+    Connections {
+        id: observer
+        target: service
+        property int savedEvents: 0
+        property bool savedManualOk: false
+        property bool savedDnsOk: false
+        function onIpv4Saved(uuid) {
+            if (uuid !== CLIENT_UUID)
+                return;
+            if (savedEvents === 0) {
+                savedManualOk = form.saved?.method === "manual"
+                    && form.saved?.address === "192.168.1.20/24"
+                    && form.saved?.gateway === "192.168.1.1"
+                    && form.saved?.dns === "9.9.9.9"
+                    && form.saved?.dnsMode === "custom"
+                    && service.needsIpv4(CLIENT_UUID);
+            } else if (savedEvents === 1) {
+                savedDnsOk = form.saved?.method === "manual"
+                    && form.saved?.address === "192.168.1.20/24"
+                    && form.saved?.dns === "1.1.1.1, 1.0.0.1"
+                    && form.saved?.dnsMode === "cloudflare";
+            }
+            savedEvents++;
+        }
+    }
+    Timer {
+        running: true
+        repeat: true
+        interval: 40
+        property int step: 0
+        property int waitTicks: 0
+        property int changesBeforeReread: 0
+
+        onTriggered: {
+            if (++waitTicks > 125) {
+                console.error("IPv4 edge test timed out at step", step, service.task, service.errorKey);
+                Qt.exit(1);
+                return;
+            }
+            if (service.busy || !service.available) return;
+            switch (step) {
+            case 0:
+                service.readIpv4(CLIENT_UUID);
+                break;
+            case 1:
+                if (form.saved?.method !== "auto" || service.errorKey !== ""
+                        || service.needsIpv4(CLIENT_UUID)) {
+                    console.error("transient read retry failed", JSON.stringify(form.saved), service.errorKey);
+                    Qt.exit(1);
+                    return;
+                }
+                service.readIpv4(FAIL_UUID);
+                break;
+            case 2:
+                if (service.errorKey !== "network.ipv4_read_failed"
+                        || service.needsIpv4(FAIL_UUID)
+                        || service.ipv4Profiles[FAIL_UUID] !== undefined) {
+                    console.error("persistent read failure wrong state", service.errorKey, service.needsIpv4(FAIL_UUID));
+                    Qt.exit(1);
+                    return;
+                }
+                form.chooseMethod("manual");
+                form.address = "192.168.1.20/24";
+                form.gateway = "192.168.1.1";
+                form.addressEdited = true;
+                form.dns = "9.9.9.9";
+                form.dnsEdited = true;
+                if (!form.ready || !form.edited || !service.applyIpv4(form.uuid, form.cfg)) {
+                    console.error("applyIpv4 manual failed to start", form.ready, form.edited);
+                    Qt.exit(1);
+                    return;
+                }
+                break;
+            case 3:
+                if (observer.savedEvents !== 1 || !observer.savedManualOk
+                        || form.method !== "manual"
+                        || form.cfg.address !== "192.168.1.20/24"
+                        || form.cfg.gateway !== "192.168.1.1"
+                        || form.edited
+                        || !service.needsIpv4(CLIENT_UUID)) {
+                    console.error("ipv4Saved did not update form.saved", observer.savedEvents, observer.savedManualOk,
+                                  form.method, form.cfg.address, form.edited);
+                    Qt.exit(1);
+                    return;
+                }
+                changesBeforeReread = service.profileChanges;
+                service.readIpv4(CLIENT_UUID);
+                break;
+            case 4:
+                if (service.profileChanges !== changesBeforeReread || service.needsIpv4(CLIENT_UUID)) {
+                    console.error("identical ipv4Read mutated ipv4Profiles", service.profileChanges, changesBeforeReread);
+                    Qt.exit(1);
+                    return;
+                }
+                service.connectProfile(CLIENT_UUID);
+                break;
+            case 5:
+                if (!service.wifiProfileActive(CLIENT_UUID)
+                        || !service.applyIpv4(CLIENT_UUID, {dnsEdited: true, dnsMode: "cloudflare"})) {
+                    console.error("applyIpv4 dns on active profile failed to start");
+                    Qt.exit(1);
+                    return;
+                }
+                break;
+            case 6:
+                if (observer.savedEvents !== 2 || !observer.savedDnsOk
+                        || service.errorKey !== "network.ipv4_reapply_failed"
+                        || form.saved?.dnsMode !== "cloudflare") {
+                    console.error("reapply failure wrong state", observer.savedEvents, observer.savedDnsOk,
+                                  service.errorKey, JSON.stringify(form.saved));
                     Qt.exit(1);
                     return;
                 }

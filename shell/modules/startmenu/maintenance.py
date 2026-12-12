@@ -294,12 +294,15 @@ def installed_checkout():
 
 
 def capabilities():
+    system = distribution()
     package_manager = manager()
     gpus = parse_gpus(probe(LSPCI, "-mm", "-nn"))
     mesa = package_manager in {"fedora", "arch"} and any(vendor in {"1002", "8086"} for vendor, _ in gpus)
     foot = all(map(available, (FOOT, SYSTEMD_RUN)))
     return {
-        "distribution": distribution(),
+        "distribution": system,
+        "native_installer": system in {"arch", "fedora"},
+        "aur_supported": system == "arch",
         "manager": package_manager,
         "upgrade_reason": {"arch-external": "startmenu.arch_external",
                            "fedora-external": "startmenu.fedora_external"}.get(package_manager, ""),
@@ -1306,7 +1309,7 @@ def ai_status(name):
     if installer == "rpm":
         context = package_context(False)
         if not context or context[0] != DNF5:
-            return "startmenu.ai_dnf_required"
+            return "startmenu.ai_installer_required"
         if os.uname().machine not in CHATGPT_ARCHITECTURES:
             return "startmenu.ai_arch_unsupported"
         if not all(map(available, (CURL, SUDO))):
@@ -1351,7 +1354,7 @@ def install_chatgpt_rpm(args, target):
                     return info.returncode
                 print("".join(char if char.isprintable() or char in "\n\t" else "?" for char in info.stdout))
 
-            print(t("startmenu.ai_dnf_install"))
+            print(t("startmenu.ai_package_install"))
             if not confirm_ai_install("chatgpt"):
                 return None
             current = path.lstat()

@@ -7,6 +7,7 @@ Rectangle {
     property string label: ""
     property string icon: ""
     property string description: ""
+    property int labelFontSize: compact ? Theme.barFontSize : Theme.bodyFontSize
     property color contentColor: compact ? Theme.barForeground : Theme.text
     property bool highlighted: false
     property bool urgent: false
@@ -66,7 +67,7 @@ Rectangle {
             opacity: button.showWorkspaceMarker ? 0
                 : button.workspaceIndicator && !button.urgent ? Theme.workspaceInactiveOpacity : 1
             font.family: button.compact ? Theme.barFontFamily : Theme.fontFamily
-            font.pixelSize: button.compact ? Theme.barFontSize : Theme.bodyFontSize
+            font.pixelSize: button.labelFontSize
             font.bold: button.highlighted && !button.flatControl
         }
     }

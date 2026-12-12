@@ -189,9 +189,27 @@ class MaintenanceTests(unittest.TestCase):
         }):
             caps = capabilities()
         self.assertEqual(caps["distribution"], "fedora")
+        self.assertTrue(caps["native_installer"])
+        self.assertFalse(caps["aur_supported"])
         self.assertTrue(caps["mesa_installed"])
         self.assertEqual(caps["zones"], ["UTC"])
         probe.assert_called_with("/usr/bin/timedatectl", "--no-pager", "list-timezones", timeout=8)
+
+    def test_capabilities_expose_neutral_installer_flags_by_distribution(self):
+        capabilities = self.helper["capabilities"]
+        for distro, expected_native, expected_aur in (
+            ("fedora", True, False),
+            ("arch", True, True),
+            ("", False, False),
+        ):
+            with self.subTest(distribution=distro), patch.dict(capabilities.__globals__, {
+                "manager": lambda d=distro: d, "distribution": lambda d=distro: d,
+                "available": lambda _path: False, "probe": lambda *_args, **_kwargs: "",
+                "flathub_scope": lambda: None, "package_context": lambda _installing: None,
+            }):
+                caps = capabilities()
+            self.assertIs(caps["native_installer"], expected_native)
+            self.assertIs(caps["aur_supported"], expected_aur)
 
     def test_terminal_launches_foot_in_a_user_unit_with_explicit_arguments(self):
         qml = (MODULE.parents[1] / "core/MaintenanceService.qml").read_text(encoding="utf-8")
@@ -209,6 +227,8 @@ class MaintenanceTests(unittest.TestCase):
         self.assertIsInstance(capabilities["zones"], list)
         self.assertIsInstance(capabilities["gpus"], list)
         self.assertIsInstance(capabilities["terminal"], bool)
+        self.assertIsInstance(capabilities["native_installer"], bool)
+        self.assertIsInstance(capabilities["aur_supported"], bool)
         self.assertEqual(list(capabilities["ai"]), ["antigravity", "claude", "grok", "codex", "hermes", "chatgpt"])
 
     def test_recommended_apps_register_only_supported_types_and_seed_preserves_defaults(self):
@@ -328,7 +348,7 @@ class MaintenanceTests(unittest.TestCase):
         with patch("shutil.which", return_value=None), patch.dict(status.__globals__, {
             "available": lambda path: str(path) in ("/usr/bin/curl", "/usr/bin/sudo"), "package_context": context,
         }), patch("os.uname") as uname:
-            self.assertEqual(status("chatgpt"), "startmenu.ai_dnf_required")
+            self.assertEqual(status("chatgpt"), "startmenu.ai_installer_required")
             context.return_value = ("/usr/bin/dnf5", ())
             uname.return_value = SimpleNamespace(machine="riscv64")
             self.assertEqual(status("chatgpt"), "startmenu.ai_arch_unsupported")
@@ -362,6 +382,7 @@ class MaintenanceTests(unittest.TestCase):
                     def confirm_rpm(_):
                         self.assertIn(hashlib.sha256(b"mock rpm").hexdigest(), output.getvalue())
                         self.assertIn("Name : ChatGPT?", output.getvalue())
+                        self.assertIn(execute.__globals__["t"]("startmenu.ai_package_install"), output.getvalue())
                         if replace:
                             rpm.unlink()
                             rpm.symlink_to(__file__)

@@ -599,59 +599,54 @@ consultas usan `nmcli --terse --escape yes`; el parser `NetworkModel.js`
 respeta los escapes de dos puntos y barras invertidas y descarta filas
 malformadas. Los nombres se muestran con `Theme.plainText` y texto plano.
 
-El widget distingue Ethernet, Wi-Fi por intensidad y desconexión. El panel
-muestra SSID, intensidad, seguridad y la red actualmente conectada. Las
-pestañas Wi-Fi y Cableado muestran las direcciones IP, la puerta de enlace
-y los servidores DNS de cada interfaz activa. En equipos solo con Ethernet,
-la primera vista es Cableado. Wi-Fi ofrece un interruptor de radio y búsqueda
-manual. Mientras está habilitado,
-consulta cada 60 segundos sin forzar escaneos; no solapa procesos ni acumula
-consultas. Sin nmcli o NetworkManager queda `available=false` y vuelve a
-comprobar en el próximo intervalo.
+El widget distingue Ethernet, Wi-Fi por intensidad y desconexión. La cabecera
+del panel muestra el SSID cuando está disponible, el estado de la conexión y
+los controles para abrir el QR, medir la conexión, buscar redes y conmutar la
+radio Wi-Fi. En equipos solo con Ethernet, la primera vista es Cableado.
+NetworkManager se consulta cada 60 segundos sin forzar escaneos.
 
-**Conexión limitada a perfiles Wi-Fi ya guardados:** el panel los enumera
-separadamente por su nombre de perfil (que puede diferir del SSID) y activa
-solo UUIDs validados y presentes en esa lista. No solicita, transmite, escribe
-ni registra contraseñas de clientes Wi-Fi. Configura redes nuevas y credenciales
-fuera de la barra. Si falta una clave o permiso, la activación falla con un aviso
-genérico; no se abre un diálogo de contraseñas desde la barra.
+La rejilla usa IPv4 y puerta de enlace de la interfaz activa de la pestaña,
+con la otra conexión activa como respaldo. Toma los contadores de la interfaz
+de `/proc/net/dev` y calcula las tasas a partir de dos muestras. Solo al pulsar
+el botón de medir, se usa `ping`, si está disponible, contra la puerta de enlace
+y la dirección fija `1.1.1.1`. Envía tres paquetes por destino y espera un
+máximo de cuatro segundos por destino. Muestra la media y la pérdida de la
+prueba de Internet o, si esta no devuelve estadísticas, las de la puerta de
+enlace. Los valores sin datos aparecen atenuados.
 
-El panel tiene tres pestañas (`shell/modules/network/`):
+**Proveedor DNS** está encima de las pestañas. Permite aplicar DHCP, Cloudflare
+(`1.1.1.1,1.0.0.1`), Google (`8.8.8.8,8.8.4.4`) o Personalizado (hasta cuatro
+IPv4) a los perfiles guardados de Wi-Fi y Cableado. Resalta el proveedor cuando
+todos esos perfiles tienen la misma configuración DNS. Excluye el hotspot de
+swayshell. La aplicación global actualiza los perfiles guardados y reactiva los
+que están en uso.
 
-- **Wi-Fi** (`WifiTab.qml`): lo descrito arriba. Cada perfil guardado tiene
-  «IPv4» para abrir su formulario de configuración.
-- **Hotspot** (`HotspotTab.qml`): crea el perfil en memoria
-  `swayshell-hotspot`, con IPv4 compartida y WPA2. NetworkManager recibe la PSK
-  por stdin (`passwd-file /dev/stdin`) y el perfil tiene `psk-flags=2`.
-  Al apagar se borra el perfil. El SSID admite 1–32 bytes y la contraseña
-  8–63 caracteres ASCII imprimibles. El campo oculta la contraseña y permite
-  mostrarla mientras se edita. El QR y la copia usan la identidad de la
-  conexión activa y los datos del hotspot iniciado en esta sesión. Envían
-  esos datos por stdin a `qrencode` (SVG por stdout) y a
-  `wl-copy --sensitive`. La copia no tiene caducidad automática porque una
-  llamada diferida a `wl-copy --clear` también borraría cualquier contenido
-  copiado después. El indicador `--sensitive` depende del gestor de historial.
-  `wl-copy` usa un archivo temporal interno para su entrada estándar y lo
-  desvincula tras abrirlo. El QR evita el portapapeles y ese búfer temporal.
-  Conectarse a otra red Wi-Fi detiene el hotspot.
-- **Cableado** (`WiredTab.qml`): estado de los dispositivos Ethernet y el mismo
-  formulario IPv4, ligado al perfil guardado del cable (por nombre de conexión).
+- **Wi-Fi** muestra las redes conocidas con los perfiles conectados primero.
+  Usa el UUID para distinguir perfiles con el mismo nombre y añade señal y
+  candado cuando dispone de los datos de la red. Selecciona una fila para
+  configurar el perfil y usa «Conectar» para activarlo. Las redes nuevas y las
+  contraseñas de clientes Wi-Fi se configuran fuera de la barra.
+- **Hotspot** muestra su estado, un interruptor y «Editar ajustes». Si la radio
+  ya se usa para conectarse a una red Wi-Fi, avisa de que iniciar el hotspot
+  desconectará esa red. Crea el perfil en memoria `swayshell-hotspot`, con IPv4
+  compartida y WPA2, y lo borra al apagarlo. El SSID admite 1–32 bytes y la
+  contraseña 8–63 caracteres ASCII imprimibles. NetworkManager recibe la PSK
+  por stdin (`passwd-file /dev/stdin`) con `psk-flags=2`. La contraseña está
+  oculta inicialmente. El QR en la cabecera y el botón «Copiar» verifican la
+  identidad del hotspot activo y usan las credenciales de esta sesión. Envían
+  los datos por stdin a `qrencode` (SVG por stdout) y a
+  `wl-copy --sensitive`, respectivamente. El indicador de copia sensible
+  depende del gestor de historial.
+- **Cableado** muestra el perfil, el dispositivo y el estado de Ethernet.
+  Usa el mismo formulario IPv4 que Wi-Fi.
 
-**Formulario IPv4 compartido** (`shell/ui/Ipv4Form.qml`, usado en Wi-Fi y
-Cableado): Automática (DHCP) o Manual (`IP/prefijo`, puerta de enlace). El
-selector de DNS ofrece DHCP, Cloudflare (`1.1.1.1,1.0.0.1`), Google
-(`8.8.8.8,8.8.4.4`) o Personalizado (hasta 4 IPv4). El formulario aplica
-solo los grupos que edites, dirección y puerta de enlace por un lado y DNS
-por otro. Un formulario intacto no aplica cambios. La shell comprueba si el
-UUID está activo antes y después de guardar los cambios. Solo entonces ejecuta
-`nmcli connection up uuid <UUID>`.
-
-**DNS para todas las conexiones** (sección común en `shell/modules/network/Panel.qml`,
-visible en todas las pestañas): ofrece DHCP, Cloudflare, Google o Personalizado
-(hasta 4 IPv4, con la misma validación `dnsServers`/`validIpv4`). `globalDnsPlan`
-en `NetworkModel.js` genera las listas fijas de argumentos `nmcli` para actualizar
-todos los perfiles guardados de Wi-Fi y Cableado (excluyendo el hotspot de
-swayshell) y reactivar solo las conexiones activas.
+**Configuración IPv4** (`shell/ui/Ipv4Form.qml`) carga el método guardado y
+muestra su estado. En modo Manual permite editar IP/prefijo, puerta de enlace y
+DNS. El formulario solo guarda los grupos editados. Los perfiles inactivos
+utilizan los cambios en su próxima conexión. Para un perfil activo, la shell
+verifica UUID, interfaz y ruta de la conexión antes de ejecutar
+`nmcli device reapply`. Si falla, vuelve a verificar la identidad antes de
+reactivar ese perfil en la misma interfaz.
 
 ```qml
 import qs.core
