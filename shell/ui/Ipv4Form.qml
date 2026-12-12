@@ -1,162 +1,163 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import qs.core
 
-// Reusable IPv4 settings for one saved connection (Wi-Fi details and wired tab).
-// Only plain data reaches the service; NetworkModel.js validates it and builds the fixed nmcli argv.
-Column {
+Rectangle {
     id: form
 
     required property var network
-    // Saved-profile UUID; the service refuses anything outside its snapshot.
     required property string uuid
-    property string method: "auto"
+    readonly property var saved: network.ipv4Profiles[uuid]
+    property string draftMethod: ""
     property string address: ""
     property string gateway: ""
-    property string dnsMode: "dhcp"
     property string dns: ""
     property bool addressEdited: false
     property bool dnsEdited: false
-    onUuidChanged: {
-        method = "auto";
+    readonly property string method: draftMethod || saved?.method || ""
+    readonly property var cfg: ({
+        method: method, address: addressEdited ? address : saved?.address || "",
+        gateway: addressEdited ? gateway : saved?.gateway || "",
+        dnsMode: dns.trim() ? "custom" : "dhcp", dns: dns,
+        addressEdited: addressEdited, dnsEdited: method === "manual" && dnsEdited
+    })
+    readonly property bool ready: network.ipv4Ready(uuid, cfg)
+    readonly property bool edited: cfg.addressEdited || cfg.dnsEdited
+    implicitHeight: fields.implicitHeight + 2 * Theme.spacing
+    radius: Theme.radius
+    color: Theme.surface
+    enabled: network.pendingIpv4?.uuid !== uuid
+    onUuidChanged: resetDraft()
+
+    function resetDraft() {
+        draftMethod = "";
         address = "";
         gateway = "";
-        dnsMode = "dhcp";
         dns = "";
         addressEdited = false;
         dnsEdited = false;
     }
-    readonly property var cfg: ({method: form.method, address: form.address, gateway: form.gateway,
-                                 dnsMode: form.dnsMode, dns: form.dns,
-                                 addressEdited: form.addressEdited, dnsEdited: form.dnsEdited})
-    readonly property bool ready: network.ipv4Ready(form.uuid, form.cfg)
-    readonly property bool edited: addressEdited || dnsEdited
-    readonly property int optionWidth: Math.floor((width - 3 * Theme.spacing) / 4)
 
-    spacing: Theme.spacing
-
-    Row {
-        spacing: Theme.spacing
-        IconButton {
-            width: (form.width - Theme.spacing) / 2
-            label: I18n.t("network.ipv4_auto")
-            highlighted: form.method === "auto"
-            onClicked: {
-                form.method = "auto";
-                form.addressEdited = true;
-            }
+    function chooseMethod(value) {
+        if (!saved || method === value)
+            return;
+        if (!addressEdited) {
+            address = saved?.address || "";
+            gateway = saved?.gateway || "";
         }
-        IconButton {
-            width: (form.width - Theme.spacing) / 2
-            label: I18n.t("network.ipv4_manual")
-            highlighted: form.method === "manual"
-            onClicked: {
-                form.method = "manual";
-                form.addressEdited = true;
-            }
+        draftMethod = value;
+        addressEdited = value !== (saved?.method || "");
+    }
+
+    Timer {
+        interval: 250
+        repeat: true
+        running: form.visible && form.network.available && form.uuid !== "" && form.network.needsIpv4(form.uuid)
+        triggeredOnStart: true
+        onTriggered: form.network.readIpv4(form.uuid)
+    }
+
+    Connections {
+        target: form.network
+        function onIpv4Saved(uuid) {
+            if (form.uuid === uuid)
+                form.resetDraft();
         }
     }
 
     Column {
-        width: form.width
-        spacing: Theme.spacing
-        visible: form.method === "manual"
+        id: fields
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: Theme.spacing
+        spacing: Theme.menuRowSpacing
 
-        ListRow { width: parent.width; label: I18n.t("network.ipv4_address") }
-        ThemedField {
+        ListRow { width: parent.width; label: I18n.t("network.details") }
+
+        Row {
             width: parent.width
-            text: form.address
-            placeholder: "192.168.1.20/24"
-            invalid: form.edited && !form.ready
-            onEdited: value => {
-                form.address = value;
-                form.addressEdited = true;
+            spacing: Theme.spacing
+            IconButton {
+                width: (parent.width - Theme.spacing) / 2
+                height: Theme.menuHeaderHeight
+                label: I18n.t("network.ipv4_auto")
+                interactive: !!form.saved
+                opacity: interactive ? 1 : Theme.disabledControlOpacity
+                highlighted: form.method === "auto"
+                onClicked: form.chooseMethod("auto")
+            }
+            IconButton {
+                width: (parent.width - Theme.spacing) / 2
+                height: Theme.menuHeaderHeight
+                label: I18n.t("network.ipv4_manual")
+                interactive: !!form.saved
+                opacity: interactive ? 1 : Theme.disabledControlOpacity
+                highlighted: form.method === "manual"
+                onClicked: form.chooseMethod("manual")
             }
         }
-        ListRow { width: parent.width; label: I18n.t("network.ipv4_gateway") }
-        ThemedField {
+
+        Column {
             width: parent.width
-            text: form.gateway
-            placeholder: "192.168.1.1"
-            invalid: form.edited && !form.ready
-            onEdited: value => {
-                form.gateway = value;
-                form.addressEdited = true;
-            }
-        }
-    }
+            spacing: Theme.menuRowSpacing
+            visible: form.method === "manual"
 
-    ListRow { width: parent.width; label: I18n.t("network.ipv4_dns") }
-    Row {
-        spacing: Theme.spacing
-        IconButton {
-            width: form.optionWidth
-            label: I18n.t("network.dns_dhcp")
-            highlighted: form.dnsMode === "dhcp"
-            onClicked: {
-                form.dnsMode = "dhcp";
-                form.dnsEdited = true;
+            ListRow { width: parent.width; label: I18n.t("network.ipv4_address") }
+            ThemedField {
+                width: parent.width
+                text: form.cfg.address
+                placeholder: "192.168.1.20/24"
+                onEdited: value => {
+                    form.gateway = form.cfg.gateway;
+                    form.address = value;
+                    form.addressEdited = true;
+                }
+            }
+            ListRow { width: parent.width; label: I18n.t("network.ipv4_gateway") }
+            ThemedField {
+                width: parent.width
+                text: form.cfg.gateway
+                placeholder: "192.168.1.1"
+                onEdited: value => {
+                    form.address = form.cfg.address;
+                    form.gateway = value;
+                    form.addressEdited = true;
+                }
+            }
+            ListRow { width: parent.width; label: I18n.t("network.ipv4_dns") }
+            ThemedField {
+                width: parent.width
+                text: form.dnsEdited ? form.dns : form.saved?.dns || ""
+                placeholder: "1.1.1.1, 9.9.9.9"
+                onEdited: value => {
+                    form.dns = value;
+                    form.dnsEdited = true;
+                }
             }
         }
-        IconButton {
-            width: form.optionWidth
-            label: I18n.t("network.dns_cloudflare")
-            highlighted: form.dnsMode === "cloudflare"
-            onClicked: {
-                form.dnsMode = "cloudflare";
-                form.dnsEdited = true;
-            }
-        }
-        IconButton {
-            width: form.optionWidth
-            label: I18n.t("network.dns_google")
-            highlighted: form.dnsMode === "google"
-            onClicked: {
-                form.dnsMode = "google";
-                form.dnsEdited = true;
-            }
-        }
-        IconButton {
-            width: form.optionWidth
-            label: I18n.t("network.dns_custom")
-            highlighted: form.dnsMode === "custom"
-            onClicked: {
-                form.dnsMode = "custom";
-                form.dnsEdited = true;
-            }
-        }
-    }
-    ThemedField {
-        width: parent.width
-        visible: form.dnsMode === "custom"
-        text: form.dns
-        placeholder: "1.1.1.1, 9.9.9.9"
-        invalid: form.dnsMode === "custom" && form.edited && !form.ready
-        onEdited: value => {
-            form.dns = value;
-            form.dnsEdited = true;
-        }
-    }
 
-    Text {
-        width: parent.width
-        visible: form.edited && !form.ready
-        text: I18n.t("network.ipv4_invalid")
-        textFormat: Text.PlainText
-        wrapMode: Text.Wrap
-        color: Theme.warning
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.labelFontSize
-    }
+        Text {
+            width: parent.width
+            visible: text !== ""
+            text: form.edited && !form.ready ? I18n.t("network.ipv4_invalid")
+                : form.saved?.method === "auto" ? I18n.t("network.ipv4_using_dhcp")
+                : form.saved?.method === "manual" ? I18n.t("network.ipv4_using_manual") : ""
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: form.edited && !form.ready ? Theme.warning : Theme.muted
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.labelFontSize
+        }
 
-    IconButton {
-        width: parent.width
-        label: I18n.t("network.ipv4_apply")
-        interactive: form.ready && form.network.available && !form.network.busy
-        onClicked: {
-            if (form.network.applyIpv4(form.uuid, form.cfg)) {
-                form.addressEdited = false;
-                form.dnsEdited = false;
-            }
+        IconButton {
+            width: parent.width
+            visible: form.edited
+            label: I18n.t("network.ipv4_apply")
+            interactive: form.ready && form.network.available && !form.network.busy
+            highlighted: interactive
+            opacity: interactive ? 1 : Theme.disabledControlOpacity
+            onClicked: form.network.applyIpv4(form.uuid, form.cfg)
         }
     }
 }

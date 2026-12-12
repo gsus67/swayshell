@@ -9,6 +9,7 @@ BarDrag 1.0 BarDrag.qml
 DragSource 1.0 DragSource.qml
 PanelHost 1.0 PanelHost.qml
 NetworkService 1.0 NetworkService.qml
+NetworkMeasurements 1.0 NetworkMeasurements.qml
 CpuService 1.0 CpuService.qml
 MemoryService 1.0 MemoryService.qml
 GpuService 1.0 GpuService.qml

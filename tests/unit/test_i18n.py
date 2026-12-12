@@ -89,6 +89,21 @@ class I18nTests(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertCountEqual(re.findall(r"\{\w+\}", value), re.findall(r"\{\w+\}", spanish[key]))
 
+    def test_startmenu_visible_strings_omit_package_manager_and_aur_helper_names(self):
+        neutral_keys = (
+            "startmenu.ai_package_install",
+            "startmenu.ai_installer_required",
+            "startmenu.aur_helper_missing",
+            "startmenu.aur_build_helper",
+        )
+        for language in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text())
+            self.assertNotIn("startmenu.ai_dnf_install", catalog)
+            for key in neutral_keys:
+                with self.subTest(language=language, key=key):
+                    self.assertIn(key, catalog)
+                    self.assertNotRegex(catalog[key], r"(?i)\b(?:rpm|dnf|yay|paru)\b")
+
     def test_invalid_language_and_missing_translation_fall_back(self):
         defaults = validate_config({"lang": "en"})
         self.assertEqual(validate_config({})["lang"], "es")

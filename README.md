@@ -15,7 +15,7 @@ vivo.
 | Ajustes rápidos (`quicksettings`) | Wi-Fi, Bluetooth, luz nocturna, volumen, salida de audio, brillo, batería y acciones de sesión, según el equipo y las herramientas disponibles. |
 | Menú de inicio (`startmenu`) | Búsqueda y lanzamiento de aplicaciones, Instalar y Eliminar, Actualizar swayshell, Apariencia con fondos de escritorio y bloqueo, Módulos, Sistema y Energía. |
 | Ajustes (`settings`) | Módulos y Zona horaria desde el engranaje de la barra. |
-| Controles individuales | Audio (`audio`), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`) y energía (`power`). El panel de red muestra la señal, seguridad e IP de las conexiones y permite activar perfiles Wi-Fi guardados. |
+| Controles individuales | Audio (`audio`), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`) y energía (`power`). El panel de red muestra el tráfico y la conexión, permite medir latencia, elegir el DNS y configurar IPv4 en Wi-Fi y Cableado. También permite gestionar y compartir el hotspot por QR. |
 | Monitorización | CPU (`cpu`), memoria (`memory`), GPU (`gpu`) y temperatura de CPU (`temperature`). |
 
 La configuración predeterminada activa los espacios de trabajo, el reloj y Ajustes.
@@ -157,7 +157,6 @@ Consulta [la guía para crear e instalar un módulo](docs/MODULOS.md#crear-e-ins
 
 - Organizar el menú de inicio por categorías.
 - Unificar el tema y la apariencia de la barra, los paneles y los menús.
-- Ampliar la gestión de red desde el panel.
 - Incorporar una sección Gaming con vías oficiales de instalación.
 
 ## Documentación

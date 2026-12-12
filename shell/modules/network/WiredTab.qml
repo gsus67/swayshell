@@ -3,28 +3,42 @@ import QtQuick
 import qs.core
 import qs.ui
 
-// Wired tab: Ethernet device state plus the same IPv4 form, bound to the cable's saved profile.
 Column {
     id: wired
 
     required property var network
     required property var deviceState
-    spacing: Theme.spacing
+    readonly property var ethernetDevices: network.devices.filter(device => device.type === "ethernet")
+    spacing: Theme.menuRowSpacing
 
+    Text {
+        width: parent.width
+        text: I18n.t("network.wired_connection")
+        textFormat: Text.PlainText
+        color: Theme.muted
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.labelFontSize
+        font.capitalization: Font.AllUppercase
+    }
     Repeater {
-        model: wired.network.devices.filter(device => device.type === "ethernet")
+        model: wired.ethernetDevices
         ListRow {
             required property var modelData
             width: wired.width
-            label: Theme.plainText(modelData.name, 48)
-            detail: Theme.plainText(wired.deviceState(modelData.state), 64)
+            height: Theme.menuDetailHeight
+            icon: Icons.glyph("ethernet")
+            label: modelData.connection && modelData.connection !== "--" ? modelData.connection : modelData.name
+            contextLabel: label === modelData.name ? "" : Theme.plainText(modelData.name, 32)
+            detail: wired.deviceState(modelData.state)
+            caption: false
+            plainDetail: true
         }
     }
-    ConnectionDetails { width: parent.width; network: wired.network; deviceType: "ethernet" }
     ListRow {
         width: parent.width
         visible: wired.network.wiredUuid === ""
-        label: I18n.t("network.wired_none")
+        label: wired.ethernetDevices.length === 0 ? I18n.t("network.no_ethernet") : I18n.t("network.wired_none")
+        labelColor: Theme.muted
     }
     Ipv4Form {
         visible: wired.network.wiredUuid !== ""

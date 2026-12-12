@@ -729,24 +729,91 @@ ShellRoot {
         services: ({network})
       }
     }
-    function labels(item) {
-        let result = [];
-        if (item.visible && typeof item.label === "string") result.push(item.label);
-        for (const child of item.children || []) result = result.concat(labels(child));
+    function visibleItems(item) {
+        if (!item.visible) return [];
+        let result = [item];
+        for (const child of item.children || []) result = result.concat(visibleItems(child));
         return result;
     }
     Timer {
         interval: 100; running: true; repeat: true
-        property bool prepared: false
+        property int step: 0
+        property int ticks: 0
+        readonly property string activeUuid: "aaaaaaaa-1111-2222-3333-444444444444"
+        readonly property string savedUuid: "bbbbbbbb-1111-2222-3333-444444444444"
         onTriggered: {
             // Even stale Wi-Fi snapshots must not leak into an Ethernet-only panel.
-            if (!prepared) {
-                prepared = true;
-                network.devices = [{name: "eth0", type: "ethernet", state: "connected", connection: "Wired"}];
+            if (step === 0) {
+                step++;
+                network.devices = [{name: "lo", type: "ethernet", state: "connected", connection: "Wired"}];
+                network.connectionDetails = [{name: "lo", type: "ethernet", connection: "Wired",
+                    address: ["192.0.2.10/24"], gateway: ["192.0.2.1"], dns: []}];
                 network.networks = [{active: true, ssid: "stale-ssid", signal: 80, secured: true}];
                 network.profiles = [{name: "stale-profile", uuid: "unused"}];
                 return;
             }
+            if (step === 2) {
+                const items = visibleItems(panel);
+                const active = items.find(item => item.uuid === activeUuid && typeof item.chooseMethod === "function");
+                const secure = items.find(item => item.label === "secured-ssid");
+                const open = items.find(item => item.label === "open-ssid");
+                if (!active || !secure || !open) {
+                    console.error("Known networks or shared IPv4 form is missing");
+                    Qt.exit(1);
+                    return;
+                }
+                const manualButton = visibleItems(active).find(item => item.label === "Manual");
+                const automaticButton = visibleItems(active).find(item => item.label === "Automática");
+                const providers = items.filter(item => ["DHCP", "Cloudflare", "Google", "Personalizado"].includes(item.label));
+                const highlightedDns = () => providers.find(item => item.highlighted)?.label || "";
+                manualButton.clicked();
+                const waiting = !manualButton.interactive && !automaticButton.interactive && !active.addressEdited;
+                network.ipv4Profiles = {[activeUuid]: {method: "auto", dnsMode: "dhcp", dns: ""}};
+                const waitingDns = highlightedDns();
+                network.ipv4Profiles = {
+                    [activeUuid]: {method: "auto", dnsMode: "dhcp", dns: ""},
+                    [savedUuid]: {method: "auto", dnsMode: "google", dns: "8.8.8.8, 8.8.4.4"}
+                };
+                const mixedDns = highlightedDns();
+                network.ipv4Profiles = {
+                    [activeUuid]: {method: "auto", dnsMode: "dhcp", dns: ""},
+                    [savedUuid]: {method: "auto", dnsMode: "dhcp", dns: ""}
+                };
+                const agreedDns = highlightedDns();
+                const dhcp = visibleItems(panel).some(item => item.text === "Usando DHCP automáticamente");
+                manualButton.clicked();
+                const invalid = !active.ready;
+                active.address = "192.0.2.20/24";
+                const manual = active.ready;
+                const dns = visibleItems(active).some(item => item.label === "DNS");
+                automaticButton.clicked();
+                const automatic = !active.edited && active.cfg.method === "auto";
+                items.find(item => item.selectedUuid !== undefined).selectedUuid = savedUuid;
+                const forms = visibleItems(panel).filter(item => typeof item.chooseMethod === "function");
+                console.log("WIFI " + JSON.stringify({
+                    invalid, manual, automatic, dhcp, dns, waiting, waitingDns, mixedDns, agreedDns,
+                    forms: forms.map(item => item.uuid),
+                    activeLabel: secure.contextLabel, lock: secure.detailIcon,
+                    secureSignal: secure.icon, openSignal: open.icon, openLock: open.detailIcon
+                }));
+                visibleItems(panel).find(item => item.label === "Hotspot").clicked();
+                return step++;
+            }
+            if (step === 3) {
+                const items = visibleItems(panel);
+                const edit = items.find(item => item.label === "Editar ajustes");
+                const dnsFirst = items.find(item => item.text === "Proveedor DNS").mapToItem(panel, 0, 0).y
+                    < items.find(item => item.label === "Hotspot").mapToItem(panel, 0, 0).y;
+                edit.clicked();
+                console.log("HOTSPOT " + JSON.stringify({dnsFirst,
+                    inactive: items.some(item => item.text === "Inactivo"),
+                    editing: visibleItems(panel).some(item => item.password === true)}));
+                Qt.quit();
+                return;
+            }
+            const metrics = visibleItems(panel).filter(item => typeof item.labelKey === "string");
+            if (++ticks < 25 && !metrics.find(item => item.labelKey === "network.stat_receiving")?.value)
+                return;
             Theme.palette = {base: "#80112233"};
             const opaque = Theme.panelBackground.a;
             Theme.panelOpacity = 0.5;
@@ -757,8 +824,19 @@ ShellRoot {
             const nerdFont = Icons.findNerdFont("missing", ["Symbols Nerd Font Mono"]);
             const chosen = Icons.findNerdFont("CaskaydiaMono NF", ["CaskaydiaMono NF", "Symbols Nerd Font Mono"]);
             console.log("RESULT " + JSON.stringify({unicode, noFont, nerdFont, chosen, opaque, half,
-                labels: labels(panel), height: panel.implicitHeight, hasWifi: network.hasWifi}));
-            Qt.quit();
+                labels: visibleItems(panel).filter(item => typeof item.label === "string").map(item => item.label),
+                height: panel.implicitHeight, hasWifi: network.hasWifi,
+                metrics: metrics.map(item => ({key: item.labelKey, value: item.value, opacity: item.opacity}))}));
+            step++;
+            network.available = true;
+            network.wifiEnabled = true;
+            network.devices = [{name: "wlan0", type: "wifi", state: "connected", connection: "office"}];
+            network.profiles = [{name: "open-ssid", uuid: savedUuid}, {name: "office", uuid: activeUuid}];
+            network.activeWifiProfiles = [{name: "office", uuid: activeUuid}];
+            network.networks = [
+                {active: true, ssid: "secured-ssid", signal: 80, security: "WPA2", secured: true},
+                {active: false, ssid: "open-ssid", signal: 20, security: "", secured: false}
+            ];
         }
     }
 }
@@ -777,18 +855,43 @@ ShellRoot {
             payload = next(line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line)
             actual = json.loads(payload)
             self.assertEqual(actual["unicode"], "V3")
+            self.assertNotIn("Binding loop", output)
+            self.assertNotIn("Unable to assign", output)
             self.assertEqual(actual["noFont"], "")
             self.assertEqual(actual["nerdFont"], "Symbols Nerd Font Mono")
             self.assertEqual(actual["chosen"], "CaskaydiaMono NF")
             self.assertAlmostEqual(actual["opaque"], 1)
             self.assertAlmostEqual(actual["half"], 0.5, places=4)
             self.assertFalse(actual["hasWifi"])
-            self.assertEqual(actual["labels"], [
-                "Red", "Wi-Fi", "Hotspot", "Cableado", "eth0",
-                "Sin perfil guardado para el cable. Conéctalo primero.",
-                "DNS para todas las conexiones", "DHCP", "Cloudflare", "Google", "Personalizado",
-                "Aplicar a todas",
+            self.assertEqual([label for label in actual["labels"] if label], [
+                "DHCP", "Cloudflare", "Google", "Personalizado", "Wi-Fi", "Hotspot", "Cableado",
+                "Wired", "Sin perfil guardado para el cable. Conéctalo primero.",
             ])
+            self.assertEqual(len(actual["metrics"]), 8)
+            metrics = {metric["key"]: metric for metric in actual["metrics"]}
+            self.assertEqual(metrics["network.stat_address"]["value"], "192.0.2.10")
+            self.assertEqual(metrics["network.active_gateway"]["value"], "192.0.2.1")
+            self.assertEqual(metrics["network.stat_ping"]["value"], "")
+            self.assertLess(metrics["network.stat_ping"]["opacity"], 1)
+            self.assertTrue(metrics["network.stat_receiving"]["value"])
+            self.assertTrue(metrics["network.stat_downloaded"]["value"])
             self.assertGreater(actual["height"], 16)
-            # Compact panel including the "DNS para todas las conexiones" section.
-            self.assertLess(actual["height"], 320)
+            self.assertLess(actual["height"], 410)
+            payload = next(line.split("WIFI ", 1)[1] for line in output.splitlines() if "WIFI " in line)
+            wifi = json.loads(payload)
+            self.assertTrue(wifi["invalid"])
+            self.assertTrue(wifi["manual"])
+            self.assertTrue(wifi["automatic"])
+            self.assertTrue(wifi["dhcp"])
+            self.assertTrue(wifi["dns"])
+            self.assertTrue(wifi["waiting"])
+            self.assertEqual(wifi["waitingDns"], "")
+            self.assertEqual(wifi["mixedDns"], "")
+            self.assertEqual(wifi["agreedDns"], "DHCP")
+            self.assertEqual(wifi["forms"], ["bbbbbbbb-1111-2222-3333-444444444444"])
+            self.assertIn("Conectado", wifi["activeLabel"])
+            self.assertTrue(wifi["lock"])
+            self.assertEqual(wifi["openLock"], "")
+            self.assertNotEqual(wifi["secureSignal"], wifi["openSignal"])
+            payload = next(line.split("HOTSPOT ", 1)[1] for line in output.splitlines() if "HOTSPOT " in line)
+            self.assertEqual(json.loads(payload), {"dnsFirst": True, "inactive": True, "editing": True})

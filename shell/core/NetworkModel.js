@@ -49,6 +49,12 @@ function profiles(text, type) {
         .map(row => ({name: row[0], uuid: row[1]})).slice(0, 64);
 }
 
+function activeWifiProfiles(text) {
+    return rows(text, 5).filter(row => row[0] !== HOTSPOT_NAME && validUuid(row[1])
+        && row[2] === "802-11-wireless" && row[3] === "activated")
+        .map(row => ({name: row[0], uuid: row[1]}));
+}
+
 function devices(text) {
     return rows(text, 4).map(row => ({name: row[0], type: row[1], state: row[2], connection: row[3]}));
 }
@@ -81,8 +87,12 @@ function icon(devices, networks) {
         return "ethernet";
     const wifi = networks.find(network => network.active);
     if (devices.some(device => device.type === "wifi" && device.state === "connected"))
-        return !wifi || wifi.signal < 34 ? "wifi-low" : wifi.signal < 67 ? "wifi-medium" : "wifi-high";
+        return wifiSignalIcon(wifi ? wifi.signal : 0);
     return "network-offline";
+}
+
+function wifiSignalIcon(signal) {
+    return signal < 34 ? "wifi-low" : signal < 67 ? "wifi-medium" : "wifi-high";
 }
 
 function hasWifi(devices) {
@@ -125,7 +135,7 @@ function validAddress(value) {
 
 // Empty gateway means none (nmcli clears the field).
 function validGateway(value) {
-    return value === "" || validIpv4(value);
+    return value === "" || (validIpv4(value) && value !== "0.0.0.0" && !value.startsWith("127."));
 }
 
 // Server list split on spaces, commas or semicolons; null when empty, >4 entries or any invalid.
@@ -173,6 +183,103 @@ function ipv4Plan(uuid, cfg) {
 
 function ipv4Reactivate(uuid, activeUuids) {
     return rows(activeUuids, 1).some(row => row[0] === uuid) ? connectionArgs(uuid) : [];
+}
+
+function activeLink(text, uuid) {
+    return rows(text, 3).find(row => row[0] === uuid && validUuid(row[0]) && validIfname(row[1])
+        && /^\/org\/freedesktop\/NetworkManager\/ActiveConnection\/\d+$/.test(row[2])) || null;
+}
+
+function sameActiveLink(before, after) {
+    return before && after && before[0] === after[0] && before[1] === after[1] && before[2] === after[2];
+}
+
+function profileIpv4(text) {
+    const fields = Object.create(null);
+    for (const [name, value] of rows(text, 2))
+        fields[name] = value;
+    const dns = (fields["ipv4.dns"] || "").split(/[\s,;]+/).filter(validIpv4);
+    const address = (fields["ipv4.addresses"] || "").split(",")[0].trim();
+    const ignoreAutoDns = fields["ipv4.ignore-auto-dns"];
+    const preset = ignoreAutoDns === "yes" && Object.keys(DNS_PRESETS).find(mode =>
+        DNS_PRESETS[mode].join(",") === dns.join(","));
+    return {
+        method: fields["ipv4.method"] || "",
+        address: validAddress(address) ? address : "",
+        gateway: validGateway(fields["ipv4.gateway"]) ? fields["ipv4.gateway"] : "",
+        dns: dns.join(", "),
+        dnsMode: dns.length ? preset || "custom" : ignoreAutoDns === "no" ? "dhcp" : ""
+    };
+}
+
+function appliedProfileIpv4(current, cfg) {
+    const base = current && typeof current === "object" ? current : {};
+    const next = {
+        method: base.method || "",
+        address: base.address || "",
+        gateway: base.gateway || "",
+        dns: base.dns || "",
+        dnsMode: base.dnsMode || ""
+    };
+    if (!cfg)
+        return next;
+    if (cfg.addressEdited === true) {
+        const manual = cfg.method === "manual";
+        next.method = cfg.method;
+        next.address = manual ? cfg.address : "";
+        next.gateway = manual ? cfg.gateway : "";
+    }
+    if (cfg.dnsEdited === true) {
+        const dns = dnsServers(cfg.dnsMode, cfg.dns);
+        if (dns !== null) {
+            const preset = Object.keys(DNS_PRESETS).find(mode =>
+                DNS_PRESETS[mode].join(",") === dns.join(","));
+            next.dns = dns.join(", ");
+            next.dnsMode = dns.length ? preset || "custom" : "dhcp";
+        }
+    }
+    return next;
+}
+
+function trafficCounters(text, ifname) {
+    if (!validIfname(ifname))
+        return null;
+    for (const line of text.split("\n")) {
+        const colon = line.indexOf(":");
+        if (colon < 0 || line.slice(0, colon).trim() !== ifname)
+            continue;
+        const fields = line.slice(colon + 1).trim().split(/\s+/);
+        if (!/^\d+$/.test(fields[0]) || !/^\d+$/.test(fields[8]))
+            return null;
+        const rx = Number(fields[0]);
+        const tx = Number(fields[8]);
+        return Number.isSafeInteger(rx) && Number.isSafeInteger(tx) ? {rx, tx} : null;
+    }
+    return null;
+}
+
+function trafficSample(previous, counters, time) {
+    if (!counters)
+        return null;
+    const elapsed = previous ? (time - previous.time) / 1000 : 0;
+    const validDelta = elapsed > 0 && counters.rx >= previous.rx && counters.tx >= previous.tx;
+    return {rx: counters.rx, tx: counters.tx, time,
+        rxRate: validDelta ? (counters.rx - previous.rx) / elapsed : null,
+        txRate: validDelta ? (counters.tx - previous.tx) / elapsed : null};
+}
+
+function pingSample(text) {
+    const loss = /(?:^|, )([\d.]+)% packet loss/m.exec(text);
+    const latency = /rtt min\/avg\/max\/[a-z]+ = [\d.]+\/([\d.]+)\//.exec(text);
+    const percent = loss ? Number(loss[1]) : NaN;
+    const ms = latency ? Number(latency[1]) : NaN;
+    return Number.isFinite(percent) && percent >= 0 && percent <= 100
+        ? {loss: percent, latency: Number.isFinite(ms) ? ms : null} : null;
+}
+
+function pingArgs(ifname, address) {
+    return validIfname(ifname) && validIpv4(address)
+        ? ["/usr/bin/ping", "-4", "-n", "-I", ifname, "-c", "3", "-W", "1", "-w", "4", address] : [];
 }
 
 // Fixed nmcli argv lists to apply one DNS mode to saved Wi-Fi/Ethernet profiles
