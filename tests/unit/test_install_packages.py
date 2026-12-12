@@ -381,7 +381,8 @@ class InstallerPackagesTests(unittest.TestCase):
         self.stub_fonts("DejaVu Sans")
         without_nerd = self.install("--yes", "--dry-run")
         self.assertEqual(without_nerd.returncode, 0, without_nerd.stderr)
-        self.assertIn("install cascadia-mono-nf-fonts google-noto-sans-symbols-2-fonts", without_nerd.stderr)
+        self.assertIn("install cascadia-mono-nf-fonts", without_nerd.stderr)
+        self.assertNotIn("google-noto-sans-symbols-2-fonts", without_nerd.stderr)
 
     def test_optional_btop_accepts_enter_from_tty(self):
         self.floating_terminal()

@@ -19,7 +19,7 @@ ShellRoot {
     })
     property string loadedRevision: ""
     Binding { target: I18n; property: "language"; value: root.runtime.lang }
-    readonly property var services: ({clock: minuteClock, workspaces: workspaceService,
+    readonly property var services: ({clock: minuteClock, workspaces: workspaceService, windows: windowService,
                                       audio: audioLoader.item, network: networkService,
                                       cpu: cpuLoader.item, memory: memoryLoader.item,
                                       gpu: gpuLoader.item, temperature: temperatureLoader.item,
@@ -149,6 +149,8 @@ ShellRoot {
 
     WorkspaceService { id: workspaceService }
 
+    WindowService { id: windowService }
+
     SystemClock {
         id: minuteClock
         precision: SystemClock.Minutes
@@ -172,9 +174,8 @@ ShellRoot {
                 if (candidate === null)
                     throw new Error(I18n.t("shell.invalid_runtime"));
                 Theme.palette = candidate.theme;
-                Theme.source = candidate.themeSource ?? "";
+                Theme.source = candidate.themeSource ?? "swayshell";
                 Theme.barLook = candidate.bar.look;
-                Theme.omarchyColors = candidate.bar.omarchyColors;
                 Theme.barStyle = candidate.bar.style;
                 Theme.barHeight = candidate.bar.height;
                 Theme.iconSet = candidate.bar.iconSet;
@@ -276,6 +277,16 @@ ShellRoot {
                 anchors.fill: parent
                 visible: Theme.flatBar
                 color: Theme.barBackground
+            }
+
+            Rectangle {
+                id: flatAccent
+
+                anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                height: Theme.borderWidth
+                color: Theme.accent
+                visible: Theme.flatBar
+                z: 1
             }
 
             Section {

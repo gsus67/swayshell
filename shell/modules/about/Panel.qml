@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic as Controls
 import qs.core
 import qs.ui
 import "../../core/SwayKeys.js" as Sway
@@ -26,7 +27,7 @@ FocusScope {
     })
     readonly property var filteredShortcuts: shortcutRows.filter(row => {
         const query = panel.searchQuery.trim().toLowerCase();
-        return !query || [row.label, row.binding.combo, row.binding.mode, row.command, row.description]
+        return !query || [row.label, row.binding.combo, row.binding.mode, row.binding.command, row.command, row.description]
             .some(value => value.toLowerCase().includes(query));
     })
 
@@ -200,10 +201,16 @@ FocusScope {
         contentHeight: contents.implicitHeight
         boundsBehavior: Flickable.StopAtBounds
 
+        Controls.ScrollBar.vertical: Controls.ScrollBar {
+            id: shortcutScrollBar
+            objectName: "shortcutScrollBar"
+            policy: panel.view === "shortcuts" ? Controls.ScrollBar.AlwaysOn : Controls.ScrollBar.AlwaysOff
+        }
+
         Column {
             id: contents
 
-            width: viewport.width
+            width: viewport.width - (shortcutScrollBar.visible ? shortcutScrollBar.width + Theme.menuRowSpacing : 0)
             spacing: Theme.menuRowSpacing
 
             // Menú principal
@@ -409,7 +416,7 @@ FocusScope {
                     comboLabel: modelData.label
                     actionLabel: modelData.description
                     modeLabel: modelData.binding.mode === "default" ? "" : modelData.binding.mode
-                    commandText: modelData.command
+                    commandText: modelData.binding.command
                     interactive: !modelData.binding.code && Sway.validMode(modelData.binding.mode)
                         && keys.editable && keys.editIndex < 0 && keys.pending === null
                     editing: modelData.index === keys.editIndex
@@ -453,7 +460,8 @@ FocusScope {
         readonly property bool selectedStyle: editing || highlighted || hover.hovered || activeFocus
         signal clicked()
 
-        implicitHeight: modeLabel !== "" ? Theme.menuDetailHeight : Theme.rowHeight + Theme.menuRowSpacing
+        implicitHeight: Math.max(modeLabel !== "" ? Theme.menuDetailHeight : Theme.rowHeight + Theme.menuRowSpacing,
+            details.implicitHeight + 2 * Theme.menuDetailGap)
         opacity: interactive || editing ? 1 : Theme.disabledControlOpacity
         activeFocusOnTab: interactive
         Accessible.role: interactive ? Accessible.Button : Accessible.StaticText
@@ -500,6 +508,8 @@ FocusScope {
         }
 
         Column {
+            id: details
+
             anchors {
                 left: keyColumn.right
                 leftMargin: Theme.spacing
@@ -518,6 +528,17 @@ FocusScope {
                 color: Theme.text
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.bodyFontSize
+            }
+
+            Text {
+                objectName: "shortcutCommand"
+                width: parent.width
+                visible: text !== "" && text !== row.actionLabel && implicitWidth <= width
+                text: Theme.plainText(row.commandText, Theme.menuTextLimit)
+                textFormat: Text.PlainText
+                color: Theme.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.labelFontSize
             }
 
             Text {

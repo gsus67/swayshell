@@ -274,6 +274,7 @@ class InstallTests(unittest.TestCase):
         unit = self.unit_dir / "swayshell.service"
         current = (ROOT / "systemd" / unit.name).read_text(encoding="utf-8")
         launcher = next(line for line in current.splitlines() if line.startswith("ExecStart="))
+        self.assertIn("ExecCondition=/usr/bin/test -S ${SWAYSOCK}", current.splitlines())
         self.assertIn(' "I3SOCK=${SWAYSOCK}" ', launcher)
         original = "ExecStart=quickshell --no-color -p %E/swayshell/app/shell/shell.qml"
         for previous in (original, launcher):
@@ -534,6 +535,20 @@ class InstallTests(unittest.TestCase):
         self.assertNotIn("tty1? [S/n]", result.stderr)
         self.assertFalse(profile.exists())
 
+    def test_tty_login_accepts_accented_yes(self):
+        result = self.install_with_login_answer("  Sí \n".encode())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"exec sway", (self.home / ".bash_profile").read_bytes())
+
+    def test_tty_login_accepts_accented_yes_in_c_locale(self):
+        self.env["LC_ALL"] = "C"
+        result = self.install_with_login_answer("sí\n".encode())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("tty1? [S/n]", result.stderr)
+        profile = self.home / ".bash_profile"
+        self.assertTrue(profile.is_file(), result.stderr)
+        self.assertIn(b"exec sway", profile.read_bytes())
+
     def test_generated_base_stays_before_user_bindings_added_later(self):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -746,7 +761,7 @@ class InstallTests(unittest.TestCase):
         original = b"client.focused #010101 #020202 #030303 #040404 #050505"
         self.write_sway_config(original)
         self.config_dir.mkdir(parents=True)
-        palette = self.config_dir / "theme.json"
+        palette = self.config_dir / "palette.json"
         palette.write_text('{"base": "#203040", "accent": "#123456"}')
         result = self.install("--keep-original-bar")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -768,12 +783,15 @@ class InstallTests(unittest.TestCase):
         omarchy = self.state_home / "omarchy/current/theme/colors.toml"
         omarchy.parent.mkdir(parents=True)
         omarchy.write_text('accent = "#a1b2c3"\ncolor1 = "#aa1122"\n')
+        result = self.cli("apply")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(b"#a1b2c3", self.sway_config.read_bytes())
+        self.assertNotIn(b"#aa1122", self.sway_config.read_bytes())
         (self.config_dir / "config.json").write_text('{"theme": {"source": "omarchy"}, "bar": {"panelMode": "light"}}')
         result = self.cli("apply")
         self.assertEqual(result.returncode, 0, result.stderr)
-        # "omarchy" se migra a "swayshell": los colores de Omarchy ya no se importan.
-        self.assertNotIn(b"#a1b2c3", self.sway_config.read_bytes())
-        self.assertNotIn(b"#aa1122", self.sway_config.read_bytes())
+        self.assertIn(b"client.focused #a1b2c3 #f8fafc", self.sway_config.read_bytes())
+        self.assertIn(b"client.urgent #aa1122 #f8fafc", self.sway_config.read_bytes())
         self.assertFalse((self.home / "swaymsg.log").exists())
         result = self.install("--uninstall")
         self.assertEqual(result.returncode, 0, result.stderr)

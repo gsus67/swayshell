@@ -81,6 +81,14 @@ PCI_ID = re.compile(r" \[([0-9a-f]{4})\]$", re.IGNORECASE)
 PACKAGE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]{0,254}")
 FEDORA_KERNEL = re.compile(r"kernel(?:-.*)?")
 ARCH_KERNEL = re.compile(r"linux(?:-(?:lts|zen|hardened|rt|rt-lts))?(?:-headers|-docs)?")
+CORE_PACKAGES = {
+    "base", "basesystem", "bash", "coreutils", "coreutils-single", "filesystem", "foot", "quickshell",
+    "quickshell-git", "python", "python3", "sudo", "sway", "sway-git", "swaybg",
+}
+CORE_PACKAGE_FAMILIES = re.compile(
+    r"(?:dbus|dnf[45]?|libdnf5?|fedora-release|glibc|kernel|libselinux|"
+    r"networkmanager|pacman|rpm|selinux|systemd)(?:-.+)?|python3-.*"
+)
 ARCH_REMOVAL_PROTECTED = re.compile(
     r"linux(?!-(?:firmware(?:-.*)?|api-headers|tools|wifi-hotspot|enable-ir-emitter)$)(?:-.*)?"
     r"|dkms|.*-dkms(?:-.*)?"
@@ -422,6 +430,8 @@ def package_source(context):
 def valid_package(name, backend, installing):
     if not isinstance(name, str) or not PACKAGE_NAME.fullmatch(name):
         return False
+    if not installing and (name.casefold() in CORE_PACKAGES or CORE_PACKAGE_FAMILIES.fullmatch(name.casefold())):
+        return False
     if backend == DNF5:
         # DNF also accepts local RPM filenames as install targets.
         return not name.lower().endswith(".rpm") and not FEDORA_KERNEL.fullmatch(name)
@@ -479,14 +489,14 @@ def package_command(context, installing, targets, names, *, assume_yes=False, ke
         if not installing and keep_dependencies:
             base += ("--setopt=clean_requirements_on_remove=False",)
         if not installing:
-            # Leave kernel packages visible in the transaction printed by --assumeno.
+            # Keep protected packages visible in the transaction printed by --assumeno.
             output = probe(*base, "--color=never", "remove", "--assumeno", "--", *targets,
                            timeout=15, accepted_exit_codes=(0, 1))
             table, summary, _ = output.partition("\nTransaction Summary:\n")
             rows = (line.split(None, 1) for line in table.splitlines())
-            transaction = {fields[0] for fields in rows if len(fields) == 2}
+            transaction = {fields[0] for fields in rows if fields and PACKAGE_NAME.fullmatch(fields[0])}
             if (not summary or not transaction.issuperset(targets)
-                    or any(FEDORA_KERNEL.fullmatch(name) for name in transaction)):
+                    or any(not valid_package(name, backend, installing) for name in transaction)):
                 return None
         consent = ("--assumeyes",) if assume_yes else ()
         return [SUDO, "--", *base, "--exclude=kernel,kernel-*", *consent, operation, "--", *targets]

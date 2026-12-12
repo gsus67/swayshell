@@ -153,7 +153,7 @@ class AboutUiTests(unittest.TestCase):
             panel.write_text(panel.read_text().replace("    id: panel", "    id: panel\n    property alias editor: keys"))
             (about / "read_sway_config.py").write_text(
                 "import json\nprint(json.dumps({'managed': True, 'config': "
-                "'bindsym Mod4+x exec selected\\nbindsym Mod4+Shift+t exec existing'}))\n"
+                "'bindsym Mod4+x exec selected\\nbindsym Mod4+Shift+t focus left'}))\n"
             )
             reloader = root / "swaymsg"
             reloader.write_text("#!/usr/bin/python3\nimport sys\nassert sys.argv[1:] == ['reload']\n")
@@ -203,6 +203,7 @@ ShellRoot {
 
 SHORTCUT_PROBE = """
 import QtQuick
+import QtQuick.Controls.Basic as Controls
 import QtTest
 import Quickshell
 import "modules/about" as About
@@ -227,12 +228,12 @@ ShellRoot {
             property int step: 0
             property int ticks: 0
 
-            function findByName(item, name) {
+            function findByName(item, name, visibleOnly = false) {
                 if (!item) return null;
-                if (item.objectName === name) return item;
+                if (item.objectName === name && (!visibleOnly || item.visible)) return item;
                 const list = item.children || [];
                 for (let i = 0; i < list.length; i++) {
-                    const found = findByName(list[i], name);
+                    const found = findByName(list[i], name, visibleOnly);
                     if (found) return found;
                 }
                 return null;
@@ -255,6 +256,12 @@ ShellRoot {
                     if (!expect(search && row && search.width === row.width && search.x === row.x
                                 && row.comboLabel === "Super + X" && row.actionLabel === "exec selected",
                                 "Shortcut search and row layout mismatch")) return;
+                    const scroll = findByName(panel, "shortcutScrollBar");
+                    const command = findByName(panel, "shortcutCommand", true);
+                    if (!expect(scroll && scroll.visible && scroll.policy === Controls.ScrollBar.AlwaysOn,
+                                "Shortcut scrollbar is not persistent")) return;
+                    if (!expect(command && command.text === "focus left" && command.textFormat === Text.PlainText
+                                && !findByName(row, "shortcutCommand", true), "Shortcut command visibility mismatch")) return;
                     keys.beginEdit(0);
                     events.keyPress(Qt.Key_Meta, 0, 0);
                     if (!expect(keys.draft === "", "Modifier selected before release")) return;

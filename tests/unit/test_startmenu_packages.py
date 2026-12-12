@@ -544,7 +544,7 @@ class PackageMenuTests(unittest.TestCase):
             for name in ("linux", "linux-lts", "linux-zen", "linux-cachyos", "linux-xanmod", "linux-xanmod-headers",
                          "linux-cachyos-docs", "nvidia-dkms", "nvidia-dkms-headers", "nvidia-dkms-docs",
                          "nvidia-dkms-git", "xone-dkms-git", "foo-dkms-bin", "dkms", "linux-firmware-dkms",
-                         "linux-firmware-foo-dkms", "linux-firmware-foo-dkms-git"):
+                         "linux-firmware-foo-dkms", "linux-firmware-foo-dkms-git", "python3-gobject-base"):
                 with self.subTest(name=name):
                     probe.reset_mock()
                     self.assertIsNone(command(ARCH, False, [name], {name}))
@@ -575,7 +575,20 @@ class PackageMenuTests(unittest.TestCase):
                 self.assertNotIn(self.functions["t"]("startmenu.maintenance_unavailable"), output.getvalue())
                 self.assertEqual([call.args[0] for call in run.call_args_list], [preview] * len(codes))
 
-    def test_fedora_removal_checks_dnf5_transaction_for_kernel_dependencies(self):
+    def test_removal_hides_essential_packages_without_hiding_similar_names(self):
+        protected = {"sway", "quickshell", "quickshell-git", "kernel-core", "selinux-policy-targeted", "dnf5-plugins",
+                     "systemd-resolved", "glibc", "bash", "NetworkManager-wifi", "pacman", "sudo",
+                     "libselinux", "python3-dnf", "python3-gobject-base", "python3-pip", "glibc-langpack-en"}
+        allowed = {"swaylock-effects", "kerneltools", "systemdgenie", "bashate", "networkmanagerapplet", "editor",
+                   "python310"}
+        with patch.dict(self.functions, {"probe": Mock(return_value="\n".join(protected | allowed))}):
+            for backend in (FEDORA[0], ARCH[0]):
+                with self.subTest(backend=backend):
+                    self.assertEqual(self.helper["package_names"]((backend, ()), False, user_only=True), allowed)
+                    self.assertTrue(self.helper["valid_package"]("quickshell", backend, True))
+                    self.assertTrue(self.helper["valid_package"]("python3-gobject-base", backend, True))
+
+    def test_fedora_removal_checks_dnf5_transaction_for_essential_dependencies(self):
         command = self.helper["package_command"]
         context = (FEDORA[0], ())
         table = (
@@ -586,7 +599,8 @@ class PackageMenuTests(unittest.TestCase):
             " {dependency}   x86_64   6.18.0-1.fc45     updates    2.0 MiB\n"
             "\nTransaction Summary:\n Removing: 2 packages\n"
         )
-        for dependency in ("kernel", "kernel-core", "kerneltools", None):
+        for dependency in ("kernel", "kernel-core", "systemd-udev", "NetworkManager", "glibc\n ",
+                           "python3-gobject-base", "kerneltools", None):
             with self.subTest(dependency=dependency), patch("subprocess.run", return_value=SimpleNamespace(
                 returncode=1, stdout=table.format(dependency=dependency) if dependency else "",
             )) as run:

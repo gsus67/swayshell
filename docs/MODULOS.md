@@ -37,6 +37,67 @@ caracteres imprimibles. Si el módulo usa red, declara `network: true` y
 requerido. Informa de los paquetes ausentes para que el usuario decida si
 instalarlos desde los repositorios oficiales.
 
+## Crear e instalar un módulo
+
+1. Ejecuta `swayshellctl module new saludo` para crear `saludo/` en tu
+   directorio actual, con `module.json`, `Widget.qml` y un README.
+2. Edita el manifiesto y el QML. Comprueba ambos con
+   `swayshellctl module validate saludo`.
+3. Sube el contenido de `saludo/` a un repositorio Git, con `module.json`
+   en la raíz.
+4. Instala el módulo usando la URL HTTPS del repositorio. Añade `--enable`
+   para activarlo al terminar.
+
+   ```sh
+   swayshellctl module install https://github.com/TU_USUARIO/saludo.git --enable
+   ```
+
+Los módulos externos se instalan en
+`${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/modules/<id>` con la CLI y los
+permisos de tu usuario. Para instalar y probar una carpeta local, puedes usar
+el ejemplo incluido.
+
+```sh
+bin/swayshellctl module install examples/modules/taskbar
+bin/swayshellctl enable taskbar
+bin/swayshellctl module remove taskbar
+```
+
+- `module install <url-https|dir> [--enable] [--yes]` aplica las mismas
+  comprobaciones que `module validate`, incluidos el manifiesto, los archivos
+  que referencia y los límites de tamaño y profundidad. Muestra el ID, el
+  origen y los permisos declarados antes de copiar. Para Git, usa una URL
+  HTTPS directa, sin credenciales, consulta, fragmento ni redirecciones.
+  La CLI hace una clonación superficial, muestra el commit abreviado y guarda
+  la URL y el commit completo en `.source.json`. La copia instalada excluye
+  `.git`.
+- `module update [id] [--yes]` consulta el repositorio de cada módulo
+  instalado desde Git, o solo el del ID indicado. Muestra el commit anterior
+  y el nuevo antes de reemplazar el módulo de forma atómica. Conserva su
+  configuración. Los cambios se cargan al aplicar la configuración o al
+  reiniciar la barra.
+- La instalación y la actualización piden confirmación `[S/n]`. Intro
+  acepta. Sin terminal, usa `--yes` para aceptar de forma explícita.
+- `module remove <id>` solo elimina módulos locales instalados por el usuario
+  (rechaza módulos incluidos en `shell/modules/`), pide confirmación `[S/n]`,
+  lo desactiva y limpia sus referencias en la configuración si estaba activo, y
+  borra únicamente su carpeta.
+
+### Ejemplo de barra de tareas (`examples/modules/taskbar/`)
+
+El repositorio incluye un módulo externo mínimo en `examples/modules/taskbar/`
+(`module.json` y `Widget.qml`) que lista las ventanas abiertas en Sway mediante
+`services.windows` (`WindowService.qml` en `shell/core/`) y permite enfocarlas
+al hacer clic. Respeta la separación de capas importando únicamente `QtQuick`,
+`qs.core` y `qs.ui`, sin importar `Quickshell.*` directamente.
+
+Admite tres ajustes en `config.json`:
+
+- `max-items`: número máximo de botones de ventana (entero 1–20, defecto `6`).
+- `max-chars`: longitud máxima de cada título (entero 4–64, defecto `20`).
+- `current-screen`: limita las ventanas a la pantalla de la barra cuando el
+  compositor informa su salida (booleano, defecto `true`).
+
 ## Posición y orden
 
 Cada módulo admite `section` (`left`, `center-left`, `center`, `center-right`, `right`) y `order` (entero
@@ -647,6 +708,7 @@ señales mediante `qs.core` o `services`.
 - `KeybindingsService.qml` lee los atajos de Sway y guarda las reasignaciones.
 - `SystemInfoService.qml` consulta la información local y abre fastfetch.
 - `WorkspaceService.qml` publica datos de espacios de trabajo y encapsula su activación por IPC.
+- `WindowService.qml` publica las ventanas abiertas vía `ToplevelManager` de Wayland/Sway y encapsula su activación.
 
 ## Traducir textos y añadir un idioma
 

@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "taskbar",
+  "name": "Barra de tareas",
+  "widget": "Widget.qml",
+  "network": false,
+  "defaultEnabled": false,
+  "defaultSection": "left",
+  "settings": {
+    "max-items": {"type": "int", "default": 6, "min": 1, "max": 20},
+    "max-chars": {"type": "int", "default": 20, "min": 4, "max": 64},
+    "current-screen": {"type": "bool", "default": true}
+  }
+}

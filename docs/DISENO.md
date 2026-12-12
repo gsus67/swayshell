@@ -79,7 +79,7 @@ usan español, igual que una clave de idioma inválida.
 ## Tema común
 
 Con `"theme": {"source": "swayshell"}` (predeterminado), crea
-`${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/theme.json`. Basta con añadir
+`${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/palette.json`. Basta con añadir
 los campos que quieras cambiar.
 
 ```json
@@ -92,17 +92,21 @@ También puedes definir `font` e `iconFont` (nombres de familia con letras ASCII
 dígitos, espacios o guiones, hasta 64 caracteres), `radius` (0–48 px) y
 `spacing` (2–24 px). `bar.iconFont` tiene prioridad sobre `iconFont` de la
 paleta. Al editar o retirar el archivo, la barra y los paneles se actualizan
-en vivo. Los campos ausentes o inválidos usan la paleta de fábrica.
+en vivo. Los campos ausentes o inválidos usan la paleta de fábrica. Si ya
+tenías `theme.json`, puedes renombrarlo a `palette.json`. Se sigue leyendo
+`theme.json` cuando el archivo nuevo falta o está vacío.
 Con `"theme": {"source": "builtin"}` se usa directamente la paleta de fábrica,
 cuyo fondo por defecto es negro puro (`base` `#e6000000`, `surface` `#141414`).
 
-El origen `"omarchy"` se retiró: una configuración que lo use se migra a `"swayshell"` al validarla.
-El selector del menú ofrece «Fichero de swayshell» y «Predeterminada» (`builtin`).
-
-El nombre de tema antiguo `"catppuccin-mocha"` conserva la importación de
-primer plano y acento al aplicar, cuando `bar.look` es `omarchy` y el modo es oscuro.
+En **Apariencia → Origen del tema**, selecciona **Omarchy** para importar sus
+colores en vivo. También puedes usar `swayshellctl appearance theme.source omarchy`.
+La integración está desactivada de fábrica. Solo esa opción consulta
+`omarchy/current/theme/colors.toml` en `$XDG_STATE_HOME` (por defecto
+`~/.local/state`) o en `~/.config`. Para volver a la paleta propia, selecciona
+**Fichero de swayshell**. El antiguo nombre `"catppuccin-mocha"` usa la paleta propia.
 
 `bar.panelMode` selecciona la paleta base `dark` (predeterminada) o `light`.
+En modo claro, el fondo de la barra usa el color elegido con opacidad completa.
 `bar.accent` admite `auto` (el acento de la paleta), `blue`, `green`, `orange`,
 `pink`, `purple` o un color `#RRGGBB`. Los nombres tienen un tono por modo.
 Un valor inválido genera un aviso y usa el predeterminado.

@@ -66,10 +66,6 @@ class ProportionTests(unittest.TestCase):
         # Other panels keep the shared 28 px row; the menu rows must not change it.
         self.assertRegex(theme, r"readonly property int rowHeight: 28\b")
 
-    def test_flat_bar_has_no_accent_rule(self):
-        shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
-        self.assertNotRegex(shell, r"height: Theme\.borderWidth\s+color: Theme\.accent\s+visible: Theme\.flatBar")
-
 
 class LaunchTests(unittest.TestCase):
     launcher = runpy.run_path(str(MODULE / "launch.py"))

@@ -66,7 +66,7 @@ FocusScope {
     ]
     readonly property var choices: ({
         accents: {key: "accent", icon: "palette", options: Theme.accentOptions},
-        source: {key: "theme.source", icon: "theme-source", options: ["swayshell", "builtin"]},
+        source: {key: "theme.source", icon: "theme-source", options: ["swayshell", "builtin", "omarchy"]},
         style: {key: "style", icon: "bar-style", options: ["plano", "gotas"]},
         bgmode: {key: "background.mode", icon: "background-mode", options: ["transparent", "glass", "solid"]},
         bgcolor: {key: "background.color", icon: "background-color", options: ["auto", "black"]}
@@ -152,7 +152,7 @@ FocusScope {
         appearance: [
             item("mode", "startmenu.theme", "nightlight", "Theme Light Dark Claro Oscuro"),
             item("accents", "startmenu.accent", "palette", "Accent", true),
-            item("source", "startmenu.theme_source", "theme-source", "Theme source default builtin", true),
+            item("source", "startmenu.theme_source", "theme-source", "Theme source default builtin Omarchy", true),
             item("style", "startmenu.bar_style", "bar-style", "Bar style flat pills", true),
             item("bgmode", "startmenu.background_mode", "background-mode", "Bar background transparent glass solid", true),
             item("bgcolor", "startmenu.background_color", "background-color", "Background color", true),

@@ -20,10 +20,9 @@ class ThemeTests(unittest.TestCase):
     def test_theme_source_and_bar_background_validation(self):
         defaults = validate_config(load_json(ROOT / "config/config.default.json"))
         self.assertEqual(validate_config({}, defaults)["theme"], {"source": "swayshell"})
-        for source in ("swayshell", "builtin"):
+        for source in ("swayshell", "builtin", "omarchy"):
             self.assertEqual(validate_config({"theme": {"source": source}})["theme"]["source"], source)
-        # El origen retirado "omarchy" se migra a "swayshell" sin fallar.
-        self.assertEqual(validate_config({"theme": {"source": "omarchy"}})["theme"]["source"], "swayshell")
+        self.assertEqual(validate_config({"theme": "catppuccin-mocha"})["theme"], {"source": "swayshell"})
         for mode in ("transparent", "glass", "solid"):
             for color in ("auto", "black", "#aBc012"):
                 background = {"mode": mode, "color": color}
@@ -81,7 +80,7 @@ import qs.core
 ShellRoot {
     FileView {
         id: editor
-        path: Theme.configHome + "/swayshell/theme.json"
+        path: Theme.configHome + "/swayshell/palette.json"
     }
 
     Process {
@@ -92,8 +91,6 @@ ShellRoot {
             + "(root / 'theme.name').write_text('next')",
             Theme.home + "/.config/omarchy/current"]
     }
-
-    Component.onCompleted: Theme.source = "swayshell"
 
     Timer {
         property int step: 0
@@ -119,6 +116,8 @@ ShellRoot {
             } else if (step === 2 && Theme.base.toString() === "#e6000000") {
                 Theme.accentChoice = "green";
                 console.log("FALLBACK " + Theme.accent.toString());
+                Theme.accentChoice = "#abcd00ff";
+                console.log("INVALID " + Theme.accent.toString());
                 Theme.accentChoice = "auto";
                 Theme.source = "omarchy";
                 step = 3;
@@ -128,6 +127,10 @@ ShellRoot {
                 step = 4;
             } else if (step === 4 && Theme.accent.toString() === "#123987") {
                 console.log("SWAP " + Theme.base.toString());
+                Theme.source = "swayshell";
+                step = 5;
+            } else if (step === 5 && Theme.accent.toString() !== "#123987") {
+                console.log("LOCAL " + Theme.accent.toString());
                 Qt.quit();
             }
         }
@@ -151,14 +154,15 @@ ShellRoot {
             self.assertEqual(result.returncode, 0, output)
             outputs = {}
             for line in output.splitlines():
-                for label in ("GLASS", "SOLID", "CLEAR", "FALLBACK", "OMARCHY", "SWAP"):
+                for label in ("GLASS", "SOLID", "CLEAR", "FALLBACK", "INVALID", "OMARCHY", "SWAP", "LOCAL"):
                     if f"{label} " in line:
                         outputs[label] = line.split(f"{label} ", 1)[1]
-            self.assertEqual(set(outputs), {"GLASS", "SOLID", "CLEAR", "FALLBACK", "OMARCHY", "SWAP"}, output)
+            self.assertEqual(set(outputs), {"GLASS", "SOLID", "CLEAR", "FALLBACK", "INVALID", "OMARCHY", "SWAP", "LOCAL"}, output)
             self.assertEqual(json.loads(outputs["GLASS"]), ["#80234567", False, 13, "DejaVu Sans", "#aabbcc"])
             self.assertEqual(json.loads(outputs["SOLID"]), ["#000000", True, 0])
             self.assertEqual((outputs["CLEAR"], outputs["FALLBACK"], outputs["OMARCHY"]), ("0", "#a6e3a1", "#893425"))
             self.assertEqual(outputs["SWAP"], "#e6000000")
+            self.assertEqual(outputs["INVALID"], outputs["LOCAL"])
 
     def test_named_accents_keep_colors_in_theme(self):
         palette = json.loads((ROOT / "themes/catppuccin-mocha.json").read_text())

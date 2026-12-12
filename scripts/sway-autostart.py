@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 from swayshell.config import (
     ConfigError, DEFAULT_THEME, RGB_PATTERN, configured_language, load_json,
-    omarchy_colors, omarchy_palette_paths, palette_overrides, validate_config, xdg_dir,
+    palette_overrides, validate_config, xdg_dir,
 )
 from swayshell.i18n import LANGUAGES, argparse_messages, t, using_language
 from swayshell.sway_config import (
@@ -95,11 +95,6 @@ def sway_palette(config_dir):
             legacy = {}
         palette.update({key: value for key, value in legacy.items()
                         if isinstance(value, str) and RGB_PATTERN.fullmatch(value)})
-        if config["bar"]["look"] == "omarchy":
-            state_palette, config_palette = omarchy_palette_paths()
-            colors = omarchy_colors(state_palette) or omarchy_colors(config_palette)
-            palette.update(text=colors.get("foreground", palette["text"]),
-                           accent=colors.get("accent", palette["accent"]))
     accent = config["bar"]["accent"]
     if accent != "auto":
         palette["accent"] = bundled["namedAccents"][accent][light] if accent in bundled["namedAccents"] else accent

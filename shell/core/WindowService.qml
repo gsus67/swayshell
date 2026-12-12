@@ -1,0 +1,45 @@
+import QtQuick
+import Quickshell.Wayland
+
+// Publish plain open-window data and keep Wayland/Sway toplevel operations inside the service.
+QtObject {
+    readonly property var values: {
+        const items = ToplevelManager.toplevels?.values ?? [];
+        const list = [];
+        for (let i = 0; i < items.length; ++i) {
+            const toplevel = items[i];
+            if (!toplevel)
+                continue;
+            const outputs = [];
+            const screens = toplevel.screens;
+            if (screens && screens.length !== undefined) {
+                for (let j = 0; j < screens.length; ++j) {
+                    const name = screens[j]?.name ?? "";
+                    if (name !== "")
+                        outputs.push(name);
+                }
+            }
+            list.push({
+                index: i,
+                title: toplevel.title ?? "",
+                appId: toplevel.appId ?? "",
+                activated: Boolean(toplevel.activated),
+                minimized: Boolean(toplevel.minimized),
+                screens: outputs
+            });
+        }
+        return list;
+    }
+
+    function activate(entry: var): void {
+        const items = ToplevelManager.toplevels?.values ?? [];
+        if (!entry || typeof entry !== "object")
+            return;
+        const candidate = Number.isInteger(entry.index) && entry.index >= 0 && entry.index < items.length
+            ? items[entry.index] : null;
+        const target = candidate && candidate.appId === entry.appId && candidate.title === entry.title
+            ? candidate
+            : items.find(item => item && item.appId === entry.appId && item.title === entry.title);
+        target?.activate();
+    }
+}
