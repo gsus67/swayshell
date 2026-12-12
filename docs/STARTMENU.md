@@ -304,9 +304,8 @@ a que pulses Intro para cerrar.
   [ChatGPT para Linux](https://learn.chatgpt.com/docs/linux/linux-app)
 
 Si el comando de una entrada está en el `PATH` o en `~/.local/bin`, el menú
-indica **Instalado**. El grupo usa un icono de robot y las herramientas usan
-sus logotipos locales de Omarchy cuando están disponibles, con una letra como
-alternativa.
+indica **Instalado**. El grupo usa un icono de robot y cada herramienta usa
+una letra como identificador visual.
 
 ## Apariencia de Thunar
 

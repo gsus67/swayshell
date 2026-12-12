@@ -780,18 +780,17 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(updated.count(b"client.focused "), 2)
             self.assertEqual([line for line in installed.splitlines() if not line.startswith(b"client.")],
                              [line for line in updated.splitlines() if not line.startswith(b"client.")])
-        omarchy = self.state_home / "omarchy/current/theme/colors.toml"
-        omarchy.parent.mkdir(parents=True)
-        omarchy.write_text('accent = "#a1b2c3"\ncolor1 = "#aa1122"\n')
-        result = self.cli("apply")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn(b"#a1b2c3", self.sway_config.read_bytes())
-        self.assertNotIn(b"#aa1122", self.sway_config.read_bytes())
-        (self.config_dir / "config.json").write_text('{"theme": {"source": "omarchy"}, "bar": {"panelMode": "light"}}')
+        palette.write_text('{"accent": "#a1b2c3", "critical": "#aa1122"}')
+        (self.config_dir / "config.json").write_text('{"theme": {"source": "swayshell"}, "bar": {"panelMode": "light"}}')
         result = self.cli("apply")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(b"client.focused #a1b2c3 #f8fafc", self.sway_config.read_bytes())
         self.assertIn(b"client.urgent #aa1122 #f8fafc", self.sway_config.read_bytes())
+        (self.config_dir / "config.json").write_text('{"theme": {"source": "builtin"}, "bar": {"panelMode": "light"}}')
+        result = self.cli("apply")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"client.focused #1d4ed8 #f8fafc", self.sway_config.read_bytes())
+        self.assertIn(b"client.urgent #a01436 #f8fafc", self.sway_config.read_bytes())
         self.assertFalse((self.home / "swaymsg.log").exists())
         result = self.install("--uninstall")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -977,7 +976,15 @@ class InstallTests(unittest.TestCase):
         self.state_path.write_bytes(b"{}")
         result = self.cli("apply", "--if-missing")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(self.state_path.read_bytes())["bar"]["height"], 34)
+        runtime = json.loads(self.state_path.read_bytes())
+        self.assertEqual(runtime["bar"]["height"], 34)
+
+        runtime["bar"]["look"] = "other"
+        self.state_path.write_text(json.dumps(runtime), encoding="utf-8")
+        result = self.cli("apply", "--if-missing")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        bar = json.loads(self.state_path.read_bytes())["bar"]
+        self.assertEqual((bar["look"], bar["height"]), ("swayshell", 34))
 
         broken_config = b'{"bar": '
         config.write_bytes(broken_config)

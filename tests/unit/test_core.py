@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
 
-from swayshell.config import ConfigError, atomic_json, load_json, omarchy_colors, validate_config
+from swayshell.config import ConfigError, atomic_json, load_json, validate_config
 from swayshell.manifest import discover, validate_manifest
 from swayshell.resolve import resolve
 
@@ -57,7 +57,7 @@ class CoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "missing"):
             resolve(config, {}, {}, {})
 
-    def test_default_bar_is_slim_like_omarchy_and_stays_configurable(self):
+    def test_default_bar_is_slim_and_stays_configurable(self):
         bundled = json.loads((ROOT / "config/config.default.json").read_text(encoding="utf-8"))["bar"]
         for source in (validate_config({}), validate_config({}, {"bar": bundled})):
             self.assertEqual((source["bar"]["height"], source["bar"]["margin"]), (26, 4))
@@ -92,16 +92,35 @@ class CoreTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ConfigError, r"bar\.iconFont"):
                 validate_config({"bar": {"iconFont": invalid}})
 
-    def test_bar_look_defaults_to_omarchy_and_survives_resolution(self):
-        self.assertEqual(validate_config({})["bar"]["look"], "omarchy")
-        for look in ("omarchy", "catppuccin"):
+    def test_bar_look_defaults_to_swayshell_and_survives_resolution(self):
+        self.assertEqual(validate_config({})["bar"]["look"], "swayshell")
+        for look in ("swayshell", "catppuccin"):
             with self.subTest(look=look):
                 config = validate_config({"bar": {"look": look}})
                 runtime, _ = resolve(config, {}, {}, {})
                 self.assertEqual(runtime["bar"]["look"], look)
-        for invalid in ("flat", "Omarchy", "", None, True, [], {}):
-            with self.subTest(look=invalid), self.assertRaisesRegex(ConfigError, r"bar\.look"):
-                validate_config({"bar": {"look": invalid}})
+
+    def test_bar_look_and_theme_source_require_strings(self):
+        for section, field in (("bar", "look"), ("theme", "source")):
+            for invalid in (None, True, 1, [], {}):
+                with self.subTest(section=section, field=field, value=invalid):
+                    with self.assertRaisesRegex(ConfigError, rf"{section}\.{field}"):
+                        validate_config({section: {field: invalid}})
+
+    def test_unknown_bar_look_falls_back_without_discarding_other_settings(self):
+        config = validate_config({"bar": {"look": "other", "height": 32, "style": "flat"}},
+                                 {"bar": {"look": "catppuccin"}})
+        runtime, _ = resolve(config, {}, {}, {})
+        self.assertEqual((runtime["bar"]["look"], runtime["bar"]["height"], runtime["bar"]["style"]),
+                         ("swayshell", 32, "flat"))
+
+    def test_unknown_theme_source_falls_back_without_discarding_other_settings(self):
+        for source in ("legacy", "", "../builtin"):
+            with self.subTest(source=source):
+                config = validate_config({"theme": {"source": source}, "bar": {"height": 32}})
+                self.assertEqual(config["theme"], {"source": "swayshell"})
+                self.assertEqual(config["bar"]["height"], 32)
+                self.assertEqual(validate_config({}, {"theme": {"source": source}})["theme"], config["theme"])
 
     def test_bar_style_defaults_to_islands_and_inherits_defaults(self):
         self.assertEqual(validate_config({})["bar"]["style"], "islands")
@@ -117,24 +136,10 @@ class CoreTests(unittest.TestCase):
                 config = validate_config({"bar": {key: value}, "layout": {}}, defaults)
                 runtime, _ = resolve(config, {}, {}, {})
                 self.assertEqual((runtime["bar"]["look"], runtime["bar"][key]), ("catppuccin", value))
-                explicit = validate_config({"bar": {"look": "omarchy", key: value}}, defaults)
-                self.assertEqual(explicit["bar"]["look"], "omarchy")
+                explicit = validate_config({"bar": {"look": "swayshell", key: value}}, defaults)
+                self.assertEqual(explicit["bar"]["look"], "swayshell")
         self.assertEqual(validate_config({"bar": {"height": 30, "panelOpacity": 0.5}}, defaults)
-                         ["bar"]["look"], "omarchy")
-
-    def test_omarchy_colors_import_only_valid_foreground_and_accent(self):
-        path = self.root / "colors.toml"
-        self.assertEqual(omarchy_colors(path), {})
-        path.write_text('background = "#aabbcc"\nforeground = "#ABC123"\naccent = "https://example.org"\n',
-                        encoding="utf-8")
-        self.assertEqual(omarchy_colors(path), {"foreground": "#ABC123"})
-        path.write_text("accent = '#abcdef' # comment\nforeground = 17\n", encoding="utf-8")
-        self.assertEqual(omarchy_colors(path), {"accent": "#abcdef"})
-        link = self.root / "linked.toml"
-        link.symlink_to(path)
-        self.assertEqual(omarchy_colors(link), {})
-        path.write_text("accent = [", encoding="utf-8")
-        self.assertEqual(omarchy_colors(path), {})
+                         ["bar"]["look"], "swayshell")
 
     def test_bar_styles_survive_resolution(self):
         for style in ("islands", "flat"):

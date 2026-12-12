@@ -90,7 +90,7 @@ class MaintenanceTests(unittest.TestCase):
                 patch.dict(manager.__globals__, {"available": lambda _path: True}):
             for repos, expected in (
                 ("core\nextra\nmultilib\n", "arch"),
-                ("core\nextra\nomarchy\n", "arch-external"),
+                ("core\nextra\nthird-party\n", "arch-external"),
                 ("", ""),
             ):
                 def probe(_executable, flag, *args):
@@ -210,17 +210,6 @@ class MaintenanceTests(unittest.TestCase):
         self.assertIsInstance(capabilities["gpus"], list)
         self.assertIsInstance(capabilities["terminal"], bool)
         self.assertEqual(list(capabilities["ai"]), ["antigravity", "claude", "grok", "codex", "hermes", "chatgpt"])
-
-    def test_ai_icons_use_local_filenames_and_theme_variants(self):
-        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        for name in ("agy.svg", "agy-light.svg", "claude.svg", "codex.svg"):
-            (directory / name).touch()
-        self.assertEqual(self.helper["ai_icons"](directory), {
-            "antigravity": {"standard": (directory / "agy.svg").as_uri(), "light": (directory / "agy-light.svg").as_uri()},
-            "claude": {"standard": (directory / "claude.svg").as_uri()},
-            "codex": {"standard": (directory / "codex.svg").as_uri()},
-            "chatgpt": {"standard": (directory / "codex.svg").as_uri()},
-        })
 
     def test_recommended_apps_register_only_supported_types_and_seed_preserves_defaults(self):
         seed = self.helper["set_recommended"]

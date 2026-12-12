@@ -14,7 +14,7 @@ Rectangle {
     // Bar-sized control (height derived from bar.height); panels keep the roomy 28 px size.
     property bool compact: false
     property bool workspaceIndicator: false
-    readonly property bool flatControl: compact && Theme.omarchy
+    readonly property bool flatControl: compact && Theme.swayLook
     readonly property bool showWorkspaceMarker: workspaceIndicator && highlighted && flatControl && !urgent
     readonly property real captionWidth: glyph.implicitWidth + caption.implicitWidth
         + (glyph.implicitWidth > 0 && caption.implicitWidth > 0 ? captionRow.spacing : 0)

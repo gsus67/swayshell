@@ -170,7 +170,7 @@ Tras editar JSON manualmente, ejecuta `bin/swayshellctl apply`.
 ### Reordenar con el ratón
 
 Con `bar.dragReorder` activo (booleano, `true` por defecto) los módulos se
-reordenan arrastrándolos en la barra, como en Omarchy:
+reordenan arrastrándolos directamente en la barra.
 
 - Mantén pulsado el botón izquierdo sobre un módulo y muévelo. Por debajo de
   6 px un clic abre el panel. Al alcanzar el umbral empieza el
@@ -282,10 +282,11 @@ de opacidad) y `solid` (100 %). Sway oficial no ofrece desenfoque de fondo.
 aplican a cada pastilla. Consulta el
 [tema común](DISENO.md#tema-común) para editar el color base y el acento.
 
-`bar.look` ajusta la densidad y los controles. `omarchy` (predeterminado)
+`bar.look` ajusta la densidad y los controles. `swayshell` (predeterminado)
 atenúa los espacios de trabajo inactivos, marca el activo con un cuadrado y
 usa una celda de 27 px para iconos con texto cuando la barra mide 26 px.
 `catppuccin` dimensiona los controles según la altura de la barra.
+Un nombre de apariencia desconocido usa `swayshell`.
 
 `bar.height` tiene un valor inicial de 26 px (rango 24–96), y `bar.margin`
 de 4 px (rango 0–48). En Catppuccin las medidas de los controles se derivan
@@ -318,8 +319,7 @@ Las configuraciones anteriores siguen aceptando `style: "flat"` y
 
 `bar.iconSet` admite `"auto"` (valor por defecto), `"unicode"` y `"nerd"`.
 `auto` usa Nerd si hay una familia Nerd instalada y, si no, Unicode; `nerd`
-también cae a Unicode sin fuente compatible. La familia `omarchy` no es una
-Nerd Font ni contiene estos glifos: nunca se usa para ellos.
+también cae a Unicode si falta una fuente compatible.
 
 ```json
 {"bar": {"iconSet": "nerd", "iconFont": "CaskaydiaMono NF"}}
@@ -335,9 +335,9 @@ validada llega a `Theme.iconFont`; el tema puede seguir proporcionando
 
 `Icons` consulta `Qt.fontFamilies()`: acepta la preferida solo si existe y su
 nombre contiene las palabras `Nerd Font` o termina en ` NF`, ` NFM` o ` NFP`,
-seguido opcionalmente de palabras de estilo (`NF Semibold`, `NFM Light Italic`;
-distingue mayúsculas; `omarchy`, `Nerd Fontastic` y `NF 2` no valen). Sin
-preferida compatible busca primero una familia con `Nerd Font` y después una
+seguido opcionalmente de palabras de estilo como `NF Semibold` o `NFM Light Italic`.
+La detección distingue mayúsculas. Sin una familia preferida compatible,
+busca primero una familia con `Nerd Font` y después una
 terminada en `NF`. Una fuente normal como DejaVu Sans no habilita glifos
 privados. Los glifos Nerd son los codepoints de Nerd Fonts v3 (Font Awesome 4 y
 Material Design); `tests/unit/test_icons.py` comprueba sus rangos. Si no hay
@@ -349,12 +349,11 @@ La prueba localiza las familias con `fc-list` y comprueba los símbolos con
 La fuente elegida es `DejaVu Sans`, después
 `Noto Sans Symbols 2` y por último sans-serif; si ninguna está presente, Qt
 resuelve cada glifo con sus fuentes de sustitución. El nombre de familia no
-permite certificar fuentes modificadas o incompletas. No se redistribuye ni se
-carga la fuente de Omarchy desde una ruta del sistema.
+permite certificar fuentes modificadas o incompletas.
 
 Todos los glifos están en `shell/core/Icons.qml`, con las mismas claves en
-ambas tablas. Los altavoces por niveles y el micrófono siguen las convenciones
-de Omarchy; red distingue Ethernet, intensidad Wi-Fi, desconexión (también un
+ambas tablas. Hay glifos para los niveles del altavoz y para el micrófono.
+Red distingue Ethernet, intensidad Wi-Fi, desconexión (también un
 equipo solo con Ethernet sin cable), radio apagada y ausencia de Wi-Fi y de
 puerto Ethernet. Batería usa cinco niveles (10/30/60/90 %) y carga.
 CPU, memoria, GPU, temperatura, brillo, Bluetooth, luz nocturna y energía usan

@@ -13,14 +13,14 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
-from swayshell.config import ConfigError, load_json, parse_palette_toml, validate_config
+from swayshell.config import ConfigError, load_json, validate_config
 
 
 class ThemeTests(unittest.TestCase):
     def test_theme_source_and_bar_background_validation(self):
         defaults = validate_config(load_json(ROOT / "config/config.default.json"))
         self.assertEqual(validate_config({}, defaults)["theme"], {"source": "swayshell"})
-        for source in ("swayshell", "builtin", "omarchy"):
+        for source in ("swayshell", "builtin"):
             self.assertEqual(validate_config({"theme": {"source": source}})["theme"]["source"], source)
         self.assertEqual(validate_config({"theme": "catppuccin-mocha"})["theme"], {"source": "swayshell"})
         for mode in ("transparent", "glass", "solid"):
@@ -28,22 +28,14 @@ class ThemeTests(unittest.TestCase):
                 background = {"mode": mode, "color": color}
                 config = validate_config({"bar": {"background": background}}, defaults)
                 self.assertEqual(config["bar"]["background"], background)
-        for raw in ({"theme": {"source": "../omarchy"}}, {"theme": {"source": None}},
-                    {"bar": {"background": None}}, {"bar": {"background": {"mode": "blur"}}},
+        for raw in ({"theme": {"source": None}}, {"bar": {"background": None}},
+                    {"bar": {"background": {"mode": "blur"}}},
                     {"bar": {"background": {"color": "#aabbcc\nexec id"}}},
                     {"bar": {"background": {"color": "#aabbccff"}}},
                     {"bar": {"background": {"color": True}}},
                     {"bar": {"groups": [["clock"], ["clock"]]}}, {"bar": {"groups": [[]]}}):
             with self.subTest(raw=raw), self.assertRaises(ConfigError):
                 validate_config(raw, defaults)
-
-    def test_minimal_toml_parser(self):
-        self.assertEqual(parse_palette_toml('  # comment\r\naccent = "#aaBBcc" # tone\r\ncolor0 = \'#123456\''),
-                         {"accent": "#aaBBcc", "color0": "#123456"})
-        for value in ('accent = "#abcdef"\naccent = "#123456"', '[palette]\naccent = "#abcdef"',
-                      'accent = "#abcd"', 'accent = "#aabbcc"; exec id', 'accent = 5'):
-            with self.subTest(value=value):
-                self.assertEqual(parse_palette_toml(value), {})
 
     def test_sway_client_colors_validate_every_argument(self):
         commands = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))["client_colors"]
@@ -65,12 +57,6 @@ class ThemeTests(unittest.TestCase):
             (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
             (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
             (root / "swayshell").mkdir()
-            omarchy = root / ".config/omarchy/current/theme/colors.toml"
-            omarchy.parent.mkdir(parents=True)
-            omarchy.write_text('background = "#765432"\naccent = "#893425"\n')
-            next_theme = omarchy.parent.with_name("next-theme")
-            next_theme.mkdir()
-            (next_theme / "colors.toml").write_text('accent = "#123987"\n')
             (shell / "shell.qml").write_text("""
 import QtQuick
 import Quickshell
@@ -81,15 +67,6 @@ ShellRoot {
     FileView {
         id: editor
         path: Theme.configHome + "/swayshell/palette.json"
-    }
-
-    Process {
-        id: swapTheme
-        command: ["python3", "-c",
-            "from pathlib import Path; import sys; root = Path(sys.argv[1]); "
-            + "(root / 'theme').rename(root / 'old-theme'); (root / 'next-theme').rename(root / 'theme'); "
-            + "(root / 'theme.name').write_text('next')",
-            Theme.home + "/.config/omarchy/current"]
     }
 
     Timer {
@@ -118,19 +95,14 @@ ShellRoot {
                 console.log("FALLBACK " + Theme.accent.toString());
                 Theme.accentChoice = "#abcd00ff";
                 console.log("INVALID " + Theme.accent.toString());
-                Theme.accentChoice = "auto";
-                Theme.source = "omarchy";
+                editor.setText('{"base":"#765432","accent":"#123987"}');
                 step = 3;
-            } else if (step === 3 && Theme.base.toString() === "#765432") {
-                console.log("OMARCHY " + Theme.accent.toString());
-                swapTheme.running = true;
+            } else if (step === 3 && Theme.accent.toString() === "#123987") {
+                console.log("LOCAL " + Theme.base.toString());
+                Theme.source = "builtin";
                 step = 4;
-            } else if (step === 4 && Theme.accent.toString() === "#123987") {
-                console.log("SWAP " + Theme.base.toString());
-                Theme.source = "swayshell";
-                step = 5;
-            } else if (step === 5 && Theme.accent.toString() !== "#123987") {
-                console.log("LOCAL " + Theme.accent.toString());
+            } else if (step === 4 && Theme.base.toString() === "#e6000000") {
+                console.log("BUILTIN " + Theme.accent.toString());
                 Qt.quit();
             }
         }
@@ -154,15 +126,14 @@ ShellRoot {
             self.assertEqual(result.returncode, 0, output)
             outputs = {}
             for line in output.splitlines():
-                for label in ("GLASS", "SOLID", "CLEAR", "FALLBACK", "INVALID", "OMARCHY", "SWAP", "LOCAL"):
+                for label in ("GLASS", "SOLID", "CLEAR", "FALLBACK", "INVALID", "LOCAL", "BUILTIN"):
                     if f"{label} " in line:
                         outputs[label] = line.split(f"{label} ", 1)[1]
-            self.assertEqual(set(outputs), {"GLASS", "SOLID", "CLEAR", "FALLBACK", "INVALID", "OMARCHY", "SWAP", "LOCAL"}, output)
+            self.assertEqual(set(outputs), {"GLASS", "SOLID", "CLEAR", "FALLBACK", "INVALID", "LOCAL", "BUILTIN"}, output)
             self.assertEqual(json.loads(outputs["GLASS"]), ["#80234567", False, 13, "DejaVu Sans", "#aabbcc"])
             self.assertEqual(json.loads(outputs["SOLID"]), ["#000000", True, 0])
-            self.assertEqual((outputs["CLEAR"], outputs["FALLBACK"], outputs["OMARCHY"]), ("0", "#a6e3a1", "#893425"))
-            self.assertEqual(outputs["SWAP"], "#e6000000")
-            self.assertEqual(outputs["INVALID"], outputs["LOCAL"])
+            self.assertEqual((outputs["CLEAR"], outputs["FALLBACK"], outputs["LOCAL"]), ("0", "#a6e3a1", "#765432"))
+            self.assertEqual(outputs["INVALID"], outputs["BUILTIN"])
 
     def test_named_accents_keep_colors_in_theme(self):
         palette = json.loads((ROOT / "themes/catppuccin-mocha.json").read_text())

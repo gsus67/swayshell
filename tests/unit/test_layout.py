@@ -221,45 +221,33 @@ class LayoutTests(unittest.TestCase):
                 self.assertEqual(load_json(config)["layout"]["right"][0], ["audio", "network", "clock"])
                 self.assertEqual(json.loads(command("list", "--json")), list(rows.values()))
 
-    def test_omarchy_source_is_opt_in_independently_of_the_bar_style(self):
+    def test_theme_source_is_independent_of_the_bar_look(self):
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary)
-            palette = home / ".config/omarchy/current/theme/colors.toml"
-            palette.parent.mkdir(parents=True)
-            palette.write_text('foreground = "#aabbcc"\naccent = "#445566"\n', encoding="utf-8")
-            with patch.dict(GLOBALS, omarchy_palette_paths=lambda: self.fail("CLI touched Omarchy")):
-                for raw, source in (({}, "swayshell"), ({"theme": "catppuccin-mocha"}, "swayshell"),
-                                    ({"theme": {"source": "builtin"}}, "builtin")):
-                    runtime, _, _ = CLI["configuration"](raw, self.defaults, home, "apply")
-                    self.assertEqual(runtime["themeSource"], source)
-                    self.assertNotIn("omarchyColors", runtime["bar"])
-                runtime, _, changed = CLI["configuration"](
-                    {"bar": {"look": "catppuccin"}}, self.defaults, home, "appearance",
-                    appearance=[("theme.source", "omarchy")],
-                )
-            self.assertEqual(runtime["themeSource"], "omarchy")
-            self.assertEqual(changed["theme"], {"source": "omarchy"})
+            for raw in ({}, {"theme": "catppuccin-mocha"}):
+                runtime, _, _ = CLI["configuration"](raw, self.defaults, home, "apply")
+                self.assertEqual(runtime["themeSource"], "swayshell")
+            runtime, _, changed = CLI["configuration"](
+                {"bar": {"look": "catppuccin"}}, self.defaults, home, "appearance",
+                appearance=[("theme.source", "builtin")],
+            )
+            self.assertEqual(runtime["bar"]["look"], "catppuccin")
+            self.assertEqual(runtime["themeSource"], "builtin")
+            self.assertEqual(changed["theme"], {"source": "builtin"})
 
-    def test_omarchy_palette_prefers_xdg_state_and_falls_back_to_legacy(self):
+    def test_local_palette_prefers_palette_json_and_falls_back_to_theme_json(self):
         from swayshell.config import palette_overrides
 
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary)
-            palette_path = "omarchy/current/theme/colors.toml"
-            legacy = home / ".config" / palette_path
-            legacy.parent.mkdir(parents=True)
-            legacy.write_text('foreground = "#112233"\n', encoding="utf-8")
-
-            for variable, base in (("", home / ".local/state"), (str(home / "data"), home / "data")):
-                with self.subTest(state_home=variable), patch.object(Path, "home", return_value=home), \
-                        patch.dict(os.environ, {"XDG_STATE_HOME": variable}):
-                    state_palette = base / palette_path
-                    state_palette.parent.mkdir(parents=True)
-                    state_palette.write_text('accent = "#aabbcc"\n', encoding="utf-8")
-                    self.assertEqual(palette_overrides("swayshell", home), {})
-                    self.assertEqual(palette_overrides("omarchy", home), {"accent": "#aabbcc"})
-                    state_palette.unlink()
-                    self.assertEqual(palette_overrides("omarchy", home), {"text": "#112233"})
+            legacy = home / "theme.json"
+            legacy.write_text('{"text": "#112233"}', encoding="utf-8")
+            palette = home / "palette.json"
+            palette.write_text('{"accent": "#aabbcc", "base": "invalid"}', encoding="utf-8")
+            self.assertEqual(palette_overrides("builtin", home), {})
+            self.assertEqual(palette_overrides("swayshell", home), {"accent": "#aabbcc"})
+            palette.unlink()
+            self.assertEqual(palette_overrides("swayshell", home), {"text": "#112233"})
 
     def test_move_without_anchor_preserves_hidden_modules_in_inner_section(self):
         raw = {"layout": {"center-left": [["cpu", "memory"]], "center": [["clock"]]}}
@@ -452,9 +440,9 @@ ShellRoot {
                 ("catppuccin", False, 300, single): (44, 0, 0, 0),
                 ("catppuccin", True, 380, single): (144, 2, 1, 110),
                 ("catppuccin", True, 280, single): (44, 0, 0, 0),
-                ("omarchy", False, 380, three): (132, 2, 1, 116),
-                ("omarchy", False, 280, three): (32, 0, 0, 0),
-                ("omarchy", False, 900, three): (652, 3, 1, 166),
+                ("swayshell", False, 380, three): (132, 2, 1, 116),
+                ("swayshell", False, 280, three): (32, 0, 0, 0),
+                ("swayshell", False, 900, three): (652, 3, 1, 166),
             }
             for (look, flat, width, shape), (maximum, hosts, islands, centre) in expected.items():
                 with self.subTest(look=look, flat=flat, width=width, islands=shape):

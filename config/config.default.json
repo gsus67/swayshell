@@ -6,7 +6,7 @@
     "position": "top",
     "height": 26,
     "margin": 4,
-    "look": "omarchy",
+    "look": "swayshell",
     "style": "plano",
     "background": {"mode": "solid", "color": "auto"},
     "groups": [],

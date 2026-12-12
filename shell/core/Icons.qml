@@ -65,7 +65,7 @@ Singleton {
     })
 
     function findNerdFont(preferred: string, installed: var): string {
-        // Only real Nerd families carry the PUA icons; "omarchy" and plain text fonts do not.
+        // The private-use icons require a Nerd Font family.
         // "Nerd Font" names win over the short NF/NFM/NFP forms, which may carry a style
         // suffix ("CaskaydiaMono NF Semibold"). Base short names ("Cascadia Mono NF") win
         // over styled weights when both are installed.

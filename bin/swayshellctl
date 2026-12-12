@@ -24,8 +24,8 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell.config import (
     APPEARANCE_KEYS, ConfigError, DEFAULT_THEME, MAX_ORDER, SECTIONS, atomic_bytes, atomic_json,
-    change_appearance, configured_language, identifier, load_json, migrate_config, omarchy_colors,
-    omarchy_palette_paths, remove_module_references, retire_bar_modules, sync_directory,
+    change_appearance, configured_language, identifier, load_json, migrate_config,
+    remove_module_references, retire_bar_modules, sync_directory,
     validate_config, xdg_dir,
 )
 from swayshell.i18n import LANGUAGES, argparse_messages, confirm, t, using_language
@@ -172,13 +172,15 @@ def valid_runtime(path, modules_dir):
             raise ConfigError(t("cli.runtime_structure"))
         if retire_bar_modules(data) is not data:
             return False
-        bar = {key: value for key, value in data["bar"].items() if key != "omarchyColors"}
+        bar = data["bar"]
         if not {"height", "margin", "position"} <= bar.keys():
             raise ConfigError(t("cli.runtime_fields"))
         config = {"version": data.get("version"), "lang": data.get("lang"), "bar": bar, "layout": data["layout"]}
         if "themeSource" in data and data["themeSource"] != "":
             config["theme"] = {"source": data["themeSource"]}
-        validate_config(config)
+        look = validate_config(config)["bar"]["look"]
+        if bar.get("look", look) != look:
+            return False
         for module_id, entry in data["modules"].items():
             identifier(module_id)
             if (not isinstance(entry, dict) or entry.get("id") != module_id
@@ -318,9 +320,6 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
         raise ConfigError(t("cli.unknown_theme"))
     runtime, report = resolve(validated, modules, errors, load_json(theme_path), package_installed)
     runtime["themeSource"] = source
-    if not source and action != "list" and runtime["bar"]["look"] == "omarchy":
-        state_palette, config_palette = omarchy_palette_paths()
-        runtime["bar"] = {**runtime["bar"], "omarchyColors": omarchy_colors(state_palette) or omarchy_colors(config_palette)}
     return runtime, report, changed
 
 
