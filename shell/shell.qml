@@ -279,16 +279,6 @@ ShellRoot {
                 color: Theme.barBackground
             }
 
-            Rectangle {
-                id: flatAccent
-
-                anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-                height: Theme.borderWidth
-                color: Theme.accent
-                visible: Theme.flatBar
-                z: 1
-            }
-
             Section {
                 id: leftSection
 
