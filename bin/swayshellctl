@@ -2,7 +2,7 @@
 """Gestionar la configuración local de swayshell."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 import fcntl
 from functools import cache
@@ -25,15 +25,22 @@ sys.path.insert(0, str(ROOT / "lib"))
 from swayshell.config import (
     APPEARANCE_KEYS, ConfigError, DEFAULT_THEME, MAX_ORDER, SECTIONS, atomic_bytes, atomic_json,
     change_appearance, configured_language, identifier, load_json, migrate_config, omarchy_colors,
-    omarchy_palette_paths, retire_bar_modules, sync_directory,
+    omarchy_palette_paths, remove_module_references, retire_bar_modules, sync_directory,
     validate_config, xdg_dir,
 )
-from swayshell.i18n import LANGUAGES, argparse_messages, t, using_language
-from swayshell.manifest import discover, plain_text
+from swayshell.i18n import LANGUAGES, argparse_messages, confirm, t, using_language
+from swayshell.manifest import (
+    MODULE_SOURCE_FILE, clone_module, discover, install_module_tree, plain_text,
+    read_module_source, validate_module_source,
+)
 from swayshell.resolve import module_layout, resolve
 
 
 TRANSACTION_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+
+
+class TransactionInterrupted(ConfigError):
+    pass
 
 
 def read_optional(path, default):
@@ -155,7 +162,7 @@ def check_runtime_file(path):
         raise ConfigError(t("cli.runtime_regular"))
 
 
-def valid_runtime(path):
+def valid_runtime(path, modules_dir):
     check_runtime_file(path)
     try:
         data = load_json(path)
@@ -191,13 +198,18 @@ def valid_runtime(path):
     except ConfigError:
         print(t("cli.runtime_regenerate"), file=sys.stderr)
         return False
-    return True
+    try:
+        modules_modified = modules_dir.lstat().st_mtime_ns
+    except FileNotFoundError:
+        return True
+    # Installing a module replaces a directory entry without updating the running shell.
+    return modules_modified <= path.lstat().st_mtime_ns
 
 
 @contextmanager
 def termination_guard():
     def interrupted(signum, frame):
-        raise ConfigError(t("cli.interrupted", signum=signum))
+        raise TransactionInterrupted(t("cli.interrupted", signum=signum))
 
     previous = {}
     try:
@@ -442,6 +454,201 @@ def doctor(executable):
     return 0 if ok else 1
 
 
+def module_target(modules_dir, module_id):
+    if modules_dir.is_symlink():
+        raise ConfigError(t("manifest.root_symlink"))
+    target = modules_dir / module_id
+    if target.is_symlink():
+        raise ConfigError(t("cli.module_dest_symlink", id=module_id))
+    if target.exists() and not target.is_dir():
+        raise ConfigError(t("cli.module_dest_invalid"))
+    return target
+
+
+def module_info(module, source):
+    print(t("cli.module_info_id", id=module["id"]))
+    print(t("cli.module_info_name", name=plain_text(module["name"], 80)))
+    print(t("cli.module_info_source", source=plain_text(str(source), 240)))
+    required = ", ".join(module["packages"].get("required", [])) or t("cli.none")
+    optional = ", ".join(module["packages"].get("optional", [])) or t("cli.none")
+    print(t("cli.module_info_permissions",
+            network=t("cli.yes") if module["network"] else t("cli.no"),
+            required=required, optional=optional))
+    print(t("cli.module_trust_notice"))
+
+
+def module_install(source, config_dir, state_dir, *, enable=False, yes=False):
+    if os.geteuid() == 0:
+        raise ConfigError(t("cli.module_as_root"))
+    modules_dir = config_dir / "modules"
+    # A local path with a colon in its first component can be written as ./path.
+    candidate = clone_module(source) if ":" in source.partition("/")[0] else nullcontext((Path(source), None))
+    with candidate as (directory, origin):
+        source_root, module = validate_module_source(directory, bundled_root=ROOT / "shell/modules")
+        module_id = module["id"]
+        target = module_target(modules_dir, module_id)
+        module_info(module, origin["url"] if origin else source_root)
+        if origin:
+            print(t("cli.module_info_commit", commit=origin["commit"][:7]))
+        if not enable:
+            print(t("cli.module_default_enabled" if module["defaultEnabled"] else "cli.module_default_disabled"))
+        overwrite = target.exists()
+        prompt_key = "cli.module_overwrite_confirm" if overwrite else "cli.module_install_confirm"
+        if not yes and not confirm(prompt_key, id=module_id):
+            print(t("cli.module_cancelled"))
+            return 1
+        with state_lock(state_dir):
+            installed_path = install_module_tree(source_root, modules_dir, module_id,
+                                                 overwrite=overwrite, origin=origin)
+    print(t("cli.module_installed", id=module_id, path=installed_path))
+    if enable:
+        return execute(argparse.Namespace(action="enable", id=[module_id]), config_dir)
+    return 0
+
+
+def update_git_module(module_id, modules_dir, state_dir, *, yes):
+    target = module_target(modules_dir, identifier(module_id))
+    if not target.is_dir():
+        raise ConfigError(t("cli.module_not_installed", id=module_id))
+    previous = read_module_source(target)
+    if previous is None:
+        raise ConfigError(t("cli.module_no_source", id=module_id))
+    with clone_module(previous["url"]) as (directory, origin):
+        source_root, module = validate_module_source(directory, bundled_root=ROOT / "shell/modules")
+        if module["id"] != module_id:
+            raise ConfigError(t("cli.module_id_changed", old=module_id, new=module["id"]))
+        if previous["commit"] == origin["commit"]:
+            print(t("cli.module_up_to_date", id=module_id, commit=origin["commit"][:7]))
+            return 0
+        module_info(module, origin["url"])
+        print(t("cli.module_commit_change", old=previous["commit"][:7], new=origin["commit"][:7]))
+        if not yes and not confirm("cli.module_update_confirm", id=module_id):
+            print(t("cli.module_cancelled"))
+            return 1
+        with state_lock(state_dir):
+            target = module_target(modules_dir, module_id)
+            if read_module_source(target) != previous:
+                raise ConfigError(t("cli.module_update_conflict", id=module_id))
+            install_module_tree(source_root, modules_dir, module_id, overwrite=True, origin=origin)
+    print(t("cli.module_updated", id=module_id))
+    return 0
+
+
+def module_update(module_id, config_dir, state_dir, *, yes=False):
+    if os.geteuid() == 0:
+        raise ConfigError(t("cli.module_as_root"))
+    modules_dir = config_dir / "modules"
+    if module_id is not None:
+        return update_git_module(module_id, modules_dir, state_dir, yes=yes)
+    if modules_dir.is_symlink():
+        raise ConfigError(t("manifest.root_symlink"))
+    if not modules_dir.exists():
+        print(t("cli.module_no_updates"))
+        return 0
+    candidates = [entry for entry in sorted(modules_dir.iterdir())
+                  if not entry.name.startswith(".") and not entry.is_symlink() and entry.is_dir()
+                  and os.path.lexists(entry / MODULE_SOURCE_FILE)]
+    if not candidates:
+        print(t("cli.module_no_updates"))
+    failed = False
+    for entry in candidates:
+        try:
+            failed = update_git_module(entry.name, modules_dir, state_dir, yes=yes) != 0 or failed
+        except TransactionInterrupted:
+            raise
+        except (ConfigError, OSError) as error:
+            print(plain_text(f"{entry.name}: {error}", 240), file=sys.stderr)
+            failed = True
+    return int(failed)
+
+
+def module_new(raw_id):
+    module_id = identifier(raw_id)
+    target = Path.cwd() / module_id
+    try:
+        target.mkdir(mode=0o700)
+    except FileExistsError as exc:
+        raise ConfigError(t("cli.module_exists", id=module_id)) from exc
+    try:
+        atomic_json(target / "module.json", {
+            "schema": 1, "id": module_id, "name": module_id, "widget": "Widget.qml",
+            "defaultEnabled": False, "defaultSection": "right",
+        })
+        atomic_bytes(target / "Widget.qml", (
+            f'import QtQuick\nimport qs.core\n\nBarModule {{\n    text: "{module_id}"\n}}\n'
+        ).encode("utf-8"))
+        atomic_bytes(target / "README.md", t("cli.module_new_readme", id=module_id).encode("utf-8"))
+        validate_module_source(target, bundled_root=ROOT / "shell/modules")
+    except (Exception, KeyboardInterrupt):
+        shutil.rmtree(target)
+        raise
+    print(t("cli.module_created", path=target))
+    return 0
+
+
+def module_remove(raw_id, config_dir, state_dir, executable):
+    if os.geteuid() == 0:
+        raise ConfigError(t("cli.module_as_root"))
+    module_id = identifier(raw_id)
+    bundled_path = ROOT / "shell/modules" / module_id
+    if bundled_path.exists() or bundled_path.is_symlink():
+        raise ConfigError(t("cli.module_remove_bundled", id=module_id))
+    modules_dir = config_dir / "modules"
+    if modules_dir.is_symlink():
+        raise ConfigError(t("manifest.root_symlink"))
+    target = modules_dir / module_id
+    if target.is_symlink():
+        raise ConfigError(t("cli.module_remove_symlink", id=module_id))
+    if not target.is_dir():
+        raise ConfigError(t("cli.module_not_installed", id=module_id))
+    if target.resolve(strict=True).parent != modules_dir.resolve(strict=True):
+        raise ConfigError(t("cli.module_not_installed", id=module_id))
+    if not confirm("cli.module_remove_confirm", id=module_id, path=plain_text(str(target), 240)):
+        print(t("cli.module_cancelled"))
+        return 1
+    with state_lock(state_dir):
+        if modules_dir.is_symlink():
+            raise ConfigError(t("manifest.root_symlink"))
+        if target.is_symlink():
+            raise ConfigError(t("cli.module_remove_symlink", id=module_id))
+        if not target.is_dir():
+            raise ConfigError(t("cli.module_not_installed", id=module_id))
+        if target.resolve(strict=True).parent != modules_dir.resolve(strict=True):
+            raise ConfigError(t("cli.module_not_installed", id=module_id))
+        backup = modules_dir / f".{module_id}.rm.{uuid4().hex}"
+        os.rename(target, backup)
+        config_path = config_dir / "config.json"
+        state_path = state_dir / "resolved.json"
+        bundled = load_json(ROOT / "config/config.default.json")
+        defaults = validate_config(bundled)
+        fresh = {key: bundled[key] for key in ("layout", "modules")}
+        fresh["bar"] = {"background": bundled["bar"]["background"]}
+        has_config = config_path.exists() or config_path.is_symlink()
+        try:
+            raw = read_optional(config_path, fresh)
+            pruned = remove_module_references(raw, {module_id})
+            updated_config = pruned if (has_config and pruned is not raw) else None
+            needs_publish = (
+                updated_config is not None
+                or state_path.exists()
+                or bool(os.environ.get("SWAYSOCK"))
+                or service_active()
+            )
+            if needs_publish:
+                runtime, _report, retired = configuration(pruned, defaults, config_dir, "apply")
+                if retired is not None:
+                    updated_config = retired
+                publish(state_path, runtime, config_path, updated_config, executable)
+        except (Exception, KeyboardInterrupt):
+            os.rename(backup, target)
+            sync_directory(modules_dir)
+            raise
+        shutil.rmtree(backup)
+        sync_directory(modules_dir)
+    print(t("cli.module_removed", id=module_id))
+    return 0
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description=t("cli.description"))
     commands = parser.add_subparsers(dest="action", required=True)
@@ -477,6 +684,20 @@ def parse_args():
     for action in ("doctor", "restart"):
         commands.add_parser(action)
     commands.add_parser("files", help=t("cli.files_help"))
+    module = commands.add_parser("module", help=t("cli.module_help"))
+    module_commands = module.add_subparsers(dest="module_action", required=True)
+    install_cmd = module_commands.add_parser("install", help=t("cli.module_install_help"))
+    install_cmd.add_argument("source", metavar=t("cli.module_source_argument"))
+    install_cmd.add_argument("--enable", action="store_true", help=t("cli.module_enable_help"))
+    install_cmd.add_argument("--yes", action="store_true", help=t("cli.module_yes_help"))
+    update_cmd = module_commands.add_parser("update", help=t("cli.module_update_help"))
+    update_cmd.add_argument("id", nargs="?")
+    update_cmd.add_argument("--yes", action="store_true", help=t("cli.module_yes_help"))
+    validate_cmd = module_commands.add_parser("validate", help=t("cli.module_validate_help"))
+    validate_cmd.add_argument("source", metavar=t("cli.module_directory_argument"))
+    module_commands.add_parser("new", help=t("cli.module_new_help")).add_argument("id")
+    remove_cmd = module_commands.add_parser("remove", help=t("cli.module_remove_help"))
+    remove_cmd.add_argument("id")
     args = parser.parse_args()
     if args.action == "apply":
         changes = args.appearance or args.enable or args.disable
@@ -495,6 +716,14 @@ def main():
 
 
 def execute(args, config_dir):
+    if args.action == "module":
+        if args.module_action == "validate":
+            _, module = validate_module_source(Path(args.source), bundled_root=ROOT / "shell/modules")
+            print(t("cli.module_valid", id=module["id"]))
+            return 0
+        if args.module_action == "new":
+            return module_new(args.id)
+
     executable = shutil.which("quickshell") or shutil.which("qs")
     if args.action == "files":
         result = shell_ipc(executable, "open", "thispc", timeout=5)
@@ -520,6 +749,15 @@ def execute(args, config_dir):
         return subprocess.run(  # noqa: S603 - executable resolved on PATH, fixed service
             [systemctl, "--user", "restart", "swayshell.service"], check=False,
         ).returncode
+    if args.action == "module":
+        state_dir = xdg_dir("XDG_STATE_HOME", ".local/state")
+        with termination_guard():
+            if args.module_action == "install":
+                return module_install(args.source, config_dir, state_dir,
+                                      enable=args.enable, yes=args.yes)
+            if args.module_action == "update":
+                return module_update(args.id, config_dir, state_dir, yes=args.yes)
+        return module_remove(args.id, config_dir, state_dir, executable)
 
     state_dir = xdg_dir("XDG_STATE_HOME", ".local/state")
     config_path = config_dir / "config.json"
@@ -543,7 +781,8 @@ def execute(args, config_dir):
     with state_lock(state_dir):
         prepare = args.action == "apply" and args.if_missing
         state_path = state_dir / "resolved.json"
-        if prepare and not migrated and valid_runtime(state_path) and config_needs_no_retirement(config_path):
+        if (prepare and not migrated and valid_runtime(state_path, config_dir / "modules")
+                and config_needs_no_retirement(config_path)):
             return 0
         try:
             runtime, report, changed = configuration(

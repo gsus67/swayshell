@@ -77,18 +77,29 @@ class GtkAppearanceTests(unittest.TestCase):
             self.assertEqual((theme / f"48x48/places/{icon}.svg").resolve(), places / f"{variant}.svg")
         self.assertEqual(original.readlink(), Path("folder-blue.svg"))
 
-    def test_invalid_palette_and_symlink_leave_user_files_intact(self):
+    def test_invalid_palette_leaves_user_files_intact(self):
         with self.assertRaises(ValueError):
             self.gtk["configure_gtk"]({**PALETTE, "base": "#101010; something else"})
         self.assertFalse((self.root / "gtk-3.0").exists())
-        directory = self.root / "gtk-3.0"
-        directory.mkdir()
-        outside = self.root / "existing.css"
-        outside.write_bytes(b"personal")
-        (directory / "gtk.css").symlink_to(outside)
-        with self.assertRaises(ValueError):
+
+    def test_linked_gtk_files_are_left_intact_and_other_files_are_updated(self):
+        links = []
+        for version, name in ((3, "gtk.css"), (4, "settings.ini")):
+            directory = self.root / f"gtk-{version}.0"
+            directory.mkdir()
+            target = self.root / name
+            target.write_bytes(b"personal")
+            link = directory / name
+            link.symlink_to(Path("..") / name)
+            links.append((link, target))
+        with patch("subprocess.run"):
             self.gtk["configure_gtk"](PALETTE)
-        self.assertEqual(outside.read_bytes(), b"personal")
+        for link, target in links:
+            self.assertEqual(link.readlink(), Path("..") / target.name)
+            self.assertEqual(target.read_bytes(), b"personal")
+            self.assertFalse(link.with_name(link.name + ".swayshell.bak").exists())
+        self.assertIn(b"gtk-application-prefer-dark-theme=1", (self.root / "gtk-3.0/settings.ini").read_bytes())
+        self.assertIn(b"swayshell_accent", (self.root / "gtk-4.0/gtk.css").read_bytes())
 
     def test_css_uses_only_palette_colors(self):
         css = self.gtk["render_css"](PALETTE, gtk3=True).decode()

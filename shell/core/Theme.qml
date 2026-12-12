@@ -9,13 +9,12 @@ Singleton {
     id: theme
 
     property var palette: ({})
-    property string source: ""
+    property string source: "swayshell"
     property string iconSet: "auto"
     // Exact installed family; bar.iconFont wins over the theme's, empty means auto.
     property string configuredIconFont: ""
     readonly property string iconFont: configuredIconFont || livePalette.iconFont || palette.iconFont || ""
     property string barLook: "omarchy"
-    property var omarchyColors: ({})
     property string barStyle: "islands"
     property real barOpacity: 1.0
     property real panelOpacity: 1.0
@@ -34,14 +33,15 @@ Singleton {
     readonly property color white: "#ffffff"
     readonly property color barTint: background !== null
         ? (background.color === "auto" ? base : background.color === "black" ? black : background.color)
-        : barColor.length === 9 ? "#" + barColor.slice(7, 9) + barColor.slice(1, 7) : (barColor || base)
+        : omarchy ? base : barColor.length === 9 ? "#" + barColor.slice(7, 9) + barColor.slice(1, 7) : (barColor || base)
     readonly property bool omarchy: barLook === "omarchy"
-    readonly property color barForeground: text
+    readonly property color barForeground: light && contrast(text, barTint) < 4.5 ? contrastingInk(barTint) : text
     readonly property color barAccent: accent
     readonly property color barHover: Qt.rgba(text.r, text.g, text.b, 0.15)
-    readonly property color barBackground: background !== null
+    readonly property color barBackground: light ? Qt.rgba(barTint.r, barTint.g, barTint.b, 1)
+        : background !== null
         ? Qt.rgba(barTint.r, barTint.g, barTint.b, background.mode === "solid" ? 1 : background.mode === "glass" ? 0.5 : 0)
-        : omarchy ? (light ? base : clear)
+        : omarchy ? clear
         : Qt.rgba(barTint.r, barTint.g, barTint.b, barTint.a * barOpacity)
     readonly property color panelBackground: Qt.rgba(base.r, base.g, base.b, panelOpacity)
     readonly property bool flatBar: barStyle === "plano" || barStyle === "flat" || (barStyle === "islands" && omarchy)
@@ -66,11 +66,10 @@ Singleton {
 
     readonly property color base: tone("base", light ? white : black)
     readonly property color surface: tone("surface", base)
-    readonly property color text: (!light && !source && omarchy ? omarchyColors.foreground : undefined)
-        ?? tone("text", light ? black : white)
+    readonly property color text: tone("text", light ? black : white)
     readonly property color muted: tone("muted", text)
     readonly property color accent: accentColor()
-    readonly property color accentText: luminance(accent) > 0.179 ? black : white
+    readonly property color accentText: contrastingInk(accent)
     readonly property color warning: tone("warning", text)
     readonly property color critical: tone("critical", text)
     readonly property int radius: livePalette.radius ?? palette.radius ?? 0
@@ -115,8 +114,8 @@ Singleton {
     readonly property string home: Quickshell.env("HOME") || StandardPaths.writableLocation(StandardPaths.HomeLocation)
     readonly property string configHome: absoluteHome("XDG_CONFIG_HOME", ".config")
     readonly property string stateHome: absoluteHome("XDG_STATE_HOME", ".local/state")
-    readonly property var statePalette: Resolved.omarchyPalette(omarchyState.text())
-    readonly property var livePalette: source === "swayshell" ? Resolved.paletteOverrides(localFile.text())
+    readonly property var statePalette: source === "omarchy" ? Resolved.omarchyPalette(omarchyState.text()) : ({})
+    readonly property var livePalette: source === "swayshell" ? Resolved.paletteOverrides(localFile.text() || legacyFile.text())
         : source === "omarchy" ? (Object.keys(statePalette).length ? statePalette : Resolved.omarchyPalette(omarchyConfig.text()))
         : ({})
 
@@ -150,6 +149,11 @@ Singleton {
 
     PaletteFile {
         id: localFile
+        path: theme.source === "swayshell" ? theme.configHome + "/swayshell/palette.json" : ""
+    }
+
+    PaletteFile {
+        id: legacyFile
         path: theme.source === "swayshell" ? theme.configHome + "/swayshell/theme.json" : ""
     }
 
@@ -187,13 +191,22 @@ Singleton {
             return accentChoice;
         if (Resolved.own(namedAccents, accentChoice))
             return namedAccents[accentChoice][light ? 1 : 0];
-        return (!light && !source && omarchy ? omarchyColors.accent : undefined)
-            ?? tone("accent", text);
+        return tone("accent", text);
     }
 
     function luminance(value: color): real {
         const linear = value => value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
         return 0.2126 * linear(value.r) + 0.7152 * linear(value.g) + 0.0722 * linear(value.b);
+    }
+
+    function contrast(first: color, second: color): real {
+        const a = luminance(first) + 0.05;
+        const b = luminance(second) + 0.05;
+        return Math.max(a, b) / Math.min(a, b);
+    }
+
+    function contrastingInk(fill: color): color {
+        return luminance(fill) > 0.179 ? black : white;
     }
 
     function barControlWidth(contentWidth: real, hasIcon: bool, hasLabel: bool, workspace: bool): real {

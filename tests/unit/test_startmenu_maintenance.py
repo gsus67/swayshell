@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import runpy
 import shutil
@@ -410,6 +411,32 @@ class MaintenanceTests(unittest.TestCase):
                     self.assertEqual(process.call_count, 1 if download_code else 2 if replace else 3)
                     self.assertEqual(prompt.call_count, int(not download_code))
                     self.assertFalse(rpm.parent.exists())
+
+    def test_rpm_query_uses_the_open_file_and_rejects_a_replacement_before_install(self):
+        install = self.helper["install_chatgpt_rpm"]
+        package_path = None
+
+        def run(args, **kwargs):
+            nonlocal package_path
+            if "stdout" in kwargs:
+                package = kwargs["stdout"]
+                package_path = Path(package.name)
+                package.write(b"original metadata")
+                package.flush()
+                return Mock(returncode=0)
+            self.assertEqual(args[0], "/usr/bin/rpm")
+            package_path.unlink()
+            package_path.write_bytes(b"replacement")
+            fd, = kwargs["pass_fds"]
+            self.assertEqual(args[-1], f"/proc/self/fd/{fd}")
+            self.assertEqual(os.pread(fd, 100, 0), b"original metadata")
+            return Mock(returncode=0, stdout="Name : Example\n")
+
+        with patch.dict(install.__globals__, {"available": lambda _: True, "confirm_ai_install": Mock(return_value=True)}), \
+                patch("subprocess.run", side_effect=run) as process, patch("sys.stdout", new=io.StringIO()):
+            self.assertEqual(install(["download"], "https://example.invalid/test.rpm"), 1)
+            self.assertEqual(process.call_count, 2)
+        self.assertFalse(package_path.parent.exists())
 
     def test_terminal_requires_confirmation_and_rechecks_the_timezone(self):
         run = self.helper["execute"]

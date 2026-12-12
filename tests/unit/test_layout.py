@@ -221,22 +221,28 @@ class LayoutTests(unittest.TestCase):
                 self.assertEqual(load_json(config)["layout"]["right"][0], ["audio", "network", "clock"])
                 self.assertEqual(json.loads(command("list", "--json")), list(rows.values()))
 
-    def test_apply_loads_the_omarchy_palette_separately_from_the_panel_theme(self):
+    def test_omarchy_source_is_opt_in_independently_of_the_bar_style(self):
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary)
             palette = home / ".config/omarchy/current/theme/colors.toml"
             palette.parent.mkdir(parents=True)
             palette.write_text('foreground = "#aabbcc"\naccent = "#445566"\n', encoding="utf-8")
-            with patch.object(Path, "home", return_value=home), patch.dict(os.environ, {"XDG_STATE_HOME": ""}):
-                omarchy, _, _ = CLI["configuration"]({"theme": "catppuccin-mocha"}, self.defaults, home, "apply")
-                catppuccin, _, _ = CLI["configuration"](
-                    {"theme": "catppuccin-mocha", "bar": {"look": "catppuccin"}}, self.defaults, home, "apply",
+            with patch.dict(GLOBALS, omarchy_palette_paths=lambda: self.fail("CLI touched Omarchy")):
+                for raw, source in (({}, "swayshell"), ({"theme": "catppuccin-mocha"}, "swayshell"),
+                                    ({"theme": {"source": "builtin"}}, "builtin")):
+                    runtime, _, _ = CLI["configuration"](raw, self.defaults, home, "apply")
+                    self.assertEqual(runtime["themeSource"], source)
+                    self.assertNotIn("omarchyColors", runtime["bar"])
+                runtime, _, changed = CLI["configuration"](
+                    {"bar": {"look": "catppuccin"}}, self.defaults, home, "appearance",
+                    appearance=[("theme.source", "omarchy")],
                 )
-            self.assertEqual(omarchy["bar"]["omarchyColors"], {"foreground": "#aabbcc", "accent": "#445566"})
-            self.assertNotIn("omarchyColors", catppuccin["bar"])
-            self.assertEqual(omarchy["theme"], catppuccin["theme"])
+            self.assertEqual(runtime["themeSource"], "omarchy")
+            self.assertEqual(changed["theme"], {"source": "omarchy"})
 
     def test_omarchy_palette_prefers_xdg_state_and_falls_back_to_legacy(self):
+        from swayshell.config import palette_overrides
+
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary)
             palette_path = "omarchy/current/theme/colors.toml"
@@ -250,11 +256,10 @@ class LayoutTests(unittest.TestCase):
                     state_palette = base / palette_path
                     state_palette.parent.mkdir(parents=True)
                     state_palette.write_text('accent = "#aabbcc"\n', encoding="utf-8")
-                    runtime, _, _ = CLI["configuration"]({"theme": "catppuccin-mocha"}, self.defaults, home, "apply")
-                    self.assertEqual(runtime["bar"]["omarchyColors"], {"accent": "#aabbcc"})
+                    self.assertEqual(palette_overrides("swayshell", home), {})
+                    self.assertEqual(palette_overrides("omarchy", home), {"accent": "#aabbcc"})
                     state_palette.unlink()
-                    runtime, _, _ = CLI["configuration"]({"theme": "catppuccin-mocha"}, self.defaults, home, "apply")
-                    self.assertEqual(runtime["bar"]["omarchyColors"], {"foreground": "#112233"})
+                    self.assertEqual(palette_overrides("omarchy", home), {"text": "#112233"})
 
     def test_move_without_anchor_preserves_hidden_modules_in_inner_section(self):
         raw = {"layout": {"center-left": [["cpu", "memory"]], "center": [["clock"]]}}

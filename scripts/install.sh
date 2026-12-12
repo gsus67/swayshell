@@ -115,7 +115,7 @@ available() {
         python3) [[ -n $translator ]] ;;
         fonts) has_font nerd && { has_font symbols || has_font dejavu; } ;;
         nerd-font) has_font nerd ;;
-        symbols-font) has_font symbols || { has_font nerd && has_font dejavu; } ;;
+        symbols-font) has_font symbols || has_font dejavu ;;
         chromium)
             local browser
             for browser in chromium chromium-browser google-chrome google-chrome-stable google-chrome-beta \
@@ -189,8 +189,24 @@ detect_package_manager() {
     fi
 }
 
+confirm_default_yes() {
+    local answer
+    message "$1" >&2
+    if [[ -t 0 ]]; then
+        IFS= read -r answer || return 1
+    else
+        { IFS= read -r answer </dev/tty; } 2>/dev/null || return 1
+    fi
+    answer=${answer#"${answer%%[![:space:]]*}"}
+    answer=${answer%"${answer##*[![:space:]]}"}
+    case $answer in
+        ''|[sS]|[sS][iI]|sí|Sí|sÍ|SÍ|[yY]|[yY][eE][sS]) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 offer_packages() {
-    local prompt=$1 dependency answer
+    local prompt=$1 dependency
     shift
     if (( ${#manager_command[@]} == 0 )); then detect_package_manager; fi
     if (( ${#manager_command[@]} == 0 )); then
@@ -202,20 +218,7 @@ offer_packages() {
     message install.package_command >&2
     printf '%q ' "${command[@]}" >&2
     printf '\n' >&2
-    if ! $yes && ! $dry_run; then
-        message "$prompt" >&2
-        if [[ -t 0 ]]; then
-            IFS= read -r answer || return 1
-        else
-            { IFS= read -r answer </dev/tty; } 2>/dev/null || return 1
-        fi
-        answer=${answer#"${answer%%[![:space:]]*}"}
-        answer=${answer%"${answer##*[![:space:]]}"}
-        case $answer in
-            ''|[sS]|[sS][iI]|sí|Sí|sÍ|SÍ|[yY]|[yY][eE][sS]) ;;
-            *) return 1 ;;
-        esac
-    fi
+    if ! $yes && ! $dry_run && ! confirm_default_yes "$prompt"; then return 1; fi
     if $dry_run; then return 0; fi
     if [[ -S ${SWAYSOCK:-} ]] && has_command foot && has_command swaymsg &&
         swaymsg -q 'for_window [app_id="^swayshell-maintenance$"] floating enable'; then
@@ -392,12 +395,9 @@ login_profile() {
 }
 
 offer_tty_login() {
-    local answer
     [[ -t 0 ]] || return 1
     if systemctl is-active --quiet display-manager.service; then return 1; fi
-    message install.tty_login_prompt >&2
-    IFS= read -r answer || return 1
-    [[ $answer =~ ^[[:space:]]*([sS]([iI])?|[yY]([eE][sS])?)?[[:space:]]*$ ]]
+    confirm_default_yes install.tty_login_prompt
 }
 
 in_sway() {

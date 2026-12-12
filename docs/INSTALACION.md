@@ -20,13 +20,15 @@ con `--yes`.
 swayshell requiere Python 3.11 o posterior y un gestor de usuario de systemd.
 
 El instalador ofrece por separado las fuentes de iconos (`cascadia-mono-nf-fonts`
-y `google-noto-sans-symbols-2-fonts` en Fedora si faltan una fuente Nerd o una
-fuente de símbolos Unicode como `Noto Sans Symbols 2`), Chromium (si falta un
+y `google-noto-sans-symbols-2-fonts` en Fedora). Para los símbolos Unicode,
+cualquiera de `Noto Sans Symbols 2`, `Symbola` o `DejaVu Sans` cubre el requisito.
+También ofrece Chromium (si falta un
 navegador compatible), Flatpak, btop, BlueZ, luz nocturna (`gammastep` si faltan
 `wlsunset` y `gammastep`), fastfetch, fzf, el grupo Thunar, GVfs y Papirus-Dark,
 y las aplicaciones predeterminadas Mousepad, imv y mpv. Puedes rechazar
 cualquiera y continuar. Intro acepta cada propuesta de instalación (`[S/n]`). El
-fin de entrada cancela la propuesta. El instalador muestra el comando antes de
+fin de entrada o la ausencia de terminal interactiva cancela la propuesta.
+El instalador muestra el comando antes de
 ejecutarlo y usa los repositorios verificados del sistema. Para registrar
 las aplicaciones predeterminadas usa el idioma configurado en swayshell,
 luego `LANG` y, si ese idioma no está disponible, español.
@@ -96,6 +98,11 @@ manualmente.
 Fuera de Sway, el instalador prepara el arranque para el siguiente inicio de
 sesión. Con `--dry-run` muestra qué ocurriría sin escribir ni recargar Sway.
 
+Quickshell emite `$I3SOCK is unset` al inicializar su integración IPC si se
+ejecuta directamente sin esa variable. La unidad de usuario comprueba que
+`SWAYSOCK` sea un socket Unix y lo pasa como `I3SOCK`. Para una ejecución
+manual desde Sway, usa `I3SOCK="$SWAYSOCK" quickshell -p shell/shell.qml`.
+
 En una terminal interactiva sin gestor gráfico activo, el instalador ofrece
 arrancar Sway automáticamente al iniciar sesión en `tty1`. Intro y `s`
 aceptan. `n`, el fin de entrada y la ejecución sin terminal omiten el cambio.
@@ -104,6 +111,15 @@ El bloque usa el perfil de entrada de Bash que corresponda (`~/.bash_profile`,
 dash y ksh. En `tty1`, si no hay una sesión Wayland ni X11, exporta
 `XDG_CURRENT_DESKTOP=sway` y ejecuta `exec sway`. La opción usa la consola
 del sistema y prescinde de un gestor gráfico.
+
+### Migrar desde `include /etc/sway/config`
+
+Si tu configuración dependía de esa inclusión, revisa `/etc/sway/config` y
+los archivos de `/etc/sway/config.d/` que usabas. Copia a tu configuración
+personal los ajustes adicionales que necesites, como reglas de entrada o
+atajos de la distribución. Conserva también las variables `set` que usen esas
+reglas. La copia `config.swayshell.bak` conserva tus inclusiones originales.
+Puedes previsualizar la migración con `scripts/install.sh --dry-run`.
 
 ## Actualizar desde sway-bar
 

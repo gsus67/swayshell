@@ -126,7 +126,30 @@ interfaz y de la CLI. Puedes cambiar a inglés (`en`) con
 - `swayshellctl move <id> <sección>` cambia la posición de un módulo. También
   puedes [reordenarlo con el ratón](docs/MODULOS.md#reordenar-con-el-ratón).
 - `swayshellctl apply` valida y aplica los cambios hechos en `config.json`.
+- `swayshellctl module install <url-https|dir> [--enable] [--yes]` instala
+  un módulo externo. `swayshellctl module update [id] [--yes]` actualiza
+  módulos instalados desde Git. `swayshellctl module remove <id>` los elimina.
 - `swayshellctl restart` reinicia el servicio de usuario.
+
+## Módulos externos
+
+Puedes instalar módulos propios o de terceros en
+`${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/modules/<id>` sin tocar los
+módulos incluidos. La CLI valida el manifiesto y sus archivos dentro del
+directorio origen, muestra los permisos declarados y pide confirmación antes de
+copiar sin ejecutar código del módulo. El repositorio incluye una barra de
+tareas de ejemplo en [examples/modules/taskbar](examples/modules/taskbar/module.json):
+
+```sh
+swayshellctl module install examples/modules/taskbar
+swayshellctl enable taskbar
+swayshellctl module remove taskbar
+```
+
+Para crear uno propio, ejecuta `swayshellctl module new saludo`, edita la
+carpeta y compruébala con `swayshellctl module validate saludo`. Puedes
+publicarla en Git e instalarla desde la URL HTTPS del repositorio.
+Consulta [la guía para crear e instalar un módulo](docs/MODULOS.md#crear-e-instalar-un-módulo).
 
 ## Hoja de ruta
 
@@ -165,3 +188,7 @@ python3 -m unittest discover -s tests/unit -t .
 node tests/unit/layout.test.js
 node tests/unit/drag.test.js
 ```
+
+## Licencia
+
+swayshell se distribuye bajo la [licencia MIT](LICENSE).

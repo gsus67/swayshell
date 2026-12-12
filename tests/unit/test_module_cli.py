@@ -1,0 +1,515 @@
+"""Unit tests for swayshellctl module commands and the taskbar example."""
+from contextlib import chdir, redirect_stdout
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[2]
+CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
+GLOBALS = CLI["main"].__globals__
+from swayshell.config import ConfigError, load_json
+from swayshell.i18n import using_language
+from swayshell.manifest import discover, install_module_tree, validate_module_source
+
+
+def make_module(directory, manifest, *, widget="import QtQuick\nimport qs.core\nBarModule {}\n", extra=None):
+    directory.mkdir(parents=True, exist_ok=True)
+    if manifest is not None:
+        (directory / "module.json").write_text(
+            manifest if isinstance(manifest, str) else json.dumps(manifest), encoding="utf-8",
+        )
+    if widget is not None:
+        (directory / "Widget.qml").write_text(widget, encoding="utf-8")
+    for name, content in (extra or {}).items():
+        path = directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    return directory
+
+
+class ModuleCliTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.config_dir = self.home / ".config/swayshell"
+        self.state_dir = self.home / ".local/state/swayshell"
+        self.modules_dir = self.config_dir / "modules"
+        self.env = {"HOME": str(self.home)}
+
+    def run_cli(self, *args, isatty=True, answer="", input_side_effect=None):
+        input_patch = (
+            patch("builtins.input", side_effect=input_side_effect)
+            if input_side_effect is not None
+            else patch("builtins.input", return_value=answer)
+        )
+        fake_stdin = type("FakeStdin", (), {"isatty": lambda _self: isatty})()
+        output = StringIO()
+        with patch.dict(os.environ, self.env, clear=True), \
+                patch.dict(GLOBALS, revision=lambda *_: None, service_active=lambda: False), \
+                patch("sys.argv", ["swayshellctl", *args]), \
+                patch("sys.stdin", fake_stdin), \
+                input_patch, redirect_stdout(output):
+            code = CLI["main"]()
+        return code, output.getvalue()
+
+    def base_manifest(self, **overrides):
+        data = {
+            "schema": 1,
+            "id": "demo",
+            "name": "Demo",
+            "widget": "Widget.qml",
+            "network": False,
+            "defaultEnabled": False,
+            "defaultSection": "right",
+        }
+        data.update(overrides)
+        return data
+
+    def git(self, repo, *args):
+        executable = shutil.which("git")
+        if executable is None:
+            self.skipTest("Git is required for module clone tests")
+        return subprocess.run(  # noqa: S603 - Git in a test-owned repository
+            [executable, "-c", "user.name=Module test", "-c", "user.email=test@example.invalid",
+             *args],
+            cwd=repo, check=True, capture_output=True, text=True, timeout=10,
+        ).stdout.strip()
+
+    def git_revision(self, repo, parent=None):
+        self.git(repo, "add", "--", ".")
+        parents = ["-p", parent] if parent else []
+        commit = self.git(repo, "commit-tree", self.git(repo, "write-tree"), *parents, "-m", "Test revision")
+        self.git(repo, "update-ref", "HEAD", commit)
+        return commit
+
+    def test_install_and_update_git_module(self):
+        repo = make_module(self.root / "repo with spaces", self.base_manifest(),
+                           extra={".source.json": "{}"})
+        self.git(repo, "init", "--quiet")
+        first = self.git_revision(repo)
+        url = repo.as_uri()
+        installed = self.modules_dir / "demo"
+        self.env["GIT_ALLOW_PROTOCOL"] = "file"
+        with self.assertRaisesRegex(ConfigError, "HTTPS"):
+            self.run_cli("module", "install", url, "--yes")
+        with patch("swayshell.manifest.MODULE_GIT_PROTOCOLS", ("https", "file")), \
+                patch("tempfile.tempdir", self.root):
+            code, stdout = self.run_cli("module", "install", url, answer="n")
+            self.assertEqual(code, 1)
+            self.assertIn(first[:7], stdout)
+            self.assertFalse(installed.exists())
+            self.assertEqual(list(self.root.glob("swayshell-module-*")), [])
+
+            code, stdout = self.run_cli("module", "install", url, "--enable", "--yes", isatty=False)
+            self.assertEqual(code, 0)
+            for detail in (url, first[:7], "demo", "red=no"):
+                self.assertIn(detail, stdout)
+            self.assertFalse((installed / ".git").exists())
+            self.assertEqual(load_json(installed / ".source.json"), {"url": url, "commit": first})
+            self.assertEqual(stat.S_IMODE((installed / ".source.json").stat().st_mode), 0o600)
+            self.assertIn("demo", load_json(self.state_dir / "resolved.json")["modules"])
+            self.assertEqual(list(self.root.glob("swayshell-module-*")), [])
+
+            qml = "import qs.core\nBarModule { text: 'v2' }\n"
+            (repo / "Widget.qml").write_text(qml, encoding="utf-8")
+            second = self.git_revision(repo, first)
+
+            def decline_shallow_clone(_prompt):
+                [checkout_root] = self.root.glob("swayshell-module-*")
+                self.assertEqual(stat.S_IMODE(checkout_root.stat().st_mode), 0o700)
+                self.assertTrue((checkout_root / "checkout/.git/shallow").is_file())
+                return "n"
+
+            code, stdout = self.run_cli("module", "update", "demo", input_side_effect=decline_shallow_clone)
+            self.assertEqual(code, 1)
+            self.assertIn(first[:7], stdout)
+            self.assertIn(second[:7], stdout)
+            self.assertEqual(load_json(installed / ".source.json")["commit"], first)
+
+            local = make_module(self.root / "local", self.base_manifest(id="local"),
+                                extra={".source.json": json.dumps({"url": url, "commit": first}),
+                                       ".git/config": "test fixture"})
+            self.assertEqual(self.run_cli("module", "install", str(local), "--yes", isatty=False)[0], 0)
+            self.assertFalse((self.modules_dir / "local/.source.json").exists())
+            self.assertFalse((self.modules_dir / "local/.git").exists())
+            rename = os.rename
+
+            def check_installed_after_rename(source, target):
+                rename(source, target)
+                self.assertTrue(installed.is_dir(), "Updating must leave the module visible to readers")
+
+            with patch("os.rename", side_effect=check_installed_after_rename):
+                self.assertEqual(self.run_cli("module", "update", "--yes", isatty=False)[0], 0)
+            self.assertEqual((installed / "Widget.qml").read_text(encoding="utf-8"), qml)
+            self.assertEqual(load_json(installed / ".source.json"), {"url": url, "commit": second})
+            self.assertFalse((installed / ".git").exists())
+            self.assertTrue(load_json(self.config_dir / "config.json")["modules"]["demo"]["enabled"])
+            self.assertEqual(self.run_cli("module", "update", "demo", isatty=False)[0], 0)
+
+            (repo / "module.json").write_text(json.dumps(self.base_manifest(id="renamed")), encoding="utf-8")
+            self.git_revision(repo, second)
+            with self.assertRaisesRegex(ConfigError, "renamed"):
+                self.run_cli("module", "update", "demo", "--yes")
+            self.assertEqual(load_json(installed / ".source.json")["commit"], second)
+            self.assertFalse((self.modules_dir / "renamed").exists())
+            self.assertEqual(list(self.root.glob("swayshell-module-*")), [])
+
+    def test_install_rejects_unsupported_git_urls_without_network(self):
+        for url in (
+            "http://example.invalid/demo", "ssh://example.invalid/demo", "git@example.invalid:demo",
+            "ext::example.invalid/demo", "https://user@example.invalid/demo",
+            "https://user:password@example.invalid/demo", "https://example.invalid/demo?token=fake",
+        ):
+            with self.subTest(url=url), self.assertRaisesRegex(ConfigError, "HTTPS"):
+                self.run_cli("module", "install", url, "--yes")
+        self.assertFalse(self.modules_dir.exists())
+
+    def test_module_validate_does_not_install_or_migrate(self):
+        source = make_module(self.root / "valid", self.base_manifest())
+        old_config = self.config_dir.with_name("sway-bar")
+        old_config.mkdir(parents=True)
+        (old_config / "config.json").write_text("{}", encoding="utf-8")
+        code, stdout = self.run_cli("module", "validate", str(source))
+        self.assertEqual(code, 0)
+        self.assertIn("OK", stdout)
+        self.assertFalse(self.config_dir.exists())
+        self.assertTrue(old_config.is_dir())
+        (source / "Widget.qml").unlink()
+        with self.assertRaises(ConfigError):
+            self.run_cli("module", "validate", str(source))
+
+    def test_module_new_creates_a_valid_template_in_the_working_directory(self):
+        with chdir(self.root):
+            self.assertEqual(self.run_cli("module", "new", "my-module")[0], 0)
+            scaffold = self.root / "my-module"
+            self.assertEqual({path.name for path in scaffold.iterdir()},
+                             {"module.json", "Widget.qml", "README.md"})
+            self.assertIn("BarModule", (scaffold / "Widget.qml").read_text(encoding="utf-8"))
+            self.assertEqual(self.run_cli("module", "validate", "my-module")[0], 0)
+            self.assertFalse(self.config_dir.exists())
+            (scaffold / "README.md").write_text("Keep me", encoding="utf-8")
+            with self.assertRaises(ConfigError):
+                self.run_cli("module", "new", "my-module")
+            with self.assertRaises(ConfigError):
+                self.run_cli("module", "new", "../outside")
+            self.assertEqual((scaffold / "README.md").read_text(encoding="utf-8"), "Keep me")
+
+    def test_install_valid_module_shows_info_and_copies_atomically(self):
+        source = make_module(
+            self.root / "src-demo",
+            self.base_manifest(network=True, packages={"required": ["pkg-a"], "optional": ["pkg-b"]}),
+            extra={"Helper.js": "function ok() { return 1; }\n"},
+        )
+        code, stdout = self.run_cli("module", "install", str(source), answer="")
+        self.assertEqual(code, 0)
+        self.assertIn("ID: demo", stdout)
+        self.assertIn("Nombre: Demo", stdout)
+        self.assertIn(str(source.resolve()), stdout)
+        self.assertIn("red=sí", stdout)
+        self.assertIn("pkg-a", stdout)
+        self.assertIn("pkg-b", stdout)
+
+        installed = self.modules_dir / "demo"
+        self.assertTrue((installed / "module.json").is_file())
+        self.assertTrue((installed / "Widget.qml").is_file())
+        self.assertTrue((installed / "Helper.js").is_file())
+        self.assertEqual(stat.S_IMODE(installed.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((installed / "Widget.qml").stat().st_mode), 0o600)
+        self.assertEqual([entry.name for entry in self.modules_dir.iterdir()], ["demo"])
+
+        modules, errors = discover(self.modules_dir)
+        self.assertEqual(errors, {})
+        self.assertIn("demo", modules)
+
+        # Does not overwrite an existing module without confirmation.
+        updated_qml = "import QtQuick\nimport qs.core\nBarModule { text: 'v2' }\n"
+        (source / "Widget.qml").write_text(updated_qml, encoding="utf-8")
+        code, _ = self.run_cli("module", "install", str(source), answer="n")
+        self.assertEqual(code, 1)
+        self.assertNotEqual((installed / "Widget.qml").read_text(encoding="utf-8"), updated_qml)
+
+        # Overwrites atomically when confirmed.
+        code, _ = self.run_cli("module", "install", str(source), answer="s")
+        self.assertEqual(code, 0)
+        self.assertEqual((installed / "Widget.qml").read_text(encoding="utf-8"), updated_qml)
+        self.assertEqual([entry.name for entry in self.modules_dir.iterdir()], ["demo"])
+
+    def test_install_notice_reports_manifest_default_and_activates_on_startup(self):
+        self.config_dir.mkdir(parents=True)
+        config_path = self.config_dir / "config.json"
+        state_path = self.state_dir / "resolved.json"
+        for lang, enabled, disabled in (
+            ("es", "Se activará por defecto en el próximo `swayshellctl apply` o al reiniciar.",
+             "Quedará desactivado por defecto."),
+            ("en", "It will be enabled by default on the next `swayshellctl apply` or restart.",
+             "It will be disabled by default."),
+        ):
+            config_path.write_text(json.dumps({"lang": lang}), encoding="utf-8")
+            self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0)
+            for default_enabled, expected in ((True, enabled), (False, disabled)):
+                with self.subTest(lang=lang, default_enabled=default_enabled):
+                    module_id = f"demo-{lang}-{int(default_enabled)}"
+                    source = make_module(self.root / module_id, self.base_manifest(
+                        id=module_id, defaultEnabled=default_enabled,
+                    ))
+                    previous = state_path.read_bytes()
+                    code, stdout = self.run_cli("module", "install", str(source))
+                    self.assertEqual(code, 0)
+                    self.assertIn(f"defaultEnabled={str(default_enabled).lower()}", stdout)
+                    self.assertIn(expected, stdout)
+                    self.assertEqual(state_path.read_bytes(), previous)
+                    self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0)
+                    self.assertEqual(module_id in load_json(state_path)["modules"], default_enabled)
+
+    def test_install_rejects_oversized_trees_in_validation_and_copy(self):
+        self.modules_dir.mkdir(parents=True)
+        installed = make_module(self.modules_dir / "demo", self.base_manifest(), widget="BarModule {}\n")
+        previous = (installed / "Widget.qml").read_bytes()
+        file_limit = make_module(self.root / "files", self.base_manifest())
+        for index in range(499):
+            (file_limit / f"file-{index}").touch()
+        byte_limit = make_module(self.root / "bytes", self.base_manifest())
+        for name in ("asset-a", "asset-b"):
+            with (byte_limit / name).open("wb") as asset:
+                asset.truncate(3 * 1024 * 1024)
+        depth_limit = make_module(self.root / "depth", self.base_manifest())
+        depth_limit.joinpath(*(["nested"] * 9)).mkdir(parents=True)
+        directory_limit = make_module(self.root / "directories", self.base_manifest())
+        for index in range(501):
+            (directory_limit / f"dir-{index}").mkdir()
+
+        for source, spanish, english in (
+            (file_limit, "500 archivos", "500 files"),
+            (byte_limit, "5 MiB en total", "5 MiB total"),
+            (depth_limit, "8 niveles de directorios", "8 directory levels"),
+            (directory_limit, "500 subdirectorios", "500 subdirectories"),
+        ):
+            for lang, error in (("es", spanish), ("en", english)):
+                with self.subTest(limit=source.name, lang=lang), using_language(lang):
+                    with self.assertRaisesRegex(ConfigError, error):
+                        validate_module_source(source)
+                    with self.assertRaisesRegex(ConfigError, error):
+                        install_module_tree(source, self.modules_dir, "demo", overwrite=True)
+                    self.assertEqual((installed / "Widget.qml").read_bytes(), previous)
+                    self.assertEqual(list(self.modules_dir.iterdir()), [installed])
+
+    def test_install_rejects_invalid_manifests(self):
+        cases = [
+            ("missing-manifest", None, "BarModule {}\n"),
+            ("bad-json", "{invalid", "BarModule {}\n"),
+            ("wrong-schema", self.base_manifest(schema=2), "BarModule {}\n"),
+            ("missing-name", {k: v for k, v in self.base_manifest().items() if k != "name"}, "BarModule {}\n"),
+            ("missing-section", {k: v for k, v in self.base_manifest().items() if k != "defaultSection"}, "BarModule {}\n"),
+            ("unknown-field", self.base_manifest(extraField=1), "BarModule {}\n"),
+            ("network-auto-enabled", self.base_manifest(network=True, defaultEnabled=True), "BarModule {}\n"),
+            ("missing-widget", self.base_manifest(), None),
+            ("missing-panel", self.base_manifest(panel="Panel.qml"), "BarModule {}\n"),
+            ("bad-id-uppercase", self.base_manifest(id="Demo"), "BarModule {}\n"),
+            ("bad-id-underscore", self.base_manifest(id="my_mod"), "BarModule {}\n"),
+            ("bundled-conflict", self.base_manifest(id="clock"), "BarModule {}\n"),
+            ("retired-conflict", self.base_manifest(id="about"), "BarModule {}\n"),
+        ]
+        for label, manifest, widget in cases:
+            with self.subTest(case=label):
+                source = make_module(self.root / label, manifest, widget=widget)
+                with self.assertRaises(ConfigError):
+                    self.run_cli("module", "install", str(source), answer="s")
+        self.assertFalse(self.modules_dir.exists())
+
+    def test_install_and_remove_reject_path_traversal(self):
+        traversal_cases = [
+            ("id-dotdot", self.base_manifest(id="../evil")),
+            ("id-slash", self.base_manifest(id="a/b")),
+            ("id-dots", self.base_manifest(id="..")),
+            ("widget-dotdot", self.base_manifest(widget="../Widget.qml")),
+            ("widget-abs", self.base_manifest(widget="/etc/passwd")),
+            ("panel-dotdot", self.base_manifest(panel="../Panel.qml")),
+        ]
+        for label, manifest in traversal_cases:
+            with self.subTest(case=label):
+                source = make_module(self.root / label, manifest)
+                with self.assertRaises(ConfigError):
+                    self.run_cli("module", "install", str(source), answer="s")
+
+        for bad_id in ("../clock", "a/b", "..", "."):
+            with self.subTest(remove_id=bad_id), self.assertRaises(ConfigError):
+                self.run_cli("module", "remove", bad_id, answer="s")
+        self.assertFalse(self.modules_dir.exists())
+
+    def test_install_rejects_escaping_symlinks(self):
+        outside_file = self.root / "outside.qml"
+        outside_file.write_text("import QtQuick\nItem {}\n", encoding="utf-8")
+        outside_dir = self.root / "outside-dir"
+        outside_dir.mkdir()
+        (outside_dir / "leak.txt").write_text("secret", encoding="utf-8")
+        outside_manifest = self.root / "outside-module.json"
+        outside_manifest.write_text(json.dumps(self.base_manifest()), encoding="utf-8")
+
+        # 1. Symlinked Widget.qml escaping <dir>
+        mod1 = make_module(self.root / "sym-widget", self.base_manifest(), widget=None)
+        (mod1 / "Widget.qml").symlink_to(outside_file)
+        with self.assertRaises(ConfigError):
+            self.run_cli("module", "install", str(mod1), answer="s")
+
+        # 2. Symlinked module.json escaping <dir>
+        mod2 = make_module(self.root / "sym-manifest", None)
+        (mod2 / "module.json").symlink_to(outside_manifest)
+        with self.assertRaises(ConfigError):
+            self.run_cli("module", "install", str(mod2), answer="s")
+
+        # 3. Extra file symlink escaping <dir>
+        mod3 = make_module(self.root / "sym-extra", self.base_manifest())
+        (mod3 / "escape.js").symlink_to(outside_file)
+        with self.assertRaises(ConfigError):
+            self.run_cli("module", "install", str(mod3), answer="s")
+
+        # 4. Subdirectory symlink escaping <dir>
+        mod4 = make_module(self.root / "sym-dir", self.base_manifest())
+        (mod4 / "sub").symlink_to(outside_dir, target_is_directory=True)
+        with self.assertRaises(ConfigError):
+            self.run_cli("module", "install", str(mod4), answer="s")
+
+        # 5. Dangling symlink inside <dir>
+        mod5 = make_module(self.root / "sym-dangling", self.base_manifest())
+        (mod5 / "broken.js").symlink_to(self.root / "nonexistent")
+        with self.assertRaises(ConfigError):
+            self.run_cli("module", "install", str(mod5), answer="s")
+
+        # 6. Source directory itself is a symlink
+        valid = make_module(self.root / "real-mod", self.base_manifest())
+        linked_dir = self.root / "linked-mod"
+        linked_dir.symlink_to(valid, target_is_directory=True)
+        with self.assertRaises(ConfigError):
+            self.run_cli("module", "install", str(linked_dir), answer="s")
+
+        self.assertFalse(self.modules_dir.exists())
+
+    def test_confirmation_rejection_leaves_filesystem_unchanged(self):
+        source = make_module(self.root / "confirm-mod", self.base_manifest(id="confirm-mod"))
+        for label, kwargs in (
+            ("explicit-no", {"isatty": True, "answer": "n"}),
+            ("eof", {"isatty": True, "input_side_effect": EOFError}),
+            ("non-tty", {"isatty": False}),
+        ):
+            with self.subTest(install_decline=label):
+                code, _ = self.run_cli("module", "install", str(source), **kwargs)
+                self.assertEqual(code, 1)
+                self.assertFalse((self.modules_dir / "confirm-mod").exists())
+
+        # Subprocess with non-tty stdin (DEVNULL) must decline cleanly.
+        env = {**os.environ, "HOME": str(self.home)}
+        for key in ("XDG_CONFIG_HOME", "XDG_STATE_HOME", "SWAYSOCK", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):
+            env.pop(key, None)
+        proc = subprocess.run(  # noqa: S603 - fixed local CLI and test arguments
+            [sys.executable, str(ROOT / "bin/swayshellctl"), "module", "install", str(source)],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10, env=env,
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertFalse((self.modules_dir / "confirm-mod").exists())
+
+        # Install once, then decline removal.
+        self.assertEqual(self.run_cli("module", "install", str(source), answer="")[0], 0)
+        for label, kwargs in (
+            ("explicit-no", {"isatty": True, "answer": "n"}),
+            ("eof", {"isatty": True, "input_side_effect": EOFError}),
+            ("non-tty", {"isatty": False}),
+        ):
+            with self.subTest(remove_decline=label):
+                code, _ = self.run_cli("module", "remove", "confirm-mod", **kwargs)
+                self.assertEqual(code, 1)
+                self.assertTrue((self.modules_dir / "confirm-mod").is_dir())
+
+    def test_root_is_rejected_for_module_install_and_remove(self):
+        source = make_module(self.root / "root-mod", self.base_manifest(id="root-mod"))
+        with patch("os.geteuid", return_value=0):
+            with self.assertRaises(ConfigError):
+                self.run_cli("module", "install", str(source), answer="s")
+            with self.assertRaises(ConfigError):
+                self.run_cli("module", "remove", "root-mod", answer="s")
+
+    def test_remove_bundled_module_is_rejected(self):
+        for bundled_id in ("clock", "workspaces", "audio"):
+            with self.subTest(bundled_id=bundled_id), self.assertRaises(ConfigError):
+                self.run_cli("module", "remove", bundled_id, answer="s")
+            self.assertTrue((ROOT / "shell/modules" / bundled_id).is_dir())
+
+    def test_remove_local_module_disables_and_deletes_only_that_folder(self):
+        alpha = make_module(self.root / "alpha", self.base_manifest(id="alpha", name="Alpha"))
+        beta = make_module(self.root / "beta", self.base_manifest(id="beta", name="Beta"))
+        self.assertEqual(self.run_cli("module", "install", str(alpha), answer="")[0], 0)
+        self.assertEqual(self.run_cli("module", "install", str(beta), answer="")[0], 0)
+
+        self.assertEqual(self.run_cli("enable", "alpha")[0], 0)
+        self.assertIn("alpha", load_json(self.state_dir / "resolved.json")["modules"])
+        self.assertTrue(load_json(self.config_dir / "config.json")["modules"]["alpha"]["enabled"])
+
+        code, _ = self.run_cli("module", "remove", "alpha", answer="")
+        self.assertEqual(code, 0)
+        self.assertFalse((self.modules_dir / "alpha").exists())
+        self.assertTrue((self.modules_dir / "beta/module.json").is_file())
+        self.assertNotIn("alpha", load_json(self.config_dir / "config.json").get("modules", {}))
+        self.assertNotIn("alpha", load_json(self.state_dir / "resolved.json")["modules"])
+
+        code, listed = self.run_cli("list", "--json")
+        self.assertEqual(code, 0)
+        ids = {row["id"] for row in json.loads(listed)}
+        self.assertNotIn("alpha", ids)
+        self.assertIn("beta", ids)
+
+        with self.assertRaises(ConfigError):
+            self.run_cli("module", "remove", "alpha", answer="s")
+
+    def test_taskbar_example_validates_installs_enables_and_removes(self):
+        example = ROOT / "examples/modules/taskbar"
+        source_root, module = validate_module_source(example, bundled_root=ROOT / "shell/modules")
+        self.assertEqual(source_root, example.resolve())
+        self.assertEqual(module["id"], "taskbar")
+        self.assertFalse(module["network"])
+        self.assertFalse(module["defaultEnabled"])
+        self.assertTrue(module["widget"].endswith("/Widget.qml"))
+
+        qml = (example / "Widget.qml").read_text(encoding="utf-8")
+        self.assertNotIn("import Quickshell", qml)
+        self.assertIn("BarModule", qml)
+        self.assertIn("services?.windows", qml)
+
+        self.assertEqual(self.run_cli("module", "install", str(example), answer="")[0], 0)
+        self.assertTrue((self.modules_dir / "taskbar/Widget.qml").is_file())
+        self.assertEqual(self.run_cli("enable", "taskbar")[0], 0)
+        runtime = load_json(self.state_dir / "resolved.json")
+        self.assertIn("taskbar", runtime["modules"])
+        self.assertEqual(runtime["modules"]["taskbar"]["settings"], {
+            "max-items": 6, "max-chars": 20, "current-screen": True,
+        })
+
+        self.assertEqual(self.run_cli("module", "remove", "taskbar", answer="")[0], 0)
+        self.assertFalse((self.modules_dir / "taskbar").exists())
+        self.assertNotIn("taskbar", load_json(self.state_dir / "resolved.json")["modules"])
+
+    def test_module_cli_i18n_keys_are_symmetric_and_license_exists(self):
+        es = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
+        en = json.loads((ROOT / "i18n/en.json").read_text(encoding="utf-8"))
+        module_keys = {key for key in es if key.startswith("cli.module_")} | {"cli.yes", "cli.no", "cli.none"}
+        self.assertTrue(module_keys)
+        self.assertEqual(module_keys, {key for key in en if key.startswith("cli.module_")} | {"cli.yes", "cli.no", "cli.none"})
+        for key in module_keys:
+            with self.subTest(key=key):
+                self.assertCountEqual(re.findall(r"\{\w+\}", es[key]), re.findall(r"\{\w+\}", en[key]))
+
+        license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        self.assertIn("MIT License", license_text)
+        self.assertIn("Copyright (c) 2026 gsus67", license_text)

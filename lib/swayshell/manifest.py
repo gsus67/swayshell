@@ -1,9 +1,21 @@
 """Discovery and schema-1 validation for bundled and user modules."""
 
+from contextlib import contextmanager
+import ctypes
+import os
+from pathlib import Path
 import re
+import shutil
+import stat
+import subprocess
+import tempfile
 import unicodedata
+from urllib.parse import urlsplit
 
-from .config import ConfigError, RETIRED_MODULES, SECTIONS, identifier, load_json, object_fields
+from .config import (
+    ConfigError, RETIRED_MODULES, SECTIONS, atomic_json, identifier, load_json, object_fields,
+    sync_directory,
+)
 from .i18n import t
 
 
@@ -14,6 +26,13 @@ MANIFEST_FIELDS = {
     "schema", "id", "name", "nameKey", "widget", "panel", "packages", "network",
     "defaultEnabled", "defaultSection", "settings",
 }
+MODULE_MAX_FILES = 500
+MODULE_MAX_DIRECTORIES = 500
+MODULE_MAX_MIB = 5
+MODULE_MAX_DEPTH = 8
+MODULE_SOURCE_FILE = ".source.json"
+MODULE_GIT_PROTOCOLS = ("https",)
+GIT_COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 
 
 def plain_text(value, limit):
@@ -28,6 +47,9 @@ def _qml(directory, filename):
         raise ConfigError(t("manifest.qml_filename"))
     path = directory / filename
     if path.is_symlink() or not path.is_file():
+        raise ConfigError(t("manifest.qml_file"))
+    resolved_root = directory.resolve(strict=True)
+    if not path.resolve(strict=True).is_relative_to(resolved_root):
         raise ConfigError(t("manifest.qml_file"))
     return path.as_uri()
 
@@ -47,10 +69,10 @@ def setting_value(label, rule, value):
     return value
 
 
-def validate_manifest(data, directory):
+def validate_manifest(data, directory, *, check_directory_name=True):
     object_fields(data, MANIFEST_FIELDS, "module.json")
     module_id = identifier(data.get("id"))
-    if module_id != directory.name:
+    if check_directory_name and module_id != directory.name:
         raise ConfigError(t("manifest.directory_id"))
     if type(data.get("schema")) is not int or data["schema"] != 1:
         raise ConfigError(t("manifest.schema"))
@@ -134,3 +156,219 @@ def discover(*roots):
             except (ConfigError, OSError) as exc:
                 errors[module_id] = str(exc)
     return modules, errors
+
+
+def _copy_module_file(source, target, relative, remaining_bytes):
+    fd_in = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd_in, "rb") as original:
+        if not stat.S_ISREG(os.fstat(original.fileno()).st_mode):
+            raise ConfigError(t("cli.module_special_file", path=relative))
+        # The source may have grown since the directory entry was checked.
+        data = original.read(remaining_bytes + 1)
+    if len(data) > remaining_bytes:
+        raise ConfigError(t("cli.module_size_limit", limit=MODULE_MAX_MIB))
+    fd_out = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd_out, "wb") as copy:
+        copy.write(data)
+        copy.flush()
+        os.fsync(copy.fileno())
+    return len(data)
+
+
+def _process_module_tree(root, target=None):
+    """Check the source before confirmation and recheck it while copying."""
+    remaining_bytes = MODULE_MAX_MIB * 1024 * 1024
+    files = directories = 0
+
+    def visit(source, destination, depth):
+        nonlocal remaining_bytes, files, directories
+        with os.scandir(source) as entries:
+            for entry in entries:
+                if entry.name == ".git" or (depth == 0 and entry.name == MODULE_SOURCE_FILE):
+                    continue
+                path = Path(entry.path)
+                relative = plain_text(str(path.relative_to(root)), 120)
+                info = entry.stat(follow_symlinks=False)
+                if stat.S_ISLNK(info.st_mode):
+                    raise ConfigError(t("cli.module_symlink", path=relative))
+                is_directory = stat.S_ISDIR(info.st_mode)
+                if not is_directory and not stat.S_ISREG(info.st_mode):
+                    raise ConfigError(t("cli.module_special_file", path=relative))
+                if not path.resolve(strict=True).is_relative_to(root):
+                    raise ConfigError(t("cli.module_outside_dir"))
+                target_path = None if destination is None else destination / entry.name
+                if is_directory:
+                    if depth >= MODULE_MAX_DEPTH:
+                        raise ConfigError(t("cli.module_depth_limit", limit=MODULE_MAX_DEPTH))
+                    directories += 1
+                    if directories > MODULE_MAX_DIRECTORIES:
+                        raise ConfigError(t("cli.module_directory_limit", limit=MODULE_MAX_DIRECTORIES))
+                    if target_path is not None:
+                        target_path.mkdir(mode=0o700)
+                    visit(path, target_path, depth + 1)
+                else:
+                    files += 1
+                    if files > MODULE_MAX_FILES:
+                        raise ConfigError(t("cli.module_file_limit", limit=MODULE_MAX_FILES))
+                    size = info.st_size
+                    if size > remaining_bytes:
+                        raise ConfigError(t("cli.module_size_limit", limit=MODULE_MAX_MIB))
+                    if target_path is not None:
+                        size = _copy_module_file(path, target_path, relative, remaining_bytes)
+                    remaining_bytes -= size
+        if destination is not None:
+            sync_directory(destination)
+
+    visit(root, target, 0)
+
+
+def _module_git_protocol(url):
+    error = t("cli.module_git_url")
+    if url != plain_text(url, 4096) or any(char.isspace() or char in "\\?#" for char in url):
+        raise ConfigError(error)
+    try:
+        parts = urlsplit(url)
+        hostname = parts.hostname
+        port = parts.port
+    except ValueError as exc:
+        raise ConfigError(error) from exc
+    if parts.scheme not in MODULE_GIT_PROTOCOLS or not url.startswith(f"{parts.scheme}://"):
+        raise ConfigError(error)
+    if parts.scheme == "https" and hostname and port != 0 and not set(parts.netloc) & {"@", "%"}:
+        return "https"
+    if parts.scheme == "file" and not parts.netloc and parts.path.startswith("/"):
+        return "file"
+    raise ConfigError(error)
+
+
+@contextmanager
+def clone_module(url):
+    protocol = _module_git_protocol(url)
+    executable = shutil.which("git")
+    if executable is None:
+        raise ConfigError(t("cli.module_git_missing"))
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL=protocol,
+               GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    with tempfile.TemporaryDirectory(prefix="swayshell-module-") as temporary:
+        checkout = Path(temporary) / "checkout"
+        try:
+            subprocess.run(  # noqa: S603 - Git resolved on PATH, validated URL after --
+                [executable, "-c", "http.followRedirects=false", "clone", "--depth", "1",
+                 "--template=", "--", url, str(checkout)],
+                cwd=temporary, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, timeout=60, check=True,
+            )
+            commit = subprocess.run(  # noqa: S603 - fixed Git command inside the clone
+                [executable, "rev-parse", "--verify", "HEAD"],
+                cwd=checkout, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, text=True, encoding="ascii", errors="replace",
+                timeout=5, check=True,
+            ).stdout.strip()
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ConfigError(t("cli.module_git_failed")) from exc
+        if not GIT_COMMIT.fullmatch(commit):
+            raise ConfigError(t("cli.module_git_failed"))
+        yield checkout, {"url": url, "commit": commit}
+
+
+def read_module_source(directory):
+    path = directory / MODULE_SOURCE_FILE
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    error = t("cli.module_source_metadata", id=directory.name)
+    if not stat.S_ISREG(info.st_mode) or info.st_size > 32 * 1024:
+        raise ConfigError(error)
+    source = load_json(path)
+    if (not isinstance(source, dict) or source.keys() != {"url", "commit"}
+            or not isinstance(source["url"], str) or not isinstance(source["commit"], str)
+            or not GIT_COMMIT.fullmatch(source["commit"])):
+        raise ConfigError(error)
+    return source
+
+
+def validate_module_source(source, *, bundled_root=None):
+    """Validate an external module directory without executing any module code."""
+    source_path = Path(source)
+    if source_path.is_symlink():
+        raise ConfigError(t("cli.module_source_symlink"))
+    if not source_path.is_dir():
+        raise ConfigError(t("cli.module_source_missing"))
+    source_root = source_path.resolve(strict=True)
+    _process_module_tree(source_root)
+    manifest_path = source_root / "module.json"
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        raise ConfigError(t("manifest.missing"))
+    if not manifest_path.resolve(strict=True).is_relative_to(source_root):
+        raise ConfigError(t("cli.module_outside_dir"))
+    module = validate_manifest(load_json(manifest_path), source_root, check_directory_name=False)
+    module_id = module["id"]
+    if module_id in RETIRED_MODULES or (
+        bundled_root is not None
+        and ((bundled_root / module_id).exists() or (bundled_root / module_id).is_symlink())
+    ):
+        raise ConfigError(t("cli.module_bundled_conflict", id=module_id))
+    return source_root, module
+
+
+def _exchange_module_directories(staging, target):
+    # Linux can atomically exchange two populated directory entries.
+    rename_exchange = 2
+    renameat2 = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if renameat2 is None:
+        raise ConfigError(t("cli.module_exchange_unavailable"))
+    directory = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if renameat2(directory, os.fsencode(staging.name), directory, os.fsencode(target.name),
+                     rename_exchange) != 0:
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error), target)
+    finally:
+        os.close(directory)
+
+
+def install_module_tree(source_root, modules_dir, module_id, *, overwrite=False, origin=None):
+    """Copy a validated module directory into modules_dir/<id> atomically."""
+    identifier(module_id)
+    if modules_dir.is_symlink():
+        raise ConfigError(t("manifest.root_symlink"))
+    modules_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not modules_dir.is_dir():
+        raise ConfigError(t("cli.module_dest_invalid"))
+    resolved_dest = modules_dir.resolve(strict=True)
+    if resolved_dest.is_relative_to(source_root):
+        raise ConfigError(t("cli.module_source_invalid"))
+    target = modules_dir / module_id
+    if target.is_symlink():
+        raise ConfigError(t("cli.module_dest_symlink", id=module_id))
+    if target.exists() and not overwrite:
+        raise ConfigError(t("cli.module_exists", id=module_id))
+    staging = Path(tempfile.mkdtemp(prefix=f".{module_id}.", dir=modules_dir))
+    try:
+        os.chmod(staging, 0o700)
+        _process_module_tree(source_root, staging)
+        module = validate_manifest(load_json(staging / "module.json"), staging, check_directory_name=False)
+        if module["id"] != module_id:
+            raise ConfigError(t("cli.module_id_changed", old=module_id, new=module["id"]))
+        if origin is not None:
+            atomic_json(staging / MODULE_SOURCE_FILE, origin)
+        if target.is_symlink():
+            raise ConfigError(t("cli.module_dest_symlink", id=module_id))
+        if target.exists():
+            if not overwrite:
+                raise ConfigError(t("cli.module_exists", id=module_id))
+            if not target.is_dir():
+                raise ConfigError(t("cli.module_dest_invalid"))
+            _exchange_module_directories(staging, target)
+        else:
+            os.rename(staging, target)
+        sync_directory(modules_dir)
+        if staging.exists():
+            shutil.rmtree(staging)
+            sync_directory(modules_dir)
+        return target
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)

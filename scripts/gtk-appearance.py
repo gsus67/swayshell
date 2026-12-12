@@ -334,8 +334,11 @@ def ini_settings(current, items):
 
 
 def update_file(path, transform):
+    # Dotfile managers own linked files. Skip them without stopping other GTK updates.
+    if path.parent.is_symlink() or path.is_symlink():
+        return
     backup = path.with_name(path.name + ".swayshell.bak")
-    if path.parent.is_symlink() or path.is_symlink() or backup.is_symlink():
+    if backup.is_symlink():
         raise ValueError("GTK configuration links are unsupported")
     exists = path.exists()
     if exists and not path.is_file():

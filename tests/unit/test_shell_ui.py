@@ -11,6 +11,22 @@ ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
 
 
+class ShellSourceTests(unittest.TestCase):
+    def test_real_bar_window_binds_the_flat_background_accent_and_islands(self):
+        shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
+        bar = shell[shell.index("id: bar\n"):shell.index("id: leftSection\n")]
+        self.assertRegex(bar, r"outerMargin: Theme\.flatBar \? 0 : options\.margin\b")
+        self.assertRegex(bar, r"surfaceFormat\.opaque: false\s+color: Theme\.clear\b")
+        self.assertRegex(bar, r"id: flatBackground\s+anchors\.fill: parent\s+visible: Theme\.flatBar"
+                              r"\s+color: Theme\.barBackground\b")
+        self.assertRegex(bar, r"id: flatAccent\s+anchors \{ left: parent\.left; right: parent\.right; bottom: parent\.bottom \}"
+                              r"\s+height: Theme\.borderWidth\s+color: Theme\.accent\s+visible: Theme\.flatBar\b")
+        section = shell[shell.index("component Section: Row {"):]
+        self.assertRegex(section, r"spacing: Theme\.flatBar \? 0 : Theme\.barPadding\b")
+        self.assertRegex(section, r"color: Theme\.flatBar \? Theme\.clear : Theme\.barBackground"
+                                  r"\s+border\.width: Theme\.barBorderWidth\b")
+
+
 @unittest.skipUnless(QS, "quickshell requerido para probar bindings y layout QML")
 class ShellUiTests(unittest.TestCase):
     def test_workspace_host_drives_bar_window_visibility_without_binding_loops(self):
@@ -147,7 +163,6 @@ ShellRoot {
         interval: 100; running: true
         onTriggered: {
             Theme.palette = {base: "#112233", accent: "#445566", warning: "#faaa11"};
-            Theme.omarchyColors = {foreground: "#aabbcc", accent: "#778899"};
             const omarchy = snapshot();
             Theme.barLook = "catppuccin";
             const catppuccin = snapshot();
@@ -157,7 +172,14 @@ ShellRoot {
             Theme.barLook = "omarchy";
             Theme.barOpacity = 0;
             Theme.barColor = "#00000000";
-            console.log("RESULT " + JSON.stringify([omarchy, catppuccin, light, snapshot()]));
+            const lightOmarchy = snapshot();
+            Theme.background = {mode: "transparent", color: "auto"};
+            const lightFlat = snapshot();
+            Theme.barStyle = "gotas";
+            Theme.background = {mode: "glass", color: "auto"};
+            const lightGotas = snapshot();
+            Theme.background = {mode: "transparent", color: "black"};
+            console.log("RESULT " + JSON.stringify([omarchy, catppuccin, light, lightOmarchy, lightFlat, lightGotas, snapshot()]));
             Qt.quit();
         }
     }
@@ -175,13 +197,13 @@ ShellRoot {
             self.assertEqual(result.returncode, 0, output)
             self.assertNotIn("WARN", output)
             payload = next(line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line)
-            omarchy, catppuccin, light, light_omarchy = json.loads(payload)
+            omarchy, catppuccin, light, light_omarchy, light_flat, light_gotas, light_black = json.loads(payload)
             self.assertTrue(omarchy["flat"])
             self.assertEqual((omarchy["bar"], omarchy["status"], omarchy["clock"]), (0, 21, 0))
             self.assertEqual(omarchy["font"], "monospace")
-            self.assertEqual(omarchy["mark"], [True, 10, 10, "#778899"])
+            self.assertEqual(omarchy["mark"], [True, 10, 10, "#445566"])
             self.assertAlmostEqual(omarchy["inactive"], 0.60)
-            self.assertEqual(omarchy["defaultInk"], "#aabbcc")
+            self.assertEqual(omarchy["defaultInk"], catppuccin["defaultInk"])
             self.assertEqual(omarchy["urgentInk"], "#faaa11")
             self.assertFalse(omarchy["urgentMarker"])
             self.assertEqual(omarchy["urgentOpacity"], 1)
@@ -190,7 +212,7 @@ ShellRoot {
             self.assertEqual(catppuccin["bar"], 1)
             self.assertFalse(catppuccin["mark"][0])
             self.assertEqual(catppuccin["inactive"], 1)
-            self.assertEqual(omarchy["panel"], ["#778899", 28, "#112233"])
+            self.assertEqual(omarchy["panel"], ["#445566", 28, "#112233"])
             self.assertEqual(catppuccin["panel"], ["#445566", 28, "#112233"])
             self.assertEqual(light["panel"], ["#123456", 28, "#f8fafc"])
             self.assertNotEqual(light["defaultInk"], catppuccin["defaultInk"])
@@ -198,6 +220,11 @@ ShellRoot {
             self.assertTrue(light_omarchy["flat"])
             self.assertEqual((light_omarchy["bar"], light_omarchy["barColor"]), (1, light["barColor"]))
             self.assertGreaterEqual(light_omarchy["barContrast"], 4.5)
+            self.assertTrue(light_flat["flat"])
+            self.assertFalse(light_gotas["flat"])
+            for variant in (light_flat, light_gotas):
+                self.assertEqual((variant["bar"], variant["barColor"]), (1, light["barColor"]))
+            self.assertEqual((light_black["barColor"], light_black["defaultInk"]), ("#000000", "#ffffff"))
 
     def test_power_panel_requires_deliberate_confirmation(self):
         with tempfile.TemporaryDirectory() as directory:
