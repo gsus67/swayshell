@@ -131,7 +131,7 @@ class AboutUiTests(unittest.TestCase):
             generated = (root / "missing" / "nested" / "fastfetch.jsonc").read_text().split("\n", 1)[1]
             self.assertIn("kernel", json.loads(generated)["modules"])
 
-    def test_shortcut_keyboard_draft_cancel_and_confirm_conflict(self):
+    def test_shortcut_capture_conflict_type_and_restore(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             about = root / "modules/about"
@@ -153,8 +153,8 @@ class AboutUiTests(unittest.TestCase):
             keys.touch()
             output = self.run_probe(root, root, SHORTCUT_PROBE)
             self.assertIn("SHORTCUT_PASSED", output)
-            self.assertEqual(keys.read_text().splitlines()[-3:],
-                             ["unbindsym Mod4+x", "unbindsym Mod4+Shift+t", "bindsym Mod4+Shift+t exec selected"])
+            self.assertNotIn("unbindsym", keys.read_text())
+            self.assertNotIn("bindsym", keys.read_text())
 
 
 SYSTEM_PROBE = """
@@ -251,9 +251,28 @@ ShellRoot {
                     events.keyClick(Qt.Key_Right, 0, 0);
                     events.keyClick(Qt.Key_Return, 0, 0);
                     step++;
-                } else if (keys.messageKey === "about.keys.saved") {
+                } else if (step === 1 && keys.messageKey === "about.keys.saved") {
                     if (!expect(keys.bindings.length === 1 && keys.bindings[0].combo === "Mod4+Shift+t",
                                 "Effective binding was not replaced")) return;
+                    if (!expect(keys.fileText.includes("bindsym Mod4+Shift+t exec selected"),
+                                "Captured binding was not written")) return;
+                    keys.beginEdit(0);
+                    keys.typedText = "Super+invalid_key";
+                    if (!expect(!keys.canConfirm, "Invalid typed key was accepted")) return;
+                    keys.typedText = "Ctrl + F6";
+                    if (!expect(keys.canConfirm, "Valid typed key was rejected")) return;
+                    keys.confirmEdit();
+                    step++;
+                } else if (step === 2 && keys.messageKey === "about.keys.saved") {
+                    const edited = keys.bindings.findIndex(binding => binding.combo === "Control+F6");
+                    if (!expect(edited >= 0 && keys.fileText.includes("bindsym Control+F6 exec selected"),
+                                "Typed binding was not applied")) return;
+                    keys.beginEdit(edited);
+                    keys.restoreDefault();
+                    step++;
+                } else if (step === 3 && keys.messageKey === "about.keys.saved") {
+                    if (!expect(keys.bindings.map(binding => binding.combo).join(",") === "Mod4+x,Mod4+Shift+t",
+                                "Default shortcuts were not restored")) return;
                     console.info("SHORTCUT_PASSED");
                     Qt.quit();
                 }

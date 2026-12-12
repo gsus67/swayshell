@@ -50,9 +50,16 @@ entre 0 y 2147483647) en su entrada de `modules` de `config.json`:
 Ambos campos son opcionales. Si el módulo figura en las islas y no tiene
 ajustes de posición, conserva su sitio. En otro caso se usa
 `defaultSection` del manifiesto. Al declarar `layout`, sus secciones omitidas
-se consideran vacías, sin copiar secciones del layout predeterminado. Sin
-`layout` se usa el predeterminado, con el reloj en el centro. Los módulos
-restantes se añaden por ID a su sección predeterminada.
+se consideran vacías. Una instalación nueva empieza con `startmenu` y
+`workspaces` a la izquierda, `clock` en el centro, y `bluetooth`, `network`,
+`audio` y `battery` a la derecha en ese orden. La barra inicial tiene fondo
+opaco para mantener el contraste sobre cualquier escritorio. La batería
+se oculta y libera su espacio si sysfs no detecta una batería utilizable.
+Brillo, ajustes rápidos y energía siguen desactivados. Los archivos de
+configuración existentes conservan sus posiciones y ajustes. Si un archivo
+existente omite `layout`, mantiene la base original con `workspaces` a la
+izquierda y `clock` en el centro. Los módulos sin posición se añaden por ID
+a su sección predeterminada.
 
 El orden es ascendente. Se permiten órdenes iguales: se desempata por el
 índice original de la sección y luego por ID, sin depender del orden de
@@ -466,17 +473,16 @@ sesión están en la categoría Sistema del menú de inicio.
 Actívalo con `swayshellctl enable about`. Se abre desde su icono o desde
 **Información** en el menú de inicio.
 
-- **Información del sistema**: abre `fastfetch` en una ventana flotante de
-  foot (`app_id` `swayshell-about`). `fastfetch.jsonc` se crea si falta. Sin
-  `fastfetch`, el panel muestra el sistema operativo, kernel, CPU, memoria y
-  el nombre del paquete disponible en los repositorios oficiales de Fedora.
-- **Atajos**: selecciona una fila para editarla. Elige Super, Ctrl, Alt o
-  Shift con los chips o pulsando y soltando cada modificador por separado.
-  Pulsa una sola tecla y comprueba la vista previa, por ejemplo
-  «Super + Shift + T». Confirma con Intro o con el botón, o cancela con Esc.
-  «Borrar último» quita primero la tecla y luego el último modificador
-  seleccionado. Si la combinación ya existe en el mismo modo, confirma la
-  sustitución o cancélala.
+- **Información del sistema** muestra sistema operativo, kernel, host, tiempo
+  encendido, CPU, GPU, memoria, uso del disco raíz, resolución, intérprete de
+  comandos, compositor y paquetes instalados cuando se detectan. Con `fastfetch`
+  instalado, el panel también lo puede abrir en foot (`app_id` `swayshell-about`).
+- **Atajos**, también disponible desde **Inicio → Sistema**, permite editar
+  un atajo por fila. Elige los modificadores y pulsa una tecla, o escribe la
+  combinación, por ejemplo `Super+Shift+T`. Confirma con Intro o con el botón.
+  Si la combinación ya existe en el mismo modo, el editor pide confirmación.
+  **Restaurar valor predeterminado** recupera la combinación de la configuración
+  base de Sway. Esc cancela la edición.
 - La lista parte de la configuración activa de Sway. Lee los `include` de
   archivos regulares, patrones glob y variables sencillas, de forma recursiva
   y en orden. Las inclusiones dinámicas con sustitución de comandos quedan
@@ -518,7 +524,7 @@ predeterminados durante cambios de dispositivo. El panel permite elegir
 salida y micrófono, ajustar sus volúmenes entre 0 y 100 % y silenciarlos por
 separado. La rueda sobre el widget cambia la salida en pasos de 5 puntos,
 con máximo 100 %; clic central alterna mute. No ejecuta comandos externos.
-Sin PipeWire o dispositivos de audio queda `available=false`. El servicio
+Si no hay salida, la barra muestra solo el icono de bocina tachada. El servicio
 se carga de forma diferida para que la ausencia del plugin QML no impida
 arrancar la barra.
 
@@ -532,10 +538,11 @@ respeta los escapes de dos puntos y barras invertidas y descarta filas
 malformadas. Los nombres se muestran con `Theme.plainText` y texto plano.
 
 El widget distingue Ethernet, Wi-Fi por intensidad y desconexión. El panel
-muestra dispositivos, estado, SSID, señal y candado. Sin dispositivo Wi-Fi
-muestra «Sin Wi-Fi» y oculta controles, redes y perfiles Wi-Fi, conservando
-los dispositivos Ethernet visibles. Con dispositivo Wi-Fi permite activar o
-desactivar Wi-Fi y refrescar con búsqueda manual. Mientras está habilitado,
+muestra SSID, intensidad, seguridad y la red actualmente conectada. Las
+pestañas Wi-Fi y Cableado muestran las direcciones IP, la puerta de enlace
+y los servidores DNS de cada interfaz activa. En equipos solo con Ethernet,
+la primera vista es Cableado. Wi-Fi ofrece un interruptor de radio y búsqueda
+manual. Mientras está habilitado,
 consulta cada 60 segundos sin forzar escaneos; no solapa procesos ni acumula
 consultas. Sin nmcli o NetworkManager queda `available=false` y vuelve a
 comprobar en el próximo intervalo.

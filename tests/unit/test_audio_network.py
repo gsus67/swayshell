@@ -89,9 +89,9 @@ class ModelTests(unittest.TestCase):
     def test_networks_deduplicate_sort_and_keep_external_text_as_data(self):
         text = "no:dup:20:WPA2\nno:dup:90:WPA2\nyes:cafe\\:west:65:WPA3\nno:<b>$(bad)</b>:40:--\n"
         self.assertEqual(self.network("networks", text), [
-            {"active": True, "ssid": "cafe:west", "signal": 65, "secured": True},
-            {"active": False, "ssid": "dup", "signal": 90, "secured": True},
-            {"active": False, "ssid": "<b>$(bad)</b>", "signal": 40, "secured": False},
+            {"active": True, "ssid": "cafe:west", "signal": 65, "security": "WPA3", "secured": True},
+            {"active": False, "ssid": "dup", "signal": 90, "security": "WPA2", "secured": True},
+            {"active": False, "ssid": "<b>$(bad)</b>", "signal": 40, "security": "", "secured": False},
         ])
 
     def test_networks_ignore_hidden_empty_ssids_and_invalid_signals(self):
@@ -187,7 +187,7 @@ class AudioBindingTests(unittest.TestCase):
             const before = widget.available;
             pipewire.ready = true;
             result = {before, after: widget.available, icon: widget.icon, text: widget.text};
-        """), {"before": True, "after": True, "icon": "audio-unavailable", "text": "Sin dispositivo"})
+        """), {"before": True, "after": True, "icon": "audio-unavailable", "text": ""})
 
     def test_dummy_output_arrives_becomes_ready_and_is_removed(self):
         self.assertEqual(self.scenario("""
@@ -203,14 +203,14 @@ class AudioBindingTests(unittest.TestCase):
             const muted = widget.icon;
             pipewire.defaultAudioSink = null; pipewire.nodes.values = [];
             result = {pending, ready, muted, removed: widget.text, available: widget.available};
-        """), {"pending": "Sin dispositivo", "ready": {"text": "100%", "icon": "audio-high", "outputs": 1},
-               "muted": "audio-muted", "removed": "Sin dispositivo", "available": True})
+        """), {"pending": "", "ready": {"text": "100%", "icon": "audio-high", "outputs": 1},
+               "muted": "audio-muted", "removed": "", "available": True})
 
-    def test_no_sources_disables_input_and_explains_missing_microphone(self):
+    def test_no_sources_omits_the_input_volume_label(self):
         self.assertEqual(self.scenario("""
             pipewire.ready = true;
             result = {ready: panel.ready, choices: panel.choices, detail: panel.detail};
-        """), {"ready": False, "choices": [], "detail": "Sin micrófono"})
+        """), {"ready": False, "choices": [], "detail": ""})
 
     def test_non_default_unbound_audio_nodes_are_selectable_and_tracked(self):
         self.assertEqual(self.scenario("""
@@ -236,8 +236,8 @@ class ModuleContractTests(unittest.TestCase):
         self.assertEqual(errors, {})
         defaults = json.loads((ROOT / "config/config.default.json").read_text())
         runtime, _ = resolve(validate_config(defaults), modules, errors, {})
-        self.assertNotIn("audio", runtime["modules"])
-        self.assertNotIn("network", runtime["modules"])
+        self.assertIn("audio", runtime["modules"])
+        self.assertIn("network", runtime["modules"])
         for enabled in [True, False]:
             config = validate_config({"modules": {name: {"enabled": enabled} for name in ("audio", "network")}}, defaults)
             runtime, _ = resolve(config, modules, errors, {})
@@ -265,7 +265,8 @@ class NetworkRunnerTests(unittest.TestCase):
                 const state = {
                     Model: model, moduleEnabled: true, available: false, wifiEnabled: false,
                     statusKey: '', reportedState: '', errorKey: '', devices: [], networks: [], profiles: [],
-                    wiredProfiles: [], activeHotspot: null, hotspotShareable: false, hotspotCredentials: null,
+                    wiredProfiles: [], connectionDetails: [], activeHotspot: null, hotspotShareable: false,
+                    hotspotCredentials: null,
                     startingHotspot: null, pendingIpv4: null, qrSvg: '', qrProcess: {input: ''},
                     activeQuery: ['--fields', 'NAME,UUID,TYPE,STATE,ACTIVE-PATH', 'connection', 'show', '--active'],
                     activeUuidQuery: ['--fields', 'UUID', 'connection', 'show', '--active'],
@@ -307,7 +308,11 @@ class NetworkRunnerTests(unittest.TestCase):
             commands.push(process.command.slice(8));
             reply(0, ''); commands.push(process.command.slice(8));
             reply(0, 'yes:cafe:80:WPA2\\n');
-            result = {commands, available, busy, signal: networks[0].signal, deadline: deadline.running};
+            commands.push(process.command.slice(8));
+            const pending = {busy, deadline: deadline.running};
+            reply(0, 'GENERAL.DEVICE:wlan0\\nIP4.ADDRESS[1]:192.0.2.10/24\\n');
+            result = {commands, pending, available, busy, signal: networks[0].signal,
+                address: connectionDetails[0].address, deadline: deadline.running};
         """)
         self.assertEqual(result, {"commands": [
             ["--fields", "STATE", "general", "status"], ["radio", "wifi"],
@@ -315,7 +320,9 @@ class NetworkRunnerTests(unittest.TestCase):
             ["--fields", "NAME,UUID,TYPE", "connection", "show"],
             ["--fields", "NAME,UUID,TYPE,STATE,ACTIVE-PATH", "connection", "show", "--active"],
             ["--fields", "ACTIVE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "no"],
-        ], "available": True, "busy": False, "signal": 80, "deadline": False})
+            ["--fields", "GENERAL.DEVICE,IP4,IP6", "device", "show"],
+        ], "pending": {"busy": True, "deadline": True}, "available": True, "busy": False, "signal": 80,
+            "address": ["192.0.2.10/24"], "deadline": False})
 
     def test_busy_process_rejects_parallel_actions(self):
         self.assertEqual(self.scenario("""
@@ -365,15 +372,16 @@ class NetworkRunnerTests(unittest.TestCase):
                 reply(0, 'cafe:aabbccdd-1111-2222-3333-444444444444:802-11-wireless\\n');
                 reply(0, '');
                 reply(0, 'yes:cafe:' + signal + ':WPA2\\n');
+                reply(0, 'GENERAL.DEVICE:wlan0\\nIP4.ADDRESS[1]:192.0.2.10/24\\n');
             }
             cycle(80);
-            const old = [devices, profiles, networks];
+            const old = [devices, profiles, networks, connectionDetails];
             cycle(80);
-            const same = old.map((value, i) => value === [devices, profiles, networks][i]);
+            const same = old.map((value, i) => value === [devices, profiles, networks, connectionDetails][i]);
             cycle(90);
             result = {same, changed: networks !== old[2], stable: devices === old[0] && profiles === old[1],
                 signal: networks[0].signal};
-        """), {"same": [True, True, True], "changed": True, "stable": True, "signal": 90})
+        """), {"same": [True, True, True, True], "changed": True, "stable": True, "signal": 90})
 
     def test_timeout_discards_partial_output_and_can_retry(self):
         self.assertEqual(self.scenario("""

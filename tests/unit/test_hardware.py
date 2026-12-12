@@ -25,7 +25,7 @@ class HardwareTests(unittest.TestCase):
         self.assertEqual(errors, {})
         defaults = json.loads((ROOT / "config/config.default.json").read_text())
         for name in MODULES:
-            self.assertFalse(defaults["modules"][name]["enabled"])
+            self.assertEqual(defaults["modules"][name]["enabled"], name in {"battery", "bluetooth"})
             self.assertFalse(manifests[name]["defaultEnabled"])
             settings = manifests[name]["settings"]
             cases = [(None, None, True)]

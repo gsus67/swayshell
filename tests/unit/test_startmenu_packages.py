@@ -216,16 +216,20 @@ class PackageMenuTests(unittest.TestCase):
                         self.assertEqual(self.helper["main"](["run", language, action, ""]), 1)
                         self.assertIn(timeout_message if times_out else empty_message, output.getvalue())
 
-    def test_installed_flatpak_without_a_remote_reports_the_missing_dependency(self):
+    def test_installed_flatpak_without_a_remote_offers_to_add_flathub(self):
+        probe = Mock(return_value="")
         with patch.dict(self.functions, {
             "available": lambda path: path == "/usr/bin/flatpak",
-            "probe": Mock(return_value=""),
-        }), patch("sys.stdout", new=io.StringIO()) as output:
+            "probe": probe,
+        }), patch("sys.stdin.isatty", return_value=True), patch("builtins.input", return_value="n"), \
+                patch("subprocess.run") as run, patch("sys.stdout", new=io.StringIO()) as output:
             caps = self.helper["capabilities"]()
             self.assertTrue(caps["flatpak"])
             self.assertFalse(caps["flathub"])
-            self.assertEqual(self.helper["main"](["run", "en", "install-flatpak", ""]), 1)
-            self.assertIn("no Flathub remote", output.getvalue())
+            run.reset_mock()
+            self.assertEqual(self.helper["main"](["run", "en", "add-flathub", ""]), 0)
+            self.assertIn("remote-add --user --if-not-exists flathub", output.getvalue())
+            run.assert_not_called()
 
     def test_add_flathub_confirms_and_uses_the_fixed_user_remote(self):
         args = ["/usr/bin/flatpak", "remote-add", "--user", "--if-not-exists", "flathub",
@@ -725,9 +729,7 @@ class PackageMenuTests(unittest.TestCase):
 
     def test_gaming_catalog_requires_actual_availability_and_keeps_ge_last(self):
         probe = Mock(side_effect=lambda executable, *args, **kwargs: {
-            "-Slq": "lutris\numu-launcher\n",
             "-S": "lutris\n",
-            "-qf": "umu-launcher",
             "remotes": "flathub\thttps://dl.flathub.org/repo/\n",
             "info": "app/com.valvesoftware.Steam/x86_64/stable\n",
         }.get(args[0], ""))
@@ -738,22 +740,18 @@ class PackageMenuTests(unittest.TestCase):
         }):
             catalog = self.helper["gaming_catalog"]
             fedora = catalog()
-            self.assertEqual(list(fedora), ["steam", "lutris", "umu-launcher", "run-exe", "proton-ge"])
+            self.assertEqual(list(fedora), ["steam", "lutris", "run-exe", "proton-ge"])
             self.assertEqual(fedora["steam"][0], [
                 "/usr/bin/flatpak", "install", "--user", "--from",
                 "https://dl.flathub.org/repo/appstream/com.valvesoftware.Steam.flatpakref",
             ])
             self.assertTrue(fedora["lutris"])
-            self.assertIsNone(fedora["umu-launcher"])
-            names.return_value.add("umu-launcher")
-            self.assertTrue(catalog()["run-exe"])
-            self.assertTrue(catalog()["umu-launcher"])
+            self.assertEqual(fedora["run-exe"][0], ["/usr/bin/wine"])
             self.assertTrue(fedora["proton-ge"][0][-1].endswith(".Proton-GE//stable"))
             context.return_value = ARCH
-            with patch.dict(self.functions, {"available": lambda path: path != "/usr/bin/umu-run"}):
+            with patch.dict(self.functions, {"available": lambda path: path != "/usr/bin/wine"}):
                 arch = catalog()
             self.assertTrue(arch["lutris"])
-            self.assertIsNone(arch["umu-launcher"])
             self.assertIsNone(arch["run-exe"])
         with patch.dict(self.functions, {"available": lambda _path: False, "package_context": lambda _install: None}):
             self.assertFalse(any(self.helper["gaming_catalog"]().values()))
@@ -816,14 +814,15 @@ class PackageMenuTests(unittest.TestCase):
     def test_windows_program_confirmation(self):
         target = Path(self.enterContext(tempfile.TemporaryDirectory())) / "example.exe"
         target.touch()
-        args = ["/usr/bin/env", "PROTONPATH=UMU-Proton", "/usr/bin/umu-run"]
+        args = ["/usr/bin/wine"]
         for answer, tty, should_run in (("", True, True), ("s", True, True),
                                         ("continuar", True, False), ("no", True, False),
                                         (EOFError(), True, False), ("", False, False)):
             with (
                 self.subTest(answer=answer, tty=tty),
                 patch.dict(self.functions, {
-                    "gaming_catalog": lambda _action: {"run-exe": (args, "startmenu.source_umu")},
+                    "gaming_catalog": lambda _action: {"run-exe": (args, "startmenu.source_wine")},
+                    "ensure_component": Mock(return_value=0),
                     "select_executable": lambda: str(target),
                 }),
                 patch("sys.stdin.isatty", return_value=tty),
@@ -840,3 +839,74 @@ class PackageMenuTests(unittest.TestCase):
                     run.assert_called_once_with([*args, str(target)], check=False)
                 else:
                     run.assert_not_called()
+
+    def test_windows_installer_prepares_wine_and_picker_before_opening_an_msi(self):
+        installer = Path(self.enterContext(tempfile.TemporaryDirectory())) / "Windows Installer.MSI"
+        installer.touch()
+        prepare = Mock(return_value=0)
+        select = Mock(return_value=installer)
+        with patch.dict(self.functions, {"ensure_component": prepare, "select_executable": select,
+                                         "available": lambda path: path == "/usr/bin/wine"}), \
+                patch("builtins.input", return_value=""), patch("sys.stdout", new=io.StringIO()), \
+                patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+            self.assertEqual(self.helper["execute"]("run-exe", ""), 0)
+            self.assertEqual([call.args for call in prepare.call_args_list], [("wine",), ("fzf",)])
+            run.assert_called_once_with(["/usr/bin/wine", "msiexec", "/i", str(installer)], check=False)
+            select.reset_mock()
+            prepare.return_value = None
+            self.assertIsNone(self.helper["execute"]("run-exe", ""))
+            select.assert_not_called()
+
+    def test_flatpak_app_list_sanitizes_metadata_and_requires_an_offered_ref(self):
+        ref = "app/org.example.PrettyViewer/x86_64/stable"
+        other = "app/org.example.AnotherApp/x86_64/stable"
+        with patch.dict(self.functions, {
+            "flathub_scope": lambda: "--user",
+            "probe": Mock(return_value=f"{ref}\tPretty Viewer\tView images\n"
+                          f"{other}\torg.example.AnotherApp\tAnother tool\n"
+                          "app/org.example.Other/../../\tInvalid\tInvalid\n"),
+        }), patch("builtins.input", return_value=""), patch("sys.stdout", new=io.StringIO()), \
+                patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+            entries = self.helper["flatpak_install_entries"]()
+            self.assertEqual(entries, {other: {"ref": other, "name": "Another App", "summary": "Another tool"},
+                                       ref: {"ref": ref, "name": "Pretty Viewer", "summary": "View images"}})
+            self.assertEqual(self.helper["execute"]("install-flatpak-app", "app/org.example.Unknown/x86_64/stable"), 2)
+            run.assert_not_called()
+            self.assertEqual(self.helper["execute"]("install-flatpak-app", ref), 0)
+            run.assert_called_once_with(["/usr/bin/flatpak", "install", "--user", "--", "flathub", ref], check=False)
+
+    def test_gaming_removal_only_runs_selected_install_scope_after_consent(self):
+        steam = self.helper["GAMING_FLATPAKS"]["steam"]
+        with patch.dict(self.functions, {
+            "available": lambda path: path == "/usr/bin/flatpak",
+            "probe": lambda *args: steam if args[1:3] == ("info", "--user") and args[-1] == steam else "",
+        }), patch("builtins.input", side_effect=["1", "n", "1", ""]), patch("sys.stdout", new=io.StringIO()), \
+                patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+            remove = self.helper["execute"]
+            self.assertIsNone(remove("remove-gaming", ""))
+            run.assert_not_called()
+            self.assertEqual(remove("remove-gaming", ""), 0)
+            run.assert_called_once_with(["/usr/bin/flatpak", "uninstall", "--user", "--", steam], check=False)
+
+    def test_module_removal_archives_user_modules_and_rolls_back_on_failed_apply(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        directory = root / "modules"
+        directory.mkdir(mode=0o700)
+        module = directory / "optional-example"
+        module.mkdir(mode=0o700)
+        (module / "keep.txt").write_text("module files")
+        (directory / "symlinked").symlink_to(module, target_is_directory=True)
+        archive = self.helper["archive_module"]
+        with patch("subprocess.run", side_effect=[SimpleNamespace(returncode=1), SimpleNamespace(returncode=0)]) as run, \
+                patch("sys.stdout", new=io.StringIO()):
+            self.assertRaises(self.helper["CatalogError"], archive, directory, "startmenu")
+            self.assertRaises(self.helper["CatalogError"], archive, directory, "symlinked")
+            run.assert_not_called()
+            self.assertEqual(archive(directory, module.name), 1)
+            self.assertTrue(module.is_dir())
+            self.assertEqual(list(directory.glob(".removed-*")), [])
+            self.assertEqual(archive(directory, module.name), 0)
+            self.assertFalse(module.exists())
+            backup, = directory.glob(".removed-*")
+            self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o700)
+            self.assertEqual((backup / module.name / "keep.txt").read_text(), "module files")

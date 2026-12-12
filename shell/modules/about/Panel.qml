@@ -18,6 +18,17 @@ FocusScope {
     property Item selectedItem: null
     readonly property var buttons: contents.visibleChildren.filter(child => child.interactive && typeof child.clicked === "function")
     readonly property var currentItem: buttons.includes(selectedItem) ? selectedItem : buttons[0]
+    readonly property var shortcutRows: keys.bindings.map((binding, index) => {
+        const command = Sway.bindingTitle(binding, keys.variables);
+        const action = Sway.shortcutAction(command);
+        return {binding, index, label: Sway.displayCombo(binding.combo), command,
+            description: action ? I18n.t("startmenu.shortcut_" + action) : command};
+    })
+    readonly property var filteredShortcuts: shortcutRows.filter(row => {
+        const query = shortcutSearch.text.trim().toLowerCase();
+        return !query || [row.label, row.binding.combo, row.binding.mode, row.command, row.description]
+            .some(value => value.toLowerCase().includes(query));
+    })
 
     property string heldModifier: ""
     readonly property int modifierMask: Qt.MetaModifier | Qt.ControlModifier | Qt.AltModifier | Qt.ShiftModifier
@@ -32,6 +43,8 @@ FocusScope {
         id: info
 
         configDir: keys.configDir
+        active: panel.view === "system"
+        screen: panel.screen
     }
 
     onViewChanged: {
@@ -60,13 +73,13 @@ FocusScope {
     function back(): bool {
         if (keys.editIndex >= 0 || keys.pending !== null)
             keys.cancelEdit();
+        else if (embedded)
+            backRequested();
         else if (view !== "menu") {
             const previous = view === "system" ? systemButton : shortcutsButton;
             view = "menu";
             selectedItem = previous;
-        } else if (embedded)
-            backRequested();
-        else
+        } else
             return false;
         return true;
     }
@@ -100,7 +113,9 @@ FocusScope {
         return false;
     }
 
-    Keys.forwardTo: keys.pending === null ? [] : [confirmation.focusedButton]
+    Keys.forwardTo: keys.pending !== null ? [confirmation.focusedButton]
+        : typedInput.visible && typedInput.focus ? [typedInput]
+        : shortcutSearch.visible && shortcutSearch.focus ? [shortcutSearch] : []
     Keys.onPressed: event => {
         if (event.key === Qt.Key_Escape || keys.editIndex < 0 && keys.pending === null
                 && (event.key === Qt.Key_Left || event.key === Qt.Key_Backspace)) {
@@ -224,7 +239,7 @@ FocusScope {
             }
 
             Repeater {
-                model: panel.view === "system" && !info.hasFastfetch ? info.rows : []
+                model: panel.view === "system" ? info.rows : []
 
                 ListRow {
                     required property var modelData
@@ -233,14 +248,8 @@ FocusScope {
                     height: Theme.menuDetailHeight
                     menuStyle: true
                     label: I18n.t(modelData.key)
-                    contextLabel: modelData.value
+                    contextLabel: Theme.plainText(modelData.value, 256)
                 }
-            }
-
-            Notice {
-                visible: panel.view === "system" && !info.hasFastfetch
-                width: contents.width
-                text: I18n.t("about.system.fastfetch_package")
             }
 
             Notice {
@@ -249,6 +258,26 @@ FocusScope {
                 text: keys.editIndex >= 0
                     ? I18n.t("about.keys.edit", {combo: Sway.displayCombo(keys.bindings[keys.editIndex].combo)})
                     : I18n.t("about.keys.hint")
+            }
+
+            Controls.TextField {
+                id: shortcutSearch
+                width: contents.width
+                visible: panel.view === "shortcuts" && keys.editIndex < 0 && keys.pending === null
+                placeholderText: I18n.t("startmenu.search_shortcuts")
+                Accessible.name: placeholderText
+                color: Theme.text
+                onTextChanged: panel.selectedItem = null
+                Keys.onPressed: event => {
+                    if (event.key === Qt.Key_Escape) {
+                        if (text) clear();
+                        else panel.back();
+                        event.accepted = true;
+                    } else {
+                        event.accepted = [Qt.Key_Up, Qt.Key_Down, Qt.Key_Return, Qt.Key_Enter].includes(event.key)
+                            && panel.navigate(event);
+                    }
+                }
             }
 
             Column {
@@ -281,6 +310,20 @@ FocusScope {
                     label: keys.draft || I18n.t("about.keys.choose_key")
                 }
 
+                Controls.TextField {
+                    id: typedInput
+                    objectName: "shortcutInput"
+                    width: contents.width
+                    placeholderText: I18n.t("about.keys.type")
+                    Accessible.name: placeholderText
+                    maximumLength: 64
+                    text: keys.typedText
+                    color: text && !keys.canConfirm ? Theme.warning : Theme.text
+                    onTextEdited: keys.typedText = text
+                    onAccepted: keys.confirmEdit()
+                    Keys.onEscapePressed: panel.back()
+                }
+
                 Row {
                     spacing: Theme.spacing
 
@@ -307,6 +350,12 @@ FocusScope {
                         onClicked: keys.cancelEdit()
                     }
                 }
+
+                IconButton {
+                    visible: keys.restorePlan !== null
+                    label: I18n.t("about.keys.restore_default")
+                    onClicked: keys.restoreDefault()
+                }
             }
 
             Notice {
@@ -324,20 +373,22 @@ FocusScope {
             }
 
             Repeater {
-                model: panel.view === "shortcuts" ? keys.bindings : []
+                model: panel.view === "shortcuts" ? panel.filteredShortcuts : []
 
                 IconButton {
                     id: shortcut
 
                     required property var modelData
-                    required property int index
-
                     width: contents.width
-                    label: Sway.displayCombo(modelData.combo)
-                    description: Sway.bindingTitle(modelData, keys.variables)
-                    interactive: !modelData.code && Sway.validMode(modelData.mode) && keys.editable && keys.pending === null
-                    highlighted: index === keys.editIndex || panel.currentItem === shortcut
-                    onClicked: keys.beginEdit(index)
+                    label: modelData.label + "  ·  " + modelData.description
+                    description: modelData.command + (modelData.binding.mode === "default" ? "" : " (" + modelData.binding.mode + ")")
+                    interactive: !modelData.binding.code && Sway.validMode(modelData.binding.mode)
+                        && keys.editable && keys.editIndex < 0 && keys.pending === null
+                    highlighted: modelData.index === keys.editIndex || panel.currentItem === shortcut
+                    onClicked: {
+                        shortcutSearch.focus = false;
+                        keys.beginEdit(modelData.index);
+                    }
                 }
             }
         }

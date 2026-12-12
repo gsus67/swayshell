@@ -260,6 +260,12 @@ def publish(path, runtime, config_path, updated_config, executable, *, prepare=F
 
 def configuration(raw, defaults, config_dir, action, module_id=None, move=None, *,
                   safe=False, lang=None, appearance=(), toggles=()):
+    # Preserve the original defaults for settings omitted by existing files.
+    defaults = {
+        **defaults,
+        "layout": {"left": [["workspaces"]], "center": [["clock"]]},
+        "bar": {**defaults["bar"], "background": {"mode": "transparent", "color": "auto"}},
+    }
     migrated = retire_bar_modules(raw)
     changed = migrated if migrated is not raw and action != "list" else None
     raw = migrated
@@ -517,9 +523,13 @@ def execute(args, config_dir):
 
     state_dir = xdg_dir("XDG_STATE_HOME", ".local/state")
     config_path = config_dir / "config.json"
-    defaults = validate_config(load_json(ROOT / "config/config.default.json"))
+    bundled = load_json(ROOT / "config/config.default.json")
+    defaults = validate_config(bundled)
+    # Only a missing config receives the new layout, enabled modules and background.
+    fresh = {key: bundled[key] for key in ("layout", "modules")}
+    fresh["bar"] = {"background": bundled["bar"]["background"]}
     if args.action == "list":
-        raw = read_optional(config_path, {})
+        raw = read_optional(config_path, fresh)
         runtime, report, _ = configuration(raw, defaults, config_dir, "list")
         if args.settings:
             print(json.dumps({"bar": runtime["bar"], "themeSource": runtime["themeSource"],
@@ -537,7 +547,7 @@ def execute(args, config_dir):
             return 0
         try:
             runtime, report, changed = configuration(
-                read_optional(config_path, {}), defaults, config_dir, args.action,
+                read_optional(config_path, fresh), defaults, config_dir, args.action,
                 getattr(args, "id", None),
                 move={key: getattr(args, key) for key in ("section", "before", "after", "index", "new_island")}
                 if args.action == "move" else None,
@@ -548,7 +558,7 @@ def execute(args, config_dir):
             if not prepare:
                 raise
             print(t("cli.safe_start", error=plain_text(str(error), 180)), file=sys.stderr)
-            runtime, report, changed = configuration({}, defaults, config_dir, args.action, safe=True)
+            runtime, report, changed = configuration(fresh, defaults, config_dir, args.action, safe=True)
         publish(state_path, runtime, config_path, changed, executable, prepare=prepare)
         sway_colors = changed is None or any(key in {"theme.source", "accent", "panelMode"} for key, _ in appearance)
         if args.action in {"apply", "appearance"} and not prepare and sway_colors:

@@ -19,6 +19,7 @@ BEGIN = b"# BEGIN swayshell (scripts/install.sh)"
 END = b"# END swayshell (scripts/install.sh)"
 SEPARATOR = b"# swayshell added the preceding newline"
 WALLPAPER = b"output * bg "
+DEFAULT_WALLPAPER = b"# swayshell default wallpaper"
 IDLE_MARKER = b"# swayshell lock listener"
 IDLE = re.compile(
     rb"^[ \t]*exec(?:_always)?[ \t]+[^\r\n]*?(?<![\w.-])swayidle(?=[\s\"'])"
@@ -106,19 +107,19 @@ def expand_config(text, source, keys_path):
     return {"config": config, "managed": managed}
 
 
-def block_bounds(lines):
-    start = [index for index, line in enumerate(lines) if line.rstrip(b"\r\n") == BEGIN]
-    end = [index for index, line in enumerate(lines) if line.rstrip(b"\r\n") == END]
-    if not start and not end:
+def block_bounds(lines, begin=BEGIN, end=END):
+    starts = [index for index, line in enumerate(lines) if line.rstrip(b"\r\n") == begin]
+    ends = [index for index, line in enumerate(lines) if line.rstrip(b"\r\n") == end]
+    if not starts and not ends:
         return None
-    if len(start) != 1 or len(end) != 1 or start[0] >= end[0]:
+    if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
         raise ValueError(t("autostart.block"))
-    return start[0], end[0]
+    return starts[0], ends[0]
 
 
-def split_block(content):
+def split_block(content, begin=BEGIN, end=END):
     lines = content.splitlines(keepends=True)
-    bounds = block_bounds(lines)
+    bounds = block_bounds(lines, begin, end)
     if bounds is None:
         return None
     start, end = bounds
@@ -127,6 +128,14 @@ def split_block(content):
     if not after and start + 1 < end and lines[start + 1].rstrip(b"\r\n") == SEPARATOR:
         before = before.removesuffix(b"\n")
     return before, after
+
+
+def append_block(content, begin, lines, end):
+    separator = []
+    if content and not content.endswith(b"\n"):
+        content += b"\n"
+        separator.append(SEPARATOR)
+    return content + b"\n".join([begin, *separator, *lines, end, b""])
 
 
 def logical_lines(lines):
@@ -156,6 +165,7 @@ def preserved_wallpaper_lines(content):
     return [line.rstrip(b"\r\n")
             for first, last, directive in logical_lines(interior)
             if directive.startswith(WALLPAPER) or directive == IDLE_MARKER or IDLE.search(directive)
+            if first == 0 or interior[first - 1].rstrip(b"\r\n") != DEFAULT_WALLPAPER
             for line in interior[first:last]]
 
 

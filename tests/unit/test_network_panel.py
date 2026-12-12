@@ -257,6 +257,9 @@ else:
     elif args[-2:] == ["device", "status"]:
         connection = "swayshell-hotspot" if active.exists() else "client" if client.exists() else "--"
         print("wlan0:wifi:" + ("disconnected:" if connection == "--" else "connected:") + connection)
+    elif args == ["--fields", "GENERAL.DEVICE,IP4,IP6", "device", "show"]:
+        print("GENERAL.DEVICE:wlan0\nIP4.ADDRESS[1]:192.168.1.20/24\nIP4.GATEWAY:192.168.1.1"
+              "\nIP4.DNS[1]:192.168.1.1\nIP6.ADDRESS[1]:fe80\\:01\\:\\:20/64")
     elif args == ["--fields", "NAME,UUID,TYPE", "connection", "show"]:
         print(f"client:{client_id}:802-11-wireless")
     elif args[-3:] == ["connection", "show", "--active"]:

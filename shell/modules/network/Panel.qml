@@ -10,7 +10,7 @@ Item {
     required property var services
     readonly property var network: services.network
     // 0 = Wi-Fi, 1 = hotspot, 2 = wired. Each tab is its own component; the panel only switches them.
-    property int tab: 0
+    property int tab: network.devicesKnown && !network.hasWifi ? 2 : 0
     implicitWidth: Theme.networkPanelWidth
     implicitHeight: Math.min(Theme.networkPanelMaxHeight, contents.implicitHeight + 2 * Theme.spacing)
 
@@ -47,15 +47,11 @@ Item {
             width: parent.width
             spacing: Theme.spacing
 
-            ListRow { width: parent.width; label: I18n.t("network.manager"); detail: panel.network.status }
-            Repeater {
-                model: panel.network.devices
-                ListRow {
-                    required property var modelData
-                    width: contents.width
-                    label: Theme.plainText(modelData.name, 48)
-                    detail: Theme.plainText(modelData.connection + " · " + panel.deviceState(modelData.state), 64)
-                }
+            ListRow {
+                width: parent.width
+                label: I18n.t("network.title")
+                icon: panel.network.icon
+                detail: panel.network.status
             }
             Row {
                 width: parent.width
@@ -63,6 +59,7 @@ Item {
                 IconButton {
                     width: (contents.width - 2 * Theme.spacing) / 3
                     label: I18n.t("network.tab_wifi")
+                    icon: Icons.glyph("wifi-high")
                     highlighted: panel.tab === 0
                     onClicked: panel.tab = 0
                 }
@@ -75,6 +72,7 @@ Item {
                 IconButton {
                     width: (contents.width - 2 * Theme.spacing) / 3
                     label: I18n.t("network.tab_wired")
+                    icon: Icons.glyph("ethernet")
                     highlighted: panel.tab === 2
                     onClicked: panel.tab = 2
                 }
@@ -91,7 +89,12 @@ Item {
             }
             WifiTab { visible: panel.tab === 0; width: contents.width; network: panel.network }
             HotspotTab { visible: panel.tab === 1; width: contents.width; network: panel.network }
-            WiredTab { visible: panel.tab === 2; width: contents.width; network: panel.network }
+            WiredTab {
+                visible: panel.tab === 2
+                width: contents.width
+                network: panel.network
+                deviceState: state => panel.deviceState(state)
+            }
         }
     }
 }

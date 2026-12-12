@@ -65,6 +65,22 @@ const CONFIG = [
 assert.deepEqual(combos('exec x\nbindsym $mod+x exec y'), [], 'no variable means the combo is invalid');
 assert.deepEqual(combos('set $mod Mod4\nbindsym $mod+x exec y\nbindsym'), ['Mod4+x'], 'malformed lines are skipped');
 assert.equal(keys.shortcutAction('exec --no-startup-id ~/.local/bin/swayshellctl files'), 'files');
+assert.equal(keys.typedCombo(' Shift + Super + T '), 'Mod4+Shift+t');
+assert.equal(keys.typedCombo('Super+Return'), 'Mod4+Return');
+for (const invalid of ['Super+', 'Hyper+T', 'Super+NotAKey', 'Super+T\nbindsym F2 exec bad', 'Super+T;']) {
+    assert.equal(keys.typedCombo(invalid), null, invalid);
+}
+
+{
+    const originals = keys.parseConfig('bindsym Mod4+x exec one\nbindsym Mod4+t exec two').bindings;
+    const first = keys.planReassign(originals, originals[0], 'Mod4+y');
+    const afterFirst = keys.applyOverrides(originals, [first]);
+    const second = keys.planReassign(afterFirst, afterFirst.find(binding => binding.origin === 'Mod4+t'), 'Mod4+x');
+    const reassigned = keys.applyOverrides(originals, [first, second]);
+    const reset = keys.restoreOverride([first, second], reassigned.find(binding => binding.origin === 'Mod4+x'));
+    assert.deepEqual(plain(reset.conflicts.map(item => item.command)), ['exec two']);
+    assert.deepEqual(plain(keys.applyOverrides(originals, reset.overrides)), plain(originals));
+}
 
 // --- Planning and conflicts ---
 const base = keys.parseConfig(CONFIG).bindings;
