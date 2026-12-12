@@ -1,12 +1,13 @@
 """Actualizar el bloque de swayshell en la configuración de Sway."""
 
 import argparse
+from contextlib import nullcontext
 import os
 from pathlib import Path
+import re
 import shlex
 import stat
 import sys
-from tempfile import NamedTemporaryFile
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,13 +17,15 @@ from swayshell.config import (
     omarchy_colors, omarchy_palette_paths, palette_overrides, validate_config, xdg_dir,
 )
 from swayshell.i18n import LANGUAGES, argparse_messages, t, using_language
+from swayshell.sway_config import (
+    BEGIN, END, SEPARATOR, config_lock, expand_config, logical_lines, preserved_wallpaper_lines,
+    split_block, write_file,
+)
+from swayshell.wallpapers import listener_lines
 
 
-BEGIN = b"# BEGIN swayshell (scripts/install.sh)"
-END = b"# END swayshell (scripts/install.sh)"
 DISABLED = b"#swayshell-disabled# "
 BAR_PROGRAMS = ("waybar", "swaybar", "eww", "ags")
-SEPARATOR = b"# swayshell added the preceding newline"
 AUTOSTART = (
     b"exec --no-startup-id systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK"
     # An installed unit may not be loaded yet on the first login.
@@ -31,6 +34,7 @@ AUTOSTART = (
 )
 FLOAT_MAINTENANCE = b'for_window [app_id="^swayshell-maintenance$"] floating enable'
 FLOAT_ABOUT = b'for_window [app_id="^swayshell-about$"] floating enable'
+OPEN_FILES = b"bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshellctl files"
 
 
 def client_colors(palette):
@@ -84,13 +88,16 @@ def sway_palette(config_dir):
     return palette
 
 
-def with_block(content, keybindings, colors):
+def with_block(content, keybindings, colors, wallpaper_lines=(), *, add_files_binding=True):
     include = shlex.quote(str(keybindings))
     block = [BEGIN]
     if content and not content.endswith(b"\n"):
         content += b"\n"
         block.append(SEPARATOR)
-    block.extend((AUTOSTART, FLOAT_ABOUT, FLOAT_MAINTENANCE, b"include " + os.fsencode(include), *colors, END, b""))
+    block.extend((AUTOSTART, FLOAT_ABOUT, FLOAT_MAINTENANCE))
+    if add_files_binding:
+        block.append(OPEN_FILES)
+    block.extend((b"include " + os.fsencode(include), *colors, *wallpaper_lines, END, b""))
     return content + b"\n".join(block)
 
 
@@ -105,38 +112,6 @@ def generated_config(content):
             if content == default_config():
                 return True
     return False
-
-
-def split_block(content):
-    lines = content.splitlines(keepends=True)
-    start = [index for index, line in enumerate(lines) if line.rstrip(b"\r\n") == BEGIN]
-    end = [index for index, line in enumerate(lines) if line.rstrip(b"\r\n") == END]
-    if not start and not end:
-        return None
-    if len(start) != 1 or len(end) != 1 or start[0] >= end[0]:
-        raise ValueError(t("autostart.block"))
-    before = b"".join(lines[:start[0]])
-    after = b"".join(lines[end[0] + 1:])
-    if not after and start[0] + 1 < end[0] and lines[start[0] + 1].rstrip(b"\r\n") == SEPARATOR:
-        before = before.removesuffix(b"\n")
-    return before, after
-
-
-def logical_lines(lines):
-    start = 0
-    parts = []
-    for index, line in enumerate(lines):
-        text = line.rstrip(b"\r\n")
-        # Sway ignores a trailing backslash on comments in column zero.
-        if not text.startswith(b"#") and text != line and text.endswith(b"\\"):
-            parts.append(text[:-1])
-            continue
-        parts.append(text)
-        yield start, index + 1, b"".join(parts)
-        parts.clear()
-        start = index + 1
-    if parts:
-        yield start, len(lines), b"".join(parts)
 
 
 def config_words(line):
@@ -164,6 +139,30 @@ def config_words(line):
             start = index
     if start is not None:
         yield line[start:]
+
+
+def has_files_binding(content, source, keybindings):
+    include = f"\ninclude {shlex.quote(str(keybindings))}"
+    try:
+        content = expand_config(content.decode() + include, source, None)["config"].encode()
+    except (OSError, ValueError, RuntimeError):
+        # A dynamic or unreadable include must not stop the installer from checking the main file.
+        pass
+    variables = {}
+    for _, _, line in logical_lines(content.splitlines(keepends=True)):
+        words = list(config_words(line))
+        if not words:
+            continue
+        directive = words[0].lower()
+        if directive == b"set" and len(words) >= 3 and words[1].startswith(b"$"):
+            variables[words[1]] = re.sub(rb"\$[\w-]+", lambda match: variables.get(match[0], match[0]),
+                                        b" ".join(words[2:]).strip(b"\"'"))
+        if directive == b"bindsym":
+            combo = next((word for word in words[1:] if not word.startswith(b"--")), b"").strip(b"\"'")
+            combo = re.sub(rb"\$[\w-]+", lambda match: variables.get(match[0], match[0]), combo)
+            if combo.lower() == b"mod4+e":
+                return True
+    return False
 
 
 def direct_program(arguments):
@@ -231,25 +230,6 @@ def inspect_config(content, *, keep_original_bar):
 
 def restore_bars(content):
     return b"".join(line.removeprefix(DISABLED) for line in content.splitlines(keepends=True))
-
-
-def write_file(path, content, mode, *, backup=False):
-    with NamedTemporaryFile(dir=path.parent, prefix=".swayshell-", delete=False) as output:
-        temporary = Path(output.name)
-        try:
-            output.write(content)
-            output.flush()
-            os.fchmod(output.fileno(), mode)
-            os.fsync(output.fileno())
-            if backup:
-                try:
-                    os.link(temporary, path)
-                except FileExistsError:
-                    pass
-            else:
-                temporary.replace(path)
-        finally:
-            temporary.unlink(missing_ok=True)
 
 
 def check_writable_directory(path):
@@ -330,8 +310,10 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
         keybindings = keybindings or xdg_dir("XDG_CONFIG_HOME", ".config") / "keybindings.conf"
         if not keybindings.is_absolute() or any(char in str(keybindings) for char in "\r\n;,"):
             raise ValueError(t("autostart.regular_file"))
-        updated = with_block(b"".join(converted_parts) if converted_parts is not None else converted,
-                             keybindings, client_colors(sway_palette(keybindings.parent)))
+        user_content = b"".join(converted_parts) if converted_parts is not None else converted
+        updated = with_block(user_content, keybindings, client_colors(sway_palette(keybindings.parent)),
+                             preserved_wallpaper_lines(converted) + listener_lines(converted),
+                             add_files_binding=not has_files_binding(user_content, target, keybindings))
         if not check:
             if bar_count and dry_run:
                 print(t("autostart.dry_disable_bars", count=bar_count, path=path))
@@ -397,16 +379,19 @@ def main():
     with using_language(configured_language()):
         with argparse_messages():
             args = parse_args()
+        preview = args.dry_run or args.check
         try:
-            if args.colors_only:
-                config_dir = xdg_dir("XDG_CONFIG_HOME", ".config")
-                colors = client_colors(sway_palette(config_dir))
-                paths = (args.path,) if args.path else (config_dir.with_name("sway") / "config", Path.home() / ".sway/config")
-                for path in paths:
-                    update_client_colors(path, colors, preview=args.dry_run or args.check)
-            else:
-                update(args.path, uninstall=args.uninstall, dry_run=args.dry_run,
-                       check=args.check, keep_original_bar=args.keep_original_bar, keybindings=args.keybindings)
+            with nullcontext() if preview else config_lock():
+                if args.colors_only:
+                    config_dir = xdg_dir("XDG_CONFIG_HOME", ".config")
+                    colors = client_colors(sway_palette(config_dir))
+                    paths = (args.path,) if args.path else (config_dir.with_name("sway") / "config",
+                                                            Path.home() / ".sway/config")
+                    for path in paths:
+                        update_client_colors(path, colors, preview=preview)
+                else:
+                    update(args.path, uninstall=args.uninstall, dry_run=args.dry_run,
+                           check=args.check, keep_original_bar=args.keep_original_bar, keybindings=args.keybindings)
         except (OSError, RuntimeError, ValueError) as error:
             print(f"{str(args.path)!r}: {str(error)!r}", file=sys.stderr)
             return 1

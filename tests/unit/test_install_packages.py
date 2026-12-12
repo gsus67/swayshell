@@ -6,6 +6,7 @@ import select
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -30,6 +31,30 @@ class InstallerPackagesTests(unittest.TestCase):
             "HOME": str(self.home), "PATH": str(self.bin),
             "LOG": str(self.log), "STUB_BIN": str(self.bin),
         }
+        self.etc_keys = self.home / "etc/pki/rpm-gpg"
+        self.share_keys = self.home / "usr/share/pki/rpm-gpg"
+        for directory in (self.etc_keys, self.share_keys):
+            directory.mkdir(parents=True)
+        self.etc_key = self.etc_keys / "RPM-GPG-KEY-fedora-45-x86_64"
+        self.share_key = self.share_keys / self.etc_key.name
+        self.etc_key.touch()
+        self.stub("rpm", 'if [[ $* == "-E %fedora" ]]; then printf "45\\n"; fi\n')
+        self.stub("uname", '[[ $1 == -m ]] && printf "x86_64\\n"\n')
+        # Keep the production lookup fixed to system directories and redirect only the test copies.
+        checkout = self.home / "checkout"
+        (checkout / "scripts").mkdir(parents=True)
+        for name in ("bin", "config", "i18n", "lib", "systemd", "scripts/sway-autostart.py"):
+            (checkout / name).symlink_to(ROOT / name)
+        for name in ("install.sh", "bootstrap.sh"):
+            script = (ROOT / "scripts" / name).read_text(encoding="utf-8")
+            for original, directory in (("/etc/pki/rpm-gpg", self.etc_keys),
+                                        ("/usr/share/pki/rpm-gpg", self.share_keys)):
+                script = script.replace(original, shlex.quote(str(directory)))
+            path = checkout / "scripts" / name
+            path.write_text(script, encoding="utf-8")
+            path.chmod(0o700)
+        self.install_script = checkout / "scripts/install.sh"
+        self.bootstrap_script = checkout / "scripts/bootstrap.sh"
         for name in ("bash", "dirname", "env", "mkdir", "install", "ln", "cmp", "readlink", "mktemp", "mv", "rm"):
             (self.bin / name).symlink_to(shutil.which(name))
         (self.bin / "python3").symlink_to(sys.executable)
@@ -37,15 +62,22 @@ class InstallerPackagesTests(unittest.TestCase):
                   'case ${!#} in\n'
                   '  git) mv "$STUB_BIN/git.next" "$STUB_BIN/git" ;;\n'
                   '  foot|btop) ln -s sway "$STUB_BIN/${!#}" ;;\n'
+                  '  papirus-icon-theme) ln -s sway "$STUB_BIN/thunar" ;;\n'
                   'esac\n')
         self.stub("sudo", 'printf "sudo <%s>\\n" "$@" >> "$LOG"\n'
-                  '[[ $1 == /usr/bin/dnf ]] || exit 90\nshift\nexec "$STUB_BIN/dnf" "$@"\n')
+                  '[[ $1 == /usr/bin/dnf ]] || exit 90\n'
+                  'shift\nexec "$STUB_BIN/dnf" "$@"\n')
         self.stub("systemctl", '[[ $2 != is-active ]]\n')
 
     def stub(self, name, body="exit 0\n"):
         path = self.bin / name
         path.write_text(f"#!{shutil.which('bash')}\n{body}", encoding="utf-8")
         path.chmod(0o700)
+
+    def foot(self):
+        self.stub("foot", 'printf "foot <%s>\\n" "$@" >> "$LOG"\n'
+                  '[[ $1 == -a && $2 == swayshell-maintenance && $3 == -- ]] || exit 90\n'
+                  'shift 3\nexec "$@"\n')
 
     def fake_git(self, name="git", *, origin=ORIGIN, dirty=False, local_config=""):
         self.stub(name, f'log={shlex.quote(str(self.log))}\n'
@@ -64,7 +96,7 @@ class InstallerPackagesTests(unittest.TestCase):
                   'esac\n')
 
     def bootstrap(self, *args):
-        source = (ROOT / "scripts/bootstrap.sh").read_text(encoding="utf-8")
+        source = self.bootstrap_script.read_text(encoding="utf-8")
         return subprocess.run(  # noqa: S603 - Bash executes the local script under test
             [str(self.bin / "bash"), "-s", "--", *args], input=source, env=self.env,
             capture_output=True, text=True, start_new_session=True, check=False, timeout=15,
@@ -72,7 +104,7 @@ class InstallerPackagesTests(unittest.TestCase):
 
     def install(self, *args):
         return subprocess.run(  # noqa: S603 - fixed local installer
-            [str(ROOT / "scripts/install.sh"), *args], env=self.env,
+            [str(self.install_script), *args], env=self.env,
             stdin=subprocess.DEVNULL, capture_output=True, text=True,
             start_new_session=True, check=False, timeout=15,
         )
@@ -131,7 +163,7 @@ class InstallerPackagesTests(unittest.TestCase):
 
     def test_missing_git_accepts_enter_from_tty_while_script_is_piped(self):
         self.fake_git("git.next")
-        status, output = self.run_in_terminal(ROOT / "scripts/bootstrap.sh", b"\n", piped=True)
+        status, output = self.run_in_terminal(self.bootstrap_script, b"\n", piped=True)
         self.assertEqual(status, 0, output)
         log = self.log.read_text()
         self.assertIn("dnf <git>", log)
@@ -143,37 +175,42 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertEqual(shlex.split(printed), [str(self.bin / "sudo"), *executed])
 
     def test_missing_git_accepts_explicit_yes_from_tty(self):
+        self.foot()
         self.fake_git("git.next")
-        status, output = self.run_in_terminal(ROOT / "scripts/bootstrap.sh", b" \tS \t\n", piped=True)
+        status, output = self.run_in_terminal(self.bootstrap_script, b" \tS \t\n", piped=True)
         self.assertEqual(status, 0, output)
-        self.assertIn("dnf <git>", self.log.read_text())
+        log = self.log.read_text()
+        self.assertIn("dnf <git>", log)
+        self.assertNotIn("foot <-a>", log)
 
     def test_missing_git_rejects_declines_unknown_answers_and_tty_eof(self):
         for answer in (b"n\n", b"no\n", b"N\n", b"NO\n", b"No\n", b"nO\n", b"nope\n", b"n \n", b"\x04"):
             with self.subTest(answer=answer):
-                status, output = self.run_in_terminal(ROOT / "scripts/bootstrap.sh", answer, piped=True)
+                status, output = self.run_in_terminal(self.bootstrap_script, answer, piped=True)
                 installed = self.log.exists()
                 self.log.unlink(missing_ok=True)
                 self.assertNotEqual(status, 0, output)
                 self.assertFalse(installed)
 
-    def test_required_foot_accepts_only_enter_or_explicit_yes_from_tty(self):
-        for name in ("quickshell", "sway", "git", "chromium", "flatpak", "btop",
-                     "bluetoothctl", "wlsunset", "fastfetch", "fzf"):
+    def test_required_package_accepts_only_enter_or_explicit_yes_from_tty(self):
+        self.foot()
+        for name in ("quickshell", "sway", "chromium", "flatpak", "btop",
+                     "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar"):
             self.stub(name)
-        script = ROOT / "scripts/install.sh"
+        script = self.install_script
         accepted_answers = (b"\n", b"s\n", b"S\n", b" \tSI \t\n", b"y\n", b"YES\n")
         declined_answers = (b"n\n", b"no\n", b"N\n", b"NO\n", b"No\n", b"nO\n", b"nope\n", b"n \n", b"\x04")
         for answer in (*accepted_answers, *declined_answers):
             with self.subTest(answer=answer):
                 accepted = answer in accepted_answers
+                self.fake_git("git.next")
                 status, output = self.run_in_terminal(script, answer)
                 commands = self.log.read_text() if self.log.exists() else ""
                 self.log.unlink(missing_ok=True)
-                (self.bin / "foot").unlink(missing_ok=True)
+                (self.bin / "git").unlink(missing_ok=True)
                 self.assertEqual(status == 0, accepted, output)
                 if accepted:
-                    self.assertIn("dnf <foot>", commands)
+                    self.assertIn("dnf <git>", commands)
                 else:
                     self.assertEqual(commands, "")
 
@@ -183,7 +220,7 @@ class InstallerPackagesTests(unittest.TestCase):
         for answer in ("", "\n", "unexpected\n"):
             with self.subTest(answer=answer):
                 result = subprocess.run(  # noqa: S603 - fixed local installer
-                    [str(ROOT / "scripts/install.sh")], env=self.env, input=answer,
+                    [str(self.install_script)], env=self.env, input=answer,
                     capture_output=True, text=True, start_new_session=True, check=False, timeout=15,
                 )
                 self.assertNotEqual(result.returncode, 0)
@@ -235,7 +272,7 @@ class InstallerPackagesTests(unittest.TestCase):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Necesario para Web apps y Mensajería", result.stderr)
-        self.assertEqual(result.stderr.count("[S/n]"), 6)
+        self.assertEqual(result.stderr.count("[S/n]"), 7)
         self.assertIn("btop", result.stderr)
         self.assertIn("No disponible", result.stderr)
         self.assertNotIn("Chromium", result.stderr)
@@ -243,10 +280,11 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertTrue((self.home / ".local/bin/swayshellctl").is_symlink())
 
     def test_optional_btop_accepts_enter_from_tty(self):
-        for name in ("quickshell", "sway", "foot", "git", "chromium", "flatpak",
-                     "bluetoothctl", "wlsunset", "fastfetch", "fzf"):
+        self.foot()
+        for name in ("quickshell", "sway", "git", "chromium", "flatpak",
+                     "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar"):
             self.stub(name)
-        status, output = self.run_in_terminal(ROOT / "scripts/install.sh", b"\n")
+        status, output = self.run_in_terminal(self.install_script, b"\n")
         self.assertEqual(status, 0, output)
         self.assertIn("[S/n]", output)
         self.assertIn("dnf <btop>", self.log.read_text())
@@ -268,15 +306,79 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertEqual(args[-2:], ["install", "foot"])
         self.assertEqual(set(self.home.rglob("*")), before)
 
-    def test_yes_installs_required_foot_without_tty(self):
+    def test_dnf_uses_the_first_regular_fedora_key_for_both_repositories(self):
+        self.share_key.touch()
+        for key in (self.etc_key, self.share_key):
+            for run in (self.install, self.bootstrap):
+                with self.subTest(key=key, script=run.__name__):
+                    result = run("--yes", "--dry-run")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    command = next(line for line in result.stderr.splitlines() if line.startswith(str(self.bin / "sudo")))
+                    args = shlex.split(command)
+                    self.assertEqual([arg for arg in args if ".gpgkey=" in arg], [
+                        f"--setopt={repo}.gpgkey=file://{key}" for repo in ("fedora", "updates")
+                    ])
+                    for repo, channel in (("fedora", "fedora-$releasever"), ("updates", "updates-released-f$releasever")):
+                        self.assertIn(f"--setopt={repo}.sslverify=True", args)
+                        self.assertIn(f"--setopt={repo}.pkg_gpgcheck=True", args)
+                        self.assertIn(f"--setopt={repo}.metalink=https://mirrors.fedoraproject.org/metalink?repo={channel}&arch=$basearch", args)
+            if key == self.etc_key:
+                key.unlink()
+                key.mkdir()
+
+    def test_missing_fedora_key_aborts_without_running_dnf(self):
+        self.etc_key.unlink()
+        config = self.home / ".config/swayshell/config.json"
+        config.parent.mkdir(parents=True)
+        for language, error in (("es", "No se encontró la clave de firma"),
+                                ("en", "The Fedora package signature key was not found")):
+            self.env["LANG"] = language
+            config.write_text(f'{{"lang": "{language}"}}', encoding="utf-8")
+            for run in (self.install, self.bootstrap):
+                with self.subTest(language=language, script=run.__name__):
+                    result = run("--yes")
+                    self.assertNotEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(error, result.stderr)
+                    self.assertFalse(self.log.exists())
+                    self.assertFalse(self.source.exists())
+                    self.assertFalse((self.home / ".local/bin/swayshellctl").exists())
+
+    def test_yes_installs_optional_thunar_group_inside_foot(self):
+        self.foot()
+        self.env["SWAYSOCK"] = str(self.home / "sway.sock")
+        os.mknod(self.env["SWAYSOCK"], stat.S_IFSOCK | 0o600)
+        self.stub("swaymsg", 'printf "swaymsg <%s>\\n" "$@" >> "$LOG"\n')
         for name in ("quickshell", "sway", "git", "chromium-browser", "flatpak", "btop",
                      "bluetoothctl", "wlsunset", "fastfetch", "fzf"):
             self.stub(name)
         result = self.install("--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("dnf <foot>", self.log.read_text())
+        log = self.log.read_text()
+        self.assertIn("dnf <Thunar>\ndnf <gvfs>\ndnf <papirus-icon-theme>", log)
+        self.assertTrue(log.startswith(
+            'swaymsg <-q>\nswaymsg <for_window [app_id="^swayshell-maintenance$"] floating enable>\n'
+            'foot <-a>\nfoot <swayshell-maintenance>\nfoot <-->\n'
+        ))
         self.assertNotIn("Chromium", result.stderr)
         self.assertNotIn("[S/n]", result.stderr)
+
+    def test_missing_foot_installs_directly_only_after_confirmation(self):
+        for name in ("quickshell", "sway", "git", "chromium", "flatpak", "btop",
+                     "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar"):
+            self.stub(name)
+        script = self.install_script
+        for answer in (b"n\n", b"\x04"):
+            with self.subTest(answer=answer):
+                status, output = self.run_in_terminal(script, answer)
+                self.assertNotEqual(status, 0, output)
+                self.assertFalse(self.log.exists())
+
+        status, output = self.run_in_terminal(script, b"\n")
+        self.assertEqual(status, 0, output)
+        log = self.log.read_text()
+        self.assertTrue(log.startswith("sudo </usr/bin/dnf>\n"))
+        self.assertIn("dnf <install>\ndnf <foot>\n", log)
+        self.assertTrue((self.bin / "foot").is_file())
 
     def test_dry_run_can_list_python_without_a_translator(self):
         for name in ("quickshell", "sway", "foot", "git"):

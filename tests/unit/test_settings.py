@@ -51,7 +51,8 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue({"bar", "themeSource", "modules"} <= data.keys())
         ids = {row["id"] for row in data["modules"]}
-        self.assertTrue({"settings", "clock"} <= ids)
+        self.assertIn("clock", ids)
+        self.assertFalse({"about", "settings"} & ids)
 
     def test_apply_saves_appearance_and_modules_keeping_foreign_settings(self):
         config = self.root / "config/swayshell/config.json"
@@ -121,13 +122,12 @@ class SettingsTests(unittest.TestCase):
         code, _ = self.run_cli("apply", "--disable", "no-such-module")
         self.assertNotEqual(code, 0)
 
-    def test_settings_module_can_be_hidden_and_recovered(self):
-        # Ajustes no está protegido: docs/MODULOS.md documenta ocultarlo y `enable settings`.
-        self.assertEqual(self.run_cli("apply", "--disable", "settings")[0], 0, self.err.getvalue())
-        self.assertIs(self.config()["modules"]["settings"]["enabled"], False)
-        self.assertEqual(self.run_cli("enable", "settings")[0], 0)
-        rows = {row["id"]: row for row in json.loads(self.run_cli("list", "--settings")[1])["modules"]}
-        self.assertTrue(rows["settings"]["enabled"])
+    def test_settings_module_is_retired_and_cannot_be_toggled(self):
+        # Ajustes y Acerca de se retiraron de la barra: viven en el menú de inicio.
+        for module in ("settings", "about"):
+            with self.subTest(module=module):
+                self.assertNotEqual(self.run_cli("apply", "--disable", module)[0], 0)
+                self.assertNotEqual(self.run_cli("enable", module)[0], 0)
 
     def test_i18n_parity_for_settings_keys(self):
         spanish = json.loads((ROOT / "i18n/es.json").read_text())

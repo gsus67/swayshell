@@ -1,10 +1,13 @@
+import hashlib
 import io
 import json
 from pathlib import Path
 import runpy
 import shutil
+import stat
 import subprocess
 import sys
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -18,6 +21,9 @@ ARCH_SIGNATURES = (
 
 
 class MaintenanceTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch("sys.stdin.isatty", return_value=True))
+
     @classmethod
     def setUpClass(cls):
         cls.helper = runpy.run_path(str(MODULE / "maintenance.py"))
@@ -177,7 +183,7 @@ class MaintenanceTests(unittest.TestCase):
         ])
         with patch.dict(capabilities.__globals__, {
             "manager": lambda: "fedora", "distribution": lambda: "fedora", "available": Mock(), "probe": probe,
-            "flathub_scope": lambda: None,
+            "flathub_scope": lambda: None, "dnf_install_context": lambda: None,
         }):
             caps = capabilities()
         self.assertEqual(caps["distribution"], "fedora")
@@ -188,9 +194,9 @@ class MaintenanceTests(unittest.TestCase):
     def test_terminal_launches_foot_in_a_user_unit_with_explicit_arguments(self):
         qml = (MODULE.parents[1] / "core/MaintenanceService.qml").read_text(encoding="utf-8")
         self.assertRegex(qml, r'terminal\.command = \["/usr/bin/systemd-run", "--user", "--collect", '
-                              r'"--expand-environment=no",\s*"-p", "Type=exec", \.\.\.session, "--",\s*'
-                              r'"/usr/bin/foot", "-a", "swayshell-maintenance", "--hold",\s*'
-                              r'"/usr/bin/python3", "-B", helper, "run", I18n\.selectedLanguage, action, value\]')
+                              r'"--expand-environment=no",\s*"-p", "Type=exec", \.\.\.session, "--", \.\.\.args\]')
+        self.assertRegex(qml, r'launch\(\["/usr/bin/foot", "-a", "swayshell-maintenance",\s*'
+                              r'"/usr/bin/python3", "-B", helper, entrypoint, I18n\.selectedLanguage, action, value\]')
 
     def test_probe_cli_outputs_json_even_when_optional_tools_fail(self):
         result = subprocess.run(  # noqa: S603 - local Python and fixed probe
@@ -201,14 +207,169 @@ class MaintenanceTests(unittest.TestCase):
         self.assertIsInstance(capabilities["zones"], list)
         self.assertIsInstance(capabilities["gpus"], list)
         self.assertIsInstance(capabilities["terminal"], bool)
+        self.assertEqual(list(capabilities["ai"]), ["antigravity", "claude", "grok", "codex", "hermes", "chatgpt"])
+
+    def test_ai_install_requires_foot_and_confirmed_tty_input(self):
+        main = self.helper["main"]
+        argv = ["run-floating", "es", "install-ai", "codex"]
+        with (
+            patch.dict(main.__globals__, {"available": Mock(return_value=True),
+                                         "has_foot_parent": Mock(return_value=True),
+                                         "ai_status": Mock(return_value="")}),
+            patch("os.geteuid", return_value=1000),
+            patch("shutil.which", return_value="/usr/bin/npm"),
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+            patch("builtins.input") as prompt,
+            patch("subprocess.run") as process,
+        ):
+            for entrypoint, parent, tty, answer in (
+                ("run", True, True, ""),
+                ("run-floating", False, True, ""),
+                ("run-floating", True, False, ""),
+                ("run-floating", True, True, EOFError()),
+                ("run-floating", True, True, "n"),
+                ("run-floating", True, True, "NO"),
+            ):
+                with self.subTest(entrypoint=entrypoint, parent=parent, tty=tty, answer=answer), \
+                        patch("sys.stdin.isatty", return_value=tty):
+                    main.__globals__["has_foot_parent"].return_value = parent
+                    prompt.side_effect = [answer]
+                    self.assertEqual(main([entrypoint, *argv[1:]]), 0)
+                    process.assert_not_called()
+            self.assertEqual(output.getvalue().count("Cancelado."), 6)
+
+            for code, message in ((0, "Completado"), (17, "Falló (código 17)")):
+                process.return_value.returncode = code
+                prompt.reset_mock()
+                prompt.side_effect = ["", ""]
+                self.assertEqual(main(argv), code)
+                self.assertEqual([call.args for call in prompt.call_args_list], [("¿Instalar Codex? [S/n] ",), ()])
+                self.assertIn(f"{message}. Pulsa Enter para cerrar.", output.getvalue())
+                process.assert_called_with(
+                    ["/usr/bin/npm", "install", "-g", "--prefix", str(Path.home() / ".local"), "@openai/codex"],
+                    check=False,
+                )
+
+    def test_ai_runs_official_scripts_in_a_pipeline_and_prints_the_hermes_command(self):
+        execute = self.helper["execute_ai"]
+        with (
+            patch.dict(execute.__globals__, {"available": Mock(return_value=True),
+                                            "ai_status": Mock(return_value="")}),
+            self.helper["using_language"]("es"),
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+            patch("builtins.input", return_value=""),
+            patch("subprocess.run") as process,
+        ):
+            urls = {
+                "antigravity": "https://antigravity.google/cli/install.sh",
+                "claude": "https://claude.ai/install.sh",
+                "grok": "https://x.ai/cli/install.sh",
+                "hermes": "https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh",
+            }
+            for name, url in urls.items():
+                with self.subTest(name=name):
+                    process.return_value.returncode = 22
+                    self.assertEqual(execute(name), 22)
+                    command = process.call_args.args[0]
+                    self.assertEqual(command[:4], ["/usr/bin/bash", "-o", "pipefail", "-c"])
+                    self.assertIn('"$@" | "$bash_path"', command[4])
+                    self.assertEqual(command[-1], url)
+            self.assertNotIn("Ejecuta: hermes desktop", output.getvalue())
+            process.reset_mock()
+            process.return_value.returncode = 0
+            self.assertEqual(execute("hermes"), 0)
+            process.assert_called_once()
+            self.assertIn("Ejecuta: hermes desktop", output.getvalue())
+
+    def test_ai_detects_installed_binaries_and_checks_the_rpm_adapter_and_architecture(self):
+        status = self.helper["ai_status"]
+        for name, binary in (("chatgpt", "chatgpt"), ("antigravity", "agy"), ("hermes", "hermes")):
+            with patch("shutil.which", side_effect=lambda key: f"/usr/bin/{key}" if key == binary else None):
+                self.assertEqual(status(name), "installed")
+        context = Mock(return_value=("/usr/bin/pacman", ()))
+        with patch("shutil.which", return_value=None), patch.dict(status.__globals__, {
+            "available": lambda path: str(path) in ("/usr/bin/curl", "/usr/bin/sudo"), "package_context": context,
+        }), patch("os.uname") as uname:
+            self.assertEqual(status("chatgpt"), "startmenu.ai_dnf_required")
+            context.return_value = ("/usr/bin/dnf5", ())
+            uname.return_value = SimpleNamespace(machine="riscv64")
+            self.assertEqual(status("chatgpt"), "startmenu.ai_arch_unsupported")
+            uname.return_value = SimpleNamespace(machine="aarch64")
+            self.assertEqual(status("chatgpt"), "")
+            self.assertEqual(status("codex"), "startmenu.ai_npm_missing")
+            self.assertEqual(status("grok"), "startmenu.ai_script_tools_missing")
+
+    def test_chatgpt_downloads_the_matching_rpm_and_cleans_up_on_success_or_failure(self):
+        execute = self.helper["execute_ai"]
+        available = lambda path: str(path).startswith("/usr/bin/")
+        with (
+            patch.dict(execute.__globals__, {"available": available, "package_context": lambda _: ("/usr/bin/dnf5", ())}),
+            patch("shutil.which", return_value=None),
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+            patch("builtins.input") as prompt,
+            patch("os.uname") as uname,
+            patch("subprocess.run") as process,
+        ):
+            cases = (("x86_64", 0, 0, False), ("aarch64", 0, 1, False),
+                     ("x86_64", 22, 0, False), ("x86_64", 0, 0, True))
+            for architecture, download_code, install_code, replace in cases:
+                with self.subTest(architecture=architecture, download=download_code, install=install_code, replace=replace):
+                    uname.return_value = SimpleNamespace(machine=architecture)
+                    process.reset_mock()
+                    prompt.reset_mock()
+                    output.seek(0)
+                    output.truncate()
+                    rpm = None
+
+                    def confirm_rpm(_):
+                        self.assertIn(hashlib.sha256(b"mock rpm").hexdigest(), output.getvalue())
+                        self.assertIn("Name : ChatGPT?", output.getvalue())
+                        if replace:
+                            rpm.unlink()
+                            rpm.symlink_to(__file__)
+                        return ""
+
+                    def run(args, *, check, **kwargs):
+                        nonlocal rpm
+                        self.assertFalse(check)
+                        if args[0] == "/usr/bin/curl":
+                            package = kwargs["stdout"]
+                            rpm = Path(package.name)
+                            self.assertEqual(rpm.name, f"chatgpt.{architecture}.rpm")
+                            self.assertEqual(stat.S_IMODE(rpm.parent.stat().st_mode), 0o700)
+                            self.assertEqual(args[1], "-q")
+                            self.assertGreater(int(args[args.index("--max-time") + 1]), 0)
+                            self.assertGreater(int(args[args.index("--max-filesize") + 1]), 0)
+                            self.assertEqual(args[-1], "https://persistent.oaistatic.com/codex-app-prod/linux/"
+                                             f"rpm/latest/{rpm.name}")
+                            if not download_code:
+                                package.write(b"mock rpm")
+                                package.flush()
+                            return Mock(returncode=download_code)
+                        self.assertEqual(stat.S_IMODE(rpm.stat().st_mode), 0o400)
+                        if args[0] == "/usr/bin/rpm":
+                            fd, = kwargs["pass_fds"]
+                            self.assertEqual(args[1:], ["-qip", f"/proc/self/fd/{fd}"])
+                            self.assertTrue(Path(args[-1]).samefile(rpm))
+                            return Mock(returncode=0, stdout="Name : ChatGPT\x1b\n")
+                        self.assertEqual(args[:-1], ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "install"])
+                        self.assertEqual(Path(args[-1]), rpm)
+                        return Mock(returncode=install_code)
+
+                    prompt.side_effect = confirm_rpm
+                    process.side_effect = run
+                    self.assertEqual(execute("chatgpt"), download_code or install_code or int(replace))
+                    self.assertEqual(process.call_count, 1 if download_code else 2 if replace else 3)
+                    self.assertEqual(prompt.call_count, int(not download_code))
+                    self.assertFalse(rpm.parent.exists())
 
     def test_terminal_requires_confirmation_and_rechecks_the_timezone(self):
         run = self.helper["execute"]
         with patch("sys.stdout", new_callable=io.StringIO) as out, \
                 patch("subprocess.run") as process, patch.dict(run.__globals__, {
                     "capabilities": lambda: {"zones": ["UTC"]},
-                }), patch("builtins.input", return_value=""):
-            self.assertEqual(run("timezone", "UTC"), 0)
+                }), patch("builtins.input", return_value="n"):
+            self.assertIsNone(run("timezone", "UTC"))
             process.assert_not_called()
             self.assertIn("/usr/bin/timedatectl set-timezone UTC", out.getvalue())
         with patch("sys.stdout", new_callable=io.StringIO), patch("subprocess.run") as process, \

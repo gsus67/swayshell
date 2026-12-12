@@ -127,7 +127,7 @@ class LayoutTests(unittest.TestCase):
                 command("move", "workspaces", "center", "--after", "clock", "--new-island")
                 self.assertEqual(load_json(state)["layout"]["center"], [["clock"], ["workspaces"]])
                 command("move", "clock", "right")
-                self.assertEqual(load_json(state)["layout"]["right"], [["settings"], ["clock"]])
+                self.assertEqual(load_json(state)["layout"]["right"], [["clock"]])
                 self.assertEqual(load_json(config)["modules"]["clock"]["settings"], {"show-date": True})
                 self.assertNotIn("enabled", load_json(config).get("modules", {}).get("audio", {}))
                 listed = json.loads(command("list", "--json"))

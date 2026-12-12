@@ -20,8 +20,10 @@ class ThemeTests(unittest.TestCase):
     def test_theme_source_and_bar_background_validation(self):
         defaults = validate_config(load_json(ROOT / "config/config.default.json"))
         self.assertEqual(validate_config({}, defaults)["theme"], {"source": "swayshell"})
-        for source in ("swayshell", "omarchy"):
+        for source in ("swayshell", "builtin"):
             self.assertEqual(validate_config({"theme": {"source": source}})["theme"]["source"], source)
+        # El origen retirado "omarchy" se migra a "swayshell" sin fallar.
+        self.assertEqual(validate_config({"theme": {"source": "omarchy"}})["theme"]["source"], "swayshell")
         for mode in ("transparent", "glass", "solid"):
             for color in ("auto", "black", "#aBc012"):
                 background = {"mode": mode, "color": color}
@@ -99,7 +101,7 @@ ShellRoot {
         repeat: true
         running: true
         onTriggered: {
-            if (step === 0 && Theme.base.toString() === "#e61e1e2e") {
+            if (step === 0 && Theme.base.toString() === "#e6000000") {
                 editor.setText('{"base":"#234567","accent":"#aabbcc","font":"DejaVu Sans"}');
                 step = 1;
             } else if (step === 1 && Theme.base.toString() === "#234567") {
@@ -114,7 +116,7 @@ ShellRoot {
                 console.log("CLEAR " + Theme.barBackground.a);
                 editor.setText("broken JSON");
                 step = 2;
-            } else if (step === 2 && Theme.base.toString() === "#e61e1e2e") {
+            } else if (step === 2 && Theme.base.toString() === "#e6000000") {
                 Theme.accentChoice = "green";
                 console.log("FALLBACK " + Theme.accent.toString());
                 Theme.accentChoice = "auto";
@@ -156,7 +158,7 @@ ShellRoot {
             self.assertEqual(json.loads(outputs["GLASS"]), ["#80234567", False, 13, "DejaVu Sans", "#aabbcc"])
             self.assertEqual(json.loads(outputs["SOLID"]), ["#000000", True, 0])
             self.assertEqual((outputs["CLEAR"], outputs["FALLBACK"], outputs["OMARCHY"]), ("0", "#a6e3a1", "#893425"))
-            self.assertEqual(outputs["SWAP"], "#e61e1e2e")
+            self.assertEqual(outputs["SWAP"], "#e6000000")
 
     def test_named_accents_keep_colors_in_theme(self):
         palette = json.loads((ROOT / "themes/catppuccin-mocha.json").read_text())

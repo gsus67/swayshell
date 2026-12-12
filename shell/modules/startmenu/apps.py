@@ -72,7 +72,7 @@ def plain_text(value):
                    if unicodedata.category(char) not in {"Cc", "Cf", "Cs", "Zl", "Zp"}).strip()[:160]
 
 
-def application(name, directory_fd, path, desktops, language):
+def application(name, directory_fd, path, desktops, language, associations=False):
     try:
         path.encode("utf-8")
         key_file = read_key_file(name, directory_fd)
@@ -81,9 +81,11 @@ def application(name, directory_fd, path, desktops, language):
         # Hidden entries can consist of just this key and mask lower-priority copies.
         if optional(key_file.get_boolean, "Hidden"):
             return HIDDEN
-        display_name = plain_text(key_file.get_locale_string(GROUP, "Name", language))
+        # The shown name is the original Name=; its translation is only a search keyword.
+        display_name = plain_text(key_file.get_string(GROUP, "Name"))
         if not display_name:
             return None
+        localized_name = plain_text(key_file.get_locale_string(GROUP, "Name", language))
 
         if (not optional(key_file.get_string, "Exec", default="").strip()
                 and not optional(key_file.get_boolean, "DBusActivatable")):
@@ -95,19 +97,24 @@ def application(name, directory_fd, path, desktops, language):
         keywords = optional(key_file.get_string_list, f"Keywords[{keyword_locale}]") if keyword_locale else None
         if keywords is None:
             keywords = optional(key_file.get_string_list, "Keywords", default=[])
-        if optional(key_file.get_boolean, "NoDisplay") or not visible_on(key_file, desktops):
+        if not visible_on(key_file, desktops) or (not associations and optional(key_file.get_boolean, "NoDisplay")):
             return FILTERED
         icon = optional(key_file.get_string, "Icon", default="")
-        entry = {"name": display_name, "generic": plain_text(generic),
-                 "keywords": [plain_text(word) for word in keywords[:64]], "path": path}
+        words = [plain_text(word) for word in keywords[:64]]
+        if localized_name and localized_name != display_name:
+            words.append(localized_name)
+        entry = {"name": display_name, "generic": plain_text(generic), "keywords": words, "path": path}
         if THEME_ICON.fullmatch(icon):
             entry["icon"] = icon
+        if associations:
+            entry["mime"] = optional(key_file.get_string_list, "MimeType", default=[])
+            entry["terminal"] = "TerminalEmulator" in optional(key_file.get_string_list, "Categories", default=[])
         return entry
     except (GLib.Error, OSError, TypeError, UnicodeError):
         return None
 
 
-def discover(environment, language=None):
+def discover(environment, language=None, *, associations=False):
     desktops = (environment.get("XDG_CURRENT_DESKTOP") or "sway").split(":")
     seen = set()
     entries = []
@@ -127,7 +134,7 @@ def discover(environment, language=None):
                     desktop_id = "-".join(path.relative_to(root).parts)
                     if desktop_id in seen:
                         continue
-                    entry = application(name, directory_fd, str(path), desktops, language)
+                    entry = application(name, directory_fd, str(path), desktops, language, associations)
                     if entry is None:
                         continue
                     seen.add(desktop_id)

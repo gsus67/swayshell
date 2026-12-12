@@ -11,12 +11,43 @@ Item {
     property string detailIcon: ""
     property string contextLabel: ""
     property bool unavailable: false
+    property bool switchVisible: false
+    property bool switchChecked: false
+    property bool switchInteractive: false
+    signal switchRequested()
     property bool menuStyle: false
+    property bool plainDetail: false
     property bool caption: !menuStyle && ((!unavailable && detail !== "") || detailIcon !== "")
     property color labelColor: caption ? Theme.muted : Theme.text
     opacity: unavailable ? Theme.disabledControlOpacity : 1
-    implicitWidth: title.implicitWidth + subtitle.implicitWidth + leadingGlyph.implicitWidth + detailGlyph.implicitWidth + 3 * Theme.spacing
-    implicitHeight: Math.max(title.implicitHeight, subtitle.implicitHeight, leadingGlyph.implicitHeight, detailGlyph.implicitHeight) + Theme.spacing
+    implicitWidth: title.implicitWidth + subtitle.implicitWidth + leadingGlyph.implicitWidth + detailGlyph.implicitWidth + switchTrack.width + 3 * Theme.spacing
+    implicitHeight: Math.max(title.implicitHeight, subtitle.implicitHeight, leadingGlyph.implicitHeight, detailGlyph.implicitHeight, switchTrack.height) + Theme.spacing
+
+    activeFocusOnTab: switchInteractive
+    Accessible.role: switchVisible ? Accessible.CheckBox : Accessible.StaticText
+    Accessible.checkable: switchVisible
+    Accessible.checked: switchChecked
+    Accessible.name: label
+    Accessible.onPressAction: if (switchInteractive) switchRequested()
+    Keys.onSpacePressed: event => {
+        if (switchInteractive && !event.isAutoRepeat) switchRequested();
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        z: -1
+        radius: Theme.radius
+        color: row.switchInteractive && (hover.hovered || row.activeFocus) ? Theme.surface : Theme.clear
+    }
+    HoverHandler {
+        id: hover
+        enabled: row.switchInteractive
+        cursorShape: Qt.PointingHandCursor
+    }
+    TapHandler {
+        enabled: row.switchInteractive
+        onTapped: row.switchRequested()
+    }
 
     IconGlyph {
         id: leadingGlyph
@@ -74,16 +105,41 @@ Item {
     Text {
         id: subtitle
 
-        anchors.right: detailGlyph.left
-        anchors.rightMargin: row.detailIcon ? Theme.spacing / 2 : 0
+        anchors.right: switchTrack.left
+        anchors.rightMargin: row.detailIcon || row.switchVisible ? Theme.spacing / 2 : 0
         anchors.verticalCenter: parent.verticalCenter
         visible: text !== ""
+        width: row.plainDetail ? Math.min(implicitWidth, row.width * 0.55) : implicitWidth
         text: row.unavailable ? "" : row.menuStyle ? row.detail : Theme.plainText(row.detail, 80)
         textFormat: Text.PlainText
+        elide: Text.ElideRight
+        horizontalAlignment: Text.AlignRight
         color: row.menuStyle ? Theme.muted : Theme.text
         font.family: Theme.fontFamily
         font.pixelSize: row.menuStyle ? Theme.labelFontSize : Theme.bodyFontSize
-        font.capitalization: row.menuStyle ? Font.AllUppercase : Font.MixedCase
+        font.capitalization: row.menuStyle && !row.plainDetail ? Font.AllUppercase : Font.MixedCase
+    }
+    Rectangle {
+        id: switchTrack
+        anchors.right: detailGlyph.left
+        anchors.verticalCenter: parent.verticalCenter
+        visible: row.switchVisible
+        height: visible ? Theme.labelFontSize + 2 : 0
+        width: height * 2
+        radius: height / 2
+        color: row.switchChecked ? Theme.accent : Theme.surface
+        border.color: row.switchChecked ? Theme.accent : Theme.muted
+        border.width: Theme.borderWidth
+
+        Rectangle {
+            readonly property real inset: switchTrack.height / 6
+            x: row.switchChecked ? parent.width - width - inset : inset
+            anchors.verticalCenter: parent.verticalCenter
+            height: parent.height - 2 * inset
+            width: height
+            radius: height / 2
+            color: row.switchChecked ? Theme.accentText : Theme.muted
+        }
     }
     IconGlyph {
         id: detailGlyph

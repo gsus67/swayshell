@@ -20,6 +20,33 @@ class PackageMenuTests(unittest.TestCase):
     def setUp(self):
         self.helper = runpy.run_path(str(HELPER))
         self.functions = self.helper["package_context"].__globals__
+        self.enterContext(patch("sys.stdin.isatty", return_value=True))
+
+    def test_component_install_has_a_fixed_package_list_and_requires_a_tty(self):
+        expected = ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", "--repo=fedora,updates",
+                    "--exclude=kernel,kernel-*", "--assumeyes", "install", "--",
+                    "Thunar", "gvfs", "papirus-icon-theme"]
+        with patch.dict(self.functions, {
+            "available": lambda path: path == "/usr/bin/sudo",
+            "package_context": lambda _installing: FEDORA,
+        }), patch("sys.stdout", new=io.StringIO()), patch("subprocess.run") as run:
+            run.return_value.returncode = 0
+            for answer, tty, should_run in (("", False, False), (EOFError(), True, False),
+                                            ("n", True, False), ("continuar", True, False),
+                                            ("", True, True), ("sí", True, True)):
+                with self.subTest(answer=answer, tty=tty), patch("sys.stdin.isatty", return_value=tty), \
+                        patch("builtins.input", side_effect=[answer, ""]) as prompt:
+                    self.assertEqual(self.helper["main"](["run", "es", "install-component", "thunar"]), 0)
+                    if tty:
+                        prompt.assert_any_call("¿Instalar Thunar? [S/n] ")
+                    else:
+                        prompt.assert_not_called()
+                    if should_run:
+                        run.assert_called_once_with(expected, check=False)
+                    else:
+                        run.assert_not_called()
+                    run.reset_mock()
+            self.assertEqual(self.helper["main"](["run", "es", "install-component", "--repo=third-party"]), 2)
 
     def test_fedora_only_uses_enabled_verified_stable_repositories(self):
         official = {
@@ -152,7 +179,7 @@ class PackageMenuTests(unittest.TestCase):
             with self.subTest(language=language), patch.dict(self.functions, {
                 "distribution": lambda: "arch", "available": lambda _path: True,
                 "probe": Mock(return_value="editor-git\n"), "pick_rows": Mock(return_value=["editor-git"]),
-            }), patch("builtins.input", side_effect=["editor", ""]), \
+            }), patch("builtins.input", side_effect=["editor", "n"]), \
                     patch("sys.stdout", new=io.StringIO()) as output, patch("subprocess.run") as run:
                 self.assertEqual(self.helper["main"](["run", language, "install-aur", ""]), 0)
                 for fragment in (third_party, "PKGBUILD", "sudo"):
@@ -188,6 +215,71 @@ class PackageMenuTests(unittest.TestCase):
                     }), patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()) as output:
                         self.assertEqual(self.helper["main"](["run", language, action, ""]), 1)
                         self.assertIn(timeout_message if times_out else empty_message, output.getvalue())
+
+    def test_installed_flatpak_without_a_remote_reports_the_missing_dependency(self):
+        with patch.dict(self.functions, {
+            "available": lambda path: path == "/usr/bin/flatpak",
+            "probe": Mock(return_value=""),
+        }), patch("sys.stdout", new=io.StringIO()) as output:
+            caps = self.helper["capabilities"]()
+            self.assertTrue(caps["flatpak"])
+            self.assertFalse(caps["flathub"])
+            self.assertEqual(self.helper["main"](["run", "en", "install-flatpak", ""]), 1)
+            self.assertIn("no Flathub remote", output.getvalue())
+
+    def test_add_flathub_confirms_and_uses_the_fixed_user_remote(self):
+        args = ["/usr/bin/flatpak", "remote-add", "--user", "--if-not-exists", "flathub",
+                "https://dl.flathub.org/repo/flathub.flatpakrepo"]
+        for answer, tty, should_run in (("", True, True), ("yes", True, True),
+                                        ("continue", True, False), (" NO ", True, False),
+                                        (EOFError(), True, False), ("", False, False)):
+            with (
+                self.subTest(answer=answer, tty=tty),
+                patch.dict(self.functions, {"available": lambda path: path == args[0], "flathub_scope": lambda _scopes: None}),
+                patch("sys.stdin.isatty", return_value=tty),
+                patch("builtins.input", side_effect=[answer, ""]) as prompt,
+                patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run,
+                patch("sys.stdout", new=io.StringIO()),
+            ):
+                self.assertEqual(self.helper["main"](["run", "es", "add-flathub", ""]), 0)
+                if tty:
+                    self.assertIn("[S/n]", prompt.call_args_list[0].args[0])
+                else:
+                    prompt.assert_not_called()
+                if should_run:
+                    run.assert_called_once_with(args, check=False)
+                else:
+                    run.assert_not_called()
+
+    def test_add_flathub_rechecks_the_remote_and_rejects_extra_arguments(self):
+        with (
+            patch.dict(self.functions, {
+                "available": lambda path: path == "/usr/bin/flatpak",
+                "flathub_scope": Mock(side_effect=[None, "--system"]),
+            }),
+            patch("builtins.input", return_value=""),
+            patch("subprocess.run") as run,
+            patch("sys.stdout", new=io.StringIO()),
+        ):
+            self.assertEqual(self.helper["main"](["run", "en", "add-flathub", "--system"]), 2)
+            self.assertEqual(self.helper["main"](["run", "en", "add-flathub", ""]), 1)
+            run.assert_not_called()
+
+    def test_install_actions_report_errors_while_preparing_the_command(self):
+        for action, value, helper in (("install-component", "thunar", "component_command"),
+                                      ("add-flathub", "", "available")):
+            for error, message in ((RuntimeError(), "This action is unavailable."),
+                                   (subprocess.TimeoutExpired("probe", 3), "Could not run the command.")):
+                with (
+                    self.subTest(action=action, error=error),
+                    patch.dict(self.functions, {helper: Mock(side_effect=error)}),
+                    patch("sys.stdout", new=io.StringIO()) as output,
+                    patch("builtins.input", return_value="") as pause,
+                ):
+                    self.assertEqual(self.helper["main"](["run", "en", action, value]), 1)
+                    self.assertIn(message, output.getvalue())
+                    self.assertIn("Failed (code 1). Press Enter to close.", output.getvalue())
+                    pause.assert_called_once_with()
 
     def test_aur_no_matches_and_helper_failures_are_distinct(self):
         catalog = self.helper["aur_catalog"]
@@ -410,7 +502,7 @@ class PackageMenuTests(unittest.TestCase):
                 (["Editor", url], "Ya existe un acceso", "A shortcut already exists"),
             ):
                 for language, message in (("es", spanish), ("en", english)):
-                    with self.subTest(inputs=inputs, language=language), patch("builtins.input", side_effect=inputs), \
+                    with self.subTest(inputs=inputs, language=language), patch("builtins.input", side_effect=[*inputs, ""]), \
                             patch("sys.stdout", new=io.StringIO()) as output:
                         self.assertEqual(self.helper["main"](["run", language, "install-web-apps", ""]), 1)
                         self.assertIn(message, output.getvalue())
@@ -421,12 +513,12 @@ class PackageMenuTests(unittest.TestCase):
         }), patch("subprocess.run") as run, patch("sys.stdout", new=io.StringIO()) as output:
             name, url = "Editor", "https://example.org/"
             args = self.helper["web_app_command"](True, name, url)
-            for answer, count in (("", 0), ("s", 1)):
+            for answer, count in (("n", 0), ("", 1)):
                 with patch("builtins.input", side_effect=[name, url, answer]) as prompt:
                     run.return_value = SimpleNamespace(returncode=0)
-                    self.assertEqual(self.helper["execute"]("install-web-apps", ""), 0)
+                    self.assertEqual(self.helper["execute"]("install-web-apps", ""), 0 if count else None)
                     self.assertEqual(run.call_count, count)
-                    self.assertIn("[s/N]", prompt.call_args.args[0])
+                    self.assertIn("[S/n]", prompt.call_args.args[0])
             run.assert_called_once_with(args, check=False)
             self.assertIn(url, output.getvalue())
 
@@ -435,7 +527,7 @@ class PackageMenuTests(unittest.TestCase):
             with patch.dict(self.functions, {"pick_rows": Mock(return_value=list(removal))}), \
                     patch("builtins.input", side_effect=["n", "s"]):
                 run.reset_mock()
-                self.assertEqual(self.helper["execute"]("remove-web-apps", ""), 0)
+                self.assertIsNone(self.helper["execute"]("remove-web-apps", ""))
                 run.assert_not_called()
                 self.assertEqual(self.helper["execute"]("remove-web-apps", ""), 0)
                 run.assert_called_once_with(next(iter(removal.values()))[0], check=False)
@@ -557,7 +649,7 @@ class PackageMenuTests(unittest.TestCase):
                 ("symlink to other-writable directory", str(root), 0o702, 0o700, False),
                 ("group-writable file", str(binary.parent), 0o700, 0o720, False),
             )
-            with chdir(root), patch.dict(self.functions, {"BTOP": str(root / "missing")}), \
+            with chdir(root), patch.dict(self.functions, {"BTOP": str(root / "missing"), "package_context": lambda _installing: None}), \
                     patch("os.stat", side_effect=fixture_stat):
                 for case, path, directory_mode, file_mode, launches in cases:
                     with self.subTest(case=case), patch.dict(os.environ, {"PATH": path}), \
@@ -593,15 +685,35 @@ class PackageMenuTests(unittest.TestCase):
                 self.assertEqual(self.helper["execute"]("task-manager", ""), 1)
                 self.assertEqual(output.getvalue().strip(), self.functions["t"](f"startmenu.{message}"))
 
-    def test_task_manager_reports_missing_btop(self):
+    def test_task_manager_offers_to_install_missing_btop(self):
+        for outcome in (None, 1):
+            install = Mock(return_value=outcome)
+            with self.subTest(outcome=outcome), patch.dict(self.functions, {
+                "BTOP": "/nonexistent/btop", "execute": install,
+            }), patch("shutil.which", return_value=None), patch("subprocess.run") as run:
+                self.assertEqual(self.helper["execute_task_manager"](), outcome)
+            install.assert_called_once_with("install-component", "btop")
+            run.assert_not_called()
+
+    def test_task_manager_runs_btop_after_a_successful_install(self):
         with patch.dict(self.functions, {
-            "BTOP": "/nonexistent/btop",
-            "package_context": Mock(side_effect=AssertionError("unexpected package manager lookup")),
-        }), patch("shutil.which", return_value=None), \
-                patch("sys.stdout", new=io.StringIO()) as output, patch("subprocess.run") as run:
-            self.assertEqual(self.helper["execute"]("task-manager", ""), 1)
-        self.assertEqual(output.getvalue().strip(), self.functions["t"]("startmenu.btop_missing"))
-        run.assert_not_called()
+            "execute": Mock(return_value=0), "task_manager_binary": Mock(side_effect=[None, "/usr/bin/btop"]),
+        }), patch("subprocess.run", return_value=Mock(returncode=0)) as run:
+            self.assertEqual(self.helper["execute_task_manager"](), 0)
+        run.assert_called_once_with(["/usr/bin/btop"], check=False)
+
+    def test_terminal_closing_messages(self):
+        finish = self.helper["finish_terminal"]
+        t = self.functions["t"]
+        for result, message, expected in ((None, "startmenu.terminal_cancelled", 0),
+                                          (0, "startmenu.terminal_completed", 0),
+                                          (3, "startmenu.terminal_error", 3)):
+            with self.subTest(result=result), patch("builtins.input", return_value="") as wait, \
+                    patch("sys.stdout", new=io.StringIO()) as output:
+                self.assertEqual(finish(result), expected)
+            self.assertEqual(output.getvalue().strip(), t(message, code=result))
+            self.assertEqual(wait.called, result is not None)
+        self.assertIn("Enter", t("startmenu.terminal_completed"))
 
     def test_packages_recheck_database_after_terminal_confirmation(self):
         with patch.dict(self.functions, {
@@ -638,7 +750,8 @@ class PackageMenuTests(unittest.TestCase):
             self.assertTrue(catalog()["umu-launcher"])
             self.assertTrue(fedora["proton-ge"][0][-1].endswith(".Proton-GE//stable"))
             context.return_value = ARCH
-            arch = catalog()
+            with patch.dict(self.functions, {"available": lambda path: path != "/usr/bin/umu-run"}):
+                arch = catalog()
             self.assertTrue(arch["lutris"])
             self.assertIsNone(arch["umu-launcher"])
             self.assertIsNone(arch["run-exe"])
@@ -680,12 +793,50 @@ class PackageMenuTests(unittest.TestCase):
 
     def test_proton_ge_requires_its_own_consent_and_the_general_confirmation(self):
         args = ["/usr/bin/flatpak", "install", "--user", "flathub", "steam-proton-extension"]
-        for answers, call_count in ((["n"], 0), (["s", "n"], 0), (["s", "y"], 1)):
-            with self.subTest(answers=answers), patch.dict(self.functions, {
-                "gaming_catalog": lambda _action: {"proton-ge": (args, "startmenu.source_flathub")},
-            }), patch("builtins.input", side_effect=answers) as confirm, patch("sys.stdout", new=io.StringIO()) as output, \
-                    patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
-                self.assertEqual(self.helper["execute"]("proton-ge", ""), 0)
-                self.assertEqual(run.call_count, call_count)
-                self.assertIn("no oficial", confirm.call_args_list[0].args[0])
+        cases = ((["n"], True, False), ([EOFError()], True, False), (["", "NO"], True, False),
+                 (["", EOFError()], True, False), (["", ""], True, True),
+                 (["continuar"], True, False), (["sí", "continuar"], True, False),
+                 (["sí", "yes"], True, True), ([], False, False))
+        for answers, tty, should_run in cases:
+            with (
+                self.subTest(answers=answers, tty=tty),
+                patch.dict(self.functions, {"gaming_catalog": lambda _action: {"proton-ge": (args, "startmenu.source_flathub")}}),
+                patch("sys.stdin.isatty", return_value=tty),
+                patch("builtins.input", side_effect=answers) as confirm,
+                patch("sys.stdout", new=io.StringIO()) as output,
+                patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run,
+            ):
+                self.assertEqual(self.helper["execute"]("proton-ge", ""), 0 if should_run else None)
+                self.assertEqual(run.call_count, int(should_run))
+                self.assertEqual(confirm.call_count, len(answers))
+                if tty:
+                    self.assertIn("no oficial", confirm.call_args_list[0].args[0])
                 self.assertIn("comunitaria", output.getvalue())
+
+    def test_windows_program_confirmation(self):
+        target = Path(self.enterContext(tempfile.TemporaryDirectory())) / "example.exe"
+        target.touch()
+        args = ["/usr/bin/env", "PROTONPATH=UMU-Proton", "/usr/bin/umu-run"]
+        for answer, tty, should_run in (("", True, True), ("s", True, True),
+                                        ("continuar", True, False), ("no", True, False),
+                                        (EOFError(), True, False), ("", False, False)):
+            with (
+                self.subTest(answer=answer, tty=tty),
+                patch.dict(self.functions, {
+                    "gaming_catalog": lambda _action: {"run-exe": (args, "startmenu.source_umu")},
+                    "select_executable": lambda: str(target),
+                }),
+                patch("sys.stdin.isatty", return_value=tty),
+                patch("builtins.input", side_effect=[answer]) as confirm,
+                patch("sys.stdout", new=io.StringIO()),
+                patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run,
+            ):
+                self.assertEqual(self.helper["execute"]("run-exe", ""), 0 if should_run else None)
+                if tty:
+                    confirm.assert_called_once_with("¿Continuar? [S/n] ")
+                else:
+                    confirm.assert_not_called()
+                if should_run:
+                    run.assert_called_once_with([*args, str(target)], check=False)
+                else:
+                    run.assert_not_called()

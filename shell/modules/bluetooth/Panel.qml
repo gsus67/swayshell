@@ -23,10 +23,15 @@ Item {
             id: contents
             width: parent.width
             spacing: Theme.spacing
-            IconButton {
-                label: panel.monitor && panel.monitor.powered ? I18n.t("bluetooth.disable") : I18n.t("bluetooth.enable")
-                interactive: !!panel.monitor && panel.monitor.available && !panel.monitor.busy
-                onClicked: panel.monitor.setPower()
+            ListRow {
+                width: parent.width
+                label: I18n.t("module.bluetooth.name")
+                icon: Icons.glyph("bluetooth")
+                switchVisible: true
+                switchChecked: !!panel.monitor?.powered
+                switchInteractive: !!panel.monitor?.available && !panel.monitor.busy
+                unavailable: !switchInteractive
+                onSwitchRequested: panel.monitor.setPower()
             }
             ListRow { width: parent.width; label: I18n.t("bluetooth.paired"); detail: panel.monitor && panel.monitor.busy ? "…" : "" }
             Repeater {

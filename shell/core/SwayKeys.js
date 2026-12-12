@@ -84,11 +84,12 @@ function parseBinding(text) {
     if (!head) return null;
     let rest = head[2];
     const flags = [];
-    let flag = /^(--[a-z-]+)\s+(.*)$/.exec(rest);
+    const flagPattern = /^(--[a-z-]+(?:=\S+)?)\s+(.*)$/;
+    let flag = flagPattern.exec(rest);
     while (flag) {
         flags.push(flag[1]);
         rest = flag[2];
-        flag = /^(--[a-z-]+)\s+(.*)$/.exec(rest);
+        flag = flagPattern.exec(rest);
     }
     const combo = /^(\S+)(?:\s+(.+))?$/.exec(rest);
     if (!combo) return null;
@@ -98,7 +99,8 @@ function parseBinding(text) {
 }
 
 function sameBindingFlags(a, b) {
-    return SWAY_BINDING_FLAGS.every(flag => a.includes(flag) === b.includes(flag));
+    return SWAY_BINDING_FLAGS.every(flag => a.includes(flag) === b.includes(flag))
+        && a.find(flag => flag.startsWith("--input-device=")) === b.find(flag => flag.startsWith("--input-device="));
 }
 
 function matchesOrigin(binding, override) {
@@ -155,6 +157,30 @@ function parseConfig(text) {
 
 function bindingTitle(binding, variables) {
     return swayExpand(binding.command, variables || {});
+}
+
+function shortcutAction(expanded) {
+    const exec = /^exec\s+(?:--no-startup-id\s+)?(?:["']?(?:[^\s"']*\/))?([^\s"']+)/.exec(expanded);
+    if (exec) {
+        if (exec[1] === "swayshellctl" && expanded.slice(exec[0].length).trim() === "files")
+            return "files";
+        return ({
+            foot: "terminal", footclient: "terminal", alacritty: "terminal", kitty: "terminal",
+            wezterm: "terminal", "xdg-terminal-exec": "terminal", ghostty: "terminal",
+            thunar: "files", nautilus: "files", dolphin: "files", pcmanfm: "files",
+            firefox: "browser", chromium: "browser", "google-chrome-stable": "browser", brave: "browser",
+            wofi: "launcher", fuzzel: "launcher", bemenu: "launcher", "bemenu-run": "launcher",
+            swaylock: "lock", grim: "screenshot"
+        })[exec[1]] || "";
+    }
+    if (/^workspace\s/.test(expanded)) return "workspace";
+    if (/^move\s+(?:container\s+)?to\s+workspace\s/.test(expanded)) return "move_workspace";
+    if (/^focus\s/.test(expanded)) return "focus";
+    if (/^move\s/.test(expanded)) return "move";
+    if (/^fullscreen(?:\s|$)/.test(expanded)) return "fullscreen";
+    if (/^floating\s+toggle$/.test(expanded)) return "floating";
+    if (/^mode\s/.test(expanded)) return "mode";
+    return /^(kill|reload|exit)$/.test(expanded) ? expanded : "";
 }
 
 // Modo y combinación no vacíos; no se pueden reasignar bindcode ni bindings sin combinación.

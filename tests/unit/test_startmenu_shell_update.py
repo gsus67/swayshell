@@ -17,6 +17,7 @@ from swayshell.i18n import using_language
 @unittest.skipUnless(Path("/usr/bin/git").is_file(), "Git is required")
 class ShellUpdateTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("sys.stdin.isatty", return_value=True))
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.upstream = self.root / "upstream"
         self.clone = self.root / "installed checkout"
@@ -65,7 +66,7 @@ class ShellUpdateTests(unittest.TestCase):
         self.git(self.upstream, "add", "--", "bin/swayshellctl")
         return self.add_commit(self.upstream, "new", "describe the change")
 
-    def run_update(self, answer="", *, language="en"):
+    def run_update(self, answer="n", *, language="en"):
         self.calls.clear()
         with using_language(language), patch("sys.stdout", new=io.StringIO()) as output, \
                 patch("builtins.input", return_value=answer) as prompt:
@@ -74,7 +75,7 @@ class ShellUpdateTests(unittest.TestCase):
 
     def test_preview_decline_then_fast_forward_and_restart(self):
         latest = self.newer_version()
-        for answer, language, confirmation in (("", "en", "[y/N]"), ("s", "es", "[s/N]")):
+        for answer, language, confirmation in (("n", "en", "[Y/n]"), ("", "es", "[S/n]")):
             with self.subTest(answer=answer):
                 status, output, prompt = self.run_update(answer, language=language)
                 self.assertEqual(status, 0, output)
@@ -82,8 +83,8 @@ class ShellUpdateTests(unittest.TestCase):
                              "merge --ff-only --no-overwrite-ignore --"):
                     self.assertIn(part, output)
                 self.assertIn(confirmation, prompt.call_args.args[0])
-                self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), latest if answer else self.original)
-                self.assertEqual(self.actions.exists(), bool(answer))
+                self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), latest if not answer else self.original)
+                self.assertEqual(self.actions.exists(), not answer)
         self.assertEqual(self.actions.read_text(), "apply\nrestart\n")
         self.assertEqual([args[1:] for args in self.calls if args[0] == str(self.cli)], [["apply"], ["restart"]])
 

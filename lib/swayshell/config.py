@@ -19,6 +19,7 @@ from .i18n import DEFAULT_LANGUAGE, normalize_language, t, using_language
 
 
 SECTIONS = ("left", "center-left", "center", "center-right", "right")
+RETIRED_MODULES = {"about", "settings"}
 ID_PATTERN = re.compile(r"[a-z][a-z0-9-]{0,63}")
 COLOR_PATTERN = re.compile(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?")
 RGB_PATTERN = re.compile(r"#[0-9a-fA-F]{6}")
@@ -26,7 +27,7 @@ TOML_COLOR_LINE = re.compile(
     r"""[ \t]*([a-zA-Z0-9_-]+)[ \t]*=[ \t]*(['"])(#[0-9a-fA-F]{6})\2[ \t]*(?:#[^\r]*)?\r?"""
 )
 DEFAULT_THEME = "catppuccin-mocha"
-THEME_SOURCES = ("swayshell", "omarchy", "builtin")
+THEME_SOURCES = ("swayshell", "builtin")
 APPEARANCE_KEYS = ("panelMode", "accent", "theme.source", "style", "background.mode", "background.color", "groups")
 PANEL_MODES = ("dark", "light")
 ICON_SETS = ("auto", "unicode", "nerd")
@@ -208,13 +209,6 @@ def omarchy_palette_paths():
 def palette_overrides(source, config_dir):
     if source == "builtin":
         return {}
-    if source == "omarchy":
-        for path in omarchy_palette_paths():
-            colors = parse_palette_toml(palette_text(path))
-            overrides = {role: colors[key] for key, role in OMARCHY_PALETTE_KEYS.items() if key in colors}
-            if overrides:
-                return overrides
-        return {}
     try:
         colors = json.loads(palette_text(config_dir / "theme.json"))
     except (ValueError, RecursionError):
@@ -278,7 +272,37 @@ def change_appearance(raw, fields):
     return changed
 
 
+def retire_bar_modules(data):
+    """Remove retired module overrides and placements while preserving unrelated settings."""
+    if not isinstance(data, dict):
+        return data
+
+    def clean_groups(groups):
+        if not isinstance(groups, list):
+            return groups
+        result = []
+        for group in groups:
+            if isinstance(group, list):
+                kept = [item for item in group if item not in tuple(RETIRED_MODULES)]
+                if group and not kept:
+                    continue
+                result.append(kept)
+            else:
+                result.append(group)
+        return result
+
+    cleaned = dict(data)
+    if isinstance(data.get("modules"), dict):
+        cleaned["modules"] = {key: value for key, value in data["modules"].items() if key not in RETIRED_MODULES}
+    if isinstance(data.get("layout"), dict):
+        cleaned["layout"] = {key: clean_groups(value) for key, value in data["layout"].items()}
+    if isinstance(data.get("bar"), dict) and "groups" in data["bar"]:
+        cleaned["bar"] = {**data["bar"], "groups": clean_groups(data["bar"]["groups"])}
+    return data if cleaned == data else cleaned
+
+
 def validate_config(data, defaults=None):
+    data = retire_bar_modules(data)
     data = object_fields(data, {"version", "lang", "theme", "bar", "layout", "modules"}, "config")
     if type(data.get("version", 1)) is not int or data.get("version", 1) != 1:
         raise ConfigError(t("config.version"))
@@ -288,6 +312,8 @@ def validate_config(data, defaults=None):
     if isinstance(theme, dict):
         theme = object_fields(theme, {"source"}, "theme")
         source = theme.get("source", "swayshell")
+        if source == "omarchy":  # origen retirado: migra al fichero de swayshell
+            source = "swayshell"
         if source not in THEME_SOURCES:
             raise ConfigError(t("config.theme_source"))
         theme = {"source": source}
