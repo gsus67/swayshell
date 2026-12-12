@@ -51,7 +51,7 @@ def confirm(key, **args):
         return False
     try:
         answer = input(t(key, **args) + " ").strip().casefold()
-    except EOFError:
+    except (EOFError, KeyboardInterrupt):
         return False
     return answer in {"", "s", "si", "sí", "y", "yes"}
 
