@@ -101,6 +101,75 @@ class NetworkPanelModelTests(unittest.TestCase):
             with self.subTest(uuid=uuid, cfg=cfg):
                 self.assertEqual(self.call("ipv4Plan", uuid, cfg), [])
 
+    def test_global_dns_plan_modes_and_active_reactivation(self):
+        wifi_uuid = UUID
+        wired_uuid = "11111111-1111-2222-3333-444444444444"
+        saved = [
+            {"name": "cafe", "uuid": wifi_uuid, "type": "802-11-wireless"},
+            {"name": "Wired connection 1", "uuid": wired_uuid, "type": "802-3-ethernet"},
+        ]
+        self.assertEqual(self.call("globalDnsPlan", saved, "dhcp", "", wifi_uuid + "\n"), [
+            ["connection", "modify", "uuid", wifi_uuid, "ipv4.dns", "", "ipv4.ignore-auto-dns", "no"],
+            ["connection", "modify", "uuid", wired_uuid, "ipv4.dns", "", "ipv4.ignore-auto-dns", "no"],
+            ["connection", "up", "uuid", wifi_uuid],
+        ])
+        self.assertEqual(self.call("globalDnsPlan", saved, "cloudflare", "", wired_uuid + "\n"), [
+            ["connection", "modify", "uuid", wifi_uuid, "ipv4.dns", "1.1.1.1,1.0.0.1", "ipv4.ignore-auto-dns", "yes"],
+            ["connection", "modify", "uuid", wired_uuid, "ipv4.dns", "1.1.1.1,1.0.0.1", "ipv4.ignore-auto-dns", "yes"],
+            ["connection", "up", "uuid", wired_uuid],
+        ])
+        self.assertEqual(self.call("globalDnsPlan", saved, "google", "", ""), [
+            ["connection", "modify", "uuid", wifi_uuid, "ipv4.dns", "8.8.8.8,8.8.4.4", "ipv4.ignore-auto-dns", "yes"],
+            ["connection", "modify", "uuid", wired_uuid, "ipv4.dns", "8.8.8.8,8.8.4.4", "ipv4.ignore-auto-dns", "yes"],
+        ])
+        self.assertEqual(self.call("globalDnsPlan", saved, "custom", "9.9.9.9, 149.112.112.112", [wifi_uuid, wired_uuid]), [
+            ["connection", "modify", "uuid", wifi_uuid, "ipv4.dns", "9.9.9.9,149.112.112.112", "ipv4.ignore-auto-dns", "yes"],
+            ["connection", "modify", "uuid", wired_uuid, "ipv4.dns", "9.9.9.9,149.112.112.112", "ipv4.ignore-auto-dns", "yes"],
+            ["connection", "up", "uuid", wifi_uuid],
+            ["connection", "up", "uuid", wired_uuid],
+        ])
+
+    def test_global_dns_plan_rejects_invalid_mode_or_custom_dns(self):
+        saved = [{"name": "cafe", "uuid": UUID}]
+        cases = [
+            ("custom", ""),
+            ("custom", "   "),
+            ("custom", "999.1.1.1"),
+            ("custom", "1.1.1.1; reboot"),
+            ("custom", "1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4 9.9.9.9"),
+            ("custom", None),
+            ("unknown", ""),
+            ("toString", ""),
+            ("", ""),
+            (None, ""),
+        ]
+        for mode, custom in cases:
+            with self.subTest(mode=mode, custom=custom):
+                self.assertEqual(self.call("globalDnsPlan", saved, mode, custom, UUID + "\n"), [])
+        self.assertEqual(self.call("globalDnsPlan", [], "cloudflare", "", UUID + "\n"), [])
+        self.assertEqual(self.call("globalDnsPlan", None, "cloudflare", "", UUID + "\n"), [])
+
+    def test_global_dns_plan_excludes_swayshell_hotspot(self):
+        hotspot_uuid = "bbbbbbbb-1111-2222-3333-444444444444"
+        wired_uuid = "eeeeeeee-1111-2222-3333-444444444444"
+        active = "\n".join([UUID, hotspot_uuid]) + "\n"
+        mixed = [
+            {"name": "swayshell-hotspot", "uuid": hotspot_uuid},
+            {"name": "bad", "uuid": "--ask"},
+            {"name": "cafe", "uuid": UUID},
+            {"name": "cafe-dup", "uuid": UUID},
+            {"name": "eth", "uuid": wired_uuid},
+        ]
+        self.assertEqual(self.call("globalDnsPlan", mixed, "cloudflare", "", active), [
+            ["connection", "modify", "uuid", UUID, "ipv4.dns", "1.1.1.1,1.0.0.1", "ipv4.ignore-auto-dns", "yes"],
+            ["connection", "modify", "uuid", wired_uuid, "ipv4.dns", "1.1.1.1,1.0.0.1", "ipv4.ignore-auto-dns", "yes"],
+            ["connection", "up", "uuid", UUID],
+        ])
+        only_hotspot = [
+            {"name": "swayshell-hotspot", "uuid": hotspot_uuid},
+        ]
+        self.assertEqual(self.call("globalDnsPlan", only_hotspot, "dhcp", "", active), [])
+
     def test_hotspot_plan_and_qr_and_copy_keep_password_out_of_arguments(self):
         sample = " fake: \\ wifi= "
         plan = self.call("hotspotPlan", "wlan0", "SwayShell", sample)

@@ -586,6 +586,13 @@ por otro. Un formulario intacto no aplica cambios. La shell comprueba si el
 UUID está activo antes y después de guardar los cambios. Solo entonces ejecuta
 `nmcli connection up uuid <UUID>`.
 
+**DNS para todas las conexiones** (sección común en `shell/modules/network/Panel.qml`,
+visible en todas las pestañas): ofrece DHCP, Cloudflare, Google o Personalizado
+(hasta 4 IPv4, con la misma validación `dnsServers`/`validIpv4`). `globalDnsPlan`
+en `NetworkModel.js` genera las listas fijas de argumentos `nmcli` para actualizar
+todos los perfiles guardados de Wi-Fi y Cableado (excluyendo el hotspot de
+swayshell) y reactivar solo las conexiones activas.
+
 ```qml
 import qs.core
 
