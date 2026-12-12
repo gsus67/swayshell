@@ -867,7 +867,7 @@ ShellRoot {
                 "DHCP", "Cloudflare", "Google", "Personalizado", "Wi-Fi", "Hotspot", "Cableado",
                 "Wired", "Sin perfil guardado para el cable. Conéctalo primero.",
             ])
-            self.assertEqual(len(actual["metrics"]), 8)
+            self.assertEqual(len(actual["metrics"]), 10)
             metrics = {metric["key"]: metric for metric in actual["metrics"]}
             self.assertEqual(metrics["network.stat_address"]["value"], "192.0.2.10")
             self.assertEqual(metrics["network.active_gateway"]["value"], "192.0.2.1")

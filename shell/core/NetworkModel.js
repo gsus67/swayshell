@@ -268,6 +268,8 @@ function trafficSample(previous, counters, time) {
         txRate: validDelta ? (counters.tx - previous.tx) / elapsed : null};
 }
 
+var PING_WINDOW_SIZE = 20;
+
 function pingSample(text) {
     const loss = /(?:^|, )([\d.]+)% packet loss/m.exec(text);
     const latency = /rtt min\/avg\/max\/[a-z]+ = [\d.]+\/([\d.]+)\//.exec(text);
@@ -277,9 +279,121 @@ function pingSample(text) {
         ? {loss: percent, latency: Number.isFinite(ms) ? ms : null} : null;
 }
 
-function pingArgs(ifname, address) {
-    return validIfname(ifname) && validIpv4(address)
-        ? ["/usr/bin/ping", "-4", "-n", "-I", ifname, "-c", "3", "-W", "1", "-w", "4", address] : [];
+function pingWindow(previous, sample, limit) {
+    const size = Number.isInteger(limit) && limit >= 1 && limit <= 100 ? limit : PING_WINDOW_SIZE;
+    const history = previous && Array.isArray(previous.samples) ? previous.samples : [];
+    if (!sample || typeof sample !== "object"
+            || !Number.isFinite(sample.loss) || sample.loss < 0 || sample.loss > 100)
+        return previous && history.length ? previous : null;
+    const latency = typeof sample.latency === "number" && Number.isFinite(sample.latency) && sample.latency >= 0
+        ? sample.latency : null;
+    const samples = history.concat([{loss: sample.loss, latency}]).slice(-size);
+    let lossSum = 0;
+    let latencySum = 0;
+    let latencyCount = 0;
+    for (let i = 0; i < samples.length; ++i) {
+        lossSum += samples[i].loss;
+        if (samples[i].latency !== null) {
+            latencySum += samples[i].latency;
+            ++latencyCount;
+        }
+    }
+    return {
+        samples,
+        loss: lossSum / samples.length,
+        latency: latencyCount ? latencySum / latencyCount : null
+    };
+}
+
+function pingArgs(ifname, address, count, deadline) {
+    if (!validIfname(ifname) || !validIpv4(address))
+        return [];
+    const packets = count === undefined ? 3 : count;
+    const wait = deadline === undefined ? packets + 1 : deadline;
+    if (!Number.isInteger(packets) || packets < 1 || packets > 10
+            || !Number.isInteger(wait) || wait < 1 || wait > 15)
+        return [];
+    return ["/usr/bin/ping", "-4", "-n", "-I", ifname, "-c", String(packets), "-W", "1", "-w", String(wait), address];
+}
+
+var SPEED_DOWNLOAD_BYTES = 25000000;
+var SPEED_UPLOAD_BYTES = 5000000;
+var SPEED_TIMEOUT_SECONDS = 10;
+
+function speedArgs(ifname, direction, bytes, maxTime) {
+    if (!validIfname(ifname) || (direction !== "download" && direction !== "upload"))
+        return [];
+    const size = bytes === undefined
+        ? (direction === "download" ? SPEED_DOWNLOAD_BYTES : SPEED_UPLOAD_BYTES) : bytes;
+    const timeout = maxTime === undefined ? SPEED_TIMEOUT_SECONDS : maxTime;
+    if (!Number.isInteger(size) || size < 1 || size > 100000000
+            || !Number.isInteger(timeout) || timeout < 1 || timeout > 30)
+        return [];
+    const base = ["/usr/bin/curl", "-q", "-4", "--interface", "if!" + ifname,
+                  "--noproxy", "*", "--proto", "=https",
+                  "--max-time", String(timeout),
+                  "-sS", "-f", "-o", "/dev/null", "-w"];
+    if (direction === "download")
+        return base.concat(["%{speed_download}", "https://speed.cloudflare.com/__down?bytes=" + String(size)]);
+    return base.concat(["%{speed_upload}", "-X", "POST", "--data-binary", "@-",
+                        "https://speed.cloudflare.com/__up"]);
+}
+
+function speedSample(text) {
+    if (typeof text !== "string")
+        return null;
+    const trimmed = text.trim();
+    if (!/^\d+(?:\.\d+)?$/.test(trimmed))
+        return null;
+    const bytesPerSec = Number(trimmed);
+    return Number.isFinite(bytesPerSec) && bytesPerSec >= 0 ? bytesPerSec : null;
+}
+
+function activePingResult(internetResult, routerResult, liveWindow) {
+    return internetResult || routerResult || liveWindow || null;
+}
+
+function formatAmount(value, rate) {
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
+        return "";
+    const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+    let scaled = value;
+    let index = 0;
+    while (index < units.length - 1 && Number(scaled.toFixed(index ? 1 : 0)) >= 1024) {
+        scaled /= 1024;
+        ++index;
+    }
+    return scaled.toFixed(index ? 1 : 0) + " " + units[index] + (rate ? "/s" : "");
+}
+
+function formatSpeed(bytesPerSec) {
+    if (typeof bytesPerSec !== "number" || !Number.isFinite(bytesPerSec) || bytesPerSec < 0)
+        return "";
+    return ((bytesPerSec * 8) / 1000000).toFixed(1) + " Mbit/s";
+}
+
+function formatTraffic(sample, field, rate) {
+    if (!sample || typeof sample !== "object" || !Object.prototype.hasOwnProperty.call(sample, field))
+        return "";
+    return formatAmount(sample[field], rate);
+}
+
+function formatLatency(result) {
+    if (!result || typeof result !== "object")
+        return "";
+    const latency = result.latency;
+    if (typeof latency !== "number" || !Number.isFinite(latency) || latency < 0)
+        return "";
+    return latency.toFixed(1) + " ms";
+}
+
+function formatLoss(result) {
+    if (!result || typeof result !== "object")
+        return "";
+    const loss = result.loss;
+    if (typeof loss !== "number" || !Number.isFinite(loss) || loss < 0 || loss > 100)
+        return "";
+    return loss.toFixed(0) + "%";
 }
 
 // Fixed nmcli argv lists to apply one DNS mode to saved Wi-Fi/Ethernet profiles
