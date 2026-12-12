@@ -61,6 +61,7 @@ FocusScope {
     readonly property var installGames: [
         item("steam", "startmenu.game_steam", "steam", "Steam"),
         ...(nativeInstaller ? [item("lutris", "startmenu.game_lutris", "lutris", "Lutris")] : []),
+        item("battlenet", "startmenu.game_battlenet", "gamepad", "Battle.net Blizzard Lutris"),
         item("proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE")
     ]
     readonly property var choices: ({
@@ -394,6 +395,11 @@ FocusScope {
 
     function unavailableReason(entry: var): string {
         const level = entry.page ?? page;
+        if (entry.id === "battlenet" && (level === "gaming" || level === "install-gaming")) {
+            if (maintenance.loading) return "startmenu.maintenance_loading";
+            if (!maintenanceData.lutris) return "startmenu.lutris_missing";
+            return maintenanceData.foot ? "" : "startmenu.foot_missing";
+        }
         if (["install", "install-flatpak", "install-gaming", "install-messaging", "ai", "compatibility", "gaming"].includes(level))
             return "";
         if (entry.id === "thispc" || entry.id === "task-manager") {

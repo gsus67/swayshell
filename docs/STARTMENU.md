@@ -337,6 +337,10 @@ iniciar pueden necesitar que las vuelvas a abrir.
   `.flatpakref` de [Flathub](https://flathub.org/apps/com.valvesoftware.Steam),
   sin requerir que el remoto esté configurado de antemano.
 - **Lutris** se instala desde los repositorios estables verificados del gestor.
+- **Battle.net (Lutris)** ejecuta `lutris lutris:battlenet` sin `sudo` tras
+  confirmar en el terminal flotante para usar el script oficial de `lutris.net`
+  con el instalador oficial de Blizzard. Si falta Lutris, la entrada permanece
+  visible atenuada e indica cómo instalarlo.
 - **Proton-GE (Steam)** está disponible en Gaming y en Compatibilidad. El
   terminal ofrece instalar Steam y preparar Flathub si hacen falta. El
   complemento se instala en el mismo ámbito de Flatpak que Steam. El terminal
