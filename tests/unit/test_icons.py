@@ -73,6 +73,7 @@ class IconTests(unittest.TestCase):
             ("unicode", "Cascadia Mono NF", ["Noto Sans Symbols 2"], False, "Noto Sans Symbols 2"),
             # No Nerd family: both auto and nerd degrade to Unicode.
             ("auto", "", ["DejaVu Sans", "Noto Sans Symbols 2"], False, "DejaVu Sans"),
+            ("auto", "", ["DejaVu Sans"], False, "DejaVu Sans"),
             ("nerd", "", ["Noto Sans Symbols 2"], False, "Noto Sans Symbols 2"),
             ("auto", "", ["Symbola"], False, "Symbola"),
             ("auto", "", ["omarchy", "Liberation Sans"], False, "sans-serif"),

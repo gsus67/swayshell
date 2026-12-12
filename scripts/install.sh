@@ -101,6 +101,9 @@ has_font() {
                 symbols)
                     if [[ $family == "Noto Sans Symbols 2" || $family == "Symbola" ]]; then return 0; fi
                     ;;
+                dejavu)
+                    if [[ $family == "DejaVu Sans" ]]; then return 0; fi
+                    ;;
             esac
         done
     done < <(fc-list -f '%{family}\n' 2>/dev/null)
@@ -110,9 +113,9 @@ has_font() {
 available() {
     case $1 in
         python3) [[ -n $translator ]] ;;
-        fonts) has_font nerd && has_font symbols ;;
+        fonts) has_font nerd && { has_font symbols || has_font dejavu; } ;;
         nerd-font) has_font nerd ;;
-        symbols-font) has_font symbols ;;
+        symbols-font) has_font symbols || { has_font nerd && has_font dejavu; } ;;
         chromium)
             local browser
             for browser in chromium chromium-browser google-chrome google-chrome-stable google-chrome-beta \

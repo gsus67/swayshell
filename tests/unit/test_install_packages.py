@@ -360,7 +360,8 @@ class InstallerPackagesTests(unittest.TestCase):
                      "mousepad", "imv", "mpv", "xdg-mime"):
             self.stub(name)
         for installed in (("Cascadia Mono NF", "Noto Sans Symbols 2"),
-                          ("Cascadia Mono NF,Cascadia Mono NF SemiBold", "Symbola")):
+                          ("Cascadia Mono NF,Cascadia Mono NF SemiBold", "Symbola"),
+                          ("Cascadia Mono NF", "DejaVu Sans")):
             with self.subTest(installed=installed):
                 self.stub_fonts(*installed)
                 result = self.install("--yes", "--dry-run")
@@ -377,6 +378,10 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertEqual(only_symbols.returncode, 0, only_symbols.stderr)
         self.assertIn("install google-noto-sans-symbols-2-fonts", only_symbols.stderr)
         self.assertNotIn("cascadia-mono-nf-fonts", only_symbols.stderr)
+        self.stub_fonts("DejaVu Sans")
+        without_nerd = self.install("--yes", "--dry-run")
+        self.assertEqual(without_nerd.returncode, 0, without_nerd.stderr)
+        self.assertIn("install cascadia-mono-nf-fonts google-noto-sans-symbols-2-fonts", without_nerd.stderr)
 
     def test_optional_btop_accepts_enter_from_tty(self):
         self.floating_terminal()
