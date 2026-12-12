@@ -428,9 +428,11 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   el proceso propio activo. Se usa `wlsunset -d 0` para la duración de transición;
   su funcionamiento real no se ha verificado en un compositor con salida gamma.
   Un fallo retrasa el próximo arranque entre 30 y 300 segundos.
-- `power` ofrece Bloquear (`/usr/bin/loginctl lock-session`), Suspender
-  (`/usr/bin/systemctl suspend`), Reiniciar (`/usr/bin/systemctl reboot`) y
-  Apagar (`/usr/bin/systemctl poweroff`). Cerrar sesión usa
+- `power` ofrece Bloquear, que ejecuta `swaylock -f` en una unidad transitoria
+  de systemd de usuario y termina correctamente si `swaylock` ya está activo
+  para ese usuario. Fondos y el instalador gestionan el listener de `swayidle`
+  en el bloque de Sway. El módulo también ofrece Suspender (`/usr/bin/systemctl suspend`),
+  Reiniciar (`/usr/bin/systemctl reboot`) y Apagar (`/usr/bin/systemctl poweroff`). Cerrar sesión usa
   `I3.dispatch("exit")` de Quickshell. La unidad de usuario pasa a Quickshell
   el socket de Sway como `I3SOCK`.
 - Hibernar aparece si `CanHibernate` de logind devuelve `yes`. El servicio

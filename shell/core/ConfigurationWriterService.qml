@@ -30,17 +30,29 @@ Scope {
             "-p", "RuntimeMaxSec=90s", ...environment, "--",
             Quickshell.shellPath("../bin/swayshellctl"), ...args];
         process.appearance = args[0] === "appearance";
+        process.starting = true;
         process.running = true;
     }
 
     Process {
         id: process
         property bool appearance: false
+        property bool starting: false
         stdinEnabled: false
         stdout: StdioCollector {}
         stderr: StdioCollector { id: diagnostics }
-        onExited: (code, status) => {
-            const success = code === 0 && status === 0;
+
+        onStarted: starting = false
+        onRunningChanged: {
+            // A launch failure stops Process without emitting exited.
+            if (!running && starting) {
+                starting = false;
+                complete(false);
+            }
+        }
+        onExited: (code, status) => complete(code === 0 && status === 0)
+
+        function complete(success: bool): void {
             const warningKey = "cli.sway_colors_failed";
             if (!success)
                 writer.messageKey = appearance ? "startmenu.appearance_failed" : "settings.apply_failed";

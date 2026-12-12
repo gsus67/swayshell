@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.core
 import qs.ui
-import "../about" as About
+import "../../core/SwayKeys.js" as SwayKeys
 import "Search.js" as Search
 
 FocusScope {
@@ -14,6 +14,14 @@ FocusScope {
 
     readonly property var power: services?.power
     readonly property var appearance: services?.appearance
+    readonly property var wallpapers: power?.wallpapers
+    property string wallpaperTarget: "desktop"
+    property string wallpaperMode: "fill"
+    readonly property var wallpaperPages: ({
+        wallpapers: "appearance", "wallpaper-image": "wallpapers", "wallpaper-target": "wallpapers",
+        "wallpaper-mode": "wallpapers", "wallpaper-file": "wallpaper-image", "wallpaper-color": "wallpaper-mode"
+    })
+    readonly property bool wallpaperInput: page === "wallpaper-file" || page === "wallpaper-color"
     readonly property var categories: [
         item("apps", "startmenu.apps", "apps", "Apps Applications", true, 0),
         item("install", "startmenu.install", "download", "Install Packages", true, 1),
@@ -34,11 +42,19 @@ FocusScope {
         item("poweroff", "power.poweroff", "power", "Power off Shutdown")
     ]
     readonly property var maintenanceData: maintenance.data
+    readonly property var defaultRoles: ["browser", "files", "terminal", "editor", "images", "video"]
+    property var defaultEntries: []
+    property var shortcutConfig: ({bindings: [], variables: {}})
+    readonly property var defaultPages: defaultRoles.reduce((all, role) => {
+        const target = "defaults-" + role;
+        all[target] = page === target ? defaultEntries : [];
+        return all;
+    }, {})
     readonly property var messagingApps: ["telegram", "signal", "element", "whatsapp"].map(id =>
         item(id, "startmenu.messaging_" + id, id, id))
     readonly property var choices: ({
         accents: {key: "accent", icon: "palette", options: Theme.accentOptions},
-        source: {key: "theme.source", icon: "theme-source", options: ["swayshell", "omarchy", "builtin"]},
+        source: {key: "theme.source", icon: "theme-source", options: ["swayshell", "builtin"]},
         style: {key: "style", icon: "bar-style", options: ["plano", "gotas"]},
         bgmode: {key: "background.mode", icon: "background-mode", options: ["transparent", "glass", "solid"]},
         bgcolor: {key: "background.color", icon: "background-color", options: ["auto", "black"]}
@@ -61,8 +77,19 @@ FocusScope {
             item("install-packages", "startmenu.packages", "package", "Official Packages dnf pacman"),
             item("install-web-apps", "startmenu.web_apps", "web", "Web apps"),
             item("install-flatpak", "startmenu.flatpak", "flatpak", "Flatpak Flathub"),
+            ...(maintenanceData.flatpak && !maintenanceData.flathub
+                ? [item("add-flathub", "startmenu.add_flathub", "flatpak", "Add Flathub")] : []),
             ...(maintenanceData.distribution === "arch" ? [item("install-aur", "startmenu.aur", "aur", "AUR yay paru")] : []),
-            item("install-messaging", "startmenu.messaging", "chat", "Messaging", true)
+            item("install-messaging", "startmenu.messaging", "chat", "Messaging", true),
+            item("compatibility", "startmenu.compatibility", "run-exe", "Compatibility", true),
+            item("ai", "startmenu.ai", "cpu", "AI", true)
+        ],
+        ai: Object.keys(maintenanceData.ai ?? {}).map(id =>
+            item(id, "startmenu.ai_" + id, "package", "")),
+        compatibility: [
+            Object.assign(item("run-exe", "startmenu.game_run_exe", "run-exe", "Run Windows exe"),
+                {description: I18n.t("startmenu.game_run_exe_description")}),
+            item("proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE Flathub Steam")
         ],
         remove: [
             item("remove-packages", "startmenu.packages", "package", "Packages dnf pacman", true),
@@ -76,10 +103,13 @@ FocusScope {
             item("remove-user-packages", "startmenu.user_packages", "user-packages", "User installed packages"),
             item("remove-all-packages", "startmenu.all_packages", "all-packages", "All installed packages")
         ],
-        apps: apps.entries.map(entry => ({
-            id: entry.id, label: entry.name, path: entry.path, aliases: [entry.generic, ...entry.keywords],
-            icon: "application", iconName: entry.icon
-        })),
+        apps: [
+            item("thispc", "startmenu.files", "folder", "Files This PC Este equipo"),
+            ...apps.entries.map(entry => ({
+                id: entry.id, label: entry.name, path: entry.path, aliases: [entry.generic, ...entry.keywords],
+                icon: "application", iconName: entry.icon
+            }))
+        ],
         modules: (configuration.data?.modules ?? []).map(entry => ({
             id: entry.id, label: Theme.plainText(entry.name ?? entry.id, Theme.menuTextLimit),
             module: entry, icon: "module-toggle",
@@ -88,17 +118,52 @@ FocusScope {
         })),
         system: [
             item("task-manager", "startmenu.task_manager", "cpu", "Task Manager btop"),
-            item("about", "startmenu.information", "about", "About Fastfetch Shortcuts")
+            item("system-information", "startmenu.information", "about", "System Information Fastfetch"),
+            item("shortcuts", "startmenu.shortcuts", "setup", "Keyboard Shortcuts", true),
+            item("defaults", "startmenu.defaults", "apps", "Default Applications", true)
         ],
+        shortcuts: shortcutConfig.bindings.filter(binding => !binding.code).map((binding, index) => {
+            const expanded = SwayKeys.bindingTitle(binding, shortcutConfig.variables);
+            const key = SwayKeys.shortcutAction(expanded);
+            const label = SwayKeys.displayCombo(binding.combo).toUpperCase();
+            const action = Theme.plainText(key ? I18n.t("startmenu.shortcut_" + key) : binding.command, Theme.menuTextLimit);
+            return {id: "binding-" + index, label, detail: "→ " + action, displayOnly: true,
+                aliases: [action, expanded, binding.command, label.replace(/\s*\+\s*/g, "+")],
+                description: action, mode: binding.mode === "default" ? "" : Theme.plainText(binding.mode, Theme.menuTextLimit)};
+        }),
+        defaults: defaultRoles.map(role => item("defaults-" + role, "startmenu.default_" + role, "apps", role, true)),
         energy: powerActions,
         appearance: [
             item("mode", "startmenu.theme", "nightlight", "Theme Light Dark Claro Oscuro"),
             item("accents", "startmenu.accent", "palette", "Accent", true),
-            item("source", "startmenu.theme_source", "theme-source", "Theme source Omarchy builtin", true),
+            item("source", "startmenu.theme_source", "theme-source", "Theme source default builtin", true),
             item("style", "startmenu.bar_style", "bar-style", "Bar style flat pills", true),
             item("bgmode", "startmenu.background_mode", "background-mode", "Bar background transparent glass solid", true),
             item("bgcolor", "startmenu.background_color", "background-color", "Background color", true),
+            item("wallpapers", "wallpaper.title", "wallpaper", "Wallpapers Backgrounds", true),
             item("groups", "startmenu.groups", "groups", "Module groups", true)
+        ],
+        wallpapers: [
+            item("wallpaper-image", "wallpaper.image", "wallpaper", "Image", true),
+            item("wallpaper-target", "wallpaper.target", "system", "Destination", true),
+            item("wallpaper-mode", "wallpaper.mode", "background-mode", "Scaling mode", true),
+            item("wallpaper-restore", "wallpaper.restore", "discard", "Restore default")
+        ],
+        "wallpaper-image": (wallpapers?.images ?? []).map((image, index) => ({
+            id: "wallpaper-image-" + index, label: Theme.plainText(image.name, Theme.menuTextLimit),
+            path: image.path, icon: "wallpaper"
+        })).concat([item("wallpaper-file", "wallpaper.other_file", "theme-source", "Other file", true)]),
+        "wallpaper-target": [
+            item("desktop", "wallpaper.desktop", "system", "Desktop"),
+            item("lock", "wallpaper.lock_screen", "locked", "Lock screen"),
+            item("both", "wallpaper.both", "wallpaper", "Both")
+        ],
+        "wallpaper-mode": [
+            item("fill", "wallpaper.fill", "wallpaper", "Fill"),
+            item("fit", "wallpaper.fit", "wallpaper", "Fit"),
+            item("center", "wallpaper.center", "wallpaper", "Center"),
+            item("tile", "wallpaper.tile", "wallpaper", "Tile"),
+            item("wallpaper-color", "wallpaper.solid", "background-color", "Solid color", true)
         ],
         update: [
             item("shell-update", "startmenu.update_shell", "shell-update", "Update swayshell Git"),
@@ -109,10 +174,7 @@ FocusScope {
         ],
         gaming: [
             item("steam", "startmenu.game_steam", "steam", "Steam Flatpak Flathub"),
-            item("lutris", "startmenu.game_lutris", "lutris", "Lutris"),
-            item("umu-launcher", "startmenu.game_umu_launcher", "umu-launcher", "umu-launcher"),
-            item("run-exe", "startmenu.game_run_exe", "run-exe", "Run Windows exe"),
-            item("proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE Flathub")
+            item("lutris", "startmenu.game_lutris", "lutris", "Lutris")
         ],
         timezone: (maintenanceData.zones ?? []).map(zone => ({
             id: zone, label: zone, icon: "timezone", aliases: [zone.replace(/[/_]/g, " ")]
@@ -120,21 +182,22 @@ FocusScope {
         drivers: (maintenanceData.gpus ?? []).map((gpu, index) => ({
             id: "gpu-" + index, label: Theme.plainText(gpu, Theme.menuTextLimit), icon: "gpu", displayOnly: true
         })).concat([item("mesa", "startmenu.mesa", "mesa", "Install Update Mesa drivers AMD Intel")])
-    }, optionPages)
+    }, optionPages, defaultPages)
     readonly property var searchIndex: Search.indexMenu(pages)
     readonly property bool filtering: Search.searchKey(search.text) !== ""
-    readonly property var menuEntries: (page === "modules" && configuration.changes.length > 0
-        ? pages.modules.concat([
-            item(":discard", "settings.discard", "discard", "Discard"),
-            item(":apply", "settings.apply", "apply", "Apply")
-        ]) : page === "root" ? categories : pages[page] ?? []).map(entry => Object.assign({page}, entry))
+    readonly property var menuEntries: (pages[page] ?? []).map(entry => Object.assign({page}, entry))
     readonly property var matches: filtering
         ? Search.search(searchIndex, page, search.text, () => true, I18n.selectedLanguage) : []
     onMatchesChanged: {
-        if (matches.some(entry => entry.page === "gaming") && Object.keys(maintenance.games).length === 0)
+        if (matches.some(entry => entry.page === "gaming" || entry.page === "compatibility")
+                && Object.keys(maintenance.games).length === 0) {
+            maintenance.refresh();
             maintenance.probeGames();
+        }
     }
-    readonly property var visibleEntries: filtering
+    readonly property var visibleEntries: wallpaperInput
+        ? (page === "wallpaper-color" || search.text ? [Object.assign({page},
+            item("wallpaper-apply", "settings.apply", "apply", "Apply"))] : []) : filtering
         ? (page === "groups" ? customEntries : matches.concat(customEntries)) : menuEntries
     readonly property string armedAction: power?.armedAction ?? ""
     readonly property bool confirming: armedAction !== ""
@@ -143,13 +206,17 @@ FocusScope {
         if (localMessage)
             return I18n.t(localMessage);
         const selected = visibleEntries[menuList.currentIndex];
-        if (selected && !selected.displayOnly) {
-            const reason = unavailableReason(selected);
-            if (reason)
-                return selected.reason || I18n.t(reason);
-        }
+        if (selected && !selected.displayOnly && unavailableReason(selected))
+            return reasonText(selected);
         if ((page === "root" || page === "energy") && power?.message)
             return power.message;
+        if (page in wallpaperPages) {
+            if (wallpapers?.running) return I18n.t("settings.working");
+            if (wallpapers?.messageKey) return I18n.t(wallpapers.messageKey);
+            if (page === "wallpaper-image" && wallpapers?.loading) return I18n.t("startmenu.loading");
+            if (page === "wallpaper-file") return I18n.t("wallpaper.path_hint");
+            if (page === "wallpaper-color") return I18n.t("wallpaper.color_hint");
+        }
         if (page === "modules" && configuration.moduleMessage)
             return I18n.t(configuration.moduleMessage);
         if (page === "appearance" || page in choices || page === "groups")
@@ -160,7 +227,7 @@ FocusScope {
             if (apps.failed) return I18n.t("startmenu.load_failed");
             if (apps.entries.length === 0) return I18n.t("startmenu.empty");
         }
-        if (page === "update" || page === "timezone" || page === "drivers") {
+        if (page === "update" || page === "timezone" || page === "drivers" || page === "ai") {
             if (maintenance.loading) return I18n.t("startmenu.maintenance_loading");
             if (page === "timezone" && !maintenanceData.zones?.length)
                 return I18n.t("startmenu.zones_unavailable");
@@ -168,8 +235,10 @@ FocusScope {
                 return maintenanceData.gpus?.length ? I18n.t("startmenu.drivers_unavailable")
                     : I18n.t("startmenu.gpus_unavailable");
         }
-        if (page === "gaming" && (maintenance.loading || maintenance.gamingLoading))
+        if ((page === "gaming" || page === "compatibility") && (maintenance.loading || maintenance.gamingLoading))
             return I18n.t("startmenu.maintenance_loading");
+        if ((page === "shortcuts" && shortcutsReader.running) || (page in defaultPages && defaultsRunner.running))
+            return I18n.t("settings.working");
         return visibleEntries.length === 0 ? I18n.t("startmenu.no_results") : "";
     }
     property string page: "root"
@@ -190,6 +259,8 @@ FocusScope {
     Component.onCompleted: {
         power?.refreshHibernate();
         configuration.reload();
+        maintenance.refresh();
+        maintenance.probeGames();
         search.forceActiveFocus();
     }
     onConfirmingChanged: if (!confirming) search.forceActiveFocus()
@@ -224,7 +295,8 @@ FocusScope {
     }
 
     function unscaledRowHeight(entry: var): real {
-        return (entry.parentLabel ? Theme.menuDetailHeight : Theme.menuRowHeight)
+        return (entry.parentLabel || entry.mode || entry.description && !entry.displayOnly
+            ? Theme.menuDetailHeight : Theme.menuRowHeight)
             + (entry.divider ? Theme.menuDividerHeight : 0);
     }
 
@@ -236,60 +308,146 @@ FocusScope {
     function setPage(target: string, selection = 0): void {
         search.clear();
         page = target;
-        if (target === "gaming")
+        localMessage = "";
+        if (target === "gaming" || target === "compatibility") {
+            maintenance.refresh();
             maintenance.probeGames();
+        } else if (target === "ai")
+            maintenance.refresh();
+        if (target === "shortcuts" && !shortcutsReader.running)
+            shortcutsReader.running = true;
+        if (target in defaultPages) {
+            defaultEntries = [];
+            loadDefaults(target, "");
+        }
         if (target === "appearance" || target in choices)
             configuration.reload();
-        localMessage = "";
+        if (target in wallpaperPages && wallpapers) {
+            wallpapers.messageKey = "";
+            if (target === "wallpapers" || target === "wallpaper-image")
+                wallpapers.refresh();
+        }
         menuList.currentIndex = Math.min(selection, visibleEntries.length - 1);
         menuList.positionViewAtIndex(Math.max(0, menuList.currentIndex), ListView.Contain);
         search.forceActiveFocus();
     }
 
-    function back(): void {
-        if (page === "root" || confirming)
+    function loadDefaults(target: string, desktopId: string): void {
+        if (defaultsRunner.running)
             return;
-        const parent = page in choices || page === "groups" ? "appearance"
-            : ({timezone: "update", drivers: "update", "remove-packages": "remove",
-                "install-messaging": "install", "remove-messaging": "remove"})[page] ?? "root";
+        defaultsRunner.target = target;
+        defaultsRunner.arguments = [desktopId ? "set" : "list", I18n.selectedLanguage,
+            target.slice("defaults-".length), ...(desktopId ? [desktopId] : [])];
+        defaultsRunner.running = true;
+    }
+
+    function back(): void {
+        if (confirming)
+            return;
+        if (page === "root")
+            return;
+        const parent = page in defaultPages ? "defaults"
+            : page in choices || page === "groups" ? "appearance" : wallpaperPages[page]
+            ?? ({timezone: "update", drivers: "update", "remove-packages": "remove",
+                "install-messaging": "install", "remove-messaging": "remove", compatibility: "install", ai: "install",
+                shortcuts: "system", defaults: "system"})[page] ?? "root";
         setPage(parent, pages[parent].findIndex(entry => entry.id === page));
     }
 
     function interactive(entry: var): bool {
-        return !entry.displayOnly && !unavailableReason(entry);
+        const reason = unavailableReason(entry);
+        return !entry.displayOnly && (!reason || !!installableComponent(reason));
+    }
+
+    function installableComponent(reason: string): string {
+        if (maintenance.launching)
+            return "";
+        if (reason === "startmenu.proton_steam_missing" || reason === "startmenu.proton_flathub_missing")
+            return "proton-ge";
+        if (!maintenanceData.component_install)
+            return "";
+        return ({
+            "startmenu.flatpak_missing": "flatpak",
+            "startmenu.messaging_missing": "flatpak",
+            "startmenu.btop_missing": "btop",
+            "startmenu.fastfetch_missing": "fastfetch",
+            "startmenu.umu_missing": maintenance.games["umu-launcher"] ? "run-exe" : "",
+            "startmenu.fzf_missing": "fzf",
+            "startmenu.web_browser_missing": "chromium",
+            "startmenu.firmware_missing": "fwupd"
+        })[reason] ?? "";
+    }
+
+    function reasonText(entry: var): string {
+        const reason = unavailableReason(entry);
+        const name = ({
+            "startmenu.flatpak_missing": "Flatpak", "startmenu.messaging_missing": "Flatpak",
+            "startmenu.btop_missing": "btop",
+            "startmenu.fastfetch_missing": "fastfetch", "startmenu.fzf_missing": "fzf",
+            "startmenu.web_browser_missing": "Chromium", "startmenu.firmware_missing": "fwupd",
+            "startmenu.umu_missing": "umu-launcher", "startmenu.proton_steam_missing": "Steam",
+            "startmenu.lutris_missing": "Lutris", "startmenu.proton_flathub_missing": "Flathub"
+        })[reason];
+        return entry.reason || (name ? I18n.t(installableComponent(reason) ? "startmenu.missing_install"
+            : "startmenu.missing", {name}) : reason ? I18n.t(reason) : "");
     }
 
     function unavailableReason(entry: var): string {
         const level = entry.page ?? page;
         if (level === "energy") {
             if (!power?.can(entry.id))
-                return entry.id === "hibernate" ? "startmenu.hibernate_unavailable" : "startmenu.power_unavailable";
+                return entry.id === "lock" && power?.lockReason ? power.lockReason
+                    : entry.id === "hibernate" ? "startmenu.hibernate_unavailable" : "startmenu.power_unavailable";
             return power.busy ? "settings.working" : "";
         }
+        if (level in wallpaperPages || entry.id === "wallpapers") {
+            if (!wallpapers) return "startmenu.appearance_unavailable";
+            if (wallpapers.running) return "settings.working";
+            if (wallpaperMode === "solid" && (level === "wallpaper-image" || level === "wallpaper-file"))
+                return "wallpaper.image_mode_required";
+            return "";
+        }
         if (level === "modules") {
-            const allowed = entry.module ? configuration.canToggle(entry.module)
-                : entry.id === ":apply" ? configuration.canApply : configuration.canDiscard;
-            return allowed ? "" : configuration.moduleMessage || "startmenu.module_unavailable";
+            if (configuration.canToggle(entry.module))
+                return "";
+            if (configuration.busy || configuration.failed)
+                return configuration.moduleMessage;
+            return "startmenu.module_unavailable";
         }
         if (level in choices || level === "groups" || entry.id === "mode")
             return !appearance ? "startmenu.appearance_unavailable" : appearance.running ? "settings.working" : "";
-        if (level === "gaming") {
+        if (level in defaultPages)
+            return defaultsRunner.running ? "settings.working" : "";
+        if (level === "ai") {
+            const status = maintenanceData.ai?.[entry.id];
+            if (status === "installed") return "startmenu.ai_installed";
+            if (status) return status;
+            if (maintenance.loading) return "startmenu.maintenance_loading";
+            if (status === undefined) return "startmenu.maintenance_unavailable";
+            if (!maintenanceData.foot) return "startmenu.foot_missing";
+            return maintenance.launching ? "settings.working" : "";
+        }
+        if (level === "gaming" || level === "compatibility") {
             if (maintenance.loading || maintenance.gamingLoading) return "startmenu.maintenance_loading";
             if (!maintenanceData.foot) return "startmenu.foot_missing";
+            if (entry.id === "run-exe") {
+                if (!maintenance.games["run-exe"]) return "startmenu.umu_missing";
+                return maintenanceData.fzf ? "" : "startmenu.fzf_missing";
+            }
             if (maintenance.games[entry.id]) return "";
             if (entry.id === "steam")
                 return maintenanceData.flatpak ? "startmenu.maintenance_unavailable" : "startmenu.flatpak_missing";
             if (entry.id === "proton-ge") {
                 if (!maintenanceData.flatpak) return "startmenu.flatpak_missing";
-                if (!maintenanceData.flathub) return "startmenu.flathub_missing";
-                return "startmenu.proton_steam_missing";
+                if (!maintenance.games.steam_installed) return "startmenu.proton_steam_missing";
+                return maintenance.games.steam_user ? "startmenu.proton_flathub_missing" : "startmenu.flathub_missing";
             }
-            return entry.id === "lutris" ? "startmenu.lutris_missing" : "startmenu.umu_missing";
+            return "startmenu.lutris_missing";
         }
         if (level === "install-messaging" || level === "remove-messaging"
                 || level === "install" || level === "remove" || level === "remove-packages"
                 || level === "update" || level === "timezone" || level === "drivers"
-                || entry.id === "task-manager")
+                || entry.id === "task-manager" || entry.id === "system-information")
             return maintenanceReason(entry, level);
         return "";
     }
@@ -300,6 +458,8 @@ FocusScope {
             return maintenanceData.shell_update ? "" : "startmenu.shell_update_no_git";
         case "task-manager":
             return maintenanceData.btop ? "" : "startmenu.btop_missing";
+        case "system-information":
+            return maintenanceData.fastfetch ? "" : "startmenu.fastfetch_missing";
         case "install-web-apps":
             return maintenanceData.web_browser ? "" : "startmenu.web_browser_missing";
         case "whatsapp":
@@ -310,6 +470,8 @@ FocusScope {
             return maintenanceData.flathub ? "" : "startmenu.flathub_missing";
         case "install-aur":
             return maintenanceData.aur ? "" : "startmenu.aur_helper_missing";
+        case "add-flathub":
+            return maintenanceData.flatpak ? "" : "startmenu.flatpak_missing";
         case "telegram":
         case "signal":
         case "element":
@@ -337,7 +499,7 @@ FocusScope {
                 return "startmenu.gpus_unavailable";
             return "";
         }
-        if (entry.id === "task-manager" || entry.id === "shell-update")
+        if (entry.id === "task-manager" || entry.id === "system-information" || entry.id === "shell-update")
             return maintenanceData.foot ? "" : "startmenu.foot_missing";
         if (level === "install-messaging" || level === "remove-messaging")
             return maintenanceData.foot ? "" : "startmenu.foot_missing";
@@ -350,15 +512,13 @@ FocusScope {
                 if (!maintenanceData.terminal)
                     return "startmenu.terminal_missing";
             }
-            if (entry.id === "install-web-apps")
+            if (entry.id === "install-web-apps" || entry.id === "add-flathub")
                 return "";
             return maintenanceData.fzf ? "" : "startmenu.fzf_missing";
         }
         if (entry.id === "system-upgrade") {
-            if (maintenanceData.manager === "arch-external")
-                return "startmenu.arch_external";
-            if (maintenanceData.manager === "fedora-external")
-                return "startmenu.fedora_external";
+            if (maintenanceData.upgrade_reason)
+                return maintenanceData.upgrade_reason;
             if (!maintenanceData.manager)
                 return "startmenu.manager_missing";
         }
@@ -372,39 +532,64 @@ FocusScope {
     }
 
     function activate(entry: var): void {
-        if (!entry || closing || confirming || aboutPanel.active || !interactive(entry))
+        if (!entry || closing || confirming || !interactive(entry))
             return;
         const level = entry.page ?? page;
         localMessage = "";
-        if (entry.submenu) {
+        const component = installableComponent(unavailableReason(entry));
+        if (component === "proton-ge" || component === "run-exe") {
+            maintenance.run(component, "");
+        } else if (component) {
+            maintenance.run("install-component", component);
+        } else if (entry.submenu) {
+            if (entry.id === "wallpaper-color")
+                wallpaperMode = "solid";
             const options = choices[entry.id]?.options;
             setPage(entry.id, options ? Math.max(0, options.indexOf(currentChoice(entry.id))) : 0);
         } else if (level === "apps") {
-            apps.launch(entry);
-        } else if (level === "system" && entry.id === "about") {
-            if (page !== level)
-                setPage(level, pages[level].findIndex(row => row.id === entry.id));
-            aboutPanel.active = true;
+            if (entry.id === "thispc")
+                services.openFiles(screen);
+            else
+                apps.launch(entry);
+        } else if (entry.id === "system-information") {
+            maintenance.run(entry.id, JSON.stringify({
+                accent: "#" + String(Theme.accent).slice(-6),
+                text: "#" + String(Theme.text).slice(-6),
+                muted: "#" + String(Theme.muted).slice(-6)
+            }));
+        } else if (level in defaultPages) {
+            loadDefaults(level, entry.desktopId);
         } else if (level === "energy") {
             if (power.needsConfirmation(entry.id))
                 power.arm(entry.id);
             else
                 power.execute(entry.id);
         } else if (level === "modules") {
-            if (entry.module) {
-                if (page !== level)
-                    setPage(level, pages[level].findIndex(row => row.id === entry.id));
-                configuration.toggle(entry.module);
-            } else if (entry.id === ":apply")
-                configuration.apply();
-            else
-                configuration.discard();
+            if (page !== level)
+                setPage(level, pages[level].findIndex(row => row.id === entry.id));
+            configuration.toggle(entry.module);
         } else if (level in choices || level === "groups") {
             saveChoice(level, entry);
+        } else if (level in wallpaperPages) {
+            if (page !== level)
+                setPage(level);
+            wallpapers.messageKey = "";
+            if (level === "wallpaper-target")
+                wallpaperTarget = entry.id;
+            else if (level === "wallpaper-mode")
+                wallpaperMode = entry.id;
+            else if (entry.id === "wallpaper-restore")
+                wallpapers.run("restore", [wallpaperTarget, wallpaperMode, ""]);
+            else if (level === "wallpaper-color")
+                wallpapers.run("apply", [wallpaperTarget, "solid", typed]);
+            else
+                wallpapers.run("apply", [wallpaperTarget, wallpaperMode, entry.path ?? search.text]);
         } else if (entry.id === "mode") {
             appearance.save("panelMode", Theme.light ? "dark" : "light");
-        } else if (level === "gaming") {
+        } else if (level === "gaming" || level === "compatibility") {
             maintenance.run(entry.id, "");
+        } else if (level === "ai") {
+            maintenance.run("install-ai", entry.id);
         } else if (level === "install-messaging" || level === "remove-messaging") {
             maintenance.run(level, entry.id);
         } else if (level === "update" || level === "timezone" || level === "drivers"
@@ -468,7 +653,7 @@ FocusScope {
     }
 
     // PanelHost forwards keys from the compositor's keyboard-grabbing backdrop.
-    Keys.forwardTo: aboutPanel.item ? [aboutPanel.item] : confirming ? [confirmation.focusedButton] : [search]
+    Keys.forwardTo: confirming ? [confirmation.focusedButton] : [search]
     Keys.onPressed: event => { if (confirming) event.accepted = handleKey(event); }
 
     ApplicationService {
@@ -486,6 +671,7 @@ FocusScope {
     ConfigurationService {
         id: configuration
         writer: panel.services?.settingsWriter ?? null
+        applyOnToggle: true
     }
 
     Connections {
@@ -498,7 +684,7 @@ FocusScope {
 
     MaintenanceService {
         id: maintenance
-        onTerminalStarted: success => {
+        onLaunchFinished: success => {
             if (success)
                 panel.close();
             else
@@ -506,28 +692,51 @@ FocusScope {
         }
     }
 
-    Loader {
-        id: aboutPanel
-        objectName: "menuInformation"
-        anchors.fill: parent
-        active: false
-        onLoaded: item.forceActiveFocus()
-        sourceComponent: About.Panel {
-            settings: ({})
-            screen: panel.screen
-            services: panel.services
-            embedded: true
-            onBackRequested: {
-                aboutPanel.active = false;
-                search.forceActiveFocus();
+    ScriptProcess {
+        id: shortcutsReader
+        script: "modules/about/read_sway_config.py"
+        onExited: code => {
+            if (code === 0) {
+                try {
+                    panel.shortcutConfig = SwayKeys.parseConfig(JSON.parse(shortcutsReader.text).config);
+                    return;
+                } catch (error) {
+                    console.warn(I18n.t("about.keys.unavailable"));
+                }
             }
+            if (panel.page === "shortcuts")
+                panel.localMessage = "about.keys.unavailable";
+        }
+    }
+
+    ScriptProcess {
+        id: defaultsRunner
+        property string target: ""
+        script: "modules/startmenu/default_apps.py"
+        onExited: code => {
+            if (panel.page !== target) {
+                if (panel.page in panel.defaultPages)
+                    Qt.callLater(() => { if (panel.page in panel.defaultPages) panel.loadDefaults(panel.page, ""); });
+                return;
+            }
+            if (code === 0) {
+                try {
+                    panel.defaultEntries = JSON.parse(defaultsRunner.text).map(app => ({
+                        id: "default-app-" + app.id, desktopId: app.id, label: app.name, iconName: app.icon,
+                        current: app.current, description: app.current ? I18n.t("startmenu.default_current") : ""
+                    }));
+                    return;
+                } catch (error) {
+                    console.warn(I18n.t("startmenu.defaults_failed"));
+                }
+            }
+            panel.localMessage = code === 3 ? "startmenu.defaults_broken_link" : "startmenu.defaults_failed";
         }
     }
 
     Item {
         anchors.fill: parent
         anchors.margins: Theme.menuPadding
-        visible: !aboutPanel.item
 
         Rectangle {
             id: header
@@ -565,8 +774,10 @@ FocusScope {
                 selectedTextColor: Theme.accentText
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.bodyFontSize
-                Accessible.name: panel.page === "timezone"
-                    ? I18n.t("startmenu.search_zones") : I18n.t("startmenu.search")
+                Accessible.name: panel.page === "timezone" ? I18n.t("startmenu.search_zones")
+                    : panel.page === "shortcuts" ? I18n.t("startmenu.search_shortcuts")
+                    : panel.page === "wallpaper-file" ? I18n.t("wallpaper.path")
+                    : panel.page === "wallpaper-color" ? I18n.t("wallpaper.color") : I18n.t("startmenu.search")
                 onTextChanged: {
                     menuList.currentIndex = panel.visibleEntries.length > 0 ? 0 : -1;
                     menuList.positionViewAtBeginning();
@@ -641,33 +852,42 @@ FocusScope {
                     readonly property var entry: cell.modelData
                     readonly property bool selected: cell.ListView.isCurrentItem
                     readonly property string reason: panel.unavailableReason(entry)
-                    readonly property bool interactive: !entry.displayOnly && !reason
+                    readonly property bool interactive: panel.interactive(entry)
                     objectName: entry.id
                     anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                     height: cell.height - (entry.divider ? panel.dividerHeight : 0)
                     menuStyle: true
                     label: entry.label
-                    contextLabel: entry.parentLabel || ""
-                    unavailable: !entry.displayOnly && !interactive
+                    contextLabel: entry.mode || (entry.current ? "" : entry.description && !entry.displayOnly
+                        ? entry.description : "") || entry.parentLabel || ""
+                    unavailable: !entry.displayOnly && !!reason && reason !== "startmenu.ai_installed"
+                    switchVisible: typeof entry.module?.enabled === "boolean"
+                        || (entry.id === "mode" && entry.page === "appearance")
+                    switchChecked: entry.module ? configuration.checked(entry.module) : Theme.light
                     icon: Icons.glyph(entry.icon ?? "")
                     iconSource: apps.iconSource(entry.iconName ?? "")
+                    plainDetail: !!entry.displayOnly
                     detail: {
+                        if (entry.detail) return entry.detail;
+                        if (entry.current) return "✓";
+                        if (reason === "startmenu.ai_installed") return I18n.t(reason);
                         if (unavailable)
                             return "";
-                        if (entry.module && typeof entry.module.enabled === "boolean")
-                            return I18n.t(configuration.checked(entry.module) ? "common.on" : "common.off");
-                        if (entry.id === "mode") return Theme.light ? I18n.t("startmenu.light") : I18n.t("startmenu.dark");
+                        if (switchVisible && !entry.module)
+                            return Theme.light ? I18n.t("startmenu.light") : I18n.t("startmenu.dark");
+                        if ((entry.page === "wallpaper-target" && entry.id === panel.wallpaperTarget)
+                                || (entry.page === "wallpaper-mode" && (entry.id === panel.wallpaperMode
+                                    || (entry.id === "wallpaper-color" && panel.wallpaperMode === "solid"))))
+                            return entry.submenu ? "✓  >" : "✓";
                         if (entry.submenu && entry.id in panel.choices)
                             return panel.optionLabel(panel.currentChoice(entry.id)) + "  >";
                         if (entry.submenu) return ">";
                         return entry.page in panel.choices && entry.id === panel.currentChoice(entry.page) ? "✓" : "";
                     }
-                    Accessible.role: entry.module && typeof entry.module.enabled === "boolean" ? Accessible.CheckBox
+                    Accessible.role: switchVisible ? Accessible.CheckBox
                         : interactive ? Accessible.Button : Accessible.StaticText
-                    Accessible.checkable: typeof entry.module?.enabled === "boolean"
-                    Accessible.checked: entry.module ? configuration.checked(entry.module) : false
                     Accessible.name: label
-                    Accessible.description: entry.reason || I18n.t(reason) || contextLabel
+                    Accessible.description: panel.reasonText(entry) || entry.description || contextLabel
                     Accessible.onPressAction: activate()
 
                     function activate(): void {
@@ -683,14 +903,17 @@ FocusScope {
                         anchors.fill: parent
                         z: -1
                         radius: Theme.radius
-                        color: row.selected || hover.hovered ? Theme.surface : Theme.clear
+                        color: row.selected ? Theme.surface : Theme.clear
                     }
                     HoverHandler {
-                        id: hover
                         enabled: !row.entry.displayOnly
                         cursorShape: row.interactive ? Qt.PointingHandCursor : Qt.ArrowCursor
                     }
-                    TapHandler { enabled: !row.entry.displayOnly; onTapped: row.activate() }
+                    TapHandler {
+                        enabled: !row.entry.displayOnly
+                        acceptedButtons: Qt.LeftButton
+                        onTapped: row.activate()
+                    }
                 }
             }
         }
@@ -749,11 +972,33 @@ FocusScope {
         }
     }
 
-    // Reserve only the back button so normal clicks and scrolling reach the menu controls.
-    MouseArea {
-        anchors.fill: parent
-        enabled: !aboutPanel.item
-        acceptedButtons: Qt.BackButton
-        onClicked: panel.back()
+    HoverHandler {
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        property var lastPosition: null
+        onPointChanged: {
+            if (!hovered)
+                return;
+            const previous = lastPosition;
+            lastPosition = point.scenePosition;
+            // Delegate movement and hover on open can deliver stationary events.
+            if (!previous || (previous.x === lastPosition.x && previous.y === lastPosition.y)
+                    || !menuList.visible)
+                return;
+            const position = menuList.mapFromItem(null, lastPosition);
+            if (!menuList.contains(position))
+                return;
+            const contentPosition = menuList.contentItem.mapFromItem(null, lastPosition);
+            const index = menuList.indexAt(contentPosition.x, contentPosition.y);
+            const cell = menuList.itemAtIndex(index);
+            if (cell && contentPosition.y >= cell.y + (cell.modelData.divider ? panel.dividerHeight : 0)
+                    && !cell.modelData.displayOnly)
+                menuList.currentIndex = index;
+        }
+    }
+
+    TapHandler {
+        // Qt Wayland maps BTN_SIDE to BackButton and BTN_BACK to ExtraButton4.
+        acceptedButtons: Qt.BackButton | Qt.ExtraButton4
+        onTapped: panel.back()
     }
 }

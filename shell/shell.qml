@@ -25,8 +25,14 @@ ShellRoot {
                                       gpu: gpuLoader.item, temperature: temperatureLoader.item,
                                       battery: batteryLoader.item, brightness: brightnessLoader.item,
                                       bluetooth: bluetoothLoader.item, nightlight: nightlightLoader.item,
-                                      power: powerLoader.item, appearance: appearanceWriter, settingsWriter: settingsWriter})
+                                      power: powerLoader.item, appearance: appearanceWriter, settingsWriter: settingsWriter,
+                                      openFiles: screen => root.showFiles(screen)})
     signal panelRequested(string moduleId, string output)
+
+    function showFiles(screen: var): void {
+        panelHost.close();
+        filesWindow.open(screen);
+    }
 
     // A missing optional PipeWire QML plugin must not prevent the shell loading.
     Loader {
@@ -112,6 +118,41 @@ ShellRoot {
 
     ConfigurationWriterService { id: settingsWriter }
 
+    Process {
+        id: gtkTheme
+        readonly property string palette: root.loadedRevision ? JSON.stringify({
+            base: "#" + String(Theme.base).slice(-6),
+            surface: "#" + String(Theme.surface).slice(-6),
+            text: "#" + String(Theme.text).slice(-6),
+            accent: "#" + String(Theme.accent).slice(-6),
+            accent_text: "#" + String(Theme.accentText).slice(-6)
+        }) : ""
+        onPaletteChanged: gtkRefresh.restart()
+        onExited: (code, status) => {
+            if (code !== 0 || status !== 0) console.warn(I18n.t("shell.gtk_theme_failed"));
+        }
+    }
+
+    Timer {
+        id: gtkRefresh
+        interval: 120
+        onTriggered: {
+            if (!gtkTheme.palette)
+                return;
+            if (gtkTheme.running) {
+                restart();
+                return;
+            }
+            gtkTheme.command = ["/usr/bin/systemd-run", "--user", "--wait", "--collect",
+                "--expand-environment=no", "-p", "NoNewPrivileges=yes",
+                "--setenv=XDG_CONFIG_HOME=" + Theme.configHome,
+                "--setenv=XDG_DATA_HOME=" + (Quickshell.env("XDG_DATA_HOME") || Theme.home + "/.local/share"),
+                "--", "/usr/bin/python3", "-B", Quickshell.shellPath("../scripts/gtk-appearance.py"),
+                "theme", gtkTheme.palette];
+            gtkTheme.running = true;
+        }
+    }
+
     WorkspaceService { id: workspaceService }
 
     SystemClock {
@@ -174,16 +215,21 @@ ShellRoot {
             if (screens.length === 0)
                 return;
             const screen = screens.find(item => item.name === workspaceService.focusedOutput) || screens[0];
+            if (moduleId === "thispc") {
+                root.showFiles(screen);
+                return;
+            }
             if (!panelHost.isOpen || panelHost.entry.id !== moduleId || panelHost.targetScreen !== screen)
                 root.panelRequested(moduleId, screen.name);
         }
 
         function close(): void {
             panelHost.close();
+            filesWindow.close();
         }
 
         function isOpen(): bool {
-            return panelHost.isOpen;
+            return panelHost.isOpen || filesWindow.isOpen;
         }
     }
 
@@ -191,6 +237,8 @@ ShellRoot {
         id: panelHost
         services: root.services
     }
+
+    FilesWindow { id: filesWindow }
 
     Variants {
         model: Quickshell.screens
@@ -458,6 +506,7 @@ ShellRoot {
                                 // A drag (or the click that ends one) must not open the panel.
                                 if (module.suppressClick)
                                     return;
+                                filesWindow.close();
                                 const center = module.mapToItem(null, module.width / 2, 0).x;
                                 const margin = section.barWindow.outerMargin;
                                 const edge = section.barWindow.height + margin + Theme.panelGap;

@@ -19,10 +19,14 @@ SysfsService 1.0 SysfsService.qml
 BluetoothService 1.0 BluetoothService.qml
 NightlightService 1.0 NightlightService.qml
 PowerService 1.0 PowerService.qml
+WallpaperService 1.0 WallpaperService.qml
+ScriptProcess 1.0 ScriptProcess.qml
 ApplicationService 1.0 ApplicationService.qml
 ConfigurationService 1.0 ConfigurationService.qml
 ConfigurationWriterService 1.0 ConfigurationWriterService.qml
 MaintenanceService 1.0 MaintenanceService.qml
+FilesService 1.0 FilesService.qml
+FilesWindow 1.0 FilesWindow.qml
 KeybindingsService 1.0 KeybindingsService.qml
 SystemInfoService 1.0 SystemInfoService.qml
 WorkspaceService 1.0 WorkspaceService.qml

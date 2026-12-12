@@ -93,16 +93,12 @@ dígitos, espacios o guiones, hasta 64 caracteres), `radius` (0–48 px) y
 `spacing` (2–24 px). `bar.iconFont` tiene prioridad sobre `iconFont` de la
 paleta. Al editar o retirar el archivo, la barra y los paneles se actualizan
 en vivo. Los campos ausentes o inválidos usan la paleta de fábrica.
-Con `"theme": {"source": "builtin"}` se usa directamente la paleta de fábrica.
+Con `"theme": {"source": "builtin"}` se usa directamente la paleta de fábrica,
+cuyo fondo por defecto es negro puro (`base` `#e6000000`, `surface` `#141414`).
 
-Selecciona `"theme": {"source": "omarchy"}` para importar colores de
-`${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current/theme/colors.toml`
-o, si ahí no hay colores utilizables, de
-`~/.config/omarchy/current/theme/colors.toml`. Se admiten asignaciones planas
-`clave = "#RRGGBB"`, valores entre comillas simples o dobles y comentarios
-con `#`. Se usan `background`, `color0`, `foreground`, `color15`, `accent`,
-`color3` y `color1`, respectivamente para los siete colores de la paleta.
-Un TOML con sintaxis fuera de ese formato o claves duplicadas se descarta.
+El origen `"omarchy"` se retiró: una configuración que lo use se migra a `"swayshell"` al validarla.
+El selector del menú ofrece «Fichero de swayshell» y «Predeterminada» (`builtin`).
+
 El nombre de tema antiguo `"catppuccin-mocha"` conserva la importación de
 primer plano y acento al aplicar, cuando `bar.look` es `omarchy` y el modo es oscuro.
 
@@ -121,13 +117,32 @@ acento y el urgente usa `critical`. Ejecuta `swaymsg reload` para leer los
 colores actualizados o para recuperar los anteriores tras desinstalar.
 
 - `Theme` lee la paleta de fábrica y observa las paletas activas con `FileView`.
+- Al cambiar los colores efectivos, Quickshell envía la paleta RGB a
+  `scripts/gtk-appearance.py` en una unidad transitoria del usuario. El helper
+  sustituye el bloque CSS gestionado de GTK 3 y GTK 4 de forma atómica y guarda
+  la primera copia de los archivos preexistentes. También selecciona Papirus-Dark
+  en los ajustes de GTK cuando está disponible.
+- El CSS gestionado solo usa las variables `@swayshell_*` y `alpha()` de ellas,
+  sin colores fijos, y cubre Thunar entero: barra de ruta, botones, campos, panel
+  lateral, menús, barras de desplazamiento, descripciones, pestañas, barra de
+  estado y cabeceras de listas. Según la luminosidad del color base, el helper
+  escribe `gtk-application-prefer-dark-theme` en los `settings.ini` y ejecuta
+  `gsettings set org.gnome.desktop.interface color-scheme` (si falta, se omite).
 - El lector de paleta valida campos y permite el subconjunto de TOML usado por Omarchy.
 - El resolvedor de módulos coloca las pastillas en las secciones que ya usa el arrastre.
 - El script de Sway valida cada RGB antes de escribir comandos en el bloque que retira el instalador.
 
+Fondos del menú de inicio delega la validación de imágenes, las copias de
+seguridad, las escrituras atómicas y los comandos de Sway y swaylock al
+helper Python. Los cambios se ejecutan en un servicio transitorio del
+usuario para conservar la protección de escritura de la unidad de
+Quickshell. El instalador conserva los fondos y el listener de bloqueo
+del bloque gestionado al reconstruirlo.
+
 Importa `qs.core` y, si necesitas controles compartidos, `qs.ui`. Un widget que
 extiende `BarModule` hereda el estilo de la barra. Usa `IconButton` para botones,
-`ListRow` para etiquetas y valores, y `ThemedSlider` para niveles. `PanelHost`
+`ListRow` para etiquetas, valores e interruptores, y `ThemedSlider` para niveles.
+En las filas conmutables el área de clic incluye el interruptor. `PanelHost`
 dibuja el fondo y el borde del panel. El contenido del panel debe dejar un margen
 `Theme.spacing` y puede usar `Theme.surface` para resaltar una selección.
 
@@ -141,8 +156,14 @@ Para etiquetas secundarias usa `Theme.muted`, `Theme.labelFontSize` y
 ## Seguridad
 
 - Dependencias de los repositorios oficiales de Fedora. La barra y su servicio
-  se ejecutan con los permisos del usuario. La instalación de paquetes se hace
-  fuera de la barra.
+  se ejecutan con los permisos del usuario. El backend comunica al menú si una
+  dependencia admite instalación. El adaptador DNF limita los componentes y
+  revalida sus argumentos tras la confirmación en foot. El instalador también
+  ejecuta la operación de paquetes en foot. `sudo` se invoca dentro del terminal.
+- **Archivos** usa una unidad de usuario para configurar la vista de iconos,
+  el panel lateral y la barra de herramientas de Thunar vía `xfconf-query`, y
+  oculta su barra de menú (`/last-menubar-visible`).
+  Después ejecuta Thunar con la carpeta personal como argumento.
 - `Command.qml` usa ejecutables de una lista cerrada y argumentos separados en
   una lista, sin intérprete de shell. Aplica un tiempo límite y un límite de bytes
   durante la lectura de stdout y stderr. Al alcanzar un límite, termina el

@@ -27,12 +27,14 @@ Singleton {
         "download": "⬇\uFE0E", "trash": "🗑\uFE0E", "package": "📦\uFE0E", "web": "🌍\uFE0E",
         "flatpak": "📚\uFE0E", "chat": "🗨\uFE0E", "aur": "⌨\uFE0E", "shell-update": "🔃\uFE0E",
         "system": "🖥\uFE0E", "energy": "⚡\uFE0E", "palette": "🖌\uFE0E", "theme-source": "📂\uFE0E",
+        "folder": "📁\uFE0E", "home": "⌂", "drive": "💽\uFE0E", "usb-drive": "🔌\uFE0E",
+        "optical-drive": "💿\uFE0E",
         "bar-style": "☷\uFE0E", "background-mode": "◩\uFE0E", "background-color": "💧\uFE0E", "groups": "🧩\uFE0E",
         "clear-groups": "⌫\uFE0E", "user-packages": "👤\uFE0E", "all-packages": "☰\uFE0E", "steam": "🚂\uFE0E",
         "lutris": "🏆\uFE0E", "umu-launcher": "⚗\uFE0E", "run-exe": "⊞\uFE0E", "proton-ge": "🚀\uFE0E",
         "mesa": "⚙\uFE0E", "telegram": "📨\uFE0E", "signal": "🛡\uFE0E", "element": "🔗\uFE0E",
         "whatsapp": "☎\uFE0E", "application": "↗\uFE0E", "apply": "✓\uFE0E", "discard": "✕\uFE0E",
-        "system-update": "⤒\uFE0E", "module-toggle": "⏼\uFE0E"
+        "system-update": "⤒\uFE0E", "module-toggle": "⏼\uFE0E", "wallpaper": "🖼\uFE0E"
     })
     // Nerd Fonts v3 (stable) codepoints, written as escapes so they stay auditable:
     // Font Awesome 4 (U+F000-F2E0) and Material Design (U+F0001-F1AF0, as surrogate pairs).
@@ -50,12 +52,14 @@ Singleton {
         "download": "\uF019", "trash": "\uF1F8", "package": "\uF187", "web": "\uF0AC",
         "flatpak": "\uDB80\uDF28", "chat": "\uF075", "aur": "\uF120", "shell-update": "\uDB81\uDEB0",
         "system": "\uF108", "energy": "\uF1E6", "palette": "\uF1FC", "theme-source": "\uF07C",
+        "folder": "\uF07B", "home": "\uF015", "drive": "\uDB80\uDECA", "usb-drive": "\uF287",
+        "optical-drive": "\uDB81\uDDEE",
         "bar-style": "\uF03A", "background-mode": "\uF24D", "background-color": "\uF043", "groups": "\uF0C0",
         "clear-groups": "\uF12D", "user-packages": "\uF007", "all-packages": "\uF0CA", "steam": "\uF1B6",
         "lutris": "\uF091", "umu-launcher": "\uF0C3", "run-exe": "\uF17A", "proton-ge": "\uF135",
         "mesa": "\uF085", "telegram": "\uF1D8", "signal": "\uF132", "element": "\uF0C1",
         "whatsapp": "\uF232", "application": "\uF08E", "apply": "\uF00C", "discard": "\uF00D",
-        "system-update": "\uF093", "module-toggle": "\uF204"
+        "system-update": "\uF093", "module-toggle": "\uF204", "wallpaper": "\uF03E"
     })
 
     function findNerdFont(preferred: string, installed: var): string {

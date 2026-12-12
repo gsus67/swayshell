@@ -48,35 +48,20 @@ Item {
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
 
-                delegate: RowLayout {
+                delegate: ListRow {
                     id: entry
                     required property var modelData
                     readonly property string moduleId: modelData.id
                     readonly property bool configurable: typeof modelData.enabled === "boolean"
-                    readonly property bool checked: snapshot.checked(modelData)
-
                     width: ListView.view.width
                     height: Theme.menuRowHeight
-                    spacing: Theme.spacing
-
-                    ListRow {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        label: entry.modelData.name ?? entry.moduleId
-                        contextLabel: entry.moduleId
-                        detail: ["missing", "error"].includes(entry.modelData.status) ? entry.modelData.reason : ""
-                    }
-                    IconButton {
-                        interactive: snapshot.canToggle(entry.modelData)
-                        highlighted: entry.checked
-                        label: entry.configurable ? I18n.t(entry.checked ? "common.on" : "common.off")
-                            : I18n.t("settings.unavailable")
-                        description: (entry.modelData.name ?? entry.moduleId) + " · " + label
-                        Accessible.role: Accessible.CheckBox
-                        Accessible.checkable: entry.configurable
-                        Accessible.checked: entry.checked
-                        onClicked: snapshot.toggle(entry.modelData)
-                    }
+                    label: modelData.name ?? moduleId
+                    contextLabel: ["missing", "error"].includes(modelData.status) ? modelData.reason : moduleId
+                    switchVisible: configurable
+                    switchChecked: snapshot.checked(modelData)
+                    switchInteractive: snapshot.canToggle(modelData)
+                    unavailable: !switchInteractive
+                    onSwitchRequested: snapshot.toggle(modelData)
                 }
             }
 

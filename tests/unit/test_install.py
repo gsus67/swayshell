@@ -73,6 +73,15 @@ class InstallTests(unittest.TestCase):
     def cli(self, *args):
         return self.run_command(ROOT / "bin/swayshellctl", *args)
 
+    def test_files_sends_open_thispc_to_the_active_shell(self):
+        self.executable("quickshell", 'printf "%s\\n" "$@" > "$HOME/qs.args"\n')
+        result = self.cli("files")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.home / "qs.args").read_text().splitlines(), [
+            "ipc", "-p", str(ROOT / "shell/shell.qml"), "call", "swayshell", "open", "thispc",
+        ])
+        self.assertFalse(self.state_path.exists())
+
     def write_sway_config(self, content):
         self.sway_config.parent.mkdir(parents=True, exist_ok=True)
         self.sway_config.write_bytes(content)
@@ -283,6 +292,9 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(installed.count(rule), 1)
                 self.assertLess(installed.index(b"# BEGIN swayshell"), installed.index(rule))
                 self.assertLess(installed.index(rule), installed.index(b"# END swayshell"))
+                files = b"bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshellctl files"
+                self.assertEqual(installed.count(files), 1)
+                self.assertLess(installed.index(files), installed.index(include))
                 self.assertLess(installed.index(include), installed.index(b"# END swayshell"))
                 keybindings.write_bytes(b"bindsym Mod4+y exec foot\n")
                 result = self.install()
@@ -293,6 +305,34 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(sway_config.read_bytes(), original)
                 self.assertEqual(keybindings.read_bytes(), b"bindsym Mod4+y exec foot\n")
+
+    def test_autostart_preserves_user_files_binding(self):
+        generated = b"bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshellctl files"
+        binding = b'bindsym --no-repeat "$mod+e" exec my-file-manager\n'
+        keybindings = self.config_home / "swayshell/keybindings.conf"
+        keybindings.parent.mkdir(parents=True)
+        shortcut_file = self.sway_config.parent / "shortcuts"
+        shortcut_file.parent.mkdir(parents=True)
+        shortcut_file.write_bytes(binding)
+        for user_config in (
+            b"bindsym Mod4+e exec my-file-manager\n",
+            b"set $mod Mod4\n" + binding,
+            b"set $mod Mod4\ninclude shortcuts\n",
+        ):
+            with self.subTest(user_config=user_config):
+                self.sway_config.write_bytes(user_config)
+                for _ in range(2):
+                    result = self.install()
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    installed = self.sway_config.read_bytes()
+                    self.assertTrue(installed.startswith(user_config))
+                    self.assertNotIn(generated, installed)
+        self.assertEqual(shortcut_file.read_bytes(), binding)
+        keybindings.write_bytes(b"bindsym Mod4+e exec my-file-manager\n")
+        self.sway_config.write_bytes(b"# bindsym Mod4+e exec example\n")
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(generated, self.sway_config.read_bytes())
 
     def test_autostart_defaults_to_xdg_and_rejects_sway_command_separators(self):
         sway_config = self.config_home / "sway" / "config"
@@ -599,8 +639,9 @@ class InstallTests(unittest.TestCase):
         (self.config_dir / "config.json").write_text('{"theme": {"source": "omarchy"}, "bar": {"panelMode": "light"}}')
         result = self.cli("apply")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(b"client.focused #a1b2c3 #f8fafc", self.sway_config.read_bytes())
-        self.assertIn(b"client.urgent #aa1122 #f8fafc", self.sway_config.read_bytes())
+        # "omarchy" se migra a "swayshell": los colores de Omarchy ya no se importan.
+        self.assertNotIn(b"#a1b2c3", self.sway_config.read_bytes())
+        self.assertNotIn(b"#aa1122", self.sway_config.read_bytes())
         self.assertFalse((self.home / "swaymsg.log").exists())
         result = self.install("--uninstall")
         self.assertEqual(result.returncode, 0, result.stderr)

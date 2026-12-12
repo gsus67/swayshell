@@ -34,6 +34,24 @@ class CoreTests(unittest.TestCase):
             with self.subTest(source=source), self.assertRaises(ConfigError):
                 load_json(path)
 
+    def test_retired_modules_are_removed_from_existing_configs(self):
+        config = validate_config({
+            "layout": {"left": [["about", "clock"], ["settings"]], "right": [["settings", "about"], ["workspaces"]]},
+            "modules": {"about": {"enabled": True}, "settings": {"section": "left"}, "clock": {"enabled": True}},
+        })
+        self.assertEqual(config["layout"]["left"], [["clock"]])
+        self.assertEqual(config["layout"]["right"], [["workspaces"]])
+        self.assertEqual(config["modules"], {"clock": {"enabled": True}})
+        grouped = validate_config({"bar": {"groups": [["about"], ["clock", "settings"]]}})
+        self.assertEqual(grouped["bar"]["groups"], [["clock"]])
+        self.assertNotRegex(json.dumps([config, grouped]), r'"(about|settings)"')
+
+    def test_retired_modules_are_absent_from_defaults_and_discovery(self):
+        defaults = json.loads((ROOT / "config/config.default.json").read_text(encoding="utf-8"))
+        self.assertNotRegex(json.dumps(defaults), r'"(about|settings)"')
+        modules, _errors = discover(ROOT / "shell/modules")
+        self.assertFalse({"about", "settings"} & set(modules))
+
     def test_unknown_module(self):
         config = validate_config({"layout": {"left": [["missing"]]}})
         with self.assertRaisesRegex(ConfigError, "missing"):

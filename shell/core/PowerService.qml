@@ -5,9 +5,11 @@ import "HardwareModel.js" as Model
 
 Item {
     id: service
-    readonly property var runners: [loginctl, systemctl, busctl]
-    readonly property bool available: I3.socketPath !== "" || loginctl.exists || systemctl.exists || can("hibernate")
-    readonly property bool busy: runners.some(runner => runner.busy)
+    readonly property var runners: [systemctl, busctl]
+    readonly property alias wallpapers: background
+    readonly property string lockReason: background.lockReason
+    readonly property bool available: I3.socketPath !== "" || can("lock") || systemctl.exists || can("hibernate")
+    readonly property bool busy: runners.some(runner => runner.busy) || background.running
     property string messageKey: ""
     readonly property string message: Core.I18n.t(messageKey)
     property string armedAction: ""
@@ -21,6 +23,7 @@ Item {
     }
     function can(action): bool {
         if (action === "logout") return I3.socketPath !== "";
+        if (action === "lock") return !lockReason;
         if (action === "hibernate" && (hibernateProbe.busy || !hibernateProbe.allowed)) return false;
         return runnerFor(Model.powerCommand(action))?.exists === true;
     }
@@ -50,12 +53,22 @@ Item {
             I3.dispatch("exit");
             return;
         }
+        if (action === "lock") {
+            background.run("lock", []);
+            return;
+        }
         const command = Model.powerCommand(action);
         if (!runnerFor(command).run(command.slice(1))) messageKey = "common.start_failed";
     }
     function result(code): void { messageKey = code === 0 ? "" : "common.operation_failed"; }
     Timer { id: expiry; interval: 5000; onTriggered: service.cancel() }
-    LocalRunner { id: loginctl; executable: "/usr/bin/loginctl"; onFinished: code => service.result(code) }
+    Core.WallpaperService {
+        id: background
+        onFinished: (action, message) => {
+            if (action === "lock")
+                service.messageKey = message;
+        }
+    }
     LocalRunner { id: systemctl; executable: "/usr/bin/systemctl"; onFinished: code => service.result(code) }
     LocalRunner { id: busctl; executable: "/usr/bin/busctl"; onFinished: code => service.result(code) }
     LocalRunner {

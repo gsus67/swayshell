@@ -29,12 +29,30 @@ source_git() {
     isolated_git -C "$source" --git-dir="$source/.git" --work-tree="$source" "$@"
 }
 
+# Keep in sync with install.sh. Bootstrap can run from stdin before checkout.
+fedora_gpg_key() {
+    local releasever basearch directory key
+    releasever=$(rpm -E %fedora 2>/dev/null) && basearch=$(uname -m) || return 1
+    [[ $releasever =~ ^[0-9]+$ && $basearch =~ ^[a-zA-Z0-9_]+$ ]] || return 1
+    for directory in /etc/pki/rpm-gpg /usr/share/pki/rpm-gpg; do
+        key=$directory/RPM-GPG-KEY-fedora-$releasever-$basearch
+        if [[ -f $key ]]; then
+            printf '%s\n' "$key"
+            return 0
+        fi
+    done
+    return 1
+}
+
 install_git() {
-    local sudo_bin answer repo channel
+    local sudo_bin answer repo channel key
     if ! type -P dnf >/dev/null || ! sudo_bin=$(type -P sudo); then
         fail 'Falta Git. Instálalo desde los repositorios oficiales de tu sistema y vuelve a ejecutar el bootstrap.' \
             'Git is missing. Install it from your systemʼs official repositories and run the bootstrap again.'
     fi
+    key=$(fedora_gpg_key) || fail \
+        'No se encontró la clave de firma de los paquetes de Fedora. Comprueba el paquete fedora-gpg-keys.' \
+        'The Fedora package signature key was not found. Check the fedora-gpg-keys package.'
     [[ $sudo_bin = /* ]] || sudo_bin=$PWD/$sudo_bin
     local -a command=("$sudo_bin" /usr/bin/dnf --no-plugins --repo=fedora --repo=updates
         '--exclude=kernel,kernel-*' --setopt=install_weak_deps=False -y)
@@ -46,7 +64,7 @@ install_git() {
         command+=("--setopt=$repo.baseurl=" "--setopt=$repo.mirrorlist="
             "--setopt=$repo.metalink=https://mirrors.fedoraproject.org/metalink?repo=$channel&arch=\$basearch"
             "--setopt=$repo.sslverify=True" "--setopt=$repo.pkg_gpgcheck=True"
-            "--setopt=$repo.gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-\$releasever-\$basearch")
+            "--setopt=$repo.gpgkey=file://$key")
     done
     command+=(install git)
     say $'Falta Git. Comando de instalación:\n' $'Git is missing. Package installation command:\n' >&2
@@ -64,7 +82,15 @@ install_git() {
             *) fail 'Se necesita Git para descargar swayshell.' 'Git is required to download swayshell.' ;;
         esac
     fi
-    "${command[@]}"
+    if type -P foot >/dev/null && [[ -S ${SWAYSOCK:-} ]]; then
+        if ! swaymsg -q 'for_window [app_id="^swayshell-maintenance$"] floating enable'; then
+            fail 'No se pudo activar la regla flotante de la terminal de instalación.' \
+                'Could not enable the floating rule for the installation terminal.'
+        fi
+        foot -a swayshell-maintenance -- "${command[@]}"
+    else
+        "${command[@]}"
+    fi
     git_bin=$(type -P git) || fail 'Git sigue sin estar disponible.' 'Git is still unavailable.'
 }
 
@@ -112,6 +138,7 @@ main() {
             *) fail 'Uso: bootstrap.sh [--yes] [--dry-run]' 'Usage: bootstrap.sh [--yes] [--dry-run]' ;;
         esac
     done
+    (( EUID != 0 )) || fail 'Ejecuta el bootstrap con tu usuario.' 'Run the bootstrap as your own user.'
     [[ $HOME == /* ]] || fail 'HOME debe ser una ruta absoluta.' 'HOME must be an absolute path.'
     source=$HOME/.local/share/swayshell-src
     if [[ -e $source || -L $source ]]; then updating=true; fi

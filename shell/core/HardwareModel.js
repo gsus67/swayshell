@@ -84,7 +84,7 @@ function powerCommand(action) {
     if (action === "hibernate")
         return ["/usr/bin/busctl"].concat(logindArgs(["Hibernate", "b", "false"]));
     const commands = {
-        lock: ["/usr/bin/loginctl", "lock-session"], suspend: ["/usr/bin/systemctl", "suspend"],
+        suspend: ["/usr/bin/systemctl", "suspend"],
         reboot: ["/usr/bin/systemctl", "reboot"], poweroff: ["/usr/bin/systemctl", "poweroff"]
     };
     return Object.prototype.hasOwnProperty.call(commands, action) ? commands[action] : null;

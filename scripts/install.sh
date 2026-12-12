@@ -19,6 +19,15 @@ message() {
             install.required_prompt) printf '¿Instalar las dependencias obligatorias? [S/n]\n' ;;
             install.package_command) printf 'Comando de instalación:\n' ;;
             install.package_manager_missing) printf 'Instala las dependencias desde los repositorios oficiales del sistema.\n' ;;
+            install.fedora_key_missing)
+                case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
+                    en|en[_-]*|en.*) printf 'The Fedora package signature key was not found. Check the fedora-gpg-keys package.\n' ;;
+                    *) printf 'No se encontró la clave de firma de los paquetes de Fedora. Comprueba el paquete fedora-gpg-keys.\n' ;;
+                esac
+                ;;
+            install.package_terminal_missing) printf 'Se necesita foot para abrir la terminal de instalación.\n' ;;
+            install.package_float_failed) printf 'No se pudo activar la regla flotante de la terminal de instalación.\n' ;;
+            install.as_root) printf 'Ejecuta el instalador con tu usuario.\n' ;;
             install.required_unavailable|install.python_required)
                 printf 'Se necesita Python 3.11 o posterior. Consulta docs/INSTALACION.md.\n' ;;
             install.unknown_option) printf 'Opción desconocida: %s\n' "${2#*=}" ;;
@@ -42,6 +51,8 @@ fail() {
     message "$@" >&2
     exit 1
 }
+
+if (( EUID == 0 )); then fail install.as_root; fi
 
 uninstall=false
 dry_run=false
@@ -83,20 +94,36 @@ available() {
             ;;
         bluez) has_command bluetoothctl ;;
         nightlight) has_command wlsunset || has_command gammastep ;;
+        thunar) has_command thunar && has_command rpm && rpm -q -- gvfs papirus-icon-theme >/dev/null 2>&1 ;;
         *) has_command "$1" ;;
     esac
+}
+
+fedora_gpg_key() {
+    local releasever basearch directory key
+    releasever=$(rpm -E %fedora 2>/dev/null) && basearch=$(uname -m) || return 1
+    [[ $releasever =~ ^[0-9]+$ && $basearch =~ ^[a-zA-Z0-9_]+$ ]] || return 1
+    for directory in /etc/pki/rpm-gpg /usr/share/pki/rpm-gpg; do
+        key=$directory/RPM-GPG-KEY-fedora-$releasever-$basearch
+        if [[ -f $key ]]; then
+            printf '%s\n' "$key"
+            return 0
+        fi
+    done
+    return 1
 }
 
 # Each adapter sets the package table and the command prefix for a transaction.
 declare -A packages=()
 manager_command=()
 detect_package_manager() {
-    local sudo_bin repo channel
+    local sudo_bin repo channel key
     if has_command dnf && sudo_bin=$(type -P sudo); then
+        key=$(fedora_gpg_key) || fail install.fedora_key_missing
         [[ $sudo_bin = /* ]] || sudo_bin=$PWD/$sudo_bin
         packages=([quickshell]=quickshell [sway]=sway [foot]=foot [git]=git [python3]=python3
             [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [nightlight]=gammastep
-            [fastfetch]=fastfetch [fzf]=fzf)
+            [fastfetch]=fastfetch [fzf]=fzf [thunar]=Thunar [gvfs]=gvfs [papirus]=papirus-icon-theme)
         # Run the system's DNF, even if the interactive PATH has a wrapper.
         manager_command=("$sudo_bin" /usr/bin/dnf --no-plugins --repo=fedora --repo=updates
             '--exclude=kernel,kernel-*' --setopt=install_weak_deps=False -y)
@@ -108,7 +135,7 @@ detect_package_manager() {
             manager_command+=("--setopt=$repo.baseurl=" "--setopt=$repo.mirrorlist="
                 "--setopt=$repo.metalink=https://mirrors.fedoraproject.org/metalink?repo=$channel&arch=\$basearch"
                 "--setopt=$repo.sslverify=True" "--setopt=$repo.pkg_gpgcheck=True"
-                "--setopt=$repo.gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-\$releasever-\$basearch")
+                "--setopt=$repo.gpgkey=file://$key")
         done
         manager_command+=(install)
     fi
@@ -117,6 +144,7 @@ detect_package_manager() {
 offer_packages() {
     local prompt=$1 dependency answer
     shift
+    if (( ${#manager_command[@]} == 0 )); then detect_package_manager; fi
     if (( ${#manager_command[@]} == 0 )); then
         if [[ $prompt == install.required_prompt ]]; then message install.package_manager_missing >&2; fi
         return 1
@@ -137,7 +165,15 @@ offer_packages() {
         esac
     fi
     if $dry_run; then return 0; fi
-    "${command[@]}"
+    if ! has_command foot || [[ ! -S ${SWAYSOCK:-} ]]; then
+        "${command[@]}"
+        return
+    fi
+    if ! swaymsg -q 'for_window [app_id="^swayshell-maintenance$"] floating enable'; then
+        message install.package_float_failed >&2
+        return 1
+    fi
+    foot -a swayshell-maintenance -- "${command[@]}"
 }
 
 if ! has_command systemctl; then fail install.missing_dependencies dependencies=systemctl; fi
@@ -145,7 +181,6 @@ if ! has_command systemctl; then fail install.missing_dependencies dependencies=
 if $uninstall; then
     if [[ -z $translator ]]; then fail install.python_required; fi
 else
-    detect_package_manager
     required=(quickshell sway foot git python3)
     missing=()
     for dependency in "${required[@]}"; do
@@ -173,13 +208,17 @@ else
         done
         if (( ${#missing[@]} )); then message install.missing_tools "dependencies=${missing[*]}" >&2; fi
     fi
-    for dependency in chromium flatpak btop bluez nightlight fastfetch fzf; do
+    for dependency in chromium flatpak btop bluez nightlight fastfetch fzf thunar; do
         if available "$dependency"; then continue; fi
         reason=$(message "install.optional_$dependency")
         name=$dependency
-        if [[ $dependency == nightlight ]]; then name=wlsunset/gammastep; fi
+        optional=("$dependency")
+        case $dependency in
+            nightlight) name=wlsunset/gammastep ;;
+            thunar) name="Thunar + GVfs + Papirus-Dark"; optional+=(gvfs papirus) ;;
+        esac
         message install.optional_offer "name=$name" "reason=$reason" >&2
-        if ! offer_packages install.optional_prompt "$dependency" || { ! $dry_run && ! available "$dependency"; }; then
+        if ! offer_packages install.optional_prompt "${optional[@]}" || { ! $dry_run && ! available "$dependency"; }; then
             message install.optional_unavailable "name=$name" "reason=$reason" >&2
         fi
     done

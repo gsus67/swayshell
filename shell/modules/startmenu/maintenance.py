@@ -21,7 +21,8 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 from swayshell import shell_update
-from swayshell.i18n import t, using_language
+from swayshell.i18n import confirm, t, using_language
+from swayshell.system_information import show_system_information
 
 
 SUDO = "/usr/bin/sudo"
@@ -41,12 +42,16 @@ BTOP = "/usr/bin/btop"
 SYSTEMD_RUN = "/usr/bin/systemd-run"
 ENV = "/usr/bin/env"
 FLATPAK = "/usr/bin/flatpak"
+THUNAR = "/usr/bin/thunar"
+CURL = "/usr/bin/curl"
+BASH = "/usr/bin/bash"
 AUR_HELPERS = ("/usr/bin/paru", "/usr/bin/yay")
 WEB_BROWSERS = ("/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome-stable",
                 "/usr/bin/google-chrome", "/usr/bin/google-chrome-beta", "/usr/bin/google-chrome-unstable",
                 "/usr/bin/brave-browser", "/usr/bin/brave", "/usr/bin/brave-browser-stable",
                 "/usr/bin/brave-browser-beta", "/usr/bin/brave-browser-nightly")
 UMU = "/usr/bin/umu-run"
+FASTFETCH = "/usr/bin/fastfetch"
 DNF_OPTIONS = ("--no-plugins",)
 FEDORA_REPO_HEADER = re.compile(r'^======== "([^"\n]+)" repository configuration: ========$', re.MULTILINE)
 REPO_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:-]*")
@@ -93,14 +98,41 @@ CATALOG_ACTIONS = {
     "install-messaging", "remove-messaging",
 }
 PACKAGE_ACTIONS = {"install", "remove", "install-packages", "remove-user-packages", "remove-all-packages"}
-GAMING_ACTIONS = ("steam", "lutris", "umu-launcher", "run-exe", "proton-ge")
+GAMING_ACTIONS = ("steam", "lutris", "run-exe", "proton-ge")
+# umu-launcher is not a menu entry any more; the catalog only reports whether it can be installed
+# so that "Programa de Windows" can offer to install it.
+GAMING_CATALOG = ("steam", "lutris", "umu-launcher", "run-exe", "proton-ge")
+COMPONENTS = {
+    "flatpak": (FLATPAK, "Flatpak", ("flatpak",)),
+    "thunar": (THUNAR, "Thunar", ("Thunar", "gvfs", "papirus-icon-theme")),
+    "btop": (BTOP, "btop", ("btop",)),
+    "fastfetch": (FASTFETCH, "fastfetch", ("fastfetch",)),
+    "umu-launcher": (UMU, "umu-launcher", ("umu-launcher",)),
+    "fzf": (FZF, "fzf", ("fzf",)),
+    "chromium": (WEB_BROWSERS[0], "Chromium", ("chromium",)),
+    "fwupd": (FWUPDMGR, "fwupd", ("fwupd",)),
+}
+AI_TOOLS = {
+    "antigravity": ("agy", "script", "https://antigravity.google/cli/install.sh"),
+    "claude": ("claude", "script", "https://claude.ai/install.sh"),
+    "grok": ("grok", "script", "https://x.ai/cli/install.sh"),
+    "codex": ("codex", "npm", "@openai/codex"),
+    "hermes": ("hermes", "script", "https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh"),
+    "chatgpt": ("chatgpt", "rpm", "https://persistent.oaistatic.com/codex-app-prod/linux/rpm/latest"),
+}
+CHATGPT_ARCHITECTURES = {"x86_64", "aarch64"}
+CHATGPT_RPM_MAX_BYTES = 512 * 1024 * 1024
 ACTIONS = {
+    "install-component": "startmenu.install",
+    "install-ai": "startmenu.ai",
+    "add-flathub": "startmenu.add_flathub",
     "shell-update": "startmenu.update_shell",
     "system-upgrade": "startmenu.update_system",
     "timezone": "startmenu.timezone",
     "mesa": "startmenu.mesa",
     "firmware": "startmenu.firmware",
     "task-manager": "startmenu.task_manager",
+    "system-information": "startmenu.information",
     **{name: f"startmenu.game_{name.replace('-', '_')}" for name in GAMING_ACTIONS},
     **{action: f"startmenu.{action.split('-')[0]}" for action in PACKAGE_ACTIONS | CATALOG_ACTIONS},
 }
@@ -237,6 +269,8 @@ def capabilities():
     return {
         "distribution": distribution(),
         "manager": package_manager,
+        "upgrade_reason": {"arch-external": "startmenu.arch_external",
+                           "fedora-external": "startmenu.fedora_external"}.get(package_manager, ""),
         "gpus": [name for _, name in gpus],
         "mesa": mesa,
         "mesa_installed": mesa and package_manager == "fedora" and bool(probe(RPM, "-q", "mesa-dri-drivers")),
@@ -245,12 +279,17 @@ def capabilities():
         "foot": foot,
         "terminal": foot and available(SUDO),
         "btop": bool(task_manager_binary()),
+        "fastfetch": available(FASTFETCH),
         "shell_update": shell_update.available(installed_checkout()),
         "fzf": available(FZF),
         "native_packages": package_context(False) is not None,
         "aur": bool(aur_helper()),
         "flathub": bool(flathub_scope()),
         "flatpak": available(FLATPAK),
+        "thunar": available(THUNAR),
+        "files_launch": available(SYSTEMD_RUN),
+        "component_install": foot and available(SUDO) and dnf_install_context() is not None,
+        "ai": {name: ai_status(name) for name in AI_TOOLS},
         "web_browser": bool(web_browser()),
     }
 
@@ -297,6 +336,24 @@ def package_context(installing):
             repos = tuple(sorted(set(probe(PACMAN_CONF, "--repo-list").split())))
             if {"core", "extra"} <= set(repos) <= ARCH_STABLE_REPOS:
                 return PACMAN, repos
+    return None
+
+
+def dnf_install_context():
+    context = package_context(True)
+    return context if context and context[0] == DNF5 else None
+
+
+def component_command(component):
+    binary, _, packages = COMPONENTS[component]
+    if component == "btop":
+        installed = bool(task_manager_binary())
+    elif component == "chromium":
+        installed = bool(web_browser())
+    else:
+        installed = available(binary)
+    if not installed and available(SUDO) and (context := dnf_install_context()):
+        return package_command(context, True, packages, packages, assume_yes=True)
     return None
 
 
@@ -349,7 +406,7 @@ class ArchRemovalPreviewError(Exception):
     """Pacman could not produce a removal transaction to validate."""
 
 
-def package_command(context, installing, targets, names):
+def package_command(context, installing, targets, names, *, assume_yes=False):
     backend, repos = context
     if not targets or any(not valid_package(name, backend, installing) or name not in names for name in targets):
         return None
@@ -367,7 +424,8 @@ def package_command(context, installing, targets, names):
             if (not summary or not transaction.issuperset(targets)
                     or any(FEDORA_KERNEL.fullmatch(name) for name in transaction)):
                 return None
-        return [SUDO, "--", *base, "--exclude=kernel,kernel-*", operation, "--", *targets]
+        consent = ("--assumeyes",) if assume_yes else ()
+        return [SUDO, "--", *base, "--exclude=kernel,kernel-*", *consent, operation, "--", *targets]
     operation = "-S" if installing else "-Rns"
     # Include dependent packages in the kernel check, in particular for recursive removals.
     # Pacman forbids --nosave with --print. --nosave only controls .pacsave files.
@@ -383,11 +441,29 @@ def package_command(context, installing, targets, names):
 
 
 def pick_rows(args, rows):
-    env = {key: value for key, value in os.environ.items() if not key.startswith("FZF_DEFAULT_")}
     selection = subprocess.run(  # noqa: S603 - absolute fzf executable and fixed options
-        [FZF, *args], input="\n".join(rows) + "\n", stdout=subprocess.PIPE, text=True, env=env, check=False,
+        [FZF, *args], input="\n".join(rows) + "\n", stdout=subprocess.PIPE,
+        text=True, env=picker_environment(), check=False,
     )
+    if selection.returncode not in {0, 1, 130}:
+        raise CatalogError("startmenu.maintenance_exec_failed")
     return list(dict.fromkeys(selection.stdout.splitlines())) if selection.returncode == 0 else []
+
+
+def picker_environment():
+    return {key: value for key, value in os.environ.items() if not key.startswith("FZF_DEFAULT_")}
+
+
+def select_executable():
+    if not available(FZF):
+        raise CatalogError("startmenu.fzf_missing")
+    result = subprocess.run(  # noqa: S603 - absolute fzf executable and fixed picker options
+        [FZF, "--walker=file,hidden", "--query=.exe$", "-i", "--print0", "--header", t("startmenu.exe_path")],
+        cwd=Path.home(), stdout=subprocess.PIPE, text=True, env=picker_environment(), check=False,
+    )
+    if result.returncode not in {0, 1, 130}:
+        raise CatalogError("startmenu.maintenance_exec_failed")
+    return Path.home() / result.stdout[:-1] if result.returncode == 0 and result.stdout.endswith("\0") else None
 
 
 def select_packages(context, installing, names):
@@ -421,7 +497,7 @@ def execute_packages(action):
         return 1
     targets = select_packages(context, installing, names)
     if not targets:
-        return 0
+        return None
     args = package_command(context, installing, targets, names)
 
     def recheck():
@@ -707,18 +783,20 @@ def execute_catalog(action, app=""):
             return 1
         name = input(t("startmenu.web_name_prompt") + " ").strip()
         if not name:
-            return 0
+            return None
         if not valid_web_name(name):
             raise CatalogError("startmenu.web_app_name_invalid")
         url = input(t("startmenu.web_url_prompt") + " ").strip()
         if not url:
-            return 0
+            return None
         args = web_app_command(True, name, url, required=True)
         return confirm_command(args, f"{t(ACTIONS[action])} — {name}", "startmenu.source_web_apps",
                                lambda: web_app_command(True, name, url, required=True))
     if (category == "flatpak" or (category == "messaging" and app and app != "whatsapp")) and not available(FLATPAK):
         print(t("startmenu.flatpak_missing"))
         return 1
+    if action == "install-flatpak" and not flathub_scope():
+        raise CatalogError("startmenu.flathub_missing")
     if category == "messaging" and installing:
         if app == "whatsapp" and not web_browser():
             raise CatalogError("startmenu.web_browser_missing")
@@ -735,7 +813,7 @@ def execute_catalog(action, app=""):
             return 1
         query = input(t("startmenu.aur_query") + " ").strip()
         if not query:
-            return 0
+            return None
         if not PACKAGE_NAME.fullmatch(query):
             raise CatalogError("startmenu.aur_query_invalid")
         def catalog():
@@ -760,7 +838,7 @@ def execute_catalog(action, app=""):
             raise CatalogError("startmenu.fzf_missing")
         selected = pick_rows(["--no-sort", "--header", t("startmenu.action_picker")], entries)
     if not selected:
-        return 0
+        return None
     if len(selected) != 1 or selected[0] not in entries:
         return 1
     label = selected[0]
@@ -799,13 +877,18 @@ def task_manager_binary():
 def execute_task_manager():
     btop = task_manager_binary()
     if not btop:
-        print(t("startmenu.btop_missing"))
-        return 1
+        result = execute("install-component", "btop")
+        if result != 0:
+            return result
+        btop = task_manager_binary()
+        if not btop:
+            print(t("startmenu.maintenance_unavailable"))
+            return 1
     return subprocess.run([btop], check=False).returncode  # noqa: S603 - btop runs as the session user
 
 
 def native_games(actions):
-    requested = {"umu-launcher" if name == "run-exe" else name for name in actions}
+    requested = set(actions)
     context = package_context(True)
     if not context or not available(SUDO):
         return {}
@@ -817,17 +900,22 @@ def native_games(actions):
     source = "startmenu.source_fedora" if fedora else "startmenu.source_arch"
     entries = {name: (args, source) for name in candidates
                if (args := package_command(context, True, [name], names))}
-    if ("run-exe" in actions and "umu-launcher" in entries and available(UMU)
-            and probe(RPM, "-qf", "--qf", "%{NAME}", UMU) == "umu-launcher"):
-        entries["run-exe"] = ([ENV, "PROTONPATH=UMU-Proton", UMU], "startmenu.source_umu")
-    return {name: entry for name, entry in entries.items() if name in actions}
+    return entries
+
+
+def steam_scopes():
+    if not available(FLATPAK):
+        return ()
+    return tuple(scope for scope in FLATPAK_SCOPES if probe(FLATPAK, "info", scope, "--show-ref", "--", STEAM))
 
 
 def gaming_catalog(action=None):
-    catalog = dict.fromkeys((action,) if action else GAMING_ACTIONS)
-    native = catalog.keys() & {"lutris", "umu-launcher", "run-exe"}
+    catalog = dict.fromkeys((action,) if action else GAMING_CATALOG)
+    native = catalog.keys() & {"lutris", "umu-launcher"}
     if native:
         catalog.update(native_games(native))
+    if "run-exe" in catalog and available(UMU) and probe(RPM, "-qf", "--qf", "%{NAME}", UMU) == "umu-launcher":
+        catalog["run-exe"] = ([ENV, "PROTONPATH=UMU-Proton", UMU], "startmenu.source_umu")
     if not available(FLATPAK):
         return catalog
     if "steam" in catalog:
@@ -836,8 +924,8 @@ def gaming_catalog(action=None):
             "startmenu.source_flathub",
         )
     if "proton-ge" in catalog:
-        for scope in FLATPAK_SCOPES:
-            if flathub_scope((scope,)) and probe(FLATPAK, "info", scope, "--show-ref", "--", STEAM):
+        for scope in steam_scopes():
+            if flathub_scope((scope,)):
                 source = "startmenu.source_flathub" if scope == "--user" else "startmenu.source_flathub_system"
                 catalog["proton-ge"] = ([FLATPAK, "install", scope, "--", "flathub",
                                          f"runtime/{STEAM}.CompatibilityTool.Proton-GE//stable"], source)
@@ -857,10 +945,24 @@ def game_command(action, path):
 def execute_game(action):
     path = None
     if action == "run-exe":
-        value = input(t("startmenu.exe_path") + " ").strip()
+        if not gaming_catalog(action)[action]:
+            result = execute("install-component", "umu-launcher")
+            if result != 0:
+                return result
+        value = select_executable()
         if not value:
-            return 0
+            return None
         path = Path(value).expanduser().resolve(strict=True)
+    if action == "proton-ge" and not gaming_catalog(action)[action]:
+        if not steam_scopes():
+            result = execute_game("steam")
+            if result != 0:
+                return result
+        scopes = steam_scopes()
+        if "--user" in scopes and not flathub_scope(("--user",)):
+            result = execute("add-flathub", "--user")
+            if result != 0:
+                return result
     entry = game_command(action, path)
     if not entry:
         print(t("startmenu.maintenance_unavailable"))
@@ -889,11 +991,8 @@ def refresh_timezone(zone):
             print(t(error))
 
 
-def confirmed(prompt):
-    return input(t(prompt) + " ").strip().lower() in {"s", "y"}
-
-
-def confirm_command(args, label, source, recheck, *, warning="", extra_confirm=False, on_success=None):
+def confirm_command(args, label, source, recheck, *, warning="", extra_confirm=False, on_success=None,
+                    install=False):
     if args is None:
         print(t("startmenu.maintenance_unavailable"))
         return 1
@@ -904,10 +1003,11 @@ def confirm_command(args, label, source, recheck, *, warning="", extra_confirm=F
     try:
         if warning:
             print(t(warning))
-        if extra_confirm and not confirmed("startmenu.proton_confirm"):
-            return 0
-        if not confirmed("startmenu.terminal_confirm"):
-            return 0
+        if extra_confirm and not confirm("startmenu.proton_confirm"):
+            return None
+        prompt = "startmenu.component_install_prompt" if install else "startmenu.terminal_confirm"
+        if not confirm(prompt, name=label):
+            return None
         # The list and the package manager configuration may have changed since
         # the menu was opened or while the prompt was waiting for an answer.
         if recheck() != args:
@@ -925,14 +1025,141 @@ def confirm_command(args, label, source, recheck, *, warning="", extra_confirm=F
     return result.returncode
 
 
+def ai_status(name):
+    binary, installer, _ = AI_TOOLS[name]
+    if shutil.which(binary) or available(Path.home() / ".local/bin" / binary):
+        return "installed"
+    if installer == "rpm":
+        context = package_context(False)
+        if not context or context[0] != DNF5:
+            return "startmenu.ai_dnf_required"
+        if os.uname().machine not in CHATGPT_ARCHITECTURES:
+            return "startmenu.ai_arch_unsupported"
+        if not all(map(available, (CURL, SUDO))):
+            return "startmenu.ai_rpm_tools_missing"
+    if installer == "npm" and not shutil.which("npm"):
+        return "startmenu.ai_npm_missing"
+    if installer == "script" and not all(map(available, (CURL, BASH))):
+        return "startmenu.ai_script_tools_missing"
+    return ""
+
+
+def confirm_ai_install(name):
+    try:
+        return confirm("startmenu.component_install_prompt", name=t(f"startmenu.ai_{name}"))
+    except KeyboardInterrupt:
+        return False
+
+
+def install_chatgpt_rpm(args, target):
+    with tempfile.TemporaryDirectory(prefix="swayshell-ai-") as directory:
+        path = Path(directory) / target.rsplit("/", 1)[-1]
+        with path.open("x+b") as package:
+            result = subprocess.run(args, stdout=package, check=False)  # noqa: S603 - fixed HTTPS URL
+            if result.returncode:
+                return result.returncode
+
+            fd = package.fileno()
+            os.fchmod(fd, 0o400)
+            verified = os.fstat(fd)
+            if not stat.S_ISREG(verified.st_mode) or not 0 < verified.st_size <= CHATGPT_RPM_MAX_BYTES:
+                print(t("startmenu.maintenance_exec_failed"))
+                return 1
+            package.seek(0)
+            print(f"SHA-256: {hashlib.file_digest(package, 'sha256').hexdigest()}")
+            if available(RPM):
+                info = subprocess.run(  # noqa: S603 - fixed RPM command and opened package
+                    [RPM, "-qip", f"/proc/self/fd/{fd}"], pass_fds=(fd,),
+                    capture_output=True, text=True, errors="replace", timeout=15, check=False,
+                )
+                if info.returncode:
+                    print(t("startmenu.maintenance_exec_failed"))
+                    return info.returncode
+                print("".join(char if char.isprintable() or char in "\n\t" else "?" for char in info.stdout))
+
+            print(t("startmenu.ai_dnf_install"))
+            if not confirm_ai_install("chatgpt"):
+                return None
+            current = path.lstat()
+            if (not stat.S_ISREG(current.st_mode) or not os.path.samestat(verified, current)
+                    or verified.st_ctime_ns != current.st_ctime_ns):
+                print(t("startmenu.maintenance_exec_failed"))
+                return 1
+            return subprocess.run(  # noqa: S603 - confirmed RPM in private directory
+                [SUDO, "--", DNF5, "install", str(path)], check=False,
+            ).returncode
+
+
+def execute_ai(name):
+    if name not in AI_TOOLS:
+        return 2
+    if sys.stdin is None or not sys.stdin.isatty():
+        return None
+    if not all(map(available, (FOOT, SYSTEMD_RUN))):
+        print(t("startmenu.foot_missing"))
+        return 1
+    status = ai_status(name)
+    if status:
+        print(t("startmenu.ai_installed" if status == "installed" else status))
+        return None
+
+    _, installer, target = AI_TOOLS[name]
+    if installer == "npm":
+        npm = shutil.which("npm")
+        if not npm:
+            print(t("startmenu.ai_npm_missing"))
+            return 1
+        args = [npm, "install", "-g", "--prefix", str(Path.home() / ".local"), target]
+        print(t("startmenu.terminal_command", command=shlex.join(args)))
+    else:
+        if installer == "rpm":
+            target = f"{target}/{name}.{os.uname().machine}.rpm"
+        args = [CURL, "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", target]
+        print(t("startmenu.ai_script_source", url=target))
+        if installer == "rpm":
+            args[2:2] = ["--max-time", "300", "--max-filesize", str(CHATGPT_RPM_MAX_BYTES)]
+            return install_chatgpt_rpm(args, target)
+    if not confirm_ai_install(name):
+        return None
+
+    if installer == "npm":
+        return subprocess.run(args, check=False).returncode  # noqa: S603 - fixed npm package, session user
+
+    command = [BASH, "-o", "pipefail", "-c", 'bash_path=$1; shift; "$@" | "$bash_path"',
+               "swayshell-ai", BASH, *args]
+    result = subprocess.run(command, check=False)  # noqa: S603 - fixed shell program and allowlisted arguments
+    if result.returncode == 0 and name == "hermes":
+        print(t("startmenu.ai_hermes_desktop"))
+    return result.returncode
+
+
 def execute(action, value):
+    if action == "system-information":
+        return show_system_information(FASTFETCH, value, distribution())
     if action == "shell-update":
         return 2 if value else shell_update.update(installed_checkout())
-    if action in {"task-manager", *PACKAGE_ACTIONS, *CATALOG_ACTIONS, *GAMING_ACTIONS}:
-        if value and (action not in {"install-messaging", "remove-messaging"}
-                      or value not in {name.lower() for name, _ in MESSAGING}):
-            return 2
+    if action in {"install-component", "add-flathub", "task-manager",
+                  *PACKAGE_ACTIONS, *CATALOG_ACTIONS, *GAMING_ACTIONS}:
         try:
+            if action == "install-component":
+                if value not in COMPONENTS:
+                    return 2
+                return confirm_command(component_command(value), COMPONENTS[value][1], "startmenu.source_fedora",
+                                       lambda: component_command(value), install=True)
+            if action == "add-flathub":
+                if value not in {"", "--user"}:
+                    return 2
+
+                def add_remote_args():
+                    if not available(FLATPAK) or flathub_scope(("--user",) if value else FLATPAK_SCOPES):
+                        return None
+                    return [FLATPAK, "remote-add", "--user", "--if-not-exists", "flathub",
+                            f"{FLATHUB}/flathub.flatpakrepo"]
+
+                return confirm_command(add_remote_args(), t(ACTIONS[action]), "startmenu.source_flathub", add_remote_args)
+            if value and (action not in {"install-messaging", "remove-messaging"}
+                          or value not in {name.lower() for name, _ in MESSAGING}):
+                return 2
             if action == "task-manager":
                 return execute_task_manager()
             if action in PACKAGE_ACTIONS:
@@ -940,7 +1167,7 @@ def execute(action, value):
             return execute_catalog(action, value) if action in CATALOG_ACTIONS else execute_game(action)
         except (EOFError, KeyboardInterrupt):
             print(t("startmenu.maintenance_interrupted"))
-        except OSError:
+        except (OSError, subprocess.SubprocessError):
             print(t("startmenu.maintenance_exec_failed"))
         except ArchRemovalPreviewError:
             print(t("startmenu.arch_removal_preview_failed"))
@@ -961,19 +1188,57 @@ def execute(action, value):
                            on_success=(lambda: refresh_timezone(value)) if action == "timezone" else None)
 
 
+def finish_terminal(result):
+    if result is None:
+        print(t("startmenu.terminal_cancelled"))
+        return 0
+    print(t("startmenu.terminal_completed" if result == 0 else "startmenu.terminal_error", code=result))
+    try:
+        input()
+    except (EOFError, KeyboardInterrupt):
+        pass
+    return result if result >= 0 else 128 - result
+
+
+def has_foot_parent():
+    try:
+        return os.path.samefile(f"/proc/{os.getppid()}/exe", FOOT)
+    except OSError:
+        return False
+
+
 def main(arguments):
     if arguments == ["probe"]:
         print(json.dumps(capabilities()))
         return 0
     if arguments == ["gaming"]:
-        print(json.dumps({name: bool(entry) for name, entry in gaming_catalog().items()}))
+        games = {name: bool(entry) for name, entry in gaming_catalog().items()}
+        scopes = steam_scopes()
+        games["steam_installed"] = bool(scopes)
+        games["steam_user"] = "--user" in scopes
+        print(json.dumps(games))
         return 0
     if arguments[:1] == ["web-app"]:
         return web_app_mutation(arguments[1:])
-    if len(arguments) == 4 and arguments[0] == "run" and arguments[2] in ACTIONS:
-        _, language, action, value = arguments
+    if len(arguments) == 4 and arguments[0] in {"run", "run-floating"} and arguments[2] in ACTIONS:
+        if os.geteuid() == 0:
+            return 1
+        entrypoint, language, action, value = arguments
         with using_language(language):
-            return execute(action, value)
+            try:
+                if action == "install-ai":
+                    result = execute_ai(value) if entrypoint == "run-floating" and has_foot_parent() else None
+                elif entrypoint == "run":
+                    result = execute(action, value)
+                else:
+                    return 2
+            except (EOFError, KeyboardInterrupt):
+                print(t("startmenu.maintenance_interrupted"))
+                result = 1
+            except (OSError, subprocess.SubprocessError):
+                print(t("startmenu.maintenance_exec_failed"))
+                result = 1
+            return finish_terminal(result)
     return 2
 
 

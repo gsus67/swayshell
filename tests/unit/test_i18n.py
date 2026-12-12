@@ -15,12 +15,44 @@ ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
 from swayshell.config import validate_config
-from swayshell.i18n import t, using_language
+from swayshell.i18n import confirm, t, using_language
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
+from swayshell.system_information import fastfetch_config
 
 
 class I18nTests(unittest.TestCase):
+    def test_confirm_declines_when_stdin_is_closed(self):
+        with patch("sys.stdin", None), patch("builtins.input") as prompt:
+            self.assertFalse(confirm("startmenu.terminal_confirm"))
+        prompt.assert_not_called()
+
+    def test_confirm_only_accepts_enter_and_explicit_yes(self):
+        with patch("sys.stdin.isatty", return_value=True), patch("builtins.input") as prompt:
+            for accepted, answers in ((True, ("", "  ", "s", "SI", "Sí", "Y", " yes ")),
+                                      (False, ("n", "NO", "maybe", "ss", "1"))):
+                for answer in answers:
+                    with self.subTest(answer=answer):
+                        prompt.return_value = answer
+                        self.assertEqual(confirm("startmenu.terminal_confirm"), accepted)
+            prompt.side_effect = EOFError
+            self.assertFalse(confirm("startmenu.terminal_confirm"))
+        with patch("sys.stdin.isatty", return_value=False), patch("builtins.input") as prompt:
+            self.assertFalse(confirm("startmenu.terminal_confirm"))
+        prompt.assert_not_called()
+
+    def test_fastfetch_and_proton_flathub_labels_exist_in_both_catalogs(self):
+        with patch("swayshell.system_information.t", side_effect=lambda key: key):
+            config = fastfetch_config(dict(accent="#112233", text="#eeeeee", muted="#444444"), "7", "2026-01-01")
+        required = {"startmenu.proton_flathub_missing"}
+        for module in config["modules"]:
+            if isinstance(module, dict):
+                required.add(module.get("key") or module["format"])
+        for language in ("es", "en"):
+            messages = json.loads((ROOT / f"i18n/{language}.json").read_text())
+            with self.subTest(language=language):
+                self.assertFalse(required - messages.keys(), sorted(required - messages.keys()))
+
     def test_catalog_covers_python_qml_and_bundled_names(self):
         spanish = json.loads((ROOT / "i18n/es.json").read_text())
         english = json.loads((ROOT / "i18n/en.json").read_text())

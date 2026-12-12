@@ -13,7 +13,7 @@ vivo.
 | --- | --- |
 | Barra | Espacios de trabajo por pantalla (`workspaces`), reloj con calendario (`clock`) y reordenación de módulos con el ratón. |
 | Ajustes rápidos (`quicksettings`) | Wi-Fi, Bluetooth, luz nocturna, volumen, salida de audio, brillo, batería y acciones de sesión, según el equipo y las herramientas disponibles. |
-| Menú de inicio (`startmenu`) | Búsqueda y lanzamiento de aplicaciones, Instalar y Eliminar, Actualizar swayshell, Apariencia, Módulos, Sistema y Energía. |
+| Menú de inicio (`startmenu`) | Búsqueda y lanzamiento de aplicaciones, Instalar y Eliminar, Actualizar swayshell, Apariencia con fondos de escritorio y bloqueo, Módulos, Sistema y Energía. |
 | Ajustes (`settings`) | Módulos y Zona horaria desde el engranaje de la barra. |
 | Controles individuales | Audio (`audio`), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`) y energía (`power`). El panel de red puede activar perfiles Wi-Fi ya guardados. |
 | Monitorización | CPU (`cpu`), memoria (`memory`), GPU (`gpu`) y temperatura de CPU (`temperature`). |
@@ -26,8 +26,14 @@ El menú de inicio mantiene el mismo tamaño al buscar y al abrir Información
 del sistema o Atajos de teclado. Las listas largas se desplazan dentro del
 menú. Las opciones atenuadas, entre ellas Hibernar si el equipo no lo admite,
 se pueden seleccionar para ver el motivo y cómo resolverlo. Instalar y Eliminar
-abren un terminal para que revises y confirmes la operación. Actualizar
-swayshell comprueba la copia Git instalada y también pide confirmación.
+abren un terminal para que revises y confirmes la operación. Instalar
+mantiene visible Flatpak y ofrece añadir Flathub para tu usuario si falta
+el remoto. **Instalar → AI** reúne Antigravity, Claude, Grok, Codex, Hermes y
+ChatGPT en un terminal flotante con confirmación. En equipos con el adaptador
+DNF, ChatGPT muestra el SHA-256 del RPM y sus metadatos si `rpm` está disponible,
+antes de pedir confirmación y solicitar permisos. En Módulos,
+cada conmutación se aplica al instante. Actualizar swayshell comprueba la copia
+Git instalada y también pide confirmación.
 [Guía del menú de inicio](docs/STARTMENU.md).
 
 ## Instalar y actualizar
@@ -38,7 +44,7 @@ curl -fsSL https://raw.githubusercontent.com/gsus67/swayshell/main/scripts/boots
 
 - Si falta Git, pregunta si quieres instalarlo para descargar swayshell.
 - Pide confirmación para instalar las dependencias obligatorias que falten desde los repositorios oficiales de Fedora.
-- Ofrece cada herramienta opcional por separado y explica para qué sirve. En un terminal, Intro equivale a «sí» en todas las preguntas de instalación.
+- Ofrece las herramientas opcionales por separado, incluido el grupo Thunar, GVfs y Papirus-Dark. Intro acepta las preguntas de instalación y sin terminal se omiten. Ejecuta el instalador con tu usuario y ten foot disponible en la sesión gráfica para las operaciones de paquetes.
 
 Vuelve a usar el mismo comando para actualizar una copia limpia de `main`
 en `~/.local/share/swayshell-src`. Añade `-s -- --dry-run` después de `bash`
@@ -128,6 +134,22 @@ interfaz y de la CLI. Puedes cambiar a inglés (`en`) con
 - Incorporar una sección Gaming con vías oficiales de instalación.
 
 ## Documentación
+
+**Aplicaciones → Archivos** abre **Este equipo**, la pantalla de inicio de
+Archivos. También se abre con `swayshellctl files` o **Super+E** cuando ese
+atajo de Sway está libre para swayshell. La ventana muestra las unidades
+en mosaico con iconos para discos internos, extraíbles y ópticos. Las tarjetas
+muestran el espacio libre y el porcentaje usado, con avisos de color por encima
+del 75 % y del 90 %. La vista se actualiza al conectar o retirar discos. Elige
+una unidad para abrir su punto de montaje en Thunar, o **Carpeta personal**
+para abrir tu directorio de inicio. Intro abre la opción seleccionada y Arriba
+desde la primera fila selecciona **Carpeta personal**. La paleta de swayshell
+se aplica a GTK 3 y GTK 4 y cambia con el tema de Apariencia. Thunar abre en
+vista de iconos, con la barra de menú oculta, la ruta y el buscador compactos y
+una selección redondeada en el panel lateral. Si Papirus-Dark está instalado,
+swayshell lo aplica también mediante `gsettings` cuando está disponible.
+Si el tema incluye variantes de color, swayshell usa la más cercana al acento
+mediante un tema de usuario que hereda Papirus-Dark. [Papirus Folders](https://github.com/PapirusDevelopmentTeam/papirus-folders)
 
 - [Instalación, actualización, recuperación y desinstalación](docs/INSTALACION.md)
 - [Menú de inicio, búsqueda y acciones de sesión](docs/STARTMENU.md)
