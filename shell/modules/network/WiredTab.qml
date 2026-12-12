@@ -8,6 +8,7 @@ Column {
     id: wired
 
     required property var network
+    required property var deviceState
     spacing: Theme.spacing
 
     Repeater {
@@ -16,9 +17,10 @@ Column {
             required property var modelData
             width: wired.width
             label: Theme.plainText(modelData.name, 48)
-            detail: Theme.plainText(modelData.state, 64)
+            detail: Theme.plainText(wired.deviceState(modelData.state), 64)
         }
     }
+    ConnectionDetails { width: parent.width; network: wired.network; deviceType: "ethernet" }
     ListRow {
         width: parent.width
         visible: wired.network.wiredUuid === ""

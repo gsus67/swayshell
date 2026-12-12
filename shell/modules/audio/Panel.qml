@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Layouts
 import qs.core
 import qs.ui
 import "../../core/AudioLevels.js" as Levels
@@ -35,32 +36,41 @@ Item {
         readonly property var node: audio ? (input ? audio.source : audio.sink) : null
         readonly property bool ready: !!(node && node.ready && node.audio)
         readonly property var choices: audio ? (input ? audio.inputs : audio.outputs) : []
+        readonly property string volumeIcon: Icons.glyph(input
+            ? (ready && !node.audio.muted ? "microphone" : "microphone-muted")
+            : ready ? Levels.icon(node.audio.volume, node.audio.muted) : "audio-unavailable")
+        visible: !input || ready || choices.length > 0
         spacing: Theme.spacing
 
         ListRow {
             width: parent.width
+            visible: control.ready || control.choices.length > 0
             label: control.input ? I18n.t("audio.input") : I18n.t("audio.output")
-            detail: control.ready ? Levels.percent(control.node.audio.volume) + "%" : control.input ? I18n.t("audio.no_microphone") : I18n.t("audio.no_device")
+            detail: control.ready ? Levels.percent(control.node.audio.volume) + "%" : ""
         }
 
-        ThemedSlider {
+        RowLayout {
             width: parent.width
-            stepSize: 0.01
-            enabled: control.ready
-            value: control.ready ? Math.max(0, Math.min(1, control.node.audio.volume)) : 0
-            Accessible.name: control.input ? I18n.t("audio.input_volume") : I18n.t("audio.output_volume")
-            onMoved: control.audio.setVolume(control.node, value)
-        }
+            spacing: Theme.spacing
 
-        IconButton {
-            width: parent.width
-            icon: Icons.glyph(control.input
-                ? (control.ready && !control.node.audio.muted ? "microphone" : "microphone-muted")
-                : control.ready ? Levels.icon(control.node.audio.volume, control.node.audio.muted) : "audio-unavailable")
-            label: control.ready && control.node.audio.muted ? I18n.t("audio.unmute") : I18n.t("audio.mute")
-            interactive: control.ready
-            highlighted: control.ready && control.node.audio.muted
-            onClicked: control.audio.toggleMute(control.node)
+            IconButton {
+                Layout.alignment: Qt.AlignVCenter
+                icon: control.volumeIcon
+                description: !control.ready ? I18n.t(control.input ? "audio.no_microphone" : "audio.no_device")
+                    : I18n.t(control.node.audio.muted ? "audio.unmute" : "audio.mute")
+                interactive: control.ready
+                highlighted: control.ready && control.node.audio.muted
+                onClicked: control.audio.toggleMute(control.node)
+            }
+
+            ThemedSlider {
+                Layout.fillWidth: true
+                visible: control.ready
+                stepSize: 0.01
+                value: control.ready ? Math.max(0, Math.min(1, control.node.audio.volume)) : 0
+                Accessible.name: control.input ? I18n.t("audio.input_volume") : I18n.t("audio.output_volume")
+                onMoved: control.audio.setVolume(control.node, value)
+            }
         }
 
         Repeater {
@@ -68,6 +78,7 @@ Item {
             IconButton {
                 required property var modelData
                 width: control.width
+                icon: modelData === control.node ? Icons.glyph("apply") : ""
                 label: Theme.plainText(modelData.description || modelData.name, 48)
                 highlighted: modelData === control.node
                 onClicked: control.audio.select(modelData, control.input)

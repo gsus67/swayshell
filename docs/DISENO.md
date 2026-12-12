@@ -160,10 +160,8 @@ Para etiquetas secundarias usa `Theme.muted`, `Theme.labelFontSize` y
   dependencia admite instalación. El adaptador DNF limita los componentes y
   revalida sus argumentos tras la confirmación en foot. El instalador también
   ejecuta la operación de paquetes en foot. `sudo` se invoca dentro del terminal.
-- **Archivos** usa una unidad de usuario para configurar la vista de iconos,
-  el panel lateral y la barra de herramientas de Thunar vía `xfconf-query`, y
-  oculta su barra de menú (`/last-menubar-visible`).
-  Después ejecuta Thunar con la carpeta personal como argumento.
+- **Este equipo** abre Thunar con el URI fijo `computer:///` en una unidad
+  transitoria del usuario cuando se activa desde Inicio.
 - `Command.qml` usa ejecutables de una lista cerrada y argumentos separados en
   una lista, sin intérprete de shell. Aplica un tiempo límite y un límite de bytes
   durante la lectura de stdout y stderr. Al alcanzar un límite, termina el

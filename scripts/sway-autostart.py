@@ -18,19 +18,37 @@ from swayshell.config import (
 )
 from swayshell.i18n import LANGUAGES, argparse_messages, t, using_language
 from swayshell.sway_config import (
-    BEGIN, END, SEPARATOR, config_lock, expand_config, logical_lines, preserved_wallpaper_lines,
-    split_block, write_file,
+    BEGIN, DEFAULT_WALLPAPER, END, append_block, block_bounds, config_lock, expand_config, logical_lines,
+    preserved_wallpaper_lines, split_block, write_file,
 )
-from swayshell.wallpapers import listener_lines
+from swayshell.wallpapers import default_desktop_line, listener_lines
 
 
 DISABLED = b"#swayshell-disabled# "
+MANAGED_INCLUDE = b"# swayshell replacement include"
+MANAGED_BASE = b"# swayshell generated base"
+BASE_INCLUDE = b"include " + os.fsencode(shlex.quote(str(ROOT / "config/sway-base.conf")))
+SYSTEM_CONFIG = b"/etc/sway/config"
+PROFILE_BEGIN = b"# BEGIN swayshell (Sway on tty1)"
+PROFILE_END = b"# END swayshell (Sway on tty1)"
+CREATED_PROFILE = b"# swayshell created this profile"
+TTY_LOGIN = (
+    b'if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ] &&',
+    b'   [ "$(tty 2>/dev/null)" = /dev/tty1 ]; then',
+    b'    export XDG_CURRENT_DESKTOP=sway',
+    b'    exec sway',
+    b'fi',
+)
 BAR_PROGRAMS = ("waybar", "swaybar", "eww", "ags")
 AUTOSTART = (
     b"exec --no-startup-id systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK"
     # An installed unit may not be loaded yet on the first login.
     b" && (systemctl --user reset-failed swayshell.service || true)"
     b" && systemctl --user restart swayshell.service"
+)
+PORTAL_ENVIRONMENT = (
+    b"exec dbus-update-activation-environment --systemd "
+    b"WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP=sway DISPLAY"
 )
 FLOAT_MAINTENANCE = b'for_window [app_id="^swayshell-maintenance$"] floating enable'
 FLOAT_ABOUT = b'for_window [app_id="^swayshell-about$"] floating enable'
@@ -88,28 +106,24 @@ def sway_palette(config_dir):
     return palette
 
 
-def with_block(content, keybindings, colors, wallpaper_lines=(), *, add_files_binding=True):
+def with_block(content, keybindings, colors, wallpaper_lines, *, add_files_binding):
     include = shlex.quote(str(keybindings))
-    block = [BEGIN]
-    if content and not content.endswith(b"\n"):
-        content += b"\n"
-        block.append(SEPARATOR)
-    block.extend((AUTOSTART, FLOAT_ABOUT, FLOAT_MAINTENANCE))
+    block = [PORTAL_ENVIRONMENT, AUTOSTART, FLOAT_ABOUT, FLOAT_MAINTENANCE]
     if add_files_binding:
         block.append(OPEN_FILES)
-    block.extend((b"include " + os.fsencode(include), *colors, *wallpaper_lines, END, b""))
-    return content + b"\n".join(block)
+    block.extend((b"include " + os.fsencode(include), *colors, *wallpaper_lines))
+    return append_block(content, BEGIN, block, END)
 
 
 def default_config():
-    return f'# {t("autostart.base_config")}\ninclude /etc/sway/config\n'.encode("utf-8")
+    return f'# {t("autostart.base_config")}\n'.encode("utf-8")
 
 
 def generated_config(content):
     # The configured language can change after installation.
     for lang in LANGUAGES:
         with using_language(lang):
-            if content == default_config():
+            if content in (default_config(), default_config() + b"include " + SYSTEM_CONFIG + b"\n"):
                 return True
     return False
 
@@ -179,12 +193,51 @@ def direct_program(arguments):
     return word.rsplit("/", 1)[-1]
 
 
+def replacement_includes(words):
+    replacements = []
+    removed = False
+    for word in words:
+        path = word.strip(b"\"'")
+        if path == SYSTEM_CONFIG:
+            replacements.append(BASE_INCLUDE)
+            removed = True
+        elif path.startswith(SYSTEM_CONFIG + b".d/"):
+            removed = True
+        else:
+            replacements.append(b"include " + word)
+    return replacements if removed else None
+
+
+def default_wallpaper(content, source):
+    try:
+        content = expand_config(content.decode(), source, None)["config"].encode()
+    except (OSError, ValueError, RuntimeError):
+        pass
+    output_block = False
+    for _, _, line in logical_lines(content.splitlines(keepends=True)):
+        words = list(config_words(line))
+        if not words:
+            continue
+        directive = words[0].lower()
+        if directive == b"output":
+            if any(word in (b"bg", b"background") for word in words[2:]):
+                return []
+            output_block = b"{" in words[2:]
+        elif output_block and directive in (b"bg", b"background"):
+            return []
+        elif directive == b"}":
+            output_block = False
+        elif directive in (b"exec", b"exec_always") and direct_program(line.lstrip()[len(directive):]) == "swaybg":
+            return []
+    return [DEFAULT_WALLPAPER, default_desktop_line()]
+
+
 def inspect_config(content, *, keep_original_bar):
     lines = content.splitlines(keepends=True)
     # Scan the original physical lines. Only mark a range once its closing brace is known.
     ranges = []
     direct_execs = []
-    system_include = False
+    bar_count = 0
     depth = 0
     bar_start = pending_bar = None
     for start, end, line in logical_lines(lines):
@@ -198,13 +251,15 @@ def inspect_config(content, *, keep_original_bar):
                 direct_execs.append((start + 1, program))
             pending_bar = None
             continue  # The command's arguments are shell syntax.
-        if directive == b"include" and any(
-            word.strip(b"\"'") == b"/etc/sway/config" for word in words[1:]
-        ):
-            system_include = True
         if keep_original_bar:
             continue
         if depth == 0:
+            if directive == b"include":
+                replacements = replacement_includes(words[1:])
+                if replacements is not None:
+                    prefix = [line + b"\n" for include in replacements
+                              for line in (MANAGED_INCLUDE, include)]
+                    ranges.append((start, end, prefix))
             if pending_bar is not None and words == [b"{"]:
                 bar_start = pending_bar
             elif directive == b"bar" and any(
@@ -217,19 +272,73 @@ def inspect_config(content, *, keep_original_bar):
             word.count(b"{") - word.count(b"}") for word in words if not word.strip(b"{}")
         ))
         if bar_start is not None and depth == 0:
-            ranges.append((bar_start, end))
+            ranges.append((bar_start, end, []))
+            bar_count += 1
             bar_start = None
             pending_bar = None
 
     if bar_start is not None:
         raise ValueError(t("autostart.incomplete_bar", line=bar_start + 1))
-    for start, end in ranges:
-        lines[start:end] = [DISABLED + line for line in lines[start:end]]
-    return b"".join(lines), len(ranges), direct_execs, system_include
+    for start, end, prefix in reversed(ranges):
+        lines[start:end] = prefix + [DISABLED + line for line in lines[start:end]]
+    return b"".join(lines), bar_count, direct_execs
 
 
-def restore_bars(content):
-    return b"".join(line.removeprefix(DISABLED) for line in content.splitlines(keepends=True))
+def restore_directives(content):
+    lines = iter(content.splitlines(keepends=True))
+    restored = []
+    for line in lines:
+        if line.rstrip(b"\r\n") in (MANAGED_INCLUDE, MANAGED_BASE):
+            following = next(lines, b"")
+            if following.startswith(b"include "):
+                continue
+            restored.append(line)
+            line = following
+        restored.append(line.removeprefix(DISABLED))
+    return b"".join(restored)
+
+
+def update_login_profile(path, *, uninstall, preview):
+    exists = os.path.lexists(path)
+    if uninstall and not path.exists():
+        return
+    target = path.resolve(strict=exists)
+    if target.is_relative_to("/etc"):
+        if uninstall:
+            return
+        raise ValueError(t("autostart.system_config"))
+    original = b""
+    mode = 0o600
+    if exists:
+        metadata = target.stat()
+        if not stat.S_ISREG(metadata.st_mode):
+            if uninstall:
+                return
+            raise ValueError(t("autostart.regular_file"))
+        original = target.read_bytes()
+        mode = metadata.st_mode & 0o777
+    parts = split_block(original, PROFILE_BEGIN, PROFILE_END)
+    if uninstall and parts is None:
+        return
+    content = original if parts is None else b"".join(parts)
+    created = not exists
+    if parts is not None:
+        lines = original.splitlines(keepends=True)
+        start, end = block_bounds(lines, PROFILE_BEGIN, PROFILE_END)
+        created = CREATED_PROFILE in (line.rstrip(b"\r\n") for line in lines[start + 1:end])
+    header = (CREATED_PROFILE,) if created else ()
+    updated = content if uninstall else append_block(content, PROFILE_BEGIN, (*header, *TTY_LOGIN), PROFILE_END)
+    if updated == original:
+        return
+    remove_file = uninstall and created and not updated and not path.is_symlink()
+    if exists and not remove_file and not os.access(target, os.W_OK):
+        raise PermissionError(t("autostart.file_writable", target=target))
+    check_writable_directory(target.parent)
+    if not preview:
+        if remove_file:
+            target.unlink()
+        else:
+            write_file(target, updated, mode)
 
 
 def check_writable_directory(path):
@@ -295,30 +404,39 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
         original = target.read_bytes()
 
     parts = split_block(original) if original is not None else None
+    has_managed_base = original is not None and MANAGED_BASE in original.splitlines()
     if uninstall:
-        updated = restore_bars(original if parts is None else b"".join(parts))
+        updated = restore_directives(original if parts is None else b"".join(parts))
     else:
-        content = default_config() if original is None else original
-        if keep_original_bar:
-            content = restore_bars(content)
-        converted, bar_count, direct_execs, system_include = inspect_config(
+        content = default_config() if original is None else restore_directives(
+            original if parts is None else b"".join(parts),
+        )
+        generated = parts is not None and generated_config(content)
+        if generated:
+            content = content.removesuffix(b"include " + SYSTEM_CONFIG + b"\n")
+        converted, bar_count, direct_execs = inspect_config(
             content, keep_original_bar=keep_original_bar,
         )
-        converted_parts = split_block(converted)
-        if parts is not None and converted_parts is None:
-            raise ValueError(t("autostart.block"))
+        if original is None or generated or has_managed_base:
+            # Keep the base ahead of bindings and variables a user adds after installation.
+            if converted.startswith(b"# ") and b"\n" in converted:
+                header, converted = converted.split(b"\n", 1)
+                header += b"\n"
+            else:
+                header = b""
+            converted = header + MANAGED_BASE + b"\n" + BASE_INCLUDE + b"\n" + converted
         keybindings = keybindings or xdg_dir("XDG_CONFIG_HOME", ".config") / "keybindings.conf"
         if not keybindings.is_absolute() or any(char in str(keybindings) for char in "\r\n;,"):
             raise ValueError(t("autostart.regular_file"))
-        user_content = b"".join(converted_parts) if converted_parts is not None else converted
-        updated = with_block(user_content, keybindings, client_colors(sway_palette(keybindings.parent)),
-                             preserved_wallpaper_lines(converted) + listener_lines(converted),
-                             add_files_binding=not has_files_binding(user_content, target, keybindings))
+        preserved = preserved_wallpaper_lines(original) if parts is not None else []
+        wallpaper = default_wallpaper(converted, target) + preserved
+        wallpaper += listener_lines(b"\n".join([converted, *preserved]))
+        updated = with_block(converted, keybindings, client_colors(sway_palette(keybindings.parent)),
+                             wallpaper,
+                             add_files_binding=not has_files_binding(converted, target, keybindings))
         if not check:
             if bar_count and dry_run:
                 print(t("autostart.dry_disable_bars", count=bar_count, path=path))
-            if system_include:
-                print(t("install.fedora_bar"), file=sys.stderr)
             for line, program in direct_execs:
                 print(t("autostart.bar_exec", path=path, line=line, program=program), file=sys.stderr)
     if not uninstall:
@@ -332,7 +450,8 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
             ensure_keybindings(keybindings)
         return
 
-    remove_file = uninstall and parts is not None and not path.is_symlink() and generated_config(updated)
+    remove_file = (uninstall and (parts is not None or has_managed_base)
+                   and not path.is_symlink() and generated_config(updated))
     if original is not None and not remove_file and not os.access(target, os.W_OK):
         raise PermissionError(t("autostart.file_writable", target=target))
     check_writable_directory(target.parent)
@@ -369,6 +488,7 @@ def parse_args():
     preview.add_argument("--check", action="store_true")
     parser.add_argument("--keep-original-bar", action="store_true")
     parser.add_argument("--keybindings", type=Path)
+    parser.add_argument("--login-profile", action="store_true")
     args = parser.parse_args()
     if args.path is None and not args.colors_only:
         parser.error(t("autostart.path_required"))
@@ -389,6 +509,8 @@ def main():
                                                             Path.home() / ".sway/config")
                     for path in paths:
                         update_client_colors(path, colors, preview=preview)
+                elif args.login_profile:
+                    update_login_profile(args.path, uninstall=args.uninstall, preview=preview)
                 else:
                     update(args.path, uninstall=args.uninstall, dry_run=args.dry_run,
                            check=args.check, keep_original_bar=args.keep_original_bar, keybindings=args.keybindings)

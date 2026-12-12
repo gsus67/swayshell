@@ -10,27 +10,29 @@ repetir el comando, comprueba el `origin` y que la copia esté limpia, y
 actualiza con `--ff-only`. Ejecuta el instalador publicado en `main` en ese
 momento, por lo que la confianza recae en el repositorio oficial.
 
-El instalador ofrece instalar `quickshell`, `sway`, `foot`, `git` y `python3`
-desde `fedora` y `updates`. El bootstrap y el instalador ejecutan el gestor de
-paquetes en la terminal actual. Si `foot` ya está instalado y hay una sesión
-Sway activa, lo abren en una ventana flotante de `foot`. swayshell requiere
-Python 3.11 o posterior y un gestor de usuario de systemd.
+El instalador comprueba `quickshell`, `sway`, `swaybg`, `foot`, `git`, `python3`,
+`python3-gobject-base` y `glib2`.
+El bootstrap y el instalador abren el gestor de paquetes en una ventana
+flotante cuando pueden usar `foot` y `swaymsg` en una sesión activa de Sway.
+Si la ventana flotante no está disponible, usan el terminal interactivo actual.
+Sin ninguna de esas opciones, se omite la instalación de paquetes incluso
+con `--yes`.
+swayshell requiere Python 3.11 o posterior y un gestor de usuario de systemd.
 
 El instalador ofrece por separado Chromium (si falta un navegador compatible),
 Flatpak, btop, BlueZ, luz nocturna (`gammastep` si faltan `wlsunset` y
-`gammastep`), fastfetch, fzf y el grupo Thunar, GVfs y Papirus-Dark. Puedes
-rechazar cualquiera y continuar. En un
-terminal, Intro acepta cada propuesta de instalación (`[S/n]`). Sin terminal o
-al recibir fin de entrada, la propuesta se rechaza. El instalador muestra el
-comando exacto antes de ejecutar `sudo` y usa los repositorios oficiales de
-Fedora. Si vas a usar Flatpak, configura los remotos que necesites por separado.
+`gammastep`), fastfetch, fzf, el grupo Thunar, GVfs y Papirus-Dark, y las
+aplicaciones predeterminadas Mousepad, imv y mpv. Puedes rechazar cualquiera y
+continuar. Intro acepta cada propuesta de instalación (`[S/n]`). El fin de
+entrada cancela la propuesta. El instalador muestra el comando antes de
+ejecutarlo y usa los repositorios verificados del sistema. Para registrar
+las aplicaciones predeterminadas usa el idioma configurado en swayshell,
+luego `LANG` y, si ese idioma no está disponible, español.
 
-Las acciones del menú que dependen de estas herramientas quedan atenuadas
-cuando falta alguna. Selecciona la fila para ver el requisito en la línea
-inferior. Para instalar aplicaciones de Flathub desde el menú, configura ese
-remoto en Flatpak. Tras añadir una herramienta o un remoto, vuelve a abrir
-el menú. **Actualizar swayshell** requiere que la instalación apunte a una
-copia Git del repositorio oficial.
+Las entradas de **Instalar** ofrecen las dependencias que falten. Si hace
+falta preparar Flatpak o Flathub, vuelve a abrir el menú después para ver el
+catálogo. **Actualizar swayshell** requiere una copia Git del repositorio
+oficial.
 
 Para automatizar la instalación, pasa `--yes`. Para previsualizar el bootstrap
 sin actualizar ni descargar la copia, pasa `--dry-run`. Con la tubería, los
@@ -56,38 +58,49 @@ a tu `PATH` si aún falta para ejecutar `swayshellctl` por su nombre.
 El autoarranque usa un bloque marcado en `~/.config/sway/config` (o en
 `$XDG_CONFIG_HOME/sway/config`). Si existe el archivo prioritario
 `~/.sway/config`, el instalador usa ese archivo. Si falta la configuración
-de Sway, crea una que incluye `/etc/sway/config`. Si inicias Sway con una
+de Sway, crea una con una base propia que define `Mod4`, foot y atajos para
+abrir la terminal, gestionar ventanas, cambiar de espacio, recargar y salir.
+El fondo inicial es negro. Si usas una configuración propia con un fondo
+ya definido, se respeta. Si inicias Sway con una
 ruta personalizada mediante `--config`, haz que esa configuración incluya
 el bloque instalado. La primera modificación de un archivo existente deja
 una copia privada `config.swayshell.bak` junto a él.
 
-El instalador comenta los bloques de nivel superior `bar { … }` del archivo
-personal con el prefijo `#swayshell-disabled# `. Si quieres conservar tu barra
-al instalar, usa `scripts/install.sh --keep-original-bar`. La opción también
-restaura los bloques de barra que comentó una instalación anterior. Si el
-instalador detecta una orden `exec` o `exec_always` que lanza directamente
-`waybar`, `swaybar`, `eww` o `ags`, indica dónde revisarla. Esas órdenes y los
-paquetes se conservan.
+El nuevo fondo de la barra y los módulos habilitados de serie se aplican
+cuando falta `config.json`. Los archivos existentes conservan el fondo
+transparente y la habilitación anterior para los valores que omiten.
 
-Si tu configuración carga `/etc/sway/config`, la barra predeterminada puede
-seguir apareciendo. Puedes desactivarla desde tu configuración personal.
-Si usas `sway-config-fedora`, crea un archivo vacío llamado
-`90-bar.conf` en `${XDG_CONFIG_HOME:-$HOME/.config}/sway/config.d/` para
-anular el fragmento de Fedora. Si ya tienes ese archivo, edítalo para quitar
-el arranque de la barra. Si la barra se define directamente en
-`/etc/sway/config`, sustituye la línea `include /etc/sway/config` en tu
-configuración personal por el contenido de ese archivo y comenta el bloque
-`bar { … }` en tu copia. Conserva el bloque de autoarranque de swayshell.
+El instalador comenta los bloques de nivel superior `bar { … }` y las
+inclusiones directas de `/etc/sway/config` y `/etc/sway/config.d/*` en el
+archivo personal con el prefijo `#swayshell-disabled# `. En el lugar de
+`/etc/sway/config` carga la base propia para conservar los atajos esenciales
+sin cargar la barra, el fondo y los procesos de arranque de la distribución.
+Puedes usar `scripts/install.sh --keep-original-bar` para conservar o restaurar
+estas directivas. El instalador avisa sobre órdenes personales `exec` o
+`exec_always` que lanzan directamente `waybar`, `swaybar`, `eww` o `ags`.
 
-El bloque importa `WAYLAND_DISPLAY` y `SWAYSOCK` a systemd e inicia
-`swayshell.service` al entrar en Sway. Si ambas variables están definidas y
-`SWAYSOCK` apunta a un socket Unix, el instalador importa el entorno, limpia
-el estado de fallo del servicio y lo inicia o lo reinicia si ya está activo.
+El instalador habilita la unidad de usuario `swayshell.service` en
+`sway-session.target`. El bloque importa `WAYLAND_DISPLAY` y `SWAYSOCK` a
+systemd y arranca la unidad al entrar en Sway, también en sesiones que se
+inician desde una consola. El bloque también publica el entorno de Sway
+en D-Bus y systemd para que se puedan activar los portales. Si ambas variables
+están definidas y `SWAYSOCK` apunta a un socket Unix, el instalador importa el
+entorno, limpia el estado de fallo del servicio y lo inicia o lo reinicia si
+ya está activo.
 Después ejecuta `swaymsg reload`. Usa `--no-reload` para aplazar la recarga.
 Si Waybar sigue abierto en la sesión, el instalador avisa y puedes cerrarlo
 manualmente.
 Fuera de Sway, el instalador prepara el arranque para el siguiente inicio de
 sesión. Con `--dry-run` muestra qué ocurriría sin escribir ni recargar Sway.
+
+En una terminal interactiva sin gestor gráfico activo, el instalador ofrece
+arrancar Sway automáticamente al iniciar sesión en `tty1`. Intro y `s`
+aceptan. `n`, el fin de entrada y la ejecución sin terminal omiten el cambio.
+El bloque usa el perfil de entrada de Bash que corresponda (`~/.bash_profile`,
+`~/.bash_login` o `~/.profile`), `~/.zprofile` en Zsh o `~/.profile` en sh,
+dash y ksh. En `tty1`, si no hay una sesión Wayland ni X11, exporta
+`XDG_CURRENT_DESKTOP=sway` y ejecuta `exec sway`. La opción usa la consola
+del sistema y prescinde de un gestor gráfico.
 
 ## Actualizar desde sway-bar
 
@@ -130,10 +143,10 @@ scripts/install.sh --uninstall --dry-run
 scripts/install.sh --uninstall
 ```
 
-La desinstalación retira el bloque de autoarranque, quita los prefijos de
-los bloques de barra que comentó el instalador y detiene y elimina la unidad
-instalada. La barra se restaura incluso si ya retiraste el bloque de
-autoarranque. Si el archivo de Sway sigue tal como quedó tras instalar,
+La desinstalación retira los bloques de autoarranque y de login en `tty1`,
+restaura las directivas comentadas y deshabilita, detiene y elimina la unidad.
+Las directivas se restauran incluso si ya retiraste el bloque de autoarranque.
+Si el archivo de Sway sigue tal como quedó tras instalar,
 recupera los bytes originales. Para aplicar la restauración en una sesión
 abierta, ejecuta `swaymsg reload`. La desinstalación también quita los enlaces
 a este repositorio y conserva `config.json`, los módulos del usuario, el

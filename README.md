@@ -15,7 +15,7 @@ vivo.
 | Ajustes rápidos (`quicksettings`) | Wi-Fi, Bluetooth, luz nocturna, volumen, salida de audio, brillo, batería y acciones de sesión, según el equipo y las herramientas disponibles. |
 | Menú de inicio (`startmenu`) | Búsqueda y lanzamiento de aplicaciones, Instalar y Eliminar, Actualizar swayshell, Apariencia con fondos de escritorio y bloqueo, Módulos, Sistema y Energía. |
 | Ajustes (`settings`) | Módulos y Zona horaria desde el engranaje de la barra. |
-| Controles individuales | Audio (`audio`), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`) y energía (`power`). El panel de red puede activar perfiles Wi-Fi ya guardados. |
+| Controles individuales | Audio (`audio`), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`) y energía (`power`). El panel de red muestra la señal, seguridad e IP de las conexiones y permite activar perfiles Wi-Fi guardados. |
 | Monitorización | CPU (`cpu`), memoria (`memory`), GPU (`gpu`) y temperatura de CPU (`temperature`). |
 
 La configuración predeterminada activa los espacios de trabajo, el reloj y Ajustes.
@@ -26,14 +26,14 @@ El menú de inicio mantiene el mismo tamaño al buscar y al abrir Información
 del sistema o Atajos de teclado. Las listas largas se desplazan dentro del
 menú. Las opciones atenuadas, entre ellas Hibernar si el equipo no lo admite,
 se pueden seleccionar para ver el motivo y cómo resolverlo. Instalar y Eliminar
-abren un terminal para que revises y confirmes la operación. Instalar
-mantiene visible Flatpak y ofrece añadir Flathub para tu usuario si falta
-el remoto. **Instalar → AI** reúne Antigravity, Claude, Grok, Codex, Hermes y
-ChatGPT en un terminal flotante con confirmación. En equipos con el adaptador
-DNF, ChatGPT muestra el SHA-256 del RPM y sus metadatos si `rpm` está disponible,
-antes de pedir confirmación y solicitar permisos. En Módulos,
-cada conmutación se aplica al instante. Actualizar swayshell comprueba la copia
-Git instalada y también pide confirmación.
+abren un terminal flotante para revisar y confirmar la operación. Instalar
+ofrece las dependencias que falten. Flatpak muestra nombres y resúmenes de las
+aplicaciones, y Compatibilidad abre archivos `.exe` y `.msi` con Wine.
+**Instalar → IA** usa logotipos locales cuando están disponibles.
+**Eliminar → Gaming** quita Steam, Lutris o Proton-GE. **Eliminar → Módulos**
+permite desactivar módulos integrados y archivar módulos de usuario.
+**Sistema → Aplicaciones predeterminadas** ofrece Mousepad, imv y mpv.
+El instalador también los ofrece como paquetes opcionales.
 [Guía del menú de inicio](docs/STARTMENU.md).
 
 ## Instalar y actualizar
@@ -42,9 +42,9 @@ Git instalada y también pide confirmación.
 curl -fsSL https://raw.githubusercontent.com/gsus67/swayshell/main/scripts/bootstrap.sh | bash
 ```
 
-- Si falta Git, pregunta si quieres instalarlo para descargar swayshell.
-- Pide confirmación para instalar las dependencias obligatorias que falten desde los repositorios oficiales de Fedora.
-- Ofrece las herramientas opcionales por separado, incluido el grupo Thunar, GVfs y Papirus-Dark. Intro acepta las preguntas de instalación y sin terminal se omiten. Ejecuta el instalador con tu usuario y ten foot disponible en la sesión gráfica para las operaciones de paquetes.
+- Si falta Git, ofrece instalarlo para descargar swayshell cuando puede abrir un terminal flotante.
+- Pide confirmación antes de instalar las dependencias obligatorias desde los repositorios verificados del sistema. Intro acepta las preguntas de instalación.
+- Ofrece las herramientas opcionales por separado, incluido el grupo Thunar, GVfs y Papirus-Dark. Ejecuta el instalador con tu usuario. Las operaciones de paquetes requieren foot y una sesión activa de Sway.
 
 Vuelve a usar el mismo comando para actualizar una copia limpia de `main`
 en `~/.local/share/swayshell-src`. Añade `-s -- --dry-run` después de `bash`
@@ -60,31 +60,34 @@ scripts/install.sh --dry-run
 scripts/install.sh
 ```
 
-El instalador enlaza `swayshellctl` en `~/.local/bin` y añade un bloque a la
-configuración personal de Sway para iniciar automáticamente
-`swayshell.service` al entrar en la sesión. El bloque incluye las
-reasignaciones de atajos al final de la configuración de Sway. En una sesión
-activa de Sway, también inicia o reinicia el servicio. Vuelve a ejecutar el instalador
-después de actualizar el repositorio local.
+El instalador enlaza `swayshellctl` en `~/.local/bin`, habilita la unidad de
+usuario `swayshell.service` y añade a la configuración personal de Sway el
+bloque que la inicia con el entorno de la sesión. Las instalaciones nuevas
+arrancan con fondo negro y una barra opaca. A la izquierda están el menú de
+inicio y los espacios de trabajo, en el centro el reloj y a la derecha
+Bluetooth, red, audio y batería. La batería aparece cuando el equipo tiene una.
+
+En una consola interactiva sin gestor gráfico activo, acepta con Intro para
+iniciar Sway al entrar en `tty1`. Puedes dejarlo desactivado con `n`.
+Vuelve a ejecutar el instalador después de actualizar el repositorio local.
 
 ### Barra original y desinstalación
 
 El instalador desactiva de forma reversible los bloques `bar { … }` de
-nivel superior de la configuración personal de Sway, comentándolos con
-`#swayshell-disabled#`. Usa `scripts/install.sh --keep-original-bar` para
-conservar la barra original o recuperar los bloques comentados por una
-instalación anterior. Si la barra se inicia desde un archivo incluido,
-como la configuración de Fedora, consulta [la guía de instalación](docs/INSTALACION.md).
+nivel superior y las inclusiones directas de la configuración de Sway del
+sistema. Una base propia aporta la tecla modificadora y los atajos esenciales.
+Usa `scripts/install.sh --keep-original-bar` para conservar o restaurar esas
+directivas. [Guía de instalación](docs/INSTALACION.md).
 
 ```sh
 scripts/install.sh --uninstall --dry-run
 scripts/install.sh --uninstall
 ```
 
-La desinstalación retira el autoarranque y el servicio de swayshell,
-restaura los bloques de la barra que desactivó el instalador y conserva
-los paquetes instalados. Para aplicar la restauración en una sesión de
-Sway abierta, ejecuta `swaymsg reload`.
+La desinstalación retira el servicio y los bloques administrados de Sway y del
+perfil de login, y restaura las directivas de Sway desactivadas al instalar.
+Para aplicar la restauración en una sesión de Sway abierta, ejecuta
+`swaymsg reload`.
 
 Si actualizas desde `sway-bar`, consulta
 [la migración de configuración y del destino IPC](docs/INSTALACION.md#actualizar-desde-sway-bar).
@@ -135,15 +138,11 @@ interfaz y de la CLI. Puedes cambiar a inglés (`en`) con
 
 ## Documentación
 
-**Aplicaciones → Archivos** abre **Este equipo**, la pantalla de inicio de
-Archivos. También se abre con `swayshellctl files` o **Super+E** cuando ese
-atajo de Sway está libre para swayshell. La ventana muestra las unidades
-en mosaico con iconos para discos internos, extraíbles y ópticos. Las tarjetas
-muestran el espacio libre y el porcentaje usado, con avisos de color por encima
-del 75 % y del 90 %. La vista se actualiza al conectar o retirar discos. Elige
-una unidad para abrir su punto de montaje en Thunar, o **Carpeta personal**
-para abrir tu directorio de inicio. Intro abre la opción seleccionada y Arriba
-desde la primera fila selecciona **Carpeta personal**. La paleta de swayshell
+**Aplicaciones → Este equipo** abre `computer:///` en Thunar. También se abre
+con `swayshellctl files` o **Super+E** cuando Sway deja libre ese atajo.
+Si falta Thunar, la entrada permanece visible y la línea de estado indica el motivo.
+
+La paleta de swayshell
 se aplica a GTK 3 y GTK 4 y cambia con el tema de Apariencia. Thunar abre en
 vista de iconos, con la barra de menú oculta, la ruta y el buscador compactos y
 una selección redondeada en el panel lateral. Si Papirus-Dark está instalado,

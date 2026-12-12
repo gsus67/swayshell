@@ -31,16 +31,25 @@ Column {
         onClicked: wifi.network.refresh(true)
     }
     ListRow { width: parent.width; visible: wifi.network.devicesKnown && !wifi.network.hasWifi; label: I18n.t("network.no_wifi"); icon: Icons.glyph("wifi-unavailable") }
-    ListRow { width: parent.width; visible: wifi.network.hasWifi; label: I18n.t("network.wifi_networks"); detail: I18n.t("network.signal_security") }
+    ConnectionDetails { width: parent.width; network: wifi.network; deviceType: "wifi" }
+    ListRow {
+        width: parent.width
+        visible: wifi.network.hasWifi && wifi.network.wifiEnabled
+        label: I18n.t("network.wifi_networks")
+        detail: I18n.t("network.signal_security")
+    }
     Repeater {
-        model: wifi.network.hasWifi ? wifi.network.networks : []
+        model: wifi.network.hasWifi && wifi.network.wifiEnabled ? wifi.network.networks : []
         ListRow {
             required property var modelData
             width: wifi.width
             label: Theme.plainText(modelData.ssid, 48)
-            detail: modelData.signal + "% " + (modelData.secured ? "" : I18n.t("network.open_wifi"))
-            icon: Icons.glyph(modelData.active ? "active"
-                : modelData.signal < 34 ? "wifi-low" : modelData.signal < 67 ? "wifi-medium" : "wifi-high")
+            height: modelData.active ? Theme.menuDetailHeight : implicitHeight
+            contextLabel: modelData.active ? I18n.t("common.connected") : ""
+            detail: modelData.signal + "% · " + Theme.plainText(modelData.security
+                || (modelData.secured ? I18n.t("network.secured_wifi") : I18n.t("network.open_wifi")), 24)
+            icon: Icons.glyph(modelData.signal < 34 ? "wifi-low"
+                : modelData.signal < 67 ? "wifi-medium" : "wifi-high")
             detailIcon: modelData.secured ? Icons.glyph("locked") : ""
         }
     }

@@ -25,8 +25,7 @@ message() {
                     *) printf 'No se encontró la clave de firma de los paquetes de Fedora. Comprueba el paquete fedora-gpg-keys.\n' ;;
                 esac
                 ;;
-            install.package_terminal_missing) printf 'Se necesita foot para abrir la terminal de instalación.\n' ;;
-            install.package_float_failed) printf 'No se pudo activar la regla flotante de la terminal de instalación.\n' ;;
+            install.package_terminal_missing) printf 'La instalación de paquetes requiere una terminal interactiva o una sesión de Sway con foot.\n' ;;
             install.as_root) printf 'Ejecuta el instalador con tu usuario.\n' ;;
             install.required_unavailable|install.python_required)
                 printf 'Se necesita Python 3.11 o posterior. Consulta docs/INSTALACION.md.\n' ;;
@@ -93,8 +92,12 @@ available() {
             return 1
             ;;
         bluez) has_command bluetoothctl ;;
+        python3-gobject-base|glib2) rpm -q -- "$1" >/dev/null 2>&1 ;;
         nightlight) has_command wlsunset || has_command gammastep ;;
-        thunar) has_command thunar && has_command rpm && rpm -q -- gvfs papirus-icon-theme >/dev/null 2>&1 ;;
+        thunar)
+            has_command thunar && { { has_command rpm && rpm -q -- gvfs papirus-icon-theme >/dev/null 2>&1; } ||
+                { has_command pacman && pacman -Qq -- gvfs papirus-icon-theme >/dev/null 2>&1; }; }
+            ;;
         *) has_command "$1" ;;
     esac
 }
@@ -121,9 +124,11 @@ detect_package_manager() {
     if has_command dnf && sudo_bin=$(type -P sudo); then
         key=$(fedora_gpg_key) || fail install.fedora_key_missing
         [[ $sudo_bin = /* ]] || sudo_bin=$PWD/$sudo_bin
-        packages=([quickshell]=quickshell [sway]=sway [foot]=foot [git]=git [python3]=python3
+        packages=([quickshell]=quickshell [sway]=sway [swaybg]=swaybg [foot]=foot [git]=git [python3]=python3
+            [python3-gobject-base]=python3-gobject-base [glib2]=glib2
             [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [nightlight]=gammastep
-            [fastfetch]=fastfetch [fzf]=fzf [thunar]=Thunar [gvfs]=gvfs [papirus]=papirus-icon-theme)
+            [fastfetch]=fastfetch [fzf]=fzf [thunar]=Thunar [gvfs]=gvfs [papirus]=papirus-icon-theme
+            [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils)
         # Run the system's DNF, even if the interactive PATH has a wrapper.
         manager_command=("$sudo_bin" /usr/bin/dnf --no-plugins --repo=fedora --repo=updates
             '--exclude=kernel,kernel-*' --setopt=install_weak_deps=False -y)
@@ -138,6 +143,14 @@ detect_package_manager() {
                 "--setopt=$repo.gpgkey=file://$key")
         done
         manager_command+=(install)
+    elif has_command pacman && [[ -n $translator ]] && sudo_bin=$(type -P sudo) &&
+        "$translator" -B "$root/shell/modules/startmenu/maintenance.py" installer-arch; then
+        [[ $sudo_bin = /* ]] || sudo_bin=$PWD/$sudo_bin
+        packages=([quickshell]=quickshell [sway]=sway [swaybg]=swaybg [foot]=foot [git]=git [python3]=python
+            [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [nightlight]=gammastep
+            [fastfetch]=fastfetch [fzf]=fzf [thunar]=thunar [gvfs]=gvfs [papirus]=papirus-icon-theme
+            [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils)
+        manager_command=("$sudo_bin" /usr/bin/pacman -S --needed --noconfirm --)
     fi
 }
 
@@ -156,24 +169,30 @@ offer_packages() {
     printf '\n' >&2
     if ! $yes && ! $dry_run; then
         message "$prompt" >&2
-        { IFS= read -r answer </dev/tty; } 2>/dev/null || return 1
+        if [[ -t 0 ]]; then
+            IFS= read -r answer || return 1
+        else
+            { IFS= read -r answer </dev/tty; } 2>/dev/null || return 1
+        fi
         answer=${answer#"${answer%%[![:space:]]*}"}
         answer=${answer%"${answer##*[![:space:]]}"}
         case $answer in
-            ''|[sS]|[sS][iI]|[yY]|[yY][eE][sS]) ;;
+            ''|[sS]|[sS][iI]|sí|Sí|sÍ|SÍ|[yY]|[yY][eE][sS]) ;;
             *) return 1 ;;
         esac
     fi
     if $dry_run; then return 0; fi
-    if ! has_command foot || [[ ! -S ${SWAYSOCK:-} ]]; then
+    if [[ -S ${SWAYSOCK:-} ]] && has_command foot && has_command swaymsg &&
+        swaymsg -q 'for_window [app_id="^swayshell-maintenance$"] floating enable'; then
+        foot -a swayshell-maintenance -- "${command[@]}"
+    elif [[ -t 0 ]]; then
         "${command[@]}"
-        return
-    fi
-    if ! swaymsg -q 'for_window [app_id="^swayshell-maintenance$"] floating enable'; then
-        message install.package_float_failed >&2
+    elif ( : </dev/tty ) 2>/dev/null; then
+        "${command[@]}" </dev/tty
+    else
+        message install.package_terminal_missing >&2
         return 1
     fi
-    foot -a swayshell-maintenance -- "${command[@]}"
 }
 
 if ! has_command systemctl; then fail install.missing_dependencies dependencies=systemctl; fi
@@ -181,7 +200,10 @@ if ! has_command systemctl; then fail install.missing_dependencies dependencies=
 if $uninstall; then
     if [[ -z $translator ]]; then fail install.python_required; fi
 else
-    required=(quickshell sway foot git python3)
+    required=(quickshell sway swaybg foot git python3)
+    if has_command rpm && [[ $(rpm -E %fedora 2>/dev/null) =~ ^[0-9]+$ ]]; then
+        required+=(python3-gobject-base glib2)
+    fi
     missing=()
     for dependency in "${required[@]}"; do
         if ! available "$dependency"; then missing+=("$dependency"); fi
@@ -208,18 +230,41 @@ else
         done
         if (( ${#missing[@]} )); then message install.missing_tools "dependencies=${missing[*]}" >&2; fi
     fi
-    for dependency in chromium flatpak btop bluez nightlight fastfetch fzf thunar; do
-        if available "$dependency"; then continue; fi
+    if ! $dry_run; then
+        seed_language=$("$translator" -I -B -c '
+import os
+import re
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from swayshell.config import configured_language
+
+print(configured_language(fallback=re.split(r"[_@.-]", os.environ.get("LANG", ""), maxsplit=1)[0]))
+' "$root/lib")
+    fi
+    for dependency in chromium flatpak btop bluez nightlight fastfetch fzf thunar mousepad imv mpv; do
         reason=$(message "install.optional_$dependency")
         name=$dependency
         optional=("$dependency")
+        role=
         case $dependency in
             nightlight) name=wlsunset/gammastep ;;
             thunar) name="Thunar + GVfs + Papirus-Dark"; optional+=(gvfs papirus) ;;
+            mousepad) name=Mousepad; role=editor ;;
+            imv) role=images ;;
+            mpv) role=video ;;
         esac
-        message install.optional_offer "name=$name" "reason=$reason" >&2
-        if ! offer_packages install.optional_prompt "${optional[@]}" || { ! $dry_run && ! available "$dependency"; }; then
-            message install.optional_unavailable "name=$name" "reason=$reason" >&2
+        if [[ -n $role ]] && ! available xdg-mime; then optional+=(xdg-mime); fi
+        if ! available "$dependency" || { [[ -n $role ]] && ! available xdg-mime; }; then
+            message install.optional_offer "name=$name" "reason=$reason" >&2
+            if ! offer_packages install.optional_prompt "${optional[@]}" || { ! $dry_run && ! available "$dependency"; }; then
+                message install.optional_unavailable "name=$name" "reason=$reason" >&2
+                continue
+            fi
+        fi
+        if ! $dry_run && [[ -n $role ]] &&
+            ! "$translator" -B "$root/shell/modules/startmenu/default_apps.py" seed "$seed_language" "$role"; then
+            message install.default_app_failed "name=$name" >&2
         fi
     done
     for executable in wl-copy qrencode fwupdmgr lspci; do
@@ -277,6 +322,34 @@ edit_sway() {
     python3 "$root/scripts/sway-autostart.py" "$@" --keybindings "$config_dir/keybindings.conf"
 }
 
+edit_login() {
+    python3 "$root/scripts/sway-autostart.py" --login-profile "$@"
+}
+
+login_profile() {
+    local login_shell=${SHELL:-bash}
+    case ${login_shell##*/} in
+        bash|'')
+            local profile
+            for profile in .bash_profile .bash_login .profile; do
+                if exists "$HOME/$profile"; then printf '%s\n' "$HOME/$profile"; return; fi
+            done
+            printf '%s\n' "$HOME/.bash_profile"
+            ;;
+        zsh) printf '%s\n' "${ZDOTDIR:-$HOME}/.zprofile" ;;
+        sh|dash|ksh) printf '%s\n' "$HOME/.profile" ;;
+    esac
+}
+
+offer_tty_login() {
+    local answer
+    [[ -t 0 ]] || return 1
+    if systemctl is-active --quiet display-manager.service; then return 1; fi
+    message install.tty_login_prompt >&2
+    IFS= read -r answer || return 1
+    [[ $answer =~ ^[[:space:]]*([sS]([iI])?|[yY]([eE][sS])?)?[[:space:]]*$ ]]
+}
+
 in_sway() {
     [[ -n ${WAYLAND_DISPLAY:-} && -n ${SWAYSOCK:-} && -S $SWAYSOCK ]]
 }
@@ -290,6 +363,12 @@ if $uninstall; then
     for path in "${sway_configs[@]}"; do
         edit_sway "$path" --uninstall --dry-run
     done
+    login_profiles=("$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"
+                    "${ZDOTDIR:-$HOME}/.zprofile")
+    if [[ -n ${ZDOTDIR:-} && $ZDOTDIR != "$HOME" ]]; then login_profiles+=("$HOME/.zprofile"); fi
+    for path in "${login_profiles[@]}"; do
+        if exists "$path"; then edit_login "$path" --uninstall --dry-run; fi
+    done
     if $dry_run; then
         for path in "${sway_configs[@]}"; do
             message install.dry_uninstall_sway "path=$path"
@@ -302,6 +381,9 @@ if $uninstall; then
     fi
     for path in "${sway_configs[@]}"; do
         edit_sway "$path" --uninstall
+    done
+    for path in "${login_profiles[@]}"; do
+        if exists "$path"; then edit_login "$path" --uninstall; fi
     done
     if owns_unit; then
         rm -- "$unit_path"
@@ -342,6 +424,13 @@ if $dry_run; then
         message install.dry_wait
     fi
     exit 0
+fi
+
+profile=$(login_profile)
+if [[ -z $profile ]] || ! offer_tty_login; then
+    profile=
+else
+    edit_login "$profile" --check
 fi
 
 # Check the manager before making changes, even when installing outside Sway.
@@ -394,11 +483,8 @@ if ! cmp -s -- "$root/systemd/$unit" "$unit_path"; then
     mv -fT -- "$temporary" "$unit_path"
     trap - EXIT
 fi
-if [[ $installed_units =~ (^|$'\n')"$unit"[[:blank:]]+enabled(-runtime)?([[:blank:]]|$) ]]; then
-    # Retire the old target enablement. The Sway block starts the unit with its session environment.
-    systemctl --user disable "$unit"
-fi
-systemctl --user daemon-reload
+systemctl --user enable "$unit"
+if [[ -n $profile ]]; then edit_login "$profile"; fi
 
 if in_sway; then
     systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK

@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import pty
 import runpy
 import shutil
 import signal
@@ -27,20 +28,24 @@ class InstallTests(unittest.TestCase):
             "XDG_CONFIG_HOME": str(self.config_home),
             "XDG_STATE_HOME": str(self.state_home),
         }
-        for key in ("SWAYSOCK", "WAYLAND_DISPLAY"):
+        for key in ("SWAYSOCK", "WAYLAND_DISPLAY", "DISPLAY", "ZDOTDIR"):
             self.env.pop(key, None)
+        self.env["SHELL"] = "/bin/bash"
         self.tools = self.home / "bin"
         self.tools.mkdir()
         self.log = self.home / "systemctl.log"
         self.env["PATH"] = f'{self.tools}{os.pathsep}{os.defpath}'
         self.executable("quickshell", "exit 1\n")
         self.executable("sway", "exit 0\n")
+        self.executable("swaybg", "exit 0\n")
         self.executable("foot", "exit 0\n")
         self.executable("swaymsg", 'printf "%s\\n" "$*" >> "$HOME/swaymsg.log"\n')
         self.executable("pgrep", '[ -f "$HOME/waybar-running" ]\n')
         self.executable(
             "systemctl",
             'printf "%s\\n" "$*" >> "$HOME/systemctl.log"\n'
+            'if [ "$*" = "is-active --quiet display-manager.service" ]; then '
+            '[ -f "$HOME/display-manager" ]; exit $?; fi\n'
             'case "$2" in\n'
             '  is-active) [ -f "$HOME/active" ] && exit 0; exit 3 ;;\n'
             '  list-unit-files) [ "$#" = 4 ] || exit 1; '
@@ -69,6 +74,18 @@ class InstallTests(unittest.TestCase):
 
     def install(self, *args, cwd=None):
         return self.run_command(ROOT / "scripts/install.sh", *args, cwd=cwd)
+
+    def install_with_login_answer(self, answer):
+        master, terminal = pty.openpty()
+        try:
+            os.write(master, answer)
+            return subprocess.run(  # noqa: S603 - fixed local installer with a test terminal
+                [str(ROOT / "scripts/install.sh"), "--yes"], stdin=terminal, env=self.env,
+                capture_output=True, text=True, check=False, timeout=15,
+            )
+        finally:
+            os.close(terminal)
+            os.close(master)
 
     def cli(self, *args):
         return self.run_command(ROOT / "bin/swayshellctl", *args)
@@ -174,7 +191,7 @@ class InstallTests(unittest.TestCase):
         dry_run = self.install("--dry-run")
         self.assertEqual(dry_run.returncode, 0, dry_run.stderr)
         self.assertIn("The installer would prepare", dry_run.stdout)
-        self.assertIn("Note: on Fedora", dry_run.stderr)
+        self.assertNotIn("/etc/sway/config", dry_run.stderr)
 
         self.write_sway_config(b"# BEGIN swayshell (scripts/install.sh)\n")
         malformed = self.install()
@@ -243,7 +260,7 @@ class InstallTests(unittest.TestCase):
         disable = "--user disable --now sway-bar.service"
         self.assertEqual(calls.count(disable), 1)
         self.assertLess(calls.index(disable), calls.index("--user start swayshell.service"))
-        self.assertEqual(calls.count("--user daemon-reload"), 2)
+        self.assertEqual(calls.count("--user enable swayshell.service"), 2)
         start_at = calls.index("--user start swayshell.service")
         self.assertEqual(calls[start_at - 2:start_at], [
             "--user import-environment WAYLAND_DISPLAY SWAYSOCK",
@@ -368,12 +385,12 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.log.read_text(encoding="utf-8").splitlines()
         self.assertEqual(calls[-4:], [
-            "--user daemon-reload",
+            "--user enable swayshell.service",
             "--user import-environment WAYLAND_DISPLAY SWAYSOCK",
             "--user reset-failed swayshell.service",
             "--user restart swayshell.service",
         ])
-        self.assertIn("--user disable swayshell.service", calls)
+        self.assertNotIn("--user disable swayshell.service", calls)
         self.assertFalse(any("enable --now" in call for call in calls))
         self.assertFalse(self.state_path.exists())  # ExecStartPre owns preparation on restart.
         for directory in directories:
@@ -401,7 +418,7 @@ class InstallTests(unittest.TestCase):
                 self.assertIn("arrancará al iniciar sesión en Sway", result.stdout)
                 self.assertEqual(self.log.read_text().splitlines(), [
                     "--user show-environment", "--user list-unit-files --no-legend --no-pager",
-                    "--user is-active --quiet swayshell.service", "--user daemon-reload",
+                    "--user is-active --quiet swayshell.service", "--user enable swayshell.service",
                 ])
                 self.assertTrue((self.unit_dir / "swayshell.service").is_file())
 
@@ -432,12 +449,124 @@ class InstallTests(unittest.TestCase):
     def test_uninstall_removes_generated_sway_config(self):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("/etc/sway/config", result.stderr)
-        self.assertIn(b"include /etc/sway/config", self.sway_config.read_bytes())
-        self.assertNotIn(b"#swayshell-disabled#", self.sway_config.read_bytes())
+        installed = self.sway_config.read_bytes()
+        self.assertIn(b"/config/sway-base.conf", installed)
+        self.assertIn(b"output * bg #000000 solid_color", installed)
+        self.assertNotIn(b"/etc/sway/config", installed)
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual(self.sway_config.read_bytes(), installed)
         result = self.install("--uninstall")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.sway_config.exists())
+
+    def test_sway_managed_block_imports_the_portal_environment(self):
+        original = b"set $mod Mod4\n"
+        self.write_sway_config(original)
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        managed = self.sway_config.read_bytes().split(b"# BEGIN swayshell", 1)[1]
+        self.assertIn(b"exec dbus-update-activation-environment --systemd "
+                      b"WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP=sway DISPLAY\n", managed)
+        self.assertEqual(self.install("--uninstall").returncode, 0)
+        self.assertEqual(self.sway_config.read_bytes(), original)
+
+    def test_replaces_system_includes_and_restores_personal_config(self):
+        original = (b'# user settings\r\ninclude "/etc/sway/config"\r\n'
+                    b"include /etc/sway/config.d/\\\r\n*.conf\r\n"
+                    b'set $custom keep\r\noutput "*" bg #112233 solid_color')
+        self.write_sway_config(original)
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        installed = self.sway_config.read_bytes()
+        self.assertIn(b'/config/sway-base.conf', installed)
+        self.assertIn(b'#swayshell-disabled# include "/etc/sway/config"\r\n', installed)
+        self.assertIn(b"#swayshell-disabled# *.conf\r\n", installed)
+        self.assertIn(b'output "*" bg #112233 solid_color', installed)
+        self.assertNotIn(b"output * bg #000000 solid_color", installed)
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual(self.sway_config.read_bytes(), installed)
+        self.assertEqual(self.install("--keep-original-bar").returncode, 0)
+        self.assertTrue(self.sway_config.read_bytes().startswith(original))
+        self.assertEqual(self.install("--uninstall").returncode, 0)
+        self.assertEqual(self.sway_config.read_bytes(), original)
+
+    def test_upgrades_old_generated_system_include(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        header = self.sway_config.read_bytes().splitlines(keepends=True)[0]
+        self.write_sway_config(header + b"include /etc/sway/config\n"
+                               b"# BEGIN swayshell (scripts/install.sh)\n"
+                               b"# END swayshell (scripts/install.sh)\n")
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(b"/etc/sway/config", self.sway_config.read_bytes())
+        self.assertEqual(self.install("--uninstall").returncode, 0)
+        self.assertFalse(self.sway_config.exists())
+
+    def test_tty_login_enter_is_idempotent_and_uninstalls_a_new_profile(self):
+        profile = self.home / ".bash_profile"
+        for _ in range(2):
+            result = self.install_with_login_answer(b"\n")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("tty1? [S/n]", result.stderr)
+            self.assertEqual(profile.read_bytes().count(b"exec sway"), 1)
+        self.assertEqual(profile.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.install("--uninstall", "--dry-run").returncode, 0)
+        self.assertTrue(profile.exists())
+        self.assertEqual(self.install("--uninstall").returncode, 0)
+        self.assertFalse(profile.exists())
+
+    def test_tty_login_declines_eof_redirected_input_and_active_display_manager(self):
+        profile = self.home / ".bash_profile"
+        for answer in (b"n\n", b"\x04"):
+            with self.subTest(answer=answer):
+                result = self.install_with_login_answer(answer)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(profile.exists())
+        self.assertEqual(self.install("--yes").returncode, 0)
+        self.assertFalse(profile.exists())
+        (self.home / "display-manager").touch()
+        result = self.install_with_login_answer(b"\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("tty1? [S/n]", result.stderr)
+        self.assertFalse(profile.exists())
+
+    def test_generated_base_stays_before_user_bindings_added_later(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        header = self.sway_config.read_bytes().splitlines(keepends=True)[0]
+        binding = b"bindsym $mod+F2 nop user binding\n"
+        with self.sway_config.open("ab") as config:
+            config.write(binding)
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        content = self.sway_config.read_bytes()
+        self.assertLess(content.index(b"/config/sway-base.conf"), content.index(binding))
+        self.assertEqual(self.install("--uninstall").returncode, 0)
+        self.assertEqual(self.sway_config.read_bytes(), header + binding)
+
+    def test_tty_login_preserves_existing_profile_and_only_execs_on_tty1(self):
+        profile = self.home / ".profile"
+        original = b"# user profile without a final newline"
+        profile.write_bytes(original)
+        profile.chmod(0o640)
+        result = self.install_with_login_answer(b"s\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.home / ".bash_profile").exists())
+        self.executable("tty", 'printf "%s\\n" "$TEST_TTY"\n')
+        self.executable("sway", 'printf "started as %s\\n" "$XDG_CURRENT_DESKTOP"\n')
+        for tty, display, expected in ((1, "", "started as sway"), (2, "", "continued"),
+                                        (1, "wayland-1", "continued")):
+            result = subprocess.run(  # noqa: S603 - fixed shell to source the test profile
+                ["/bin/sh", "-c", '. "$1"; printf "continued\\n"', "sh", str(profile)],
+                env={**self.env, "TEST_TTY": f"/dev/tty{tty}", "WAYLAND_DISPLAY": display,
+                     "XDG_CURRENT_DESKTOP": "test-desktop"},
+                capture_output=True, text=True, check=True, timeout=15,
+            )
+            self.assertEqual(result.stdout.strip(), expected)
+        self.assertEqual(self.install("--uninstall").returncode, 0)
+        self.assertEqual(profile.read_bytes(), original)
+        self.assertEqual(profile.stat().st_mode & 0o777, 0o640)
 
     def test_uninstall_restores_bar_after_autostart_block_was_removed(self):
         original = b"# keep this\r\nbar {\r\n    swaybar_command waybar\r\n}"
@@ -779,14 +908,11 @@ class InstallTests(unittest.TestCase):
         self.assertIn(str(self.sway_config), result.stdout)
         self.assertIn(str(self.cli_link), result.stdout)
         self.assertIn("Se importaría el entorno de Sway", result.stdout)
-        self.assertIn("/etc/sway/config", result.stderr)
-        self.assertIn("dos barras", result.stderr)
         self.assertFalse(self.config_home.exists())
         self.assertFalse(self.state_home.exists())
         self.assertFalse(self.log.exists())
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("/etc/sway/config", result.stderr)
         self.log.unlink()
         config = self.sway_config.read_bytes()
         result = self.install("--uninstall", "--dry-run")

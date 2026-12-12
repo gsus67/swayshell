@@ -26,16 +26,40 @@ class LayoutTests(unittest.TestCase):
         self.modules, self.errors = discover(ROOT / "shell/modules")
         self.defaults = validate_config(load_json(ROOT / "config/config.default.json"))
 
+    def test_fresh_layout_enables_only_the_requested_controls(self):
+        runtime, report = resolve(self.defaults, self.modules, self.errors, {}, installed=lambda _: True)
+        self.assertEqual(runtime["layout"]["left"], [["startmenu"], ["workspaces"]])
+        self.assertEqual(runtime["layout"]["center"], [["clock"]])
+        self.assertEqual(runtime["layout"]["right"], [["bluetooth"], ["network"], ["audio"], ["battery"]])
+        enabled = {row["id"] for row in report if row.get("enabled")}
+        self.assertEqual(enabled, {"startmenu", "workspaces", "clock", "bluetooth", "network", "audio", "battery"})
+
+    def test_existing_configuration_preserves_implicit_and_explicit_layouts(self):
+        raw = {"modules": {"audio": {"enabled": True}}}
+        with tempfile.TemporaryDirectory() as directory, patch.dict(GLOBALS, package_installed=lambda _: True):
+            for layout in (None, {"right": [["audio"]], "center": [["workspaces", "clock"]]}):
+                with self.subTest(layout=layout):
+                    config = raw if layout is None else {**raw, "layout": layout}
+                    runtime, report, changed = CLI["configuration"](config, self.defaults, Path(directory), "apply")
+                    self.assertEqual(runtime["layout"]["right"], [["audio"]])
+                    self.assertEqual(runtime["layout"]["left"], [["workspaces"]] if layout is None else [])
+                    self.assertEqual(runtime["layout"]["center"], [["clock"]] if layout is None else
+                                     [["workspaces", "clock"]])
+                    self.assertEqual(runtime["bar"]["background"], {"mode": "transparent", "color": "auto"})
+                    self.assertEqual({row["id"] for row in report if row.get("enabled")},
+                                     {"workspaces", "clock", "audio"})
+                    self.assertIsNone(changed)
+
     def test_partial_overrides_and_equal_orders_are_deterministic(self):
         raw = {"modules": {"clock": {"section": "left", "order": 0}}}
         config = validate_config(raw, self.defaults)
         layout, positions = module_layout(config, self.modules)
         reverse, _ = module_layout(config, dict(reversed(list(self.modules.items()))))
         self.assertEqual(layout, reverse)
-        self.assertEqual(layout["left"], [["clock"], ["workspaces"]])
+        self.assertEqual(layout["left"], [["clock"], ["startmenu"], ["workspaces"]])
         self.assertEqual(positions["audio"]["section"], "right")
         runtime, report = resolve(config, self.modules, self.errors, {})
-        self.assertEqual(runtime["layout"]["left"], layout["left"])
+        self.assertEqual(runtime["layout"]["left"], [["clock"], ["workspaces"]])
         self.assertEqual(next(row for row in report if row["id"] == "clock")["order"], 0)
         self.assertEqual(raw, {"modules": {"clock": {"section": "left", "order": 0}}})
 

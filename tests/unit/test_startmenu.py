@@ -307,8 +307,9 @@ class DesktopEntryTests(unittest.TestCase):
             "name = sys.argv[-2]\n"
             "if name == 'install-component': name = sys.argv[-1]\n"
             "args = sys.argv[sys.argv.index('--') + 1:]\n"
-            "if Path(args[2]).name == 'gtk-appearance.py':\n"
-            "    name = {'/': 'files', '/media/USB Drive': 'mounted'}.get(args[-1], 'home')\n"
+            "if args[0] == '/usr/bin/thunar': name = 'files'\n"
+            "elif args[:5] == ['/usr/bin/foot', '-a', 'swayshell-maintenance', '--', '/bin/sh']:\n"
+            "    name = 'task-manager'\n"
             f"(Path({str(self.root)!r}) / (name + '.args.json')).write_text(json.dumps(sys.argv[1:]))\n",
             encoding="utf-8",
         )
@@ -360,36 +361,12 @@ class DesktopEntryTests(unittest.TestCase):
                    "chatgpt": ""},
             "gpus": ["AMD Radeon"], "zones": ["America/Mexico_City", "Europe/Madrid", "UTC"],
         })
+        flatpak_apps = json.dumps([{"ref": "app/org.example.Viewer/x86_64/stable",
+                                   "name": "Example Viewer", "summary": "Open example files"}])
         (menu / "maintenance.py").write_text(
-            f"import sys\nprint('{json.dumps({'steam': True})}' if sys.argv[1:] == ['gaming'] else {capabilities!r})\n",
+            f"import sys\nprint({flatpak_apps!r} if sys.argv[1:] == ['flatpak-apps'] else {capabilities!r})\n",
             encoding="utf-8",
         )
-        disks = self.root / "lib/swayshell/disks.py"
-        disks.parent.mkdir(parents=True)
-        units = [
-            dict(dispositivo="/dev/vda3", label="System", tipo="disco", montada=True, montaje="/",
-                 total=253_900_000_000, libre=88_200_000_000, usado_pct=65.3, casi_llena=False),
-            dict(dispositivo="/dev/sdb1", label="USB", tipo="usb", montada=False, montaje=None,
-                 total=32_000_000_000, libre=None, usado_pct=None, casi_llena=False),
-            dict(dispositivo="/dev/sdc1", label="Full", tipo="disco", montada=True, montaje="/mnt/full",
-                 total=100_000_000_000, libre=1_000_000_000, usado_pct=99, casi_llena=True),
-            dict(dispositivo="/dev/sr0", label="DVD", tipo="optico", montada=True, montaje="/mnt/dvd",
-                 total=1_000_000_000, libre=100_000_000, usado_pct=90, casi_llena=True),
-        ]
-        disks.write_text(
-            "import json, sys\nfrom pathlib import Path\n"
-            f"marker = Path({str(self.root / 'mounted-device')!r})\n"
-            f"units = {units!r}\n"
-            "if sys.argv[1:] == ['mount', '/dev/sdb1']:\n"
-            "    marker.touch()\n"
-            "    print(json.dumps({'ok': True, 'montaje': '/media/USB Drive'}))\n"
-            "elif sys.argv[1:] == ['list']:\n"
-            "    print(json.dumps(units[:2] if marker.exists() else units))\n"
-            "else:\n"
-            "    raise SystemExit(1)\n",
-            encoding="utf-8",
-        )
-
         # Offscreen Qt lacks layer shell. Replace just the backdrop window and
         # keep the real popup anchor, forwarding, loader and dismissal logic.
         host = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
@@ -408,23 +385,6 @@ class DesktopEntryTests(unittest.TestCase):
         )
         host = host.replace("        MouseArea {", "        TestEvent { id: keys }\n\n        MouseArea {", 1)
         (session / "ProbeHost.qml").write_text(host, encoding="utf-8")
-        files = core / "FilesWindow.qml"
-        files_host = files.read_text(encoding="utf-8")
-        start = files_host.index("        anchors { top:")
-        end = files_host.index("        color: Theme.clear", start)
-        files_host = files_host[:start] + "        implicitWidth: 800\n        implicitHeight: 600\n" + files_host[end:]
-        files.write_text(files_host.replace("import Quickshell.Wayland", "import QtTest")
-                         .replace("PanelWindow {", "FloatingWindow {")
-                         .replace("    function open(screen:", """    property alias testView: view
-    property alias testBackdrop: outside
-    property alias testPopup: popup
-    function press(key) { keys.keyClick(key, 0, 0); }
-    function click(item, x = item.width / 2, y = item.height / 2) {
-        keys.mouseClick(item, x, y, Qt.LeftButton, 0, 0);
-    }
-    function open(screen:""")
-                         .replace("        MouseArea {", "        TestEvent { id: keys }\n        MouseArea {\n            id: outside"),
-                         encoding="utf-8")
         # QtTest sends keys, so expose the IME composition state in the copied input.
         panel = menu / "Panel.qml"
         panel.write_text(panel.read_text(encoding="utf-8").replace(
@@ -469,7 +429,8 @@ class DesktopEntryTests(unittest.TestCase):
         for action in ("install-web-apps", "install-flatpak", "install-messaging", "remove-flatpak", "remove-messaging"):
             self.assertFalse((self.root / f"{action}.args.json").exists(), action)
         for action, value in (("timezone", "America/Mexico_City"), ("install-packages", ""), ("remove-user-packages", ""),
-                              ("steam", ""), ("task-manager", ""), ("shell-update", ""), ("add-flathub", "")):
+                              ("steam", ""), ("shell-update", ""), ("add-flathub", ""),
+                              ("install-flatpak-app", "app/org.example.Viewer/x86_64/stable")):
             arguments = json.loads((self.root / f"{action}.args.json").read_text(encoding="utf-8"))
             self.assertIn("--expand-environment=no", arguments)
             self.assertIn(f"--setenv=XDG_CONFIG_HOME={self.root}", arguments)
@@ -478,8 +439,6 @@ class DesktopEntryTests(unittest.TestCase):
                 "/usr/bin/foot", "-a", "swayshell-maintenance", "/usr/bin/python3", "-B",
                 str(menu / "maintenance.py"), "run", "en", action, value,
             ])
-        arguments = json.loads((self.root / "flatpak.args.json").read_text())
-        self.assertEqual(arguments[-4:], ["run", "en", "install-component", "flatpak"])
         arguments = json.loads((self.root / "install-ai.args.json").read_text())
         self.assertEqual(arguments[arguments.index("--") + 1:], [
             "/usr/bin/foot", "-a", "swayshell-maintenance", "/usr/bin/python3", "-B",
@@ -493,13 +452,13 @@ class DesktopEntryTests(unittest.TestCase):
             self.assertRegex(color, r"^#[0-9a-fA-F]{6}$")
         self.assertEqual(palette["muted"], "#000000")
         arguments = json.loads((self.root / "files.args.json").read_text())
+        self.assertEqual(arguments[arguments.index("--") + 1:], ["/usr/bin/thunar", "computer:///"])
+        arguments = json.loads((self.root / "task-manager.args.json").read_text())
         command = arguments[arguments.index("--") + 1:]
-        self.assertEqual(command[:2], ["/usr/bin/python3", "-B"])
-        self.assertEqual(Path(command[2]).name, "gtk-appearance.py")
-        self.assertEqual(command[3:], ["files", "/"])
-        for name, expected in (("mounted", ["files", "/media/USB Drive"]), ("home", ["files"])):
-            arguments = json.loads((self.root / f"{name}.args.json").read_text())
-            self.assertEqual(arguments[arguments.index("--") + 4:], expected)
+        self.assertEqual(command[:-1],
+                         ["/usr/bin/foot", "-a", "swayshell-maintenance", "--", "/bin/sh", "-c"])
+        self.assertIn("exec btop", command[-1])
+        self.assertTrue(command[-1].endswith("exec top"))
 
 
 QML_PROBE = """
@@ -650,13 +609,8 @@ ShellRoot {
     TextMetrics { id: fallbackGlyph; font.family: Icons.iconFont; font.pixelSize: 24 }
     ProbeHost {
         id: host
-        services: ({power: power, appearance: appearance, settingsWriter: settingsWriter, openFiles: screen => {
-            host.close();
-            filesWindow.open(screen);
-        }})
+        services: ({power: power, appearance: appearance, settingsWriter: settingsWriter})
     }
-
-    FilesWindow { id: filesWindow }
 
     Timer {
         interval: 35
@@ -1061,19 +1015,12 @@ ShellRoot {
                     "a stationary pointer stole the selection on reopen");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "install"));
                 root.require(panel.page === "install" && panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-messaging,compatibility,ai", "wrong Fedora Install subentries");
-                for (const [index, label, warning] of [[1, "Web apps", "Chromium"],
-                         [2, "Flatpak", "Flatpak"], [3, "Messaging", "Flatpak"]]) {
+                    "install-packages,install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai",
+                    "wrong Install subentries");
+                for (const [index, label] of [[1, "Web apps"], [2, "Flatpak"], [3, "Messaging"]]) {
                     const row = root.findButton(panel, label);
-                    const point = row.mapToItem(panel, row.width / 2, row.height / 2);
-                    host.click(panel, point.x, point.y);
-                    root.require(!panel.interactive(panel.menuEntries[index])
-                        && row.selected && row.opacity < 1 && row.detail === "",
-                        label + " must be selectable and visibly unavailable");
-                    host.press(Qt.Key_Return);
-                    root.require(panel.statusMessage.includes(warning) && !panel.testMaintenance.launching
-                        && panel.implicitHeight === menuHeight,
-                        label + " must show its dependency warning without launching a terminal");
+                    root.require(panel.interactive(panel.menuEntries[index]) && row.opacity === 1,
+                        label + " must stay interactive when a dependency is missing");
                 }
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
                     {flatpak: true, flathub: false, fzf: false});
@@ -1081,9 +1028,8 @@ ShellRoot {
                 const addFlathub = panel.menuEntries.find(entry => entry.id === "add-flathub");
                 panel.setPage("install", flatpakIndex);
                 const flatpakRow = root.findButton(panel, "install-flatpak", "objectName");
-                root.require(flatpakIndex >= 0 && flatpakRow.selected && flatpakRow.opacity < 1 && !flatpakRow.detail
-                    && panel.statusMessage === I18n.t("startmenu.flathub_missing")
-                    && panel.interactive(addFlathub), "missing Flathub must dim Flatpak and offer setup without fzf");
+                root.require(flatpakIndex >= 0 && flatpakRow.selected && flatpakRow.opacity === 1
+                    && panel.interactive(addFlathub), "Flatpak and Flathub setup must be usable without fzf");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {fzf: true});
                 const messaging = panel.menuEntries.find(entry => entry.id === "install-messaging");
                 for (const web of [true, false]) {
@@ -1093,21 +1039,27 @@ ShellRoot {
                     panel.activate(messaging);
                     root.require(panel.page === "install-messaging"
                         && panel.menuEntries.filter(entry => panel.interactive(entry)).map(entry => entry.id).join(",")
-                            === (web ? "whatsapp" : "telegram,signal,element"),
-                        "Messaging did not disable only the apps with a missing backend");
+                            === "telegram,signal,element,whatsapp",
+                        "Messaging must offer all apps while dependencies are missing");
                     panel.back();
                 }
+                panel.activate(panel.menuEntries.find(entry => entry.id === "compatibility"));
+                const windowsProgram = panel.menuEntries.find(entry => entry.id === "run-exe");
+                root.require(windowsProgram && panel.interactive(windowsProgram)
+                    && root.findButton(panel, "run-exe", "objectName")?.opacity === 1,
+                    "Windows programs must be available before installing Wine");
+                panel.back();
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
                     {distribution: "arch", manager: "arch", flatpak: true, flathub: true, aur: true, web_browser: true});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,compatibility,ai",
+                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai",
                     "Arch with an AUR helper must keep Flatpak");
                 root.require(panel.interactive(panel.menuEntries[2]) && panel.interactive(panel.menuEntries[3]),
                     "Flatpak and AUR must both be usable on Arch when available");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {aur: false});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,compatibility,ai"
-                    && !panel.interactive(panel.menuEntries[3]), "Arch without a helper must keep AUR disabled");
+                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai"
+                    && panel.interactive(panel.menuEntries[3]), "AUR must offer setup when its helper is missing");
                 host.press(Qt.Key_Escape);
                 root.require(panel.page === "root" && host.isOpen, "Escape did not leave Install");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "install"));
@@ -1119,7 +1071,8 @@ ShellRoot {
             } else if (phase === 16 && host.isOpen && panel.maintenanceData.terminal) {
                 panel.activate(panel.menuEntries.find(entry => entry.id === "remove"));
                 root.require(panel.page === "remove" && panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "remove-packages,remove-web-apps,remove-flatpak,remove-messaging", "wrong Remove subentries");
+                    "remove-packages,remove-web-apps,remove-flatpak,remove-messaging,remove-gaming,remove-modules",
+                    "wrong Remove subentries");
                 for (const [index, label] of [[2, "Flatpak"]]) {
                     panel.setPage("remove", index);
                     const row = root.findButton(panel, label);
@@ -1153,11 +1106,8 @@ ShellRoot {
                 panel.activate(panel.menuEntries.find(entry => entry.id === "gaming"));
                 phase = 19;
             } else if (phase === 19 && host.isOpen && panel.interactive(panel.menuEntries[0])) {
-                const last = panel.menuEntries[panel.menuEntries.length - 1];
-                root.require(panel.page === "gaming" && last.id === "lutris"
-                    && panel.menuEntries.length === 2
-                    && !panel.menuEntries.some(entry => entry.id === "umu-launcher" || entry.id === "proton-ge"),
-                    "gaming must list only Steam and Lutris");
+                root.require(panel.page === "gaming" && panel.menuEntries.map(entry => entry.id).join(",")
+                    === "steam,lutris,proton-ge", "Gaming must list Steam, Lutris and Proton-GE");
                 host.press(Qt.Key_Return);
                 phase = 20;
             } else if (phase === 20 && !host.isOpen) {
@@ -1166,12 +1116,9 @@ ShellRoot {
             } else if (phase === 23 && host.isOpen && panel.maintenanceData.foot) {
                 panel.setPage("system");
                 const task = root.findButton(panel, "task-manager", "objectName");
-                root.require(task?.opacity < 1 && task.detail === "" && panel.statusMessage.includes("btop"),
-                    "missing btop was not reported");
+                root.require(task && panel.interactive(panel.menuEntries[0]) && !panel.maintenanceData.btop,
+                    "Task Manager must be available without btop");
                 host.press(Qt.Key_Return);
-                root.require(!panel.testMaintenance.launching, "missing btop launched a terminal");
-                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {btop: true});
-                panel.activate(panel.menuEntries.find(entry => entry.id === "task-manager"));
                 phase = 24;
             } else if (phase === 24 && !host.isOpen) {
                 widget.widget.togglePanel();
@@ -1205,19 +1152,28 @@ ShellRoot {
                 widget.widget.togglePanel();
                 phase = 50;
             } else if (phase === 50 && host.isOpen && panel.maintenanceData.foot) {
-                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {flatpak: true, flathub: false});
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {flatpak: true, flathub: true});
                 panel.setPage("install");
-                panel.activate(panel.menuEntries.find(entry => entry.id === "add-flathub"));
+                panel.activate(panel.menuEntries.find(entry => entry.id === "install-flatpak"));
+                phase = 59;
+            } else if (phase === 59 && panel.menuEntries.length === 1) {
+                const row = root.findButton(panel, "Example Viewer");
+                const install = root.findButton(panel, "flatpakInstall", "objectName");
+                root.require(panel.page === "install-flatpak" && row?.contextLabel === "Open example files"
+                    && install?.visible && install.label === "Install", "Flatpak must show readable metadata and one Install button");
+                host.click(row);
+                root.require(!panel.testMaintenance.launching, "selecting a Flatpak row must not install it");
+                host.click(install);
                 phase = 31;
             } else if (phase === 31 && !host.isOpen) {
                 widget.widget.togglePanel();
                 phase = 40;
             } else if (phase === 40 && host.isOpen && panel.maintenanceData.terminal) {
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
-                    {flatpak: false, component_install: true});
+                    {flatpak: false, flathub: false, component_install: true});
                 panel.setPage("install");
                 const row = root.findButton(panel, "install-flatpak", "objectName");
-                root.require(row && row.opacity < 1 && row.interactive, "missing Flatpak must be dimmed and installable");
+                root.require(row && row.opacity === 1 && row.interactive, "missing Flatpak must have usable setup");
                 host.click(row);
                 phase = 41;
             } else if (phase === 41 && !host.isOpen) {
@@ -1225,26 +1181,20 @@ ShellRoot {
                 phase = 42;
             } else if (phase === 42 && host.isOpen && panel.maintenanceData.terminal) {
                 panel.setPage("install");
-                panel.activate(panel.menuEntries.find(entry => entry.id === "ai"));
+                const ai = panel.menuEntries.find(entry => entry.id === "ai");
+                root.require(ai.icon === "robot", "AI must use the robot icon");
+                panel.activate(ai);
                 root.require(panel.page === "ai" && panel.menuEntries.map(entry => entry.label).join(",") ===
                     "Google (Antigravity),Claude,Grok,Codex,Hermes,ChatGPT", "wrong AI entries");
                 panel.setPage("ai", 5);
                 phase = 55;
             } else if (phase === 55 && !panel.testMaintenance.loading) {
-                const row = root.findButton(panel, "chatgpt", "objectName");
-                if (!row)
-                    return;
-                if (panel.maintenanceData.ai.chatgpt === "") {
-                    root.require(row.interactive && row.opacity === 1,
-                        "ChatGPT must be installable when the helper reports DNF support");
-                    panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {ai: Object.assign(
-                        {}, panel.maintenanceData.ai, {chatgpt: "startmenu.ai_dnf_required"})});
-                    return;
-                }
-                root.require(row.selected && row.opacity < 1 && !row.interactive, "ChatGPT must be selectable and dimmed");
-                host.press(Qt.Key_Return);
-                root.require(host.isOpen && panel.statusMessage === I18n.t("startmenu.ai_dnf_required"),
-                    "ChatGPT must explain the missing adapter");
+                const chatgpt = panel.menuEntries.find(entry => entry.id === "chatgpt");
+                root.require(chatgpt && panel.interactive(chatgpt), "ChatGPT must be interactive on supported systems");
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {ai: Object.assign(
+                    {}, panel.maintenanceData.ai, {chatgpt: "startmenu.ai_dnf_required"})});
+                root.require(!panel.menuEntries.some(entry => entry.id === "chatgpt"),
+                    "ChatGPT must be hidden when its adapter does not apply");
                 host.press(Qt.Key_Escape);
                 root.require(panel.page === "install" && panel.visibleEntries[
                     root.findButton(panel, "menuList", "objectName").currentIndex].id === "ai",
@@ -1253,7 +1203,7 @@ ShellRoot {
                 phase = 56;
             } else if (phase === 56 && !panel.testMaintenance.loading) {
                 const claude = root.findButton(panel, "claude", "objectName");
-                root.require(claude && claude.detail === "Installed" && !claude.interactive,
+                root.require(claude && claude.detail === "Installed" && claude.interactive && claude.opacity === 1,
                     "an installed AI tool must show its status");
                 host.press(Qt.Key_Return);
                 phase = 57;
@@ -1263,75 +1213,17 @@ ShellRoot {
             } else if (phase === 58 && host.isOpen && panel.maintenanceData.terminal) {
                 root.require(!panel.categories.some(entry => entry.id === "thispc"), "Files must not be a root entry");
                 panel.setPage("apps");
-                root.require(panel.menuEntries[0].id === "thispc" && panel.menuEntries[0].label === "Files",
-                    "Files must lead Applications");
+                const computer = panel.menuEntries[0];
+                root.require(computer.id === "thispc" && computer.label === "This PC",
+                    "This PC must lead Applications");
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {thunar: false});
+                root.require(!panel.interactive(computer) && panel.statusMessage.includes("Thunar")
+                    && root.findButton(panel, "thispc", "objectName")?.opacity < 1,
+                    "This PC must stay visible and report the missing Thunar");
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {thunar: true});
                 host.press(Qt.Key_Return);
                 phase = 43;
-            } else if (phase === 43 && filesWindow.isOpen && !filesWindow.testView.service.busy
-                && filesWindow.testView.service.units.length === 4) {
-                const view = filesWindow.testView;
-                const popup = filesWindow.testPopup;
-                const outside = filesWindow.testBackdrop;
-                root.require(!host.isOpen && Math.abs(popup.anchor.rect.x * 2 + popup.width - outside.width) <= 1
-                    && Math.abs(popup.anchor.rect.y * 2 + popup.height - outside.height) <= 1, "Files is not centered");
-                const system = root.findButton(view, "/dev/vda3", "device");
-                const usb = root.findButton(view, "/dev/sdb1", "device");
-                const full = root.findButton(view, "/dev/sdc1", "device");
-                const dvd = root.findButton(view, "/dev/sr0", "device");
-                if (!usb || usb.x === 0)
-                    return; // Grid positions its delegates during the next layout pass.
-                root.require(system && usb && full && system.x < usb.x && usb.x < full.x && system.y === full.y,
-                    "drives must be a grid " + JSON.stringify([view.width, outside.width,
-                        [system, usb, full].map(card => card && [card.x, card.y, card.width, card.parent.columns])]));
-                root.require(system.capacity === "88.2 GB free of 253.9 GB", "English capacity is wrong");
-                root.require(system.usage === "88.2 GB free of 253.9 GB · 65.3% used", "English usage is wrong");
-                root.require(view.formatBytes(750000000) === "750.0 MB" && view.formatBytes(1000000000) === "1.0 GB"
-                    && view.formatBytes(1000000000000) === "1.0 TB", "capacity units must use decimal thresholds");
-                I18n.language = "es";
-                root.require(system.capacity === "88,2 GB libres de 253,9 GB", "Spanish capacity is wrong");
-                root.require(system.usage === "88,2 GB libres de 253,9 GB · 65,3 % usado", "Spanish usage is wrong");
-                I18n.language = "en";
-                const bar = root.findButton(full, "filesUsage", "objectName");
-                root.require(bar && bar.visible && Qt.colorEqual(bar.color, Theme.critical), "full drive bar must use critical");
-                const normalBar = root.findButton(system, "filesUsage", "objectName");
-                const warningBar = root.findButton(dvd, "filesUsage", "objectName");
-                root.require(normalBar.height >= 6 && Qt.colorEqual(normalBar.color, Theme.accent), "normal drive bar is wrong");
-                root.require(Qt.colorEqual(warningBar.color, Theme.warning), "90 percent must still use warning");
-                root.require(system.driveIcon === "drive" && usb.driveIcon === "usb-drive" && dvd.driveIcon === "optical-drive",
-                    "drive icons must distinguish internal, removable and optical units");
-                root.require(view.selection === -1, "Files must open without a selection");
-                filesWindow.press(Qt.Key_Down);
-                filesWindow.press(Qt.Key_Right);
-                root.require(view.selectedDevice === "/dev/sdb1", "arrow keys did not select the second drive");
-                filesWindow.press(Qt.Key_Escape);
-                phase = 44;
-            } else if (phase === 44 && !filesWindow.isOpen) {
-                filesWindow.open(Quickshell.screens[0]);
-                phase = 45;
-            } else if (phase === 45) {
-                filesWindow.click(filesWindow.testBackdrop, 2, 2);
-                phase = 46;
-            } else if (phase === 46 && !filesWindow.isOpen) {
-                filesWindow.open(Quickshell.screens[0]);
-                phase = 47;
-            } else if (phase === 47 && filesWindow.testView.service.loaded && !filesWindow.testView.service.busy) {
-                filesWindow.press(Qt.Key_Down);
-                filesWindow.press(Qt.Key_Return);
-                phase = 48;
-            } else if (phase === 48 && !filesWindow.isOpen) {
-                filesWindow.open(Quickshell.screens[0]);
-                phase = 51;
-            } else if (phase === 51 && filesWindow.testView.service.loaded && !filesWindow.testView.service.busy) {
-                const usb = root.findButton(filesWindow.testView, "/dev/sdb1", "device");
-                filesWindow.click(usb);
-                phase = 52;
-            } else if (phase === 52 && !filesWindow.isOpen) {
-                filesWindow.open(Quickshell.screens[0]);
-                phase = 53;
-            } else if (phase === 53 && !filesWindow.testView.service.busy && filesWindow.testView.service.units.length === 2) {
-                filesWindow.click(root.findButton(filesWindow.testView, "filesHome", "objectName"));
-                phase = 54;
-            } else if (phase === 54 && !filesWindow.isOpen) {
+            } else if (phase === 43 && !host.isOpen) {
                 console.log("STARTMENU_PASSED", power.executions.join(","), power.armedAction === "");
                 Qt.quit();
             }

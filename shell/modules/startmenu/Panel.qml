@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.core
 import qs.ui
-import "../../core/SwayKeys.js" as SwayKeys
 import "Search.js" as Search
 
 FocusScope {
@@ -44,14 +43,26 @@ FocusScope {
     readonly property var maintenanceData: maintenance.data
     readonly property var defaultRoles: ["browser", "files", "terminal", "editor", "images", "video"]
     property var defaultEntries: []
-    property var shortcutConfig: ({bindings: [], variables: {}})
+    property var flatpakEntries: []
+    readonly property bool showingShortcuts: page === "shortcuts"
     readonly property var defaultPages: defaultRoles.reduce((all, role) => {
         const target = "defaults-" + role;
-        all[target] = page === target ? defaultEntries : [];
+        const recommended = maintenanceData.recommended_apps?.[role];
+        all[target] = page !== target ? [] : defaultEntries.concat(recommended && !defaultsRunner.running
+            && !defaultEntries.some(entry => recommended.ids.includes(entry.desktopId)) ? [{
+                id: "install-default", role, label: I18n.t("startmenu.default_install", {name: recommended.name}),
+                icon: "download"
+            }] : []);
         return all;
     }, {})
     readonly property var messagingApps: ["telegram", "signal", "element", "whatsapp"].map(id =>
         item(id, "startmenu.messaging_" + id, id, id))
+    readonly property bool nativeInstaller: ["arch", "fedora"].includes(maintenanceData.distribution)
+    readonly property var installGames: [
+        item("steam", "startmenu.game_steam", "steam", "Steam"),
+        ...(nativeInstaller ? [item("lutris", "startmenu.game_lutris", "lutris", "Lutris")] : []),
+        item("proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE")
+    ]
     readonly property var choices: ({
         accents: {key: "accent", icon: "palette", options: Theme.accentOptions},
         source: {key: "theme.source", icon: "theme-source", options: ["swayshell", "builtin"]},
@@ -74,28 +85,41 @@ FocusScope {
     readonly property var pages: Object.assign({
         root: categories,
         install: [
-            item("install-packages", "startmenu.packages", "package", "Official Packages dnf pacman"),
+            ...(nativeInstaller ? [item("install-packages", "startmenu.packages", "package", "Official Packages")] : []),
             item("install-web-apps", "startmenu.web_apps", "web", "Web apps"),
-            item("install-flatpak", "startmenu.flatpak", "flatpak", "Flatpak Flathub"),
+            item("install-flatpak", "startmenu.flatpak", "flatpak", "Flatpak", true),
             ...(maintenanceData.flatpak && !maintenanceData.flathub
                 ? [item("add-flathub", "startmenu.add_flathub", "flatpak", "Add Flathub")] : []),
             ...(maintenanceData.distribution === "arch" ? [item("install-aur", "startmenu.aur", "aur", "AUR yay paru")] : []),
             item("install-messaging", "startmenu.messaging", "chat", "Messaging", true),
+            item("install-gaming", "startmenu.gaming", "gamepad", "Gaming Games", true),
             item("compatibility", "startmenu.compatibility", "run-exe", "Compatibility", true),
-            item("ai", "startmenu.ai", "cpu", "AI", true)
+            item("ai", "startmenu.ai", "robot", "AI", true)
         ],
-        ai: Object.keys(maintenanceData.ai ?? {}).map(id =>
-            item(id, "startmenu.ai_" + id, "package", "")),
+        "install-flatpak": flatpakEntries,
+        "install-gaming": installGames,
+        ai: Object.keys(maintenanceData.ai ?? {}).filter(id => maintenanceData.ai[id] !== "startmenu.ai_dnf_required"
+            && maintenanceData.ai[id] !== "startmenu.ai_arch_unsupported").map(id => {
+                const logos = maintenanceData.ai_icons?.[id];
+                return Object.assign(item(id, "startmenu.ai_" + id, "", ""), {
+                    glyph: ({antigravity: "A", claude: "C", grok: "G", codex: "X", hermes: "H", chatgpt: "O"})[id],
+                    iconFile: (Theme.light ? logos?.light : "") || logos?.standard || logos?.light || "",
+                    detail: maintenanceData.ai[id] === "installed" ? I18n.t("startmenu.ai_installed") : ""
+                });
+            }),
         compatibility: [
-            Object.assign(item("run-exe", "startmenu.game_run_exe", "run-exe", "Run Windows exe"),
-                {description: I18n.t("startmenu.game_run_exe_description")}),
+            ...(nativeInstaller || maintenanceData.wine ? [Object.assign(
+                item("run-exe", "startmenu.game_run_exe", "run-exe", "Run Windows exe msi"),
+                {description: I18n.t("startmenu.game_run_exe_description")})] : []),
             item("proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE Flathub Steam")
         ],
         remove: [
             item("remove-packages", "startmenu.packages", "package", "Packages dnf pacman", true),
             item("remove-web-apps", "startmenu.web_apps", "web", "Web apps"),
             item("remove-flatpak", "startmenu.flatpak", "flatpak", "Flatpak"),
-            item("remove-messaging", "startmenu.messaging", "chat", "Messaging", true)
+            item("remove-messaging", "startmenu.messaging", "chat", "Messaging", true),
+            item("remove-gaming", "startmenu.gaming", "gamepad", "Gaming Games"),
+            item("remove-modules", "settings.modules", "module-toggle", "Modules")
         ],
         "install-messaging": messagingApps,
         "remove-messaging": messagingApps,
@@ -104,7 +128,7 @@ FocusScope {
             item("remove-all-packages", "startmenu.all_packages", "all-packages", "All installed packages")
         ],
         apps: [
-            item("thispc", "startmenu.files", "folder", "Files This PC Este equipo"),
+            item("thispc", "startmenu.this_pc", "folder", "Files This PC Este equipo"),
             ...apps.entries.map(entry => ({
                 id: entry.id, label: entry.name, path: entry.path, aliases: [entry.generic, ...entry.keywords],
                 icon: "application", iconName: entry.icon
@@ -112,7 +136,7 @@ FocusScope {
         ],
         modules: (configuration.data?.modules ?? []).map(entry => ({
             id: entry.id, label: Theme.plainText(entry.name ?? entry.id, Theme.menuTextLimit),
-            module: entry, icon: "module-toggle",
+            module: entry,
             reason: ["missing", "error"].includes(entry.status)
                 ? Theme.plainText(entry.reason, Theme.menuTextLimit) : ""
         })),
@@ -122,15 +146,6 @@ FocusScope {
             item("shortcuts", "startmenu.shortcuts", "setup", "Keyboard Shortcuts", true),
             item("defaults", "startmenu.defaults", "apps", "Default Applications", true)
         ],
-        shortcuts: shortcutConfig.bindings.filter(binding => !binding.code).map((binding, index) => {
-            const expanded = SwayKeys.bindingTitle(binding, shortcutConfig.variables);
-            const key = SwayKeys.shortcutAction(expanded);
-            const label = SwayKeys.displayCombo(binding.combo).toUpperCase();
-            const action = Theme.plainText(key ? I18n.t("startmenu.shortcut_" + key) : binding.command, Theme.menuTextLimit);
-            return {id: "binding-" + index, label, detail: "→ " + action, displayOnly: true,
-                aliases: [action, expanded, binding.command, label.replace(/\s*\+\s*/g, "+")],
-                description: action, mode: binding.mode === "default" ? "" : Theme.plainText(binding.mode, Theme.menuTextLimit)};
-        }),
         defaults: defaultRoles.map(role => item("defaults-" + role, "startmenu.default_" + role, "apps", role, true)),
         energy: powerActions,
         appearance: [
@@ -172,10 +187,7 @@ FocusScope {
             item("drivers", "startmenu.drivers", "gpu", "Drivers GPU", true),
             item("firmware", "startmenu.firmware", "firmware", "fwupd fwupdmgr")
         ],
-        gaming: [
-            item("steam", "startmenu.game_steam", "steam", "Steam Flatpak Flathub"),
-            item("lutris", "startmenu.game_lutris", "lutris", "Lutris")
-        ],
+        gaming: installGames,
         timezone: (maintenanceData.zones ?? []).map(zone => ({
             id: zone, label: zone, icon: "timezone", aliases: [zone.replace(/[/_]/g, " ")]
         })),
@@ -188,14 +200,8 @@ FocusScope {
     readonly property var menuEntries: (pages[page] ?? []).map(entry => Object.assign({page}, entry))
     readonly property var matches: filtering
         ? Search.search(searchIndex, page, search.text, () => true, I18n.selectedLanguage) : []
-    onMatchesChanged: {
-        if (matches.some(entry => entry.page === "gaming" || entry.page === "compatibility")
-                && Object.keys(maintenance.games).length === 0) {
-            maintenance.refresh();
-            maintenance.probeGames();
-        }
-    }
-    readonly property var visibleEntries: wallpaperInput
+    readonly property var visibleEntries: page === "install-flatpak" ? menuEntries.filter(entry => !filtering
+        || Search.searchKey(entry.label + " " + entry.description).includes(Search.searchKey(search.text))) : wallpaperInput
         ? (page === "wallpaper-color" || search.text ? [Object.assign({page},
             item("wallpaper-apply", "settings.apply", "apply", "Apply"))] : []) : filtering
         ? (page === "groups" ? customEntries : matches.concat(customEntries)) : menuEntries
@@ -235,10 +241,10 @@ FocusScope {
                 return maintenanceData.gpus?.length ? I18n.t("startmenu.drivers_unavailable")
                     : I18n.t("startmenu.gpus_unavailable");
         }
-        if ((page === "gaming" || page === "compatibility") && (maintenance.loading || maintenance.gamingLoading))
-            return I18n.t("startmenu.maintenance_loading");
-        if ((page === "shortcuts" && shortcutsReader.running) || (page in defaultPages && defaultsRunner.running))
+        if (page in defaultPages && defaultsRunner.running)
             return I18n.t("settings.working");
+        if (page === "install-flatpak" && flatpakReader.running)
+            return I18n.t("startmenu.loading");
         return visibleEntries.length === 0 ? I18n.t("startmenu.no_results") : "";
     }
     property string page: "root"
@@ -260,7 +266,6 @@ FocusScope {
         power?.refreshHibernate();
         configuration.reload();
         maintenance.refresh();
-        maintenance.probeGames();
         search.forceActiveFocus();
     }
     onConfirmingChanged: if (!confirming) search.forceActiveFocus()
@@ -309,16 +314,16 @@ FocusScope {
         search.clear();
         page = target;
         localMessage = "";
-        if (target === "gaming" || target === "compatibility") {
+        if (target === "ai")
             maintenance.refresh();
-            maintenance.probeGames();
-        } else if (target === "ai")
-            maintenance.refresh();
-        if (target === "shortcuts" && !shortcutsReader.running)
-            shortcutsReader.running = true;
         if (target in defaultPages) {
             defaultEntries = [];
             loadDefaults(target, "");
+        }
+        if (target === "install-flatpak" && !flatpakReader.running) {
+            flatpakEntries = [];
+            flatpakReader.arguments = ["flatpak-apps"];
+            flatpakReader.running = true;
         }
         if (target === "appearance" || target in choices)
             configuration.reload();
@@ -329,7 +334,8 @@ FocusScope {
         }
         menuList.currentIndex = Math.min(selection, visibleEntries.length - 1);
         menuList.positionViewAtIndex(Math.max(0, menuList.currentIndex), ListView.Contain);
-        search.forceActiveFocus();
+        if (!showingShortcuts)
+            search.forceActiveFocus();
     }
 
     function loadDefaults(target: string, desktopId: string): void {
@@ -349,7 +355,8 @@ FocusScope {
         const parent = page in defaultPages ? "defaults"
             : page in choices || page === "groups" ? "appearance" : wallpaperPages[page]
             ?? ({timezone: "update", drivers: "update", "remove-packages": "remove",
-                "install-messaging": "install", "remove-messaging": "remove", compatibility: "install", ai: "install",
+                "install-messaging": "install", "install-flatpak": "install", "install-gaming": "install",
+                "remove-messaging": "remove", compatibility: "install", ai: "install",
                 shortcuts: "system", defaults: "system"})[page] ?? "root";
         setPage(parent, pages[parent].findIndex(entry => entry.id === page));
     }
@@ -362,16 +369,12 @@ FocusScope {
     function installableComponent(reason: string): string {
         if (maintenance.launching)
             return "";
-        if (reason === "startmenu.proton_steam_missing" || reason === "startmenu.proton_flathub_missing")
-            return "proton-ge";
         if (!maintenanceData.component_install)
             return "";
         return ({
             "startmenu.flatpak_missing": "flatpak",
             "startmenu.messaging_missing": "flatpak",
-            "startmenu.btop_missing": "btop",
             "startmenu.fastfetch_missing": "fastfetch",
-            "startmenu.umu_missing": maintenance.games["umu-launcher"] ? "run-exe" : "",
             "startmenu.fzf_missing": "fzf",
             "startmenu.web_browser_missing": "chromium",
             "startmenu.firmware_missing": "fwupd"
@@ -382,11 +385,8 @@ FocusScope {
         const reason = unavailableReason(entry);
         const name = ({
             "startmenu.flatpak_missing": "Flatpak", "startmenu.messaging_missing": "Flatpak",
-            "startmenu.btop_missing": "btop",
             "startmenu.fastfetch_missing": "fastfetch", "startmenu.fzf_missing": "fzf",
-            "startmenu.web_browser_missing": "Chromium", "startmenu.firmware_missing": "fwupd",
-            "startmenu.umu_missing": "umu-launcher", "startmenu.proton_steam_missing": "Steam",
-            "startmenu.lutris_missing": "Lutris", "startmenu.proton_flathub_missing": "Flathub"
+            "startmenu.web_browser_missing": "Chromium", "startmenu.firmware_missing": "fwupd"
         })[reason];
         return entry.reason || (name ? I18n.t(installableComponent(reason) ? "startmenu.missing_install"
             : "startmenu.missing", {name}) : reason ? I18n.t(reason) : "");
@@ -394,6 +394,14 @@ FocusScope {
 
     function unavailableReason(entry: var): string {
         const level = entry.page ?? page;
+        if (["install", "install-flatpak", "install-gaming", "install-messaging", "ai", "compatibility", "gaming"].includes(level))
+            return "";
+        if (entry.id === "thispc" || entry.id === "task-manager") {
+            if (maintenance.loading) return "startmenu.maintenance_loading";
+            if (maintenance.launching) return "settings.working";
+            if (entry.id === "thispc") return maintenanceData.thunar ? "" : "startmenu.thunar_missing";
+            return maintenanceData.foot ? "" : "startmenu.foot_missing";
+        }
         if (level === "energy") {
             if (!power?.can(entry.id))
                 return entry.id === "lock" && power?.lockReason ? power.lockReason
@@ -418,69 +426,24 @@ FocusScope {
             return !appearance ? "startmenu.appearance_unavailable" : appearance.running ? "settings.working" : "";
         if (level in defaultPages)
             return defaultsRunner.running ? "settings.working" : "";
-        if (level === "ai") {
-            const status = maintenanceData.ai?.[entry.id];
-            if (status === "installed") return "startmenu.ai_installed";
-            if (status) return status;
-            if (maintenance.loading) return "startmenu.maintenance_loading";
-            if (status === undefined) return "startmenu.maintenance_unavailable";
-            if (!maintenanceData.foot) return "startmenu.foot_missing";
-            return maintenance.launching ? "settings.working" : "";
-        }
-        if (level === "gaming" || level === "compatibility") {
-            if (maintenance.loading || maintenance.gamingLoading) return "startmenu.maintenance_loading";
-            if (!maintenanceData.foot) return "startmenu.foot_missing";
-            if (entry.id === "run-exe") {
-                if (!maintenance.games["run-exe"]) return "startmenu.umu_missing";
-                return maintenanceData.fzf ? "" : "startmenu.fzf_missing";
-            }
-            if (maintenance.games[entry.id]) return "";
-            if (entry.id === "steam")
-                return maintenanceData.flatpak ? "startmenu.maintenance_unavailable" : "startmenu.flatpak_missing";
-            if (entry.id === "proton-ge") {
-                if (!maintenanceData.flatpak) return "startmenu.flatpak_missing";
-                if (!maintenance.games.steam_installed) return "startmenu.proton_steam_missing";
-                return maintenance.games.steam_user ? "startmenu.proton_flathub_missing" : "startmenu.flathub_missing";
-            }
-            return "startmenu.lutris_missing";
-        }
-        if (level === "install-messaging" || level === "remove-messaging"
-                || level === "install" || level === "remove" || level === "remove-packages"
+        if (level === "remove-messaging" || level === "remove" || level === "remove-packages"
                 || level === "update" || level === "timezone" || level === "drivers"
-                || entry.id === "task-manager" || entry.id === "system-information")
+                || entry.id === "system-information")
             return maintenanceReason(entry, level);
         return "";
     }
 
-    function catalogDependency(action: string, level: string): string {
+    function catalogDependency(action: string): string {
         switch (action) {
         case "shell-update":
             return maintenanceData.shell_update ? "" : "startmenu.shell_update_no_git";
-        case "task-manager":
-            return maintenanceData.btop ? "" : "startmenu.btop_missing";
         case "system-information":
             return maintenanceData.fastfetch ? "" : "startmenu.fastfetch_missing";
-        case "install-web-apps":
-            return maintenanceData.web_browser ? "" : "startmenu.web_browser_missing";
-        case "whatsapp":
-            return level === "install-messaging" && !maintenanceData.web_browser ? "startmenu.web_browser_missing" : "";
-        case "install-messaging":
-            if (maintenanceData.web_browser) return "";
-            if (!maintenanceData.flatpak) return "startmenu.messaging_missing";
-            return maintenanceData.flathub ? "" : "startmenu.flathub_missing";
-        case "install-aur":
-            return maintenanceData.aur ? "" : "startmenu.aur_helper_missing";
-        case "add-flathub":
-            return maintenanceData.flatpak ? "" : "startmenu.flatpak_missing";
         case "telegram":
         case "signal":
         case "element":
-        case "install-flatpak":
         case "remove-flatpak":
-            if (!maintenanceData.flatpak) return "startmenu.flatpak_missing";
-            if ((action === "install-flatpak" || level === "install-messaging") && !maintenanceData.flathub)
-                return "startmenu.flathub_missing";
-            return "";
+            return maintenanceData.flatpak ? "" : "startmenu.flatpak_missing";
         default:
             return "";
         }
@@ -489,7 +452,7 @@ FocusScope {
     function maintenanceReason(entry: var, level: string): string {
         if (maintenance.loading)
             return "startmenu.maintenance_loading";
-        const dependency = catalogDependency(entry.id, level);
+        const dependency = catalogDependency(entry.id);
         if (dependency)
             return dependency;
         if (entry.submenu) {
@@ -499,7 +462,7 @@ FocusScope {
                 return "startmenu.gpus_unavailable";
             return "";
         }
-        if (entry.id === "task-manager" || entry.id === "system-information" || entry.id === "shell-update")
+        if (entry.id === "system-information" || entry.id === "shell-update")
             return maintenanceData.foot ? "" : "startmenu.foot_missing";
         if (level === "install-messaging" || level === "remove-messaging")
             return maintenanceData.foot ? "" : "startmenu.foot_missing";
@@ -512,7 +475,7 @@ FocusScope {
                 if (!maintenanceData.terminal)
                     return "startmenu.terminal_missing";
             }
-            if (entry.id === "install-web-apps" || entry.id === "add-flathub")
+            if (entry.id === "remove-modules" || entry.id === "remove-gaming")
                 return "";
             return maintenanceData.fzf ? "" : "startmenu.fzf_missing";
         }
@@ -536,11 +499,18 @@ FocusScope {
             return;
         const level = entry.page ?? page;
         localMessage = "";
+        const installAction = entry.id === "install-default" || level === "install-flatpak"
+            || entry.id === "install-flatpak" && !maintenanceData.flathub
+            || !entry.submenu && ["install", "install-gaming", "gaming", "compatibility", "ai", "install-messaging"].includes(level);
+        if (installAction && !maintenanceData.foot) {
+            localMessage = "startmenu.foot_missing";
+            return;
+        }
         const component = installableComponent(unavailableReason(entry));
-        if (component === "proton-ge" || component === "run-exe") {
-            maintenance.run(component, "");
-        } else if (component) {
+        if (component) {
             maintenance.run("install-component", component);
+        } else if (entry.id === "install-flatpak" && !maintenanceData.flathub) {
+            maintenance.run("add-flathub", "");
         } else if (entry.submenu) {
             if (entry.id === "wallpaper-color")
                 wallpaperMode = "solid";
@@ -548,15 +518,19 @@ FocusScope {
             setPage(entry.id, options ? Math.max(0, options.indexOf(currentChoice(entry.id))) : 0);
         } else if (level === "apps") {
             if (entry.id === "thispc")
-                services.openFiles(screen);
+                maintenance.openComputer();
             else
                 apps.launch(entry);
+        } else if (entry.id === "task-manager") {
+            maintenance.openTaskManager();
         } else if (entry.id === "system-information") {
             maintenance.run(entry.id, JSON.stringify({
                 accent: "#" + String(Theme.accent).slice(-6),
                 text: "#" + String(Theme.text).slice(-6),
                 muted: "#" + String(Theme.muted).slice(-6)
             }));
+        } else if (entry.id === "install-default") {
+            maintenance.run(entry.id, entry.role);
         } else if (level in defaultPages) {
             loadDefaults(level, entry.desktopId);
         } else if (level === "energy") {
@@ -586,15 +560,16 @@ FocusScope {
                 wallpapers.run("apply", [wallpaperTarget, wallpaperMode, entry.path ?? search.text]);
         } else if (entry.id === "mode") {
             appearance.save("panelMode", Theme.light ? "dark" : "light");
-        } else if (level === "gaming" || level === "compatibility") {
+        } else if (level === "gaming" || level === "install-gaming" || level === "compatibility") {
             maintenance.run(entry.id, "");
+        } else if (level === "install-flatpak") {
+            maintenance.run("install-flatpak-app", entry.ref);
         } else if (level === "ai") {
             maintenance.run("install-ai", entry.id);
         } else if (level === "install-messaging" || level === "remove-messaging") {
             maintenance.run(level, entry.id);
         } else if (level === "update" || level === "timezone" || level === "drivers"
-                   || level === "install" || level === "remove" || level === "remove-packages"
-                   || entry.id === "task-manager") {
+                   || level === "install" || level === "remove" || level === "remove-packages") {
             maintenance.run(level === "timezone" ? "timezone" : entry.id, level === "timezone" ? entry.id : "");
         }
     }
@@ -653,7 +628,8 @@ FocusScope {
     }
 
     // PanelHost forwards keys from the compositor's keyboard-grabbing backdrop.
-    Keys.forwardTo: confirming ? [confirmation.focusedButton] : [search]
+    Keys.forwardTo: showingShortcuts ? (shortcutPanel.item ? [shortcutPanel.item] : [])
+        : confirming ? [confirmation.focusedButton] : [search]
     Keys.onPressed: event => { if (confirming) event.accepted = handleKey(event); }
 
     ApplicationService {
@@ -684,28 +660,29 @@ FocusScope {
 
     MaintenanceService {
         id: maintenance
-        onLaunchFinished: success => {
+        onLaunchFinished: (success, files) => {
             if (success)
                 panel.close();
             else
-                panel.localMessage = "startmenu.terminal_failed";
+                panel.localMessage = files ? "startmenu.files_failed" : "startmenu.terminal_failed";
         }
     }
 
     ScriptProcess {
-        id: shortcutsReader
-        script: "modules/about/read_sway_config.py"
+        id: flatpakReader
+        script: "modules/startmenu/maintenance.py"
         onExited: code => {
+            if (panel.page !== "install-flatpak") return;
             if (code === 0) {
                 try {
-                    panel.shortcutConfig = SwayKeys.parseConfig(JSON.parse(shortcutsReader.text).config);
+                    panel.flatpakEntries = JSON.parse(flatpakReader.text).map((app, index) => ({
+                        id: "flatpak-app-" + index, label: Theme.plainText(app.name, 80),
+                        description: Theme.plainText(app.summary, 140), ref: app.ref, aliases: [app.summary]
+                    }));
                     return;
-                } catch (error) {
-                    console.warn(I18n.t("about.keys.unavailable"));
-                }
+                } catch (error) {}
             }
-            if (panel.page === "shortcuts")
-                panel.localMessage = "about.keys.unavailable";
+            panel.localMessage = "startmenu.flathub_query_failed";
         }
     }
 
@@ -734,9 +711,26 @@ FocusScope {
         }
     }
 
+    Loader {
+        id: shortcutPanel
+        anchors.fill: parent
+        active: panel.showingShortcuts
+        onLoaded: item.forceActiveFocus()
+        onActiveChanged: if (active) setSource(Qt.resolvedUrl("../about/Panel.qml"), {
+            settings: panel.settings, screen: panel.screen, services: panel.services,
+            embedded: true, view: "shortcuts"
+        })
+    }
+
+    Connections {
+        target: shortcutPanel.item
+        function onBackRequested(): void { panel.back(); }
+    }
+
     Item {
         anchors.fill: parent
         anchors.margins: Theme.menuPadding
+        visible: !panel.showingShortcuts
 
         Rectangle {
             id: header
@@ -775,7 +769,6 @@ FocusScope {
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.bodyFontSize
                 Accessible.name: panel.page === "timezone" ? I18n.t("startmenu.search_zones")
-                    : panel.page === "shortcuts" ? I18n.t("startmenu.search_shortcuts")
                     : panel.page === "wallpaper-file" ? I18n.t("wallpaper.path")
                     : panel.page === "wallpaper-color" ? I18n.t("wallpaper.color") : I18n.t("startmenu.search")
                 onTextChanged: {
@@ -790,7 +783,7 @@ FocusScope {
         ListView {
             id: menuList
             objectName: "menuList"
-            anchors { top: header.bottom; left: parent.left; right: parent.right; bottom: status.top }
+            anchors { top: header.bottom; left: parent.left; right: parent.right; bottom: flatpakInstall.top }
             anchors.topMargin: Theme.menuSectionSpacing
             anchors.bottomMargin: status.height > 0 && count > 0 ? panel.rowSpacing : 0
             visible: !panel.confirming
@@ -864,8 +857,8 @@ FocusScope {
                     switchVisible: typeof entry.module?.enabled === "boolean"
                         || (entry.id === "mode" && entry.page === "appearance")
                     switchChecked: entry.module ? configuration.checked(entry.module) : Theme.light
-                    icon: Icons.glyph(entry.icon ?? "")
-                    iconSource: apps.iconSource(entry.iconName ?? "")
+                    icon: entry.glyph ?? Icons.glyph(entry.icon ?? "")
+                    iconSource: entry.iconFile || apps.iconSource(entry.iconName ?? "")
                     plainDetail: !!entry.displayOnly
                     detail: {
                         if (entry.detail) return entry.detail;
@@ -884,7 +877,7 @@ FocusScope {
                         if (entry.submenu) return ">";
                         return entry.page in panel.choices && entry.id === panel.currentChoice(entry.page) ? "✓" : "";
                     }
-                    Accessible.role: switchVisible ? Accessible.CheckBox
+                    Accessible.role: panel.page === "install-flatpak" ? Accessible.ListItem : switchVisible ? Accessible.CheckBox
                         : interactive ? Accessible.Button : Accessible.StaticText
                     Accessible.name: label
                     Accessible.description: panel.reasonText(entry) || entry.description || contextLabel
@@ -894,7 +887,7 @@ FocusScope {
                         if (!entry.displayOnly) {
                             menuList.currentIndex = cell.index;
                             panel.localMessage = "";
-                            if (interactive)
+                            if (interactive && panel.page !== "install-flatpak")
                                 panel.activate(entry);
                         }
                     }
@@ -916,6 +909,16 @@ FocusScope {
                     }
                 }
             }
+        }
+
+        IconButton {
+            id: flatpakInstall
+            objectName: "flatpakInstall"
+            anchors { right: parent.right; bottom: status.top }
+            visible: panel.page === "install-flatpak" && menuList.currentIndex >= 0 && !panel.confirming
+            height: visible ? Theme.menuRowHeight : 0
+            label: I18n.t("startmenu.install")
+            onClicked: panel.activate(panel.visibleEntries[menuList.currentIndex])
         }
 
         Item {

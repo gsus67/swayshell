@@ -9,6 +9,8 @@ Item {
     id: info
 
     required property string configDir
+    property bool active: false
+    property var screen: null
     readonly property string configPath: configDir + "/fastfetch.jsonc"
     readonly property bool hasFastfetch: fastfetch.exists
     property bool configReady: false
@@ -16,8 +18,20 @@ Item {
     property string kernelName: ""
     property string cpuName: ""
     property real memory: 0
+    property real uptimeMinutes: -1
+    property var details: ({})
     readonly property var rows: About.fallbackRows({
-        os: osName, kernel: kernelName, cpu: cpuName, memory: memory
+        os: osName, kernel: kernelName, cpu: cpuName, memory: memory,
+        host: details.host, gpu: details.gpu, shell: details.shell, wm: details.wm, packages: details.packages,
+        uptime: uptimeMinutes >= 0 ? I18n.t("about.uptime_format", {
+            days: Math.floor(uptimeMinutes / 1440), hours: Math.floor(uptimeMinutes / 60) % 24,
+            minutes: uptimeMinutes % 60
+        }) : "",
+        disk: details.disk?.total ? I18n.t("about.disk_format", {
+            used: About.kibToText(details.disk.used / 1024) || "0 MiB",
+            total: About.kibToText(details.disk.total / 1024)
+        }) : "",
+        resolution: details.resolution || (screen?.width && screen?.height ? screen.width + " × " + screen.height : "")
     })
 
     function open(): bool {
@@ -46,6 +60,40 @@ Item {
                 });
         }
     }
+
+    FileView {
+        id: uptime
+        path: "/proc/uptime"
+        printErrors: false
+        onLoaded: {
+            const seconds = Number(text().trim().split(/\s+/, 1)[0]);
+            if (Number.isFinite(seconds) && seconds >= 0)
+                info.uptimeMinutes = Math.floor(seconds / 60);
+        }
+    }
+
+    Timer {
+        running: info.active
+        triggeredOnStart: true
+        repeat: true
+        interval: 60000
+        onTriggered: uptime.reload()
+    }
+
+    LocalRunner {
+        executable: "/usr/bin/python3"
+        timeoutMs: 7000
+        onCheckedChanged: if (checked && info.active) runDetails()
+        function runDetails(): void {
+            run(["-B", Quickshell.shellPath("modules/about/system_details.py")]);
+        }
+        onFinished: (code, data) => {
+            if (code === 0) info.details = JSON.parse(data);
+        }
+        id: detailsRunner
+    }
+
+    onActiveChanged: if (active && detailsRunner.checked) detailsRunner.runDetails()
 
     FileView {
         id: osRelease

@@ -30,6 +30,13 @@ const rows = JSON.parse(JSON.stringify(about.fallbackRows({
 assert.deepEqual(rows.map(row => row.key), ['about.row.system', 'about.row.kernel', 'about.row.memory']);
 assert.equal(rows[2].value, '15.6 GiB', 'empty values are dropped');
 
+const details = about.fallbackRows({
+    host: 'desk', uptime: '2d 4h 8m', gpu: 'GPU', disk: '10 GiB used of 20 GiB',
+    resolution: '1920 × 1080', shell: 'bash', wm: 'Sway', packages: 123
+});
+assert.deepEqual(Array.from(details, row => row.value),
+    ['desk', '2d 4h 8m', 'GPU', '10 GiB used of 20 GiB', '1920 × 1080', 'bash', 'Sway', '123']);
+
 // Configuración de fastfetch: JSONC con la paleta de Theme y los módulos pedidos.
 assert.equal(about.sgrColor('#89b4fa'), '38;2;137;180;250');
 assert.equal(about.sgrColor('#ff89b4fa'), '38;2;137;180;250', 'alpha prefix is ignored');

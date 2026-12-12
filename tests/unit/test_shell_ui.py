@@ -199,64 +199,6 @@ ShellRoot {
             self.assertEqual((light_omarchy["bar"], light_omarchy["barColor"]), (1, light["barColor"]))
             self.assertGreaterEqual(light_omarchy["barContrast"], 4.5)
 
-    def test_files_enter_opens_home_initially_and_after_up_from_first_row(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for name in ("core", "ui"):
-                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
-            (root / "shell.qml").write_text('''
-import QtQuick
-import QtTest
-import Quickshell
-import qs.core
-import "ui" as Ui
-
-ShellRoot {
-    FilesService {
-        id: files
-        property var openedPaths: []
-        units: [{dispositivo: "/dev/sda1", nombre: "Disk", total: 100, libre: 50, usado_pct: 50}]
-        function openHome(): void { openedPaths.push("home"); }
-        function openUnit(device: string): void { openedPaths.push(device); }
-    }
-    Window {
-        visible: true
-        width: 720
-        height: 400
-        TestEvent { id: keys }
-        Ui.FilesView { id: view; anchors.fill: parent; service: files; focus: true }
-    }
-    Timer {
-        interval: 50
-        running: true
-        onTriggered: {
-            keys.keyClick(Qt.Key_Return, 0, 0);
-            keys.keyClick(Qt.Key_Down, 0, 0);
-            keys.keyClick(Qt.Key_Return, 0, 0);
-            keys.keyClick(Qt.Key_Up, 0, 0);
-            keys.keyClick(Qt.Key_Enter, 0, 0);
-            if (view.selection !== -1 || files.openedPaths.join(",") !== "home,/dev/sda1,home") {
-                console.error("Unexpected selection and launches", view.selection, files.openedPaths);
-                Qt.exit(1);
-            } else {
-                console.log("FILES_PASSED");
-                Qt.quit();
-            }
-        }
-    }
-}
-''', encoding="utf-8")
-            result = subprocess.run(  # noqa: S603 - resolved quickshell with simulated file launches
-                [QS, "-p", str(root / "shell.qml"), "--no-color"],
-                env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
-                     "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
-                     "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory},
-                text=True, capture_output=True, timeout=12,
-            )
-            output = result.stdout + result.stderr
-            self.assertEqual(result.returncode, 0, output)
-            self.assertIn("FILES_PASSED", output)
-
     def test_power_panel_requires_deliberate_confirmation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "shell"
@@ -641,7 +583,9 @@ ShellRoot {
 
     def test_audio_host_tracks_delayed_service_while_ancestor_is_hidden(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory) / "shell"
+            root.mkdir()
+            (root.parent / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
             for name in ("core", "ui", "modules"):
                 (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             (root / "shell.qml").write_text('''
@@ -674,6 +618,7 @@ ShellRoot {
         function snapshot() {
             return {wanted: host.wanted, width: host.implicitWidth,
                 available: host.widget.available, icon: host.widget.icon,
+                unavailableIcon: Icons.glyph("audio-unavailable"), tooltip: host.widget.tooltip,
                 text: host.widget.text, hasAudio: host.widget.services.audio !== null,
                 current: host.widget.services === host.services};
         }
@@ -707,6 +652,7 @@ ShellRoot {
 ''', encoding="utf-8")
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "PIPEWIRE_RUNTIME_DIR": directory, "PIPEWIRE_REMOTE": "pipewire-test-no-device",
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
             result = subprocess.run(  # noqa: S603 - resolved quickshell, local fixed QML only
                 [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
@@ -727,7 +673,9 @@ ShellRoot {
                 if loaded:
                     self.assertGreater(state["width"], 0)
                     self.assertTrue(state["icon"])
-                    self.assertTrue(state["text"])
+                    self.assertEqual(state["icon"], state["unavailableIcon"])
+                    self.assertEqual(state["text"], "")
+                    self.assertEqual(state["tooltip"], "Sin dispositivo")
 
     def test_unicode_fallback_and_ethernet_only_panel(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -809,6 +757,7 @@ ShellRoot {
             self.assertAlmostEqual(actual["opaque"], 1)
             self.assertAlmostEqual(actual["half"], 0.5, places=4)
             self.assertFalse(actual["hasWifi"])
-            self.assertEqual(actual["labels"], ["NetworkManager", "eth0", "Wi-Fi", "Hotspot", "Cableado", "Sin Wi-Fi"])
+            self.assertEqual(actual["labels"], ["Red", "Wi-Fi", "Hotspot", "Cableado", "eth0",
+                                                "Sin perfil guardado para el cable. Conéctalo primero."])
             self.assertGreater(actual["height"], 16)
             self.assertLess(actual["height"], 180)

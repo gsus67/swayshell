@@ -28,6 +28,7 @@ function rows(text, count) {
 function networks(text) {
     return rows(text, 4).filter(row => row[1] !== "" && /^\d{1,3}$/.test(row[2]) && Number(row[2]) <= 100)
         .map(row => ({active: row[0] === "yes", ssid: row[1], signal: Number(row[2]),
+                      security: row[3] === "--" ? "" : row[3],
                       secured: row[3] !== "" && row[3] !== "--"}))
         .sort((a, b) => Number(b.active) - Number(a.active) || b.signal - a.signal)
         .filter((row, index, all) => all.findIndex(item => item.ssid === row.ssid) === index)
@@ -50,6 +51,25 @@ function profiles(text, type) {
 
 function devices(text) {
     return rows(text, 4).map(row => ({name: row[0], type: row[1], state: row[2], connection: row[3]}));
+}
+
+function connectionDetails(text, devices) {
+    const details = [];
+    let current = null;
+    for (const [key, value] of rows(text, 2)) {
+        if (key === "GENERAL.DEVICE") {
+            const device = devices.find(item => item.name === value
+                && ["wifi", "ethernet"].includes(item.type) && item.state.startsWith("connected"));
+            current = device ? {name: device.name, connection: device.connection, type: device.type,
+                address: [], gateway: [], dns: []} : null;
+            if (current) details.push(current);
+        } else if (current && value && value !== "--") {
+            const match = /^IP[46]\.(ADDRESS|GATEWAY|DNS)(?:\[\d+\])?$/.exec(key);
+            if (match)
+                current[match[1].toLowerCase()].push(value);
+        }
+    }
+    return details.filter(item => item.address.length || item.gateway.length || item.dns.length);
 }
 
 function connectionArgs(uuid) {

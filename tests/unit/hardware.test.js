@@ -21,6 +21,15 @@ test('sysfs values and optional time', () => {
     assert.equal(model.brightness({brightness: '4', max_brightness: '0'}), null);
     assert.equal(model.brightness({brightness: '301', max_brightness: '300'}), null);
 });
+test('sysfs accepts system batteries by type and excludes absent and peripheral batteries', () => {
+    const battery = {...f.battery, type: 'Battery\n', present: '1\n'};
+    assert.equal(model.battery(battery, 'CMB1').percent, 64);
+    assert.equal(model.battery(f.battery, 'BAT0').percent, 64);
+    assert.equal(model.battery({...battery, present: '0'}, 'BAT0'), null);
+    assert.equal(model.battery({...battery, scope: 'Device'}, 'BAT0'), null);
+    assert.equal(model.battery({...battery, type: 'Mains'}, 'BAT0'), null);
+    assert.equal(model.battery(f.battery, 'AC'), null);
+});
 test('Bluetooth data stays data and operations only accept paired MACs', () => {
     const state = model.bluetooth(f.show, f.devices, f.paired, f.connected);
     assert.equal(state.powered, true);

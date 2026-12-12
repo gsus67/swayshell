@@ -25,14 +25,8 @@ ShellRoot {
                                       gpu: gpuLoader.item, temperature: temperatureLoader.item,
                                       battery: batteryLoader.item, brightness: brightnessLoader.item,
                                       bluetooth: bluetoothLoader.item, nightlight: nightlightLoader.item,
-                                      power: powerLoader.item, appearance: appearanceWriter, settingsWriter: settingsWriter,
-                                      openFiles: screen => root.showFiles(screen)})
+                                      power: powerLoader.item, appearance: appearanceWriter, settingsWriter: settingsWriter})
     signal panelRequested(string moduleId, string output)
-
-    function showFiles(screen: var): void {
-        panelHost.close();
-        filesWindow.open(screen);
-    }
 
     // A missing optional PipeWire QML plugin must not prevent the shell loading.
     Loader {
@@ -216,7 +210,8 @@ ShellRoot {
                 return;
             const screen = screens.find(item => item.name === workspaceService.focusedOutput) || screens[0];
             if (moduleId === "thispc") {
-                root.showFiles(screen);
+                panelHost.close();
+                Quickshell.execDetached(["/usr/bin/thunar", "computer:///"]);
                 return;
             }
             if (!panelHost.isOpen || panelHost.entry.id !== moduleId || panelHost.targetScreen !== screen)
@@ -225,11 +220,10 @@ ShellRoot {
 
         function close(): void {
             panelHost.close();
-            filesWindow.close();
         }
 
         function isOpen(): bool {
-            return panelHost.isOpen || filesWindow.isOpen;
+            return panelHost.isOpen;
         }
     }
 
@@ -237,8 +231,6 @@ ShellRoot {
         id: panelHost
         services: root.services
     }
-
-    FilesWindow { id: filesWindow }
 
     Variants {
         model: Quickshell.screens
@@ -506,7 +498,6 @@ ShellRoot {
                                 // A drag (or the click that ends one) must not open the panel.
                                 if (module.suppressClick)
                                     return;
-                                filesWindow.close();
                                 const center = module.mapToItem(null, module.width / 2, 0).x;
                                 const margin = section.barWindow.outerMargin;
                                 const edge = section.barWindow.height + margin + Theme.panelGap;
