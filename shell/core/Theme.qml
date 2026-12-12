@@ -110,6 +110,7 @@ Singleton {
     readonly property int menuRowSpacing: Math.round(spacing / 2)
     readonly property int menuSectionSpacing: spacing
     readonly property int menuMinHeight: 2 * menuPadding + menuHeaderHeight + menuSectionSpacing + menuRowHeight
+    readonly property int shortcutKeyWidth: Math.round(labelFontSize * 11.5)
 
     readonly property string home: Quickshell.env("HOME") || StandardPaths.writableLocation(StandardPaths.HomeLocation)
     readonly property string configHome: absoluteHome("XDG_CONFIG_HOME", ".config")

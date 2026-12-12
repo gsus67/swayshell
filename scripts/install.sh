@@ -80,9 +80,39 @@ has_command() {
     type -P "$1" >/dev/null
 }
 
+has_font() {
+    has_command fc-list || return 1
+    local kind=$1 line family
+    local nerd_re='(^|[^A-Za-z0-9_])Nerd Font([^A-Za-z0-9_]|$)'
+    local short_re='^.+ NF[MP]?( [A-Za-z]+)*$'
+    while IFS= read -r line || [[ -n $line ]]; do
+        while [[ -n $line ]]; do
+            if [[ $line == *,* ]]; then
+                family=${line%%,*}
+                line=${line#*,}
+            else
+                family=$line
+                line=
+            fi
+            case $kind in
+                nerd)
+                    if [[ $family =~ $nerd_re || $family =~ $short_re ]]; then return 0; fi
+                    ;;
+                symbols)
+                    if [[ $family == "Noto Sans Symbols 2" || $family == "Symbola" ]]; then return 0; fi
+                    ;;
+            esac
+        done
+    done < <(fc-list -f '%{family}\n' 2>/dev/null)
+    return 1
+}
+
 available() {
     case $1 in
         python3) [[ -n $translator ]] ;;
+        fonts) has_font nerd && has_font symbols ;;
+        nerd-font) has_font nerd ;;
+        symbols-font) has_font symbols ;;
         chromium)
             local browser
             for browser in chromium chromium-browser google-chrome google-chrome-stable google-chrome-beta \
@@ -126,6 +156,7 @@ detect_package_manager() {
         [[ $sudo_bin = /* ]] || sudo_bin=$PWD/$sudo_bin
         packages=([quickshell]=quickshell [sway]=sway [swaybg]=swaybg [foot]=foot [git]=git [python3]=python3
             [python3-gobject-base]=python3-gobject-base [glib2]=glib2
+            [nerd-font]=cascadia-mono-nf-fonts [symbols-font]=google-noto-sans-symbols-2-fonts
             [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [nightlight]=gammastep
             [fastfetch]=fastfetch [fzf]=fzf [thunar]=Thunar [gvfs]=gvfs [papirus]=papirus-icon-theme
             [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils)
@@ -147,6 +178,7 @@ detect_package_manager() {
         "$translator" -B "$root/shell/modules/startmenu/maintenance.py" installer-arch; then
         [[ $sudo_bin = /* ]] || sudo_bin=$PWD/$sudo_bin
         packages=([quickshell]=quickshell [sway]=sway [swaybg]=swaybg [foot]=foot [git]=git [python3]=python
+            [nerd-font]=ttf-nerd-fonts-symbols-mono [symbols-font]=noto-fonts
             [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [nightlight]=gammastep
             [fastfetch]=fastfetch [fzf]=fzf [thunar]=thunar [gvfs]=gvfs [papirus]=papirus-icon-theme
             [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils)
@@ -242,12 +274,27 @@ from swayshell.config import configured_language
 print(configured_language(fallback=re.split(r"[_@.-]", os.environ.get("LANG", ""), maxsplit=1)[0]))
 ' "$root/lib")
     fi
-    for dependency in chromium flatpak btop bluez nightlight fastfetch fzf thunar mousepad imv mpv; do
+    for dependency in fonts chromium flatpak btop bluez nightlight fastfetch fzf thunar mousepad imv mpv; do
         reason=$(message "install.optional_$dependency")
         name=$dependency
         optional=("$dependency")
         role=
         case $dependency in
+            fonts)
+                optional=()
+                if ! available nerd-font; then optional+=(nerd-font); fi
+                if ! available symbols-font; then optional+=(symbols-font); fi
+                case ${#optional[@]} in
+                    2) name="Nerd Font + Noto Sans Symbols 2" ;;
+                    1)
+                        if [[ ${optional[0]} == nerd-font ]]; then
+                            name="Nerd Font"
+                        else
+                            name="Noto Sans Symbols 2"
+                        fi
+                        ;;
+                esac
+                ;;
             nightlight) name=wlsunset/gammastep ;;
             thunar) name="Thunar + GVfs + Papirus-Dark"; optional+=(gvfs papirus) ;;
             mousepad) name=Mousepad; role=editor ;;

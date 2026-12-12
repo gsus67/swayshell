@@ -259,6 +259,131 @@ ShellRoot {
                 with self.subTest(path=path, token=token):
                     self.assertIn(f"Theme.{token}", source)
 
+    def test_bar_window_keeps_transparent_surface_for_gotas_and_live_background(self):
+        shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
+        bar_window = shell[shell.index("        PanelWindow {"):shell.index("            Section {")]
+        island = shell[shell.index("            Rectangle {\n                id: island"):]
+        self.assertIn("surfaceFormat.opaque: false", bar_window)
+        self.assertIn("color: Theme.clear", bar_window)
+        self.assertNotIn("color: Theme.flatBar ? Theme.barBackground : Theme.clear", bar_window)
+        self.assertRegex(
+            bar_window,
+            r"Rectangle\s*\{\s*id:\s*flatBackground\b[\s\S]*?visible:\s*Theme\.flatBar\b[\s\S]*?color:\s*Theme\.barBackground\b",
+        )
+        self.assertIn("color: Theme.flatBar ? Theme.clear : Theme.barBackground", island)
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar el cambio en vivo del fondo de la barra")
+    def test_quickshell_bar_live_switches_gotas_and_background_modes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    FloatingWindow {
+        id: bar
+        visible: true
+        implicitWidth: 400
+        implicitHeight: 26
+        surfaceFormat.opaque: false
+        color: Theme.clear
+
+        Rectangle {
+            id: flatBackground
+            anchors.fill: parent
+            visible: Theme.flatBar
+            color: Theme.barBackground
+        }
+
+        Rectangle {
+            id: island
+            width: 80
+            height: parent.height
+            radius: Theme.barRadius
+            color: Theme.flatBar ? Theme.clear : Theme.barBackground
+            border.width: Theme.barBorderWidth
+            border.color: Theme.barBorder
+        }
+    }
+
+    function snapshot() {
+        return {
+            opaque: bar.surfaceFormat.opaque,
+            windowAlpha: bar.color.a,
+            stripVisible: flatBackground.visible,
+            stripColor: flatBackground.color.toString(),
+            stripAlpha: flatBackground.color.a,
+            islandColor: island.color.toString(),
+            islandAlpha: island.color.a
+        };
+    }
+
+    Timer {
+        interval: 50
+        running: true
+        onTriggered: {
+            const states = [];
+            for (const step of [
+                ["plano", "solid", "#224466"],
+                ["gotas", "solid", "#224466"],
+                ["gotas", "glass", "#224466"],
+                ["gotas", "transparent", "#224466"],
+                ["plano", "glass", "black"],
+                ["plano", "transparent", "black"]
+            ]) {
+                Theme.barStyle = step[0];
+                Theme.background = {mode: step[1], color: step[2]};
+                states.push(snapshot());
+            }
+            console.log("BAR_STATES " + JSON.stringify(states));
+            Qt.quit();
+        }
+    }
+}
+""", encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                env=env, capture_output=True, text=True, timeout=10,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign"):
+                self.assertNotIn(error, output)
+            states = json.loads(next(line.split("BAR_STATES ", 1)[1]
+                                     for line in output.splitlines() if "BAR_STATES " in line))
+            self.assertEqual(len(states), 6)
+            for state in states:
+                self.assertIs(state["opaque"], False)
+                self.assertEqual(state["windowAlpha"], 0)
+            # plano + solid #224466
+            self.assertIs(states[0]["stripVisible"], True)
+            self.assertEqual(states[0]["stripColor"], "#224466")
+            self.assertEqual(states[0]["islandAlpha"], 0)
+            # gotas + solid / glass / transparent #224466
+            for state in states[1:4]:
+                self.assertIs(state["stripVisible"], False)
+            self.assertEqual(states[1]["islandColor"], "#224466")
+            self.assertEqual(states[2]["islandColor"], "#80224466")
+            self.assertEqual(states[3]["islandAlpha"], 0)
+            # plano + glass / transparent black
+            self.assertIs(states[4]["stripVisible"], True)
+            self.assertEqual(states[4]["stripColor"], "#80000000")
+            self.assertEqual(states[4]["islandAlpha"], 0)
+            self.assertIs(states[5]["stripVisible"], True)
+            self.assertEqual(states[5]["stripAlpha"], 0)
+            self.assertEqual(states[5]["islandAlpha"], 0)
+
     def test_all_shell_theme_members_exist(self):
         theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
         declared = set(re.findall(r"\bproperty\s+\w+\s+(\w+)\s*:", theme))

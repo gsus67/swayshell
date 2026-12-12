@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls as Controls
 import qs.core
 import qs.ui
 import "../../core/SwayKeys.js" as Sway
@@ -16,6 +15,7 @@ FocusScope {
 
     property string view: "menu"
     property Item selectedItem: null
+    property string searchQuery: ""
     readonly property var buttons: contents.visibleChildren.filter(child => child.interactive && typeof child.clicked === "function")
     readonly property var currentItem: buttons.includes(selectedItem) ? selectedItem : buttons[0]
     readonly property var shortcutRows: keys.bindings.map((binding, index) => {
@@ -25,7 +25,7 @@ FocusScope {
             description: action ? I18n.t("startmenu.shortcut_" + action) : command};
     })
     readonly property var filteredShortcuts: shortcutRows.filter(row => {
-        const query = shortcutSearch.text.trim().toLowerCase();
+        const query = panel.searchQuery.trim().toLowerCase();
         return !query || [row.label, row.binding.combo, row.binding.mode, row.command, row.description]
             .some(value => value.toLowerCase().includes(query));
     })
@@ -50,6 +50,7 @@ FocusScope {
     onViewChanged: {
         if (view === "shortcuts") keys.refresh();
         else keys.cancelEdit();
+        searchQuery = "";
         selectedItem = null;
         viewport.contentY = 0;
         panel.forceActiveFocus();
@@ -114,8 +115,8 @@ FocusScope {
     }
 
     Keys.forwardTo: keys.pending !== null ? [confirmation.focusedButton]
-        : typedInput.visible && typedInput.focus ? [typedInput]
-        : shortcutSearch.visible && shortcutSearch.focus ? [shortcutSearch] : []
+        : typedInput.visible && typedInput.inputActiveFocus ? [typedInput.textInput]
+        : shortcutSearch.visible && shortcutSearch.inputActiveFocus ? [shortcutSearch.textInput] : []
     Keys.onPressed: event => {
         if (event.key === Qt.Key_Escape || keys.editIndex < 0 && keys.pending === null
                 && (event.key === Qt.Key_Left || event.key === Qt.Key_Backspace)) {
@@ -198,13 +199,12 @@ FocusScope {
         contentWidth: width
         contentHeight: contents.implicitHeight
         boundsBehavior: Flickable.StopAtBounds
-        Controls.ScrollBar.vertical: Controls.ScrollBar {}
 
         Column {
             id: contents
 
-            width: viewport.width - Theme.menuRowInset
-            spacing: Theme.spacing
+            width: viewport.width
+            spacing: Theme.menuRowSpacing
 
             // Menú principal
             IconButton {
@@ -260,23 +260,31 @@ FocusScope {
                     : I18n.t("about.keys.hint")
             }
 
-            Controls.TextField {
+            ThemedField {
                 id: shortcutSearch
+                objectName: "shortcutSearch"
                 width: contents.width
                 visible: panel.view === "shortcuts" && keys.editIndex < 0 && keys.pending === null
-                placeholderText: I18n.t("startmenu.search_shortcuts")
-                Accessible.name: placeholderText
-                color: Theme.text
-                onTextChanged: panel.selectedItem = null
-                Keys.onPressed: event => {
+                text: panel.searchQuery
+                placeholder: I18n.t("startmenu.search_shortcuts")
+                onEdited: value => {
+                    panel.searchQuery = value;
+                    panel.selectedItem = null;
+                    viewport.contentY = 0;
+                }
+                keyHandler: event => {
                     if (event.key === Qt.Key_Escape) {
-                        if (text) clear();
-                        else panel.back();
-                        event.accepted = true;
-                    } else {
-                        event.accepted = [Qt.Key_Up, Qt.Key_Down, Qt.Key_Return, Qt.Key_Enter].includes(event.key)
-                            && panel.navigate(event);
+                        if (panel.searchQuery) {
+                            panel.searchQuery = "";
+                            panel.selectedItem = null;
+                            viewport.contentY = 0;
+                        } else {
+                            panel.back();
+                        }
+                        return true;
                     }
+                    return [Qt.Key_Up, Qt.Key_Down, Qt.Key_Return, Qt.Key_Enter].includes(event.key)
+                        && panel.navigate(event);
                 }
             }
 
@@ -286,6 +294,7 @@ FocusScope {
                 spacing: Theme.spacing
 
                 Row {
+                    width: contents.width
                     spacing: Theme.spacing
 
                     Repeater {
@@ -307,24 +316,31 @@ FocusScope {
 
                 ListRow {
                     width: contents.width
+                    menuStyle: true
                     label: keys.draft || I18n.t("about.keys.choose_key")
                 }
 
-                Controls.TextField {
+                ThemedField {
                     id: typedInput
                     objectName: "shortcutInput"
                     width: contents.width
-                    placeholderText: I18n.t("about.keys.type")
-                    Accessible.name: placeholderText
+                    placeholder: I18n.t("about.keys.type")
                     maximumLength: 64
                     text: keys.typedText
-                    color: text && !keys.canConfirm ? Theme.warning : Theme.text
-                    onTextEdited: keys.typedText = text
+                    invalid: text !== "" && !keys.canConfirm
+                    onEdited: value => keys.typedText = value
                     onAccepted: keys.confirmEdit()
-                    Keys.onEscapePressed: panel.back()
+                    keyHandler: event => {
+                        if (event.key === Qt.Key_Escape) {
+                            panel.back();
+                            return true;
+                        }
+                        return false;
+                    }
                 }
 
-                Row {
+                Flow {
+                    width: contents.width
                     spacing: Theme.spacing
 
                     IconButton {
@@ -339,6 +355,7 @@ FocusScope {
                     IconButton {
                         label: I18n.t("common.confirm")
                         interactive: keys.canConfirm && keys.editable
+                        highlighted: interactive
                         onClicked: {
                             panel.forceActiveFocus();
                             keys.confirmEdit();
@@ -352,6 +369,7 @@ FocusScope {
                 }
 
                 IconButton {
+                    width: contents.width
                     visible: keys.restorePlan !== null
                     label: I18n.t("about.keys.restore_default")
                     onClicked: keys.restoreDefault()
@@ -372,21 +390,32 @@ FocusScope {
                 onConfirmed: keys.confirmPending()
             }
 
+            Notice {
+                visible: panel.view === "shortcuts" && panel.filteredShortcuts.length === 0
+                    && panel.searchQuery.trim() !== ""
+                width: contents.width
+                text: I18n.t("startmenu.no_results")
+            }
+
             Repeater {
                 model: panel.view === "shortcuts" ? panel.filteredShortcuts : []
 
-                IconButton {
+                ShortcutRow {
                     id: shortcut
 
                     required property var modelData
+                    objectName: "shortcutRow"
                     width: contents.width
-                    label: modelData.label + "  ·  " + modelData.description
-                    description: modelData.command + (modelData.binding.mode === "default" ? "" : " (" + modelData.binding.mode + ")")
+                    comboLabel: modelData.label
+                    actionLabel: modelData.description
+                    modeLabel: modelData.binding.mode === "default" ? "" : modelData.binding.mode
+                    commandText: modelData.command
                     interactive: !modelData.binding.code && Sway.validMode(modelData.binding.mode)
                         && keys.editable && keys.editIndex < 0 && keys.pending === null
-                    highlighted: modelData.index === keys.editIndex || panel.currentItem === shortcut
+                    editing: modelData.index === keys.editIndex
+                    highlighted: panel.currentItem === shortcut
                     onClicked: {
-                        shortcutSearch.focus = false;
+                        shortcutSearch.textInput.focus = false;
                         keys.beginEdit(modelData.index);
                     }
                 }
@@ -406,5 +435,117 @@ FocusScope {
         color: Theme.muted
         font.family: Theme.fontFamily
         font.pixelSize: Theme.bodyFontSize
+    }
+
+    component ShortcutRow: Item {
+        id: row
+
+        required property string comboLabel
+        required property string actionLabel
+        property string modeLabel: ""
+        property string commandText: ""
+        property bool interactive: true
+        property bool highlighted: false
+        property bool editing: false
+        readonly property int innerWidth: Math.max(0, width - 2 * Theme.menuRowInset)
+        readonly property int keyColumnWidth: Math.min(Theme.shortcutKeyWidth,
+            Math.floor(Math.max(0, innerWidth - Theme.spacing) * 0.52))
+        readonly property bool selectedStyle: editing || highlighted || hover.hovered || activeFocus
+        signal clicked()
+
+        implicitHeight: modeLabel !== "" ? Theme.menuDetailHeight : Theme.rowHeight + Theme.menuRowSpacing
+        opacity: interactive || editing ? 1 : Theme.disabledControlOpacity
+        activeFocusOnTab: interactive
+        Accessible.role: interactive ? Accessible.Button : Accessible.StaticText
+        Accessible.name: Theme.plainText(comboLabel + " — " + actionLabel, 128)
+        Accessible.description: Theme.plainText(commandText + (modeLabel ? " (" + modeLabel + ")" : ""), 160)
+        Accessible.onPressAction: if (interactive) clicked()
+
+        Rectangle {
+            anchors.fill: parent
+            radius: Theme.radius
+            color: row.selectedStyle ? Theme.surface : Theme.clear
+            border.width: row.editing || row.activeFocus ? Theme.borderWidth : 0
+            border.color: Theme.accent
+        }
+
+        Item {
+            id: keyColumn
+            anchors { left: parent.left; leftMargin: Theme.menuRowInset; top: parent.top; bottom: parent.bottom }
+            width: row.keyColumnWidth
+
+            Rectangle {
+                anchors { left: parent.left; verticalCenter: parent.verticalCenter }
+                width: Math.min(parent.width, Math.ceil(keyText.implicitWidth) + 2 * Theme.menuRowSpacing + 2 * Theme.borderWidth)
+                height: keyText.implicitHeight + Theme.menuRowSpacing
+                radius: Theme.radius
+                color: row.selectedStyle ? Theme.base : Theme.surface
+                border.width: Theme.borderWidth
+                border.color: row.editing ? Theme.accent : Theme.muted
+
+                Text {
+                    id: keyText
+                    anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
+                    anchors.leftMargin: Theme.menuRowSpacing
+                    anchors.rightMargin: Theme.menuRowSpacing
+                    text: Theme.plainText(row.comboLabel, 48)
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    horizontalAlignment: Text.AlignLeft
+                    color: Theme.text
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                }
+            }
+        }
+
+        Column {
+            anchors {
+                left: keyColumn.right
+                leftMargin: Theme.spacing
+                right: parent.right
+                rightMargin: Theme.menuRowInset
+                verticalCenter: parent.verticalCenter
+            }
+            spacing: Theme.menuDetailGap
+
+            Text {
+                width: parent.width
+                text: Theme.plainText(row.actionLabel, 80)
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                horizontalAlignment: Text.AlignLeft
+                color: Theme.text
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.bodyFontSize
+            }
+
+            Text {
+                width: parent.width
+                visible: text !== ""
+                text: Theme.plainText(row.modeLabel, 48)
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                horizontalAlignment: Text.AlignLeft
+                color: Theme.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.labelFontSize
+            }
+        }
+
+        HoverHandler {
+            id: hover
+            enabled: row.interactive
+            cursorShape: Qt.PointingHandCursor
+        }
+
+        TapHandler {
+            enabled: row.interactive
+            onTapped: row.clicked()
+        }
+
+        Keys.onSpacePressed: if (row.interactive) row.clicked()
+        Keys.onReturnPressed: if (row.interactive) row.clicked()
+        Keys.onEnterPressed: if (row.interactive) row.clicked()
     }
 }
