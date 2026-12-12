@@ -30,8 +30,10 @@ class SettingsTests(unittest.TestCase):
 
     def run_cli(self, *args, refresh=None):
         output, self.err = StringIO(), StringIO()
+        # Package probes depend on the host and would share the color-refresh subprocess mock.
         with patch.dict(os.environ, self.env, clear=True), patch("sys.argv", ["swayshellctl", *args]), \
-                patch.dict(GLOBALS, service_active=lambda: False, revision=lambda *a: None), \
+                patch.dict(GLOBALS, service_active=lambda: False, revision=lambda *a: None,
+                           package_installed=lambda _: False), \
                 patch("subprocess.run", side_effect=refresh, return_value=subprocess.CompletedProcess([], 0)) as runner, \
                 redirect_stdout(output), redirect_stderr(self.err):
             try:
