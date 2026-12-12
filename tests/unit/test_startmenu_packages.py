@@ -910,3 +910,18 @@ class PackageMenuTests(unittest.TestCase):
             backup, = directory.glob(".removed-*")
             self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o700)
             self.assertEqual((backup / module.name / "keep.txt").read_text(), "module files")
+
+    def test_core_modules_are_protected_from_removal(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        directory = root / "modules"
+        directory.mkdir(mode=0o700)
+        core = {"startmenu", "workspaces", "power", "settings", "clock", "about", "quicksettings"}
+        self.assertTrue(core <= self.helper["CORE_MODULES"])
+        removable = {name for name, _ in self.helper["removable_modules"](directory).values()}
+        self.assertTrue(removable.isdisjoint(core))
+        archive = self.helper["archive_module"]
+        with patch("subprocess.run") as run:
+            for name in sorted(core):
+                with self.subTest(module=name):
+                    self.assertRaises(self.helper["CatalogError"], archive, directory, name)
+            run.assert_not_called()

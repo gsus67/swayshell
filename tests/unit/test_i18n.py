@@ -35,8 +35,10 @@ class I18nTests(unittest.TestCase):
                     with self.subTest(answer=answer):
                         prompt.return_value = answer
                         self.assertEqual(confirm("startmenu.terminal_confirm"), accepted)
-            prompt.side_effect = EOFError
-            self.assertFalse(confirm("startmenu.terminal_confirm"))
+            for interruption in (EOFError, KeyboardInterrupt):
+                with self.subTest(interruption=interruption):
+                    prompt.side_effect = interruption
+                    self.assertFalse(confirm("startmenu.terminal_confirm"))
         with patch("sys.stdin.isatty", return_value=False), patch("builtins.input") as prompt:
             self.assertFalse(confirm("startmenu.terminal_confirm"))
         prompt.assert_not_called()

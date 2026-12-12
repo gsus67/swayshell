@@ -110,7 +110,7 @@ PACKAGE_ACTIONS = {"install", "remove", "install-packages", "remove-user-package
 GAMING_PACKAGES = {"lutris": "lutris"}
 GAMING_FLATPAKS = {"steam": f"app/{STEAM}", "proton-ge": f"runtime/{PROTON_GE}//stable"}
 GAMING_ACTIONS = ("steam", "lutris", "run-exe", "proton-ge")
-CORE_MODULES = {"startmenu", "workspaces", "power", "settings"}
+CORE_MODULES = {"startmenu", "workspaces", "power", "settings", "clock", "about", "quicksettings"}
 COMPONENTS = {
     "flatpak": (FLATPAK, "Flatpak", ("flatpak",)),
     "thunar": (THUNAR, "Thunar", ("Thunar", "gvfs", "papirus-icon-theme")),
