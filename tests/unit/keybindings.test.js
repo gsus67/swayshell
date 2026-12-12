@@ -64,7 +64,43 @@ const CONFIG = [
 
 assert.deepEqual(combos('exec x\nbindsym $mod+x exec y'), [], 'no variable means the combo is invalid');
 assert.deepEqual(combos('set $mod Mod4\nbindsym $mod+x exec y\nbindsym'), ['Mod4+x'], 'malformed lines are skipped');
-assert.equal(keys.shortcutAction('exec --no-startup-id ~/.local/bin/swayshellctl files'), 'files');
+const ACTIONS = {
+    'exec --no-startup-id ~/.local/bin/swayshellctl files': 'files',
+    'exec swaynag -t warning -m "Exit?" -B "Yes" "swaymsg exit"': 'exit',
+    'splith': 'splith',
+    'split h': 'splith',
+    'split horizontal': 'splith',
+    'splitv': 'splitv',
+    'split v': 'splitv',
+    'split vertical': 'splitv',
+    'split toggle': 'split_toggle',
+    'splitt': 'split_toggle',
+    'layout stacking': 'layout_stacking',
+    'layout tabbed': 'layout_tabbed',
+    'layout toggle split': 'layout_toggle_split',
+    'layout default': 'layout_default',
+    'layout toggle all': 'layout',
+    'focus mode_toggle': 'focus_mode_toggle',
+    'focus parent': 'focus_parent',
+    'focus child': 'focus_child',
+    'focus left': 'focus',
+    'move scratchpad': 'move_scratchpad',
+    'move container to scratchpad': 'move_scratchpad',
+    'scratchpad show': 'scratchpad_show',
+    'resize shrink width 10px': 'resize',
+    'sticky toggle': 'sticky',
+    'border pixel 2': 'border',
+    'floating enable': 'floating'
+};
+const catalogs = ['es', 'en'].map(lang => JSON.parse(fs.readFileSync(
+    path.join(__dirname, '../../i18n', lang + '.json'), 'utf8')));
+for (const [command, action] of Object.entries(ACTIONS)) {
+    assert.equal(keys.shortcutAction(command), action, command);
+    for (const catalog of catalogs) {
+        assert.equal(typeof catalog['startmenu.shortcut_' + action], 'string', action);
+        assert.ok(catalog['startmenu.shortcut_' + action].length > 0, action);
+    }
+}
 assert.equal(keys.typedCombo(' Shift + Super + T '), 'Mod4+Shift+t');
 assert.equal(keys.typedCombo('Super+Return'), 'Mod4+Return');
 for (const invalid of ['Super+', 'Hyper+T', 'Super+NotAKey', 'Super+T\nbindsym F2 exec bad', 'Super+T;']) {

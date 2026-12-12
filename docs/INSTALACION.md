@@ -19,12 +19,14 @@ Sin ninguna de esas opciones, se omite la instalación de paquetes incluso
 con `--yes`.
 swayshell requiere Python 3.11 o posterior y un gestor de usuario de systemd.
 
-El instalador ofrece por separado Chromium (si falta un navegador compatible),
-Flatpak, btop, BlueZ, luz nocturna (`gammastep` si faltan `wlsunset` y
-`gammastep`), fastfetch, fzf, el grupo Thunar, GVfs y Papirus-Dark, y las
-aplicaciones predeterminadas Mousepad, imv y mpv. Puedes rechazar cualquiera y
-continuar. Intro acepta cada propuesta de instalación (`[S/n]`). El fin de
-entrada cancela la propuesta. El instalador muestra el comando antes de
+El instalador ofrece por separado las fuentes de iconos (`cascadia-mono-nf-fonts`
+y `google-noto-sans-symbols-2-fonts` en Fedora si faltan una fuente Nerd o una
+fuente de símbolos Unicode como `Noto Sans Symbols 2`), Chromium (si falta un
+navegador compatible), Flatpak, btop, BlueZ, luz nocturna (`gammastep` si faltan
+`wlsunset` y `gammastep`), fastfetch, fzf, el grupo Thunar, GVfs y Papirus-Dark,
+y las aplicaciones predeterminadas Mousepad, imv y mpv. Puedes rechazar
+cualquiera y continuar. Intro acepta cada propuesta de instalación (`[S/n]`). El
+fin de entrada cancela la propuesta. El instalador muestra el comando antes de
 ejecutarlo y usa los repositorios verificados del sistema. Para registrar
 las aplicaciones predeterminadas usa el idioma configurado en swayshell,
 luego `LANG` y, si ese idioma no está disponible, español.
@@ -60,8 +62,9 @@ El autoarranque usa un bloque marcado en `~/.config/sway/config` (o en
 `~/.sway/config`, el instalador usa ese archivo. Si falta la configuración
 de Sway, crea una con una base propia que define `Mod4`, foot y atajos para
 abrir la terminal, gestionar ventanas, cambiar de espacio, recargar y salir.
-El fondo inicial es negro. Si usas una configuración propia con un fondo
-ya definido, se respeta. Si inicias Sway con una
+El fondo inicial es la imagen predeterminada de swayshell
+(`assets/wallpapers/swayshell-maple-1.png`, en modo rellenar). Si usas una
+configuración propia con un fondo ya definido, se respeta. Si inicias Sway con una
 ruta personalizada mediante `--config`, haz que esa configuración incluya
 el bloque instalado. La primera modificación de un archivo existente deja
 una copia privada `config.swayshell.bak` junto a él.

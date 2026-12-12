@@ -62,6 +62,18 @@ class AboutModuleTests(unittest.TestCase):
         self.assertTrue(used)
         self.assertEqual(used - es, set())
 
+    def test_shortcut_i18n_parity_and_themed_controls(self):
+        es = {k for k in _keys(ROOT / "i18n" / "es.json") if k.startswith("startmenu.shortcut_")}
+        en = {k for k in _keys(ROOT / "i18n" / "en.json") if k.startswith("startmenu.shortcut_")}
+        self.assertEqual(es, en)
+        for suffix in ("splith", "splitv", "layout_stacking", "layout_tabbed", "layout_toggle_split"):
+            self.assertIn(f"startmenu.shortcut_{suffix}", es)
+        source = (ABOUT / "Panel.qml").read_text(encoding="utf-8")
+        self.assertIn("ThemedField", source)
+        self.assertIn("ShortcutRow", source)
+        self.assertNotIn("Controls.TextField", source)
+        self.assertNotIn('"  ·  "', source)
+
 
 class SwayIncludesTests(unittest.TestCase):
     def setUp(self):
@@ -215,6 +227,17 @@ ShellRoot {
             property int step: 0
             property int ticks: 0
 
+            function findByName(item, name) {
+                if (!item) return null;
+                if (item.objectName === name) return item;
+                const list = item.children || [];
+                for (let i = 0; i < list.length; i++) {
+                    const found = findByName(list[i], name);
+                    if (found) return found;
+                }
+                return null;
+            }
+
             function expect(condition, description) {
                 if (condition) return true;
                 console.error(description, panel.editor.draft, panel.editor.messageKey);
@@ -227,6 +250,11 @@ ShellRoot {
                 if (!expect(++ticks < 100, "Shortcut test timed out")) return;
                 if (!keys.editable) return;
                 if (step === 0) {
+                    const search = findByName(panel, "shortcutSearch");
+                    const row = findByName(panel, "shortcutRow");
+                    if (!expect(search && row && search.width === row.width && search.x === row.x
+                                && row.comboLabel === "Super + X" && row.actionLabel === "exec selected",
+                                "Shortcut search and row layout mismatch")) return;
                     keys.beginEdit(0);
                     events.keyPress(Qt.Key_Meta, 0, 0);
                     if (!expect(keys.draft === "", "Modifier selected before release")) return;

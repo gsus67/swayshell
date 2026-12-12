@@ -63,7 +63,8 @@ scripts/install.sh
 El instalador enlaza `swayshellctl` en `~/.local/bin`, habilita la unidad de
 usuario `swayshell.service` y añade a la configuración personal de Sway el
 bloque que la inicia con el entorno de la sesión. Las instalaciones nuevas
-arrancan con fondo negro y una barra opaca. A la izquierda están el menú de
+arrancan con el fondo de pantalla predeterminado (`assets/wallpapers/swayshell-maple-1.png`,
+en modo rellenar) y una barra opaca. A la izquierda están el menú de
 inicio y los espacios de trabajo, en el centro el reloj y a la derecha
 Bluetooth, red, audio y batería. La batería aparece cuando el equipo tiene una.
 

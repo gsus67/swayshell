@@ -199,11 +199,20 @@ class WallpaperTests(unittest.TestCase):
         self.assertEqual(live.call_count, 4)
 
     @patch("swayshell.wallpapers.apply_live", return_value=False)
-    def test_restore_keeps_managed_black_fallback(self, live):
+    def test_restore_keeps_managed_default_wallpaper(self, live):
+        expected_default = os.fsencode(f'output * bg "{self.assets / "swayshell-maple-1.png"}" fill')
+        self.assertEqual(bg.default_desktop_line(), expected_default)
+        self.assertEqual(bg.default_desktop_line(self.home / "missing.png"), b"output * bg #000000 solid_color")
+        self.assertEqual(bg.default_desktop_line(self.image("unsafe$name.png")), b"output * bg #000000 solid_color")
         original = BEGIN + b"\n" + bg.DEFAULT_WALLPAPER + b"\n" + bg.default_desktop_line() + b"\n" + END + b"\n"
         self.sway_config.write_bytes(original)
+        self.assertEqual(preserved_wallpaper_lines(original), [])
         self.change("apply", "desktop", "solid", "#AABBCC")
-        self.assertIn(bg.default_desktop_line(), self.sway_config.read_bytes())
+        updated = self.sway_config.read_bytes()
+        self.assertIn(expected_default, updated)
+        preserved = preserved_wallpaper_lines(updated)
+        self.assertIn(b"output * bg #AABBCC solid_color", preserved)
+        self.assertNotIn(expected_default, preserved)
         self.change("restore")
         self.assertEqual(self.sway_config.read_bytes(), original)
         self.assertEqual(live.call_args.args, (["reload"],))

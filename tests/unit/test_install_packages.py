@@ -63,6 +63,17 @@ class InstallerPackagesTests(unittest.TestCase):
                   'case ${!#} in\n'
                   '  git) mv "$STUB_BIN/git.next" "$STUB_BIN/git" ;;\n'
                   '  foot|btop) ln -s sway "$STUB_BIN/${!#}" ;;\n'
+                  '  cascadia-mono-nf-fonts|google-noto-sans-symbols-2-fonts)\n'
+                  '    for arg in "$@"; do\n'
+                  '      case $arg in\n'
+                  '        cascadia-mono-nf-fonts) printf "Cascadia Mono NF\\n" >> "$HOME/fonts.list" ;;\n'
+                  '        google-noto-sans-symbols-2-fonts) printf "Noto Sans Symbols 2\\n" >> "$HOME/fonts.list" ;;\n'
+                  '      esac\n'
+                  '    done\n'
+                  '    printf \'%s\\n\' "#!$STUB_BIN/bash" '
+                  '\'while IFS= read -r line; do printf "%s\\n" "$line"; done < "$HOME/fonts.list"\' > "$HOME/fc-list.tmp"\n'
+                  '    install -m 700 "$HOME/fc-list.tmp" "$STUB_BIN/fc-list"\n'
+                  '    rm -f "$HOME/fc-list.tmp" ;;\n'
                   '  papirus-icon-theme) ln -s sway "$STUB_BIN/thunar" ;;\n'
                   '  xdg-utils) ln -s sway "$STUB_BIN/xdg-mime"; ln -s sway "$STUB_BIN/${@: -2:1}" ;;\n'
                   '  mousepad|imv|mpv) ln -s sway "$STUB_BIN/${!#}" ;;\n'
@@ -77,6 +88,10 @@ class InstallerPackagesTests(unittest.TestCase):
         path = self.bin / name
         path.write_text(f"#!{shutil.which('bash')}\n{body}", encoding="utf-8")
         path.chmod(0o700)
+
+    def stub_fonts(self, *families):
+        (self.home / "fonts.list").write_text("".join(f"{family}\n" for family in families), encoding="utf-8")
+        self.stub("fc-list", 'while IFS= read -r line; do printf "%s\\n" "$line"; done < "$HOME/fonts.list"\n')
 
     def foot(self):
         self.stub("foot", 'printf "foot <%s>\\n" "$@" >> "$LOG"\n'
@@ -221,6 +236,7 @@ class InstallerPackagesTests(unittest.TestCase):
 
     def test_required_package_accepts_only_enter_or_explicit_yes_from_tty(self):
         self.floating_terminal()
+        self.stub_fonts("Cascadia Mono NF", "Noto Sans Symbols 2")
         for name in ("quickshell", "sway", "chromium", "flatpak", "btop",
                      "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar", "mousepad", "imv", "mpv", "xdg-mime"):
             self.stub(name)
@@ -299,15 +315,72 @@ class InstallerPackagesTests(unittest.TestCase):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Necesario para Web apps y Mensajería", result.stderr)
-        self.assertEqual(result.stderr.count("[S/n]"), 10)
+        self.assertEqual(result.stderr.count("[S/n]"), 11)
+        self.assertIn("Nerd Font + Noto Sans Symbols 2", result.stderr)
         self.assertIn("btop", result.stderr)
         self.assertIn("No disponible", result.stderr)
         self.assertNotIn("Chromium", result.stderr)
         self.assertFalse(self.log.exists())
         self.assertTrue((self.home / ".local/bin/swayshellctl").is_symlink())
 
+    def test_optional_fonts_accepts_enter_from_tty_and_installs_in_floating_foot(self):
+        self.floating_terminal()
+        for name in ("quickshell", "sway", "git", "chromium", "flatpak", "btop",
+                     "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar",
+                     "mousepad", "imv", "mpv", "xdg-mime"):
+            self.stub(name)
+        status, output = self.run_in_terminal(self.install_script, b"\n")
+        self.assertEqual(status, 0, output)
+        self.assertIn("Nerd Font + Noto Sans Symbols 2", output)
+        self.assertIn("[S/n]", output)
+        self.assertNotIn("No disponible", output)
+        log = self.log.read_text()
+        self.assertIn("foot <-a>\nfoot <swayshell-maintenance>\nfoot <-->", log)
+        self.assertIn("dnf <--repo=fedora>\ndnf <--repo=updates>", log)
+        self.assertIn("dnf <--exclude=kernel,kernel-*>", log)
+        self.assertIn("dnf <cascadia-mono-nf-fonts>\ndnf <google-noto-sans-symbols-2-fonts>", log)
+
+    def test_optional_fonts_declines_no_and_eof_from_tty_and_continues(self):
+        self.floating_terminal()
+        for name in ("quickshell", "sway", "git", "chromium", "flatpak", "btop",
+                     "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar",
+                     "mousepad", "imv", "mpv", "xdg-mime"):
+            self.stub(name)
+        for answer in (b"n\n", b"\x04"):
+            with self.subTest(answer=answer):
+                status, output = self.run_in_terminal(self.install_script, answer)
+                self.assertEqual(status, 0, output)
+                self.assertIn("Nerd Font + Noto Sans Symbols 2", output)
+                self.assertIn("No disponible", output)
+                self.assertFalse(self.log.exists())
+
+    def test_optional_fonts_skips_installed_families_and_offers_only_missing_package(self):
+        for name in ("quickshell", "sway", "foot", "git", "chromium", "flatpak", "btop",
+                     "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar",
+                     "mousepad", "imv", "mpv", "xdg-mime"):
+            self.stub(name)
+        for installed in (("Cascadia Mono NF", "Noto Sans Symbols 2"),
+                          ("Cascadia Mono NF,Cascadia Mono NF SemiBold", "Symbola")):
+            with self.subTest(installed=installed):
+                self.stub_fonts(*installed)
+                result = self.install("--yes", "--dry-run")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("cascadia-mono-nf-fonts", result.stderr)
+                self.assertNotIn("google-noto-sans-symbols-2-fonts", result.stderr)
+        self.stub_fonts("Noto Sans Symbols 2")
+        only_nerd = self.install("--yes", "--dry-run")
+        self.assertEqual(only_nerd.returncode, 0, only_nerd.stderr)
+        self.assertIn("install cascadia-mono-nf-fonts", only_nerd.stderr)
+        self.assertNotIn("google-noto-sans-symbols-2-fonts", only_nerd.stderr)
+        self.stub_fonts("JetBrainsMono Nerd Font")
+        only_symbols = self.install("--yes", "--dry-run")
+        self.assertEqual(only_symbols.returncode, 0, only_symbols.stderr)
+        self.assertIn("install google-noto-sans-symbols-2-fonts", only_symbols.stderr)
+        self.assertNotIn("cascadia-mono-nf-fonts", only_symbols.stderr)
+
     def test_optional_btop_accepts_enter_from_tty(self):
         self.floating_terminal()
+        self.stub_fonts("Cascadia Mono NF", "Noto Sans Symbols 2")
         for name in ("quickshell", "sway", "git", "chromium", "flatpak",
                      "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar", "mousepad", "imv", "mpv", "xdg-mime"):
             self.stub(name)
@@ -372,6 +445,7 @@ class InstallerPackagesTests(unittest.TestCase):
 
     def test_yes_installs_optional_thunar_group_inside_foot(self):
         self.floating_terminal()
+        self.stub_fonts("Cascadia Mono NF", "Noto Sans Symbols 2")
         for name in ("quickshell", "sway", "git", "chromium-browser", "flatpak", "btop",
                      "bluetoothctl", "wlsunset", "fastfetch", "fzf"):
             self.stub(name)
@@ -390,6 +464,7 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertNotIn("[S/n]", result.stderr)
 
     def test_missing_foot_can_be_installed_in_the_current_terminal(self):
+        self.stub_fonts("Cascadia Mono NF", "Noto Sans Symbols 2")
         for name in ("quickshell", "sway", "git", "chromium", "flatpak", "btop",
                      "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar",
                      "mousepad", "imv", "mpv", "xdg-mime"):
@@ -414,6 +489,7 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertFalse(self.log.exists())
 
     def test_default_app_seeding_uses_configured_language_then_lang(self):
+        self.stub_fonts("Cascadia Mono NF", "Noto Sans Symbols 2")
         for name in ("quickshell", "sway", "foot", "git", "chromium", "flatpak", "btop",
                      "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar",
                      "mousepad", "imv", "mpv", "xdg-mime"):
