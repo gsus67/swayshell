@@ -12,15 +12,14 @@ QS = shutil.which("quickshell") or shutil.which("qs")
 
 
 class ShellSourceTests(unittest.TestCase):
-    def test_real_bar_window_binds_the_flat_background_accent_and_islands(self):
+    def test_real_bar_window_binds_the_flat_background_and_islands(self):
         shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
         bar = shell[shell.index("id: bar\n"):shell.index("id: leftSection\n")]
         self.assertRegex(bar, r"outerMargin: Theme\.flatBar \? 0 : options\.margin\b")
         self.assertRegex(bar, r"surfaceFormat\.opaque: false\s+color: Theme\.clear\b")
         self.assertRegex(bar, r"id: flatBackground\s+anchors\.fill: parent\s+visible: Theme\.flatBar"
                               r"\s+color: Theme\.barBackground\b")
-        self.assertRegex(bar, r"id: flatAccent\s+anchors \{ left: parent\.left; right: parent\.right; bottom: parent\.bottom \}"
-                              r"\s+height: Theme\.borderWidth\s+color: Theme\.accent\s+visible: Theme\.flatBar\b")
+        self.assertNotIn("flatAccent", bar)
         section = shell[shell.index("component Section: Row {"):]
         self.assertRegex(section, r"spacing: Theme\.flatBar \? 0 : Theme\.barPadding\b")
         self.assertRegex(section, r"color: Theme\.flatBar \? Theme\.clear : Theme\.barBackground"
