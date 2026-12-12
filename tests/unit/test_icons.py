@@ -175,13 +175,17 @@ class IconTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("fc-list") and shutil.which("fc-match"), "fontconfig requerido")
     def test_unicode_fallback_is_covered_by_the_installed_font_chain(self):
+        faces = subprocess.run(  # noqa: S603 - resolved fc-list, fixed format
+            [shutil.which("fc-list"), "-f", "%{family}\n"],
+            text=True, capture_output=True, check=True,
+        ).stdout.splitlines()
+        families = {family for face in faces for family in face.split(",")}
+        if families.isdisjoint({"Noto Sans Symbols 2", "Symbola"}):
+            self.skipTest("la cadena de respaldo requiere Noto Sans Symbols 2 o Symbola")
+
         checked = False
         for family in ("DejaVu Sans", "Noto Sans Symbols 2"):
-            faces = subprocess.run(  # noqa: S603 - resolved fc-list, fixed family names
-                [shutil.which("fc-list"), "-f", "%{file}\n", family],
-                text=True, capture_output=True, check=True,
-            ).stdout.splitlines()
-            if not faces:
+            if family not in families:
                 continue
             checked = True
             # Qt uses Fontconfig to find the next font when the chosen symbol face
