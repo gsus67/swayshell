@@ -2,6 +2,8 @@ module qs.ui
 IconButton 1.0 IconButton.qml
 ListRow 1.0 ListRow.qml
 IconGlyph 1.0 IconGlyph.qml
+IconImage 1.0 IconImage.qml
+IconInk 1.0 IconInk.qml
 ThemedSlider 1.0 ThemedSlider.qml
 ConfirmationButtons 1.0 ConfirmationButtons.qml
 ThemedField 1.0 ThemedField.qml

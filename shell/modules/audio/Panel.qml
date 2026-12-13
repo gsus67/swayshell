@@ -8,11 +8,16 @@ import "../../core/AudioLevels.js" as Levels
 
 Item {
     id: panel
+
     required property var settings
     required property var screen
     required property var services
+
+    readonly property var audio: services?.audio ?? null
+    readonly property var streams: audio?.streams ?? []
+
     implicitWidth: Theme.audioPanelWidth
-    implicitHeight: Math.min(520, contents.implicitHeight + 2 * Theme.spacing)
+    implicitHeight: Math.min(Theme.audioPanelMaxHeight, contents.implicitHeight + 2 * Theme.spacing)
 
     Flickable {
         anchors.fill: parent
@@ -25,31 +30,97 @@ Item {
 
         Column {
             id: contents
+
             width: parent.width - scrollBar.gutterWidth
-            spacing: 2 * Theme.spacing
-            AudioControl { width: parent.width; audio: panel.services.audio; input: false }
-            AudioControl { width: parent.width; audio: panel.services.audio; input: true }
+            spacing: Theme.spacing
+
+            DeviceSection {
+                objectName: "outputSection"
+                width: parent.width
+                audio: panel.audio
+                input: false
+            }
+
+            Divider { width: parent.width }
+
+            DeviceSection {
+                objectName: "inputSection"
+                width: parent.width
+                audio: panel.audio
+                input: true
+            }
+
+            Divider { width: parent.width }
+
+            Column {
+                id: streamsSection
+                objectName: "streamsSection"
+                width: parent.width
+                spacing: Theme.spacing
+
+                ListRow {
+                    objectName: "streamsHeader"
+                    width: parent.width
+                    label: I18n.t("audio.streams")
+                    detail: panel.streams.length > 0 ? String(panel.streams.length) : ""
+                    caption: true
+                }
+
+                Text {
+                    objectName: "streamsEmpty"
+                    width: parent.width
+                    visible: panel.streams.length === 0
+                    leftPadding: Theme.spacing
+                    rightPadding: Theme.spacing
+                    text: I18n.t("audio.no_streams")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                }
+
+                Repeater {
+                    model: panel.streams.slice(0, 32)
+
+                    StreamRow {
+                        required property var modelData
+                        width: streamsSection.width
+                        audio: panel.audio
+                        node: modelData
+                    }
+                }
+            }
         }
     }
 
-    component AudioControl: Column {
+    component Divider: Rectangle {
+        height: Theme.borderWidth
+        color: Theme.muted
+        opacity: Theme.disabledControlOpacity
+    }
+
+    component DeviceSection: Column {
         id: control
+
         required property var audio
         required property bool input
+
         readonly property var node: audio ? (input ? audio.source : audio.sink) : null
         readonly property bool ready: !!(node && node.ready && node.audio)
-        readonly property var choices: audio ? (input ? audio.inputs : audio.outputs) : []
+        readonly property var choices: audio ? (input ? (audio.inputs ?? []) : (audio.outputs ?? [])) : []
         readonly property string volumeIcon: Icons.glyph(input
             ? (ready && !node.audio.muted ? "microphone" : "microphone-muted")
             : ready ? Levels.icon(node.audio.volume, node.audio.muted) : "audio-unavailable")
-        visible: !input || ready || choices.length > 0
-        spacing: Theme.spacing
+
+        spacing: Math.round(Theme.spacing / 2)
 
         ListRow {
+            objectName: control.input ? "inputHeader" : "outputHeader"
             width: parent.width
-            visible: control.ready || control.choices.length > 0
             label: control.input ? I18n.t("audio.input") : I18n.t("audio.output")
             detail: control.ready ? Levels.percent(control.node.audio.volume) + "%" : ""
+            caption: true
         }
 
         RowLayout {
@@ -57,34 +128,204 @@ Item {
             spacing: Theme.spacing
 
             IconButton {
+                objectName: control.input ? "inputMute" : "outputMute"
                 Layout.alignment: Qt.AlignVCenter
                 icon: control.volumeIcon
                 description: !control.ready ? I18n.t(control.input ? "audio.no_microphone" : "audio.no_device")
                     : I18n.t(control.node.audio.muted ? "audio.unmute" : "audio.mute")
                 interactive: control.ready
+                opacity: control.ready ? 1 : Theme.disabledControlOpacity
                 highlighted: control.ready && control.node.audio.muted
-                onClicked: control.audio.toggleMute(control.node)
+                onClicked: if (control.audio) control.audio.toggleMute(control.node)
             }
 
             ThemedSlider {
+                objectName: control.input ? "inputVolume" : "outputVolume"
                 Layout.fillWidth: true
                 visible: control.ready
+                from: 0
+                to: 1
                 stepSize: 0.01
-                value: control.ready ? Math.max(0, Math.min(1, control.node.audio.volume)) : 0
+                value: control.ready ? Levels.clamp(control.node.audio.volume) : 0
                 Accessible.name: control.input ? I18n.t("audio.input_volume") : I18n.t("audio.output_volume")
-                onMoved: control.audio.setVolume(control.node, value)
+                onMoved: if (control.audio) control.audio.setVolume(control.node, value)
+            }
+
+            Text {
+                objectName: control.input ? "inputEmpty" : "outputEmpty"
+                Layout.fillWidth: true
+                visible: !control.ready
+                text: I18n.t(control.input ? "audio.no_microphone" : "audio.no_device")
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                color: Theme.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.labelFontSize
             }
         }
 
         Repeater {
             model: control.choices.slice(0, 32)
-            IconButton {
+
+            ItemDelegate {
+                id: deviceItem
                 required property var modelData
+                objectName: control.input ? "inputDevice" : "outputDevice"
                 width: control.width
-                icon: modelData === control.node ? Icons.glyph("apply") : ""
-                label: Theme.plainText(modelData.description || modelData.name, 48)
+                text: Theme.plainText(control.audio?.nodeLabel
+                    ? control.audio.nodeLabel(modelData) : Levels.deviceLabel(modelData), 64)
                 highlighted: modelData === control.node
-                onClicked: control.audio.select(modelData, control.input)
+                Accessible.role: Accessible.RadioButton
+                Accessible.checkable: true
+                Accessible.checked: highlighted
+                onClicked: if (control.audio) control.audio.select(modelData, control.input)
+
+                HoverHandler {
+                    enabled: deviceItem.enabled
+                    cursorShape: Qt.PointingHandCursor
+                }
+
+                contentItem: Text {
+                    leftPadding: marker.width + deviceItem.spacing
+                    text: deviceItem.text
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    verticalAlignment: Text.AlignVCenter
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    font.bold: deviceItem.highlighted
+                    color: Theme.text
+                }
+
+                Rectangle {
+                    id: marker
+                    x: deviceItem.leftPadding
+                    y: (deviceItem.height - height) / 2
+                    implicitWidth: Theme.audioMarkerSize
+                    implicitHeight: Theme.audioMarkerSize
+                    radius: Theme.controlRadius
+                    color: deviceItem.highlighted ? Theme.panelInsetAccent : Theme.clear
+                    border.width: Theme.borderWidth
+                    border.color: Theme.accent
+                }
+
+                background: Rectangle {
+                    radius: Theme.controlRadius
+                    color: deviceItem.hovered || deviceItem.visualFocus ? Theme.panelInsetSurface : Theme.clear
+                }
+            }
+        }
+    }
+
+    component StreamRow: Rectangle {
+        id: stream
+
+        required property var audio
+        required property var node
+
+        readonly property bool ready: !!(node && node.ready && node.audio)
+        readonly property real maxVolume: audio?.streamMaxVolume ?? 1.5
+        readonly property string label: Theme.plainText(audio?.streamLabel
+            ? audio.streamLabel(node) : Levels.streamLabel(node), 48) || I18n.t("audio.unknown_stream")
+        readonly property url iconPath: audio?.streamIcon ? audio.streamIcon(node) : ""
+        readonly property int volumePercent: ready ? Levels.percent(node.audio.volume, maxVolume) : 0
+        readonly property string volumeIcon: Icons.glyph(ready
+            ? Levels.icon(node.audio.volume, node.audio.muted) : "audio-unavailable")
+
+        objectName: "streamRow"
+        implicitHeight: streamBody.implicitHeight + 2 * Theme.spacing
+        radius: Theme.controlRadius
+        color: Theme.panelInsetSurface
+        border.width: Theme.rowStyle === "card" ? Theme.borderWidth : 0
+        border.color: Theme.muted
+
+        Column {
+            id: streamBody
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: Theme.spacing
+            anchors.rightMargin: Theme.spacing
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Math.round(Theme.spacing / 2)
+
+            RowLayout {
+                width: parent.width
+                spacing: Theme.spacing
+
+                Item {
+                    Layout.alignment: Qt.AlignVCenter
+                    implicitWidth: 20
+                    implicitHeight: 20
+
+                    Image {
+                        id: appIcon
+                        objectName: "streamIcon"
+                        anchors.fill: parent
+                        source: stream.iconPath
+                        sourceSize.width: width
+                        sourceSize.height: height
+                        fillMode: Image.PreserveAspectFit
+                        visible: status === Image.Ready
+                    }
+
+                    IconGlyph {
+                        objectName: "streamFallbackIcon"
+                        anchors.centerIn: parent
+                        text: Icons.glyph("application")
+                        visible: appIcon.status !== Image.Ready
+                        color: Theme.muted
+                    }
+                }
+
+                Text {
+                    objectName: "streamName"
+                    Layout.fillWidth: true
+                    text: stream.label
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: Theme.text
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                }
+
+                Text {
+                    objectName: "streamPercent"
+                    visible: stream.ready
+                    text: stream.volumePercent + "%"
+                    textFormat: Text.PlainText
+                    color: stream.volumePercent > 100 ? Theme.warning : Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                }
+            }
+
+            RowLayout {
+                width: parent.width
+                spacing: Theme.spacing
+
+                IconButton {
+                    objectName: "streamMute"
+                    Layout.alignment: Qt.AlignVCenter
+                    icon: stream.volumeIcon
+                    description: !stream.ready ? I18n.t("audio.no_device")
+                        : I18n.t(stream.node.audio.muted ? "audio.unmute" : "audio.mute")
+                    interactive: stream.ready
+                    opacity: stream.ready ? 1 : Theme.disabledControlOpacity
+                    highlighted: stream.ready && stream.node.audio.muted
+                    onClicked: if (stream.audio) stream.audio.toggleMute(stream.node)
+                }
+
+                ThemedSlider {
+                    objectName: "streamVolume"
+                    Layout.fillWidth: true
+                    enabled: stream.ready
+                    from: 0
+                    to: stream.maxVolume
+                    stepSize: 0.01
+                    value: stream.ready ? Levels.clamp(stream.node.audio.volume, stream.maxVolume) : 0
+                    Accessible.name: I18n.t("audio.stream_volume", {name: stream.label})
+                    onMoved: if (stream.audio) stream.audio.setVolume(stream.node, value)
+                }
             }
         }
     }

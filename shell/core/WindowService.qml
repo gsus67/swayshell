@@ -1,8 +1,27 @@
 import QtQuick
+import Quickshell
+import Quickshell.I3
 import Quickshell.Wayland
+import qs.core
 
 // Publish plain open-window data and keep Wayland/Sway toplevel operations inside the service.
-QtObject {
+Scope {
+    I3IpcListener {
+        subscriptions: ["window"]
+        onIpcEvent: event => {
+            const payload = JSON.parse(event.data);
+            const window = payload.container;
+            if (payload.change !== "new" || !Number.isSafeInteger(window?.id)
+                    || !["swayshell-task-manager", "swayshell-system-information"].includes(window.app_id))
+                return;
+            I3.dispatch("[con_id=" + window.id + "] blur " + (Theme.panelBlur ? "enable" : "disable"));
+        }
+    }
+
+    function appIcon(appId: string): string {
+        return PackagedIcons.resolve([appId, appId.toLowerCase()]);
+    }
+
     readonly property var values: {
         const items = ToplevelManager.toplevels?.values ?? [];
         const list = [];
@@ -23,6 +42,7 @@ QtObject {
                 index: i,
                 title: toplevel.title ?? "",
                 appId: toplevel.appId ?? "",
+                icon: appIcon(toplevel.appId ?? ""),
                 activated: Boolean(toplevel.activated),
                 minimized: Boolean(toplevel.minimized),
                 screens: outputs

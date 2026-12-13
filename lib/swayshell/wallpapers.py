@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 import hashlib
 from io import BytesIO
+import json
 import os
 from pathlib import Path
 import re
@@ -10,28 +11,36 @@ import shlex
 import shutil
 import stat
 import subprocess
+import time
 from uuid import uuid4
 
-from swayshell.config import RGB_PATTERN
+from swayshell.config import RGB_PATTERN, xdg_dir
 from swayshell.sway_config import (
     DEFAULT_WALLPAPER, IDLE, IDLE_MARKER, WALLPAPER, block_bounds, logical_lines, write_file,
 )
 
 
 MAX_BYTES = 64 * 1024 * 1024
+MAX_CONFIG_BYTES = 256 * 1024
 MAX_SIDE = 16384
 MAX_PIXELS = 100_000_000
 MODES = ("fill", "fit", "center", "tile", "solid")
+SWAY_MODES = ("fill", "fit", "center", "tile", "stretch")
 DESTINATIONS = ("desktop", "lock", "both")
 COLOR = "#181825"
-DEFAULT_IMAGE = Path(__file__).resolve().parents[2] / "assets/wallpapers/swayshell-maple-1.png"
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_IMAGE = ROOT / "assets/wallpapers/swayshell-maple-1.png"
+DEFAULT_CLI = ROOT / "bin/swayshellctl"
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+STORED_IMAGE_SUFFIX = re.compile(r"-[0-9a-f]{20}$")
+HEX_COLOR = re.compile(r"^#?([0-9a-fA-F]{6})(?:[0-9a-fA-F]{2})?$")
 UNSAFE_TEXT = re.compile(r"[\x00-\x1f\x7f\"']")
 UNSAFE_CONFIG_PATH = re.compile(r'''[\\$\x60;,:#~*?\[\]{}]''')
 LOCK_BEGIN = b"# BEGIN swayshell wallpaper"
 LOCK_END = b"# END swayshell wallpaper"
 LOCK_DISABLED = b"# swayshell wallpaper disabled: "
 LOCK_KEY = re.compile(rb"\s*(?:image|scaling|color)\s*=")
+LOCK_STATE_NAME = "swayshell-lock.state"
 
 
 class WallpaperError(ValueError):
@@ -176,15 +185,193 @@ def store_image(value, home, assets, library, *, for_lock=False):
 
 def catalog(home, assets, library):
     images = []
+    seen = set()
+    by_content = {}
+    allowed = tuple(base.resolve() for base in (home, assets, library))
     for directory in (assets, home / "Pictures", home / "Imágenes", library):
         try:
-            entries = sorted(directory.iterdir(), key=lambda path: (path.name.casefold(), path.name))
-            images.extend({"name": path.name, "path": str(path)} for path in entries
-                          if path.suffix.lower() in IMAGE_SUFFIXES
-                          and not UNSAFE_TEXT.search(path.name) and path.is_file())
+            entries = sorted(directory.iterdir(), key=lambda path: (
+                directory == library and bool(STORED_IMAGE_SUFFIX.search(path.stem)),
+                path.name.casefold(), path.name,
+            ))
         except OSError:
             continue
+        for path in entries:
+            if path.suffix.lower() not in IMAGE_SUFFIXES or UNSAFE_TEXT.search(path.name):
+                continue
+            try:
+                resolved = path.resolve(strict=True)
+                key = str(resolved)
+                if key in seen or not any(resolved.is_relative_to(base) for base in allowed):
+                    continue
+                _, data, _ = read_image(key, home, assets)
+            except (OSError, RuntimeError, WallpaperError):
+                continue
+            seen.add(key)
+            digest = hashlib.sha256(data).hexdigest()
+            if digest in by_content:
+                by_content[digest].setdefault("aliases", []).append(key)
+                continue
+            entry = {"name": path.name, "path": key, "url": resolved.as_uri()}
+            by_content[digest] = entry
+            images.append(entry)
     return images
+
+
+def normalize_color(value):
+    match = HEX_COLOR.fullmatch((value or "").strip())
+    return f"#{match[1]}" if match else ""
+
+
+def _read_config(path, *, allow_symlink=True):
+    try:
+        if not allow_symlink:
+            if path.is_symlink():
+                return None
+            expected = path.parent.resolve(strict=True) / path.name
+            target = path.resolve(strict=True)
+            if target != expected:
+                return None
+        else:
+            target = path.resolve(strict=True)
+        if not stat.S_ISREG(target.lstat().st_mode):
+            return None
+        descriptor = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return None
+            return handle.read(MAX_CONFIG_BYTES)
+    except (OSError, RuntimeError):
+        return None
+
+
+def _resolve_preview_path(value, home):
+    if not value or UNSAFE_TEXT.search(value):
+        return "", ""
+    source = Path(value)
+    if value == "~" or value.startswith("~/"):
+        source = home / value[2:]
+    elif not source.is_absolute():
+        source = home / source
+    try:
+        resolved, _, _ = read_image(value, home, DEFAULT_IMAGE.parent)
+        return str(resolved), resolved.as_uri()
+    except WallpaperError:
+        pass
+    return str(source), ""
+
+
+def _sway_bg_entry(tokens, home):
+    if not tokens:
+        return None
+    first = tokens[0]
+    second = tokens[1] if len(tokens) > 1 else ""
+    third = tokens[2] if len(tokens) > 2 else ""
+    if second == "solid_color" or (not second and normalize_color(first)):
+        color = normalize_color(first)
+        if not color:
+            return None
+        return {"mode": "solid", "path": "", "url": "", "color": color}
+    path, url = _resolve_preview_path(first, home)
+    if not path:
+        return None
+    mode = second if second in SWAY_MODES else "fill"
+    fallback = normalize_color(third) if second in SWAY_MODES else normalize_color(second)
+    return {"mode": mode, "path": path, "url": url, "color": fallback}
+
+
+def desktop_current(sway_config, home):
+    empty = {"mode": "", "path": "", "url": "", "color": ""}
+    content = _read_config(sway_config, allow_symlink=True)
+    if not content:
+        return empty
+    wildcard = None
+    fallback = None
+    in_output = None
+    for _, _, raw in logical_lines(content.splitlines(keepends=True)):
+        line = raw.decode("utf-8", errors="surrogateescape").strip()
+        if not line or line.startswith("#"):
+            continue
+        try:
+            words = shlex.split(line, comments=False)
+        except ValueError:
+            continue
+        if not words:
+            continue
+        head = words[0].lower()
+        if head == "output" and len(words) >= 3:
+            target = words[1]
+            rest = words[2:]
+            for idx, word in enumerate(rest):
+                if word in ("bg", "background"):
+                    entry = _sway_bg_entry(rest[idx + 1:], home)
+                    if entry is not None:
+                        if target == "*":
+                            wildcard = entry
+                        else:
+                            fallback = entry
+                    break
+            if "{" in rest and "}" not in rest:
+                in_output = target
+        elif in_output is not None:
+            if head in ("bg", "background"):
+                entry = _sway_bg_entry(words[1:], home)
+                if entry is not None:
+                    if in_output == "*":
+                        wildcard = entry
+                    else:
+                        fallback = entry
+            if "}" in words:
+                in_output = None
+    return wildcard or fallback or empty
+
+
+def lock_current(lock_config, home):
+    empty = {"mode": "", "path": "", "url": "", "color": ""}
+    content = _read_config(lock_config, allow_symlink=False)
+    if not content:
+        return empty
+    mode = ""
+    color = ""
+    image = ""
+    for raw in content.splitlines():
+        line = raw.decode("utf-8", errors="surrogateescape").strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" in line:
+            key, value = line.split("=", 1)
+        else:
+            parts = line.split(None, 1)
+            if len(parts) != 2:
+                continue
+            key, value = parts
+        key = key.strip().lower()
+        value = value.strip()
+        if key == "scaling":
+            mode = "solid" if value == "solid_color" else (value if value in SWAY_MODES else "")
+        elif key == "color":
+            parsed = normalize_color(value)
+            if parsed:
+                color = parsed
+        elif key == "image" and value:
+            if ":" in value and not value.startswith(("/", "~")):
+                _, value = value.split(":", 1)
+            image = value
+    if mode == "solid" or (not image and color):
+        return {"mode": "solid", "path": "", "url": "", "color": color or COLOR}
+    if image:
+        path, url = _resolve_preview_path(image, home)
+        if path:
+            return {"mode": mode or "fill", "path": path, "url": url, "color": color}
+    return empty
+
+
+def current_wallpapers(sway_config, lock_config, *, home):
+    resolved_home = home.resolve()
+    return {
+        "desktop": desktop_current(sway_config, resolved_home),
+        "lock": lock_current(lock_config, resolved_home),
+    }
 
 
 def executable(name):
@@ -192,17 +379,169 @@ def executable(name):
     return str(Path(found).resolve()) if found else None
 
 
-def listener_line(idle, lock):
+def shell_path():
+    shell = ROOT / "shell/shell.qml"
+    try:
+        installed = xdg_dir("XDG_CONFIG_HOME", ".config") / "app/shell/shell.qml"
+        if installed.resolve() == shell:
+            return installed
+    except OSError:
+        pass
+    return shell
+
+
+def quickshell_executable():
+    return executable("quickshell") or executable("qs")
+
+
+def ipc_lock_command():
+    qs = quickshell_executable()
+    if not qs:
+        return None
+    return [qs, "ipc", "-p", str(shell_path()), "call", "swayshell", "lock"]
+
+
+def ipc_is_locked():
+    qs = quickshell_executable()
+    if not qs:
+        return False
+    try:
+        result = subprocess.run(  # noqa: S603 - resolved executable and fixed IPC query
+            [qs, "ipc", "-p", str(shell_path()), "call", "swayshell", "isLocked"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=5, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0 and result.stdout.strip().lower() == "true"
+
+
+def confirm_shell_locked(*, delay=0.15, attempts=4):
+    for _ in range(attempts):
+        if delay > 0:
+            time.sleep(delay)
+        if ipc_is_locked():
+            return True
+    return False
+
+
+def lock_state_path():
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "")
+    if not runtime_dir or not runtime_dir.startswith("/"):
+        return None
+    base = Path(runtime_dir)
+    try:
+        if base.is_symlink() or not base.is_dir():
+            return None
+        if base.lstat().st_uid != os.geteuid():
+            return None
+    except OSError:
+        return None
+    return base / LOCK_STATE_NAME
+
+
+def current_session_identity():
+    display = os.environ.get("WAYLAND_DISPLAY", "")
+    swaysock = os.environ.get("SWAYSOCK", "")
+    if not display or not swaysock:
+        return None
+    return {"wayland_display": display, "swaysock": swaysock}
+
+
+def write_lock_state(active):
+    path = lock_state_path()
+    if path is None:
+        return False
+    if not active:
+        try:
+            if not path.is_symlink():
+                path.unlink(missing_ok=True)
+        except OSError:
+            return False
+        return True
+    identity = current_session_identity()
+    if identity is None:
+        return False
+    payload = json.dumps(identity, sort_keys=True).encode("utf-8")
+    try:
+        if path.is_symlink():
+            return False
+        write_file(path, payload, 0o600)
+        return True
+    except OSError:
+        return False
+
+
+def has_active_lock_state():
+    path = lock_state_path()
+    identity = current_session_identity()
+    if path is None or identity is None:
+        return False
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return False
+    try:
+        with os.fdopen(descriptor, "rb") as handle:
+            meta = os.fstat(handle.fileno())
+            if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.geteuid():
+                return False
+            raw = handle.read(4096)
+        stored = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return False
+    if stored == identity:
+        return True
+    try:
+        if not path.is_symlink():
+            path.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return False
+
+
+def shell_available():
+    qs = quickshell_executable()
+    if not qs:
+        return False
+    return run_command([qs, "ipc", "-p", str(shell_path()), "call", "swayshell", "revision"])
+
+
+def lock_listener_command(cli=DEFAULT_CLI):
+    candidate = Path(cli) if cli is not None else None
+    if candidate is not None and candidate.is_file():
+        try:
+            resolved = str(candidate.resolve())
+            safe_config_path(resolved)
+            return f"{shlex.quote(resolved)} lock"
+        except (OSError, WallpaperError):
+            pass
+    ctl = executable("swayshellctl")
+    if ctl:
+        try:
+            safe_config_path(ctl)
+            return f"{shlex.quote(ctl)} lock"
+        except WallpaperError:
+            pass
+    lock = executable("swaylock")
+    if lock:
+        safe_config_path(lock)
+        return f"{shlex.quote(lock)} -f"
+    return None
+
+
+def listener_line(idle, lock_command):
     safe_config_path(idle)
-    safe_config_path(lock)
-    return os.fsencode(f"exec {shlex.quote(idle)} -w lock {shlex.quote(shlex.quote(lock) + ' -f')}")
+    return os.fsencode(f"exec {shlex.quote(idle)} -w lock {shlex.quote(lock_command)}")
 
 
 def listener_lines(content):
-    idle, lock = executable("swayidle"), executable("swaylock")
-    if not idle or not lock or any(IDLE.search(line) for _, _, line in logical_lines(content.splitlines(keepends=True))):
+    idle = executable("swayidle")
+    if not idle or any(IDLE.search(line) for _, _, line in logical_lines(content.splitlines(keepends=True))):
         return []
-    return [IDLE_MARKER, listener_line(idle, lock)]
+    command = lock_listener_command()
+    if not command:
+        return []
+    return [IDLE_MARKER, listener_line(idle, command)]
 
 
 def desktop_arguments(mode, color, image):
@@ -353,9 +692,12 @@ def apply_edits(edits):
 
 
 def run_command(arguments):
-    return subprocess.run(  # noqa: S603 - resolved executable and separately validated argument list
-        arguments, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12, check=False,
-    ).returncode == 0
+    try:
+        return subprocess.run(  # noqa: S603 - resolved executable and separately validated argument list
+            arguments, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12, check=False,
+        ).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def apply_live(arguments):
@@ -367,9 +709,12 @@ def apply_live(arguments):
 
 
 def lock_dependencies():
+    has_session = bool(os.environ.get("WAYLAND_DISPLAY") and os.environ.get("SWAYSOCK"))
+    if has_session and shell_available():
+        return ""
     if not (executable("swaylock") and executable("pgrep")):
         return "wallpaper.lock_tools_missing"
-    if not (executable("systemd-run") and os.environ.get("WAYLAND_DISPLAY") and os.environ.get("SWAYSOCK")):
+    if not (executable("systemd-run") and has_session):
         return "wallpaper.lock_session_missing"
     return ""
 
@@ -380,24 +725,33 @@ def session_command(*arguments):
         raise WallpaperError("wallpaper.session_failed")
     environment = [
         f"--setenv={key}={os.environ[key]}" for key in
-        ("WAYLAND_DISPLAY", "SWAYSOCK", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")
+        ("WAYLAND_DISPLAY", "SWAYSOCK", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")
         if os.environ.get(key)
     ]
     return [runner, "--user", "--collect", "--quiet", "--expand-environment=no", *environment, *arguments]
 
 
-def lock_session():
-    reason = lock_dependencies()
-    if reason:
-        raise WallpaperError(reason)
-    pgrep = executable("pgrep")
-    if pgrep and run_command([pgrep, "-u", str(os.geteuid()), "-x", "swaylock"]):
+def lock_session_fallback(*, ipc_attempted=False):
+    has_session = bool(os.environ.get("WAYLAND_DISPLAY") and os.environ.get("SWAYSOCK"))
+    locker, pgrep = executable("swaylock"), executable("pgrep")
+    if not (locker and pgrep):
+        raise WallpaperError("wallpaper.lock_failed" if ipc_attempted else "wallpaper.lock_tools_missing")
+    if not (executable("systemd-run") and has_session):
+        raise WallpaperError("wallpaper.lock_session_missing")
+    if run_command([pgrep, "-u", str(os.geteuid()), "-x", "swaylock"]):
         return
-    locker = executable("swaylock")
-    if not locker or not run_command(session_command(
+    if not run_command(session_command(
         f"--unit=swayshell-session-lock-{uuid4().hex}", "--property=Type=forking", "--", locker, "-f",
     )):
         raise WallpaperError("wallpaper.lock_failed")
+
+
+def lock_session():
+    has_session = bool(os.environ.get("WAYLAND_DISPLAY") and os.environ.get("SWAYSOCK"))
+    ipc = ipc_lock_command() if has_session else None
+    if ipc and run_command(ipc) and confirm_shell_locked():
+        return
+    lock_session_fallback(ipc_attempted=bool(ipc))
 
 
 def change(action, target, mode, value, *, home, assets, library, sway_config, lock_config):

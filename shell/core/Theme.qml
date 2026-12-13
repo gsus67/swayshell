@@ -10,10 +10,12 @@ Singleton {
 
     property var palette: ({})
     property string source: "swayshell"
-    property string themeName: "catppuccin-mocha"
+    property string themeName: "retro-terminal"
+    readonly property string selectedThemeName: Resolved.canonicalThemeName(themeName)
     property string iconSet: "auto"
     // Exact installed family; bar.iconFont wins over the theme's, empty means auto.
     property string configuredIconFont: ""
+    property string configuredFont: ""
     readonly property string iconFont: configuredIconFont || livePalette.iconFont || palette.iconFont || selectedTheme.iconFont || ""
     property string barLook: "swayshell"
     property string barStyle: "islands"
@@ -21,25 +23,27 @@ Singleton {
     property real panelOpacity: 1.0
     property string barColor: ""
     property var background: null
+    property string panelBackgroundMode: "auto"
+    property var panelTransparency: undefined
     property string panelMode: "dark"
     property string accentChoice: "auto"
-    readonly property bool light: panelMode === "light"
+    readonly property bool light: (panelMode === "auto" ? palette.panelMode || selectedTheme.panelMode : panelMode) === "light"
     readonly property var bundled: bundledPalette(bundledFile.text())
     readonly property bool hasResolvedTheme: Resolved.object(palette) && Resolved.own(palette, "base")
     readonly property var selectedTheme: {
         if (hasResolvedTheme)
             return bundled;
-        if (Resolved.validThemeName(themeName)) {
+        if (Resolved.validThemeName(selectedThemeName)) {
             const userData = Resolved.parseTheme(userThemeFile.text());
             if (userData !== null)
                 return userData;
-            if (themeName !== "catppuccin-mocha") {
-                const pkgData = Resolved.parseTheme(bundledThemeFile.text());
-                if (pkgData !== null)
-                    return pkgData;
-            }
+            if (selectedThemeName === "retro-terminal")
+                return bundled;
+            const pkgData = Resolved.parseTheme(bundledThemeFile.text());
+            if (pkgData !== null)
+                return pkgData;
         }
-        return bundled;
+        return bundledPalette(cieloFile.text());
     }
     readonly property var namedAccents: Resolved.object(palette) && Resolved.object(palette.namedAccents)
         ? palette.namedAccents
@@ -57,18 +61,32 @@ Singleton {
     readonly property bool swayLook: barLook === "swayshell"
     readonly property color barForeground: light && contrast(text, barTint) < 4.5 ? contrastingInk(barTint) : text
     readonly property color barAccent: accent
-    readonly property color barHover: Qt.rgba(text.r, text.g, text.b, 0.15)
-    readonly property color barBackground: light ? Qt.rgba(barTint.r, barTint.g, barTint.b, 1)
-        : background !== null
-        ? Qt.rgba(barTint.r, barTint.g, barTint.b, background.mode === "solid" ? 1 : background.mode === "glass" ? 0.5 : 0)
-        : swayLook ? clear
+    readonly property color barHover: Qt.rgba(barForeground.r, barForeground.g, barForeground.b, 0.15 * barAlpha)
+    readonly property string effectiveBarBackgroundMode: background?.mode === "auto"
+        ? palette.barBackgroundMode || selectedTheme.barBackgroundMode || "solid"
+        : background?.mode ?? "solid"
+    readonly property real barAlpha: background === null ? 1
+        : 1 - transparencyPercent(effectiveBarBackgroundMode, background.transparency) / 100
+    readonly property color barBackground: background !== null || light
+        ? Qt.rgba(barTint.r, barTint.g, barTint.b, barAlpha) : swayLook ? clear
         : Qt.rgba(barTint.r, barTint.g, barTint.b, barTint.a * barOpacity)
-    readonly property real panelAlpha: light ? 1 : (background === null || background.mode === "solid" ? 1 : background.mode === "glass" ? 0.6 : 0.3) * panelOpacity
+    readonly property color barAccentFill: Qt.rgba(accent.r, accent.g, accent.b, barAlpha)
+    readonly property string effectivePanelBackgroundMode: panelBackgroundMode === "auto"
+        ? effectiveBarBackgroundMode : panelBackgroundMode
+    readonly property bool panelBlur: effectivePanelBackgroundMode === "glass" && panelAlpha < 1
+    // Existing panelOpacity values supply a fallback until a level is saved.
+    readonly property real panelAlpha: 1 - transparencyPercent(effectivePanelBackgroundMode, panelTransparency,
+        panelOpacity, true) / 100
     readonly property color panelBackground: Qt.rgba(base.r, base.g, base.b, panelAlpha)
-    // Panel control fills follow panelAlpha (1 in light/solid). accentGlass lifts lower
-    // alphas linearly (0.35 + panelAlpha / 3 -> 0.55 in glass, 0.45 in transparent) for legibility.
+    // Standalone surfaces carry the full opacity of the panel.
     readonly property color surfaceGlass: Qt.rgba(surface.r, surface.g, surface.b, panelAlpha)
-    readonly property color accentGlass: Qt.rgba(accent.r, accent.g, accent.b, panelAlpha >= 1 ? 1 : panelAlpha <= 0 ? 0 : 0.35 + panelAlpha / 3)
+    readonly property color accentGlass: Qt.rgba(accent.r, accent.g, accent.b, panelAlpha)
+    // Inset fills blend over panelBackground. Reusing panelAlpha for both layers
+    // would leave only 4% of the desktop visible at the default glass setting.
+    readonly property real panelInsetAlpha: Math.pow(panelAlpha, 4)
+    readonly property color panelInsetSurface: Qt.rgba(surface.r, surface.g, surface.b, panelInsetAlpha)
+    readonly property color panelInsetAccent: Qt.rgba(accent.r, accent.g, accent.b, panelInsetAlpha)
+    readonly property color panelInsetAccentText: contrastingInk(Qt.tint(base, panelInsetAccent))
     readonly property bool flatBar: barStyle === "plano" || barStyle === "flat" || (barStyle === "islands" && swayLook)
     readonly property int barRadius: barStyle === "gotas" ? Math.floor(barHeight / 2) : radius
     readonly property int barBorderWidth: flatBar ? 0 : borderWidth
@@ -89,6 +107,38 @@ Singleton {
     readonly property string barFontFamily: fontFamily
     readonly property int panelGap: flatBar ? 0 : spacing
 
+    function isPanelInset(item): bool {
+        for (let ancestor = item; ancestor; ancestor = ancestor.parent) {
+            if (ancestor.insetPanelControls === true)
+                return true;
+        }
+        return false;
+    }
+
+    function controlFill(item, accented = false): color {
+        if (isPanelInset(item))
+            return accented ? panelInsetAccent : panelInsetSurface;
+        return accented ? accentGlass : surfaceGlass;
+    }
+
+    function controlAccentText(item): color {
+        return isPanelInset(item) ? panelInsetAccentText : accentText;
+    }
+
+    function transparencyLimit(mode: string, panel: bool): int {
+        if (panel)
+            return mode === "glass" ? 25 : mode === "transparent" ? 32 : 0;
+        return mode === "glass" ? 80 : mode === "transparent" ? 100 : 0;
+    }
+
+    function transparencyPercent(mode, value, legacyOpacity = 1, panel = false) {
+        const defaultPercent = mode === "glass" ? (panel ? 20 : 40)
+            : mode === "transparent" ? (panel ? 28 : 70) : 0;
+        const requested = value === undefined ? 100 - (100 - defaultPercent) * legacyOpacity
+            : value === "auto" ? defaultPercent : value;
+        return Math.min(transparencyLimit(mode, panel), requested);
+    }
+
     readonly property color base: tone("base", light ? white : black)
     readonly property color surface: tone("surface", base)
     readonly property color text: tone("text", light ? black : white)
@@ -105,13 +155,14 @@ Singleton {
     readonly property int borderWidth: shape.borderWidth
     readonly property string rowStyle: shape.rowStyle
     readonly property int spacing: livePalette.spacing ?? palette.spacing ?? selectedTheme.spacing ?? bundled.spacing ?? 8
-    readonly property string fontFamily: livePalette.font || palette.font || selectedTheme.font || "monospace"
+    readonly property string fontFamily: configuredFont || livePalette.font || palette.font || selectedTheme.font || "JetBrainsMono Nerd Font"
     readonly property int bodyFontSize: 13
     readonly property int labelFontSize: 11
     readonly property int glyphMeasureSize: 64
     readonly property int rowHeight: 28
     readonly property int clockPanelWidth: 280
-    readonly property int audioPanelWidth: 340
+    readonly property int audioPanelWidth: 360
+    readonly property int audioPanelMaxHeight: 540
     readonly property int powerPanelWidth: 360
     readonly property int quickSettingsWidth: 390
     readonly property int quickSettingsMaxHeight: 440
@@ -123,6 +174,7 @@ Singleton {
     readonly property int sliderHandleSize: 11
     readonly property real disabledControlOpacity: 0.55
     readonly property int fieldWidth: 200
+    readonly property int lockBoxWidth: Math.round(bodyFontSize * 20)
     // Start menu dimensions follow the body font and the theme's spacing.
     readonly property int menuTextLimit: 160
     readonly property int menuWidth: Math.round(bodyFontSize * 23)
@@ -150,23 +202,30 @@ Singleton {
     // The bundled palette supplies the same defaults and named accents used by Sway.
     FileView {
         id: bundledFile
-        path: Quickshell.shellPath("../themes/catppuccin-mocha.json")
+        path: Quickshell.shellPath("../themes/retro-terminal.json")
         blockLoading: true
         printErrors: false
     }
 
     FileView {
         id: bundledThemeFile
-        path: !theme.hasResolvedTheme && Resolved.validThemeName(theme.themeName) && theme.themeName !== "catppuccin-mocha"
-            ? Quickshell.shellPath("../themes/" + theme.themeName + ".json") : ""
+        path: !theme.hasResolvedTheme && Resolved.validThemeName(theme.selectedThemeName) && theme.selectedThemeName !== "retro-terminal"
+            ? Quickshell.shellPath("../themes/" + theme.selectedThemeName + ".json") : ""
+        blockLoading: true
+        printErrors: false
+    }
+
+    FileView {
+        id: cieloFile
+        path: Quickshell.shellPath("../themes/cielo.json")
         blockLoading: true
         printErrors: false
     }
 
     FileView {
         id: userThemeFile
-        path: !theme.hasResolvedTheme && Resolved.validThemeName(theme.themeName)
-            ? theme.configHome + "/swayshell/themes/" + theme.themeName + ".json" : ""
+        path: !theme.hasResolvedTheme && Resolved.validThemeName(theme.selectedThemeName)
+            ? theme.configHome + "/swayshell/themes/" + theme.selectedThemeName + ".json" : ""
         blockLoading: true
         watchChanges: true
         printErrors: false

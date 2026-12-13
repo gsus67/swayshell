@@ -2,6 +2,7 @@ module qs.core
 singleton Icons 1.0 Icons.qml
 singleton I18n 1.0 I18n.qml
 singleton Theme 1.0 Theme.qml
+singleton PackagedIcons 1.0 PackagedIcons.qml
 BarModule 1.0 BarModule.qml
 Command 1.0 Command.qml
 ModuleHost 1.0 ModuleHost.qml
@@ -14,6 +15,11 @@ SpeedTest 1.0 SpeedTest.qml
 SpeedGauge 1.0 SpeedGauge.qml
 SpeedTestView 1.0 SpeedTestView.qml
 SpeedTestWindow 1.0 SpeedTestWindow.qml
+FirewallService 1.0 FirewallService.qml
+FirewallView 1.0 FirewallView.qml
+FirewallWindow 1.0 FirewallWindow.qml
+LockBox 1.0 LockBox.qml
+LockScreen 1.0 LockScreen.qml
 CpuService 1.0 CpuService.qml
 MemoryService 1.0 MemoryService.qml
 GpuService 1.0 GpuService.qml
@@ -21,6 +27,7 @@ TemperatureService 1.0 TemperatureService.qml
 SensorSource 1.0 SensorSource.qml
 LocalRunner 1.0 LocalRunner.qml
 SysfsService 1.0 SysfsService.qml
+PowerProfilesService 1.0 PowerProfilesService.qml
 BluetoothService 1.0 BluetoothService.qml
 NightlightService 1.0 NightlightService.qml
 PowerService 1.0 PowerService.qml
@@ -30,6 +37,8 @@ ApplicationService 1.0 ApplicationService.qml
 ConfigurationService 1.0 ConfigurationService.qml
 ConfigurationWriterService 1.0 ConfigurationWriterService.qml
 MaintenanceService 1.0 MaintenanceService.qml
+PackageWindow 1.0 PackageWindow.qml
+ExeSavesWindow 1.0 ExeSavesWindow.qml
 KeybindingsService 1.0 KeybindingsService.qml
 SystemInfoService 1.0 SystemInfoService.qml
 WorkspaceService 1.0 WorkspaceService.qml

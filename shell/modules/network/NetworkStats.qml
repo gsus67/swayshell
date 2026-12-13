@@ -7,8 +7,6 @@ Grid {
 
     required property var connection
     property bool speedRunning: false
-    property string downloadSpeedText: ""
-    property string uploadSpeedText: ""
     readonly property alias measurable: measurements.measurable
     readonly property alias ifname: measurements.ifname
     readonly property alias link: measurements.link
@@ -69,6 +67,4 @@ Grid {
     Metric { labelKey: "network.stat_uploaded"; value: measurements.uploadedText }
     Metric { labelKey: "network.stat_address"; value: measurements.address }
     Metric { labelKey: "network.active_gateway"; value: measurements.gateway }
-    Metric { labelKey: "network.stat_download_speed"; value: stats.downloadSpeedText }
-    Metric { labelKey: "network.stat_upload_speed"; value: stats.uploadSpeedText }
 }

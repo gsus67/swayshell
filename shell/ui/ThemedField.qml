@@ -23,7 +23,7 @@ Rectangle {
     implicitWidth: Theme.fieldWidth
     implicitHeight: Theme.rowHeight
     radius: Theme.controlRadius
-    color: Theme.surfaceGlass
+    color: Theme.controlFill(field)
     border.width: Theme.borderWidth
     border.color: field.invalid ? Theme.warning : input.activeFocus ? Theme.accent : Theme.muted
 

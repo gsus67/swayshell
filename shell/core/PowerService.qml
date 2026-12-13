@@ -5,9 +5,10 @@ import "HardwareModel.js" as Model
 
 Item {
     id: service
+    property var lockScreen: null
     readonly property var runners: [systemctl, busctl]
     readonly property alias wallpapers: background
-    readonly property string lockReason: background.lockReason
+    readonly property string lockReason: lockScreen ? "" : background.lockReason
     readonly property bool available: I3.socketPath !== "" || can("lock") || systemctl.exists || can("hibernate")
     readonly property bool busy: runners.some(runner => runner.busy) || background.running
     property string messageKey: ""
@@ -54,7 +55,10 @@ Item {
             return;
         }
         if (action === "lock") {
-            background.run("lock", []);
+            if (lockScreen)
+                lockScreen.lock();
+            else
+                background.run("lock", []);
             return;
         }
         const command = Model.powerCommand(action);
@@ -67,6 +71,13 @@ Item {
         onFinished: (action, message) => {
             if (action === "lock")
                 service.messageKey = message;
+        }
+    }
+    Connections {
+        target: service.lockScreen
+        ignoreUnknownSignals: true
+        function onFallbackFailed(message): void {
+            service.messageKey = message;
         }
     }
     LocalRunner { id: systemctl; executable: "/usr/bin/systemctl"; onFinished: code => service.result(code) }

@@ -66,6 +66,25 @@ assert.deepEqual(combos('exec x\nbindsym $mod+x exec y'), [], 'no variable means
 assert.deepEqual(combos('set $mod Mod4\nbindsym $mod+x exec y\nbindsym'), ['Mod4+x'], 'malformed lines are skipped');
 const ACTIONS = {
     'exec --no-startup-id ~/.local/bin/swayshellctl files': 'files',
+    'exec --no-startup-id ~/.local/bin/swayshellctl startmenu': 'startmenu',
+    'exec --no-startup-id "/opt/local bin/swayshellctl" restart': 'restart',
+    "exec '/usr/bin/swayshellctl' appearance theme cielo": 'appearance',
+    'exec swayshellctl module validate /tmp/local': 'module',
+    'exec swayshellctl list --settings': 'list',
+    'exec swayshellctl enable cpu': 'enable',
+    'exec swayshellctl disable cpu': 'disable',
+    'exec swayshellctl move cpu right': 'move_module',
+    'exec swayshellctl bar-layout left right': 'bar_layout',
+    'exec swayshellctl apply --if-missing': 'apply',
+    'exec swayshellctl set lang es': 'set',
+    'exec swayshellctl doctor': 'doctor',
+    'exec swayshellctl exe-saves-startup': 'exe_saves_startup',
+    'exec swayshellctl constructor': '',
+    'exec --no-startup-id ~/.local/bin/swayshellctl task-manager': 'task_manager',
+    'exec --no-startup-id ~/.local/bin/swayshellctl lock': 'lock',
+    'exec quickshell ipc -p ~/.config/swayshell/app/shell/shell.qml call swayshell lock': 'lock',
+    'exec qs ipc -p /tmp/shell.qml call swayshell lock': 'lock',
+    'exec swaylock -f': 'lock',
     'exec swaynag -t warning -m "Exit?" -B "Yes" "swaymsg exit"': 'exit',
     'splith': 'splith',
     'split h': 'splith',
@@ -92,14 +111,88 @@ const ACTIONS = {
     'border pixel 2': 'border',
     'floating enable': 'floating'
 };
+assert.deepEqual(combos('bindsym Control+Shift+Escape exec ~/.local/bin/swayshellctl task-manager'),
+    ['Control+Shift+Escape']);
+assert.equal(keys.displayCombo('Control+Shift+Escape'), 'Ctrl + Shift + Escape');
 const catalogs = ['es', 'en'].map(lang => JSON.parse(fs.readFileSync(
     path.join(__dirname, '../../i18n', lang + '.json'), 'utf8')));
 for (const [command, action] of Object.entries(ACTIONS)) {
     assert.equal(keys.shortcutAction(command), action, command);
+    if (!action) continue;
     for (const catalog of catalogs) {
         assert.equal(typeof catalog['startmenu.shortcut_' + action], 'string', action);
         assert.ok(catalog['startmenu.shortcut_' + action].length > 0, action);
     }
+}
+
+// The packaged Super shortcuts are one editable row, with a single release
+// binding at the new destination and both originals recovered on restore.
+{
+    const config = fs.readFileSync(path.join(__dirname, '../../config/sway-base.conf'), 'utf8');
+    const {bindings, variables} = keys.parseConfig(config);
+    const pair = keys.startMenuPair(bindings, variables);
+    const menuRows = effective => keys.shortcutRows(effective, pair, variables)
+        .filter(row => row.action === 'startmenu');
+    assert.equal(menuRows(bindings).length, 1);
+    let [row] = menuRows(bindings);
+    assert.equal(row.superAlone, true);
+
+    const clash = keys.planReassign(bindings, row.binding, 'Mod4+e', pair);
+    const existing = keys.planReassign(bindings, bindings.find(binding => binding.combo === 'Mod4+f'), 'Mod4+e');
+    const withExisting = keys.applyOverrides(bindings, [existing], pair);
+    assert.equal(clash.conflicts.length, 0);
+    assert.deepEqual(plain(keys.planReassign(withExisting, row.binding, 'Mod4+e', pair)
+        .conflicts.map(binding => binding.command)), ['fullscreen']);
+
+    const plan = keys.planReassign(bindings, row.binding, 'Control+F6', pair);
+    const groupOverride = keys.upsertOverride([], plan, pair);
+    const rendered = keys.renderOverrides(bindings, groupOverride, pair);
+    assert.match(rendered, /^unbindsym --release Super_L$/m);
+    assert.match(rendered, /^unbindsym --release Super_R$/m);
+    assert.equal(rendered.match(/^bindsym --release Control\+F6 .* startmenu$/gm).length, 1);
+
+    const saved = keys.parseOverrides(rendered);
+    const effective = keys.applyOverrides(bindings, saved, pair);
+    assert.deepEqual(plain(effective.filter(binding => binding.command.endsWith(' startmenu'))
+        .map(binding => binding.combo)), ['Control+F6']);
+    [row] = menuRows(effective);
+    assert.equal(row.superAlone, false);
+    const reset = keys.restoreOverride(saved, row.binding, pair);
+    assert.deepEqual(plain(keys.applyOverrides(bindings, reset.overrides, pair)), plain(bindings));
+}
+
+// A previously saved edit on either physical Super key still belongs to the
+// same row and can be restored or replaced alongside its counterpart.
+{
+    const config = [
+        'bindsym --release Super_L exec swayshellctl startmenu',
+        'bindsym --release Super_R exec --no-startup-id ~/.local/bin/swayshellctl startmenu',
+        'bindsym --release Mod4+x exec swayshellctl startmenu',
+        'mode "resize" {',
+        '    bindsym --release Super_L exec swayshellctl startmenu',
+        '    bindsym --release Super_R exec swayshellctl startmenu',
+        '}',
+    ].join('\n');
+    const {bindings, variables} = keys.parseConfig(config);
+    const pair = keys.startMenuPair(bindings, variables);
+    const old = keys.planReassign(bindings, bindings[0], 'F6');
+    const oldRight = keys.planReassign(bindings, bindings[1], 'F8');
+    const legacy = [old, oldRight];
+    const effective = keys.applyOverrides(bindings, legacy, pair);
+    const rows = keys.shortcutRows(effective, pair, variables);
+    const row = rows.find(item => item.members.length === 2);
+    assert.deepEqual(plain(row.members.map(member => member.combo).sort()), ['F6', 'F8']);
+    assert.deepEqual(plain(rows.filter(item => item !== row).map(item => item.binding.combo)),
+        ['Mod4+x', 'Super_L', 'Super_R']);
+    assert.equal(row.superAlone, false);
+    assert.deepEqual(plain(keys.restoreOverride(legacy, row.binding, pair).overrides), []);
+    const plan = keys.planReassign(effective, row.binding, 'F7', pair);
+    const updated = keys.upsertOverride(legacy, plan, pair);
+    assert.equal(updated.length, 1);
+    assert.match(keys.renderOverrides(bindings, updated, pair), /^bindsym --release F7 exec swayshellctl startmenu$/m);
+
+    const customized = keys.parseConfig(config.replace('Super_R exec --no-startup-id', 'Super_R exec custom'));
+    assert.equal(keys.startMenuPair(customized.bindings, customized.variables).length, 0);
 }
 assert.equal(keys.typedCombo(' Shift + Super + T '), 'Mod4+Shift+t');
 assert.equal(keys.typedCombo('Super+Return'), 'Mod4+Return');

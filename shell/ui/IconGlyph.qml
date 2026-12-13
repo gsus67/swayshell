@@ -7,10 +7,15 @@ Item {
     id: slot
     property string text: ""
     property color color: Theme.text
+    property bool monochrome: false
     property real inkSize: 16
     property real slotSize: 20
     implicitWidth: text ? slotSize : 0
     implicitHeight: text ? slotSize : 0
+
+    // Some fonts render Unicode menu fallbacks with their own colors.
+    layer.enabled: monochrome && !Icons.useNerd && /[\uFE0E\uD83C-\uD83E]/.test(text)
+    layer.effect: IconInk { colorizationColor: slot.color }
 
     TextMetrics {
         id: measure

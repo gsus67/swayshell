@@ -19,9 +19,10 @@ Item {
     readonly property var draftCombo: typedText ? Sway.typedCombo(typedText) : Sway.editedCombo(draftModifiers, draftKey)
     readonly property bool canConfirm: draftCombo !== null
     readonly property var restorePlan: editIndex >= 0 && bindings[editIndex]
-        ? Sway.restoreOverride(overrides, bindings[editIndex]) : null
+        ? Sway.restoreOverride(overrides, bindings[editIndex], superPair) : null
+    readonly property var superPair: Sway.startMenuPair(base, variables)
     // Bindings efectivos: los del config del usuario con las reasignaciones aplicadas.
-    readonly property var bindings: Sway.applyOverrides(base, overrides)
+    readonly property var bindings: Sway.applyOverrides(base, overrides, superPair)
 
     // Config del usuario tal como lo lee Sway (sin nuestras reasignaciones).
     property var base: []
@@ -123,7 +124,7 @@ Item {
             restoreDefault();
             return;
         }
-        const plan = Sway.planReassign(bindings, bindings[editIndex], combo);
+        const plan = Sway.planReassign(bindings, bindings[editIndex], combo, superPair);
         if (!plan.ok)
             return message(plan.error === "same" ? "about.keys.same" : "about.keys.invalid");
         if (plan.conflicts.length > 0) {
@@ -132,14 +133,14 @@ Item {
             return message("about.keys.conflict", {combo: Sway.displayCombo(combo),
                 command: commandLabel(plan.conflicts[0])});
         }
-        saveOverrides(Sway.upsertOverride(overrides, plan));
+        saveOverrides(Sway.upsertOverride(overrides, plan, superPair));
     }
 
     function restoreDefault(): void {
         if (!editable || restorePlan === null) return;
         const plan = restorePlan;
         if (plan.conflicts.length > 0) {
-            const combo = Sway.displayCombo(bindings[editIndex].origin);
+            const combo = Sway.displayCombo(plan.conflicts[0].to);
             editIndex = -1;
             pending = plan;
             message("about.keys.conflict", {combo, command: commandLabel(plan.conflicts[0])});
@@ -152,14 +153,14 @@ Item {
         if (pending === null || !editable) return;
         const plan = pending;
         pending = null;
-        saveOverrides(plan.overrides ?? Sway.upsertOverride(overrides, plan));
+        saveOverrides(plan.overrides ?? Sway.upsertOverride(overrides, plan, superPair));
     }
 
     function saveOverrides(next: var): void {
         lastGood = overrides;
         lastGoodText = fileText;
         pendingOverrides = next;
-        pendingText = Sway.renderOverrides(base, pendingOverrides);
+        pendingText = Sway.renderOverrides(base, pendingOverrides, superPair);
         editIndex = -1;
         saving = true;
         message("about.keys.saving");

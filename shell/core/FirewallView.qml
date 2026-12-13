@@ -1,0 +1,986 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import qs.ui
+
+Item {
+    id: view
+
+    required property var firewall
+    signal closeRequested()
+
+    property int addMode: 0 // 0: port/range, 1: common service
+    property string portText: ""
+    property string protocol: "tcp"
+    property string selectedService: "ssh"
+    property var pendingConfirmation: null
+
+    readonly property bool confirming: pendingConfirmation !== null
+    readonly property bool portValid: Boolean(firewall && firewall.validPortInput(portText))
+    readonly property bool canMutateNow: Boolean(firewall && firewall.available && firewall.canMutate && !firewall.busy)
+    readonly property bool readyToMutate: canMutateNow && !confirming
+    readonly property bool rulesEditable: Boolean(readyToMutate && firewall.active)
+    readonly property bool canConfirmPending: {
+        if (!confirming || !canMutateNow)
+            return false;
+        if (pendingConfirmation.kind === "disable")
+            return Boolean(firewall && firewall.active);
+        if (pendingConfirmation.kind === "policy")
+            return Boolean(firewall && firewall.backend === "ufw");
+        if (pendingConfirmation.kind === "remove")
+            return Boolean(firewall && firewall.active);
+        return false;
+    }
+    readonly property string confirmationText: {
+        if (!pendingConfirmation)
+            return "";
+        if (pendingConfirmation.kind === "disable")
+            return I18n.t("firewall.confirm_disable");
+        if (pendingConfirmation.kind === "policy") {
+            const directionLabel = pendingConfirmation.direction === "outgoing"
+                ? I18n.t("firewall.policy_outgoing") : I18n.t("firewall.policy_incoming");
+            return I18n.t("firewall.confirm_policy", {
+                direction: directionLabel,
+                policy: policyLabel(pendingConfirmation.policy)
+            });
+        }
+        if (pendingConfirmation.kind === "remove")
+            return I18n.t("firewall.confirm_remove", {
+                rule: Theme.plainText(pendingConfirmation.rule ? (pendingConfirmation.rule.target || "") : "", 80)
+            });
+        return "";
+    }
+    readonly property string subtitleText: {
+        if (!firewall)
+            return "";
+        if (firewall.loading)
+            return I18n.t("firewall.loading");
+        if (firewall.busy)
+            return I18n.t("firewall.working");
+        if (firewall.messageKey)
+            return I18n.t(firewall.messageKey);
+        if (firewall.backend === "none")
+            return I18n.t("firewall.none_short");
+        if (firewall.available)
+            return firewall.active ? I18n.t("firewall.state_active") : I18n.t("firewall.state_inactive");
+        return "";
+    }
+    readonly property color subtitleColor: {
+        if (!firewall)
+            return Theme.muted;
+        if (firewall.messageIsError || firewall.backend === "none")
+            return Theme.warning;
+        if (firewall.busy || firewall.messageKey || firewall.active)
+            return Theme.accent;
+        return Theme.muted;
+    }
+
+    implicitWidth: 720
+    implicitHeight: content.implicitHeight + 2 * Theme.spacing
+
+    onCanMutateNowChanged: {
+        if (!canMutateNow && pendingConfirmation !== null)
+            pendingConfirmation = null;
+    }
+
+    Keys.forwardTo: confirming ? [confirmation.focusedButton] : []
+    Keys.onEscapePressed: event => {
+        event.accepted = confirming;
+        if (event.accepted && !event.isAutoRepeat)
+            cancelConfirmation();
+    }
+
+    function policyLabel(policy: string): string {
+        switch (policy) {
+        case "allow": return I18n.t("firewall.policy_allow");
+        case "deny": return I18n.t("firewall.policy_deny");
+        case "reject": return I18n.t("firewall.policy_reject");
+        case "limit": return I18n.t("firewall.policy_limit");
+        case "disabled": return I18n.t("firewall.policy_disabled");
+        default: return policy;
+        }
+    }
+
+    function ruleKindLabel(kind: string): string {
+        switch (kind) {
+        case "service": return I18n.t("firewall.kind_service");
+        case "port": return I18n.t("firewall.kind_port");
+        case "rich": return I18n.t("firewall.kind_rich");
+        case "policy": case "target": case "interface": case "source": case "protocol":
+        case "forward-port": case "source-port": case "icmp-block": case "forward":
+        case "masquerade": case "icmp-block-inversion":
+            return I18n.t("firewall.kind_" + kind);
+        default: return I18n.t("firewall.kind_rule");
+        }
+    }
+
+    function ruleActionLabel(action: string, direction: string): string {
+        const dir = direction === "out" ? I18n.t("firewall.dir_out")
+            : direction === "in" ? I18n.t("firewall.dir_in")
+            : direction === "fwd" ? I18n.t("firewall.dir_fwd") : "";
+        const verb = action === "rule" ? "" : policyLabel(action);
+        return [verb, dir].filter(Boolean).join(" · ");
+    }
+
+    function submitPort(): void {
+        if (rulesEditable && portValid)
+            firewall.addPort(portText, protocol);
+    }
+
+    Connections {
+        target: view.firewall
+        ignoreUnknownSignals: true
+        function onPortAdded(port, protocol) {
+            if (view.portText.trim() === port && view.protocol === protocol)
+                view.portText = "";
+        }
+    }
+
+    function armConfirmation(action: var): void {
+        if (!readyToMutate || !action)
+            return;
+        pendingConfirmation = action;
+    }
+
+    function cancelConfirmation(): void {
+        pendingConfirmation = null;
+    }
+
+    function confirmPending(): void {
+        if (!canConfirmPending)
+            return;
+        const action = pendingConfirmation;
+        pendingConfirmation = null;
+        if (action.kind === "disable")
+            firewall.setEnabled(false);
+        else if (action.kind === "policy")
+            firewall.setPolicy(action.direction, action.policy);
+        else if (action.kind === "remove")
+            firewall.removeRule(action.rule);
+    }
+
+    component Card: Rectangle {
+        radius: Theme.controlRadius
+        color: Theme.surfaceGlass
+        border.width: Theme.borderWidth
+        border.color: Theme.muted
+    }
+
+    component SectionHeading: Text {
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        color: Theme.muted
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.labelFontSize
+        font.bold: true
+        font.capitalization: Font.AllUppercase
+    }
+
+    component PolicyRow: Item {
+        id: policyRow
+        required property string heading
+        required property string direction
+        required property string currentPolicy
+
+        implicitHeight: Math.max(policyLabelText.implicitHeight, policyButtons.implicitHeight)
+
+        Text {
+            id: policyLabelText
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.min(implicitWidth, parent.width * 0.38)
+            text: Theme.plainText(policyRow.heading, 48)
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            color: Theme.text
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.bodyFontSize
+        }
+
+        Row {
+            id: policyButtons
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Theme.menuRowSpacing / 2
+
+            Repeater {
+                model: ["allow", "deny", "reject"]
+                IconButton {
+                    id: policyButton
+                    required property string modelData
+                    objectName: "firewallPolicy_" + policyRow.direction + "_" + modelData
+                    label: view.policyLabel(modelData)
+                    labelFontSize: Theme.labelFontSize
+                    highlighted: policyRow.currentPolicy === modelData
+                    color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
+                    interactive: view.readyToMutate && policyRow.currentPolicy !== modelData
+                    opacity: interactive || highlighted ? 1 : Theme.disabledControlOpacity
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.checkable: true
+                    Accessible.checked: highlighted
+                    onClicked: if (policyButton.interactive) {
+                        view.armConfirmation({
+                            kind: "policy",
+                            direction: policyRow.direction,
+                            policy: policyButton.modelData
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    Column {
+        id: content
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: Theme.spacing
+        spacing: Theme.spacing * 1.5
+
+        // Header: icon, title, backend tag, status line, and action buttons.
+        Item {
+            width: parent.width
+            implicitHeight: Math.max(headerTitles.implicitHeight, headerActions.implicitHeight)
+
+            Row {
+                id: headerTitles
+                anchors.left: parent.left
+                anchors.right: headerActions.left
+                anchors.rightMargin: Theme.spacing
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.spacing
+
+                IconGlyph {
+                    id: leadIcon
+                    anchors.verticalCenter: parent.verticalCenter
+                    slotSize: Theme.menuDetailHeight
+                    inkSize: Math.round(slotSize * 0.65)
+                    text: Icons.glyph("firewall")
+                    color: view.firewall && view.firewall.active ? Theme.accent : Theme.muted
+                }
+
+                Column {
+                    width: Math.max(0, parent.width - leadIcon.implicitWidth - parent.spacing)
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 2
+
+                    Row {
+                        width: parent.width
+                        spacing: Theme.spacing
+
+                        Text {
+                            id: titleHeading
+                            text: I18n.t("firewall.title")
+                            textFormat: Text.PlainText
+                            color: Theme.text
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.bodyFontSize + 5
+                            font.bold: true
+                        }
+                        Text {
+                            anchors.baseline: titleHeading.baseline
+                            visible: text !== ""
+                            text: view.firewall && view.firewall.available ? view.firewall.backend : ""
+                            textFormat: Text.PlainText
+                            color: Theme.muted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.bodyFontSize
+                        }
+                    }
+
+                    Text {
+                        width: parent.width
+                        text: view.subtitleText
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: view.subtitleColor
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.labelFontSize
+                    }
+                }
+            }
+
+            Row {
+                id: headerActions
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.menuRowSpacing
+
+                IconButton {
+                    visible: Boolean(view.firewall && view.firewall.backend === "firewalld" && view.firewall.active)
+                    icon: Icons.glyph("apply")
+                    label: I18n.t("firewall.save_permanent")
+                    interactive: view.readyToMutate
+                    color: Theme.surfaceGlass
+                    opacity: interactive ? 1 : Theme.disabledControlOpacity
+                    onClicked: view.firewall.savePermanent()
+                }
+                IconButton {
+                    id: reloadButton
+                    objectName: "firewallReload"
+                    icon: Icons.glyph("update")
+                    label: I18n.t("firewall.reload")
+                    interactive: Boolean(view.firewall && !view.firewall.busy)
+                    color: Theme.surfaceGlass
+                    opacity: interactive ? 1 : Theme.disabledControlOpacity
+                    onClicked: view.firewall.refresh()
+                }
+                IconButton {
+                    id: closeButton
+                    objectName: "firewallClose"
+                    icon: Icons.glyph("discard")
+                    label: I18n.t("firewall.close")
+                    color: Theme.surfaceGlass
+                    onClicked: view.closeRequested()
+                }
+            }
+        }
+
+        // Confirmation prompt for disabling the firewall, changing default policy, or removing a rule.
+        Card {
+            id: confirmationCard
+            objectName: "firewallConfirmation"
+            width: parent.width
+            visible: view.confirming
+            border.color: Theme.warning
+            implicitHeight: confirmationColumn.implicitHeight + 2 * Theme.spacing
+
+            Column {
+                id: confirmationColumn
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Theme.spacing
+                spacing: Theme.spacing
+
+                Row {
+                    width: parent.width
+                    spacing: Theme.spacing
+
+                    IconGlyph {
+                        id: confirmWarnIcon
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Icons.glyph("warning")
+                        color: Theme.warning
+                    }
+                    Text {
+                        id: confirmationLabel
+                        objectName: "firewallConfirmationText"
+                        width: Math.max(0, parent.width - confirmWarnIcon.implicitWidth - parent.spacing)
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: view.confirmationText
+                        textFormat: Text.PlainText
+                        wrapMode: Text.WordWrap
+                        color: Theme.text
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.bodyFontSize
+                    }
+                }
+
+                Item {
+                    width: parent.width
+                    implicitHeight: confirmation.implicitHeight
+
+                    ConfirmationButtons {
+                        id: confirmation
+                        objectName: "firewallConfirmationButtons"
+                        anchors.right: parent.right
+                        active: view.confirming
+                        canConfirm: view.canConfirmPending
+                        onCanceled: view.cancelConfirmation()
+                        onConfirmed: view.confirmPending()
+                    }
+                }
+            }
+        }
+
+        // Missing backend notice (never installs anything automatically).
+        Card {
+            width: parent.width
+            visible: Boolean(view.firewall && view.firewall.backend === "none")
+            implicitHeight: missingColumn.implicitHeight + 2 * Theme.spacing
+
+            Column {
+                id: missingColumn
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Theme.spacing
+                spacing: Theme.spacing
+
+                Row {
+                    width: parent.width
+                    spacing: Theme.spacing
+
+                    IconGlyph {
+                        id: warnIcon
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Icons.glyph("warning")
+                        color: Theme.warning
+                    }
+                    Text {
+                        width: Math.max(0, parent.width - warnIcon.implicitWidth - parent.spacing)
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: I18n.t("firewall.none_title")
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: Theme.text
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.bodyFontSize
+                        font.bold: true
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    text: I18n.t("firewall.none_description")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                }
+
+                Rectangle {
+                    width: parent.width
+                    visible: Boolean(view.firewall && view.firewall.installHint)
+                    implicitHeight: commandText.implicitHeight + Theme.spacing
+                    radius: Theme.controlRadius
+                    color: Theme.panelBackground
+                    border.width: Theme.borderWidth
+                    border.color: Theme.muted
+
+                    TextEdit {
+                        id: commandText
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.margins: Theme.spacing / 2
+                        readOnly: true
+                        selectByMouse: true
+                        wrapMode: TextEdit.WrapAnywhere
+                        text: view.firewall ? Theme.plainText(view.firewall.installHint, 200) : ""
+                        color: Theme.text
+                        selectionColor: Theme.accent
+                        selectedTextColor: Theme.accentText
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.labelFontSize
+                    }
+                }
+
+                IconButton {
+                    visible: Boolean(view.firewall && view.firewall.canOpenTerminal)
+                    icon: Icons.glyph("aur")
+                    label: I18n.t("firewall.open_terminal")
+                    highlighted: true
+                    color: Theme.accentGlass
+                    onClicked: view.firewall.openTerminal()
+                }
+            }
+        }
+
+        // Status & default policy / zone card.
+        Card {
+            width: parent.width
+            visible: Boolean(view.firewall && view.firewall.available)
+            implicitHeight: statusColumn.implicitHeight + 2 * Theme.spacing
+
+            Column {
+                id: statusColumn
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Theme.spacing
+                spacing: Theme.spacing
+
+                SectionHeading {
+                    width: parent.width
+                    text: I18n.t("firewall.section_status")
+                }
+
+                ListRow {
+                    id: statusToggle
+                    objectName: "firewallStatusToggle"
+                    width: parent.width
+                    icon: Icons.glyph("firewall")
+                    label: I18n.t("firewall.status")
+                    detail: view.firewall && view.firewall.active ? I18n.t("common.on") : I18n.t("common.off")
+                    switchVisible: true
+                    switchChecked: Boolean(view.firewall && view.firewall.active)
+                    switchInteractive: view.readyToMutate
+                    onSwitchRequested: if (statusToggle.switchInteractive) {
+                        if (view.firewall.active)
+                            view.armConfirmation({kind: "disable"});
+                        else
+                            view.firewall.setEnabled(true);
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    visible: Boolean(view.firewall && !view.firewall.canMutate && !view.firewall.busy)
+                    text: I18n.t("firewall.pkexec_missing")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.warning
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                }
+
+                Text {
+                    width: parent.width
+                    visible: Boolean(view.firewall && view.firewall.messageKey === "firewall.polkit_agent_missing")
+                    text: I18n.t("firewall.polkit_agent_missing")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.warning
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                }
+
+                IconButton {
+                    visible: Boolean(view.firewall && view.firewall.canOpenTerminal
+                        && view.firewall.authRetry && view.firewall.authRetry.length)
+                    label: I18n.t("firewall.auth_terminal")
+                    interactive: view.readyToMutate
+                    onClicked: if (interactive) view.firewall.retryInTerminal()
+                }
+
+                // UFW default incoming / outgoing policies.
+                Column {
+                    width: parent.width
+                    visible: Boolean(view.firewall && view.firewall.backend === "ufw")
+                    spacing: Theme.menuRowSpacing
+
+                    SectionHeading {
+                        width: parent.width
+                        text: I18n.t("firewall.section_policy")
+                    }
+
+                    PolicyRow {
+                        width: parent.width
+                        heading: I18n.t("firewall.policy_incoming")
+                        direction: "incoming"
+                        currentPolicy: view.firewall ? view.firewall.incoming : ""
+                    }
+
+                    PolicyRow {
+                        width: parent.width
+                        heading: I18n.t("firewall.policy_outgoing")
+                        direction: "outgoing"
+                        currentPolicy: view.firewall ? view.firewall.outgoing : ""
+                    }
+                }
+
+                // firewalld zone selector.
+                Column {
+                    width: parent.width
+                    visible: Boolean(view.firewall && view.firewall.backend === "firewalld"
+                        && view.firewall.active && view.firewall.zones.length > 0)
+                    spacing: Theme.menuRowSpacing
+
+                    SectionHeading {
+                        width: parent.width
+                        text: I18n.t("firewall.zone")
+                    }
+
+                    Flow {
+                        width: parent.width
+                        spacing: Theme.menuRowSpacing
+
+                        Repeater {
+                            model: view.firewall ? view.firewall.zones : []
+                            IconButton {
+                                required property string modelData
+                                label: Theme.plainText(modelData, 32)
+                                labelFontSize: Theme.labelFontSize
+                                highlighted: view.firewall && view.firewall.zone === modelData
+                                color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
+                                interactive: view.readyToMutate && !highlighted
+                                opacity: interactive || highlighted ? 1 : Theme.disabledControlOpacity
+                                onClicked: view.firewall.setZone(modelData)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Add port / range or common service card.
+        Card {
+            width: parent.width
+            visible: Boolean(view.firewall && view.firewall.available)
+            implicitHeight: addColumn.implicitHeight + 2 * Theme.spacing
+
+            Column {
+                id: addColumn
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Theme.spacing
+                spacing: Theme.spacing
+
+                SectionHeading {
+                    width: parent.width
+                    text: I18n.t("firewall.section_add")
+                }
+
+                Text {
+                    width: parent.width
+                    visible: Boolean(view.firewall && !view.firewall.active && !view.firewall.loading)
+                    text: I18n.t("firewall.activate_to_edit")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                }
+
+                IconButton {
+                    objectName: "firewallActivate"
+                    visible: Boolean(view.firewall && !view.firewall.active && view.firewall.canMutate && !view.firewall.loading)
+                    label: I18n.t("firewall.activate")
+                    interactive: view.readyToMutate
+                    highlighted: interactive
+                    onClicked: if (interactive) view.firewall.setEnabled(true)
+                }
+
+                Column {
+                    width: parent.width
+                    spacing: Theme.menuRowSpacing
+                    visible: Boolean(view.firewall && view.firewall.active && view.firewall.canMutate)
+
+                Text {
+                    width: parent.width
+                    visible: Boolean(view.firewall && view.firewall.ruleZones && view.firewall.ruleZones.length > 1)
+                    text: I18n.t("firewall.rule_zone")
+                    textFormat: Text.PlainText
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                }
+
+                Flow {
+                    width: parent.width
+                    spacing: Theme.menuRowSpacing
+                    visible: Boolean(view.firewall && view.firewall.ruleZones && view.firewall.ruleZones.length > 1)
+                    Repeater {
+                        model: view.firewall ? view.firewall.ruleZones || [] : []
+                        IconButton {
+                            required property string modelData
+                            label: Theme.plainText(modelData, 64)
+                            highlighted: view.firewall.ruleZone === modelData
+                            interactive: view.rulesEditable && !highlighted
+                            onClicked: view.firewall.ruleZone = modelData
+                        }
+                    }
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: Theme.menuRowSpacing
+
+                    IconButton {
+                        label: I18n.t("firewall.mode_port")
+                        labelFontSize: Theme.labelFontSize
+                        highlighted: view.addMode === 0
+                        color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
+                        onClicked: view.addMode = 0
+                    }
+                    IconButton {
+                        label: I18n.t("firewall.mode_service")
+                        labelFontSize: Theme.labelFontSize
+                        highlighted: view.addMode === 1
+                        color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
+                        onClicked: view.addMode = 1
+                    }
+                }
+
+                // Port or range form.
+                Column {
+                    width: parent.width
+                    visible: view.addMode === 0
+                    spacing: Theme.menuRowSpacing
+
+                    Row {
+                        width: parent.width
+                        spacing: Theme.menuRowSpacing
+
+                        ThemedField {
+                            id: portField
+                            objectName: "firewallPortField"
+                            width: Math.max(140, parent.width - protoRow.implicitWidth - addPortButton.implicitWidth - 2 * parent.spacing)
+                            text: view.portText
+                            placeholder: I18n.t("firewall.port_placeholder")
+                            maximumLength: 15
+                            invalid: view.portText.trim() !== "" && !view.portValid
+                            onEdited: value => view.portText = value
+                            onAccepted: view.submitPort()
+                        }
+
+                        Row {
+                            id: protoRow
+                            spacing: Theme.menuRowSpacing / 2
+
+                            Repeater {
+                                model: ["tcp", "udp"]
+                                IconButton {
+                                    required property string modelData
+                                    label: modelData.toUpperCase()
+                                    labelFontSize: Theme.labelFontSize
+                                    highlighted: view.protocol === modelData
+                                    color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
+                                    onClicked: view.protocol = modelData
+                                }
+                            }
+                        }
+
+                        IconButton {
+                            id: addPortButton
+                            objectName: "firewallAddPort"
+                            icon: Icons.glyph("install")
+                            label: I18n.t("firewall.open_port")
+                            interactive: view.rulesEditable && view.portValid
+                            highlighted: interactive
+                            color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
+                            opacity: interactive ? 1 : Theme.disabledControlOpacity
+                            onClicked: view.submitPort()
+                        }
+                    }
+
+                    Text {
+                        width: parent.width
+                        visible: view.portText.trim() !== "" && !view.portValid
+                        text: I18n.t("firewall.port_invalid")
+                        textFormat: Text.PlainText
+                        wrapMode: Text.WordWrap
+                        color: Theme.warning
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.labelFontSize
+                    }
+                }
+
+                // Common services selector.
+                Column {
+                    width: parent.width
+                    visible: view.addMode === 1
+                    spacing: Theme.menuRowSpacing
+
+                    Flow {
+                        width: parent.width
+                        spacing: Theme.menuRowSpacing
+
+                        Repeater {
+                            model: view.firewall ? view.firewall.commonServices : []
+                            IconButton {
+                                required property var modelData
+                                label: Theme.plainText(modelData.label + " (" + modelData.port + ")", 40)
+                                labelFontSize: Theme.labelFontSize
+                                highlighted: view.selectedService === modelData.id
+                                color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
+                                onClicked: view.selectedService = modelData.id
+                            }
+                        }
+                    }
+
+                    IconButton {
+                        objectName: "firewallAddService"
+                        icon: Icons.glyph("install")
+                        label: I18n.t("firewall.open_service")
+                        interactive: view.rulesEditable && view.selectedService !== ""
+                        highlighted: interactive
+                        color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
+                        opacity: interactive ? 1 : Theme.disabledControlOpacity
+                        onClicked: if (interactive) view.firewall.addService(view.selectedService)
+                    }
+                }
+                }
+            }
+        }
+
+        // Open rules / services / ports list card.
+        Card {
+            width: parent.width
+            visible: Boolean(view.firewall && view.firewall.available)
+            implicitHeight: rulesColumn.implicitHeight + 2 * Theme.spacing
+
+            Column {
+                id: rulesColumn
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Theme.spacing
+                spacing: Theme.menuRowSpacing
+
+                Item {
+                    width: parent.width
+                    implicitHeight: Math.max(rulesHeading.implicitHeight, rulesCount.implicitHeight)
+
+                    SectionHeading {
+                        id: rulesHeading
+                        anchors.left: parent.left
+                        anchors.right: rulesCount.left
+                        anchors.rightMargin: Theme.spacing
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: I18n.t("firewall.rules_title")
+                    }
+                    Text {
+                        id: rulesCount
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: Boolean(view.firewall && view.firewall.rulesLoaded)
+                        text: view.firewall ? String(view.firewall.rules.length) : "0"
+                        textFormat: Text.PlainText
+                        color: Theme.muted
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.labelFontSize
+                    }
+                }
+
+                // Prompt to authorize listing rules when rootless read cannot access them (e.g. UFW).
+                Column {
+                    width: parent.width
+                    visible: Boolean(view.firewall && view.firewall.needsAuth)
+                    spacing: Theme.menuRowSpacing
+
+                    Text {
+                        width: parent.width
+                        text: I18n.t("firewall.rules_auth_hint")
+                        textFormat: Text.PlainText
+                        wrapMode: Text.WordWrap
+                        color: Theme.muted
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.labelFontSize
+                    }
+
+                    IconButton {
+                        objectName: "firewallLoadRules"
+                        icon: Icons.glyph("locked")
+                        label: I18n.t("firewall.load_rules")
+                        visible: Boolean(view.firewall && view.firewall.canMutate)
+                        interactive: view.readyToMutate
+                        highlighted: interactive
+                        color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
+                        opacity: interactive ? 1 : Theme.disabledControlOpacity
+                        onClicked: view.firewall.refreshPrivileged()
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    visible: Boolean(view.firewall && view.firewall.rulesLoaded && view.firewall.rules.length === 0)
+                    text: I18n.t("firewall.no_rules")
+                    textFormat: Text.PlainText
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                }
+
+                Repeater {
+                    model: view.firewall ? view.firewall.rules : []
+
+                    Rectangle {
+                        id: ruleCard
+                        required property var modelData
+                        width: rulesColumn.width
+                        implicitHeight: Math.max(Theme.rowHeight, ruleRow.implicitHeight + Theme.menuRowSpacing)
+                        radius: Theme.controlRadius
+                        color: Theme.panelBackground
+                        border.width: Theme.borderWidth
+                        border.color: Theme.muted
+
+                        Item {
+                            id: ruleRow
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.leftMargin: Theme.spacing
+                            anchors.rightMargin: Theme.menuRowSpacing
+                            implicitHeight: Math.max(ruleInfo.implicitHeight, removeButton.implicitHeight)
+
+                            Column {
+                                id: ruleInfo
+                                anchors.left: parent.left
+                                anchors.right: removeButton.visible ? removeButton.left : parent.right
+                                anchors.rightMargin: Theme.spacing
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 2
+
+                                Row {
+                                    width: parent.width
+                                    spacing: Theme.spacing
+
+                                    Text {
+                                        id: kindText
+                                        text: view.ruleKindLabel(ruleCard.modelData.kind || "")
+                                        textFormat: Text.PlainText
+                                        color: Theme.accent
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Theme.labelFontSize
+                                        font.bold: true
+                                        font.capitalization: Font.AllUppercase
+                                    }
+                                    Text {
+                                        width: Math.max(0, parent.width - kindText.implicitWidth - parent.spacing)
+                                        text: Theme.plainText(ruleCard.modelData.target || "", 2048)
+                                        textFormat: Text.PlainText
+                                        wrapMode: Text.Wrap
+                                        color: Theme.text
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Theme.bodyFontSize
+                                    }
+                                }
+
+                                Text {
+                                    width: parent.width
+                                    visible: text !== ""
+                                    text: {
+                                        const parts = [];
+                                        if (ruleCard.modelData.system)
+                                            parts.push(I18n.t("firewall.system_rule"));
+                                        else if (!ruleCard.modelData.removable)
+                                            parts.push(I18n.t("firewall.read_only"));
+                                        if (ruleCard.modelData.zone)
+                                            parts.push(Theme.plainText(ruleCard.modelData.zone, 64));
+                                        const actionText = view.ruleActionLabel(ruleCard.modelData.action || "", ruleCard.modelData.direction || "");
+                                        if (actionText)
+                                            parts.push(actionText);
+                                        if (ruleCard.modelData.from)
+                                            parts.push(Theme.plainText(ruleCard.modelData.from, 120));
+                                        if (ruleCard.modelData.families)
+                                            parts.push(Theme.plainText(ruleCard.modelData.families, 24));
+                                        if (ruleCard.modelData.comment)
+                                            parts.push(Theme.plainText(ruleCard.modelData.comment, 160));
+                                        return parts.join(" · ");
+                                    }
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.Wrap
+                                    color: Theme.muted
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.labelFontSize
+                                }
+                            }
+
+                            IconButton {
+                                id: removeButton
+                                objectName: "firewallRemoveRule"
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: Boolean(ruleCard.modelData.removable && !ruleCard.modelData.system)
+                                icon: Icons.glyph("trash")
+                                label: I18n.t("firewall.remove")
+                                labelFontSize: Theme.labelFontSize
+                                interactive: view.rulesEditable
+                                color: Theme.surfaceGlass
+                                opacity: interactive ? 1 : Theme.disabledControlOpacity
+                                onClicked: if (removeButton.interactive) {
+                                    view.armConfirmation({kind: "remove", rule: ruleCard.modelData});
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

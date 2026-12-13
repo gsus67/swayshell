@@ -25,21 +25,27 @@ class HardwareTests(unittest.TestCase):
         self.assertEqual(errors, {})
         defaults = json.loads((ROOT / "config/config.default.json").read_text())
         for name in MODULES:
-            self.assertEqual(defaults["modules"][name]["enabled"], name in {"battery", "bluetooth"})
+            self.assertEqual(defaults["modules"][name]["enabled"],
+                             name in {"battery", "brightness", "bluetooth", "nightlight"})
             self.assertFalse(manifests[name]["defaultEnabled"])
             settings = manifests[name]["settings"]
             cases = [(None, None, True)]
             for key, rule in settings.items():
-                for value in (rule["min"], rule["max"], rule["min"] - 1, rule["max"] + 1, True, "10", 1.5):
-                    valid = type(value) is int and rule["min"] <= value <= rule["max"]
-                    cases.append((key, value, valid))
+                if rule["type"] == "bool":
+                    for value in (True, False, 1, 0, "true", None):
+                        cases.append((key, value, type(value) is bool))
+                else:
+                    for value in (rule["min"], rule["max"], rule["min"] - 1, rule["max"] + 1, True, "10", 1.5):
+                        valid = type(value) is int and rule["min"] <= value <= rule["max"]
+                        cases.append((key, value, valid))
             for key, value, valid in cases:
                 config = validate_config({"modules": {name: {"enabled": True,
                     "settings": {} if key is None else {key: value}}}}, defaults)
                 runtime, report = resolve(config, manifests, errors, {})
                 self.assertEqual(name in runtime["modules"], valid, (name, key, value, report))
                 if valid:
-                    self.assertIn([name], runtime["layout"]["right"])
+                    expected_section = "center" if name in {"brightness", "nightlight"} else "right"
+                    self.assertIn([name], runtime["layout"][expected_section])
                     self.assertTrue(runtime["modules"][name]["panel"].endswith("/Panel.qml"))
 
     def test_services_do_not_shadow_item_properties(self):
@@ -160,6 +166,8 @@ ShellRoot {
             console.log("WRITE_ERROR " + (brightness.message !== "" && brightness.nextWrite > Date.now()));
             brightness.adjust(-1);
             console.log("RETRY_MESSAGE " + (brightness.message !== ""));
+            brightness.nextWrite = 0;
+            brightness.change(72);
             Qt.quit();
         }
     }
@@ -167,8 +175,196 @@ ShellRoot {
 ''', prepare)
         self.assertIn("WRITE_ERROR true", output)
         self.assertIn("RETRY_MESSAGE true", output)
-        self.assertEqual(output.count("ARGS "), 1)
-        self.assertIn("--min-value=1", output)
+        self.assertEqual(output.count("ARGS "), 2)
+        self.assertIn("ARGS --device intel_backlight --min-value=1 set 5%-", output)
+        self.assertIn("ARGS --device intel_backlight --min-value=1 set 72%", output)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_brightness_icon_slider_and_missing_device(self):
+        output = self.run_qml('''
+import QtQuick
+import QtTest
+import Quickshell
+import qs.core
+import qs.modules.brightness as Brightness
+
+ShellRoot {
+    id: root
+    readonly property var services: ({brightness: backlight})
+    QtObject {
+        id: backlight
+        property bool available: true
+        property bool writable: true
+        property bool writing: false
+        property bool reject: false
+        property int percent: 50
+        property int writes: 0
+        function change(value) {
+            writes++;
+            if (reject)
+                return false;
+            percent = value;
+            return true;
+        }
+    }
+
+    FloatingWindow {
+        id: window
+        implicitWidth: 400
+        implicitHeight: 100
+        TestEvent { id: event }
+        Brightness.Panel {
+            id: panel
+            settings: ({})
+            screen: null
+            services: root.services
+        }
+        ModuleHost {
+            id: host
+            y: 60
+            height: implicitHeight
+            services: root.services
+            screen: null
+            entry: ({id: "brightness", widget: Qt.resolvedUrl("modules/brightness/Widget.qml"),
+                panel: Qt.resolvedUrl("modules/brightness/Panel.qml"), settings: {}})
+        }
+    }
+
+    Timer {
+        interval: 100
+        repeat: true
+        running: true
+        onTriggered: {
+            if (!host.contractValid)
+                return;
+            const widget = host.widget;
+            Theme.iconSet = "unicode";
+            const icons = [33, 34, 66, 67].map(level => {
+                backlight.percent = level;
+                return widget.icon;
+            });
+            console.log("ICONS " + JSON.stringify(icons));
+            backlight.percent = 50;
+            const title = panel.children[0].children[0];
+            const slider = panel.children[0].children[1];
+            console.log("PANEL " + JSON.stringify([title.text, slider.from, slider.to, slider.value,
+                title.y + title.height <= slider.y && slider.y + slider.height < panel.implicitHeight,
+                title.Accessible.role === Accessible.Heading,
+                slider.Accessible.name === I18n.t("quicksettings.brightness_accessible")]));
+            const y = slider.height / 2;
+            event.mousePress(slider, slider.width / 2, y, Qt.LeftButton, 0, 0);
+            event.mouseMove(slider, slider.width * 0.8, y, 0, Qt.LeftButton, 0);
+            console.log("DRAG " + JSON.stringify([slider.pressed, backlight.writes]));
+            event.mouseRelease(slider, slider.width * 0.8, y, Qt.LeftButton, 0, 0);
+            console.log("RELEASE " + JSON.stringify([backlight.writes, backlight.percent, slider.value]));
+            slider.forceActiveFocus();
+            event.keyClick(Qt.Key_Right, 0, 0);
+            console.log("KEY " + JSON.stringify([backlight.writes, backlight.percent, slider.value]));
+            backlight.reject = true;
+            event.keyClick(Qt.Key_Right, 0, 0);
+            console.log("REJECT " + JSON.stringify([backlight.writes, backlight.percent, slider.value]));
+            backlight.writable = false;
+            console.log("READONLY " + JSON.stringify([host.wanted, slider.enabled]));
+            backlight.available = false;
+            console.log("ABSENT " + JSON.stringify([host.wanted, slider.enabled]));
+            stop();
+            Qt.quit();
+        }
+    }
+}
+''')
+        def data(label):
+            return json.loads(next(line.split(label + " ", 1)[1] for line in output.splitlines()
+                                   if label + " " in line))
+
+        low, middle, middle_again, high = data("ICONS")
+        self.assertEqual(middle, middle_again)
+        self.assertEqual(len({low, middle, high}), 3)
+        self.assertEqual(data("PANEL"), ["Brillo", 1, 100, 50, True, True, True])
+        self.assertEqual(data("DRAG"), [True, 0])
+        writes, brightness, slider = data("RELEASE")
+        self.assertEqual(writes, 1)
+        self.assertGreater(brightness, 70)
+        self.assertEqual(slider, brightness)
+        self.assertEqual(data("KEY"), [2, brightness + 1, brightness + 1])
+        self.assertEqual(data("REJECT"), [3, brightness + 1, brightness + 1])
+        self.assertEqual(data("READONLY"), [True, False])
+        self.assertEqual(data("ABSENT"), [False, False])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_nightlight_slider_changes_service_only_on_release(self):
+        def prepare(root):
+            mock = root / "mock"
+            mock.mkdir()
+            tool = root / "test-wlsunset"
+            tool.write_text("#!/usr/bin/python3\nimport time\ntime.sleep(30)\n")
+            tool.chmod(0o700)
+            for name in ("NightlightService.qml", "HardwareModel.js"):
+                source = (ROOT / "shell/core" / name).read_text()
+                (mock / name).write_text(source.replace('"/usr/bin/wlsunset"', json.dumps(str(tool))))
+            (mock / "LocalRunner.qml").symlink_to(ROOT / "shell/core/LocalRunner.qml")
+
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock" as Mock
+ShellRoot {
+    Mock.NightlightService { id: nightlight; settings: ({temperature: 4375}) }
+    Loader {
+        id: panel
+        Component.onCompleted: setSource("modules/nightlight/Panel.qml", {
+            settings: {temperature: 4375}, screen: null, services: {nightlight: nightlight}})
+    }
+    Timer {
+        interval: 50; repeat: true; running: true
+        property int phase: 0
+        function find(item) {
+            if (item.objectName === "nightlightTemperature") return item;
+            for (const child of item.children) {
+                const slider = find(child);
+                if (slider) return slider;
+            }
+            return null;
+        }
+        onTriggered: {
+            if (!nightlight.available || !panel.item) return;
+            const slider = find(panel.item);
+            if (!slider) { console.log("SLIDER_MISSING"); Qt.quit(); return; }
+            if (phase === 0) {
+                console.log("PANEL " + JSON.stringify([panel.item.implicitWidth, panel.item.implicitHeight,
+                    slider.from, slider.to, slider.value]));
+                nightlight.toggle();
+            } else if (phase === 1 && nightlight.active) {
+                slider.pressed = true;
+                slider.value = 5200;
+                slider.moved();
+                console.log("DRAG " + nightlight.targetTemperature);
+                slider.pressed = false;
+                console.log("RELEASE " + nightlight.targetTemperature);
+            } else if (phase === 2 && nightlight.active && !nightlight.restartPending) {
+                console.log("RESTARTED " + nightlight.requested);
+                nightlight.moduleEnabled = false;
+            } else if (phase === 3 && !nightlight.active) {
+                slider.value = 2500;
+                slider.moved();
+                console.log("INACTIVE " + nightlight.targetTemperature);
+                Qt.quit();
+            } else return;
+            phase++;
+        }
+    }
+}
+''', prepare)
+        self.assertIn("PANEL ", output)
+        payload = next(line.split("PANEL ", 1)[1] for line in output.splitlines() if "PANEL " in line)
+        width, height, *slider = json.loads(payload)
+        self.assertLess(width, 320, output)
+        self.assertLess(height, 140, output)
+        self.assertEqual(slider, [2500, 6500, 4375], output)
+        self.assertIn("DRAG 4375", output)
+        self.assertIn("RELEASE 5200", output)
+        self.assertIn("RESTARTED true", output)
+        self.assertIn("INACTIVE 2500", output)
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_services_ui_and_unload(self):

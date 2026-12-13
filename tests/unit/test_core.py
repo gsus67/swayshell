@@ -118,7 +118,7 @@ class CoreTests(unittest.TestCase):
         for source in ("legacy", "", "../builtin"):
             with self.subTest(source=source):
                 config = validate_config({"theme": {"source": source}, "bar": {"height": 32}})
-                self.assertEqual(config["theme"], {"source": "swayshell", "name": "catppuccin-mocha"})
+                self.assertEqual(config["theme"], {"source": "swayshell", "name": "retro-terminal"})
                 self.assertEqual(config["bar"]["height"], 32)
                 self.assertEqual(validate_config({}, {"theme": {"source": source}})["theme"], config["theme"])
 

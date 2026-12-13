@@ -7,6 +7,8 @@ DragHandler {
 
     property var controller: null
     required property string moduleId
+    property Item groupItem: null
+    readonly property Item dragItem: groupItem ?? parent
 
     target: null
     enabled: controller !== null && controller.allowed
@@ -15,25 +17,26 @@ DragHandler {
 
     onActiveChanged: {
         if (source.active && source.controller) {
-            source.controller.press(source.moduleId, source.parent, source.centroid.scenePressPosition);
-            if (source.controller.sourceItem === source.parent)
+            source.controller.press(source.moduleId, source.dragItem, source.centroid.scenePressPosition,
+                source.groupItem !== null);
+            if (source.controller.sourceItem === source.dragItem)
                 source.controller.move(source.centroid.scenePosition);
         }
     }
     onGrabChanged: (transition, point) => {
-        if (transition === PointerDevice.UngrabExclusive && source.controller?.sourceItem === source.parent)
-            source.controller.release();
+        if (transition === PointerDevice.UngrabExclusive && source.controller?.sourceItem === source.dragItem)
+            source.controller.release(point?.scenePosition);
     }
     onCanceled: {
-        if (source.controller?.sourceItem === source.parent)
+        if (source.controller?.sourceItem === source.dragItem)
             source.controller.cancel(true);
     }
     onCentroidChanged: {
-        if (source.active && source.controller?.sourceItem === source.parent)
+        if (source.active && source.controller?.sourceItem === source.dragItem)
             source.controller.move(source.centroid.scenePosition);
     }
     Component.onDestruction: {
-        if (source.controller?.sourceItem === source.parent)
+        if (source.controller?.sourceItem === source.dragItem)
             source.controller.reset();
     }
 }

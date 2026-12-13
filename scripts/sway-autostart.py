@@ -2,11 +2,14 @@
 
 import argparse
 from contextlib import nullcontext
+import json
 import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import stat
+import subprocess
 import sys
 
 sys.dont_write_bytecode = True
@@ -50,9 +53,20 @@ PORTAL_ENVIRONMENT = (
     b"exec dbus-update-activation-environment --systemd "
     b"WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP=sway DISPLAY"
 )
-FLOAT_MAINTENANCE = b'for_window [app_id="^swayshell-maintenance$"] floating enable'
+EXE_SAVES_STARTUP = b"exec --no-startup-id ~/.local/bin/swayshellctl exe-saves-startup"
+# Plain Sway rejects layer_effects. Keep the optional FX commands out of the config parser.
+PANEL_BLUR_ONLY = b"exec_always --no-startup-id swaymsg -q 'layer_effects swayshell-panel-glass blur enable'"
+PANEL_BLUR = PANEL_BLUR_ONLY + b" && swaymsg -q 'blur_radius 8'"
+LEGACY_FLOAT_MAINTENANCE = b'for_window [app_id="^swayshell-maintenance$"] floating enable'
+FLOAT_MAINTENANCE = b'for_window [app_id="^swayshell-maintenance(-[a-z-]+)?$"] floating enable'
 FLOAT_ABOUT = b'for_window [app_id="^swayshell-about$"] floating enable'
+FLOAT_UTILITIES = b'for_window [app_id="^swayshell-(task-manager|system-information)$"] floating enable'
+LEGACY_UTILITY_BORDER = b'for_window [app_id="^swayshell-(task-manager|system-information)$"] border pixel'
+TERMINAL_BORDER = b'for_window [app_id="^swayshell-(maintenance-[a-z-]+|task-manager|system-information)$"] border csd'
+WINDOW_RULES = (FLOAT_ABOUT, FLOAT_MAINTENANCE, FLOAT_UTILITIES, TERMINAL_BORDER)
 OPEN_FILES = b"bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshellctl files"
+OPEN_TASK_MANAGER = b"bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager"
+DEFAULT_BINDINGS = {b"mod4+e": OPEN_FILES, b"control+shift+escape": OPEN_TASK_MANAGER}
 
 
 def client_colors(palette):
@@ -88,7 +102,7 @@ def sway_palette(config_dir):
     if isinstance(raw, dict):
         lang = raw.get("lang", lang)
         raw_theme = raw.get("theme")
-        if isinstance(raw_theme, dict) and valid_theme_name(raw_theme.get("name")):
+        if isinstance(raw_theme, dict) and isinstance(raw_theme.get("name"), str):
             selected_name = raw_theme["name"]
         elif valid_theme_name(raw_theme):
             selected_name = raw_theme
@@ -104,7 +118,8 @@ def sway_palette(config_dir):
             loaded, _ = load_theme(default_name, config_dir, lang=defaults["lang"])
     theme = config["theme"]
     bundled = load_json(ROOT / "themes" / f"{DEFAULT_THEME}.json")
-    light = config["bar"]["panelMode"] == "light"
+    mode = config["bar"]["panelMode"]
+    light = (loaded.get("panelMode", "dark") if mode == "auto" else mode) == "light"
     palette = {**bundled, **loaded}
     if light:
         palette.update(bundled.get("light", {}))
@@ -120,11 +135,11 @@ def sway_palette(config_dir):
     return palette
 
 
-def with_block(content, keybindings, colors, wallpaper_lines, *, add_files_binding):
+def with_block(content, keybindings, colors, wallpaper_lines, *, bindings, add_blur_radius=True):
     include = shlex.quote(str(keybindings))
-    block = [PORTAL_ENVIRONMENT, AUTOSTART, FLOAT_ABOUT, FLOAT_MAINTENANCE]
-    if add_files_binding:
-        block.append(OPEN_FILES)
+    blur_line = PANEL_BLUR if add_blur_radius else PANEL_BLUR_ONLY
+    block = [PORTAL_ENVIRONMENT, AUTOSTART, EXE_SAVES_STARTUP, *WINDOW_RULES, blur_line]
+    block.extend(bindings)
     block.extend((b"include " + os.fsencode(include), *colors, *wallpaper_lines))
     return append_block(content, BEGIN, block, END)
 
@@ -169,7 +184,7 @@ def config_words(line):
         yield line[start:]
 
 
-def has_files_binding(content, source, keybindings):
+def missing_default_bindings(content, source, keybindings):
     include = f"\ninclude {shlex.quote(str(keybindings))}"
     try:
         content = expand_config(content.decode() + include, source, None)["config"].encode()
@@ -177,6 +192,7 @@ def has_files_binding(content, source, keybindings):
         # A dynamic or unreadable include must not stop the installer from checking the main file.
         pass
     variables = {}
+    existing = set()
     for _, _, line in logical_lines(content.splitlines(keepends=True)):
         words = list(config_words(line))
         if not words:
@@ -188,8 +204,26 @@ def has_files_binding(content, source, keybindings):
         if directive == b"bindsym":
             combo = next((word for word in words[1:] if not word.startswith(b"--")), b"").strip(b"\"'")
             combo = re.sub(rb"\$[\w-]+", lambda match: variables.get(match[0], match[0]), combo)
-            if combo.lower() == b"mod4+e":
-                return True
+            modifiers = combo.lower().split(b"+")
+            existing.add(frozenset(b"control" if part == b"ctrl" else part for part in modifiers))
+    return [line for combo, line in DEFAULT_BINDINGS.items() if frozenset(combo.split(b"+")) not in existing]
+
+
+def has_blur_radius(content, source=None):
+    if source is not None:
+        try:
+            content = expand_config(content.decode(), source, None)["config"].encode()
+        except (OSError, ValueError, RuntimeError):
+            pass
+    for _, _, line in logical_lines(content.splitlines(keepends=True)):
+        words = list(config_words(line))
+        if not words:
+            continue
+        directive = words[0].lower()
+        if directive == b"blur_radius" and len(words) >= 2:
+            return True
+        if directive in (b"exec", b"exec_always") and re.search(rb"\bblur_radius\b", line):
+            return True
     return False
 
 
@@ -371,8 +405,8 @@ def ensure_keybindings(path):
             raise ValueError(t("autostart.regular_file")) from None
 
 
-def update_client_colors(path, colors, *, preview=False):
-    """Refresh only the client commands in a block the installer already owns."""
+def update_client_colors(path, colors=None, *, preview=False):
+    """Refresh appearance rules in an existing managed block."""
     if not path.exists():
         return
     target = path.resolve(strict=True)
@@ -382,21 +416,57 @@ def update_client_colors(path, colors, *, preview=False):
     if not stat.S_ISREG(metadata.st_mode):
         raise ValueError(t("autostart.regular_file"))
     original = target.read_bytes()
-    if split_block(original) is None:
-        return
     lines = original.splitlines(keepends=True)
-    markers = [line.rstrip(b"\r\n") for line in lines]
-    start, end = markers.index(BEGIN) + 1, markers.index(END)
-    commands = tuple(line.split(b" ", 1)[0] + b" " for line in colors)
-    lines[start:end] = [line for line in lines[start:end] if not line.startswith(commands)] + [
-        line + b"\n" for line in colors
-    ]
+    bounds = block_bounds(lines)
+    if bounds is None:
+        return
+    begin, end = bounds
+    seen = {LEGACY_FLOAT_MAINTENANCE, LEGACY_UTILITY_BORDER}
+    if colors is None:
+        rules = WINDOW_RULES
+    else:
+        user_content = b"".join(lines[:begin] + lines[end + 1:])
+        blur_rule = PANEL_BLUR_ONLY if has_blur_radius(user_content, target) else PANEL_BLUR
+        seen.add(PANEL_BLUR if blur_rule == PANEL_BLUR_ONLY else PANEL_BLUR_ONLY)
+        rules = (*WINDOW_RULES, blur_rule)
+    commands = tuple(line.split(b" ", 1)[0] + b" " for line in colors or ())
+    block = []
+    for line in lines[begin + 1:end]:
+        rule = line.rstrip(b"\r\n")
+        if line.startswith(commands) or rule in seen:
+            continue
+        if rule in rules:
+            seen.add(rule)
+        block.append(line)
+    block.extend(rule + b"\n" for rule in rules if rule not in seen)
+    lines[begin + 1:end] = block + [line + b"\n" for line in colors or ()]
     updated = b"".join(lines)
     if updated != original:
         if not os.access(target, os.W_OK):
             raise PermissionError(t("autostart.file_writable", target=target))
         if not preview:
             write_file(target, updated, metadata.st_mode & 0o777)
+
+
+def apply_window_rules(path):
+    swaymsg = shutil.which("swaymsg")
+    if not swaymsg:
+        raise RuntimeError(t("cli.sway_window_rules_failed"))
+    # Sway deduplicates identical criteria and commands, including rules from its config.
+    subprocess.run(  # noqa: S603 - fixed Sway IPC commands
+        [swaymsg, "-q", "; ".join(rule.decode() for rule in WINDOW_RULES)], check=True, timeout=3,
+    )
+    if path is None:
+        version = subprocess.run(  # noqa: S603 - fixed read-only Sway IPC query
+            [swaymsg, "-r", "-t", "get_version"], check=True, timeout=3, capture_output=True,
+        )
+        config_name = json.loads(version.stdout).get("loaded_config_file_name")
+        if not isinstance(config_name, str) or not Path(config_name).is_absolute():
+            return
+        path = Path(config_name)
+    # The running session is ready. Persist the rules in our block for subsequent reloads.
+    with config_lock():
+        update_client_colors(path)
 
 
 def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, keybindings=None):
@@ -447,7 +517,8 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
         wallpaper += listener_lines(b"\n".join([converted, *preserved]))
         updated = with_block(converted, keybindings, client_colors(sway_palette(keybindings.parent)),
                              wallpaper,
-                             add_files_binding=not has_files_binding(converted, target, keybindings))
+                             bindings=missing_default_bindings(converted, target, keybindings),
+                             add_blur_radius=not has_blur_radius(converted, target))
         if not check:
             if bar_count and dry_run:
                 print(t("autostart.dry_disable_bars", count=bar_count, path=path))
@@ -497,6 +568,7 @@ def parse_args():
     operation = parser.add_mutually_exclusive_group()
     operation.add_argument("--uninstall", action="store_true")
     operation.add_argument("--colors-only", action="store_true")
+    operation.add_argument("--window-rules", action="store_true")
     preview = parser.add_mutually_exclusive_group()
     preview.add_argument("--dry-run", action="store_true")
     preview.add_argument("--check", action="store_true")
@@ -504,7 +576,7 @@ def parse_args():
     parser.add_argument("--keybindings", type=Path)
     parser.add_argument("--login-profile", action="store_true")
     args = parser.parse_args()
-    if args.path is None and not args.colors_only:
+    if args.path is None and not (args.colors_only or args.window_rules):
         parser.error(t("autostart.path_required"))
     return args
 
@@ -515,6 +587,10 @@ def main():
             args = parse_args()
         preview = args.dry_run or args.check
         try:
+            if args.window_rules:
+                if not preview:
+                    apply_window_rules(args.path)
+                return 0
             with nullcontext() if preview else config_lock():
                 if args.colors_only:
                     config_dir = xdg_dir("XDG_CONFIG_HOME", ".config")
@@ -528,7 +604,7 @@ def main():
                 else:
                     update(args.path, uninstall=args.uninstall, dry_run=args.dry_run,
                            check=args.check, keep_original_bar=args.keep_original_bar, keybindings=args.keybindings)
-        except (OSError, RuntimeError, ValueError) as error:
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             print(f"{str(args.path)!r}: {str(error)!r}", file=sys.stderr)
             return 1
     return 0

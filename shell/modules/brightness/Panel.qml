@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic
 import qs.core
 import qs.ui
 
@@ -10,28 +9,60 @@ Item {
     required property var screen
     required property var services
     readonly property var monitor: services.brightness
-    implicitWidth: 360
-    implicitHeight: Math.min(520, contents.implicitHeight + 2 * Theme.spacing)
-    Flickable {
+    implicitWidth: Theme.fieldWidth + 2 * Theme.spacing
+    implicitHeight: contents.implicitHeight + 2 * Theme.spacing
+
+    Column {
+        id: contents
         anchors.fill: parent
         anchors.margins: Theme.spacing
-        clip: true
-        contentHeight: contents.implicitHeight
-        boundsBehavior: Flickable.StopAtBounds
+        spacing: Math.round(Theme.spacing / 2)
 
-        ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
+        Text {
+            width: parent.width
+            text: I18n.t("brightness.title")
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            color: Theme.muted
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.labelFontSize
+            font.capitalization: Font.AllUppercase
+            Accessible.role: Accessible.Heading
+            Accessible.name: text
+        }
 
-        Column {
-            id: contents
-            width: parent.width - scrollBar.gutterWidth
-            spacing: Theme.spacing
-            ListRow { width: parent.width; label: I18n.t("module.brightness.name"); detail: panel.monitor ? panel.monitor.percent + "%" : "—" }
-            ListRow { width: parent.width; label: panel.monitor && panel.monitor.writable ? I18n.t("brightness.scroll") : I18n.t("brightness.read_only") }
-            ListRow { width: parent.width; label: panel.monitor ? panel.monitor.message : "" }
-            Row {
-                visible: !!panel.monitor && panel.monitor.writable
-                IconButton { label: "−"; onClicked: panel.monitor.adjust(-1) }
-                IconButton { label: "+"; onClicked: panel.monitor.adjust(1) }
+        ThemedSlider {
+            id: slider
+            width: parent.width
+            height: implicitHeight
+            from: 1
+            to: 100
+            stepSize: 1
+            live: false
+            enabled: !!panel.monitor?.available && !!panel.monitor?.writable
+            value: panel.monitor?.percent ?? from
+            Accessible.name: I18n.t("quicksettings.brightness_accessible")
+
+            function syncReading(): void {
+                // Restore the binding to sysfs after a rejected or rounded write.
+                value = Qt.binding(() => panel.monitor?.percent ?? slider.from);
+            }
+
+            function commit(): void {
+                if (enabled && !panel.monitor.change(value))
+                    syncReading();
+            }
+
+            onMoved: if (!pressed) commit()
+            onPressedChanged: if (!pressed) commit()
+
+            Connections {
+                target: panel.monitor ?? null
+
+                function onWritingChanged(): void {
+                    if (!panel.monitor.writing && !slider.pressed)
+                        slider.syncReading();
+                }
             }
         }
     }

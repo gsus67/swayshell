@@ -1,4 +1,4 @@
-// Pure speed-test model (Cloudflare method): ramp tables, statistics, curl argv
+// Pure speed-test model: ramp tables, statistics, curl argv
 // builders, timing and server header parsers, dial scale and formatters.
 
 var CURL_BIN = "/usr/bin/curl";
@@ -17,7 +17,7 @@ var DOWNLOAD_RAMP = [
     {bytes: 1000000, count: 8, warmup: 0},
     {bytes: 10000000, count: 6, warmup: 0},
     {bytes: 25000000, count: 4, warmup: 0},
-    {bytes: 100000000, count: 3, warmup: 0}
+    {bytes: 50000000, count: 3, warmup: 0}
 ];
 
 var UPLOAD_RAMP = [

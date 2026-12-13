@@ -4,7 +4,9 @@ import json
 import os
 from pathlib import Path
 import runpy
+import socket
 import stat
+import struct
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -68,6 +70,20 @@ class PackageMenuTests(unittest.TestCase):
         }):
             self.assertEqual(self.helper["package_context"](True), (FEDORA[0], ("renamed",)))
             self.assertEqual(self.helper["package_context"](False), (FEDORA[0], ()))
+
+    def test_fedora_system_upgrade_excludes_the_mise_copr(self):
+        copr = self.functions["MISE_COPR_REPO"]
+        repos = {
+            "fedora": {"enabled": "1", "pkg_gpgcheck": "1", "sslverify": "1",
+                       "metalink": "https://mirrors.fedoraproject.org/metalink?repo=fedora-45&arch=x86_64"},
+            copr: {"enabled": "1"},
+        }
+        with patch.dict(self.functions, {"fedora_repositories": lambda _path: repos}):
+            self.assertEqual(self.functions["fedora_manager"](), "fedora-mise")
+            args = self.helper["command"]("system-upgrade", "", {"manager": "fedora", "exclude_mise_copr": True})
+            self.assertEqual(args[-2:], [f"--disable-repo={copr}", "upgrade"])
+            repos["another-copr"] = {"enabled": "1"}
+            self.assertEqual(self.functions["fedora_manager"](), "fedora-external")
 
     def test_arch_requires_verified_stable_repos_for_dependencies(self):
         probe = Mock(return_value="core\nextra\n")
@@ -365,8 +381,285 @@ class PackageMenuTests(unittest.TestCase):
         }):
             self.assertEqual(self.helper["main"](["run", "en", "install-messaging", "whatsapp"]), 0)
             self.functions["flatpak_catalog"].assert_not_called()
-            self.functions["web_app_command"].assert_called_once_with(True, "WhatsApp", "https://web.whatsapp.com")
+            self.functions["web_app_command"].assert_called_once_with(
+                True, "WhatsApp", "https://web.whatsapp.com", required=True)
             self.assertEqual(self.functions["confirm_command"].call_args.args[0], ["web"])
+
+    def test_whatsapp_missing_browser_explains_and_offers_chromium_before_creating_entry(self):
+        with patch.dict(self.functions, {
+            "web_browser": Mock(return_value=None), "ensure_component": Mock(return_value=None),
+            "web_app_mutation": Mock(), "web_app_command": Mock(), "finish_terminal": lambda result: result,
+        }), patch("sys.stdout", new=io.StringIO()) as output:
+            self.assertIsNone(self.helper["main"](["run", "en", "install-messaging", "whatsapp"]))
+            self.assertIn("Install Chromium, Chrome or Brave", output.getvalue())
+            self.functions["ensure_component"].assert_called_once_with("chromium")
+            self.functions["web_app_command"].assert_not_called()
+            self.functions["web_app_mutation"].assert_not_called()
+
+    def test_corsair_rule_and_scoped_trigger_require_confirmation(self):
+        app = ["/usr/bin/python3", "web-app"]
+        device = "/sys/devices/pci0000:00/usb1/1-2"
+        for lang, scope_note in (("en", "all Corsair HID devices"), ("es", "todos los dispositivos HID de Corsair")):
+            for answer in ("n", "y"):
+                with self.subTest(language=lang, answer=answer), patch.dict(self.functions, {
+                    "web_browser": lambda: "/usr/bin/chromium", "web_app_command": Mock(return_value=app),
+                    "corsair_rule_present": lambda: False, "corsair_usb_devices": lambda: [device],
+                    "available": lambda _path: True,
+                }), patch("builtins.input", return_value=answer), patch("sys.stdout", new=io.StringIO()) as output, \
+                        patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+                    with self.functions["using_language"](lang):
+                        result = self.helper["install_corsair_hub"]()
+                    rule = self.functions["CORSAIR_RULE"]
+                    self.assertIn('ATTRS{idVendor}=="1b1c", TAG+="uaccess"', rule)
+                    self.assertNotIn("MODE", rule)
+                    self.assertIn(rule.rstrip(), output.getvalue())
+                    self.assertIn("uaccess", output.getvalue())
+                    self.assertIn(scope_note, output.getvalue())
+                    if answer == "n":
+                        self.assertIsNone(result)
+                        run.assert_not_called()
+                    else:
+                        self.assertEqual(result, 0)
+                        self.assertEqual([call.args[0] for call in run.call_args_list], [
+                            ["/usr/bin/pkexec", "/usr/bin/install", "-m", "0644", "--", "/dev/stdin",
+                             str(self.functions["CORSAIR_RULE_PATH"])],
+                            ["/usr/bin/pkexec", "/usr/bin/udevadm", "control", "--reload-rules"],
+                            ["/usr/bin/pkexec", "/usr/bin/udevadm", "trigger", "--action=add",
+                             "--subsystem-match=hidraw", "--parent-match=" + device], app,
+                        ])
+                        self.assertEqual(run.call_args_list[0].kwargs["input"], rule.encode())
+
+        with tempfile.TemporaryDirectory() as directory:
+            rule_file = Path(directory) / "70-swayshell-corsair.rules"
+            rule_file.write_text(self.functions["CORSAIR_RULE"], encoding="utf-8")
+            with patch.dict(self.functions, {"CORSAIR_RULE_PATH": rule_file}):
+                for mode, accepted in ((0o644, True), (0o600, False), (0o664, False)):
+                    info = SimpleNamespace(st_mode=stat.S_IFREG | mode, st_uid=0,
+                                           st_size=len(self.functions["CORSAIR_RULE"]))
+                    with self.subTest(mode=oct(mode)), patch.object(Path, "lstat", return_value=info):
+                        if accepted:
+                            self.assertTrue(self.helper["corsair_rule_present"]())
+                        else:
+                            with self.assertRaisesRegex(self.helper["CatalogError"], "startmenu.corsair_rule_conflict"):
+                                self.helper["corsair_rule_present"]()
+
+    def test_cloud_gaming_confirms_fixed_chromium_shortcuts_before_creation(self):
+        chromium = "/usr/bin/chromium-browser"
+        games = (
+            ("xbox-cloud-gaming", "Xbox Cloud Gaming", "https://www.xbox.com/play"),
+            ("geforce-now", "NVIDIA GeForce NOW", "https://play.geforcenow.com"),
+        )
+        for action, name, url in games:
+            for answer in ("n", "y"):
+                with self.subTest(action=action, answer=answer), patch.dict(self.functions, {
+                    "available": lambda path: path in {chromium, "/usr/bin/google-chrome"},
+                    "has_foot_parent": lambda: True,
+                    "web_app_exists": lambda _url: False,
+                }), patch("os.geteuid", return_value=1000), patch("builtins.input", side_effect=[answer, ""]), \
+                        patch("sys.stdout", new=io.StringIO()) as output, \
+                        patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+                    self.assertEqual(self.helper["main"](["run-floating", "en", action, ""]), 0)
+                    self.assertIn(f"web-app create -- {name!r} {url} {chromium}", output.getvalue())
+                    self.assertIn("your browser or Linux", output.getvalue())
+                    if answer == "n":
+                        run.assert_not_called()
+                    else:
+                        run.assert_called_once_with(
+                            ["/usr/bin/python3", "-B", str(HELPER), "web-app", "create", "--", name, url, chromium],
+                            check=False,
+                        )
+
+    def test_gaming_metadata_and_offline_probe_use_only_local_data(self):
+        safe_flatpak_commands = {"remotes", "info", "list"}
+
+        def local_probe(*args, **_kwargs):
+            if args[0] == "/usr/bin/dnf5" and "list" in args:
+                self.assertIn("--cacheonly", args)
+                return "lutris.x86_64 0.5 fedora\n"
+            if args[0] == "/usr/bin/flatpak":
+                self.assertIn(args[1], safe_flatpak_commands)
+                if args[1] == "remotes":
+                    return "flathub\thttps://dl.flathub.org/repo/\n"
+                if args[1] == "list":
+                    self.assertEqual(args[2:], ("--app", "--columns=ref,installation"))
+            return ""
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_DATA_HOME": tmp}), \
+                patch.dict(self.functions, {
+                    "available": lambda path: path in {"/usr/bin/flatpak", "/usr/bin/chromium", "/usr/bin/sudo"},
+                    "package_context": lambda installing: FEDORA if installing else None, "probe": local_probe,
+                    "installed_checkout": lambda: Path(tmp),
+                }), patch("subprocess.run", side_effect=AssertionError("unexpected process")), \
+                patch("sys.stdout", new=io.StringIO()) as output:
+            directory = self.helper["flatpak_icon_dirs"]("--user")[0]
+            directory.mkdir(parents=True)
+            icon = directory / "com.heroicgameslauncher.hgl.png"
+            icon.touch()
+            localsend_icon = directory / "org.localsend.localsend_app.png"
+            localsend_icon.touch()
+            sober_icon = directory / "org.vinegarhq.Sober.desktop.png"
+            sober_icon.touch()
+            self.assertEqual(self.helper["main"](["probe"]), 0)
+            caps = json.loads(output.getvalue())
+            self.assertEqual(caps.get("heroic"), {"id": "com.heroicgameslauncher.hgl", "icon": icon.as_uri()})
+            self.assertEqual(caps.get("localsend"), {"id": "org.localsend.localsend_app", "icon": localsend_icon.as_uri()})
+            self.assertEqual(caps.get("roblox"), {"id": "org.vinegarhq.Sober", "icon": sober_icon.as_uri()})
+            self.assertEqual(caps.get("gaming_web_ids"), {
+                "xbox-cloud-gaming": self.helper["web_app_id"]("https://www.xbox.com/play"),
+                "geforce-now": self.helper["web_app_id"]("https://play.geforcenow.com"),
+            })
+            output.seek(0)
+            output.truncate()
+            self.assertEqual(self.helper["main"](["gaming"]), 0)
+            listed = json.loads(output.getvalue())
+            self.assertTrue(all(listed.get(game) for game in (
+                "lutris", "xbox-cloud-gaming", "geforce-now", "heroic", "roblox",
+            )))
+
+    def test_cloud_gaming_offers_chromium_even_if_chrome_is_installed(self):
+        with patch.dict(self.functions, {
+            "available": lambda path: path == "/usr/bin/google-chrome",
+            "ensure_component": Mock(return_value=None),
+        }), patch("sys.stdout", new=io.StringIO()), patch("subprocess.run") as run:
+            self.assertIsNone(self.helper["execute"]("geforce-now", ""))
+            self.functions["ensure_component"].assert_called_once_with("chromium-native")
+            run.assert_not_called()
+
+    def test_heroic_installs_fixed_flatpak_only_after_confirmation(self):
+        args = ["/usr/bin/flatpak", "install", "--user", "--", "flathub", "app/com.heroicgameslauncher.hgl//stable"]
+        for answer in ("n", "y"):
+            with self.subTest(answer=answer), patch.dict(self.functions, {
+                "flathub_scope": lambda: "--user", "has_foot_parent": lambda: True,
+            }), patch("os.geteuid", return_value=1000), patch("builtins.input", side_effect=[answer, ""]), \
+                    patch("sys.stdout", new=io.StringIO()) as output, \
+                    patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+                self.assertEqual(self.helper["main"](["run-floating", "en", "heroic", ""]), 0)
+                self.assertIn(" ".join(args), output.getvalue())
+                if answer == "n":
+                    run.assert_not_called()
+                else:
+                    run.assert_called_once_with(args, check=False)
+
+    def test_localsend_installs_fixed_flatpak_with_firewall_note_only_after_confirmation(self):
+        ref = "app/org.localsend.localsend_app//stable"
+        cases = (
+            ("es", "--user", "53317 TCP/UDP", "Sistema → Firewall"),
+            ("en", "--system", "53317 TCP/UDP", "System → Firewall"),
+        )
+        for language, scope, port_note, panel_hint in cases:
+            args = ["/usr/bin/flatpak", "install", scope, "--", "flathub", ref]
+            for answer in ("n", "y"):
+                with self.subTest(language=language, scope=scope, answer=answer), patch.dict(self.functions, {
+                    "flathub_scope": lambda scope=scope: scope, "has_foot_parent": lambda: True,
+                }), patch("os.geteuid", return_value=1000), patch("builtins.input", side_effect=[answer, ""]), \
+                        patch("sys.stdout", new=io.StringIO()) as output, \
+                        patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+                    self.assertEqual(self.helper["main"](["run-floating", language, "localsend", ""]), 0)
+                    text = output.getvalue()
+                    self.assertIn(" ".join(args), text)
+                    self.assertIn(port_note, text)
+                    self.assertIn(panel_hint, text)
+                    if answer == "n":
+                        run.assert_not_called()
+                    else:
+                        run.assert_called_once_with(args, check=False)
+        with patch.dict(self.functions, {"flathub_scope": lambda: None, "has_foot_parent": lambda: True}), \
+                patch("os.geteuid", return_value=1000), patch("builtins.input", return_value=""), \
+                patch("sys.stdout", new=io.StringIO()), patch("subprocess.run") as run:
+            self.assertEqual(self.helper["main"](["run-floating", "es", "localsend", ""]), 1)
+            run.assert_not_called()
+
+    def test_localsend_removal_uses_installed_scope_and_requires_confirmation(self):
+        ref = "app/org.localsend.localsend_app//stable"
+        with patch.dict(self.functions, {
+            "available": lambda path: path == "/usr/bin/flatpak",
+            "probe": lambda *_args: "",
+            "has_foot_parent": lambda: True,
+        }), patch("os.geteuid", return_value=1000), patch("builtins.input", return_value=""), \
+                patch("sys.stdout", new=io.StringIO()) as output, patch("subprocess.run") as run:
+            self.assertEqual(self.helper["main"](["run-floating", "es", "remove-localsend", ""]), 1)
+            self.assertIn("LocalSend no está instalado", output.getvalue())
+            run.assert_not_called()
+        for scope in ("--user", "--system"):
+            args = ["/usr/bin/flatpak", "uninstall", scope, "--", ref]
+            for answer in ("n", "y"):
+                with self.subTest(scope=scope, answer=answer), patch.dict(self.functions, {
+                    "available": lambda path: path == "/usr/bin/flatpak",
+                    "probe": lambda *cmd, scope=scope: "app/org.localsend.localsend_app/x86_64/stable\n"
+                    if cmd[1:] == ("info", scope, "--show-ref", "--", ref) else "",
+                    "has_foot_parent": lambda: True,
+                }), patch("os.geteuid", return_value=1000), patch("builtins.input", side_effect=[answer, ""]), \
+                        patch("sys.stdout", new=io.StringIO()) as output, \
+                        patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+                    self.assertEqual(self.helper["main"](["run-floating", "en", "remove-localsend", ""]), 0)
+                    self.assertIn(" ".join(args), output.getvalue())
+                    if answer == "n":
+                        run.assert_not_called()
+                    else:
+                        run.assert_called_once_with(args, check=False)
+
+    def test_favicon_uses_only_same_origin_and_bounded_images(self):
+        favicon = self.functions["favicon"]
+        page = "https://example.org/app"
+        png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR" + struct.pack(">II", 32, 32) + bytes(9)
+        responses = {
+            page: b'<link rel="icon" href="https://other.example/icon.png"><link rel="icon" href="/real.png">',
+            "https://example.org/real.png": png,
+        }
+        fetch = Mock(side_effect=lambda _curl, url, _limit: responses[url])
+        with patch.dict(favicon.__globals__, {"download": fetch}):
+            self.assertEqual(favicon("/usr/bin/curl", page, self.functions["valid_web_url"]), (".png", png))
+        self.assertEqual([call.args[1:] for call in fetch.call_args_list],
+                         [(page, 512 * 1024), ("https://example.org/real.png", 256 * 1024)])
+
+    def test_favicon_rejects_localhost_private_loopback_and_link_local_addresses(self):
+        valid_favicon = self.functions["valid_favicon_url"]
+        for blocked in (
+            "https://localhost/", "https://LOCALHOST:8443/app", "https://sub.localhost/",
+            "https://127.0.0.1/", "https://[::1]:8443/", "https://[::ffff:127.0.0.1]/",
+            "https://10.0.0.1/", "https://172.16.0.1/", "https://192.168.1.1/",
+            "https://169.254.169.254/latest/meta-data/", "https://[fe80::1]/",
+            "https://[fc00::1]/", "https://0.0.0.0/",
+        ):
+            with self.subTest(blocked=blocked):
+                self.assertFalse(valid_favicon(blocked))
+
+        def addrinfo(*addresses):
+            return [(socket.AF_INET6 if ":" in ip else socket.AF_INET, socket.SOCK_STREAM, 0, "", (ip, 443))
+                    for ip in addresses]
+
+        for ips, expected in (
+            (("127.0.0.1",), False),
+            (("::1",), False),
+            (("10.1.2.3",), False),
+            (("192.168.0.10",), False),
+            (("169.254.169.254",), False),
+            (("fe80::1",), False),
+            (("fd00::1",), False),
+            (("::ffff:10.0.0.1",), False),
+            (("93.184.216.34", "127.0.0.1"), False),
+            ((), False),
+            (("93.184.216.34",), True),
+        ):
+            with self.subTest(ips=ips), patch("socket.getaddrinfo", return_value=addrinfo(*ips)) as resolve:
+                self.assertIs(valid_favicon("https://app.example.org/"), expected)
+                resolve.assert_called_once_with("app.example.org", 443, type=socket.SOCK_STREAM)
+
+        with patch("socket.getaddrinfo", side_effect=socket.gaierror("unresolved")):
+            self.assertFalse(valid_favicon("https://missing.example.invalid/"))
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(self.functions, {
+            "web_app_directory": lambda: Path(directory),
+            "available": lambda path: path in {"/usr/bin/chromium", "/usr/bin/curl"},
+        }), patch.dict(self.functions["favicon"].__globals__, {"download": Mock(return_value=b"")}) as webicons_ns:
+            mutation = self.helper["web_app_mutation"]
+            with patch("socket.getaddrinfo", return_value=addrinfo("127.0.0.1")):
+                self.assertEqual(mutation(["create", "--", "Local", "https://local.example.org/", "/usr/bin/chromium"]), 0)
+            self.assertEqual(mutation(["create", "--", "Loop", "https://localhost:8443/", "/usr/bin/chromium"]), 0)
+            webicons_ns["download"].assert_not_called()
+            with patch("socket.getaddrinfo", return_value=addrinfo("93.184.216.34")):
+                self.assertEqual(mutation(["create", "--", "Public", "https://public.example.org/", "/usr/bin/chromium"]), 0)
+            self.assertTrue(webicons_ns["download"].called)
 
     def test_flatpak_only_uses_configured_flathub_and_valid_app_refs(self):
         flatpak = "/usr/bin/flatpak"
@@ -517,6 +810,7 @@ class PackageMenuTests(unittest.TestCase):
     def test_web_app_operations_run_only_after_terminal_confirmation(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(self.functions, {
             "web_app_directory": lambda: Path(directory), "available": lambda _path: True,
+            "favicon": Mock(return_value=(".png", b"test favicon")),
         }), patch("subprocess.run") as run, patch("sys.stdout", new=io.StringIO()) as output:
             name, url = "Editor", "https://example.org/"
             args = self.helper["web_app_command"](True, name, url)
@@ -528,8 +822,15 @@ class PackageMenuTests(unittest.TestCase):
                     self.assertIn("[S/n]", prompt.call_args.args[0])
             run.assert_called_once_with(args, check=False)
             self.assertIn(url, output.getvalue())
+            self.functions["favicon"].assert_not_called()
 
             self.assertEqual(self.helper["web_app_mutation"](args[4:]), 0)
+            self.functions["favicon"].assert_called_once()
+            desktop = Path(directory) / self.functions["web_app_id"](url)
+            icon = desktop.with_name(f".{desktop.name}.png")
+            self.assertIn(f"Icon={icon}", desktop.read_text())
+            self.assertEqual(icon.read_bytes(), b"test favicon")
+            self.assertEqual(icon.stat().st_mode & 0o777, 0o600)
             removal = self.helper["web_app_removals"]()
             with patch.dict(self.functions, {"pick_rows": Mock(return_value=list(removal))}), \
                     patch("builtins.input", side_effect=["n", "s"]):
@@ -631,15 +932,85 @@ class PackageMenuTests(unittest.TestCase):
 
     def test_task_manager_runs_btop_without_a_package_manager_or_sudo(self):
         preferred = Mock(return_value="/usr/bin/btop")
-        with patch.dict(self.functions, {
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {
+            "XDG_RUNTIME_DIR": home,
+        }), patch.dict(self.functions, {
             "trusted_btop": preferred,
             "package_context": Mock(side_effect=AssertionError("unexpected package manager lookup")),
-        }), patch("shutil.which") as which, patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+        }), patch("shutil.which") as which, patch("subprocess.run", return_value=Mock(stdout="", returncode=0)) as run:
             self.assertEqual(self.helper["execute"]("task-manager", ""), 0)
             self.assertEqual(self.helper["execute"]("task-manager", "arbitrary"), 2)
         preferred.assert_called_once_with("/usr/bin/btop")
         which.assert_not_called()
-        run.assert_called_once_with(["/usr/bin/btop"], check=False)
+        self.assertEqual([call.args[0] for call in run.call_args_list], [["/usr/bin/btop", "--help"], ["/usr/bin/btop"]])
+
+    def test_task_manager_uses_private_profile_and_active_palette(self):
+        for modern in (False, True):
+            with self.subTest(modern=modern), tempfile.TemporaryDirectory(prefix="task manager ") as directory:
+                root = Path(directory)
+                user_config = root / "personal" / "btop" / "btop.conf"
+                user_config.parent.mkdir(parents=True)
+                user_config.write_text("custom settings\n")
+                palette = {"base": "#202830", "surface": "#303840", "text": "#e0e8f0", "muted": "#889098",
+                           "accent": "#102030", "accentText": "#ffffff", "warning": "#a08060", "critical": "#405060"}
+                if modern:
+                    palette.update(accent="#702040", accentText="#eeeeee", text="#101010")
+                env = {"XDG_CONFIG_HOME": str(user_config.parents[1]), "XDG_DATA_HOME": directory,
+                       "XDG_RUNTIME_DIR": directory if modern else "relative"}
+                parent = root if modern else root / "swayshell"
+                launches = []
+
+                def monitor(argv, *, env, **options):
+                    profile = Path(env["XDG_CONFIG_HOME"])
+                    self.assertEqual(profile.parent, parent)
+                    self.assertEqual(env["XDG_STATE_HOME"], str(profile))
+                    self.assertEqual(stat.S_IMODE(profile.stat().st_mode), 0o700)
+                    if argv[-1] == "--help":
+                        return SimpleNamespace(stdout="-c, --config <file>\n    --themes-dir <dir>\n" if modern else "")
+                    config = profile / "btop" / "btop.conf"
+                    theme = config.parent / "themes" / "swayshell.theme"
+                    expected = ["/usr/bin/btop", "--config", str(config), "--themes-dir", str(theme.parent)]
+                    self.assertEqual(argv, expected if modern else ["/usr/bin/btop"])
+                    for path in (config, theme):
+                        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+                        self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
+                    settings = dict(line.split(" = ", 1) for line in config.read_text().splitlines())
+                    self.assertEqual(settings["color_theme"], '"swayshell.theme"')
+                    self.assertEqual(settings["theme_background"], "false")
+                    self.assertEqual(settings["force_tty"], "false")
+                    self.assertEqual(settings["graph_symbol"], '"braille"')
+                    self.assertEqual(settings["update_ms"], "2000")
+                    for key in ("rounded_corners", "truecolor", "terminal_sync", "proc_gradient", "proc_colors",
+                                "vim_keys", "cpu_invert_lower", "show_uptime", "show_cpu_freq", "show_coretemp"):
+                        self.assertEqual(settings[key], "true", key)
+                    for preset in settings["presets"].strip('"').split():
+                        self.assertEqual({box.split(":")[0] for box in preset.split(",")}, {"cpu", "mem", "net", "proc"})
+                    colors = dict(line.split("=", 1) for line in theme.read_text().splitlines())
+                    for key in ("div_line", "cpu_box", "mem_box", "net_box", "proc_box"):
+                        self.assertEqual(colors[f"theme[{key}]"], json.dumps(palette["muted"]))
+                    self.assertEqual(colors["theme[main_bg]"], '""')
+                    self.assertEqual(colors["theme[title]"], json.dumps(palette["text"]))
+                    self.assertEqual(colors["theme[selected_fg]"], json.dumps(palette["accentText"]))
+                    for key in ("hi_fg", "selected_bg", "cpu_start", "used_start", "download_start", "process_start"):
+                        self.assertEqual(colors[f"theme[{key}]"], json.dumps(palette["accent"]))
+                    self.assertEqual(colors["theme[used_end]"], json.dumps(palette["warning"]))
+                    self.assertEqual(colors["theme[cpu_mid]"], '"#583850"' if modern else '"#283848"')
+                    launches.append(profile)
+                    return SimpleNamespace(returncode=0)
+
+                previous_umask = os.umask(0o022)
+                try:
+                    with patch.dict(os.environ, env), patch.dict(self.functions, {
+                        "task_manager_binary": Mock(return_value="/usr/bin/btop"),
+                    }), patch("subprocess.run", side_effect=monitor):
+                        self.assertEqual(self.helper["execute"]("task-manager", json.dumps(palette)), 0)
+                        palette["accent"] = '#102030"\ntheme_background = true'
+                        self.assertEqual(self.helper["execute"]("task-manager", json.dumps(palette)), 2)
+                finally:
+                    os.umask(previous_umask)
+                self.assertEqual(len(launches), 1)
+                self.assertFalse(launches[0].exists())
+                self.assertEqual(user_config.read_text(), "custom settings\n")
 
     def test_task_manager_validates_btop_on_path(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -670,19 +1041,20 @@ class PackageMenuTests(unittest.TestCase):
                 ("symlink to other-writable directory", str(root), 0o702, 0o700, False),
                 ("group-writable file", str(binary.parent), 0o700, 0o720, False),
             )
-            with chdir(root), patch.dict(self.functions, {"BTOP": str(root / "missing"), "package_context": lambda _installing: None}), \
+            with chdir(root), patch.dict(self.functions, {"BTOP": str(root / "missing"), "TOP": ""}), \
                     patch("os.stat", side_effect=fixture_stat):
                 for case, path, directory_mode, file_mode, launches in cases:
                     with self.subTest(case=case), patch.dict(os.environ, {"PATH": path}), \
-                            patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run, \
+                            patch.dict(self.functions, {"run_btop": Mock(return_value=0)}) as functions, \
                             patch("sys.stdout", new=io.StringIO()):
                         binary.parent.chmod(directory_mode)
                         binary.chmod(file_mode)
                         self.assertEqual(self.helper["execute"]("task-manager", ""), 0 if launches else 1)
                         if launches:
-                            run.assert_called_once_with([str(binary)], check=False)
+                            functions["run_btop"].assert_called_once()
+                            self.assertEqual(functions["run_btop"].call_args.args[0], str(binary))
                         else:
-                            run.assert_not_called()
+                            functions["run_btop"].assert_not_called()
 
     def test_task_manager_rejects_btop_under_foreign_owned_directory(self):
         binary = Path("/foreign/bin/btop")
@@ -702,26 +1074,20 @@ class PackageMenuTests(unittest.TestCase):
         for failure, message in ((KeyboardInterrupt, "maintenance_interrupted"), (OSError, "maintenance_exec_failed")):
             with self.subTest(failure=failure), patch.dict(self.functions, {
                 "trusted_btop": Mock(return_value="/usr/bin/btop"),
-            }), patch("subprocess.run", side_effect=failure), patch("sys.stdout", new=io.StringIO()) as output:
+                "run_btop": Mock(side_effect=failure),
+            }), patch("sys.stdout", new=io.StringIO()) as output:
                 self.assertEqual(self.helper["execute"]("task-manager", ""), 1)
                 self.assertEqual(output.getvalue().strip(), self.functions["t"](f"startmenu.{message}"))
 
-    def test_task_manager_offers_to_install_missing_btop(self):
-        for outcome in (None, 1):
-            install = Mock(return_value=outcome)
-            with self.subTest(outcome=outcome), patch.dict(self.functions, {
-                "BTOP": "/nonexistent/btop", "execute": install,
-            }), patch("shutil.which", return_value=None), patch("subprocess.run") as run:
-                self.assertEqual(self.helper["execute_task_manager"](), outcome)
-            install.assert_called_once_with("install-component", "btop")
-            run.assert_not_called()
-
-    def test_task_manager_runs_btop_after_a_successful_install(self):
+    def test_task_manager_runs_top_when_btop_is_missing(self):
+        install = Mock(side_effect=AssertionError("unexpected package installation"))
         with patch.dict(self.functions, {
-            "execute": Mock(return_value=0), "task_manager_binary": Mock(side_effect=[None, "/usr/bin/btop"]),
+            "execute": install, "task_manager_binary": Mock(return_value=None),
+            "available": Mock(side_effect=lambda path: path == "/usr/bin/top"),
         }), patch("subprocess.run", return_value=Mock(returncode=0)) as run:
             self.assertEqual(self.helper["execute_task_manager"](), 0)
-        run.assert_called_once_with(["/usr/bin/btop"], check=False)
+        install.assert_not_called()
+        run.assert_called_once_with(["/usr/bin/top"], check=False)
 
     def test_terminal_closing_messages(self):
         finish = self.helper["finish_terminal"]
@@ -757,7 +1123,10 @@ class PackageMenuTests(unittest.TestCase):
         }):
             catalog = self.helper["gaming_catalog"]
             fedora = catalog()
-            self.assertEqual(list(fedora), ["steam", "lutris", "battlenet", "run-exe", "proton-ge"])
+            self.assertEqual(list(fedora), [
+                "steam", "lutris", "battlenet", "run-exe", "proton-ge", "corsair-hub",
+                "xbox-cloud-gaming", "geforce-now", "heroic", "roblox",
+            ])
             self.assertEqual(fedora["steam"][0], [
                 "/usr/bin/flatpak", "install", "--user", "--from",
                 "https://dl.flathub.org/repo/appstream/com.valvesoftware.Steam.flatpakref",
@@ -766,10 +1135,10 @@ class PackageMenuTests(unittest.TestCase):
             self.assertEqual(fedora["battlenet"], (
                 ["/usr/bin/lutris", "lutris:battlenet"], "startmenu.source_lutris_battlenet",
             ))
-            self.assertEqual(fedora["run-exe"][0], ["/usr/bin/wine"])
+            self.assertEqual(fedora["run-exe"], ([str(HELPER.with_name("run-exe.sh"))], "startmenu.source_umu"))
             self.assertTrue(fedora["proton-ge"][0][-1].endswith(".Proton-GE//stable"))
             context.return_value = ARCH
-            with patch.dict(self.functions, {"available": lambda path: path != "/usr/bin/wine"}):
+            with patch.dict(self.functions, {"available": lambda path: path != "/usr/bin/umu-run"}):
                 arch = catalog()
             self.assertTrue(arch["lutris"])
             self.assertTrue(arch["battlenet"])
@@ -853,8 +1222,10 @@ class PackageMenuTests(unittest.TestCase):
         root = HELPER.parents[3]
         panel = HELPER.with_name("Panel.qml").read_text(encoding="utf-8")
         games_block = panel[panel.index("readonly property var installGames:"):panel.index("readonly property var choices:")]
-        self.assertIn('item("battlenet", "startmenu.game_battlenet",', games_block)
-        self.assertLess(games_block.index('"battlenet"'), games_block.index('"proton-ge"'))
+        self.assertIn('appItem("battlenet", "startmenu.game_battlenet",', games_block)
+        self.assertIn('appItem("corsair-hub", "startmenu.game_corsair_hub",', games_block)
+        self.assertIn('item("proton-ge"', games_block)
+        self.assertLess(games_block.index('"battlenet"'), games_block.index('"corsair-hub"'))
         self.assertIn('entry.id === "battlenet"', panel)
         self.assertIn("!maintenanceData.lutris", panel)
         self.assertIn('"startmenu.lutris_missing"', panel)
@@ -926,17 +1297,18 @@ class PackageMenuTests(unittest.TestCase):
     def test_windows_program_confirmation(self):
         target = Path(self.enterContext(tempfile.TemporaryDirectory())) / "example.exe"
         target.touch()
-        args = ["/usr/bin/wine"]
+        args = [str(HELPER.with_name("run-exe.sh"))]
         for answer, tty, should_run in (("", True, True), ("s", True, True),
                                         ("continuar", True, False), ("no", True, False),
                                         (EOFError(), True, False), ("", False, False)):
             with (
                 self.subTest(answer=answer, tty=tty),
                 patch.dict(self.functions, {
-                    "gaming_catalog": lambda _action: {"run-exe": (args, "startmenu.source_wine")},
+                    "gaming_catalog": lambda _action: {"run-exe": (args, "startmenu.source_umu")},
                     "ensure_component": Mock(return_value=0),
                     "select_executable": lambda: str(target),
                 }),
+                patch.object(self.functions["exe_thumbnail"], "registered", return_value=True),
                 patch("sys.stdin.isatty", return_value=tty),
                 patch("builtins.input", side_effect=[answer]) as confirm,
                 patch("sys.stdout", new=io.StringIO()),
@@ -952,22 +1324,48 @@ class PackageMenuTests(unittest.TestCase):
                 else:
                     run.assert_not_called()
 
-    def test_windows_installer_prepares_wine_and_picker_before_opening_an_msi(self):
+    def test_windows_installer_prepares_umu_and_picker_before_opening_an_msi(self):
         installer = Path(self.enterContext(tempfile.TemporaryDirectory())) / "Windows Installer.MSI"
         installer.touch()
         prepare = Mock(return_value=0)
         select = Mock(return_value=installer)
         with patch.dict(self.functions, {"ensure_component": prepare, "select_executable": select,
-                                         "available": lambda path: path == "/usr/bin/wine"}), \
+                                         "available": lambda path: path == "/usr/bin/umu-run"}), \
+                patch.object(self.functions["exe_thumbnail"], "registered", return_value=True), \
                 patch("builtins.input", return_value=""), patch("sys.stdout", new=io.StringIO()), \
                 patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
             self.assertEqual(self.helper["execute"]("run-exe", ""), 0)
-            self.assertEqual([call.args for call in prepare.call_args_list], [("wine",), ("fzf",)])
-            run.assert_called_once_with(["/usr/bin/wine", "msiexec", "/i", str(installer)], check=False)
+            self.assertEqual([call.args for call in prepare.call_args_list], [("umu",), ("icoutils",), ("fzf",)])
+            run.assert_called_once_with([str(HELPER.with_name("run-exe.sh")), str(installer)], check=False)
             select.reset_mock()
             prepare.return_value = None
             self.assertIsNone(self.helper["execute"]("run-exe", ""))
             select.assert_not_called()
+
+    def test_run_exe_can_register_and_remove_the_thumbnailer_only_after_confirmation(self):
+        helper = self.functions["exe_thumbnail"]
+        target = Path(self.enterContext(tempfile.TemporaryDirectory())) / "example.exe"
+        target.touch()
+        select = Mock(return_value=target)
+        configure = Mock(side_effect=[None, 0])
+        with patch.dict(self.functions, {"ensure_component": Mock(return_value=0),
+                                         "configure_exe_thumbnail": configure, "select_executable": select}), \
+                patch.object(helper, "registered", return_value=False):
+            self.assertIsNone(self.helper["execute_game"]("run-exe"))
+            configure.assert_called_once_with(True)
+            select.assert_not_called()
+        with patch.object(helper, "registered", return_value=True), \
+                patch.dict(self.functions, {"gaming_removal": Mock(return_value=None),
+                                         "pick_removal": lambda entries: next(iter(entries))}), \
+                patch("sys.stdin.isatty", return_value=True), \
+                patch("builtins.input", side_effect=["n", ""]), patch("sys.stdout", new=io.StringIO()), \
+                patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+            self.assertIsNone(self.helper["execute_gaming_removal"]())
+            run.assert_not_called()
+            self.assertEqual(self.helper["execute_gaming_removal"](), 0)
+            argv = run.call_args.args[0]
+            self.assertEqual(argv[-1], "remove")
+            self.assertEqual(Path(argv[-2]).name, "exe_thumbnail.py")
 
     def test_flatpak_app_list_sanitizes_metadata_and_requires_an_offered_ref(self):
         ref = "app/org.example.PrettyViewer/x86_64/stable"
@@ -987,6 +1385,51 @@ class PackageMenuTests(unittest.TestCase):
             self.assertEqual(self.helper["execute"]("install-flatpak-app", ref), 0)
             run.assert_called_once_with(["/usr/bin/flatpak", "install", "--user", "--", "flathub", ref], check=False)
 
+    def test_roblox_install_displays_warning_and_requires_consent(self):
+        ref = "app/org.vinegarhq.Sober//stable"
+        cases = (
+            ("es", "--user", "Sober es un cliente no oficial de terceros para Roblox en Linux."),
+            ("en", "--system", "Sober is an unofficial third-party Roblox client for Linux."),
+        )
+        for language, scope, warning in cases:
+            with self.subTest(language=language, scope=scope), patch.dict(self.functions, {
+                "available": lambda path: path == "/usr/bin/flatpak",
+                "flathub_scope": lambda: scope,
+                "has_foot_parent": lambda: True,
+            }), patch("os.geteuid", return_value=1000), patch("sys.stdout", new_callable=io.StringIO) as output, \
+                    patch("builtins.input", side_effect=["n", "", ""]), \
+                    patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+                args = ["/usr/bin/flatpak", "install", scope, "--", "flathub", ref]
+                entry = self.helper["gaming_catalog"]("roblox")["roblox"]
+                self.assertIsNotNone(entry)
+                self.assertEqual(entry[0], args)
+                main = self.helper["main"]
+                self.assertEqual(main(["run-floating", language, "roblox", ""]), 0)
+                self.assertIn(" ".join(args), output.getvalue())
+                self.assertIn(warning, output.getvalue())
+                run.assert_not_called()
+                self.assertEqual(main(["run-floating", language, "roblox", ""]), 0)
+                run.assert_called_once_with(args, check=False)
+
+    def test_roblox_removal_lists_only_installed_scope_and_requires_consent(self):
+        ref = "app/org.vinegarhq.Sober//stable"
+        with patch.dict(self.functions, {
+            "available": lambda path: path == "/usr/bin/flatpak",
+            "probe": lambda *args: "app/org.vinegarhq.Sober/x86_64/stable"
+            if args[1:] == ("info", "--system", "--show-ref", "--", ref) else "",
+            "package_context": lambda _installing: None,
+        }), patch("builtins.input", side_effect=["1", "n", "1", ""]), \
+                patch("sys.stdout", new_callable=io.StringIO) as output, \
+                patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+            args = ["/usr/bin/flatpak", "uninstall", "--system", "--", ref]
+            remove = self.helper["execute"]
+            self.assertIsNone(remove("remove-gaming", ""))
+            self.assertIn("1. Roblox (Sober)", output.getvalue())
+            self.assertIn(" ".join(args), output.getvalue())
+            run.assert_not_called()
+            self.assertEqual(remove("remove-gaming", ""), 0)
+            run.assert_called_once_with(args, check=False)
+
     def test_gaming_removal_only_runs_selected_install_scope_after_consent(self):
         steam = self.helper["GAMING_FLATPAKS"]["steam"]
         with patch.dict(self.functions, {
@@ -999,6 +1442,111 @@ class PackageMenuTests(unittest.TestCase):
             run.assert_not_called()
             self.assertEqual(remove("remove-gaming", ""), 0)
             run.assert_called_once_with(["/usr/bin/flatpak", "uninstall", "--user", "--", steam], check=False)
+
+    def test_remove_inventory_only_lists_installed_entries(self):
+        flatpak = self.helper["FLATPAK"]
+        telegram = "app/org.telegram.desktop/x86_64/stable"
+        example_game = "app/" + self.helper["HEROIC"] + "/x86_64/stable"
+        flatpaks = {("--user", ref): ([flatpak, "uninstall", "--user", "--", ref], "")
+                    for ref in (telegram, example_game)}
+        with patch.dict(self.functions, {
+            "package_context": lambda _installing: ARCH,
+            "package_names": lambda *_args, **_kwargs: {"mise", "umu-launcher"},
+            "foreign_package_names": lambda: {"example"},
+            "flatpak_catalog": lambda _installing: flatpaks,
+            "web_app_entries": dict,
+            "gaming_removal": lambda *_args: None,
+            "ai_removal_command": lambda name: ["npm", "uninstall"] if name == "pi" else None,
+            "localsend_removal": lambda _scope: None,
+            "removable_modules": lambda _directory: {},
+        }), patch.object(self.functions["exe_thumbnail"], "registered", return_value=False):
+            inventory = self.helper["removal_inventory"]()
+        self.assertEqual(inventory["messaging"], ["telegram"])
+        self.assertEqual(inventory["gaming"], ["heroic"])
+        self.assertEqual(inventory["ai"], ["pi"])
+        for key in ("packages", "user_packages", "flatpak", "aur", "mise", "umu_launcher"):
+            self.assertTrue(inventory[key], key)
+        for key in ("web_apps", "proton_ge", "run_exe", "wine", "localsend", "modules"):
+            self.assertFalse(inventory[key], key)
+
+    def test_native_removals_require_visible_confirmation_and_recheck(self):
+        main = self.helper["main"]
+        for action, package in self.helper["NATIVE_REMOVALS"].items():
+            with self.subTest(action=action):
+                args = ["/usr/bin/sudo", "--", "/usr/bin/pacman", "-R", "--", package]
+                names = Mock(return_value={package})
+                with patch.dict(self.functions, {
+                    "package_context": lambda _installing: ARCH,
+                    "package_names": names,
+                    "available": lambda executable: executable == "/usr/bin/sudo",
+                    "probe": lambda *_args, **_kwargs: package,
+                    "has_foot_parent": lambda: True,
+                }), patch("builtins.input", side_effect=["n", "", "", "", ""]), \
+                        patch("sys.stdout", new=io.StringIO()) as output, \
+                        patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+                    self.assertEqual(main(["run", "en", action, ""]), 2)
+                    self.assertEqual(main(["run-floating", "en", action, "--other"]), 2)
+                    self.assertEqual(main(["run-floating", "en", action, ""]), 0)
+                    self.assertIn(" ".join(args), output.getvalue())
+                    run.assert_not_called()
+                    names.side_effect = [{package}, set()]
+                    self.assertEqual(main(["run-floating", "en", action, ""]), 1)
+                    run.assert_not_called()
+                    names.side_effect = None
+                    self.assertEqual(main(["run-floating", "en", action, ""]), 0)
+                    run.assert_called_once_with(args, check=False)
+
+    def test_remove_aur_uses_only_removable_foreign_packages(self):
+        foreign = self.helper["foreign_package_names"]
+        select = Mock(return_value=["example"])
+        probe = Mock(side_effect=["example\nlinux-zen\n--invalid\n", "example\n", "example\n", "foreign\n"])
+        with patch.dict(self.functions, {
+            "package_context": lambda _installing: ARCH, "available": lambda _path: True,
+            "select_packages": select, "probe": probe,
+        }), patch("builtins.input", return_value=""), patch("sys.stdout", new=io.StringIO()) as output, \
+                patch("subprocess.run") as run:
+            self.assertEqual(foreign(), {"example"})
+            self.assertEqual(self.helper["execute"]("remove-aur", ""), 1)
+            select.assert_called_once_with(ARCH, False, {"example"})
+            self.assertIn("/usr/bin/pacman -Rns -- example", output.getvalue())
+            run.assert_not_called()
+
+    def test_compatibility_removals_confirm_proton_and_thumbnail_commands(self):
+        flatpak = self.helper["FLATPAK"]
+        proton = self.helper["GAMING_FLATPAKS"]["proton-ge"]
+        with patch.dict(self.functions, {
+            "available": lambda path: path == flatpak,
+            "probe": lambda *args: proton if args[1:3] == ("info", "--system") else "",
+        }), patch.object(self.functions["exe_thumbnail"], "registered", return_value=True), \
+                patch("builtins.input", side_effect=["n", "", "n", ""]), \
+                patch("sys.stdout", new=io.StringIO()) as output, \
+                patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+            for action in ("remove-proton-ge", "remove-run-exe"):
+                with self.subTest(action=action):
+                    self.assertIsNone(self.helper["execute"](action, ""))
+                    run.assert_not_called()
+                    self.assertEqual(self.helper["execute"](action, ""), 0)
+                    args = run.call_args.args[0]
+                    if action == "remove-proton-ge":
+                        self.assertEqual(args, [flatpak, "uninstall", "--system", "--", proton])
+                    else:
+                        self.assertEqual((Path(args[-2]).name, args[-1]), ("exe_thumbnail.py", "remove"))
+                    self.assertNotIn("shell", run.call_args.kwargs)
+                    run.reset_mock()
+            self.assertEqual(output.getvalue().count("Comando · "), 4)
+
+    def test_remove_local_module_shows_archive_command_before_confirming(self):
+        with patch.dict(self.functions, {
+            "removable_modules": lambda _directory: {"Example": ("example", False)},
+            "pick_removal": lambda _entries: "Example",
+        }), patch("builtins.input", side_effect=["n", ""]), patch("sys.stdout", new=io.StringIO()) as output, \
+                patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+            args = ["/usr/bin/python3", "-B", str(HELPER), "module-archive", "--", "example"]
+            self.assertIsNone(self.helper["execute_module_removal"]())
+            self.assertIn(" ".join(args), output.getvalue())
+            run.assert_not_called()
+            self.assertEqual(self.helper["execute_module_removal"](), 0)
+            run.assert_called_once_with(args, check=False)
 
     def test_module_removal_archives_user_modules_and_rolls_back_on_failed_apply(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -1037,3 +1585,86 @@ class PackageMenuTests(unittest.TestCase):
                 with self.subTest(module=name):
                     self.assertRaises(self.helper["CatalogError"], archive, directory, name)
             run.assert_not_called()
+
+    def test_pi_ai_install_uses_fixed_npm_argv_in_floating_terminal_after_confirmation(self):
+        self.assertEqual(self.helper["AI_TOOLS"]["pi"], ("pi", "npm", "@earendil-works/pi-coding-agent"))
+        self.assertEqual(self.helper["AI_URLS"]["pi"], "https://pi.dev/")
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        npm = "/usr/bin/npm"
+        expected = [npm, "install", "-g", "--ignore-scripts", "--include=optional", "--prefix",
+                    str(home / ".local"), "@earendil-works/pi-coding-agent"]
+        with patch.object(Path, "home", return_value=home), patch("os.geteuid", return_value=1000), \
+                patch("shutil.which", side_effect=lambda name: npm if name == "npm" else None), \
+                patch.dict(self.functions, {
+                    "available": lambda path: str(path) in {"/usr/bin/foot", "/usr/bin/systemd-run", npm},
+                    "has_foot_parent": lambda: True,
+                }), patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+            with patch("sys.stdout", new_callable=io.StringIO):
+                self.assertEqual(self.helper["main"](["run", "es", "install-ai", "pi"]), 0)
+            run.assert_not_called()
+            with patch.dict(self.functions, {"has_foot_parent": lambda: False}), \
+                    patch("sys.stdout", new_callable=io.StringIO):
+                self.assertEqual(self.helper["main"](["run-floating", "es", "install-ai", "pi"]), 0)
+            run.assert_not_called()
+            for language, prompt_text in (("es", "¿Instalar Pi? [S/n] "), ("en", "Install Pi? [Y/n] ")):
+                for answer, should_run in (("n", False), ("", True)):
+                    with self.subTest(language=language, answer=answer), \
+                            patch("builtins.input", side_effect=[answer, ""]) as prompt, \
+                            patch("sys.stdout", new_callable=io.StringIO) as output:
+                        self.assertEqual(self.helper["main"](["run-floating", language, "install-ai", "pi"]), 0)
+                        self.assertEqual(prompt.call_args_list[0].args[0], prompt_text)
+                        self.assertIn("@earendil-works/pi-coding-agent", output.getvalue())
+                        if should_run:
+                            run.assert_called_once_with(expected, check=False)
+                        else:
+                            run.assert_not_called()
+                        run.reset_mock()
+            pi_bin = home / ".local/bin/pi"
+            with patch.dict(self.functions, {
+                "available": lambda path: str(path) in {npm, str(pi_bin)},
+                "mise_binary": lambda: None,
+                "aur_helper": lambda: None,
+                "has_git_modules": lambda: False,
+            }):
+                steps = self.helper["tool_update_steps"]()
+                self.assertEqual(steps, [(
+                    "Pi",
+                    [npm, "install", "-g", "--ignore-scripts", "--include=optional", "--prefix",
+                     str(home / ".local"), "@earendil-works/pi-coding-agent@latest"],
+                )])
+
+    def test_pi_ai_removal_requires_floating_terminal_and_confirmation(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        npm = "/usr/bin/npm"
+        pi_bin = home / ".local/bin/pi"
+        expected = [npm, "uninstall", "-g", "--ignore-scripts", "--prefix",
+                    str(home / ".local"), "@earendil-works/pi-coding-agent"]
+        with patch.object(Path, "home", return_value=home), patch("os.geteuid", return_value=1000), \
+                patch("shutil.which", side_effect=lambda name: npm if name == "npm" else None), \
+                patch.dict(self.functions, {
+                    "available": lambda path: str(path) in {"/usr/bin/foot", "/usr/bin/systemd-run", npm},
+                    "has_foot_parent": lambda: True,
+                }), patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+            self.assertEqual(self.helper["main"](["run", "es", "remove-ai", "pi"]), 2)
+            self.assertEqual(self.helper["main"](["run-floating", "es", "remove-ai", "claude"]), 2)
+            with patch("builtins.input", return_value=""), patch("sys.stdout", new_callable=io.StringIO) as output:
+                self.assertEqual(self.helper["main"](["run-floating", "es", "remove-ai", "pi"]), 1)
+                self.assertIn("Pi no está instalado", output.getvalue())
+            run.assert_not_called()
+            with patch.dict(self.functions, {
+                "available": lambda path: str(path) in {"/usr/bin/foot", "/usr/bin/systemd-run", npm, str(pi_bin)},
+            }):
+                for language, confirm_text in (("es", "¿Continuar? [S/n] "), ("en", "Continue? [Y/n] ")):
+                    for answer, should_run in (("n", False), ("", True)):
+                        with self.subTest(language=language, answer=answer), \
+                                patch("builtins.input", side_effect=[answer, ""]) as prompt, \
+                                patch("sys.stdout", new_callable=io.StringIO) as output:
+                            self.assertEqual(self.helper["main"](["run-floating", language, "remove-ai", "pi"]), 0)
+                            self.assertEqual(prompt.call_args_list[0].args[0], confirm_text)
+                            self.assertIn("uninstall -g --ignore-scripts", output.getvalue())
+                            self.assertIn("@earendil-works/pi-coding-agent", output.getvalue())
+                            if should_run:
+                                run.assert_called_once_with(expected, check=False)
+                            else:
+                                run.assert_not_called()
+                            run.reset_mock()

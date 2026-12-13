@@ -148,8 +148,8 @@ function dnsList(text) {
 
 // Fixed presets for the DNS selector; "dhcp" means no static DNS.
 var DNS_PRESETS = {
-    cloudflare: ["1.1.1.1", "1.0.0.1"],
-    google: ["8.8.8.8", "8.8.4.4"]
+    public_1: ["1.1.1.1", "1.0.0.1"],
+    public_8: ["8.8.8.8", "8.8.4.4"]
 };
 
 function dnsServers(mode, custom) {
@@ -201,6 +201,7 @@ function profileIpv4(text) {
     const dns = (fields["ipv4.dns"] || "").split(/[\s,;]+/).filter(validIpv4);
     const address = (fields["ipv4.addresses"] || "").split(",")[0].trim();
     const ignoreAutoDns = fields["ipv4.ignore-auto-dns"];
+    // Saved profiles contain server addresses. Derive the preset when reading them.
     const preset = ignoreAutoDns === "yes" && Object.keys(DNS_PRESETS).find(mode =>
         DNS_PRESETS[mode].join(",") === dns.join(","));
     return {

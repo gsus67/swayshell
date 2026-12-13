@@ -13,6 +13,12 @@ var SWAY_OVERRIDES_TAG = "# swayshell-overrides: ";
 var SWAY_FILE_HEADER = "# Generado por swayshell (módulo about). Se regenera al reasignar atajos; no lo edites a mano.";
 var SWAY_EDITOR_MODS = ["Mod4", "Control", "Mod1", "Shift"];
 var SWAY_BINDING_FLAGS = ["--release", "--locked", "--inhibited", "--whole-window", "--border", "--exclude-titlebar"];
+var SWAYSHELL_ACTIONS = {
+    list: "list", enable: "enable", disable: "disable", move: "move_module", "bar-layout": "bar_layout",
+    apply: "apply", set: "set", appearance: "appearance", doctor: "doctor", restart: "restart",
+    files: "files", "task-manager": "task_manager", startmenu: "startmenu",
+    "exe-saves-startup": "exe_saves_startup", lock: "lock", module: "module"
+};
 // Qt::Key values that map to keysym names; letters and digits are handled by range.
 var SWAY_QT_KEYS = {
     0x01000001: "Tab", 0x01000003: "BackSpace", 0x01000006: "Insert", 0x01000007: "Delete", 0x01000008: "Pause",
@@ -159,12 +165,21 @@ function bindingTitle(binding, variables) {
     return swayExpand(binding.command, variables || {});
 }
 
+function swayshellCommand(command) {
+    return /^exec\s+(?:--no-startup-id\s+)?(?:"(?:[^"]*\/)?swayshellctl"|'(?:[^']*\/)?swayshellctl'|(?:[^\s"']*\/)?swayshellctl)\s+([\w-]+)(?:\s+(.*))?$/.exec(command);
+}
+
 function shortcutAction(expanded) {
     const text = String(expanded || "").trim();
+    const swayshell = swayshellCommand(text);
+    if (swayshell)
+        return Object.prototype.hasOwnProperty.call(SWAYSHELL_ACTIONS, swayshell[1])
+            ? SWAYSHELL_ACTIONS[swayshell[1]] : "";
     const exec = /^exec\s+(?:--no-startup-id\s+)?(?:["']?(?:[^\s"']*\/))?([^\s"']+)/.exec(text);
     if (exec) {
-        if (exec[1] === "swayshellctl" && text.slice(exec[0].length).trim() === "files")
-            return "files";
+        if ((exec[1] === "quickshell" || exec[1] === "qs")
+                && /\bipc\b.*\bcall\s+swayshell\s+lock(?:\s|$)/.test(text.slice(exec[0].length)))
+            return "lock";
         if (exec[1] === "swaynag" && /\bexit\b/.test(text))
             return "exit";
         return ({
@@ -203,37 +218,83 @@ function shortcutAction(expanded) {
     return /^(kill|reload|exit)$/.test(text) ? text : "";
 }
 
+function startMenuPair(bindings, variables) {
+    const pair = ["Super_L", "Super_R"].map(origin => bindings.find(binding => {
+        if (binding.code || binding.mode !== "default" || binding.origin !== origin
+                || binding.flags.length !== 1 || binding.flags[0] !== "--release")
+            return false;
+        const command = swayshellCommand(bindingTitle(binding, variables));
+        return command && command[1] === "startmenu" && command[2] === undefined;
+    }));
+    return pair.every(Boolean) ? pair : [];
+}
+
+function inStartMenuPair(binding, pair) {
+    return pair.some(source => binding.origin === source.origin && binding.mode === source.mode
+        && !binding.code && sameBindingFlags(binding.flags, source.flags));
+}
+
+function shortcutRows(bindings, pair, variables) {
+    const members = bindings.filter(binding => inStartMenuPair(binding, pair));
+    const rows = [];
+    bindings.forEach((binding, index) => {
+        if (members.includes(binding)) {
+            if (binding === members[0])
+                rows.push({binding, index, members, action: "startmenu", grouped: true,
+                    superAlone: members.length === 2 && members.every(member => member.combo === member.origin)});
+        } else {
+            rows.push({binding, index, members: [binding], action: shortcutAction(bindingTitle(binding, variables))});
+        }
+    });
+    return rows;
+}
+
+function affectsBinding(override, binding, pair) {
+    return override.superPair ? inStartMenuPair(binding, pair) : matchesOrigin(binding, override);
+}
+
 // Modo y combinación no vacíos; no se pueden reasignar bindcode ni bindings sin combinación.
-function planReassign(bindings, binding, to) {
+function planReassign(bindings, binding, to, pair = []) {
     if (!binding) return {ok: false, error: "missing"};
     if (binding.code || !validMode(binding.mode)) return {ok: false, error: "code"};
     const combo = canonicalCombo(to);
     if (!combo) return {ok: false, error: "invalid"};
-    if (combo === binding.combo) return {ok: false, error: "same"};
-    const conflicts = bindings.filter(other => !other.code && other.mode === binding.mode && other.combo === combo && other !== binding);
-    return {ok: true, mode: binding.mode, from: binding.origin, to: combo, command: binding.command,
-        flags: binding.flags, conflicts};
+    const grouped = inStartMenuPair(binding, pair);
+    const sources = grouped ? bindings.filter(other => inStartMenuPair(other, pair)) : [binding];
+    if (sources.length === 1 && combo === binding.combo) return {ok: false, error: "same"};
+    if (grouped && pair.some(source => source.origin === combo)) return {ok: false, error: "invalid"};
+    const conflicts = bindings.filter(other => !other.code && other.mode === binding.mode && other.combo === combo
+        && !sources.includes(other));
+    const source = grouped ? pair[0] : binding;
+    const plan = {ok: true, mode: source.mode, from: source.origin, to: combo, command: source.command,
+        flags: source.flags, conflicts};
+    if (grouped) plan.superPair = true;
+    return plan;
 }
 
 // Aplica las reasignaciones en orden sobre la lista base; devuelve los bindings efectivos.
-function applyOverrides(bindings, overrides) {
+function applyOverrides(bindings, overrides, pair = []) {
     let state = bindings.map(binding => Object.assign({}, binding));
     overrides.forEach(override => {
-        const index = state.findIndex(binding => matchesOrigin(binding, override));
-        if (index < 0) return;
-        const source = state[index];
-        state = state.filter((binding, position) => position !== index);
-        state = state.filter(binding => !(!binding.code && binding.mode === override.mode && binding.combo === override.to));
+        const sources = state.filter(binding => affectsBinding(override, binding, pair));
+        if (sources.length === 0) return;
+        state = state.filter(binding => !sources.includes(binding)
+            && !(!binding.code && binding.mode === override.mode && binding.combo === override.to));
+        const source = override.superPair ? pair[0] : sources[0];
         state.push(Object.assign({}, source, {combo: override.to}));
     });
     return state;
 }
 
-function upsertOverride(overrides, plan) {
-    const kept = overrides.filter(item => !(item.mode === plan.mode && item.from === plan.from
-        && sameBindingFlags(item.flags, plan.flags)));
+function upsertOverride(overrides, plan, pair = []) {
+    const kept = overrides.filter(item => {
+        if (plan.superPair) return !pair.some(source => affectsBinding(item, source, pair));
+        return !(item.mode === plan.mode && item.from === plan.from && sameBindingFlags(item.flags, plan.flags));
+    });
     if (plan.to === plan.from) return kept;
-    return kept.concat([{mode: plan.mode, from: plan.from, to: plan.to, command: plan.command, flags: plan.flags}]);
+    const override = {mode: plan.mode, from: plan.from, to: plan.to, command: plan.command, flags: plan.flags};
+    if (plan.superPair) override.superPair = true;
+    return kept.concat([override]);
 }
 
 function statement(flags, action, combo, command) {
@@ -242,20 +303,20 @@ function statement(flags, action, combo, command) {
 
 // Genera el texto de keybindings.conf: simula Sway sobre la base para que cada unbindsym
 // solo quite combinaciones que existen en ese momento (si no, Sway rechaza la recarga).
-function renderOverrides(bindings, overrides) {
+function renderOverrides(bindings, overrides, pair = []) {
     let state = bindings.map(binding => Object.assign({}, binding));
     const body = [];
     overrides.forEach(override => {
-        const index = state.findIndex(binding => matchesOrigin(binding, override));
-        if (index < 0) return;
-        const source = state[index];
+        const sources = state.filter(binding => affectsBinding(override, binding, pair));
+        if (sources.length === 0) return;
+        const source = override.superPair ? pair[0] : sources[0];
         const replaced = state.filter(binding => !binding.code && binding.mode === override.mode && binding.combo === override.to
-            && binding !== source);
-        state = state.filter((binding, position) => position !== index);
-        const lines = [statement(source.flags, "unbindsym", source.combo)];
+            && !sources.includes(binding));
+        state = state.filter(binding => !sources.includes(binding));
+        const lines = sources.map(binding => statement(binding.flags, "unbindsym", binding.combo));
         lines.push(...replaced.map(binding => statement(binding.flags, "unbindsym", override.to)));
         state = state.filter(binding => !replaced.includes(binding));
-        lines.push(statement(override.flags || [], "bindsym", override.to, override.command));
+        lines.push(statement(override.flags, "bindsym", override.to, override.superPair ? source.command : override.command));
         state.push(Object.assign({}, source, {combo: override.to}));
         if (override.mode === "default") body.push(...lines);
         else body.push("mode \"" + override.mode + "\" {", ...lines.map(line => "    " + line), "}");
@@ -282,7 +343,9 @@ function parseOverrides(text) {
     const valid = data.every(item => item && validMode(item.mode) && typeof item.command === "string"
         && !/[\r\n]/.test(item.command) && typeof item.from === "string" && canonicalCombo(item.from) === item.from
         && typeof item.to === "string" && canonicalCombo(item.to) === item.to && Array.isArray(item.flags)
-        && item.flags.every(flag => /^--[a-z-]+$/.test(flag)));
+        && item.flags.every(flag => /^--[a-z-]+$/.test(flag))
+        && (item.superPair === undefined || (item.superPair === true && item.mode === "default"
+            && item.from === "Super_L" && item.flags.length === 1 && item.flags[0] === "--release")));
     return valid ? data : [];
 }
 
@@ -310,14 +373,15 @@ function typedCombo(text) {
         ? combo : null;
 }
 
-function restoreOverride(overrides, binding) {
-    const current = overrides.find(item => matchesOrigin(binding, item));
-    if (!current) return null;
+function restoreOverride(overrides, binding, pair = []) {
+    const sources = inStartMenuPair(binding, pair) ? pair : [binding];
+    const current = overrides.filter(item => sources.some(source => affectsBinding(item, source, pair)));
+    if (current.length === 0) return null;
     // If another override occupies the original combination, restoring that
     // shortcut must be confirmed before removing the override that displaced it.
-    const conflicts = overrides.filter(item => item !== current
-        && item.mode === current.mode && item.to === current.from);
-    return {overrides: overrides.filter(item => item !== current && !conflicts.includes(item)),
+    const conflicts = overrides.filter(item => !current.includes(item)
+        && sources.some(source => item.mode === source.mode && item.to === source.origin));
+    return {overrides: overrides.filter(item => !current.includes(item) && !conflicts.includes(item)),
         conflicts};
 }
 

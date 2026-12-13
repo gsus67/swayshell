@@ -23,8 +23,11 @@ def application_directories(environment):
     data_home = Path(environment.get("XDG_DATA_HOME", ""))
     if not data_home.is_absolute():
         data_home = home / ".local/share"
-    data_dirs = environment.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
-    roots = (data_home, *(Path(directory) for directory in data_dirs.split(":")))
+    data_dirs = environment.get("XDG_DATA_DIRS")
+    if not data_dirs:
+        data_dirs = "/usr/local/share:/usr/share:/var/lib/flatpak/exports/share"
+    roots = (data_home, *(Path(directory) for directory in data_dirs.split(":")),
+             data_home / "flatpak/exports/share")
     return tuple(dict.fromkeys(root / "applications" for root in roots
                                if root.is_absolute() and ".." not in root.parts))
 
@@ -72,6 +75,23 @@ def plain_text(value):
                    if unicodedata.category(char) not in {"Cc", "Cf", "Cs", "Zl", "Zp"}).strip()[:160]
 
 
+def desktop_icon(value):
+    if THEME_ICON.fullmatch(value):
+        return value
+    path = Path(value)
+    if not path.is_absolute() or ".." in path.parts or not value.isprintable():
+        return None
+    try:
+        path = path.resolve(strict=True)
+        info = path.stat()
+        if (stat.S_ISREG(info.st_mode) and 0 < info.st_size <= 4 * 1024 * 1024
+                and path.suffix.lower() in {".png", ".ico", ".svg", ".xpm", ".webp", ".jpg", ".jpeg"}):
+            return path.as_uri()
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return None
+
+
 def application(name, directory_fd, path, desktops, language, associations=False):
     try:
         path.encode("utf-8")
@@ -99,16 +119,18 @@ def application(name, directory_fd, path, desktops, language, associations=False
             keywords = optional(key_file.get_string_list, "Keywords", default=[])
         if not visible_on(key_file, desktops) or (not associations and optional(key_file.get_boolean, "NoDisplay")):
             return FILTERED
-        icon = optional(key_file.get_string, "Icon", default="")
+        icon = desktop_icon(optional(key_file.get_string, "Icon", default=""))
         words = [plain_text(word) for word in keywords[:64]]
         if localized_name and localized_name != display_name:
             words.append(localized_name)
         entry = {"name": display_name, "generic": plain_text(generic), "keywords": words, "path": path}
-        if THEME_ICON.fullmatch(icon):
+        if icon:
             entry["icon"] = icon
         if associations:
+            categories = optional(key_file.get_string_list, "Categories", default=[])
+            entry["categories"] = categories
             entry["mime"] = optional(key_file.get_string_list, "MimeType", default=[])
-            entry["terminal"] = "TerminalEmulator" in optional(key_file.get_string_list, "Categories", default=[])
+            entry["terminal"] = "TerminalEmulator" in categories
         return entry
     except (GLib.Error, OSError, TypeError, UnicodeError):
         return None

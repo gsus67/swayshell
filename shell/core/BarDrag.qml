@@ -2,13 +2,14 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import qs.ui
 import "DragModel.js" as DragModel
 
 // Drag-and-drop reordering overlay of one bar. Modules report press/move/release
 // through DragSource; a press that travels less than DragModel.threshold() pixels
 // stays a click. While dragging this item draws a translucent ghost under the
 // cursor and a drop indicator; on release the move is persisted by running
-// `swayshellctl move ID SECTION [--before|--after ID]` as an argument list (never
+// `swayshellctl move ID SECTION [--before|--after ID] [--new-island|--group]` as an argument list (never
 // through a shell), with IDs validated against the modules of the runtime state.
 // It has no input handlers of its own, so it never intercepts pointer events.
 Item {
@@ -27,6 +28,7 @@ Item {
     readonly property bool suppressClick: phase === "dragging" || phase === "cancelled" || clickGuard.running
     property string sourceId: ""
     property var sourceItem: null
+    property bool wholeGroup: false
     property var ghostCapture: null
     property var target: null
     property point start: Qt.point(0, 0)
@@ -47,13 +49,14 @@ Item {
         return Qt.point(local.x, local.y);
     }
 
-    function press(moduleId, item, scene): void {
+    function press(moduleId, item, scene, group = false): void {
         if (!allowed || mover.running || phase !== "idle" || !item)
             return;
         if (!DragModel.knownModule(runtime.modules, moduleId))
             return;
         sourceId = moduleId;
         sourceItem = item;
+        wholeGroup = group;
         start = scenePoint(scene);
         cursor = start;
         const local = item.mapFromItem(null, scene.x, scene.y);
@@ -70,15 +73,15 @@ Item {
                 return;
             begin();
         }
-        target = locate(cursor.x);
+        target = locate(cursor);
     }
 
-    function release(): void {
+    function release(scene = null): void {
         if (phase === "idle")
             return;
         const wasDrag = phase === "dragging" || phase === "cancelled";
-        const point = phase === "dragging" ? locate(cursor.x) : null;
-        const args = point ? DragModel.moveArguments(runtime.modules, runtime.layout, sourceId, point) : null;
+        const point = phase === "dragging" ? locate(scene ? scenePoint(scene) : cursor) : null;
+        const args = moveArguments(point);
         clear();
         if (wasDrag)
             clickGuard.restart();
@@ -130,11 +133,23 @@ Item {
         target = null;
         sourceItem = null;
         sourceId = "";
+        wholeGroup = false;
         ghostCapture = null;
         ghostImage.source = "";
     }
 
-    function locate(x): var {
+    function moveArguments(point): var {
+        return wholeGroup ? DragModel.groupMoveArguments(runtime.modules, runtime.layout, sourceId, point)
+            : DragModel.moveArguments(runtime.modules, runtime.layout, sourceId, point);
+    }
+
+    function locate(position): var {
+        const grouped = !Theme.flatBar;
+        if (wholeGroup && !grouped)
+            return null;
+        if (grouped && (position.y <= 0 || position.y >= height))
+            return null;
+        const x = position.x;
         const spans = {};
         for (const name of DragModel.sections()) {
             const section = sections[name];
@@ -146,13 +161,20 @@ Item {
         const name = DragModel.sectionAt(x, spans);
         if (!spans[name])
             return null;
-        const slots = sections[name].hosts().map(host => ({
-            id: host.entry.id, x: drag.mapFromItem(host, 0, 0).x, width: host.width
-        }));
-        const point = DragModel.dropPoint(name, slots, x, sourceId, spans[name]);
-        const args = DragModel.moveArguments(runtime.modules, runtime.layout, sourceId, point);
+        const slots = sections[name].hosts().map(host => {
+            const slot = {id: host.entry.id, x: drag.mapFromItem(host, 0, 0).x, width: host.width};
+            if (grouped) {
+                slot.islandStart = drag.mapFromItem(host.dragIsland, 0, 0).x;
+                slot.islandEnd = slot.islandStart + host.dragIsland.width;
+            }
+            return slot;
+        });
+        const point = wholeGroup
+            ? DragModel.groupDropPoint(name, slots, x, DragModel.groupMembers(runtime.layout, sourceId), spans[name])
+            : DragModel.dropPoint(name, slots, x, sourceId, spans[name], grouped);
+        const args = moveArguments(point);
         if (!args)
-            return point;
+            return wholeGroup ? null : point;
 
         const widths = {};
         for (const section of Object.values(sections)) {
@@ -300,16 +322,13 @@ Item {
             fillMode: Image.PreserveAspectFit
         }
 
-        Text {
+        IconGlyph {
             anchors.centerIn: parent
             visible: ghostImage.status !== Image.Ready
-            text: drag.sourceId
-            textFormat: Text.PlainText
+            slotSize: Theme.barIconCanvas
+            inkSize: Theme.barIconInk
+            text: Icons.glyph("bar-style")
             color: Theme.barForeground
-            font.family: Theme.barFontFamily
-            font.pixelSize: Theme.barFontSize
-            elide: Text.ElideRight
-            width: Math.min(implicitWidth, parent.width)
         }
     }
 }

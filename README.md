@@ -12,19 +12,24 @@ vivo.
 | Componente | Funciones |
 | --- | --- |
 | Barra | Espacios de trabajo por pantalla (`workspaces`), reloj con calendario (`clock`) y reordenación de módulos con el ratón. |
-| Ajustes rápidos (`quicksettings`) | Wi-Fi, Bluetooth, luz nocturna, volumen, salida de audio, brillo, batería y acciones de sesión, según el equipo y las herramientas disponibles. |
+| Ajustes rápidos (`quicksettings`) | Wi-Fi, Bluetooth, luz nocturna, audio (salida, entrada y fuentes por aplicación hasta 150 %), brillo, batería y acciones de sesión, según el equipo y las herramientas disponibles. |
 | Menú de inicio (`startmenu`) | Búsqueda y lanzamiento de aplicaciones, Instalar y Eliminar, Actualizar swayshell, Apariencia con fondos de escritorio y bloqueo, Módulos, Sistema y Energía. |
 | Ajustes (`settings`) | Módulos y Zona horaria desde el engranaje de la barra. |
-| Controles individuales | Audio (`audio`), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`) y energía (`power`). El panel de red muestra el tráfico y la conexión, incluye una pantalla completa de test de velocidad en vivo con el método de Cloudflare (latencia sin carga y con carga, rampa de tamaños con P90 y datos del servidor, contactando la red solo al pulsar el botón), permite elegir el DNS y configurar IPv4 en Wi-Fi y Cableado. También permite gestionar y compartir el hotspot por QR. |
+| Controles individuales | Audio (`audio`, con secciones Salida, Entrada y Fuentes por aplicación hasta 150 %), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`) y energía (`power`). El panel de red muestra el tráfico y la conexión, incluye una pantalla completa de test de velocidad en vivo (latencia sin carga y con carga, rampa de tamaños con P90 y datos del servidor, contactando la red solo al pulsar el botón), permite elegir el DNS y configurar IPv4 en Wi-Fi y Cableado. También permite gestionar y compartir el hotspot por QR. |
 | Monitorización | CPU (`cpu`), memoria (`memory`), GPU (`gpu`) y temperatura de CPU (`temperature`). |
 
-El test del panel de red mide descargas de 100 kB, 1 MB, 10 MB, 25 MB y
-100 MB, y subidas de 100 kB, 1 MB, 10 MB, 25 MB y 50 MB. El recuento muestra
+El test del panel de red mide descargas y subidas de 100 kB, 1 MB, 10 MB,
+25 MB y 50 MB. El recuento muestra
 las peticiones completadas después del calentamiento y el P90 usa las que
-duran al menos 10 ms. «Ubicación» muestra el código del centro de datos de
-Cloudflare (por ejemplo, `STL`) y «Tu red» muestra el ASN (por ejemplo,
-`AS10971`). Ambos valores y tu IP proceden de las cabeceras de la primera
+duran al menos 10 ms. «Ubicación» muestra el código del centro de datos del
+servidor de pruebas y «Tu red» muestra el número de sistema autónomo (ASN) de tu
+red. Ambos valores y tu IP proceden de las cabeceras de la primera
 respuesta de latencia sin carga. `curl` indica la versión HTTP.
+
+En **Instalar → Desarrollo → mise** puedes revisar y confirmar el instalador
+oficial en la terminal flotante. El ejecutable se guarda en `~/.local/bin/mise`.
+**Actualizar → Herramientas (mise)** muestra las versiones instaladas y las
+actualizaciones disponibles antes de pedir confirmación.
 
 La configuración predeterminada activa los espacios de trabajo, el reloj y Ajustes.
 Para añadir el menú de inicio y los ajustes rápidos, ejecuta
@@ -37,7 +42,7 @@ se pueden seleccionar para ver el motivo y cómo resolverlo. Instalar y Eliminar
 abren un terminal flotante para revisar y confirmar la operación. Instalar
 ofrece las dependencias que falten. Flatpak muestra nombres y resúmenes de las
 aplicaciones, y Compatibilidad abre archivos `.exe` y `.msi` con Wine.
-**Instalar → IA** usa logotipos locales cuando están disponibles.
+**Instalar → AI** usa logotipos empaquetados en el repositorio (`shell/icons/web`), sin red ni caché.
 **Eliminar → Gaming** quita Steam, Lutris o Proton-GE. **Eliminar → Módulos**
 permite desactivar módulos integrados y archivar módulos de usuario.
 **Sistema → Aplicaciones predeterminadas** ofrece Mousepad, imv y mpv.
@@ -51,7 +56,7 @@ curl -fsSL https://raw.githubusercontent.com/gsus67/swayshell/main/scripts/boots
 ```
 
 - Si falta Git, ofrece instalarlo para descargar swayshell cuando puede abrir un terminal flotante.
-- Pide confirmación antes de instalar las dependencias obligatorias desde los repositorios verificados del sistema. Intro acepta las preguntas de instalación.
+- Pide confirmación antes de instalar las dependencias obligatorias desde los repositorios verificados del sistema. Intro acepta las preguntas de instalación. Ofrece además, por grupos y con el comando visible, las herramientas que usan las funciones (`qrencode`, `wl-clipboard`, `NetworkManager`, `firewalld`, `pciutils`, `fwupd`, `brightnessctl`, `pipewire`…; lista completa en `docs/INSTALACION.md`) sin activar ningún servicio.
 - Ofrece las herramientas opcionales por separado, incluido el grupo Thunar, GVfs y Papirus-Dark. Ejecuta el instalador con tu usuario. Las operaciones de paquetes requieren foot y una sesión activa de Sway.
 
 Vuelve a usar el mismo comando para actualizar una copia limpia de `main`
@@ -73,8 +78,9 @@ usuario `swayshell.service` y añade a la configuración personal de Sway el
 bloque que la inicia con el entorno de la sesión. Las instalaciones nuevas
 arrancan con el fondo de pantalla predeterminado (`assets/wallpapers/swayshell-maple-1.png`,
 en modo rellenar) y una barra opaca. A la izquierda están el menú de
-inicio y los espacios de trabajo, en el centro el reloj y a la derecha
-Bluetooth, red, audio y batería. La batería aparece cuando el equipo tiene una.
+inicio y los espacios de trabajo, en el centro el brillo, la luz nocturna y el
+reloj, y a la derecha CPU, memoria, Bluetooth, red, audio y batería. El brillo y
+la batería aparecen cuando el equipo dispone de ellos.
 
 En una consola interactiva sin gestor gráfico activo, acepta con Intro para
 iniciar Sway al entrar en `tty1`. Puedes dejarlo desactivado con `n`.
@@ -201,6 +207,20 @@ python3 -m unittest discover -s tests/unit -t .
 node tests/unit/layout.test.js
 node tests/unit/drag.test.js
 ```
+
+### Integración continua
+
+Los flujos de trabajo en `.github/workflows/` validan cada cambio y ejecutan
+revisiones semanales:
+
+- `unit.yml`: pruebas unitarias de Python y validación de estado QML/JS.
+- `security.yml`: detección de secretos con Gitleaks, reglas de seguridad de
+  Python con Ruff (`--select S`), revisión de scripts shell con ShellCheck y
+  control de términos prohibidos en el árbol.
+- `osv.yml`: análisis de vulnerabilidades conocidas en dependencias mediante
+  OSV-Scanner.
+- `codeql.yml`: análisis estático de seguridad sobre el código Python con CodeQL.
+- `.github/dependabot.yml`: mantiene actualizadas semanalmente las acciones de CI.
 
 ## Licencia
 

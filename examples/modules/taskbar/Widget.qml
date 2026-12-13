@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls as Controls
 import qs.core
 import qs.ui
 
@@ -39,15 +40,16 @@ BarModule {
             if (raw === "")
                 continue;
             const chars = Array.from(raw);
-            const label = chars.length > maxChars
+            const preview = chars.length > maxChars
                 ? chars.slice(0, maxChars - 1).join("") + "…"
                 : raw;
             visible.push({
                 index: item.index,
                 title: item.title ?? "",
                 appId: item.appId ?? "",
+                icon: item.icon ?? "",
                 activated: Boolean(item.activated),
-                label: label,
+                preview: preview,
                 description: raw
             });
         }
@@ -71,11 +73,24 @@ BarModule {
                 compact: true
                 height: buttons.height
                 radius: Theme.radius
-                label: modelData.label
+                icon: Icons.glyph("application")
+                iconSource: modelData.icon ?? ""
                 description: modelData.description
                 highlighted: modelData.activated
                 onClicked: if (!widget.suppressClick)
                     widget.services?.windows?.activate(modelData)
+
+                HoverHandler { id: titleHover }
+
+                Controls.ToolTip {
+                    visible: titleHover.hovered
+                    delay: 500
+                    contentItem: Text {
+                        text: modelData.preview
+                        textFormat: Text.PlainText
+                        color: Theme.text
+                    }
+                }
             }
         }
     }

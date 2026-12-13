@@ -52,11 +52,63 @@ class SettingsTests(unittest.TestCase):
         data = json.loads(out)
         self.assertEqual(code, 0)
         self.assertTrue({"bar", "themeSource", "themeName", "themes", "modules"} <= data.keys())
-        self.assertEqual(data["themeName"], "catppuccin-mocha")
-        self.assertTrue({"catppuccin-mocha", "cielo"} <= set(data["themes"]))
+        self.assertEqual(data["themeName"], "retro-terminal")
+        self.assertTrue({"retro-terminal", "cielo"} <= set(data["themes"]))
         ids = {row["id"] for row in data["modules"]}
         self.assertIn("clock", ids)
         self.assertFalse({"about", "settings"} & ids)
+
+    def test_bar_section_lists_set_groups_and_positions(self):
+        path = self.root / "config/swayshell/config.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"bar": {"style": "gotas", "groups": [], "left": [["startmenu", "workspaces"]],
+                                          "center": [["clock"]], "right": []}}))
+        code, output = self.run_cli("list", "--settings")
+        self.assertEqual(code, 0, self.err.getvalue())
+        layout = json.loads(output)["barLayout"]
+        self.assertEqual(layout["left"], [["startmenu", "workspaces"]])
+        self.assertEqual(layout["center"], [["clock"]])
+
+    def bar_layout(self):
+        code, output = self.run_cli("list", "--settings")
+        self.assertEqual(code, 0, self.err.getvalue())
+        return json.loads(output)["barLayout"]
+
+    def save_bar_layout(self, before, after):
+        return self.run_cli("bar-layout", json.dumps(before), json.dumps(after))[0]
+
+    def test_bar_layout_moves_groups_and_restores(self):
+        self.assertEqual(self.run_cli("appearance", "style", "gotas")[0], 0)
+        before = self.bar_layout()
+        state = self.root / "state/swayshell/resolved.json"
+        initial_runtime = json.loads(state.read_text())["layout"]
+        after = json.loads(json.dumps(before))
+        after["left"] = [["startmenu"]]
+        after["center"] = [["brightness"], ["nightlight"], ["clock", "workspaces"]]
+
+        self.assertEqual(self.save_bar_layout(before, after), 0, self.err.getvalue())
+        self.assertEqual(self.bar_layout(), after)
+        self.assertEqual(json.loads(state.read_text())["layout"]["center"],
+                         [["brightness"], ["nightlight"], ["clock", "workspaces"]])
+        self.assertEqual(self.save_bar_layout(after, before), 0, self.err.getvalue())
+        self.assertEqual(self.bar_layout(), before)
+        self.assertEqual(json.loads(state.read_text())["layout"], initial_runtime)
+
+    def test_invalid_or_stale_bar_layout_preserves_config_and_runtime(self):
+        self.assertEqual(self.run_cli("appearance", "style", "gotas")[0], 0)
+        previous = self.bar_layout()
+        config = self.root / "config/swayshell/config.json"
+        state = self.root / "state/swayshell/resolved.json"
+        originals = config.read_bytes(), state.read_bytes()
+        invalid_left_sections = [[], [[]], [["startmenu"], ["startmenu"]], [["unknown"]],
+                                 [[{"id": "startmenu"}]], ["startmenu"]]
+        for left in invalid_left_sections:
+            with self.subTest(left=left):
+                self.assertNotEqual(self.save_bar_layout(previous, {**previous, "left": left}), 0)
+                self.assertEqual((config.read_bytes(), state.read_bytes()), originals)
+        stale = {**previous, "left": [["startmenu", "workspaces"]]}
+        self.assertNotEqual(self.save_bar_layout(stale, previous), 0)
+        self.assertEqual((config.read_bytes(), state.read_bytes()), originals)
 
     def test_apply_saves_appearance_and_modules_keeping_foreign_settings(self):
         config = self.root / "config/swayshell/config.json"
@@ -86,6 +138,107 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(self.refresh_calls, [])
         self.assertEqual(self.run_cli("apply", "--disable", "clock")[0], 0)
         self.assertEqual(self.refresh_calls, [])
+
+    def test_panel_background_mode_saves_independently(self):
+        self.assertEqual(self.run_cli("appearance", "background.mode", "transparent")[0], 0)
+        for mode in ("glass", "solid", "transparent", "auto"):
+            with self.subTest(mode=mode):
+                code, _ = self.run_cli("appearance", "panels.background.mode", mode)
+                self.assertEqual(code, 0, self.err.getvalue())
+                self.assertEqual(self.config()["panels"], {"background": {"mode": mode}})
+                self.assertEqual(self.config()["bar"]["background"]["mode"], "transparent")
+                self.assertEqual(self.refresh_calls, [])
+                _, output = self.run_cli("list", "--settings")
+                self.assertEqual(json.loads(output)["panels"]["background"]["mode"], mode)
+        self.assertNotEqual(self.run_cli("appearance", "panels.background.mode", "blur")[0], 0)
+        self.assertEqual(self.config()["panels"]["background"]["mode"], "auto")
+
+    def test_background_transparency_persists_independently_and_validates_percentages(self):
+        self.assertEqual(self.run_cli("apply", "--appearance", "background.mode", "transparent",
+                                      "--appearance", "background.transparency", "100",
+                                      "--appearance", "panels.background.mode", "glass",
+                                      "--appearance", "panels.background.transparency", "0")[0],
+                         0, self.err.getvalue())
+        self.assertEqual(self.config()["bar"]["background"]["transparency"], 100)
+        self.assertEqual(self.config()["panels"]["background"]["transparency"], 0)
+        for key in ("background.transparency", "panels.background.transparency"):
+            for invalid in ("-1", "101", "50.5", "true", ""):
+                with self.subTest(key=key, invalid=invalid):
+                    before = self.config()
+                    self.assertNotEqual(self.run_cli("appearance", key, invalid)[0], 0)
+                    self.assertEqual(self.config(), before)
+        self.assertEqual(self.run_cli("appearance", "panels.background.transparency", "auto")[0],
+                         0, self.err.getvalue())
+        code, output = self.run_cli("list", "--settings")
+        self.assertEqual(code, 0)
+        data = json.loads(output)
+        self.assertEqual(data["panels"]["background"]["transparency"], "auto")
+        self.assertEqual(data["bar"]["background"]["transparency"], 100)
+
+    def test_auto_appearance_and_font_overrides(self):
+        config = self.root / "config/swayshell/config.json"
+        themes = config.parent / "themes"
+        themes.mkdir(parents=True)
+        theme = json.loads((ROOT / "themes/cielo.json").read_text())
+        theme.update(barStyle="gotas", barBackgroundMode="glass", panelMode="light")
+        (themes / "custom.json").write_text(json.dumps(theme))
+        config.write_text(json.dumps({"theme": {"name": "custom"}}))
+        runtime = self.root / "state/swayshell/resolved.json"
+        updates = {"style": "auto", "background.mode": "auto", "panelMode": "auto",
+                   "font": "DejaVu Sans", "iconFont": "JetBrainsMono Nerd Font"}
+        arguments = [arg for key, value in updates.items() for arg in ("--appearance", key, value)]
+        self.assertEqual(self.run_cli("apply", *arguments)[0], 0, self.err.getvalue())
+        state = json.loads(runtime.read_text())
+        self.assertEqual(state["bar"]["style"], "gotas")
+        self.assertEqual(state["theme"]["barBackgroundMode"], "glass")
+        self.assertEqual(state["theme"]["panelMode"], "light")
+        self.assertEqual(state["bar"]["background"]["mode"], "auto")
+        self.assertEqual(state["font"], "DejaVu Sans")
+        self.assertEqual(state["bar"]["iconFont"], "JetBrainsMono Nerd Font")
+        _, output = self.run_cli("list", "--settings")
+        settings = json.loads(output)
+        self.assertEqual(settings["bar"]["style"], "gotas")
+        self.assertEqual(settings["barStyleChoice"], "auto")
+        self.assertEqual(self.run_cli("appearance", "font", "")[0], 0)
+        self.assertEqual(self.run_cli("appearance", "iconFont", "")[0], 0)
+        self.assertEqual(self.config()["font"], "")
+        self.assertEqual(self.config()["bar"]["iconFont"], "")
+
+    def test_existing_theme_ids_are_resolved_on_read(self):
+        config = self.root / "config/swayshell/config.json"
+        config.parent.mkdir(parents=True)
+        runtime = self.root / "state/swayshell/resolved.json"
+        for saved, active in (("catppuccin-mocha", "retro-terminal"), ("windows", "cielo")):
+            for value in (saved, {"name": saved, "source": "builtin"}):
+                with self.subTest(value=value):
+                    config.write_text(json.dumps({"theme": value}))
+                    self.assertEqual(self.run_cli("apply")[0], 0)
+                    self.assertEqual(json.loads(runtime.read_text())["themeName"], active)
+                    _, output = self.run_cli("list", "--settings")
+                    settings = json.loads(output)
+                    self.assertEqual(settings["themeName"], active)
+                    self.assertEqual(settings["themes"], ["cielo", "retro-terminal"])
+
+    def test_prepare_refreshes_a_runtime_written_before_the_appearance_update(self):
+        self.assertEqual(self.run_cli("appearance", "theme", "cielo")[0], 0)
+        runtime = self.root / "state/swayshell/resolved.json"
+        state = json.loads(runtime.read_text())
+        del state["panels"], state["font"]
+        state["theme"]["font"] = "Old Font"
+        runtime.write_text(json.dumps(state))
+        self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0, self.err.getvalue())
+        state = json.loads(runtime.read_text())
+        self.assertEqual(state["theme"]["font"], "JetBrainsMono Nerd Font")
+        self.assertEqual(state["panels"], {"background": {"mode": "auto"}, "startMenuPosition": "button"})
+
+    def test_start_menu_position_persists_and_rejects_other_values(self):
+        runtime = self.root / "state/swayshell/resolved.json"
+        for position in ("center", "button"):
+            self.assertEqual(self.run_cli("appearance", "panels.startMenuPosition", position)[0], 0)
+            self.assertEqual(self.config()["panels"]["startMenuPosition"], position)
+            self.assertEqual(json.loads(runtime.read_text())["panels"]["startMenuPosition"], position)
+        self.assertNotEqual(self.run_cli("appearance", "panels.startMenuPosition", "top")[0], 0)
+        self.assertEqual(self.config()["panels"]["startMenuPosition"], "button")
 
     def test_color_refresh_failure_warns_after_publishing_both_files(self):
         attempts = (
@@ -156,8 +309,11 @@ class SettingsTests(unittest.TestCase):
         self.assertFalse((SETTINGS / "Appearance.qml").exists())
         self.assertNotIn("appearance", (SETTINGS / "Panel.qml").read_text().lower())
         menu = (ROOT / "shell/modules/startmenu/Panel.qml").read_text()
-        for key in ("theme", "accent", "theme.source", "style", "background.mode", "background.color"):
+        for key in ("theme", "accent", "style", "background.mode"):
             self.assertIn(f'key: "{key}"', menu)
+        self.assertNotIn('key: "background.color"', menu)
+        self.assertNotIn('key: "theme.source"', menu)
+        self.assertNotIn("startmenu.theme_source", menu)
         self.assertIn('"groups"', menu)
 
     def test_timezone_goes_through_maintenance_terminal(self):

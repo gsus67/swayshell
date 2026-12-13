@@ -19,6 +19,14 @@ Scope {
             run(["apply", ...changes]);
     }
 
+    function saveModuleSetting(moduleId: string, key: string, value: string): void {
+        run(["apply", "--setting", moduleId, key, value]);
+    }
+
+    function saveBarLayout(before: var, after: var): void {
+        run(["bar-layout", JSON.stringify(before), JSON.stringify(after)]);
+    }
+
     function run(args: var): void {
         if (running)
             return;
