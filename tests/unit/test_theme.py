@@ -227,29 +227,58 @@ ShellRoot {
     @unittest.skipUnless(shutil.which("node"), "node requerido para evaluar el color del panel")
     def test_panel_background_is_opaque_by_default_and_configurable(self):
         theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
+        alpha_expression = re.search(r"property real panelAlpha:\s*([^\n]+)", theme)
         expression = re.search(r"property color panelBackground:\s*(Qt\.rgba\([^)]*\))", theme)
+        self.assertIsNotNone(alpha_expression)
         self.assertIsNotNone(expression)
         palette = json.loads((ROOT / "themes/catppuccin-mocha.json").read_text(encoding="utf-8"))
         # QML colors encode alpha first: #AARRGGBB.
         base = dict(zip(("a", "r", "g", "b"),
                         (int(palette["base"][i:i + 2], 16) / 255 for i in (1, 3, 5, 7))))
+        cases = [
+            {"light": False, "background": None, "panelOpacity": opacity, "expected": opacity}
+            for opacity in (0, 0.5, 1)
+        ] + [
+            {"light": False, "background": {"mode": mode, "color": "auto"},
+             "panelOpacity": opacity, "expected": factor * opacity}
+            for mode, factor in (("solid", 1.0), ("glass", 0.6), ("transparent", 0.3))
+            for opacity in (0, 0.5, 1)
+        ] + [
+            {"light": True, "background": background, "panelOpacity": opacity, "expected": 1.0}
+            for background in (None, {"mode": "solid", "color": "auto"},
+                               {"mode": "glass", "color": "auto"},
+                               {"mode": "transparent", "color": "auto"})
+            for opacity in (0, 0.5, 1)
+        ]
         result = subprocess.run(  # noqa: S603 - resolved node, fixed local expression evaluator
             [shutil.which("node"), "-e", """
                 const fs = require('fs');
                 const vm = require('vm');
-                const {expression, base} = JSON.parse(fs.readFileSync(0, 'utf8'));
+                const {alphaExpression, expression, base, cases} = JSON.parse(fs.readFileSync(0, 'utf8'));
                 const Qt = {rgba: (r, g, b, a) => ({r, g, b, a})};
-                console.log(JSON.stringify([0, 0.5, 1].map(panelOpacity =>
-                    vm.runInNewContext(expression, {Qt, base, panelOpacity}))));
+                console.log(JSON.stringify(cases.map(({light, background, panelOpacity}) => {
+                    const panelAlpha = vm.runInNewContext(alphaExpression, {light, background, panelOpacity});
+                    return {
+                        panelAlpha,
+                        color: vm.runInNewContext(expression, {Qt, base, panelOpacity, panelAlpha}),
+                    };
+                })));
             """],
-            input=json.dumps({"expression": expression[1], "base": base}),
+            input=json.dumps({
+                "alphaExpression": alpha_expression[1].strip(),
+                "expression": expression[1],
+                "base": base,
+                "cases": cases,
+            }),
             text=True, capture_output=True, check=True,
         )
-        for opacity, actual in zip((0, 0.5, 1), json.loads(result.stdout)):
-            with self.subTest(opacity=opacity):
-                self.assertEqual([actual[key] for key in ("r", "g", "b")],
+        for case, actual in zip(cases, json.loads(result.stdout)):
+            with self.subTest(light=case["light"], background=case["background"],
+                              opacity=case["panelOpacity"]):
+                self.assertAlmostEqual(actual["panelAlpha"], case["expected"])
+                self.assertEqual([actual["color"][key] for key in ("r", "g", "b")],
                                  [base[key] for key in ("r", "g", "b")])
-                self.assertAlmostEqual(actual["a"], opacity)
+                self.assertAlmostEqual(actual["color"]["a"], case["expected"])
 
     def test_network_and_quick_settings_sizes_use_theme(self):
         expected = {
@@ -388,6 +417,103 @@ ShellRoot {
             self.assertIs(states[5]["stripVisible"], True)
             self.assertEqual(states[5]["stripAlpha"], 0)
             self.assertEqual(states[5]["islandAlpha"], 0)
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar el fondo translúcido de los paneles")
+    def test_quickshell_panel_background_follows_background_modes_and_light(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    FloatingWindow {
+        visible: true
+        implicitWidth: 200
+        implicitHeight: 120
+        surfaceFormat.opaque: false
+        color: Theme.clear
+
+        Rectangle {
+            id: panelSurface
+            anchors.fill: parent
+            color: Theme.panelBackground
+        }
+    }
+
+    function snapshot() {
+        return {
+            panelAlpha: Theme.panelAlpha,
+            r: panelSurface.color.r,
+            g: panelSurface.color.g,
+            b: panelSurface.color.b,
+            a: panelSurface.color.a,
+            baseR: Theme.base.r,
+            baseG: Theme.base.g,
+            baseB: Theme.base.b
+        };
+    }
+
+    Timer {
+        interval: 50
+        running: true
+        onTriggered: {
+            Theme.palette = {base: "#224466", light: {base: "#f3f3f3"}};
+            const states = [];
+            for (const step of [
+                ["dark", null, 1.0],
+                ["dark", null, 0.5],
+                ["dark", {mode: "solid", color: "auto"}, 1.0],
+                ["dark", {mode: "solid", color: "auto"}, 0.5],
+                ["dark", {mode: "glass", color: "auto"}, 1.0],
+                ["dark", {mode: "glass", color: "auto"}, 0.5],
+                ["dark", {mode: "transparent", color: "auto"}, 1.0],
+                ["dark", {mode: "transparent", color: "auto"}, 0.5],
+                ["light", null, 0.5],
+                ["light", {mode: "solid", color: "auto"}, 0.5],
+                ["light", {mode: "glass", color: "auto"}, 0.5],
+                ["light", {mode: "transparent", color: "auto"}, 0.5]
+            ]) {
+                Theme.panelMode = step[0];
+                Theme.background = step[1];
+                Theme.panelOpacity = step[2];
+                states.push(snapshot());
+            }
+            console.log("PANEL_STATES " + JSON.stringify(states));
+            Qt.quit();
+        }
+    }
+}
+""", encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                env=env, capture_output=True, text=True, timeout=10,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign"):
+                self.assertNotIn(error, output)
+            states = json.loads(next(line.split("PANEL_STATES ", 1)[1]
+                                     for line in output.splitlines() if "PANEL_STATES " in line))
+            expected = (1.0, 0.5, 1.0, 0.5, 0.6, 0.3, 0.3, 0.15, 1.0, 1.0, 1.0, 1.0)
+            self.assertEqual(len(states), len(expected))
+            for index, (state, alpha) in enumerate(zip(states, expected)):
+                with self.subTest(index=index, alpha=alpha):
+                    self.assertAlmostEqual(state["panelAlpha"], alpha, places=6)
+                    self.assertAlmostEqual(state["a"], alpha, places=3)
+                    self.assertAlmostEqual(state["r"], state["baseR"], places=3)
+                    self.assertAlmostEqual(state["g"], state["baseG"], places=3)
+                    self.assertAlmostEqual(state["b"], state["baseB"], places=3)
 
     def test_all_shell_theme_members_exist(self):
         theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")

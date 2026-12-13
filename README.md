@@ -15,8 +15,16 @@ vivo.
 | Ajustes rápidos (`quicksettings`) | Wi-Fi, Bluetooth, luz nocturna, volumen, salida de audio, brillo, batería y acciones de sesión, según el equipo y las herramientas disponibles. |
 | Menú de inicio (`startmenu`) | Búsqueda y lanzamiento de aplicaciones, Instalar y Eliminar, Actualizar swayshell, Apariencia con fondos de escritorio y bloqueo, Módulos, Sistema y Energía. |
 | Ajustes (`settings`) | Módulos y Zona horaria desde el engranaje de la barra. |
-| Controles individuales | Audio (`audio`), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`) y energía (`power`). El panel de red muestra el tráfico y la conexión, incluye una pantalla completa de test de velocidad en vivo con el método de Cloudflare (latencia sin carga y con carga, rampa de tamaños con P90 y datos del servidor contra `speed.cloudflare.com`, sin pérdida de paquetes, contactando la red solo al pulsar el botón), permite elegir el DNS y configurar IPv4 en Wi-Fi y Cableado. También permite gestionar y compartir el hotspot por QR. |
+| Controles individuales | Audio (`audio`), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`) y energía (`power`). El panel de red muestra el tráfico y la conexión, incluye una pantalla completa de test de velocidad en vivo con el método de Cloudflare (latencia sin carga y con carga, rampa de tamaños con P90 y datos del servidor, contactando la red solo al pulsar el botón), permite elegir el DNS y configurar IPv4 en Wi-Fi y Cableado. También permite gestionar y compartir el hotspot por QR. |
 | Monitorización | CPU (`cpu`), memoria (`memory`), GPU (`gpu`) y temperatura de CPU (`temperature`). |
+
+El test del panel de red mide descargas de 100 kB, 1 MB, 10 MB, 25 MB y
+100 MB, y subidas de 100 kB, 1 MB, 10 MB, 25 MB y 50 MB. El recuento muestra
+las peticiones completadas después del calentamiento y el P90 usa las que
+duran al menos 10 ms. «Ubicación» muestra el código del centro de datos de
+Cloudflare (por ejemplo, `STL`) y «Tu red» muestra el ASN (por ejemplo,
+`AS10971`). Ambos valores y tu IP proceden de las cabeceras de la primera
+respuesta de latencia sin carga. `curl` indica la versión HTTP.
 
 La configuración predeterminada activa los espacios de trabajo, el reloj y Ajustes.
 Para añadir el menú de inicio y los ajustes rápidos, ejecuta

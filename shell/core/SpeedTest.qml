@@ -55,6 +55,7 @@ Scope {
     property int tierIndex: 0
     property int repeatIndex: 0
     property bool tierHitThreshold: false
+    property bool tierHadError: false
     property var allDownloadPoints: []
     property var allUploadPoints: []
 
@@ -78,13 +79,10 @@ Scope {
     function stopAll() {
         phaseTimer.stop();
         loadedTimer.stop();
-        metaProbe.runId = 0;
-        metaProbe.pending = false;
-        metaProbe.output = "";
-        stopProcess(metaProbe);
         mainProbe.runId = 0;
         mainProbe.pending = false;
         mainProbe.phase = "";
+        mainProbe.serverHeaders = "";
         mainProbe.uploadBytes = 0;
         mainProbe.stdinEnabled = false;
         stopProcess(mainProbe);
@@ -113,6 +111,7 @@ Scope {
         tierIndex = 0;
         repeatIndex = 0;
         tierHitThreshold = false;
+        tierHadError = false;
         phaseTimedOut = false;
     }
 
@@ -123,7 +122,7 @@ Scope {
         runId++;
         stopAll();
         clearResults();
-        if (metaProbe.running || mainProbe.running || loadedProbe.running) {
+        if (mainProbe.running || loadedProbe.running) {
             pendingRestart = true;
             state = "latency";
             return true;
@@ -140,20 +139,11 @@ Scope {
         state = "latency";
         phaseTimedOut = false;
         phaseTimer.restart();
-        const args = SpeedModel.metaArgs(ifname, 8);
-        if (!args.length)
-            return startUnloadedLatency();
-        metaProbe.runId = runId;
-        metaProbe.output = "";
-        metaProbe.overflow = false;
-        metaProbe.pending = true;
-        metaProbe.command = args;
-        metaProbe.running = true;
-        return true;
+        return startUnloadedLatency();
     }
 
     function tryResumePendingStart() {
-        if (pendingRestart && !metaProbe.running && !mainProbe.running && !loadedProbe.running) {
+        if (pendingRestart && !mainProbe.running && !loadedProbe.running) {
             pendingRestart = false;
             beginRun();
         }
@@ -199,6 +189,7 @@ Scope {
         mainProbe.warmup = 1;
         mainProbe.received = 0;
         mainProbe.bytesRead = 0;
+        mainProbe.serverHeaders = "";
         mainProbe.uploadBytes = 0;
         mainProbe.stdinEnabled = false;
         mainProbe.pending = true;
@@ -212,6 +203,7 @@ Scope {
         phaseTimedOut = false;
         tierIndex = 0;
         tierHitThreshold = false;
+        tierHadError = false;
         allDownloadPoints = [];
         downloadTable = [];
         phaseTimer.restart();
@@ -233,16 +225,16 @@ Scope {
             return;
         }
         const warmup = tier.warmup || 0;
-        const measuredTarget = Math.max(1, tier.count - warmup);
         downloadTable = downloadTable.concat([{
             bytes: tier.bytes,
             label: SpeedModel.formatSize(tier.bytes),
             count: 0,
-            total: measuredTarget,
+            total: tier.count - warmup,
             points: [],
             p90: null
         }]);
         tierHitThreshold = false;
+        tierHadError = false;
         mainProbe.runId = runId;
         mainProbe.phase = "download";
         mainProbe.bytes = tier.bytes;
@@ -262,6 +254,7 @@ Scope {
         loadedProbe.runId = 0;
         loadedProbe.phase = "";
         stopProcess(loadedProbe);
+        downloadTable = withoutFailedTier(downloadTable);
         downloadMbps = SpeedModel.percentile(allDownloadPoints, 0.9);
         if (downloadMbps !== null) {
             liveDownloadMbps = downloadMbps;
@@ -276,6 +269,7 @@ Scope {
         tierIndex = 0;
         repeatIndex = 0;
         tierHitThreshold = false;
+        tierHadError = false;
         allUploadPoints = [];
         uploadTable = [];
         phaseTimer.restart();
@@ -291,13 +285,15 @@ Scope {
             return;
         }
         const tier = uploadRamp[tierIndex];
+        const warmup = tier.warmup || 0;
         if (repeatIndex === 0) {
             tierHitThreshold = false;
+            tierHadError = false;
             uploadTable = uploadTable.concat([{
                 bytes: tier.bytes,
                 label: SpeedModel.formatSize(tier.bytes),
                 count: 0,
-                total: tier.count,
+                total: tier.count - warmup,
                 points: [],
                 p90: null
             }]);
@@ -310,7 +306,7 @@ Scope {
         mainProbe.runId = runId;
         mainProbe.phase = "upload";
         mainProbe.bytes = tier.bytes;
-        mainProbe.warmup = 0;
+        mainProbe.warmup = repeatIndex < warmup ? 1 : 0;
         mainProbe.received = 0;
         mainProbe.bytesRead = 0;
         mainProbe.uploadBytes = tier.bytes;
@@ -326,6 +322,7 @@ Scope {
         loadedProbe.runId = 0;
         loadedProbe.phase = "";
         stopProcess(loadedProbe);
+        uploadTable = withoutFailedTier(uploadTable);
         uploadMbps = SpeedModel.percentile(allUploadPoints, 0.9);
         if (uploadMbps !== null) {
             liveUploadMbps = uploadMbps;
@@ -339,50 +336,50 @@ Scope {
         }
     }
 
-    function recordBandwidthPoint(direction, mbps) {
-        if (direction === "download") {
-            allDownloadPoints.push(mbps);
-            liveDownloadMbps = mbps;
-            downloadScaleMax = SpeedModel.dialScale(mbps, downloadScaleMax);
-            const rows = downloadTable.slice();
-            if (tierIndex < rows.length) {
-                const row = rows[tierIndex];
-                const points = row.points.concat([mbps]);
-                rows[tierIndex] = {
-                    bytes: row.bytes,
-                    label: row.label,
-                    count: points.length,
-                    total: row.total,
-                    points: points,
-                    p90: SpeedModel.percentile(points, 0.9)
-                };
-                downloadTable = rows;
+    function withoutFailedTier(rows) {
+        const row = rows[tierIndex];
+        if (tierHadError && row && row.count === 0 && rows.some(item => item.count > 0))
+            return rows.slice(0, tierIndex);
+        return rows;
+    }
+
+    function recordBandwidthRequest(direction, point) {
+        const isDownload = direction === "download";
+        const rows = (isDownload ? downloadTable : uploadTable).slice();
+        const row = rows[tierIndex];
+        const valid = point && point.valid;
+        const points = valid ? row.points.concat([point.mbps]) : row.points;
+        rows[tierIndex] = {
+            bytes: row.bytes,
+            label: row.label,
+            count: row.count + 1,
+            total: row.total,
+            points: points,
+            p90: valid ? SpeedModel.percentile(points, 0.9) : row.p90
+        };
+        if (point && point.hitThreshold)
+            tierHitThreshold = true;
+        if (isDownload) {
+            if (valid) {
+                allDownloadPoints.push(point.mbps);
+                liveDownloadMbps = point.mbps;
+                downloadScaleMax = SpeedModel.dialScale(point.mbps, downloadScaleMax);
             }
-        } else if (direction === "upload") {
-            allUploadPoints.push(mbps);
-            liveUploadMbps = mbps;
-            uploadScaleMax = SpeedModel.dialScale(mbps, uploadScaleMax);
-            const rows = uploadTable.slice();
-            if (tierIndex < rows.length) {
-                const row = rows[tierIndex];
-                const points = row.points.concat([mbps]);
-                rows[tierIndex] = {
-                    bytes: row.bytes,
-                    label: row.label,
-                    count: points.length,
-                    total: row.total,
-                    points: points,
-                    p90: SpeedModel.percentile(points, 0.9)
-                };
-                uploadTable = rows;
+            downloadTable = rows;
+        } else {
+            if (valid) {
+                allUploadPoints.push(point.mbps);
+                liveUploadMbps = point.mbps;
+                uploadScaleMax = SpeedModel.dialScale(point.mbps, uploadScaleMax);
             }
+            uploadTable = rows;
         }
     }
 
     function runLoadedLatency() {
         if ((state !== "download" && state !== "upload") || loadedProbe.running)
             return;
-        const args = SpeedModel.latencyArgs(ifname, 1, 5);
+        const args = SpeedModel.latencyArgs(ifname, 1, 5, false);
         if (!args.length)
             return;
         loadedProbe.runId = runId;
@@ -402,10 +399,6 @@ Scope {
                 return;
             speed.phaseTimedOut = true;
             if (speed.state === "latency") {
-                if (metaProbe.running) {
-                    metaProbe.runId = 0;
-                    speed.stopProcess(metaProbe);
-                }
                 if (mainProbe.running) {
                     speed.stopProcess(mainProbe);
                 } else if (speed.unloadedLatency.length === 0) {
@@ -435,57 +428,6 @@ Scope {
     }
 
     Process {
-        id: metaProbe
-        property int runId: 0
-        property bool pending: false
-        property bool overflow: false
-        property string output: ""
-        stdinEnabled: false
-        environment: ({LC_ALL: "C", LANG: "C"})
-        stdout: SplitParser {
-            splitMarker: ""
-            onRead: data => {
-                if (metaProbe.overflow)
-                    return;
-                if (metaProbe.output.length + data.length > 8192) {
-                    metaProbe.overflow = true;
-                    metaProbe.output = "";
-                    speed.stopProcess(metaProbe);
-                    return;
-                }
-                metaProbe.output += data;
-            }
-        }
-        onStarted: metaProbe.pending = false
-        onRunningChanged: {
-            if (!running && pending) {
-                pending = false;
-                if (metaProbe.runId === speed.runId && speed.state === "latency")
-                    speed.startUnloadedLatency();
-            }
-            if (!running)
-                speed.tryResumePendingStart();
-        }
-        onExited: (code, status) => {
-            const active = metaProbe.runId === speed.runId && speed.state === "latency";
-            const raw = metaProbe.output;
-            const overflow = metaProbe.overflow;
-            metaProbe.output = "";
-            metaProbe.overflow = false;
-            if (!active) {
-                speed.tryResumePendingStart();
-                return;
-            }
-            if (!overflow && status === 0 && code === 0)
-                speed.server = SpeedModel.parseMeta(raw);
-            if (speed.phaseTimedOut)
-                speed.fail("network.speed_phase_error");
-            else
-                speed.startUnloadedLatency();
-        }
-    }
-
-    Process {
         id: mainProbe
         property int runId: 0
         property string phase: ""
@@ -493,6 +435,7 @@ Scope {
         property int warmup: 0
         property int received: 0
         property int bytesRead: 0
+        property string serverHeaders: ""
         property int uploadBytes: 0
         property bool pending: false
         stdinEnabled: false
@@ -502,14 +445,28 @@ Scope {
                 if (mainProbe.runId !== speed.runId || mainProbe.phase !== speed.state)
                     return;
                 mainProbe.bytesRead += line.length + 1;
-                if (mainProbe.bytesRead > 16384) {
+                if (mainProbe.bytesRead > SpeedModel.OUTPUT_LIMIT) {
                     speed.stopProcess(mainProbe);
                     return;
                 }
+                const firstLatencyRequest = mainProbe.phase === "latency" && mainProbe.received === 0;
                 const timing = SpeedModel.parseTimingLine(line);
-                if (!timing)
+                if (!timing) {
+                    if (firstLatencyRequest)
+                        mainProbe.serverHeaders += line + "\n";
                     return;
+                }
                 mainProbe.received++;
+                if (firstLatencyRequest) {
+                    if (timing.ok)
+                        speed.server = SpeedModel.parseServerHeaders(mainProbe.serverHeaders + line);
+                    mainProbe.serverHeaders = "";
+                }
+                if (!timing.ok) {
+                    if (mainProbe.phase !== "latency")
+                        speed.tierHadError = true;
+                    return;
+                }
                 if (mainProbe.received <= mainProbe.warmup)
                     return;
                 if (mainProbe.phase === "latency") {
@@ -518,12 +475,7 @@ Scope {
                         speed.unloadedLatency = speed.unloadedLatency.concat([ms]);
                 } else if (mainProbe.phase === "download" || mainProbe.phase === "upload") {
                     const point = SpeedModel.bandwidthFromTiming(mainProbe.phase, mainProbe.bytes, timing);
-                    if (!point)
-                        return;
-                    if (point.hitThreshold)
-                        speed.tierHitThreshold = true;
-                    if (point.mbps !== null)
-                        speed.recordBandwidthPoint(mainProbe.phase, point.mbps);
+                    speed.recordBandwidthRequest(mainProbe.phase, point);
                 }
             }
         }
@@ -548,10 +500,13 @@ Scope {
                 if (mainProbe.runId === speed.runId) {
                     if (mainProbe.phase === "latency")
                         speed.fail("network.speed_phase_error");
-                    else if (mainProbe.phase === "download")
+                    else if (mainProbe.phase === "download") {
+                        speed.tierHadError = true;
                         speed.finishDownloadPhase();
-                    else if (mainProbe.phase === "upload")
+                    } else if (mainProbe.phase === "upload") {
+                        speed.tierHadError = true;
                         speed.finishUploadPhase();
+                    }
                 }
             }
             if (!running)
@@ -572,9 +527,12 @@ Scope {
                     return;
                 }
                 speed.startDownloadPhase();
-            } else if (currentPhase === "download") {
+                return;
+            }
+            speed.tierHadError = speed.tierHadError || status !== 0 || code !== 0;
+            if (currentPhase === "download") {
                 if (speed.phaseTimedOut || speed.tierHitThreshold
-                        || (speed.allDownloadPoints.length === 0 && (status !== 0 || code !== 0))) {
+                        || (speed.tierHadError && speed.downloadTable[speed.tierIndex].count === 0)) {
                     speed.finishDownloadPhase();
                 } else {
                     speed.tierIndex++;
@@ -583,7 +541,7 @@ Scope {
             } else if (currentPhase === "upload") {
                 if (speed.phaseTimedOut
                         || (speed.tierIndex === 0 && speed.repeatIndex === 0
-                            && speed.allUploadPoints.length === 0 && (status !== 0 || code !== 0))) {
+                            && speed.tierHadError && speed.uploadTable[speed.tierIndex].count === 0)) {
                     speed.finishUploadPhase();
                     return;
                 }
@@ -591,7 +549,8 @@ Scope {
                 speed.repeatIndex++;
                 if (tier && speed.repeatIndex < tier.count) {
                     speed.runNextUploadStep();
-                } else if (speed.tierHitThreshold) {
+                } else if (speed.tierHitThreshold
+                        || (speed.tierHadError && speed.uploadTable[speed.tierIndex].count === 0)) {
                     speed.finishUploadPhase();
                 } else {
                     speed.tierIndex++;
@@ -620,7 +579,7 @@ Scope {
                     return;
                 }
                 const timing = SpeedModel.parseTimingLine(line);
-                if (!timing)
+                if (!timing || !timing.ok)
                     return;
                 const ms = SpeedModel.latencyFromTiming(timing);
                 if (ms === null)

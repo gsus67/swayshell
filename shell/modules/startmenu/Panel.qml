@@ -156,7 +156,7 @@ FocusScope {
             item("accents", "startmenu.accent", "palette", "Accent", true),
             item("source", "startmenu.theme_source", "theme-source", "Theme source swayshell default builtin", true),
             item("style", "startmenu.bar_style", "bar-style", "Bar style flat pills", true),
-            item("bgmode", "startmenu.background_mode", "background-mode", "Bar background transparent glass solid", true),
+            item("bgmode", "startmenu.background_mode", "background-mode", "Bar and panel background transparent glass solid", true),
             item("bgcolor", "startmenu.background_color", "background-color", "Background color", true),
             item("themes", "startmenu.theme", "appearance", "Theme Palette Preset Tema Paleta", true),
             item("wallpapers", "wallpaper.title", "wallpaper", "Wallpapers Backgrounds", true),

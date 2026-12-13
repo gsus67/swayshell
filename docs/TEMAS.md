@@ -116,7 +116,7 @@ Cada entrada es un par `[colorOscuro, colorClaro]` en formato `#RRGGBB`:
 | `spacing` | Entero `2`–`24` px | Espaciado base de paneles y controles |
 | `barStyle` | `"plano"` o `"gotas"` | Estilo de barra predeterminado si `config.json` no define `bar.style` |
 | `barHeight` | Entero `24`–`96` px | Altura de barra predeterminada si `config.json` no define `bar.height` |
-| `panelOpacity` | Número finito `0.0`–`1.0` | Opacidad de paneles si `config.json` no define `bar.panelOpacity` |
+| `panelOpacity` | Número finito `0.0`–`1.0` | Opacidad de paneles si `config.json` no define `bar.panelOpacity` (en modo oscuro multiplica el alfa de `bar.background.mode`: `solid` `1.0`, `glass` `0.6`, `transparent` `0.3`; en modo claro los paneles permanecen opacos con alfa `1.0`) |
 
 ## Ejemplo completo
 

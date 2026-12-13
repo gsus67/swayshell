@@ -1,9 +1,12 @@
 // Pure speed-test model (Cloudflare method): ramp tables, statistics, curl argv
-// builders, -w timing parser, /meta sanitizer, dial scale and formatters.
+// builders, timing and server header parsers, dial scale and formatters.
 
 var CURL_BIN = "/usr/bin/curl";
 var BASE_URL = "https://speed.cloudflare.com";
-var WRITE_OUT_FORMAT = "%{http_code} %{time_appconnect} %{time_pretransfer} %{time_starttransfer} %{time_total}\\n";
+var TIMING_FORMAT = "speed-timing %{http_code} %{time_appconnect} %{time_pretransfer} %{time_starttransfer} %{time_total} %{exitcode}";
+var WRITE_OUT_FORMAT = TIMING_FORMAT + "\\n";
+var HEADER_WRITE_OUT_FORMAT = TIMING_FORMAT + " %{http_version}\\n";
+var OUTPUT_LIMIT = 16384;
 
 var MIN_DURATION_MS = 10;
 var RAMP_THRESHOLD_MS = 1000;
@@ -14,8 +17,7 @@ var DOWNLOAD_RAMP = [
     {bytes: 1000000, count: 8, warmup: 0},
     {bytes: 10000000, count: 6, warmup: 0},
     {bytes: 25000000, count: 4, warmup: 0},
-    {bytes: 100000000, count: 3, warmup: 0},
-    {bytes: 250000000, count: 2, warmup: 0}
+    {bytes: 100000000, count: 3, warmup: 0}
 ];
 
 var UPLOAD_RAMP = [
@@ -53,7 +55,7 @@ function baseCurlArgs(ifname, connectTimeout, maxTime) {
     ];
 }
 
-function latencyArgs(ifname, count, maxTime) {
+function latencyArgs(ifname, count, maxTime, includeServer = true) {
     if (!validIfname(ifname))
         return [];
     const requests = count === undefined ? 21 : count;
@@ -61,9 +63,18 @@ function latencyArgs(ifname, count, maxTime) {
     if (!Number.isInteger(requests) || requests < 1 || requests > 25
             || !Number.isInteger(timeout) || timeout < 1 || timeout > 30)
         return [];
-    const args = baseCurlArgs(ifname, 8, timeout).concat(["-w", WRITE_OUT_FORMAT]);
+    const base = baseCurlArgs(ifname, 8, timeout);
+    const args = base.slice();
     const url = BASE_URL + "/__down?bytes=0";
-    for (let i = 0; i < requests; ++i)
+    if (includeServer) {
+        args.push("-D", "-", "-w", HEADER_WRITE_OUT_FORMAT, "-o", "/dev/null", url);
+        if (requests === 1)
+            return args;
+        // --next resets transfer options, while curl can reuse the connection.
+        args.push("--next", ...base.slice(2));
+    }
+    args.push("-w", WRITE_OUT_FORMAT);
+    for (let i = includeServer ? 1 : 0; i < requests; ++i)
         args.push("-o", "/dev/null", url);
     return args;
 }
@@ -106,20 +117,10 @@ function uploadArgs(ifname, bytes, maxTime) {
     ]);
 }
 
-function metaArgs(ifname, maxTime) {
-    if (!validIfname(ifname))
-        return [];
-    const timeout = maxTime === undefined ? 8 : maxTime;
-    if (!Number.isInteger(timeout) || timeout < 1 || timeout > 15)
-        return [];
-    return baseCurlArgs(ifname, 5, timeout).concat([BASE_URL + "/meta"]);
-}
-
 function parseTimingLine(line) {
     if (typeof line !== "string")
         return null;
-    const trimmed = line.trim();
-    const match = /^(\d{3}) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?)$/.exec(trimmed);
+    const match = /^speed-timing (\d{3}) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?) (\d{1,3})(?: (\S+))?[ \t\r\n]*$/.exec(line);
     if (!match)
         return null;
     const httpCode = Number(match[1]);
@@ -127,12 +128,12 @@ function parseTimingLine(line) {
     const pretransfer = Number(match[3]);
     const starttransfer = Number(match[4]);
     const total = Number(match[5]);
-    if (httpCode < 200 || httpCode >= 300)
-        return null;
     if (!Number.isFinite(appconnect) || !Number.isFinite(pretransfer)
             || !Number.isFinite(starttransfer) || !Number.isFinite(total))
         return null;
-    return {httpCode, appconnect, pretransfer, starttransfer, total};
+    const ok = httpCode >= 200 && httpCode < 300 && Number(match[6]) === 0;
+    const httpProtocol = /^(?:1\.[01]|2|3)$/.test(match[7]) ? match[7] : "";
+    return {httpCode, appconnect, pretransfer, starttransfer, total, ok, httpProtocol};
 }
 
 function latencyFromTiming(timing) {
@@ -156,13 +157,15 @@ function bandwidthFromTiming(direction, bytes, timing) {
     if (!Number.isFinite(durationSec) || durationSec < 0)
         return null;
     const durationMs = durationSec * 1000;
-    const hitThreshold = durationMs >= RAMP_THRESHOLD_MS;
-    if (durationMs < MIN_DURATION_MS)
-        return {durationMs, mbps: null, hitThreshold};
+    // Compare thresholds at curl's microsecond precision.
+    const measuredDurationMs = Math.round(durationMs * 1000) / 1000;
+    const hitThreshold = measuredDurationMs >= RAMP_THRESHOLD_MS;
+    if (measuredDurationMs < MIN_DURATION_MS)
+        return {durationMs, mbps: null, hitThreshold, valid: false};
     const mbps = (bytes * 8) / durationSec / 1e6;
     if (!Number.isFinite(mbps) || mbps <= 0)
-        return {durationMs, mbps: null, hitThreshold};
-    return {durationMs, mbps, hitThreshold};
+        return {durationMs, mbps: null, hitThreshold, valid: false};
+    return {durationMs, mbps, hitThreshold, valid: true};
 }
 
 function cleanNumbers(values) {
@@ -208,35 +211,37 @@ function jitter(values) {
     return sum / (valid.length - 1);
 }
 
-function cleanText(value, limit) {
-    if (typeof value !== "string")
-        return "";
-    const stripped = value.replace(/[\x00-\x1f\x7f-\x9f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, "").trim();
-    return Array.from(stripped).slice(0, limit).join("");
-}
-
-function parseMeta(text) {
-    if (typeof text !== "string" || text.length === 0 || text.length > 8192)
+function parseServerHeaders(text) {
+    if (typeof text !== "string" || !text.length || text.length > OUTPUT_LIMIT)
         return null;
-    let data;
-    try {
-        data = JSON.parse(text);
-    } catch (error) {
-        return null;
+    const fields = {ip: 45, colo: 8, city: 64, country: 8, asn: 10};
+    let headers = {};
+    let inHeaders = true;
+    let httpProtocol = "";
+    for (const line of text.split(/\r?\n/)) {
+        const timing = parseTimingLine(line);
+        if (timing) {
+            httpProtocol = timing.ok ? timing.httpProtocol : "";
+            break;
+        }
+        if (/^HTTP\/\S+ \d{3}(?: |$)/.test(line)) {
+            headers = {};
+            inHeaders = true;
+        } else if (line === "") {
+            inHeaders = false;
+        } else if (inHeaders) {
+            const match = /^(?:cf-meta-(ip)|(?:cf-meta-)?(colo|city|country|asn)):([\s\S]*)$/i.exec(line);
+            if (!match)
+                continue;
+            const key = (match[1] || match[2]).toLowerCase();
+            const raw = match[3].replace(/^[ \t]+|[ \t]+$/g, "");
+            headers[key] = key === "asn" ? (/^[0-9]{1,10}$/.test(raw) ? raw : "")
+                : raw.replace(/[^\x20-\x7e]/g, "").trim().slice(0, fields[key]);
+        }
     }
-    if (!data || typeof data !== "object" || Array.isArray(data))
-        return null;
-    const meta = {
-        colo: cleanText(data.colo, 16),
-        city: cleanText(data.city, 64),
-        country: cleanText(data.country, 16),
-        asOrganization: cleanText(data.asOrganization, 80),
-        clientIp: cleanText(data.clientIp, 64),
-        httpProtocol: cleanText(data.httpProtocol, 24)
-    };
-    const any = meta.colo || meta.city || meta.country || meta.asOrganization
-        || meta.clientIp || meta.httpProtocol;
-    return any ? meta : null;
+    const {ip = "", colo = "", city = "", country = "", asn = ""} = headers;
+    return ip || colo || city || country || asn || httpProtocol
+        ? {clientIp: ip, colo, city, country, asn, httpProtocol} : null;
 }
 
 function dialScale(valueMbps, currentMax) {
@@ -299,13 +304,4 @@ function formatSize(bytes) {
     }
     const kb = bytes / 1000;
     return (bytes % 1000 === 0 ? kb.toFixed(0) : kb.toFixed(1)) + " kB";
-}
-
-function formatLocation(meta) {
-    if (!meta || typeof meta !== "object")
-        return "";
-    const place = [meta.city, meta.country].filter(Boolean).join(", ");
-    if (meta.colo && place)
-        return meta.colo + " · " + place;
-    return meta.colo || place;
 }

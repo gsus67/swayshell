@@ -625,12 +625,9 @@ de interfaz validado, argumentos en lista sin shell, límite de salida y tiempo
 máximo por fase de 30 s, cancelable con `Escape`, «Cerrar», al cerrar el panel
 o al cambiar de conexión):
 
-- **Endpoints**: consulta exclusivamente `https://speed.cloudflare.com/meta`
-  (metadatos del servidor y de tu red: `colo`, `city`, `country`,
-  `asOrganization`, `clientIp` y `httpProtocol`, validados y mostrados como
-  texto plano), `https://speed.cloudflare.com/__down?bytes=N` y
+- **Endpoints**: consulta exclusivamente `https://speed.cloudflare.com/__down?bytes=N` y
   `https://speed.cloudflare.com/__up`.
-- **Qué se envía a Cloudflare**: peticiones HTTPS GET a `/meta` y `/__down`, y
+- **Qué se envía a Cloudflare**: peticiones HTTPS GET a `/__down` y
   cuerpos sintéticos de relleno (ceros `0` generados en memoria con
   `Content-Length` exacto por stdin) en las subidas POST a `/__up`. No se envían
   archivos del usuario ni datos personales locales; Cloudflare ve tu dirección
@@ -639,16 +636,25 @@ o al cambiar de conexión):
   `/__down?bytes=0` reutilizando conexión; cada muestra usa
   `time_starttransfer - time_appconnect` y se presenta su mediana (P50) y
   jitter (media de diferencias absolutas consecutivas).
+- **Datos del servidor**: «Ubicación» muestra el código del centro de datos de
+  Cloudflare (`colo` o `cf-meta-colo`, por ejemplo `STL`). «Tu red» muestra
+  `AS` seguido del valor de `asn` o `cf-meta-asn`, y «Tu IP» usa `cf-meta-ip`.
+  Estas cabeceras llegan en la primera respuesta de latencia sin carga.
+  `city` y `country` describen al cliente. `curl` indica la versión HTTP
+  negociada. Los datos se muestran como texto plano.
 - **Descarga y subida por rampa**: descarga con tamaños `100 kB ×10` (primera
-  de calentamiento descartable), `1 MB ×8`, `10 MB ×6`, `25 MB ×4`, `100 MB ×3`
-  y `250 MB ×2`; subida con `100 kB ×8`, `1 MB ×6`, `10 MB ×4`, `25 MB ×4` y
-  `50 MB ×3`. Si alguna petición del tamaño actual dura `>= 1000 ms`, la
-  dirección termina sin subir a tamaños mayores. Se descartan puntos con
-  duración `< 10 ms` (descarga: `time_total - time_starttransfer`; subida:
-  `time_total - time_pretransfer`), se muestra el valor en vivo en Mbps
-  (`1 Mbps = 1e6 bit/s`) y el resultado final es el percentil 0,9 (P90) global
-  junto con el desglose P90 por tamaño. Las filas «Velocidad de bajada» y
-  «Velocidad de subida» del panel conservan el último P90 final.
+  de calentamiento descartable), `1 MB ×8`, `10 MB ×6`, `25 MB ×4` y `100 MB ×3`.
+  La subida usa `100 kB ×8`, `1 MB ×6`, `10 MB ×4`, `25 MB ×4` y `50 MB ×3`.
+  Si alguna petición medida dura al menos 1000 ms, la dirección termina al
+  completar ese tamaño. Si un escalón falla por HTTP o `curl` y no completa
+  ninguna petición medida, la rampa termina y se oculta esa fila cuando hay
+  peticiones completadas en escalones anteriores. El recuento por tamaño
+  incluye todos los éxitos después del calentamiento. Cada P90, por tamaño o
+  global, usa solo transferencias de al menos 10 ms. La duración de descarga
+  es `time_total - time_starttransfer` y la de subida es
+  `time_total - time_pretransfer`. Los valores se muestran en Mbps
+  (`1 Mbps = 1e6 bit/s`). Las filas «Velocidad de bajada» y «Velocidad de
+  subida» del panel conservan el último P90 final.
 - **Latencia con carga**: durante descarga y subida se lanza una petición
   concurrente a `/__down?bytes=0` cada 400 ms en un proceso `curl` separado
   para calcular la mediana y el jitter bajo carga en cada dirección.
