@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -12,6 +13,30 @@ QS = shutil.which("quickshell") or shutil.which("qs")
 
 
 class ShellSourceTests(unittest.TestCase):
+    def test_scrollable_views_attach_one_themed_vertical_scrollbar(self):
+        panels = {
+            "about": 1, "audio": 1, "battery": 1, "bluetooth": 1, "brightness": 1,
+            "cpu": 1, "gpu": 1, "memory": 1, "network": 1, "nightlight": 1,
+            "power": 1, "quicksettings": 1, "settings": 2, "startmenu": 1, "temperature": 1,
+        }
+        sources = {f"modules/{panel}/Panel.qml": count for panel, count in panels.items()}
+        sources["core/SpeedTestWindow.qml"] = 1
+        views_pattern = re.compile(r"^([ ]*)(?:Flickable|ListView)\s*\{\n(.*?)^\1\}", re.M | re.S)
+        for path, expected_count in sources.items():
+            with self.subTest(path=path):
+                source = (ROOT / "shell" / path).read_text(encoding="utf-8")
+                views = views_pattern.findall(source)
+                self.assertEqual(len(views), expected_count)
+                for indent, view in views:
+                    attachment = rf"^{indent}    (?:\w+\.)?ScrollBar\.vertical:\s*(\w+(?:\.\w+)?)\s*\{{"
+                    self.assertEqual(re.findall(attachment, view, re.M), ["ThemedScrollBar"])
+                    self.assertLessEqual(len(re.findall(rf"^{indent}    WheelHandler\s*\{{", view, re.M)), 1)
+
+    def test_themed_scrollbar_is_registered(self):
+        ui = ROOT / "shell/ui"
+        self.assertTrue((ui / "ThemedScrollBar.qml").is_file())
+        self.assertIn("ThemedScrollBar 1.0 ThemedScrollBar.qml", (ui / "qmldir").read_text().splitlines())
+
     def test_real_bar_window_binds_the_flat_background_and_islands(self):
         shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
         bar = shell[shell.index("id: bar\n"):shell.index("id: leftSection\n")]

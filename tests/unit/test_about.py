@@ -214,7 +214,8 @@ ShellRoot {
         implicitHeight: 400
         About.Panel {
             id: panel
-            anchors.fill: parent
+            width: parent.width
+            height: 800
             settings: ({})
             services: ({})
             screen: null
@@ -227,6 +228,8 @@ ShellRoot {
             running: true
             property int step: 0
             property int ticks: 0
+            property int overflowTick: 0
+            property real fullWidth: 0
 
             function findByName(item, name, visibleOnly = false) {
                 if (!item) return null;
@@ -252,16 +255,28 @@ ShellRoot {
                 if (!keys.editable) return;
                 if (step === 0) {
                     const search = findByName(panel, "shortcutSearch");
+                    const scroll = findByName(panel, "shortcutScrollBar");
+                    if (!expect(search && scroll && !scroll.visible,
+                                "Shortcut scrollbar should be hidden when content fits")) return;
+                    fullWidth = search.width;
+                    panel.height = 120;
+                    overflowTick = ticks;
+                    step++;
+                } else if (step === 1) {
+                    if (ticks - overflowTick < 20) return;
+                    const search = findByName(panel, "shortcutSearch");
                     const row = findByName(panel, "shortcutRow");
                     if (!expect(search && row && search.width === row.width && search.x === row.x
                                 && row.comboLabel === "Super + X" && row.actionLabel === "exec selected",
                                 "Shortcut search and row layout mismatch")) return;
                     const scroll = findByName(panel, "shortcutScrollBar");
                     const command = findByName(panel, "shortcutCommand", true);
-                    if (!expect(scroll && scroll.visible && scroll.policy === Controls.ScrollBar.AlwaysOn,
+                    if (!expect(scroll && scroll.visible && scroll.policy === Controls.ScrollBar.AlwaysOn
+                                && scroll.contentItem.opacity === 1 && search.width < fullWidth,
                                 "Shortcut scrollbar is not persistent")) return;
                     if (!expect(command && command.text === "focus left" && command.textFormat === Text.PlainText
                                 && !findByName(row, "shortcutCommand", true), "Shortcut command visibility mismatch")) return;
+                    panel.height = 800;
                     keys.beginEdit(0);
                     events.keyPress(Qt.Key_Meta, 0, 0);
                     if (!expect(keys.draft === "", "Modifier selected before release")) return;
@@ -286,7 +301,11 @@ ShellRoot {
                     events.keyClick(Qt.Key_Right, 0, 0);
                     events.keyClick(Qt.Key_Return, 0, 0);
                     step++;
-                } else if (step === 1 && keys.messageKey === "about.keys.saved") {
+                } else if (step === 2 && keys.messageKey === "about.keys.saved") {
+                    const search = findByName(panel, "shortcutSearch");
+                    const scroll = findByName(panel, "shortcutScrollBar");
+                    if (!expect(!scroll.visible && search.width === fullWidth,
+                                "Shortcut scrollbar left space when content fit again")) return;
                     if (!expect(keys.bindings.length === 1 && keys.bindings[0].combo === "Mod4+Shift+t",
                                 "Effective binding was not replaced")) return;
                     if (!expect(keys.fileText.includes("bindsym Mod4+Shift+t exec selected"),
@@ -298,14 +317,14 @@ ShellRoot {
                     if (!expect(keys.canConfirm, "Valid typed key was rejected")) return;
                     keys.confirmEdit();
                     step++;
-                } else if (step === 2 && keys.messageKey === "about.keys.saved") {
+                } else if (step === 3 && keys.messageKey === "about.keys.saved") {
                     const edited = keys.bindings.findIndex(binding => binding.combo === "Control+F6");
                     if (!expect(edited >= 0 && keys.fileText.includes("bindsym Control+F6 exec selected"),
                                 "Typed binding was not applied")) return;
                     keys.beginEdit(edited);
                     keys.restoreDefault();
                     step++;
-                } else if (step === 3 && keys.messageKey === "about.keys.saved") {
+                } else if (step === 4 && keys.messageKey === "about.keys.saved") {
                     if (!expect(keys.bindings.map(binding => binding.combo).join(",") === "Mod4+x,Mod4+Shift+t",
                                 "Default shortcuts were not restored")) return;
                     console.info("SHORTCUT_PASSED");

@@ -41,8 +41,8 @@ Item {
         anchors.fill: parent
         z: -1
         radius: Theme.controlRadius
-        color: row.switchInteractive && (hover.hovered || row.activeFocus) ? Theme.surface
-            : row.cardRow ? Theme.surface : Theme.clear
+        color: row.switchInteractive && (hover.hovered || row.activeFocus) ? Theme.surfaceGlass
+            : row.cardRow ? Theme.surfaceGlass : Theme.clear
         border.width: row.cardRow ? Theme.borderWidth : 0
         border.color: row.switchInteractive && (hover.hovered || row.activeFocus) ? Theme.accent : Theme.muted
     }
@@ -135,7 +135,7 @@ Item {
         height: visible ? Theme.labelFontSize + 2 : 0
         width: height * 2
         radius: Theme.switchShape === "pill" ? height / 2 : 0
-        color: row.switchChecked ? Theme.accent : Theme.surface
+        color: row.switchChecked ? Theme.accent : Theme.surfaceGlass
         border.color: row.switchChecked ? Theme.accent : Theme.muted
         border.width: Theme.borderWidth
 

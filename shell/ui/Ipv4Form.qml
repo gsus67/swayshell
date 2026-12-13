@@ -30,7 +30,7 @@ Rectangle {
     readonly property bool edited: cfg.addressEdited || cfg.dnsEdited
     implicitHeight: fields.implicitHeight + 2 * Theme.spacing
     radius: Theme.controlRadius
-    color: Theme.surface
+    color: Theme.surfaceGlass
     border.width: Theme.rowStyle === "card" ? Theme.borderWidth : 0
     border.color: Theme.muted
     enabled: !network || !network.pendingIpv4 || network.pendingIpv4.uuid !== uuid

@@ -25,8 +25,8 @@ Rectangle {
                            : Math.max(Theme.rowHeight, captionWidth + 2 * Theme.spacing)
     implicitHeight: compact ? Theme.controlHeight : Theme.rowHeight
     radius: Theme.controlRadius
-    color: highlighted && !flatControl ? Theme.accent
-        : hover.hovered || activeFocus ? (compact ? Theme.barHover : Theme.surface) : Theme.clear
+    color: highlighted && !flatControl ? (compact ? Theme.accent : Theme.accentGlass)
+        : hover.hovered || activeFocus ? (compact ? Theme.barHover : Theme.surfaceGlass) : Theme.clear
     border.width: !compact && activeFocus ? Theme.borderWidth : 0
     border.color: Theme.accent
     activeFocusOnTab: interactive

@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic
 import qs.core
 import qs.ui
 import "Search.js" as Search
@@ -805,6 +806,8 @@ FocusScope {
             boundsBehavior: Flickable.StopAtBounds
             model: panel.visibleEntries
 
+            ScrollBar.vertical: ThemedScrollBar { id: menuScrollBar }
+
             onModelChanged: {
                 if (panel.filtering || currentIndex < 0 || currentIndex >= panel.visibleEntries.length)
                     currentIndex = panel.visibleEntries.length > 0 ? 0 : -1;
@@ -838,7 +841,7 @@ FocusScope {
                 id: cell
                 required property int index
                 required property var modelData
-                width: menuList.width
+                width: menuList.width - menuScrollBar.gutterWidth
                 height: panel.unscaledRowHeight(modelData) * panel.rowScale
                 clip: true
 
@@ -909,7 +912,7 @@ FocusScope {
                         anchors.fill: parent
                         z: -1
                         radius: Theme.controlRadius
-                        color: row.selected ? Theme.surface : Theme.clear
+                        color: row.selected ? Theme.surfaceGlass : Theme.clear
                     }
                     HoverHandler {
                         enabled: !row.entry.displayOnly

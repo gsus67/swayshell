@@ -14,7 +14,7 @@ Slider {
         y: (slider.height - height) / 2
         width: slider.availableWidth
         height: Theme.sliderTrackHeight
-        color: Theme.surface
+        color: Theme.surfaceGlass
         radius: Theme.controlRadius
 
         Rectangle {

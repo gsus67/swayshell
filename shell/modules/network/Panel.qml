@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic
 import qs.core
 import qs.ui
 
@@ -175,7 +176,7 @@ Item {
         required property int index
         width: (tabs.width - 2 * tabs.spacing) / 3
         highlighted: panel.tab === index
-        color: highlighted ? Theme.accent : Theme.surface
+        color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
         Accessible.role: Accessible.PageTab
         Accessible.checkable: true
         Accessible.checked: highlighted
@@ -317,7 +318,7 @@ Item {
                     label: I18n.t("network.dns_" + modelData)
                     labelFontSize: Theme.labelFontSize
                     highlighted: panel.dnsMode === modelData
-                    color: highlighted ? Theme.accent : Theme.surface
+                    color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                     interactive: panel.network.available && !panel.network.busy
                         && (panel.network.profiles.length > 0 || panel.network.wiredProfiles.length > 0)
                     opacity: interactive || highlighted ? 1 : Theme.disabledControlOpacity
@@ -382,9 +383,11 @@ Item {
         contentHeight: contents.implicitHeight
         boundsBehavior: Flickable.StopAtBounds
 
+        ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
+
         Column {
             id: contents
-            width: body.width
+            width: body.width - scrollBar.gutterWidth
             spacing: Theme.spacing
 
             Text {

@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic as Controls
+import QtQuick.Controls.Basic
 import qs.core
 import qs.ui
 import "../../core/SwayKeys.js" as Sway
@@ -201,16 +201,15 @@ FocusScope {
         contentHeight: contents.implicitHeight
         boundsBehavior: Flickable.StopAtBounds
 
-        Controls.ScrollBar.vertical: Controls.ScrollBar {
+        ScrollBar.vertical: ThemedScrollBar {
             id: shortcutScrollBar
             objectName: "shortcutScrollBar"
-            policy: panel.view === "shortcuts" ? Controls.ScrollBar.AlwaysOn : Controls.ScrollBar.AlwaysOff
         }
 
         Column {
             id: contents
 
-            width: viewport.width - (shortcutScrollBar.visible ? shortcutScrollBar.width + Theme.menuRowSpacing : 0)
+            width: viewport.width - shortcutScrollBar.gutterWidth
             spacing: Theme.menuRowSpacing
 
             // Menú principal
@@ -472,7 +471,7 @@ FocusScope {
         Rectangle {
             anchors.fill: parent
             radius: Theme.controlRadius
-            color: row.selectedStyle ? Theme.surface : Theme.clear
+            color: row.selectedStyle ? Theme.surfaceGlass : Theme.clear
             border.width: row.editing || row.activeFocus ? Theme.borderWidth : 0
             border.color: Theme.accent
         }
@@ -487,7 +486,7 @@ FocusScope {
                 width: Math.min(parent.width, Math.ceil(keyText.implicitWidth) + 2 * Theme.menuRowSpacing + 2 * Theme.borderWidth)
                 height: keyText.implicitHeight + Theme.menuRowSpacing
                 radius: Theme.controlRadius
-                color: row.selectedStyle ? Theme.base : Theme.surface
+                color: row.selectedStyle ? Theme.panelBackground : Theme.surfaceGlass
                 border.width: Theme.borderWidth
                 border.color: row.editing ? Theme.accent : Theme.muted
 

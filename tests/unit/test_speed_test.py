@@ -75,6 +75,7 @@ class SpeedModelTests(unittest.TestCase):
             "total": 0.125,
             "ok": True,
             "httpProtocol": "",
+            "rejection": "",
         })
         self.assertAlmostEqual(self.call("latencyFromTiming", parsed), 15.0)
 
@@ -86,9 +87,17 @@ class SpeedModelTests(unittest.TestCase):
             with self.subTest(bad_line=bad):
                 self.assertIsNone(self.call("parseTimingLine", bad))
 
-        for line in ("speed-timing 403 0 0 0 0 22", "speed-timing 200 0 0 0 1 18", "speed-timing 302 0 0 0 1 0"):
+        for line, rejection in (
+            ("speed-timing 429 0 0 0 0 22", "limit"),
+            ("speed-timing 403 0 0 0 0 22", "blocked"),
+            ("speed-timing 503 0 0 0 0 22", ""),
+            ("speed-timing 200 0 0 0 1 18", ""),
+            ("speed-timing 302 0 0 0 1 0", ""),
+        ):
             with self.subTest(line=line):
-                self.assertFalse(self.call("parseTimingLine", line)["ok"])
+                failed = self.call("parseTimingLine", line)
+                self.assertFalse(failed["ok"])
+                self.assertEqual(failed["rejection"], rejection)
 
         self.assertIsNone(self.call("latencyFromTiming", {"appconnect": 0.05, "starttransfer": 0.01}))
 
@@ -362,9 +371,13 @@ class SpeedTestRuntimeTests(unittest.TestCase):
             self.assertAlmostEqual(data["done"]["uploadTier0"]["p90"], 20.0)
             self.assertEqual(data["done"]["uploadSpeedText"], "20.0 Mbps")
             self.assertEqual(data["done"]["downloadSpeedText"], "76.0 Mbps")
+            self.assertEqual(data["afterDownloadNote"], "blocked")
+            self.assertEqual(data["done"]["rampNote"], "limit")
             self.assertGreaterEqual(data["done"]["loadedDownCount"], 1)
             self.assertGreaterEqual(data["done"]["loadedUpCount"], 1)
-            self.assertEqual(data["afterLinkReset"], {"state": "idle", "download": None, "upload": None, "server": None})
+            self.assertEqual(data["afterLinkReset"], {
+                "state": "idle", "download": None, "upload": None, "server": None, "rampNote": "",
+            })
             self.assertEqual(data["afterCancel"], "cancelled")
 
             calls = (root / "calls").read_text(encoding="utf-8").splitlines()
@@ -406,6 +419,9 @@ class SpeedTestRuntimeTests(unittest.TestCase):
             self.assertTrue(actual["locationWithoutColoShowsDash"])
             self.assertTrue(actual["emptyRowP90"])
             self.assertTrue(actual["allPlainText"])
+            self.assertFalse(actual["emptyHasRampNote"])
+            self.assertTrue(actual["blockedNoteBelowTable"])
+            self.assertTrue(actual["limitNoteVisible"])
             self.assertLess(actual["desktopHeight"], 760)
             self.assertGreater(actual["compactHeight"], actual["desktopHeight"])
 
@@ -462,9 +478,9 @@ elif urls[0].startswith("https://speed.cloudflare.com/__down?bytes="):
         timing("200 0.000 0.001 0.010 0.110 0")
         timing("200 0.000 0.001 0.010 0.210 0")
     elif size == 100000000:
-        timing("403 0.000 0.001 0.010 0.011 22")
-        timing("429 0.000 0.001 0.010 0.011 22")
-        timing("200 0.000 0.001 0.010 0.020 18")
+        timing("403 0.000 0.001 0.010 0.110 22")
+        timing("503 0.000 0.001 0.010 0.110 22")
+        timing("200 0.000 0.001 0.010 0.110 18")
         sys.exit(18)
 elif urls == ["https://speed.cloudflare.com/__up"]:
     cl_header = next(arg for arg in args if arg.startswith("Content-Length: "))
@@ -507,6 +523,11 @@ ShellRoot {
         linkKey: "wlan0/192.168.1.20/192.168.1.1"
         unloadedCount: 4
         loadedIntervalMs: 40
+        property string afterDownloadNote: ""
+        onStateChanged: {
+            if (state === "upload")
+                afterDownloadNote = speed.rampNote;
+        }
         downloadRamp: [
             {bytes: 100000, count: 10, warmup: 1},
             {bytes: 1000000, count: 2, warmup: 0},
@@ -559,6 +580,7 @@ ShellRoot {
                     uploadTier0: speed.uploadTable[0],
                     downloadSpeedText: speed.downloadSpeedText,
                     uploadSpeedText: speed.uploadSpeedText,
+                    rampNote: speed.rampNote,
                     loadedDownCount: speed.downloadLatency.length,
                     loadedUpCount: speed.uploadLatency.length
                 };
@@ -567,7 +589,8 @@ ShellRoot {
                     state: speed.state,
                     download: speed.downloadMbps,
                     upload: speed.uploadMbps,
-                    server: speed.server
+                    server: speed.server,
+                    rampNote: speed.rampNote
                 };
                 slowFlag.setText("1");
                 idleTicks = 0;
@@ -583,6 +606,7 @@ ShellRoot {
                 speed.cancel();
                 console.log("SPEED_RESULT " + JSON.stringify({
                     beforeStartCalls: beforeStartCalls,
+                    afterDownloadNote: speed.afterDownloadNote,
                     done: doneSnapshot,
                     afterLinkReset: resetSnapshot,
                     afterCancel: speed.state
@@ -604,6 +628,7 @@ ShellRoot {
         id: mockSpeed
         property string state: "idle"
         property string errorKey: ""
+        property string rampNote: ""
         property bool running: false
         property bool canStart: true
         property var displayedDownloadMbps: null
@@ -658,13 +683,18 @@ ShellRoot {
         property bool populatedHasServer: false
         property bool emptyRowP90: false
         property bool allPlainText: false
+        property bool emptyHasRampNote: false
+        property bool blockedNoteBelowTable: false
         property real desktopHeight: 0
 
         onTriggered: {
             if (phase === 0) {
                 const emptyTexts = allTexts(view);
                 emptyHasDash = emptyTexts.some(t => t.text === "—");
+                emptyHasRampNote = emptyTexts.some(t => t.visible && (t.text === I18n.t("network.speed_ramp_blocked")
+                    || t.text === I18n.t("network.speed_ramp_limit")));
                 mockSpeed.state = "done";
+                mockSpeed.rampNote = "blocked";
                 mockSpeed.displayedDownloadMbps = 480;
                 mockSpeed.downloadMbps = 480;
                 mockSpeed.downloadScaleMax = 500;
@@ -698,16 +728,24 @@ ShellRoot {
                     && ["AS10971", "198.51.100.10", "HTTP/2"].every(value => popTexts.some(t => t.text === value));
                 const shortTier = popTexts.find(t => t.text === "9/9");
                 emptyRowP90 = !!shortTier && allTexts(shortTier.parent).some(t => t.text === "—");
+                const blockedNote = popTexts.find(t => t.visible && t.text === I18n.t("network.speed_ramp_blocked"));
+                blockedNoteBelowTable = !!blockedNote && !!shortTier
+                    && blockedNote.y >= shortTier.mapToItem(blockedNote.parent, 0, shortTier.height).y;
                 allPlainText = popTexts.every(t => t.textFormat === Text.PlainText);
                 view.width = 500;
                 mockSpeed.server = {city: "Beardstown", country: "US"};
+                mockSpeed.rampNote = "limit";
                 phase = 2;
             } else {
                 const compactHeight = view.implicitHeight;
-                const location = allTexts(view).find(t => t.text === I18n.t("network.speed_location"));
+                const texts = allTexts(view);
+                const location = texts.find(t => t.text === I18n.t("network.speed_location"));
                 const locationWithoutColoShowsDash = !!location && allTexts(location.parent).some(t => t.text === "—");
+                const limitNoteVisible = texts.some(t => t.visible && t.text === I18n.t("network.speed_ramp_limit")
+                    && t.textFormat === Text.PlainText);
                 console.log("VIEW_RESULT " + JSON.stringify({
                     emptyHasDash, populatedHasSpeed, populatedHasServer, locationWithoutColoShowsDash, emptyRowP90, allPlainText,
+                    emptyHasRampNote, blockedNoteBelowTable, limitNoteVisible,
                     desktopHeight, compactHeight
                 }));
                 Qt.quit();

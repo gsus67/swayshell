@@ -401,6 +401,8 @@
   "network.speed_median": "Median",
   "network.speed_jitter": "Jitter",
   "network.speed_by_size": "Measurements by size",
+  "network.speed_ramp_limit": "Cloudflare temporarily limited large downloads from this IP. Try again later.",
+  "network.speed_ramp_blocked": "Cloudflare does not allow this size for non-browser clients.",
   "network.speed_col_size": "Size",
   "network.speed_col_requests": "Requests",
   "network.speed_col_p90": "P90",
