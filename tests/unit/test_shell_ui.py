@@ -13,10 +13,82 @@ QS = shutil.which("quickshell") or shutil.which("qs")
 
 
 class ShellSourceTests(unittest.TestCase):
+    def test_themed_slider_declares_a_hand_cursor(self):
+        source = (ROOT / "shell/ui/ThemedSlider.qml").read_text(encoding="utf-8")
+        self.assertRegex(source, r"(?m)^Slider \{[\s\S]*?\n    HoverHandler \{[^}]*"
+                                 r"\bcursorShape:\s*Qt\.PointingHandCursor\b")
+
+    def test_interactive_ui_controls_declare_a_hand_cursor(self):
+        for name in ("ThemedScrollBar", "ListRow", "IconButton"):
+            source = (ROOT / f"shell/ui/{name}.qml").read_text(encoding="utf-8")
+            with self.subTest(control=name):
+                self.assertRegex(source, r"HoverHandler \{[^}]*\bcursorShape:\s*Qt\.PointingHandCursor\b")
+
+    def test_thumbnails_use_the_shared_icon_slot_and_keep_the_glyph_fallback(self):
+        source = (ROOT / "shell/ui/ListRow.qml").read_text(encoding="utf-8")
+        self.assertIn("anchors.centerIn: leadingGlyph", source)
+        self.assertIn("width: leadingGlyph.slotSize", source)
+        self.assertIn("sourceSize.width: row.iconThumbnail ? 96", source)
+        self.assertIn("sourceSize.height: row.iconThumbnail ? 96", source)
+        self.assertIn("asynchronous: row.iconThumbnail", source)
+        self.assertIn("cache: true", source)
+        self.assertIn("row.iconThumbnail ? Image.PreserveAspectCrop", source)
+        self.assertIn("radius: Theme.controlRadius", source)
+        self.assertIn("maskSource: thumbnailMask", source)
+        self.assertIn("visible: leadingImage.status !== Image.Ready", source)
+
+    def test_web_icons_use_theme_ink_only_for_monochrome_images(self):
+        ui = ROOT / "shell/ui"
+        image = (ui / "IconImage.qml").read_text(encoding="utf-8")
+        effect = (ui / "IconInk.qml").read_text(encoding="utf-8")
+        self.assertIn("import QtQuick.Effects", effect)
+        self.assertIn("MultiEffect {", effect)
+        self.assertIn("colorization: 1", effect)
+        self.assertIn("contrast: -1", effect)
+        self.assertIn("brightness: 0.5", effect)
+        self.assertIn('layer.enabled: tone === "dark" || tone === "light"', image)
+        self.assertIn("layer.effect: IconInk", image)
+        self.assertIn("colorizationColor: image.ink", image)
+        for file, owner, ink in (("ListRow.qml", "row", "Theme.text"),
+                                 ("IconButton.qml", "button", "caption.color")):
+            source = (ui / file).read_text(encoding="utf-8")
+            with self.subTest(file=file):
+                self.assertIn("IconImage {", source)
+                self.assertIn(f"tone: {owner}.iconTone", source)
+                self.assertIn(f"ink: {ink}", source)
+        row = (ui / "ListRow.qml").read_text(encoding="utf-8")
+        self.assertIn("color: row.menuStyle ? Theme.text : Theme.muted", row)
+        self.assertIn("monochrome: row.menuStyle", row)
+        glyph = (ui / "IconGlyph.qml").read_text(encoding="utf-8")
+        self.assertIn("layer.enabled: monochrome && !Icons.useNerd", glyph)
+        self.assertIn("layer.effect: IconInk { colorizationColor: slot.color }", glyph)
+        for path in ("modules/startmenu/Panel.qml", "core/PackageWindow.qml"):
+            source = (ROOT / "shell" / path).read_text(encoding="utf-8")
+            self.assertRegex(source, r"WebIcon\.select\([^;]+Theme\.light\)")
+            self.assertIn("iconTone:", source)
+
+    def test_bar_widgets_have_no_text_or_label_bindings(self):
+        percent_widgets = {"battery", "cpu", "gpu", "memory"}
+        for widget in sorted((ROOT / "shell/modules").glob("*/Widget*.qml")):
+            if widget.parent.name in {"clock", "workspaces"}:
+                continue
+            source = widget.read_text(encoding="utf-8")
+            with self.subTest(widget=widget.relative_to(ROOT)):
+                if widget.parent.name in percent_widgets:
+                    self.assertNotRegex(source, r"\b(?:Text|Label)\s*\{|\blabel\s*:")
+                    bindings = re.findall(r"^\s*text\s*:\s*(.+)$", source, re.M)
+                    self.assertEqual(len(bindings), 1)
+                    self.assertRegex(
+                        bindings[0],
+                        r'^available \? (?:Math\.round\()?monitor(?:\.snapshot)?\.percent\)? \+ "%" : ""$',
+                    )
+                else:
+                    self.assertNotRegex(source, r"\b(?:Text|Label)\s*\{|\b(?:text|label)\s*:")
+
     def test_scrollable_views_attach_one_themed_vertical_scrollbar(self):
         panels = {
-            "about": 1, "audio": 1, "battery": 1, "bluetooth": 1, "brightness": 1,
-            "cpu": 1, "gpu": 1, "memory": 1, "network": 1, "nightlight": 1,
+            "about": 1, "audio": 1, "battery": 0, "bluetooth": 1, "brightness": 0,
+            "cpu": 1, "gpu": 1, "memory": 1, "network": 1, "nightlight": 0,
             "power": 1, "quicksettings": 1, "settings": 2, "startmenu": 1, "temperature": 1,
         }
         sources = {f"modules/{panel}/Panel.qml": count for panel, count in panels.items()}
@@ -53,6 +125,103 @@ class ShellSourceTests(unittest.TestCase):
 
 @unittest.skipUnless(QS, "quickshell requerido para probar bindings y layout QML")
 class ShellUiTests(unittest.TestCase):
+    def test_shortcut_rows_group_super_and_show_translated_actions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            about = shell / "modules" / "about"
+            about.mkdir(parents=True)
+            for name in ("core", "ui"):
+                (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (about / "Panel.qml").symlink_to(ROOT / "shell/modules/about/Panel.qml")
+            (root / "swayshell").mkdir()
+            (root / "swayshell/keybindings.conf").touch()
+            config = "\n".join((
+                "bindsym --release Super_L exec --no-startup-id ~/.local/bin/swayshellctl startmenu",
+                "bindsym --release Super_R exec --no-startup-id ~/.local/bin/swayshellctl startmenu",
+                "bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshellctl files",
+                "bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager",
+                "set $custom custom-tool",
+                "bindsym F6 exec $custom",
+            ))
+            payload = json.dumps({"managed": True, "config": config})
+            (about / "read_sway_config.py").write_text(f"print({payload!r})\n", encoding="utf-8")
+            (shell / "shell.qml").write_text('''
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/about" as About
+
+ShellRoot {
+    About.Panel {
+        id: panel
+        settings: ({})
+        services: ({})
+        screen: null
+        width: 680
+        height: 480
+        Component.onCompleted: view = "shortcuts"
+    }
+    Timer {
+        interval: 40
+        repeat: true
+        running: true
+        property int ticks: 0
+        property var spanish: null
+
+        function detail(item) {
+            if (item.objectName === "shortcutCommand" && item.visible) return [item.text];
+            let texts = [];
+            for (let index = 0; index < item.children.length; ++index)
+                texts = texts.concat(detail(item.children[index]));
+            return texts;
+        }
+
+        onTriggered: {
+            const rows = panel.buttons.filter(item => item.objectName === "shortcutRow");
+            if (rows.length === 0 && ++ticks < 100) return;
+            const state = rows.map(item => [item.comboLabel, item.actionLabel, detail(item)]);
+            if (spanish === null) {
+                spanish = state;
+                I18n.language = "en";
+                return;
+            }
+            console.info("SHORTCUT_ROWS " + JSON.stringify([spanish, state]));
+            Qt.quit();
+        }
+    }
+}
+''', encoding="utf-8")
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "XDG_RUNTIME_DIR": str(root), "XDG_CONFIG_HOME": str(root), "XDG_CACHE_HOME": str(root)}
+            env.pop("WAYLAND_DISPLAY", None)
+            try:
+                result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+                    [QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env,
+                    capture_output=True, text=True, timeout=10,
+                )
+            except subprocess.TimeoutExpired as error:
+                self.fail((error.stderr or b"").decode(errors="replace")[-2500:])
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            match = re.search(r"SHORTCUT_ROWS (\[.*\])", output)
+            self.assertIsNotNone(match, output)
+            self.assertEqual(json.loads(match.group(1)), [
+                [
+                    ["Super (sola)", "Abrir menú de inicio", ["Pulsa y suelta la tecla Super"]],
+                    ["Super + E", "Abrir archivos", []],
+                    ["Ctrl + Shift + Escape", "Administrador de tareas", []],
+                    ["F6", "", ["exec $custom"]],
+                ],
+                [
+                    ["Super (alone)", "Open start menu", ["Press and release the Super key"]],
+                    ["Super + E", "Open files", []],
+                    ["Ctrl + Shift + Escape", "Task Manager", []],
+                    ["F6", "", ["exec $custom"]],
+                ],
+            ], output)
+
     def test_workspace_host_drives_bar_window_visibility_without_binding_loops(self):
         source = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
         visibility = source[source.index("            readonly property int wantedCount:"):
@@ -168,9 +337,18 @@ ShellRoot {
     IconButton { id: custom; compact: true; icon: "E"; label: "4"; contentColor: "#f12345" }
     IconButton { id: panel; label: "Panel"; highlighted: true }
 
+    function part(button, name) {
+        for (const child of button.children[1].children) {
+            if (child.objectName === name)
+                return child;
+        }
+        return null;
+    }
+
     function snapshot() {
         const marker = workspace.children[0];
-        const caption = inactive.children[1].children[1];
+        const caption = part(inactive, "caption");
+        const urgentCaption = part(urgent, "caption");
         return {flat: Theme.flatBar, bar: Theme.barBackground.a, status: status.width,
             barColor: Theme.barBackground.toString(),
             barContrast: (Theme.luminance(Theme.barBackground) + 0.05) / (Theme.luminance(Theme.barForeground) + 0.05),
@@ -178,10 +356,10 @@ ShellRoot {
             mark: [marker.visible, marker.width, marker.height, marker.color.toString()],
             inactive: caption.opacity, panel: [panel.color.toString(), panel.height, Theme.panelBackground.toString()],
             defaultInk: caption.color.toString(),
-            urgentInk: urgent.children[1].children[1].color.toString(),
+            urgentInk: urgentCaption.color.toString(),
             urgentMarker: urgent.children[0].visible,
-            urgentOpacity: urgent.children[1].children[1].opacity,
-            customInk: custom.children[1].children[0].color.toString()};
+            urgentOpacity: urgentCaption.opacity,
+            customInk: part(custom, "glyph").color.toString()};
     }
     Timer {
         interval: 100; running: true
@@ -224,7 +402,7 @@ ShellRoot {
             sway_look, catppuccin, light, light_sway_look, light_flat, light_gotas, light_black = json.loads(payload)
             self.assertTrue(sway_look["flat"])
             self.assertEqual((sway_look["bar"], sway_look["status"], sway_look["clock"]), (0, 21, 0))
-            self.assertEqual(sway_look["font"], "monospace")
+            self.assertEqual(sway_look["font"], "JetBrainsMono Nerd Font")
             self.assertEqual(sway_look["mark"], [True, 10, 10, "#445566"])
             self.assertAlmostEqual(sway_look["inactive"], 0.60)
             self.assertEqual(sway_look["defaultInk"], catppuccin["defaultInk"])
@@ -240,15 +418,15 @@ ShellRoot {
             self.assertEqual(catppuccin["panel"], ["#445566", 28, "#112233"])
             self.assertEqual(light["panel"], ["#123456", 28, "#f8fafc"])
             self.assertNotEqual(light["defaultInk"], catppuccin["defaultInk"])
-            self.assertEqual(light["font"], "monospace")
+            self.assertEqual(light["font"], "JetBrainsMono Nerd Font")
             self.assertTrue(light_sway_look["flat"])
             self.assertEqual((light_sway_look["bar"], light_sway_look["barColor"]), (1, light["barColor"]))
             self.assertGreaterEqual(light_sway_look["barContrast"], 4.5)
             self.assertTrue(light_flat["flat"])
             self.assertFalse(light_gotas["flat"])
-            for variant in (light_flat, light_gotas):
-                self.assertEqual((variant["bar"], variant["barColor"]), (1, light["barColor"]))
-            self.assertEqual((light_black["barColor"], light_black["defaultInk"]), ("#000000", "#ffffff"))
+            self.assertEqual(light_flat["barColor"], "#4df8fafc")
+            self.assertEqual(light_gotas["barColor"], "#99f8fafc")
+            self.assertEqual((light_black["barColor"], light_black["defaultInk"]), ("#4d000000", "#ffffff"))
 
     def test_power_panel_requires_deliberate_confirmation(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -396,6 +574,19 @@ ShellRoot {
             self.assertEqual(result.returncode, 0, output)
             self.assertIn("POWER_PASSED", output)
 
+    def test_hardware_icons_are_distinct_in_both_tables(self):
+        source = (ROOT / "shell/core/Icons.qml").read_text(encoding="utf-8")
+        tables = {}
+        for table in ("unicode", "nerd"):
+            body = source.split(f"readonly property var {table}: ({{", 1)[1].split("\n    })", 1)[0]
+            tables[table] = {
+                name: re.search(rf'"{name}": "((?:\\u[0-9A-Fa-f]{{4}})+|[^"]+)"', body).group(1)
+                for name in ("cpu", "memory", "gpu")
+            }
+            self.assertEqual(len(set(tables[table].values())), 3, tables[table])
+        # Chip with pins on four sides, memory module and expansion card (Nerd Fonts v3).
+        self.assertEqual(tables["nerd"], {"cpu": "\\uDB80\\uDF5B", "memory": "\\uF2DB", "gpu": "\\uDB82\\uDCAE"})
+
     def test_missing_nerd_font_uses_unicode_and_centers_ink(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -455,6 +646,7 @@ ShellRoot {
     def test_open_panel_tracks_service_replacement_without_reloading(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            (root / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
             # Exercise the production host logic/Binding with a plain Loader:
             # PanelWindow needs a Wayland backend unavailable on offscreen Qt.
             host_source = (ROOT / "shell/core/PanelHost.qml").read_text()
@@ -535,6 +727,11 @@ ShellRoot {
                 (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             (root / "Broken.qml").write_text("import QtQuick\nItem { unresolvedProperty: true }\n")
             (root / "WrongContract.qml").write_text("import QtQuick\nItem {}\n")
+            (root / "Legacy.qml").write_text('''
+import QtQuick
+import qs.core
+BarModule { icon: Icons.glyph("application"); text: "100%" }
+''', encoding="utf-8")
             (root / "shell.qml").write_text('''
 import QtQuick
 import Quickshell
@@ -559,7 +756,7 @@ ShellRoot {
         }
         ModuleHost {
             id: clock
-            entry: ({name: "clock", widget: Qt.resolvedUrl("modules/clock/Widget.qml"),
+            entry: ({id: "clock", name: "clock", widget: Qt.resolvedUrl("modules/clock/Widget.qml"),
                      panel: "", settings: {}})
             screen: ({name: "TEST"})
             services: root.services
@@ -578,13 +775,20 @@ ShellRoot {
             screen: ({name: "TEST"})
             services: root.services
         }
+        ModuleHost {
+            id: legacy
+            entry: ({id: "legacy", name: "legacy", widget: Qt.resolvedUrl("Legacy.qml"), panel: "", settings: {}})
+            screen: ({name: "TEST"})
+            services: root.services
+        }
     }
     Timer {
         interval: 100; running: true; repeat: true
         property bool replaced: false
         property var before
         function snapshot() {
-            return {clock: clock.widget.text, network: network.widget.icon,
+            return {clock: clock.widget.children[0].label, network: network.widget.icon,
+                legacy: legacy.widget.children[0].label, legacyWanted: legacy.wanted,
                 workspaces: workspaces.widget.workspaceButtons.length,
                 degraded: [broken, wrongContract].every(host =>
                     host.failed && host.wanted && !host.contractValid && host.implicitWidth > 0),
@@ -593,7 +797,7 @@ ShellRoot {
         }
         onTriggered: {
             if (!broken.failed || !wrongContract.failed
-                || ![clock, workspaces, network].every(host => host.contractValid)) return;
+                || ![clock, workspaces, network, legacy].every(host => host.contractValid)) return;
             if (!replaced) {
                 before = snapshot();
                 root.services = {clock: {date: new Date(2026, 0, 1, 13, 45)},
@@ -629,6 +833,8 @@ ShellRoot {
             self.assertEqual(before["workspaces"], 3)
             self.assertEqual(after["workspaces"], 4)
             for state in (before, after):
+                self.assertEqual(state["legacy"], "")
+                self.assertTrue(state["legacyWanted"])
                 self.assertTrue(state["current"])
                 self.assertTrue(state["degraded"])
                 self.assertEqual(state["wanted"], [True, True, True])
@@ -780,6 +986,23 @@ ShellRoot {
             }
             if (step === 2) {
                 const items = visibleItems(panel);
+                const form = items.find(item => typeof item.chooseMethod === "function");
+                console.log("WIFI_WITHOUT_PROFILE " + JSON.stringify({
+                    uuid: form?.uuid, enabled: form?.enabled, opacity: form?.opacity, ready: form?.ready,
+                    notice: items.some(item => item.label === I18n.t("network.ipv4_no_profile"))
+                }));
+                network.wifiEnabled = true;
+                network.devices = [{name: "wlan0", type: "wifi", state: "connected", connection: "office"}];
+                network.profiles = [{name: "open-ssid", uuid: savedUuid}, {name: "office", uuid: activeUuid}];
+                network.activeWifiProfiles = [{name: "office", uuid: activeUuid}];
+                network.networks = [
+                    {active: true, ssid: "secured-ssid", signal: 80, security: "WPA2", secured: true},
+                    {active: false, ssid: "open-ssid", signal: 20, security: "", secured: false}
+                ];
+                return step++;
+            }
+            if (step === 3) {
+                const items = visibleItems(panel);
                 const active = items.find(item => item.uuid === activeUuid && typeof item.chooseMethod === "function");
                 const secure = items.find(item => item.label === "secured-ssid");
                 const open = items.find(item => item.label === "open-ssid");
@@ -790,7 +1013,13 @@ ShellRoot {
                 }
                 const manualButton = visibleItems(active).find(item => item.label === "Manual");
                 const automaticButton = visibleItems(active).find(item => item.label === "Automática");
-                const providers = items.filter(item => ["DHCP", "Cloudflare", "Google", "Personalizado"].includes(item.label));
+                const labels = Object.keys(I18n.messages).filter(key => key.startsWith("network.dns_"))
+                    .map(key => I18n.t(key));
+                const providers = items.filter(item => labels.includes(item.label));
+                const publicLabels = ["network.dns_cloudflare", "network.dns_google"].map(key => I18n.t(key));
+                const publicButtons = providers.filter(item => publicLabels.includes(item.label));
+                const publicTextOnly = publicButtons.length === 2
+                    && publicButtons.every(item => !item.hasIcon && String(item.iconSource) === "");
                 const highlightedDns = () => providers.find(item => item.highlighted)?.label || "";
                 manualButton.clicked();
                 const waiting = !manualButton.interactive && !automaticButton.interactive && !active.addressEdited;
@@ -798,7 +1027,7 @@ ShellRoot {
                 const waitingDns = highlightedDns();
                 network.ipv4Profiles = {
                     [activeUuid]: {method: "auto", dnsMode: "dhcp", dns: ""},
-                    [savedUuid]: {method: "auto", dnsMode: "google", dns: "8.8.8.8, 8.8.4.4"}
+                    [savedUuid]: {method: "auto", dnsMode: "public_8", dns: "8.8.8.8, 8.8.4.4"}
                 };
                 const mixedDns = highlightedDns();
                 network.ipv4Profiles = {
@@ -818,6 +1047,7 @@ ShellRoot {
                 const forms = visibleItems(panel).filter(item => typeof item.chooseMethod === "function");
                 console.log("WIFI " + JSON.stringify({
                     invalid, manual, automatic, dhcp, dns, waiting, waitingDns, mixedDns, agreedDns,
+                    publicTextOnly, enabled: active.enabled,
                     forms: forms.map(item => item.uuid),
                     activeLabel: secure.contextLabel, lock: secure.detailIcon,
                     secureSignal: secure.icon, openSignal: open.icon, openLock: open.detailIcon
@@ -825,7 +1055,7 @@ ShellRoot {
                 visibleItems(panel).find(item => item.label === "Hotspot").clicked();
                 return step++;
             }
-            if (step === 3) {
+            if (step === 4) {
                 const items = visibleItems(panel);
                 const edit = items.find(item => item.label === "Editar ajustes");
                 const dnsFirst = items.find(item => item.text === "Proveedor DNS").mapToItem(panel, 0, 0).y
@@ -842,7 +1072,8 @@ ShellRoot {
                 return;
             Theme.palette = {base: "#80112233"};
             const opaque = Theme.panelBackground.a;
-            Theme.panelOpacity = 0.5;
+            Theme.panelBackgroundMode = "glass";
+            Theme.panelTransparency = 50;
             const half = Theme.panelBackground.a;
             Theme.iconSet = "unicode";
             const unicode = Icons.glyph("audio-high");
@@ -855,14 +1086,9 @@ ShellRoot {
                 metrics: metrics.map(item => ({key: item.labelKey, value: item.value, opacity: item.opacity}))}));
             step++;
             network.available = true;
-            network.wifiEnabled = true;
-            network.devices = [{name: "wlan0", type: "wifi", state: "connected", connection: "office"}];
-            network.profiles = [{name: "open-ssid", uuid: savedUuid}, {name: "office", uuid: activeUuid}];
-            network.activeWifiProfiles = [{name: "office", uuid: activeUuid}];
-            network.networks = [
-                {active: true, ssid: "secured-ssid", signal: 80, security: "WPA2", secured: true},
-                {active: false, ssid: "open-ssid", signal: 20, security: "", secured: false}
-            ];
+            network.devices = [{name: "wlan0", type: "wifi", state: "disconnected", connection: "--"}];
+            network.profiles = [];
+            network.networks = [];
         }
     }
 }
@@ -887,13 +1113,15 @@ ShellRoot {
             self.assertEqual(actual["nerdFont"], "Symbols Nerd Font Mono")
             self.assertEqual(actual["chosen"], "CaskaydiaMono NF")
             self.assertAlmostEqual(actual["opaque"], 1)
-            self.assertAlmostEqual(actual["half"], 0.5, places=4)
+            self.assertAlmostEqual(actual["half"], 0.75, places=4)
             self.assertFalse(actual["hasWifi"])
+            messages = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
+            dns_labels = [label for key, label in messages.items() if key.startswith("network.dns_")]
             self.assertEqual([label for label in actual["labels"] if label], [
-                "DHCP", "Cloudflare", "Google", "Personalizado", "Wi-Fi", "Hotspot", "Cableado",
-                "Wired", "Sin perfil guardado para el cable. Conéctalo primero.",
+                *dns_labels, "Wi-Fi", "Hotspot", "Cableado",
+                "Wired", messages["network.ipv4_no_profile"],
             ])
-            self.assertEqual(len(actual["metrics"]), 10)
+            self.assertEqual(len(actual["metrics"]), 8)
             metrics = {metric["key"]: metric for metric in actual["metrics"]}
             self.assertEqual(metrics["network.stat_address"]["value"], "192.0.2.10")
             self.assertEqual(metrics["network.active_gateway"]["value"], "192.0.2.1")
@@ -903,8 +1131,15 @@ ShellRoot {
             self.assertTrue(metrics["network.stat_downloaded"]["value"])
             self.assertGreater(actual["height"], 16)
             self.assertLess(actual["height"], 410)
+            payload = next(line.split("WIFI_WITHOUT_PROFILE ", 1)[1] for line in output.splitlines()
+                           if "WIFI_WITHOUT_PROFILE " in line)
+            without_profile = json.loads(payload)
+            self.assertEqual(without_profile, {"uuid": "", "enabled": False, "opacity": 0.55,
+                                               "ready": False, "notice": True})
             payload = next(line.split("WIFI ", 1)[1] for line in output.splitlines() if "WIFI " in line)
             wifi = json.loads(payload)
+            self.assertTrue(wifi["publicTextOnly"])
+            self.assertTrue(wifi["enabled"])
             self.assertTrue(wifi["invalid"])
             self.assertTrue(wifi["manual"])
             self.assertTrue(wifi["automatic"])

@@ -1,7 +1,8 @@
 {
   "version": 1,
   "lang": "es",
-  "theme": {"source": "swayshell", "name": "catppuccin-mocha"},
+  "theme": {"source": "swayshell", "name": "retro-terminal"},
+  "panels": {"background": {"mode": "auto"}, "startMenuPosition": "button"},
   "bar": {
     "position": "top",
     "height": 26,
@@ -17,16 +18,17 @@
   },
   "layout": {
     "left": [["startmenu"], ["workspaces"]],
-    "center": [["clock"]],
-    "right": [["bluetooth"], ["network"], ["audio"], ["battery"]]
+    "center": [["brightness"], ["nightlight"], ["clock"]],
+    "right": [["cpu"], ["memory"], ["bluetooth"], ["network"], ["audio"], ["battery"]]
   },
   "modules": {
     "startmenu": {"enabled": true},
-    "audio": {"enabled": true}, "network": {"enabled": true},
-    "cpu": {"enabled": false}, "memory": {"enabled": false},
+    "brightness": {"enabled": true}, "nightlight": {"enabled": true},
+    "cpu": {"enabled": true}, "memory": {"enabled": true},
+    "bluetooth": {"enabled": true}, "network": {"enabled": true},
+    "audio": {"enabled": true}, "battery": {"enabled": true},
     "gpu": {"enabled": false}, "temperature": {"enabled": false},
-    "battery": {"enabled": true}, "brightness": {"enabled": false},
-    "bluetooth": {"enabled": true}, "nightlight": {"enabled": false},
+    "vpn": {"enabled": false},
     "power": {"enabled": false}
   }
 }

@@ -155,14 +155,37 @@ class WallpaperTests(unittest.TestCase):
         self.assertEqual(list(existing.iterdir()), [])
 
     def test_catalog_includes_bundle_picture_directories_and_library(self):
-        for directory in (self.home / "Pictures", self.home / "Imágenes", self.library):
+        for index, directory in enumerate((self.home / "Pictures", self.home / "Imágenes", self.library)):
             directory.mkdir(parents=True)
-            (directory / f"{directory.name}.JPEG").write_bytes(png())
+            (directory / f"{directory.name}.JPEG").write_bytes(png(width=2560 + index))
             (directory / "unsupported.txt").write_text("skip")
         items = bg.catalog(self.home, self.assets, self.library)
         self.assertEqual({item["name"] for item in items}, {
-            "swayshell-maple-1.png", "swayshell-maple-2.png", "Pictures.JPEG", "Imágenes.JPEG", "wallpapers.JPEG",
+            "swayshell-aurora-acantilado.jpeg",
+            "swayshell-aurora-fiordo.jpeg",
+            "swayshell-cristal-fluido.jpeg",
+            "swayshell-maple-1.png",
+            "swayshell-maple-2.png",
+            "Pictures.JPEG",
+            "Imágenes.JPEG",
+            "wallpapers.JPEG",
         })
+
+    def test_catalog_prefers_original_name_and_tracks_the_identical_stored_copy(self):
+        assets = self.base / "assets"
+        assets.mkdir()
+        original = assets / "maple.png"
+        original.write_bytes(png())
+        stored = bg.store_image(str(original), self.home, assets, self.library)
+
+        self.assertNotEqual(original.name, stored.name)
+        self.assertEqual(bg.catalog(self.home, assets, self.library), [{
+            "name": original.name, "path": str(original), "url": original.as_uri(),
+            "aliases": [str(stored)],
+        }])
+
+        original.unlink()
+        self.assertEqual([image["path"] for image in bg.catalog(self.home, assets, self.library)], [str(stored)])
 
     @patch("swayshell.wallpapers.apply_live", return_value=True)
     def test_both_writes_backup_and_restore(self, live):
@@ -247,7 +270,8 @@ class WallpaperTests(unittest.TestCase):
             self.assertEqual(len(list(self.library.glob(f"*{suffix}"))), 1)
 
     @patch("swayshell.wallpapers.run_command", side_effect=[False, True, True])
-    @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}" if name != "swayidle" else None)
+    @patch("swayshell.wallpapers.executable",
+           side_effect=lambda name: f"/usr/bin/{name}" if name not in ("swayidle", "quickshell", "qs") else None)
     @patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "/run/user/1000/sway.sock"})
     def test_lock_without_managed_block_and_repeated_click_use_one_locker(self, executable, run):
         user_config = b"# user's Sway configuration\n"
@@ -268,7 +292,8 @@ class WallpaperTests(unittest.TestCase):
         self.assertNotIn("swayidle", [call.args[0] for call in executable.call_args_list])
 
     @patch("swayshell.wallpapers.run_command", side_effect=[False, True, False, True])
-    @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
+    @patch("swayshell.wallpapers.executable",
+           side_effect=lambda name: f"/usr/bin/{name}" if name not in ("quickshell", "qs") else None)
     @patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "/run/user/1000/sway.sock"})
     def test_separate_lock_launches_use_distinct_units(self, _, run):
         bg.lock_session()
@@ -281,7 +306,7 @@ class WallpaperTests(unittest.TestCase):
     def test_wallpapers_adds_one_listener_and_tolerates_missing_block_for_lock_only(self, _):
         self.assertEqual(self.change("apply", "lock", "solid", "#112233"), "wallpaper.saved")
         updated = self.sway_config.read_bytes()
-        line = b"exec /usr/bin/swayidle -w lock '/usr/bin/swaylock -f'"
+        line = bg.listener_line("/usr/bin/swayidle", bg.lock_listener_command())
         self.assertIn(line + b"\n" + END, updated)
         self.assertEqual(preserved_wallpaper_lines(updated), [bg.IDLE_MARKER, line])
         self.change("apply", "lock", "solid", "#223344")
@@ -411,3 +436,135 @@ class WallpaperTests(unittest.TestCase):
         with self.assertRaisesRegex(bg.WallpaperError, "lock_tools_missing"):
             bg.lock_session()
         self.assertEqual(self.sway_config.read_bytes(), self.original_sway)
+
+    def test_catalog_exposes_file_urls_and_deduplicates_links(self):
+        pictures = self.home / "Pictures"
+        imagenes = self.home / "Imágenes"
+        pictures.mkdir(parents=True)
+        imagenes.mkdir(parents=True)
+        photo = pictures / "my photo #1.png"
+        photo.write_bytes(png())
+        (imagenes / "alias.png").symlink_to(photo)
+        outside = self.base / "outside.png"
+        outside.write_bytes(png())
+        (pictures / "escaped.png").symlink_to(outside)
+
+        items = bg.catalog(self.home, self.assets, self.library)
+        names = [item["name"] for item in items]
+        self.assertIn("my photo #1.png", names)
+        self.assertNotIn("alias.png", names)
+        self.assertNotIn("escaped.png", names)
+        entry = next(item for item in items if item["name"] == "my photo #1.png")
+        self.assertEqual(entry["path"], str(photo.resolve()))
+        self.assertEqual(entry["url"], photo.resolve().as_uri())
+        self.assertIn("%20", entry["url"])
+        self.assertIn("%23", entry["url"])
+
+    @patch("swayshell.wallpapers.apply_live", return_value=True)
+    def test_current_wallpapers_reads_desktop_and_lock_image_and_solid_color(self, _):
+        initial = bg.current_wallpapers(self.sway_config, self.lock_config, home=self.home)
+        self.assertEqual(initial["desktop"], {"mode": "solid", "path": "", "url": "", "color": "#181825"})
+        self.assertEqual(initial["lock"], {
+            "mode": "tile", "path": "/custom/original.png", "url": "", "color": "#abcdef",
+        })
+
+        image = self.image("lake view.png")
+        self.assertEqual(self.change("apply", "both", "fit", str(image)), "wallpaper.saved")
+        copied, = list(self.library.iterdir())
+        after_image = bg.current_wallpapers(self.sway_config, self.lock_config, home=self.home)
+        self.assertEqual(after_image["desktop"], {
+            "mode": "fit", "path": str(copied.resolve()), "url": copied.resolve().as_uri(), "color": "",
+        })
+        self.assertEqual(after_image["lock"], {
+            "mode": "fit", "path": str(copied.resolve()), "url": copied.resolve().as_uri(), "color": "#181825",
+        })
+
+        self.assertEqual(self.change("apply", "both", "solid", "#AABBCC"), "wallpaper.saved")
+        after_color = bg.current_wallpapers(self.sway_config, self.lock_config, home=self.home)
+        self.assertEqual(after_color["desktop"], {"mode": "solid", "path": "", "url": "", "color": "#AABBCC"})
+        self.assertEqual(after_color["lock"], {"mode": "solid", "path": "", "url": "", "color": "#AABBCC"})
+
+        self.assertEqual(self.change("restore"), "wallpaper.restored")
+        restored = bg.current_wallpapers(self.sway_config, self.lock_config, home=self.home)
+        self.assertEqual(restored, initial)
+
+    def test_current_wallpapers_handles_output_blocks_symlinks_and_missing_configs(self):
+        pictures = self.home / "Pictures"
+        pictures.mkdir(parents=True)
+        photo = pictures / "view.png"
+        photo.write_bytes(png())
+        self.sway_config.write_bytes(b"output * {\n    bg ~/Pictures/view.png center #112233\n}\n")
+        current = bg.current_wallpapers(self.sway_config, self.lock_config, home=self.home)
+        self.assertEqual(current["desktop"], {
+            "mode": "center", "path": str(photo.resolve()), "url": photo.resolve().as_uri(), "color": "#112233",
+        })
+
+        app_link = self.home / "app-link"
+        app_link.symlink_to(self.assets, target_is_directory=True)
+        linked_default = app_link / "swayshell-maple-1.png"
+        self.sway_config.write_bytes(os.fsencode(f'output * bg "{linked_default}" fill\n'))
+        canonical = (self.assets / "swayshell-maple-1.png").resolve()
+        self.assertEqual(bg.desktop_current(self.sway_config, self.home)["path"], str(canonical))
+
+        self.sway_config.unlink()
+        self.lock_config.unlink()
+        empty = {"mode": "", "path": "", "url": "", "color": ""}
+        self.assertEqual(bg.current_wallpapers(self.sway_config, self.lock_config, home=self.home),
+                         {"desktop": empty, "lock": empty})
+
+        target = self.home / "lock-target"
+        target.write_bytes(b"color=223344\n")
+        self.lock_config.symlink_to(target)
+        self.assertEqual(bg.lock_current(self.lock_config, self.home), empty)
+
+    def test_current_wallpaper_does_not_publish_a_url_for_an_invalid_image(self):
+        invalid = self.image("invalid.png")
+        invalid.write_bytes(b"not a valid image")
+        self.sway_config.write_bytes(os.fsencode(f'output * bg "{invalid}" fill\n'))
+        self.lock_config.write_bytes(os.fsencode(f"image={invalid}\n"))
+        current = bg.current_wallpapers(self.sway_config, self.lock_config, home=self.home)
+        for target in ("desktop", "lock"):
+            self.assertEqual(current[target]["path"], str(invalid))
+            self.assertEqual(current[target]["url"], "")
+
+    def test_lock_current_allows_symlinked_parent_but_rejects_symlinked_file(self):
+        real_dir = self.home / "dotfiles/swaylock"
+        real_dir.mkdir(parents=True)
+        real_config = real_dir / "config"
+        real_config.write_bytes(b"scaling=solid_color\ncolor=334455\n")
+
+        linked_parent = self.home / ".config/swaylock-link"
+        linked_parent.symlink_to(real_dir, target_is_directory=True)
+        self.assertEqual(
+            bg.lock_current(linked_parent / "config", self.home),
+            {"mode": "solid", "path": "", "url": "", "color": "#334455"},
+        )
+
+        other = self.home / "other-lock-config"
+        other.write_bytes(b"scaling=solid_color\ncolor=667788\n")
+        real_config.unlink()
+        real_config.symlink_to(other)
+        empty = {"mode": "", "path": "", "url": "", "color": ""}
+        self.assertEqual(bg.lock_current(linked_parent / "config", self.home), empty)
+
+    @patch("swayshell.wallpapers.apply_live", return_value=True)
+    def test_cli_catalog_apply_and_restore_include_current_state(self, _):
+        env = {
+            "XDG_CONFIG_HOME": str(self.home / ".config"),
+            "XDG_DATA_HOME": str(self.home / ".local/share"),
+            "XDG_STATE_HOME": str(self.home / ".local/state"),
+        }
+        with patch.dict(os.environ, env), patch.object(Path, "home", return_value=self.home):
+            listed = wallpaper_cli.execute("catalog", [])
+            self.assertIn("images", listed)
+            self.assertTrue(all("url" in item for item in listed["images"]))
+            self.assertEqual(listed["current"]["desktop"]["color"], "#181825")
+
+            applied = wallpaper_cli.execute("apply", ["both", "solid", "#224466"])
+            self.assertEqual(applied["message"], "wallpaper.saved")
+            self.assertEqual(applied["current"]["desktop"], {"mode": "solid", "path": "", "url": "", "color": "#224466"})
+            self.assertEqual(applied["current"]["lock"], {"mode": "solid", "path": "", "url": "", "color": "#224466"})
+
+            restored = wallpaper_cli.execute("restore", ["both", "solid", ""])
+            self.assertEqual(restored["message"], "wallpaper.restored")
+            self.assertEqual(restored["current"]["desktop"]["color"], "#181825")

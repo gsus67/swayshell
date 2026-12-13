@@ -8,7 +8,7 @@
   "critical": "#e81123",
   "radius": 8,
   "spacing": 8,
-  "font": "Noto Sans",
+  "font": "JetBrainsMono Nerd Font",
   "iconFont": "",
   "shape": {
     "switch": "pill",

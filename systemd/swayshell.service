@@ -18,12 +18,12 @@ ProtectSystem=strict
 PrivateTmp=yes
 StateDirectory=swayshell
 StateDirectoryMode=0700
-CacheDirectory=quickshell
+CacheDirectory=quickshell swayshell
 CacheDirectoryMode=0700
 # Quickshell IPC/logs and Qt caches, plus the state prepared above. The config
 # directory is writable only so the bar can persist a drag-and-drop reorder by
 # running `swayshellctl move`; the app and installed modules stay read-only.
-ReadWritePaths=%t %S/swayshell %C/quickshell -%E/swayshell
+ReadWritePaths=%t %S/swayshell %C/quickshell %C/swayshell -%E/swayshell
 ReadOnlyPaths=-%E/swayshell/app -%E/swayshell/modules
 UMask=0077
 

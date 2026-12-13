@@ -14,14 +14,13 @@ swayshell busca el tema por su nombre (`[a-z0-9-]{1,40}`) en este orden:
 
 Temas incluidos:
 
-- `catppuccin-mocha` (predeterminado)
+- `retro-terminal` (Retro terminal, predeterminado)
 - `cielo` (tema claro-oscuro de superficies planas con acento azul, interruptores redondeados y tarjetas)
 
 Si el tema configurado en `config.json` no existe, es un enlace simbólico (se
 rechaza con `O_NOFOLLOW`), supera los 64 KiB, tiene un nombre inválido o falla
-la validación, swayshell registra un aviso y usa el tema empaquetado
-predeterminado (`catppuccin-mocha`). En particular, si un tema de usuario es un
-enlace simbólico, se rechaza con `O_NOFOLLOW` y se usa el tema empaquetado.
+la validación, swayshell registra un aviso y usa Cielo. Un archivo seleccionado
+para Cielo que falle la validación da paso a la versión empaquetada.
 
 ## Cómo instalar y activar un tema
 
@@ -40,7 +39,7 @@ enlace simbólico, se rechaza con `O_NOFOLLOW` y se usa el tema empaquetado.
    swayshellctl appearance theme mi-tema
    ```
 
-También puedes elegirlo en la interfaz desde **Inicio → Apariencia → Tema**, o
+También puedes elegirlo en **Inicio → Apariencia → Tema → Paleta**, o
 editar `theme.name` en `~/.config/swayshell/config.json` y aplicar los cambios:
 
 ```json
@@ -58,11 +57,17 @@ swayshellctl apply
 
 ### Relación con `theme.source` y `palette.json`
 
-- `theme.name` elige el archivo de tema base (por defecto `"catppuccin-mocha"`).
-- `theme.source` conserva su comportamiento:
+- `theme.name` elige el archivo de tema base. Las configuraciones guardadas como
+  `"catppuccin-mocha"` se leen como `"retro-terminal"`.
+- `theme.source` se configura únicamente en `config.json` o mediante
+  `swayshellctl appearance theme.source <swayshell|builtin>` (no aparece en el
+  menú Apariencia) y conserva su comportamiento:
   - `"swayshell"` (predeterminado): `${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/palette.json` sigue sobreescribiendo colores, fuentes y `shape` encima del tema activo.
   - `"builtin"`: ignora `palette.json` y usa directamente el tema seleccionado en `theme.name`.
-- `bar.panelMode` (`"dark"` o `"light"`) alterna entre la paleta principal del tema y su bloque `light`. Un solo archivo JSON cubre ambos modos.
+- `bar.panelMode` usa la paleta principal con `"dark"` y el bloque `light` con
+  `"light"`. Con `"auto"` usa la preferencia `panelMode` del tema.
+- `panels.background.mode` controla la transparencia del menú y los paneles.
+  Con `"auto"` o cuando falta la opción, sigue el modo de la barra.
 
 ## Esquema completo
 
@@ -110,13 +115,15 @@ Cada entrada es un par `[colorOscuro, colorClaro]` en formato `#RRGGBB`:
 
 | Clave | Tipo / rango | Efecto |
 | --- | --- | --- |
-| `font` | Cadena `[A-Za-z0-9 -]{0,64}` | Familia tipográfica principal (vacío = `monospace`) |
+| `font` | Cadena `[A-Za-z0-9 -]{0,64}` | Familia de texto. `JetBrainsMono Nerd Font` es el valor predeterminado y `font` en `config.json` tiene prioridad |
 | `iconFont` | Cadena `[A-Za-z0-9 -]{0,64}` | Familia Nerd para iconos (`""` = detección automática; `bar.iconFont` tiene prioridad) |
 | `radius` | Entero `0`–`48` px | Radio general por defecto |
 | `spacing` | Entero `2`–`24` px | Espaciado base de paneles y controles |
-| `barStyle` | `"plano"` o `"gotas"` | Estilo de barra predeterminado si `config.json` no define `bar.style` |
+| `barStyle` | `"plano"` o `"gotas"` | Estilo de barra si `bar.style` falta o vale `"auto"` |
+| `barBackgroundMode` | `"solid"`, `"glass"` o `"transparent"` | Modo de la barra con `bar.background.mode: "auto"`. Usa `"solid"` si el tema omite esta clave |
+| `panelMode` | `"dark"` o `"light"` | Paleta usada con `bar.panelMode: "auto"`. Usa `"dark"` si el tema omite esta clave |
 | `barHeight` | Entero `24`–`96` px | Altura de barra predeterminada si `config.json` no define `bar.height` |
-| `panelOpacity` | Número finito `0.0`–`1.0` | Opacidad de paneles si `config.json` no define `bar.panelOpacity` (en modo oscuro multiplica el alfa de `bar.background.mode`: `solid` `1.0`, `glass` `0.6`, `transparent` `0.3`; en modo claro los paneles permanecen opacos con alfa `1.0`) |
+| `panelOpacity` | Número finito `0.0`–`1.0` | Multiplicador del alfa de los paneles cuando `config.json` omite `bar.panelOpacity` |
 
 ## Ejemplo completo
 
@@ -131,10 +138,12 @@ Cada entrada es un par `[colorOscuro, colorClaro]` en formato `#RRGGBB`:
   "critical": "#e81123",
   "radius": 8,
   "spacing": 8,
-  "font": "Noto Sans",
+  "font": "JetBrainsMono Nerd Font",
   "iconFont": "",
   "barStyle": "plano",
+  "barBackgroundMode": "glass",
   "barHeight": 28,
+  "panelMode": "dark",
   "panelOpacity": 0.96,
   "shape": {
     "switch": "pill",

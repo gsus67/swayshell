@@ -15,7 +15,7 @@ Singleton {
         : families.includes("Symbola") ? "Symbola" : "sans-serif"
 
     readonly property var unicode: ({
-        "about": "i", "keyboard": "K",
+        "about": "i", "keyboard": "K", "warning": "⚠\uFE0E",
         "audio-unavailable": "V?", "audio-muted": "V0", "audio-low": "V1", "audio-medium": "V2", "audio-high": "V3",
         "ethernet": "E", "wifi-low": "◔", "wifi-medium": "◑", "wifi-high": "◕",
         "network-offline": "X", "wifi-off": "W0", "wifi-unavailable": "W?", "locked": "✱", "active": "●",
@@ -23,8 +23,9 @@ Singleton {
         "microphone": "◉", "microphone-muted": "M0",
         "previous": "<", "next": ">",
         "battery": "▰", "battery-empty": "▱", "battery-low": "B1", "battery-medium": "B2", "battery-high": "B3", "battery-charging": "↯", "brightness": "☀︎", "bluetooth": "BT", "nightlight": "◐", "power": "⏻",
-        "cpu": "C", "memory": "▤", "gpu": "▣", "temperature": "♨︎",
-        "update": "⇧", "timezone": "◷\uFE0E", "firmware": "▩", "apps": "▦", "setup": "✳", "install": "+", "remove": "-", "appearance": "◧\uFE0E",
+        "brightness-low": "☼", "brightness-medium": "✸", "brightness-high": "✹",
+        "cpu": "▣", "memory": "▥", "gpu": "◫", "temperature": "♨︎",
+        "update": "⇧", "timezone": "◷\uFE0E", "firmware": "▩", "tools": "⚒\uFE0E", "apps": "▦", "setup": "✳", "install": "+", "remove": "-", "appearance": "◧\uFE0E",
         "suspend": "Zz", "hibernate": "▧", "logout": "⇨", "reboot": "↻\uFE0E", "gamepad": "\uD83C\uDFAE\uFE0E",
         "download": "⬇\uFE0E", "trash": "🗑\uFE0E", "package": "📦\uFE0E", "web": "🌍\uFE0E",
         "flatpak": "📚\uFE0E", "chat": "🗨\uFE0E", "aur": "⌨\uFE0E", "shell-update": "🔃\uFE0E",
@@ -36,12 +37,15 @@ Singleton {
         "lutris": "🏆\uFE0E", "umu-launcher": "⚗\uFE0E", "run-exe": "⊞\uFE0E", "proton-ge": "🚀\uFE0E",
         "mesa": "⚙\uFE0E", "telegram": "📨\uFE0E", "signal": "🛡\uFE0E", "element": "🔗\uFE0E",
         "whatsapp": "☎\uFE0E", "application": "↗\uFE0E", "apply": "✓\uFE0E", "discard": "✕\uFE0E",
-        "system-update": "⤒\uFE0E", "module-toggle": "⏼\uFE0E", "wallpaper": "🖼\uFE0E", "robot": "🤖"
+        "system-update": "⤒\uFE0E", "module-toggle": "⏼\uFE0E", "wallpaper": "🖼\uFE0E", "robot": "🤖",
+        "firewall": "🔥\uFE0E", "vpn-active": "🔒\uFE0E", "vpn-inactive": "🔓\uFE0E",
+        "profile-power-saver": "▽", "profile-balanced": "◇", "profile-performance": "△",
+        "terminal": ">_", "text-editor": "✎", "video": "▶\uFE0E", "font": "Aa"
     })
     // Nerd Fonts v3 (stable) codepoints, written as escapes so they stay auditable:
     // Font Awesome 4 (U+F000-F2E0) and Material Design (U+F0001-F1AF0, as surrogate pairs).
     readonly property var nerd: ({
-        "about": "", "keyboard": "",
+        "about": "", "keyboard": "", "warning": "\uF071",
         "audio-unavailable": "󰝟", "audio-muted": "󰖁",
         "audio-low": "", "audio-medium": "", "audio-high": "",
         "ethernet": "󰈀", "wifi-low": "󰤟", "wifi-medium": "󰤢", "wifi-high": "󰤨",
@@ -49,9 +53,10 @@ Singleton {
         "network-qr": "", "network-measure": "󰓅",
         "microphone": "󰍬", "microphone-muted": "󰍭",
         "previous": "‹", "next": "›",
-        "battery": "", "battery-empty": "", "battery-low": "", "battery-medium": "", "battery-high": "", "battery-charging": "", "brightness": "󰃠", "bluetooth": "", "nightlight": "󰖔", "power": "󰐥",
-        "cpu": "", "memory": "󰍛", "gpu": "󰢮", "temperature": "",
-        "update": "", "timezone": "", "firmware": "", "apps": "", "setup": "", "install": "", "remove": "", "appearance": "",
+        "battery": "\uDB80\uDC79", "battery-empty": "\uDB80\uDC8E", "battery-low": "\uDB80\uDC7B", "battery-medium": "\uDB80\uDC7E", "battery-high": "\uDB80\uDC81", "battery-charging": "\uDB80\uDC84", "brightness": "󰃠", "bluetooth": "", "nightlight": "󰖔", "power": "󰐥",
+        "brightness-low": "\uDB80\uDCDD", "brightness-medium": "\uDB80\uDCDE", "brightness-high": "\uDB80\uDCDF",
+        "cpu": "\uDB80\uDF5B", "memory": "\uF2DB", "gpu": "\uDB82\uDCAE", "temperature": "",
+        "update": "", "timezone": "", "firmware": "", "tools": "\uF0AD", "apps": "", "setup": "", "install": "", "remove": "", "appearance": "",
         "suspend": "", "hibernate": "", "logout": "", "reboot": "\uDB81\uDF09", "gamepad": "\uF11B",
         "download": "\uF019", "trash": "\uF1F8", "package": "\uF187", "web": "\uF0AC",
         "flatpak": "\uDB80\uDF28", "chat": "\uF075", "aur": "\uF120", "shell-update": "\uDB81\uDEB0",
@@ -63,7 +68,10 @@ Singleton {
         "lutris": "\uF091", "umu-launcher": "\uF0C3", "run-exe": "\uF17A", "proton-ge": "\uF135",
         "mesa": "\uF085", "telegram": "\uF1D8", "signal": "\uF132", "element": "\uF0C1",
         "whatsapp": "\uF232", "application": "\uF08E", "apply": "\uF00C", "discard": "\uF00D",
-        "system-update": "\uF093", "module-toggle": "\uF204", "wallpaper": "\uF03E", "robot": "\uDB81\uDEA9"
+        "system-update": "\uF093", "module-toggle": "\uF204", "wallpaper": "\uF03E", "robot": "\uDB81\uDEA9",
+        "firewall": "\uF06D", "vpn-active": "\uF023", "vpn-inactive": "\uF09C",
+        "profile-power-saver": "\uF06C", "profile-balanced": "\uF24E", "profile-performance": "\uF0E7",
+        "terminal": "\uDB80\uDD8D", "text-editor": "\uF15C", "video": "\uF03D", "font": "\uF031"
     })
 
     function findNerdFont(preferred: string, installed: var): string {
@@ -79,14 +87,30 @@ Singleton {
         return installed.find(nerdName) || installed.find(shortBase) || installed.find(shortName) || "";
     }
 
-    function batteryIcon(percent: real, charging: bool): string {
-        return glyph(charging ? "battery-charging" : percent <= 10 ? "battery-empty"
+    function batteryIconName(percent: real, charging: bool, status = ""): string {
+        const connected = charging || status === "Charging" || status === "Not charging" || status === "Full";
+        return connected ? "battery-charging" : percent <= 10 ? "battery-empty"
             : percent <= 30 ? "battery-low" : percent <= 60 ? "battery-medium"
-            : percent <= 90 ? "battery-high" : "battery");
+            : percent <= 90 ? "battery-high" : "battery";
+    }
+
+    function batteryIcon(percent: real, charging: bool, status = ""): string {
+        return glyph(batteryIconName(percent, charging, status));
+    }
+
+    function brightnessIcon(percent: real): string {
+        return glyph(percent <= 33 ? "brightness-low" : percent <= 66 ? "brightness-medium" : "brightness-high");
     }
 
     function glyph(name: string): string {
         const set = useNerd ? nerd : unicode;
         return Object.prototype.hasOwnProperty.call(set, name) ? set[name] : "";
+    }
+
+    function moduleGlyph(id: string): string {
+        const names = {startmenu: "apps", workspaces: "bar-style", clock: "timezone",
+            audio: "audio-high", network: "wifi-high", quicksettings: "setup", vpn: "vpn-inactive"};
+        const name = Object.prototype.hasOwnProperty.call(names, id) ? names[id] : id;
+        return glyph(name) || glyph("module-toggle");
     }
 }

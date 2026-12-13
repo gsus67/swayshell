@@ -46,6 +46,15 @@ function flat(layout, section) {
     return layout[section].reduce((all, island) => all.concat(Array.isArray(island) ? island : []), []);
 }
 
+function groupMembers(layout, sourceId) {
+    for (const section of sections()) {
+        const group = layout[section]?.find(members => members.includes(sourceId));
+        if (group)
+            return group;
+    }
+    return [];
+}
+
 // Use the closest section in the gaps. Empty sections have a zero-width span
 // at their layout position, so they still get a zone between their neighbours.
 function sectionAt(x, spans) {
@@ -66,21 +75,82 @@ function sectionAt(x, spans) {
     return nearest;
 }
 
-// Insertion point inside a section. slots: [{id, x, width}] of the visible
-// modules in order (bar coordinates). A self anchor keeps the original slot.
-function dropPoint(section, slots, x, sourceId, span) {
+// Visible module slots are in bar coordinates. When pills are visible, their
+// bounds include padding so the gaps between controls still belong to the pill.
+function dropPoint(section, slots, x, sourceId, span, grouped = false) {
     const source = slots.find(slot => slot.id === sourceId);
-    const others = slots.filter(slot => slot.id !== sourceId);
-    if (source && (!others.length || (x >= source.x && x <= source.x + source.width)))
+    let others = slots.filter(slot => slot.id !== sourceId);
+    if (source && ((!grouped && !others.length) || (x >= source.x && x <= source.x + source.width)))
         return {section: section, anchor: sourceId, side: "", edge: source.x};
+    if (grouped) {
+        const pill = slots.find(slot => x > slot.islandStart && x < slot.islandEnd);
+        if (!pill) {
+            const next = others.find(slot => x <= slot.islandStart);
+            if (next)
+                return {section, anchor: next.id, side: "before", edge: next.islandStart, newIsland: true};
+            const last = others[others.length - 1];
+            if (last)
+                return {section, anchor: last.id, side: "after", edge: last.islandEnd, newIsland: true};
+            return {section, anchor: null, side: "", edge: span.start, newIsland: true};
+        }
+        others = others.filter(slot => slot.islandStart === pill.islandStart);
+        if (!others.length)
+            return {section, anchor: sourceId, side: "", edge: pill.islandStart};
+    }
     if (!others.length)
         return {section: section, anchor: null, side: "", edge: span.start};
-    for (let i = 0; i < others.length; i++) {
-        if (x < others[i].x + others[i].width / 2)
-            return {section: section, anchor: others[i].id, side: "before", edge: others[i].x};
+    for (const slot of others) {
+        if (x < slot.x + slot.width / 2)
+            return {section, anchor: slot.id, side: "before", edge: slot.x, newIsland: grouped ? false : undefined};
     }
     const last = others[others.length - 1];
-    return {section: section, anchor: last.id, side: "after", edge: last.x + last.width};
+    return {section, anchor: last.id, side: "after", edge: last.x + last.width, newIsland: grouped ? false : undefined};
+}
+
+// Keep whole pills intact. Over their interior, each half points to the nearest edge.
+function groupDropPoint(section, slots, x, sourceMembers, span) {
+    const underPointer = slots.find(slot => x > slot.islandStart && x < slot.islandEnd);
+    if (underPointer) {
+        if (sourceMembers.includes(underPointer.id))
+            return null;
+        const before = x < (underPointer.islandStart + underPointer.islandEnd) / 2;
+        return {section, anchor: underPointer.id, side: before ? "before" : "after",
+                edge: before ? underPointer.islandStart : underPointer.islandEnd};
+    }
+    const others = slots.filter(slot => !sourceMembers.includes(slot.id));
+    if (!others.length && slots.length)
+        return null;
+    const next = others.find(slot => x <= slot.islandStart);
+    if (next)
+        return {section, anchor: next.id, side: "before", edge: next.islandStart};
+    const last = others[others.length - 1];
+    return last ? {section, anchor: last.id, side: "after", edge: last.islandEnd}
+        : {section, anchor: null, side: "", edge: span.start};
+}
+
+function groupMoveArguments(modules, layout, sourceId, target) {
+    if (!knownModule(modules, sourceId) || !target || !isSection(target.section))
+        return null;
+    const destination = layout[target.section] || [];
+    const origin = destination.findIndex(group => group.includes(sourceId));
+    if (!groupMembers(layout, sourceId).length)
+        return null;
+    const args = ["move", sourceId, target.section];
+    if (target.anchor === null) {
+        if (origin >= 0 && origin === destination.length - 1)
+            return null;
+    } else {
+        const anchor = destination.findIndex(group => group.includes(target.anchor));
+        if (anchor < 0 || anchor === origin || !knownModule(modules, target.anchor)
+            || (target.side !== "before" && target.side !== "after"))
+            return null;
+        const index = anchor + (target.side === "after" ? 1 : 0) - (origin >= 0 && origin < anchor ? 1 : 0);
+        if (index === origin)
+            return null;
+        args.push("--" + target.side, target.anchor);
+    }
+    args.push("--group");
+    return args;
 }
 
 // Fixed argument list for `swayshellctl`, or null when anything is not a known
@@ -100,10 +170,25 @@ function moveArguments(modules, layout, sourceId, target) {
     const at = others.indexOf(anchor);
     if (at < 0 || !knownModule(modules, anchor) || (side !== "before" && side !== "after"))
         return null;
-    const index = at + (side === "after" ? 1 : 0);
-    if (index === origin)
+    const after = side === "after";
+    let index = at + (after ? 1 : 0);
+    let sameGroup = true;
+    if (target.newIsland !== undefined) {
+        const destination = layout[target.section].find(group => group.includes(anchor));
+        if (target.newIsland) {
+            const members = destination.filter(id => id !== sourceId);
+            index = others.indexOf(members[0]) + (after ? members.length : 0);
+            sameGroup = layout[target.section].some(group => group.length === 1 && group[0] === sourceId);
+        } else {
+            sameGroup = destination.includes(sourceId);
+        }
+    }
+    if (index === origin && sameGroup)
         return null;
-    return ["move", sourceId, target.section, "--" + side, anchor];
+    const args = ["move", sourceId, target.section, "--" + side, anchor];
+    if (target.newIsland)
+        args.push("--new-island");
+    return args;
 }
 
 function sideLimit(width, spacing) {
@@ -144,17 +229,24 @@ function fitted(islands, widths, limit, metrics) {
 // Apply the CLI placement to a copy, then measure the destination with its
 // post-move width limit. Side sections determine the limits of the inner ones.
 function fitsMove(layout, widths, args, metrics) {
-    const [, source, section, side, anchor] = args;
+    const [, source, section, side, anchor, placement] = args;
+    const wholeGroup = args.includes("--group");
+    const members = wholeGroup ? groupMembers(layout, source) : [source];
     const groups = {};
     for (const name of sections()) {
-        groups[name] = (layout[name] || []).map(island => island.filter(id => id !== source))
+        groups[name] = (layout[name] || []).map(island => island.filter(id => !members.includes(id)))
             .filter(island => island.length);
     }
     if (anchor === undefined) {
-        groups[section].push([source]);
+        groups[section].push(members);
     } else {
-        const island = groups[section].find(group => group.includes(anchor));
-        island.splice(island.indexOf(anchor) + (side === "--after" ? 1 : 0), 0, source);
+        const target = groups[section];
+        const group = target.findIndex(island => island.includes(anchor));
+        const offset = side === "--after" ? 1 : 0;
+        if (wholeGroup || placement === "--new-island")
+            target.splice(group + offset, 0, members);
+        else
+            target[group].splice(target[group].indexOf(anchor) + offset, 0, source);
     }
     if (metrics.flat) {
         for (const name of sections())
@@ -163,13 +255,15 @@ function fitsMove(layout, widths, args, metrics) {
     const sideMax = sideLimit(metrics.width, metrics.spacing);
     const left = fitted(groups.left, widths, sideMax, metrics);
     const right = fitted(groups.right, widths, sideMax, metrics);
+    const moved = wholeGroup ? members.filter(id => widths[id] > 0) : members;
+    const fits = result => moved.length > 0 && moved.every(id => result.ids.includes(id));
     if (section === "left" || section === "right")
-        return (section === "left" ? left : right).ids.includes(source);
+        return fits(section === "left" ? left : right);
     const center = fitted(groups.center, widths,
                           centerLimit(metrics.width, left.width, right.width, metrics.spacing), metrics);
     if (section === "center")
-        return center.ids.includes(source);
+        return fits(center);
     const gap = (metrics.width - center.width) / 2
         - (section === "center-left" ? left.width : right.width);
-    return fitted(groups[section], widths, innerLimit(gap, metrics.spacing), metrics).ids.includes(source);
+    return fits(fitted(groups[section], widths, innerLimit(gap, metrics.spacing), metrics));
 }

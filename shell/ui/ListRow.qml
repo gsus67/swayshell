@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import qs.core
 
 Item {
@@ -8,6 +9,8 @@ Item {
     property string detail: ""
     property string icon: ""
     property url iconSource: ""
+    property string iconTone: ""
+    property bool iconThumbnail: false
     readonly property bool hasLeadingIcon: icon !== "" || leadingImage.status === Image.Ready
     property string detailIcon: ""
     property string contextLabel: ""
@@ -41,8 +44,8 @@ Item {
         anchors.fill: parent
         z: -1
         radius: Theme.controlRadius
-        color: row.switchInteractive && (hover.hovered || row.activeFocus) ? Theme.surfaceGlass
-            : row.cardRow ? Theme.surfaceGlass : Theme.clear
+        color: row.cardRow || (row.switchInteractive && (hover.hovered || row.activeFocus))
+            ? Theme.controlFill(row) : Theme.clear
         border.width: row.cardRow ? Theme.borderWidth : 0
         border.color: row.switchInteractive && (hover.hovered || row.activeFocus) ? Theme.accent : Theme.muted
     }
@@ -63,19 +66,43 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         text: row.icon
         visible: leadingImage.status !== Image.Ready
-        color: row.menuStyle ? row.labelColor : Theme.muted
+        color: row.menuStyle ? Theme.text : Theme.muted
+        monochrome: row.menuStyle
     }
 
-    Image {
-        id: leadingImage
+    Item {
+        id: imageSlot
         anchors.centerIn: leadingGlyph
         width: leadingGlyph.slotSize
         height: width
-        sourceSize.width: Math.ceil(width)
-        sourceSize.height: Math.ceil(height)
-        source: row.iconSource
-        fillMode: Image.PreserveAspectFit
-        visible: status === Image.Ready
+        visible: leadingImage.status === Image.Ready
+        layer.enabled: row.iconThumbnail && visible && Theme.controlRadius > 0
+            && GraphicsInfo.api !== GraphicsInfo.Software
+        layer.effect: MultiEffect {
+            maskEnabled: true
+            maskSource: thumbnailMask
+        }
+
+        Rectangle {
+            id: thumbnailMask
+            anchors.fill: parent
+            visible: false
+            radius: Theme.controlRadius
+            layer.enabled: imageSlot.layer.enabled
+        }
+
+        IconImage {
+            id: leadingImage
+            anchors.fill: parent
+            sourceSize.width: row.iconThumbnail ? 96 : Math.ceil(width)
+            sourceSize.height: row.iconThumbnail ? 96 : Math.ceil(height)
+            asynchronous: row.iconThumbnail
+            cache: true
+            source: row.iconSource
+            tone: row.iconTone
+            ink: Theme.text
+            fillMode: row.iconThumbnail ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+        }
     }
 
     Text {
@@ -135,7 +162,7 @@ Item {
         height: visible ? Theme.labelFontSize + 2 : 0
         width: height * 2
         radius: Theme.switchShape === "pill" ? height / 2 : 0
-        color: row.switchChecked ? Theme.accent : Theme.surfaceGlass
+        color: Theme.controlFill(row, row.switchChecked)
         border.color: row.switchChecked ? Theme.accent : Theme.muted
         border.width: Theme.borderWidth
 
@@ -148,7 +175,7 @@ Item {
             height: parent.height - 2 * inset
             width: height
             radius: Theme.switchShape === "pill" ? height / 2 : 0
-            color: row.switchChecked ? Theme.accentText : Theme.muted
+            color: row.switchChecked ? Theme.controlAccentText(row) : Theme.muted
         }
     }
     IconGlyph {

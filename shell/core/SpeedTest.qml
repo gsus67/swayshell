@@ -31,8 +31,6 @@ Scope {
         : (downloadMbps !== null ? downloadMbps : liveDownloadMbps)
     readonly property var displayedUploadMbps: state === "upload" ? liveUploadMbps
         : (uploadMbps !== null ? uploadMbps : liveUploadMbps)
-    readonly property string downloadSpeedText: SpeedModel.formatMbps(downloadMbps)
-    readonly property string uploadSpeedText: SpeedModel.formatMbps(uploadMbps)
 
     property var unloadedLatency: []
     property var downloadLatency: []

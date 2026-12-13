@@ -49,11 +49,29 @@ class I18nTests(unittest.TestCase):
         required = {"startmenu.proton_flathub_missing"}
         for module in config["modules"]:
             if isinstance(module, dict):
-                required.add(module.get("key") or module["format"])
+                required.update([module["key"]] if "key" in module else re.findall(r"startmenu\.info_\w+", module.get("format", "")))
         for language in ("es", "en"):
             messages = json.loads((ROOT / f"i18n/{language}.json").read_text())
             with self.subTest(language=language):
                 self.assertFalse(required - messages.keys(), sorted(required - messages.keys()))
+
+    def test_fastfetch_report_shows_the_themed_distribution_logo_beside_the_sections(self):
+        config = fastfetch_config(dict(accent="#112233", text="#eeeeee", muted="#444444"), "7", "2026-01-01")
+        self.assertEqual(config["logo"]["type"], "builtin")
+        self.assertNotIn("source", config["logo"])
+        self.assertEqual(config["logo"]["color"]["1"], "38;2;17;34;51")
+        self.assertEqual(config["logo"]["color"]["2"], "38;2;68;68;68")
+        self.assertEqual(config["logo"]["color"]["7"], "38;2;238;238;238")
+        self.assertEqual(config["display"]["key"]["width"], 22)
+        headings = [module["format"] for module in config["modules"]
+                    if isinstance(module, dict) and module["type"] == "custom" and "─" in module["format"]]
+        self.assertEqual(len(headings), 3)
+        self.assertTrue(all(h.startswith("{#38;2;17;34;51;1}") and "{#38;2;68;68;68}" in h for h in headings))
+        self.assertEqual(config["modules"][-1]["type"], "colors")
+        self.assertEqual(next(module["folders"] for module in config["modules"]
+                              if isinstance(module, dict) and module["type"] == "disk"), "/")
+        self.assertEqual(next(module["folders"] for module in config["modules"]
+                              if isinstance(module, dict) and module["type"] == "disk"), "/")
 
     def test_catalog_covers_python_qml_and_bundled_names(self):
         spanish = json.loads((ROOT / "i18n/es.json").read_text())
@@ -88,6 +106,28 @@ class I18nTests(unittest.TestCase):
         for key, value in english.items():
             with self.subTest(key=key):
                 self.assertCountEqual(re.findall(r"\{\w+\}", value), re.findall(r"\{\w+\}", spanish[key]))
+
+    def test_appearance_labels_and_catalog_keys_are_unique(self):
+        def unique(pairs):
+            catalog = dict(pairs)
+            self.assertEqual(len(pairs), len(catalog))
+            return catalog
+
+        for language, sections in (("es", ("Barra", "Paneles", "Tema", "Fuentes", "Fondos")),
+                                   ("en", ("Bar", "Panels", "Theme", "Fonts", "Wallpapers"))):
+            with self.subTest(language=language):
+                catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(), object_pairs_hook=unique)
+                keys = ("startmenu.appearance_bar", "startmenu.appearance_panels", "startmenu.theme",
+                        "startmenu.appearance_fonts", "wallpaper.title")
+                self.assertEqual(tuple(catalog[key] for key in keys), sections)
+                self.assertEqual(catalog["startmenu.opt_retro-terminal"], "Retro terminal")
+                self.assertEqual(catalog["startmenu.accent_auto"], "Auto")
+                for removed in ("startmenu.theme_source", "startmenu.opt_swayshell", "startmenu.opt_builtin",
+                                "startmenu.background_color", "startmenu.background_color_description",
+                                "startmenu.bar_font", "startmenu.bar_font_description", "startmenu.hex_hint",
+                                "startmenu.menu_position_button_description", "startmenu.menu_position_center_description",
+                                "wallpaper.path_hint", "wallpaper.color_hint"):
+                    self.assertNotIn(removed, catalog)
 
     def test_startmenu_visible_strings_omit_package_manager_and_aur_helper_names(self):
         neutral_keys = (

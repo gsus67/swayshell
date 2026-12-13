@@ -21,13 +21,14 @@ class ResolvedTests(unittest.TestCase):
                 const value = JSON.parse(fs.readFileSync(0, 'utf8'));
                 const accents = JSON.parse(fs.readFileSync(process.argv[3], 'utf8')).namedAccents;
                 console.log(JSON.stringify(context[process.argv[2]](value, () => {}, accents)));
-            """, str(ROOT / "shell/core/Resolved.js"), validator, str(ROOT / "themes/catppuccin-mocha.json")],
+            """, str(ROOT / "shell/core/Resolved.js"), validator, str(ROOT / "themes/retro-terminal.json")],
             input=json.dumps(value), text=True, capture_output=True, check=True,
         )
         return json.loads(result.stdout)
 
     def candidate(self):
         return {"version": 1, "revision": "new", "theme": {}, "lang": "es",
+                "panels": {"background": {"mode": "auto"}}, "font": "",
                 "bar": {"position": "top", "height": 26, "margin": 4, "look": "swayshell", "style": "islands",
                         "opacity": 1, "panelOpacity": 1, "color": "", "iconSet": "unicode", "iconFont": "",
                         "dragReorder": True, "panelMode": "dark", "accent": "auto"},
@@ -44,7 +45,7 @@ class ResolvedTests(unittest.TestCase):
         value = self.candidate()
         value["themeSource"] = "builtin"
         value["bar"].update(style="gotas", groups=[["clock"]])
-        for mode in ("transparent", "glass", "solid"):
+        for mode in ("auto", "transparent", "glass", "solid"):
             value["bar"]["background"] = {"mode": mode, "color": "black"}
             self.assertEqual(self.sanitize(value), value)
         for background in ({"mode": "blur", "color": "auto"}, {"mode": "solid", "color": "#112233\n"},
@@ -57,11 +58,33 @@ class ResolvedTests(unittest.TestCase):
         value["bar"]["groups"] = [["clock\n"]]
         self.assertIsNone(self.sanitize(value))
 
+    def test_panel_background_and_interface_font_have_backward_compatible_defaults(self):
+        value = self.candidate()
+        del value["panels"], value["font"]
+        self.assertEqual(self.sanitize(value), self.candidate())
+        value.update(panels={"background": {"mode": "glass"}}, font="JetBrainsMono Nerd Font")
+        self.assertEqual(self.sanitize(value), value)
+        self.assertIsNone(self.sanitize({**value, "font": "<b>Bad</b>"}))
+        self.assertIsNone(self.sanitize({**value, "panels": {"background": {"mode": "blur"}}}))
+
     def test_unknown_theme_source_falls_back_without_discarding_the_runtime(self):
         for source in ("legacy", "", "../builtin"):
             with self.subTest(source=source):
                 value = {**self.candidate(), "themeSource": source}
                 self.assertEqual(self.sanitize(value), {**value, "themeSource": "swayshell"})
+
+    def test_background_transparency_requires_a_bounded_integer_or_auto(self):
+        value = self.candidate()
+        value["bar"]["background"] = {"mode": "transparent", "color": "auto"}
+        value["panels"]["background"]["mode"] = "glass"
+        for background in (value["bar"]["background"], value["panels"]["background"]):
+            for level in ("auto", 0, 80, 100):
+                background["transparency"] = level
+                self.assertEqual(self.sanitize(value), value)
+            for level in (-1, 101, 40.5, "40", None, True):
+                background["transparency"] = level
+                self.assertIsNone(self.sanitize(value))
+            del background["transparency"]
 
     def test_live_palette_parser_rejects_invalid_colors_and_markup(self):
         self.assertEqual(self.sanitize('{"text":"#Aa1234","base":"#12345600","font":"<i>test</i>"}',

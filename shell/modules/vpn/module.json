@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "vpn",
+  "name": "VPN",
+  "nameKey": "module.vpn.name",
+  "widget": "Widget.qml",
+  "panel": "Panel.qml",
+  "network": true,
+  "defaultEnabled": false,
+  "defaultSection": "right",
+  "settings": {}
+}

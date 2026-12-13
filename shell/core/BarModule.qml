@@ -11,13 +11,15 @@ Item {
 
     property bool available: true
     property string icon: ""
+    // The host enables the standard label for built-in modules that display values.
+    property bool showText: false
     property string text: ""
     property string tooltip: ""
     property color contentColor: Theme.barForeground
     property bool suppressClick: false
     property string visualState: ""
     property bool hasPanel: false
-    readonly property bool hasContent: icon !== "" || text !== ""
+    readonly property bool hasContent: icon !== "" || (showText && text !== "")
 
     signal togglePanel()
 
@@ -32,7 +34,7 @@ Item {
         radius: Theme.controlRadius
         visible: module.hasContent
         icon: module.icon
-        label: module.text
+        label: module.showText ? module.text : ""
         contentColor: module.contentColor
         description: module.tooltip
         interactive: module.hasPanel

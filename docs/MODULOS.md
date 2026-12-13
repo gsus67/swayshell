@@ -86,15 +86,16 @@ bin/swayshellctl module remove taskbar
 ### Ejemplo de barra de tareas (`examples/modules/taskbar/`)
 
 El repositorio incluye un módulo externo mínimo en `examples/modules/taskbar/`
-(`module.json` y `Widget.qml`) que lista las ventanas abiertas en Sway mediante
-`services.windows` (`WindowService.qml` en `shell/core/`) y permite enfocarlas
-al hacer clic. Respeta la separación de capas importando únicamente `QtQuick`,
-`qs.core` y `qs.ui`, sin importar `Quickshell.*` directamente.
+(`module.json` y `Widget.qml`) que obtiene las ventanas abiertas en Sway mediante
+`services.windows` (`WindowService.qml` en `shell/core/`). Cada ventana tiene
+un botón con icono para enfocarla. El título aparece al pasar el puntero y
+sirve como nombre accesible.
 
 Admite tres ajustes en `config.json`:
 
 - `max-items`: número máximo de botones de ventana (entero 1–20, defecto `6`).
-- `max-chars`: longitud máxima de cada título (entero 4–64, defecto `20`).
+- `max-chars`: longitud máxima del título al pasar el puntero (entero 4–64,
+  defecto `20`).
 - `current-screen`: limita las ventanas a la pantalla de la barra cuando el
   compositor informa su salida (booleano, defecto `true`).
 
@@ -111,16 +112,19 @@ entre 0 y 2147483647) en su entrada de `modules` de `config.json`:
 Ambos campos son opcionales. Si el módulo figura en las islas y no tiene
 ajustes de posición, conserva su sitio. En otro caso se usa
 `defaultSection` del manifiesto. Al declarar `layout`, sus secciones omitidas
-se consideran vacías. Una instalación nueva empieza con `startmenu` y
-`workspaces` a la izquierda, `clock` en el centro, y `bluetooth`, `network`,
-`audio` y `battery` a la derecha en ese orden. La barra inicial tiene fondo
-opaco para mantener el contraste sobre cualquier escritorio. La batería
-se oculta y libera su espacio si sysfs no detecta una batería utilizable.
-Brillo, ajustes rápidos y energía siguen desactivados. Los archivos de
+se consideran vacías. Una instalación nueva empieza con `startmenu` y `workspaces` a la izquierda,
+`brightness`, `nightlight` y `clock` en el centro, y `cpu`, `memory`,
+`bluetooth`, `network`, `audio` y `battery` a la derecha en ese orden. La barra
+inicial tiene fondo opaco para mantener el contraste sobre cualquier escritorio.
+El brillo y la batería se ocultan y liberan su espacio si sysfs no detecta un
+dispositivo utilizable. Los demás módulos (`gpu`, `temperature`, `vpn`,
+`quicksettings` y `power`) siguen desactivados por defecto. Los archivos de
 configuración existentes conservan sus posiciones y ajustes. Si un archivo
 existente omite `layout`, mantiene la base original con `workspaces` a la
 izquierda y `clock` en el centro. Los módulos sin posición se añaden por ID
 a su sección predeterminada.
+
+Cada submenú de [Inicio](STARTMENU.md) muestra su título y, al escribir, la búsqueda recorre todo el árbol y muestra la ruta de cada resultado.
 
 El orden es ascendente. Se permiten órdenes iguales: se desempata por el
 índice original de la sección y luego por ID, sin depender del orden de
@@ -152,6 +156,8 @@ con `right: [["audio","network"],["battery"]]`,
 `move cpu right --after audio` produce `[["audio","cpu","network"],["battery"]]`.
 `--new-island` crea una isla propia junto a la de la referencia (antes o
 después de ella, sin partirla); con `--index` exige un límite entre islas.
+`--group` mueve la isla completa del módulo indicado, conserva el orden de
+sus miembros y la coloca como unidad junto a la referencia o al final.
 Las islas del destino y del origen conservan sus demás miembros. `--before` y
 `--after` exigen otro ID conocido en la sección destino; las tres opciones son
 excluyentes. El resultado se escribe en `layout` y se eliminan los ajustes
@@ -167,6 +173,38 @@ fuera de rango se rechazan antes de publicar. Un fallo conserva configuración
 y estado anteriores; el consumidor QML comprueba también los campos de posición.
 Tras editar JSON manualmente, ejecuta `bin/swayshellctl apply`.
 
+### Editar grupos con clics
+
+Abre **Inicio → Módulos → Grupos de módulos**. Los bloques Izquierda, Centro y Derecha muestran
+sus grupos con un chip por módulo. Las posiciones intermedias configuradas
+se muestran dentro del bloque Centro. Los chips atenuados permiten preparar la
+posición de módulos desactivados o no disponibles.
+
+- Pulsa un chip para cambiar su orden, moverlo a otro bloque, unirlo a un grupo
+  existente o separarlo en un grupo propio.
+- Pulsa el icono del grupo para mover todos sus módulos juntos dentro de la
+  misma sección o a cualquiera de las demás.
+- Pulsa **Nuevo grupo** en el bloque de destino y elige el primer módulo.
+  El grupo de origen desaparece cuando queda vacío.
+- La barra se actualiza al guardar cada cambio. **Mostrar como gotas** permite
+  ver las separaciones entre grupos. En estilo Plano se ve el nuevo orden
+  dentro de una franja continua.
+- **Restaurar** recupera el orden y los grupos anteriores a la primera
+  edición de esa visita. Si otra operación cambió la distribución, el editor
+  carga la versión actual para evitar sobrescribir esos cambios.
+
+El guardado valida los IDs, las secciones y los grupos antes de escribir.
+La publicación atómica conserva la configuración y el estado anteriores
+si falla el cambio. También se pueden declarar los grupos por sección:
+
+```json
+{"bar": {"style": "gotas", "left": [["startmenu"], ["workspaces"]], "center": [["clock"]], "right": [["audio", "network"]]}}
+```
+
+Elige un formato por archivo, las listas de `bar` o el objeto `layout`. Las listas
+por sección en `bar` prevalecen sobre `bar.groups`. El editor guarda en
+`layout` y conserva los ajustes y el estado de activación de los módulos.
+
 ### Reordenar con el ratón
 
 Con `bar.dragReorder` activo (booleano, `true` por defecto) los módulos se
@@ -175,6 +213,10 @@ reordenan arrastrándolos directamente en la barra.
 - Mantén pulsado el botón izquierdo sobre un módulo y muévelo. Por debajo de
   6 px un clic abre el panel. Al alcanzar el umbral empieza el
   arrastre, se cierra el panel abierto y el módulo original se atenúa.
+- En estilo **Gotas**, arrastra la zona libre de un borde lateral para mover
+  la gota entera, también entre secciones. Si la sueltas sobre otra gota,
+  la mitad del destino indica si queda antes o después. Cada gota conserva
+  sus módulos y el orden interno, incluidos los que están ocultos.
 - Un fantasma semitransparente sigue al cursor y una línea del color de acento
   marca dónde caerá. Tiene prioridad la sección cuyos módulos están debajo
   del cursor. En los huecos, se elige la sección más cercana según la posición
@@ -183,8 +225,8 @@ reordenan arrastrándolos directamente en la barra.
   al final. En una sección sin módulos visibles, se inserta antes del primer
   módulo del layout, o en una isla nueva si la sección está vacía. La línea
   desaparece si en ese destino el módulo quedaría oculto por falta de espacio.
-- Al soltar, la barra ejecuta `swayshellctl move ID SECCIÓN [--before ID|--after ID]`
-  con una lista fija de argumentos (sin shell ni concatenar texto). Los IDs
+- Al soltar, la barra ejecuta `swayshellctl move` con una lista fija de
+  argumentos. Usa `--group` para guardar el movimiento de la gota completa. Los IDs
   deben cumplir `^[a-z][a-z0-9-]{0,63}$` y existir en `resolved.json`; soltar el
   módulo donde ya está no ejecuta nada. El CLI valida de nuevo, escribe
   `config.json` y publica `resolved.json`, que la barra recarga en caliente.
@@ -253,12 +295,12 @@ guardado ejecuta `swayshellctl apply` con las opciones `--enable` y `--disable`
 en una unidad transitoria de systemd del usuario. La CLI valida la configuración,
 conserva los demás ajustes y publica el nuevo estado de la barra.
 
-Los ajustes de paleta, acento, estilo, fondo y grupos de la barra están en
+Los ajustes de paleta, acento, estilo y transparencia están en
 [Inicio → Apariencia](STARTMENU.md#apariencia).
 
 ## Estilo de barra
 
-`bar.style` admite `plano` (predeterminado) y `gotas`. `plano` dibuja una
+`bar.style` admite `auto` (según el tema), `plano` (valor de fábrica) y `gotas`. `plano` dibuja una
 franja continua de borde a borde. `gotas` dibuja pastillas redondeadas
 separadas y aplica `bar.margin` alrededor de la barra.
 
@@ -270,12 +312,35 @@ En `gotas`, cada lista de `bar.groups` reúne sus módulos en una pastilla por
 sección. Los módulos conservan su sección y el orden relativo dentro de la
 pastilla, que se coloca en el primer hueco ocupado por uno de sus miembros.
 Los módulos que quedan fuera de la lista aparecen en pastillas individuales.
-Si omites `bar.groups`, se usan los grupos de `layout`. Una lista vacía
-separa todos los módulos. Cada ID puede aparecer una sola vez. Arrastrar un
-módulo o moverlo con la CLI guarda la nueva agrupación.
+Si omites `bar.groups`, se usan los grupos declarados por sección. En una
+configuración con `layout`, un `bar.groups` vacío separa todos los módulos.
+Cada ID puede aparecer una sola vez. Al editar mediante el panel se guardan
+las posiciones y los grupos juntos en `layout`.
 
-`bar.background.mode` admite `transparent` (predeterminado), `glass` (50 %
-de opacidad) y `solid` (100 %). Sway oficial no ofrece desenfoque de fondo.
+`bar.background.mode` admite `auto` (según el tema), `transparent`, `glass`
+y `solid`. Con `panels.background.mode` en `auto`, el menú y los paneles siguen
+el modo efectivo de la barra.
+
+`bar.background.transparency` y `panels.background.transparency` guardan
+porcentajes independientes en `config.json`. Admiten un entero de 0 a 100
+o `"auto"`. En modo cristal, Auto equivale al 40 % y el máximo aplicado es
+80 %. En modo transparente, Auto equivale al 70 % y el fondo puede llegar al
+100 % de transparencia. El modo sólido conserva los fondos opacos. El ajuste
+afecta a fondos de barra, paneles, tarjetas y botones. El texto, los iconos
+y los bordes conservan su opacidad. En los paneles de brillo, Bluetooth,
+red, audio, CPU, GPU y memoria, los controles usan un relleno más tenue
+para conservar la transparencia al superponerse al fondo.
+
+```sh
+swayshellctl appearance background.transparency 60
+swayshellctl appearance panels.background.transparency auto
+```
+
+Al cambiar de modo se conserva el porcentaje guardado y se aplica el límite
+del nuevo modo. Los ajustes antiguos de `bar.panelOpacity` siguen sirviendo
+como valor inicial en modos translúcidos mientras no se guarde un nivel para
+los paneles.
+
 `bar.background.color` admite `auto` (el color `base` del tema), `black` o
 `#RRGGBB`. En `plano` el fondo y el color se aplican a la franja completa; en
 `gotas` la franja de la barra permanece transparente y el fondo y el color se
@@ -317,6 +382,10 @@ Las configuraciones anteriores siguen aceptando `style: "flat"` y
 
 ## Iconos y fuentes en Fedora
 
+`JetBrainsMono Nerd Font` es la fuente de texto predeterminada. Puedes elegir
+otra en **Inicio → Apariencia → Fuentes**. El valor `font` de `config.json`
+queda vacío al elegir **Auto**, que recupera la fuente del tema.
+
 `bar.iconSet` admite `"auto"` (valor por defecto), `"unicode"` y `"nerd"`.
 `auto` usa Nerd si hay una familia Nerd instalada y, si no, Unicode; `nerd`
 también cae a Unicode si falta una fuente compatible.
@@ -356,8 +425,13 @@ ambas tablas. Hay glifos para los niveles del altavoz y para el micrófono.
 Red distingue Ethernet, intensidad Wi-Fi, desconexión (también un
 equipo solo con Ethernet sin cable), radio apagada y ausencia de Wi-Fi y de
 puerto Ethernet. Batería usa cinco niveles (10/30/60/90 %) y carga.
+Brillo usa un sol con tres niveles (hasta 33 %, hasta 66 % y por encima).
 CPU, memoria, GPU, temperatura, brillo, Bluetooth, luz nocturna y energía usan
 el mismo tratamiento óptico y los colores del tema.
+Con Nerd Font, CPU es un procesador con patillas en los cuatro lados
+(`nf-fa-microchip`, U+F2DB), memoria es un módulo de RAM (`nf-md-chip`,
+U+F061A) y GPU es una tarjeta de expansión (`nf-md-expansion_card`, U+F08AE);
+los tres se distinguen a 16-18 px. En Unicode: `▣` CPU, `▥` memoria y `◫` GPU.
 
 `IconGlyph` mide la tinta con `TextMetrics.tightBoundingRect` y la centra en
 su celda. Los paneles usan tinta de 16 px en una celda de 20 px. En la barra,
@@ -398,14 +472,14 @@ El esquema del manifiesto usa la validación habitual de ajustes enteros
 de rango dejan el módulo afectado con error. Después de editar, ejecuta
 `bin/swayshellctl apply`.
 
-- `cpu`: porcentaje total por diferencia entre muestras de `/proc/stat`, sin
-  contar guest dos veces. El panel muestra cada núcleo y la carga de 1, 5 y
+- `cpu`: la barra muestra el icono y el porcentaje total por diferencia entre
+  muestras de `/proc/stat`, sin contar guest dos veces. El panel muestra cada núcleo y la carga de 1, 5 y
   15 minutos de `/proc/loadavg`. Espera dos muestras válidas para mostrarse;
   iowait puede disminuir: su delta se limita a [0, total]. Las muestras con
   delta total inválido conservan el último porcentaje; los núcleos nuevos
   necesitan una nueva pareja.
-- `memory` muestra el icono y el porcentaje de RAM en la barra. El panel muestra
-  RAM usada y total en GiB. Calcula el uso como `MemTotal - MemAvailable`.
+- `memory` muestra el icono y el porcentaje de RAM usada en la barra. El panel
+  detalla la RAM usada y total en GiB. Calcula el uso como `MemTotal - MemAvailable`.
   El panel añade disponible, libre, buffers, caché y swap usada/total. Lee
   `/proc/meminfo`; una swap total de cero significa que no hay swap.
 - `gpu`: NVIDIA usa un único `Process` compartido con argumentos fijos:
@@ -425,7 +499,8 @@ de rango dejan el módulo afectado con error. Después de editar, ejecuta
   Solo crea lectores para nombres `^card[0-9]+$` con directorio `device/`;
   excluye conectores como `card0-HDMI-A-1`. Lee
   VRAM en `mem_info_vram_used`/`mem_info_vram_total` y temperatura hwmon.
-  El widget muestra el máximo uso entre GPUs; el panel detalla cada una.
+  La barra muestra el icono y el mayor porcentaje de uso entre las GPU detectadas.
+  El panel detalla el uso de cada una.
   Las métricas opcionales ausentes se muestran como «—».
 - `temperature`: máximo de los sensores CPU `coretemp`, `k10temp` o
   `zenpower` en `/sys/class/hwmon/*/temp*_input`. Descarta lecturas no
@@ -459,24 +534,33 @@ bin/swayshellctl enable battery brightness bluetooth nightlight power
 ```
 
 `battery` y `brightness` aceptan `interval`: segundos enteros de 1 a 300;
+`battery` acepta además `show-percent` (booleano, defecto `true`) para mostrar u ocultar el porcentaje junto al icono en la barra;
 `bluetooth`, de 5 a 300. El defecto es 10. `nightlight` acepta `temperature`: kelvin enteros de
 2500 a 6500, defecto 4500. El esquema del manifiesto y la resolución habitual
 de `config.py` rechazan booleanos, cadenas numéricas y valores fuera de rango;
 solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
 
 - `battery` lee exclusivamente directorios `^BAT[0-9]+$` de
-  `/sys/class/power_supply`. El widget muestra porcentaje e icono de carga;
-  el panel detalla cada batería, estado y tiempo restante con `energy_now`
-  y `power_now`. Para estimar la carga restante usa además `energy_full`.
-  Como alternativa usa `charge_now`, `charge_full` y `current_now`, también
-  para el porcentaje cuando falta `capacity`. Nunca mezcla ambas unidades.
+  `/sys/class/power_supply`. El widget muestra el glifo según el nivel de carga
+  (cinco niveles), la variante de carga cuando está cargando o conectada y
+  `Theme.critical` cuando descarga por debajo del 15 %. Muestra el porcentaje
+  junto al icono cuando `show-percent` está activo (predeterminado `true`) y se
+  oculta si el equipo no tiene batería. El panel compacto resume porcentaje,
+  estado y tiempo restante con `energy_now` y `power_now` (o `charge_now`,
+  `charge_full` y `current_now`, sin mezclar unidades), incluye el interruptor
+  para mostrar el porcentaje en la barra y ofrece los modos Ahorro,
+  Equilibrado y Rendimiento. Si falta el servicio de perfiles de energía,
+  los tres botones aparecen deshabilitados con un aviso. Si el servicio
+  está disponible, se habilitan los modos que ofrece.
   Sin métricas opcionales válidas muestra «—»; el widget usa la primera batería.
 - `brightness` lee `/sys/class/backlight/*/{brightness,max_brightness}`.
-  La rueda y los botones del panel cambian la primera fuente válida en pasos
-  de 5 % con `/usr/bin/brightnessctl --device NOMBRE --min-value=1 set 5%+` o `5%-`.
-  El nombre se valida y se transmite como un argumento. Sin brightnessctl
-  conserva la lectura. Los errores de escritura se muestran en el panel durante
-  la espera antes de reintentar. No modifica permisos del dispositivo.
+  El panel muestra la cabecera **Brillo** sobre un deslizador del 1 al 100 %. Aplica el valor al soltarlo
+  o al usar el teclado. La rueda sobre el widget ajusta el brillo en pasos de
+  5 %. Ambos controles usan la primera fuente válida y pasan el nombre
+  validado y el valor como argumentos separados a `/usr/bin/brightnessctl`.
+  Sin ejecutable, el deslizador queda en modo de lectura. Si falla una
+  escritura, recupera el valor de sysfs y respeta la espera antes de reintentar.
+  Sin retroiluminación disponible, el widget queda oculto.
 - `bluetooth` usa `/usr/bin/bluetoothctl` y consultas fijas `show`, `devices`,
   `devices Paired` y `devices Connected`. Solo ofrece conectar/desconectar MAC
   mayúsculas validadas y presentes en la lista de emparejados. El interruptor
@@ -486,7 +570,10 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   refresca los dispositivos. Sin controlador queda oculto. Los errores de sondeo
   usan backoff de 30 a 300 segundos; los de acción muestran un mensaje y
   conservan el último estado.
-- `nightlight` alterna un único proceso propio: prefiere `/usr/bin/wlsunset`
+- `nightlight` permite ajustar la temperatura de 2500 a 6500 K en su panel.
+  El ajuste se aplica al soltar el deslizador o al moverlo con el teclado
+  y dura mientras el servicio esté cargado. El interruptor alterna un único
+  proceso propio: prefiere `/usr/bin/wlsunset`
   y usa `/usr/bin/gammastep` como alternativa. Ambos se comprueban una vez.
   wlsunset exige temperatura diurna mayor que la nocturna: usa una diferencia
   de 1 K, siempre entre 2500 y 6500 K. gammastep mantiene ambos extremos en
@@ -497,10 +584,18 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   el proceso propio activo. Se usa `wlsunset -d 0` para la duración de transición;
   su funcionamiento real no se ha verificado en un compositor con salida gamma.
   Un fallo retrasa el próximo arranque entre 30 y 300 segundos.
-- `power` ofrece Bloquear, que ejecuta `swaylock -f` en una unidad transitoria
-  de systemd de usuario y termina correctamente si `swaylock` ya está activo
-  para ese usuario. Fondos y el instalador gestionan el listener de `swayidle`
-  en el bloque de Sway. El módulo también ofrece Suspender (`/usr/bin/systemctl suspend`),
+- `power` ofrece Bloquear, que activa la pantalla de bloqueo nativa de swayshell
+  (`LockScreen.qml` mediante `WlSessionLock` / `ext-session-lock`). El shell
+  conserva `NoNewPrivileges=yes`; la contraseña se verifica en un ayudante aparte
+  (`unix_chkpwd` en `/usr/bin` o `/usr/sbin`) lanzado en una unidad transitoria
+  del gestor de usuario con `systemd-run --user --pipe --quiet --collect --wait`,
+  enviando la clave por `stdin` terminada en NUL (`\0`) y cerrando `stdin`
+  (solo cuentas locales gestionadas por `pam_unix`), con pausa de 2 segundos tras
+  cada intento fallido. Si el shell no está disponible o Sway rechaza
+  `WlSessionLock`, recurre a `swaylock -f` en una unidad transitoria de systemd de
+  usuario y termina correctamente si `swaylock` ya está activo para ese usuario.
+  Fondos y el instalador gestionan el listener de `swayidle` en el bloque de Sway.
+  El módulo también ofrece Suspender (`/usr/bin/systemctl suspend`),
   Reiniciar (`/usr/bin/systemctl reboot`) y Apagar (`/usr/bin/systemctl poweroff`). Cerrar sesión usa
   `I3.dispatch("exit")` de Quickshell. La unidad de usuario pasa a Quickshell
   el socket de Sway como `I3SOCK`.
@@ -520,15 +615,35 @@ Los argumentos son listas, sin intérprete shell. Los parsers y las listas
 permitidas residen en `HardwareModel.js`; sus fixtures Node, pruebas de
 configuración y pruebas QML con sysfs sintético corren con unittest.
 
+### VPN WireGuard (opcional)
+
+Activa **VPN** en **Módulos** para mostrar el candado en la barra. El
+candado cerrado indica que NetworkManager tiene al menos un túnel
+WireGuard activo. El estado se consulta al abrir el panel, al pulsar
+**Actualizar** y después de una acción en el panel.
+
+Los interruptores conectan y desconectan los perfiles de NetworkManager.
+Para importar uno, pulsa **Importar .conf**, introduce su ruta absoluta y
+confirma con el mismo botón. Usa un archivo regular de menos de 64 KiB,
+sin enlaces simbólicos, con un nombre de interfaz válido como `wg0.conf`.
+swayshell entrega el archivo a NetworkManager, que gestiona las claves.
+
+Si faltan dependencias, **Instalar soporte WireGuard** abre una terminal
+flotante en las distribuciones compatibles. La terminal muestra el
+comando de los repositorios oficiales y pide confirmación antes de
+ejecutarlo.
+
 ### Ajustes rápidos (opcional)
 
 Activa `quicksettings` con `bin/swayshellctl enable quicksettings`. El icono
-abre un panel anclado a la barra con Wi-Fi, Bluetooth, luz nocturna, volumen,
-salida de audio, brillo y batería. Los controles aparecen según las herramientas
-y el hardware disponibles. El icono se oculta si faltan todos los controles.
-La luz nocturna requiere una salida con control gamma Wayland. El panel
-funciona aunque los módulos individuales estén desactivados. Las acciones de
-sesión están en la categoría Sistema del menú de inicio.
+abre un panel anclado a la barra con Wi-Fi, Bluetooth, luz nocturna, controles
+de audio (volumen y silencio de salida y entrada, dispositivos de salida y
+micrófonos, y fuentes de audio por aplicación hasta 150 %), brillo y batería.
+Los controles aparecen según las herramientas y el hardware disponibles. El
+icono se oculta si faltan todos los controles. La luz nocturna requiere una
+salida con control gamma Wayland. El panel funciona aunque los módulos
+individuales estén desactivados. Las acciones de sesión están en la categoría
+Sistema del menú de inicio.
 
 ### Acerca de y atajos (opcional, `about`)
 
@@ -536,15 +651,25 @@ Actívalo con `swayshellctl enable about`. Se abre desde su icono o desde
 **Información** en el menú de inicio.
 
 - **Información del sistema** muestra sistema operativo, kernel, host, tiempo
-  encendido, CPU, GPU, memoria, uso del disco raíz, resolución, intérprete de
-  comandos, compositor y paquetes instalados cuando se detectan. Con `fastfetch`
-  instalado, el panel también lo puede abrir en foot (`app_id` `swayshell-about`).
+  encendido, CPU, GPU, memoria, disco raíz, resolución, intérprete de comandos,
+  compositor y paquetes instalados cuando se detectan. Las secciones se pueden
+  recorrer con la rueda o las flechas y muestran barras de uso de CPU, memoria
+  y disco. Con `fastfetch` instalado, el panel también lo puede abrir en un
+  terminal flotante (`app_id` `swayshell-system-information`).
 - **Atajos**, también disponible desde **Inicio → Sistema**, permite editar
   un atajo por fila. Elige los modificadores y pulsa una tecla, o escribe la
   combinación, por ejemplo `Super+Shift+T`. Confirma con Intro o con el botón.
   Si la combinación ya existe en el mismo modo, el editor pide confirmación.
   **Restaurar valor predeterminado** recupera la combinación de la configuración
   base de Sway. Esc cancela la edición.
+- **Abrir menú de inicio** agrupa Super izquierda y derecha en **Super (sola)**.
+  Pulsa y suelta cualquiera de las dos teclas. Al editar la fila, la nueva
+  combinación sustituye ambas y ejecuta la acción al soltarla. Al restaurarla
+  se recuperan las dos teclas Super.
+- El instalador propone **Super+E** para Archivos y **Ctrl+Mayús+Esc** para el
+  administrador de tareas. Ambos aparecen en el editor cuando están activos.
+  Las acciones conocidas muestran su nombre traducido. Los demás atajos
+  muestran su comando original como texto secundario.
 - La lista parte de la configuración activa de Sway. Lee los `include` de
   archivos regulares, patrones glob y variables sencillas, de forma recursiva
   y en orden. Las inclusiones dinámicas con sustitución de comandos quedan
@@ -581,14 +706,19 @@ al desactivar el módulo.
 
 `audio` usa `Quickshell.Services.Pipewire` mediante `qs.core/AudioService.qml`,
 con las APIs de Quickshell **0.2.1** (`preferredDefaultAudioSink`,
-`preferredDefaultAudioSource` y `PwObjectTracker`). Sigue el sink y source
-predeterminados durante cambios de dispositivo. El panel permite elegir
-salida y micrófono, ajustar sus volúmenes entre 0 y 100 % y silenciarlos por
-separado. La rueda sobre el widget cambia la salida en pasos de 5 puntos,
-con máximo 100 %; clic central alterna mute. No ejecuta comandos externos.
-Si no hay salida, la barra muestra solo el icono de bocina tachada. El servicio
-se carga de forma diferida para que la ausencia del plugin QML no impida
-arrancar la barra.
+`preferredDefaultAudioSource`, `PwNodeType.AudioOutStream` y `PwObjectTracker`).
+Sigue el sink y el source predeterminados durante cambios de dispositivo y
+enlaza los dispositivos de audio y flujos de reproducción activos. El panel se
+organiza en tres secciones: **Salida** (volumen de 0 a 100 %, silencio y lista
+de dispositivos de salida para elegir el predeterminado), **Entrada** (volumen
+de entrada de 0 a 100 %, silencio y lista de micrófonos para elegir el
+predeterminado) y **Fuentes** (una fila por flujo de aplicación con su nombre,
+icono de tema con respaldo genérico, silencio y volumen propio hasta 150 %).
+En la barra el widget muestra solo el icono, sin texto; la rueda cambia la
+salida en pasos de 5 puntos, con máximo 100 %, y el clic central alterna el
+silencio. No ejecuta comandos externos. Si no hay salida, la barra muestra solo
+el icono de bocina tachada. El servicio se carga de forma diferida para que la
+ausencia del plugin QML no impida arrancar la barra.
 
 `network` requiere `/usr/bin/nmcli` y NetworkManager en ejecución. No usa
 `Quickshell.Networking`. `qs.core/NetworkService.qml` mantiene un único
@@ -612,38 +742,38 @@ panel está abierto y hay puerta de enlace, lanza un `ping` periódico de un
 paquete cada dos segundos contra la puerta de enlace sin solapar sondas y
 mantiene una ventana deslizante de hasta 20 muestras para calcular la media de
 latencia y el porcentaje de pérdida locales; al cerrarse el panel o cambiar de
-enlace detiene las sondas y reinicia la ventana. El servicio externo de
-terceros `speed.cloudflare.com` nunca se consulta en segundo plano ni al abrir
-el panel: solo al pulsar el botón de medir (o «Medir otra vez») se abre la
-pantalla completa del test de velocidad y comienzan las peticiones.
+enlace detiene las sondas y reinicia la ventana. El servidor público de pruebas
+de velocidad (host indicado en `SpeedModel.js`) solo se consulta al pulsar el
+botón de medir o «Medir otra vez», cuando se abre la pantalla completa del test.
+La ventana del test usa los colores, las formas y la transparencia de los
+paneles del tema activo.
 
 El test de velocidad (`shell/core/SpeedTest.qml`, lógica pura en
 `shell/core/SpeedModel.js` y pantalla completa en `shell/core/SpeedTestWindow.qml`)
-sigue el método de Cloudflare mediante `/usr/bin/curl` sobre IPv4 (con `-q`,
+usa `/usr/bin/curl` sobre IPv4 (con `-q`,
 `-4`, `--noproxy '*'`, `--proto =https`, `--interface if!<interfaz>` con nombre
 de interfaz validado, argumentos en lista sin shell, límite de salida y tiempo
 máximo por fase de 30 s, cancelable con `Escape`, «Cerrar», al cerrar el panel
 o al cambiar de conexión):
 
-- **Endpoints**: consulta exclusivamente `https://speed.cloudflare.com/__down?bytes=N` y
-  `https://speed.cloudflare.com/__up`.
-- **Qué se envía a Cloudflare**: peticiones HTTPS GET a `/__down` y
+- **Rutas del servidor**. Consulta exclusivamente `/__down?bytes=N` y
+  `/__up` en el host definido por `BASE_URL` en `shell/core/SpeedModel.js`.
+- **Datos enviados al servidor de pruebas**. Se envían peticiones HTTPS GET a `/__down` y
   cuerpos sintéticos de relleno (ceros `0` generados en memoria con
-  `Content-Length` exacto por stdin) en las subidas POST a `/__up`. No se envían
-  archivos del usuario ni datos personales locales; Cloudflare ve tu dirección
-  IP pública y las cabeceras estándar de la petición HTTP/TLS.
+  `Content-Length` exacto por stdin) en las subidas POST a `/__up`.
+  El servidor recibe tu dirección IP pública y las cabeceras estándar de la
+  petición HTTP/TLS. Las peticiones no incluyen archivos ni datos personales locales.
 - **Latencia sin carga**: 1 petición de calentamiento y 20 GET a
   `/__down?bytes=0` reutilizando conexión; cada muestra usa
   `time_starttransfer - time_appconnect` y se presenta su mediana (P50) y
   jitter (media de diferencias absolutas consecutivas).
-- **Datos del servidor**: «Ubicación» muestra el código del centro de datos de
-  Cloudflare (`colo` o `cf-meta-colo`, por ejemplo `STL`). «Tu red» muestra
-  `AS` seguido del valor de `asn` o `cf-meta-asn`, y «Tu IP» usa `cf-meta-ip`.
-  Estas cabeceras llegan en la primera respuesta de latencia sin carga.
-  `city` y `country` describen al cliente. `curl` indica la versión HTTP
-  negociada. Los datos se muestran como texto plano.
+- **Datos del servidor**. «Ubicación» muestra el código del centro de datos.
+  «Tu red» muestra el número de sistema autónomo (ASN) de tu red con el prefijo
+  `AS` y «Tu IP» muestra la dirección que vio el servidor. Estos datos llegan
+  en las cabeceras de la primera respuesta de latencia sin carga. `curl` indica
+  la versión HTTP negociada. Los datos se muestran como texto plano.
 - **Descarga y subida por rampa**: descarga con tamaños `100 kB ×10` (primera
-  de calentamiento descartable), `1 MB ×8`, `10 MB ×6`, `25 MB ×4` y `100 MB ×3`.
+  de calentamiento descartable), `1 MB ×8`, `10 MB ×6`, `25 MB ×4` y `50 MB ×3`.
   La subida usa `100 kB ×8`, `1 MB ×6`, `10 MB ×4`, `25 MB ×4` y `50 MB ×3`.
   Si alguna petición medida dura al menos 1000 ms, la dirección termina al
   completar ese tamaño. Si un escalón falla por HTTP o `curl` y no completa
@@ -652,10 +782,10 @@ o al cambiar de conexión):
   incluye todos los éxitos después del calentamiento. Cada P90, por tamaño o
   global, usa solo transferencias de al menos 10 ms. La duración de descarga
   es `time_total - time_starttransfer` y la de subida es
-  `time_total - time_pretransfer`. Los valores se muestran en Mbps
-  (`1 Mbps = 1e6 bit/s`). Las filas «Velocidad de bajada» y «Velocidad de
-  subida» del panel conservan el último P90 final.
-  Si Cloudflare detiene la rampa con HTTP 429 o 403, «Mediciones por tamaño» muestra un aviso de límite temporal por IP o de tamaño bloqueado, respectivamente.
+  `time_total - time_pretransfer`. La ventana muestra los valores en Mbps
+  (`1 Mbps = 1e6 bit/s`).
+  Si el servidor responde con HTTP 429 o 403, «Mediciones por tamaño» muestra
+  un aviso de límite temporal por IP o de tamaño bloqueado, respectivamente.
 - **Latencia con carga**: durante descarga y subida se lanza una petición
   concurrente a `/__down?bytes=0` cada 400 ms en un proceso `curl` separado
   para calcular la mediana y el jitter bajo carga en cada dirección.
@@ -663,17 +793,19 @@ o al cambiar de conexión):
   tráfico UDP/TURN que `curl` sobre HTTPS no realiza; no se muestra ningún valor
   inventado. Los valores sin datos aparecen como «—» atenuados.
 
-**Proveedor DNS** está encima de las pestañas. Permite aplicar DHCP, Cloudflare
-(`1.1.1.1,1.0.0.1`), Google (`8.8.8.8,8.8.4.4`) o Personalizado (hasta cuatro
+**Proveedor DNS** está encima de las pestañas. Permite aplicar DHCP, los
+servidores `1.1.1.1, 1.0.0.1` o `8.8.8.8, 8.8.4.4`, o DNS personalizado (hasta cuatro
 IPv4) a los perfiles guardados de Wi-Fi y Cableado. Resalta el proveedor cuando
 todos esos perfiles tienen la misma configuración DNS. Excluye el hotspot de
 swayshell. La aplicación global actualiza los perfiles guardados y reactiva los
-que están en uso.
+que están en uso. Las dos opciones públicas muestran solo su etiqueta.
 
 - **Wi-Fi** muestra las redes conocidas con los perfiles conectados primero.
   Usa el UUID para distinguir perfiles con el mismo nombre y añade señal y
   candado cuando dispone de los datos de la red. Selecciona una fila para
-  configurar el perfil y usa «Conectar» para activarlo. Las redes nuevas y las
+  configurar el perfil y usa «Conectar» para activarlo. Si hay un dispositivo
+  Wi-Fi sin perfil activo ni guardado, el formulario IPv4 se muestra
+  deshabilitado e indica que primero hay que conectarse. Las redes nuevas y las
   contraseñas de clientes Wi-Fi se configuran fuera de la barra.
 - **Hotspot** muestra su estado, un interruptor y «Editar ajustes». Si la radio
   ya se usa para conectarse a una red Wi-Fi, avisa de que iniciar el hotspot
@@ -685,7 +817,15 @@ que están en uso.
   identidad del hotspot activo y usan las credenciales de esta sesión. Envían
   los datos por stdin a `qrencode` (SVG por stdout) y a
   `wl-copy --sensitive`, respectivamente. El indicador de copia sensible
-  depende del gestor de historial.
+  depende del gestor de historial. Al activarse el hotspot (y ser compartible)
+  el QR se abre solo, grande y listo para escanear (`WIFI:T:WPA;S:…;P:…;;`);
+  se cierra al apagarlo y el botón QR de la cabecera lo oculta o lo muestra.
+  Se dibuja en negro sobre una tarjeta blanca con margen (quiet zone), tanto
+  en tema claro como oscuro, y el panel del hotspot sigue visible debajo. Sin
+  `qrencode` muestra un aviso con el nombre de la red y la contraseña de esta
+  sesión para compartirlos a mano; no se instala nada desde el panel (el
+  instalador ofrece `qrencode` y `wl-clipboard` con confirmación). La
+  contraseña no se escribe en logs ni en disco.
 - **Cableado** muestra el perfil, el dispositivo y el estado de Ethernet.
   Usa el mismo formulario IPv4 que Wi-Fi.
 
@@ -701,14 +841,21 @@ reactivar ese perfil en la misma interfaz.
 import qs.core
 
 BarModule {
-    text: settings.label
+    icon: Icons.glyph("application")
+    tooltip: "Saludo"
 }
 ```
 
 Los únicos imports de swayshell permitidos para un módulo son `qs.core` y
 `qs.ui`. Usa `QtQuick` para sus componentes visuales. `BarModule` recibe
-`settings`, `screen` y `services`. Su widget estándar toma `text`, `icon`,
-`tooltip` (descripción accesible) y `visualState` (`active` o `warning`).
+`settings`, `screen` y `services`. Su widget estándar toma `icon`, `tooltip`
+(descripción accesible) y `visualState` (`active` o `warning`).
+Los módulos nuevos muestran solo su icono en la barra, también si dibujan
+su propio botón. La barra muestra texto en el reloj, los espacios de trabajo,
+los porcentajes de `cpu`, `memory` y `gpu`, y el porcentaje de `battery`
+cuando su ajuste `show-percent` está activado (defecto `true`). Muestra los demás valores y estados
+al abrir el panel. Incluye una descripción
+accesible y, cuando ayude a identificar el control, un tooltip.
 Usa `available: false` para ocultarlo cuando su función no esté disponible.
 Un widget personalizado define sus dimensiones implícitas. `Theme` expone
 los colores, la fuente y el espaciado.
@@ -738,11 +885,12 @@ Los imports directos de `Quickshell*` viven en `shell/shell.qml` y en estos
 archivos de `shell/core`. Los módulos consumen sus propiedades, métodos y
 señales mediante `qs.core` o `services`.
 
-- `PanelHost.qml`, `SpeedTestWindow.qml` y `BarDrag.qml` integran las ventanas y el arrastre con el compositor.
+- `PanelHost.qml`, `LockScreen.qml`, `SpeedTestWindow.qml` y `BarDrag.qml` integran las ventanas, el bloqueo de sesión y el arrastre con el compositor.
 - `Command.qml`, `LocalRunner.qml`, `SpeedTest.qml` e `Icons.qml` encapsulan procesos locales, mediciones y glifos.
 - `I18n.qml` y `Theme.qml` cargan los catálogos y los datos del tema.
 - `AudioService.qml`, `CpuService.qml`, `GpuService.qml`, `MemoryService.qml`,
-  `NetworkService.qml`, `NightlightService.qml`, `SensorSource.qml` y
+  `NetworkService.qml`, `NightlightService.qml`, `PowerProfilesService.qml`,
+  `UPowerProfilesAdapter.qml`, `SensorSource.qml` y
   `SysfsService.qml` integran los dispositivos y las lecturas del sistema.
 - `ApplicationService.qml` consulta el catálogo y lanza aplicaciones.
 - `ConfigurationService.qml` lee la configuración y comparte el borrador de módulos.

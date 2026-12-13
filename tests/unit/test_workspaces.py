@@ -1,13 +1,162 @@
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
 NODE = shutil.which("node")
+QS = shutil.which("quickshell") or shutil.which("qs")
+
+
+class WorkspaceAppearanceTests(unittest.TestCase):
+    def test_widget_uses_occupancy_and_theme_tokens(self):
+        service = (ROOT / "shell/core/WorkspaceService.qml").read_text(encoding="utf-8")
+        widget = (ROOT / "shell/modules/workspaces/Widget.qml").read_text(encoding="utf-8")
+        self.assertIn('subscriptions: ["window", "workspace"]', service)
+        self.assertIn('["--raw", "--type", "get_tree"]', service)
+        self.assertRegex(service, r"occupied: .*\.has\(workspace\.name\)")
+        self.assertIn("workspace?.occupied", widget)
+        self.assertIn("Theme.barForeground", widget)
+        self.assertIn("Theme.muted", widget)
+        self.assertIn("Theme.plainText(modelData.label, 16)", widget)
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar los espacios de trabajo")
+    def test_workspace_colors_and_active_accent_in_transparent_and_glass_bars(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            for name in ("core", "ui", "modules"):
+                (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/workspaces" as Workspaces
+
+ShellRoot {
+    WorkspaceService { id: service }
+
+    Item {
+        Workspaces.Widget {
+            id: bar
+            settings: ({count: 5})
+            screen: ({name: "TEST"})
+            services: ({workspaces: {values: []}})
+            width: implicitWidth
+            height: Theme.controlHeight
+        }
+    }
+
+    function snapshot() {
+        const delegates = bar.children[1].children.filter(item => item.workspaceIndicator);
+        return {
+            foreground: Theme.barForeground.toString(), muted: Theme.muted.toString(),
+            accent: Theme.barAccent.toString(), warning: Theme.warning.toString(), flat: Theme.swayLook,
+            buttons: delegates.map(button => {
+                let caption = null;
+                for (const child of button.children[1].children) {
+                    if (child.objectName === "caption") {
+                        caption = child;
+                        break;
+                    }
+                }
+                return {label: caption.text, ink: caption.color.toString(),
+                    opacity: button.opacity * caption.opacity,
+                    accent: button.showWorkspaceMarker ? button.children[0].color.toString()
+                        : button.border.width > 0 ? button.border.color.toString() : button.color.toString(),
+                    accented: button.showWorkspaceMarker || button.color.a > 0 || button.border.width > 0};
+            })
+        };
+    }
+
+    Timer {
+        interval: 100
+        running: true
+        onTriggered: {
+            const tree = {type: "root", nodes: [{type: "output", nodes: [
+                {type: "workspace", name: "1", nodes: [{type: "con", nodes: []}]},
+                {type: "workspace", name: "2", nodes: [
+                    {type: "con", nodes: [{type: "con", shell: "xdg_shell", app_id: null}]}]},
+                {type: "workspace", name: "3"},
+                {type: "workspace", name: "5", floating_nodes: [
+                    {type: "floating_con", nodes: [{type: "con", window: 123}]}]}
+            ]}]};
+            const occupied = service.occupiedWorkspaceNames(tree);
+            const values = [1, 2, 3, 5].map(number => ({
+                number, name: String(number), monitor: {name: "TEST"}, active: number === 3,
+                urgent: false, occupied: occupied.has(String(number))
+            }));
+            bar.services = {workspaces: {values}};
+            const snapshots = [];
+            for (const theme of ["cielo", "retro-terminal"]) {
+                Theme.themeName = theme;
+                for (const mode of ["transparent", "glass"]) {
+                    Theme.background = {mode, color: "auto", transparency: mode === "transparent" ? 100 : 60};
+                    for (const look of ["swayshell", "catppuccin"]) {
+                        Theme.barLook = look;
+                        snapshots.push(Object.assign({theme, mode}, snapshot()));
+                    }
+                }
+            }
+            Theme.barLook = "swayshell";
+            bar.services = {workspaces: {values: values.map(workspace => {
+                if (workspace.number === 2)
+                    return Object.assign({}, workspace, {occupied: false});
+                if (workspace.number === 3)
+                    return Object.assign({}, workspace, {urgent: true});
+                return workspace;
+            })}};
+            console.log("RESULT " + JSON.stringify({snapshots, updated: snapshot()}));
+            Qt.quit();
+        }
+    }
+}
+""", encoding="utf-8")
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            for variable in ("WAYLAND_DISPLAY", "SWAYSOCK", "I3SOCK"):
+                env.pop(variable, None)
+            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML fixture
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env,
+                text=True, capture_output=True, timeout=15,
+            )
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        for error in ("ReferenceError", "TypeError", "Binding loop"):
+            self.assertNotIn(error, output)
+        payload = next((line.split("RESULT ", 1)[1] for line in output.splitlines()
+                        if "RESULT " in line), None)
+        self.assertIsNotNone(payload, output)
+        result = json.loads(payload)
+        self.assertEqual(len(result["snapshots"]), 8)
+        expected_foregrounds = {"cielo": "#ffffff", "retro-terminal": "#cdd6f4"}
+        for state in result["snapshots"]:
+            with self.subTest(theme=state["theme"], mode=state["mode"], flat=state["flat"]):
+                self.assertEqual([button["label"] for button in state["buttons"]], list("12345"))
+                empty, occupied, active, absent, floating = state["buttons"]
+                self.assertEqual(occupied["ink"], expected_foregrounds[state["theme"]])
+                self.assertEqual(floating["ink"], state["foreground"])
+                self.assertEqual(occupied["opacity"], 1)
+                for button in (empty, absent):
+                    self.assertEqual(button["ink"], state["muted"])
+                    self.assertNotEqual(button["ink"], occupied["ink"])
+                    self.assertLess(button["opacity"], occupied["opacity"])
+                self.assertTrue(active["accented"])
+                self.assertEqual(active["accent"], state["accent"])
+                self.assertFalse(occupied["accented"])
+        updated = result["updated"]
+        self.assertEqual(updated["buttons"][1]["ink"], updated["muted"])
+        self.assertEqual(updated["buttons"][2]["ink"], updated["warning"])
+        self.assertTrue(updated["buttons"][2]["accented"])
+        self.assertEqual(updated["buttons"][2]["accent"], updated["accent"])
 
 
 @unittest.skipUnless(NODE, "node requerido para ejercitar el modelo usado por QML")

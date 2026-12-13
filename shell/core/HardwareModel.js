@@ -39,9 +39,19 @@ function battery(values, name) {
         else if (status === "Charging" && full !== null && full >= energy)
             minutes = Math.round((full - energy) / power * 60);
     }
+    const plugged = status === "Charging" || status === "Not charging" || status === "Full";
     return {percent: percent, status: status, charging: status === "Charging",
+        plugged: plugged, critical: !plugged && percent < 15,
         time: minutes !== null && Number.isSafeInteger(minutes)
             ? Math.floor(minutes / 60) + " h " + minutes % 60 + " min" : "—"};
+}
+function batteryPlugged(entry) {
+    return Boolean(entry && (entry.plugged === true || entry.charging === true
+        || entry.status === "Charging" || entry.status === "Not charging" || entry.status === "Full"));
+}
+function batteryCritical(percent, status, charging) {
+    const plugged = Boolean(charging) || status === "Charging" || status === "Not charging" || status === "Full";
+    return !plugged && typeof percent === "number" && Number.isFinite(percent) && percent < 15;
 }
 function brightness(values) {
     const now = integer(values.brightness, Number.MAX_SAFE_INTEGER);
@@ -49,8 +59,14 @@ function brightness(values) {
     return now !== null && max > 0 && now <= max ? Math.round(now / max * 100) : null;
 }
 function brightnessArgs(name, direction) {
-    return deviceName(name) && (direction === 1 || direction === -1)
-        ? ["--device", name, "--min-value=1", "set", direction > 0 ? "5%+" : "5%-"] : null;
+    return direction === 1 || direction === -1 ? backlightArgs(name, direction > 0 ? "5%+" : "5%-") : null;
+}
+function brightnessSetArgs(name, percent) {
+    return Number.isFinite(percent) && percent >= 0 && percent <= 100
+        ? backlightArgs(name, Math.max(1, Math.round(percent)) + "%") : null;
+}
+function backlightArgs(name, value) {
+    return deviceName(name) ? ["--device", name, "--min-value=1", "set", value] : null;
 }
 function label(value) {
     return String(value).replace(/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, "").trim().slice(0, 80);
@@ -98,4 +114,68 @@ function nightlightCommand(useWlsunset, value) {
         ? ["/usr/bin/wlsunset", "-T", String(Math.min(6500, t + 1)), "-t", String(Math.min(6499, t)),
             "-S", "00:00", "-s", "23:59", "-d", "0"]
         : ["/usr/bin/gammastep", "-m", "wayland", "-l", "0:0", "-t", String(t) + ":" + String(t), "-r"];
+}
+const POWER_PROFILE_ORDER = ["power-saver", "balanced", "performance"];
+const POWER_PROFILE_META = {
+    "power-saver": {icon: "profile-power-saver", labelKey: "battery.profile_power_saver"},
+    "balanced": {icon: "profile-balanced", labelKey: "battery.profile_balanced"},
+    "performance": {icon: "profile-performance", labelKey: "battery.profile_performance"}
+};
+function parsePowerProfiles(text) {
+    const found = {};
+    let active = "";
+    String(text === undefined || text === null ? "" : text).split(/\r?\n/).slice(0, 256).forEach(line => {
+        const match = /^(\*?)\s{0,2}(power-saver|balanced|performance):\s*$/.exec(line);
+        if (!match) return;
+        const name = match[2];
+        found[name] = true;
+        if (match[1] === "*") active = name;
+    });
+    const profiles = POWER_PROFILE_ORDER.filter(name => found[name] === true);
+    if (!profiles.length || !active || !profiles.includes(active)) return null;
+    return {active: active, profiles: profiles, hasPerformance: profiles.includes("performance")};
+}
+function powerProfileArgs(profile, availableProfiles) {
+    if (typeof profile !== "string" || !POWER_PROFILE_ORDER.includes(profile)) return null;
+    if (!Array.isArray(availableProfiles) || !availableProfiles.includes(profile)) return null;
+    return ["set", profile];
+}
+function powerProfileState(snapshot) {
+    if (!snapshot || !Array.isArray(snapshot.profiles) || !snapshot.profiles.length) {
+        return {available: false, active: "", hasPerformance: false, items: []};
+    }
+    const offered = POWER_PROFILE_ORDER.filter(name => snapshot.profiles.includes(name));
+    if (!offered.length)
+        return {available: false, active: "", hasPerformance: false, items: []};
+    const active = offered.includes(snapshot.active) ? snapshot.active : "";
+    return {
+        available: true,
+        active: active,
+        hasPerformance: offered.includes("performance"),
+        items: powerProfileItems(offered, active)
+    };
+}
+
+function powerProfileItems(offered, active) {
+    return POWER_PROFILE_ORDER.map(id => ({
+        id: id,
+        icon: POWER_PROFILE_META[id].icon,
+        labelKey: POWER_PROFILE_META[id].labelKey,
+        available: offered.includes(id),
+        active: active === id
+    }));
+}
+function upowerProfileName(value, enumObj) {
+    if (!enumObj || value === undefined || value === null) return "";
+    if (value === enumObj.PowerSaver) return "power-saver";
+    if (value === enumObj.Balanced) return "balanced";
+    if (value === enumObj.Performance) return "performance";
+    return "";
+}
+function upowerProfileValue(name, enumObj) {
+    if (!enumObj || typeof name !== "string") return null;
+    if (name === "power-saver") return enumObj.PowerSaver;
+    if (name === "balanced") return enumObj.Balanced;
+    if (name === "performance") return enumObj.Performance;
+    return null;
 }

@@ -51,29 +51,41 @@ def system_age():
     return t("startmenu.info_unknown")
 
 
+KEY_WIDTH = 22
+RULE_WIDTH = 52
+
+
 def fastfetch_config(palette, age, updated):
     def color(name):
         rgb = palette[name]
         return "38;2;" + ";".join(str(int(rgb[i:i + 2], 16)) for i in (1, 3, 5))
 
     def heading(name):
-        return {"type": "custom", "format": t("startmenu.info_" + name), "outputColor": color("accent")}
+        title = t("startmenu.info_" + name)
+        rule = "─" * max(2, RULE_WIDTH - len(title) - 4)
+        return {"type": "custom", "format": "{#" + color("accent") + ";1}■ " + title + "{#} {#" + color("muted") + "}"
+                + rule + "{#}"}
 
     def row(module, name, **options):
         return {"type": module, "key": t("startmenu.info_" + name), **options}
 
+    logo_colors = {str(index): color("muted" if index % 2 == 0 else "accent") for index in range(1, 10)}
+    logo_colors["7"] = color("text")
     return {
-        "logo": {"type": "auto", "padding": {"top": 1, "right": 3}},
-        "display": {"separator": "  ", "color": {"keys": color("accent"), "separator": color("muted"),
-                                                 "output": color("text")}},
+        "logo": {"type": "builtin", "padding": {"top": 1, "left": 2, "right": 3}, "color": logo_colors},
+        "display": {
+            "separator": "  ", "key": {"width": KEY_WIDTH},
+            "color": {"keys": color("accent"), "separator": color("muted"), "output": color("text")},
+        },
         "modules": [
-            heading("hardware"), row("host", "pc"), "cpu", "gpu",
+            "break", heading("hardware"), row("host", "pc"), "cpu", "gpu",
             row("display", "display", format="{width}x{height} @ {refresh-rate} Hz"),
-            row("disk", "disk"), row("memory", "memory"), "break",
+            row("disk", "disk", folders="/"), row("memory", "memory"), "break",
             heading("software"), row("os", "os"), "kernel", row("wm", "compositor"),
             row("terminal", "terminal"), row("packages", "packages"), row("font", "font"), "break",
             heading("time"), row("custom", "age", format=age), row("uptime", "uptime"),
-            row("custom", "updated", format=updated),
+            row("custom", "updated", format=updated), "break",
+            {"type": "colors", "symbol": "block", "paddingLeft": KEY_WIDTH + 2},
         ],
     }
 

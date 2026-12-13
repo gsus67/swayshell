@@ -18,14 +18,19 @@ ShellRoot {
         modules: {}
     })
     property string loadedRevision: ""
+    property string startMenuPosition: "button"
     Binding { target: I18n; property: "language"; value: root.runtime.lang }
     readonly property var services: ({clock: minuteClock, workspaces: workspaceService, windows: windowService,
                                       audio: audioLoader.item, network: networkService,
                                       cpu: cpuLoader.item, memory: memoryLoader.item,
                                       gpu: gpuLoader.item, temperature: temperatureLoader.item,
-                                      battery: batteryLoader.item, brightness: brightnessLoader.item,
+                                      battery: batteryLoader.item, powerProfiles: powerProfilesLoader.item,
+                                      brightness: brightnessLoader.item,
                                       bluetooth: bluetoothLoader.item, nightlight: nightlightLoader.item,
-                                      power: powerLoader.item, appearance: appearanceWriter, settingsWriter: settingsWriter})
+                                      vpn: vpnLoader.item,
+                                      power: powerLoader.item, appearance: appearanceWriter, settingsWriter: settingsWriter,
+                                      firewall: firewallWindow, lock: sessionLockScreen, packages: packageWindow,
+                                      exeSaves: exeSavesWindow})
     signal panelRequested(string moduleId, string output)
 
     // A missing optional PipeWire QML plugin must not prevent the shell loading.
@@ -79,6 +84,12 @@ ShellRoot {
     }
 
     Loader {
+        id: powerProfilesLoader
+        active: root.runtime.modules.battery !== undefined
+        sourceComponent: PowerProfilesService {}
+    }
+
+    Loader {
         id: brightnessLoader
         active: root.runtime.modules.brightness !== undefined
         sourceComponent: SysfsService { settings: root.runtime.modules.brightness ? root.runtime.modules.brightness.settings : ({}); batteryMode: false }
@@ -103,9 +114,17 @@ ShellRoot {
     }
 
     Loader {
+        id: vpnLoader
+        active: root.runtime.modules.vpn !== undefined
+        source: Qt.resolvedUrl("core/VpnService.qml")
+    }
+
+    Loader {
         id: powerLoader
         active: root.runtime.modules.power !== undefined || root.runtime.modules.startmenu !== undefined
-        sourceComponent: PowerService {}
+        sourceComponent: PowerService {
+            lockScreen: sessionLockScreen
+        }
     }
 
     ConfigurationWriterService { id: appearanceWriter }
@@ -114,6 +133,9 @@ ShellRoot {
 
     Process {
         id: gtkTheme
+        readonly property string mode: Theme.light ? "light" : "dark"
+        readonly property string windowOpacity: root.loadedRevision
+            ? Math.max(0.1, Math.min(1, Theme.panelAlpha)).toFixed(2) : ""
         readonly property string palette: root.loadedRevision ? JSON.stringify({
             base: "#" + String(Theme.base).slice(-6),
             surface: "#" + String(Theme.surface).slice(-6),
@@ -121,6 +143,8 @@ ShellRoot {
             accent: "#" + String(Theme.accent).slice(-6),
             accent_text: "#" + String(Theme.accentText).slice(-6)
         }) : ""
+        onModeChanged: gtkRefresh.restart()
+        onWindowOpacityChanged: gtkRefresh.restart()
         onPaletteChanged: gtkRefresh.restart()
         onExited: (code, status) => {
             if (code !== 0 || status !== 0) console.warn(I18n.t("shell.gtk_theme_failed"));
@@ -131,18 +155,24 @@ ShellRoot {
         id: gtkRefresh
         interval: 120
         onTriggered: {
-            if (!gtkTheme.palette)
+            if (!gtkTheme.palette || !gtkTheme.windowOpacity)
                 return;
             if (gtkTheme.running) {
                 restart();
                 return;
             }
+            const envArgs = [
+                "--setenv=XDG_CONFIG_HOME=" + Theme.configHome,
+                "--setenv=XDG_DATA_HOME=" + (Quickshell.env("XDG_DATA_HOME") || Theme.home + "/.local/share")
+            ];
+            const swaySock = Quickshell.env("SWAYSOCK") || "";
+            if (swaySock.startsWith("/"))
+                envArgs.push("--setenv=SWAYSOCK=" + swaySock);
             gtkTheme.command = ["/usr/bin/systemd-run", "--user", "--wait", "--collect",
                 "--expand-environment=no", "-p", "NoNewPrivileges=yes",
-                "--setenv=XDG_CONFIG_HOME=" + Theme.configHome,
-                "--setenv=XDG_DATA_HOME=" + (Quickshell.env("XDG_DATA_HOME") || Theme.home + "/.local/share"),
+                ...envArgs,
                 "--", "/usr/bin/python3", "-B", Quickshell.shellPath("../scripts/gtk-appearance.py"),
-                "theme", gtkTheme.palette];
+                "theme", gtkTheme.palette, gtkTheme.mode, gtkTheme.windowOpacity];
             gtkTheme.running = true;
         }
     }
@@ -175,21 +205,36 @@ ShellRoot {
                     throw new Error(I18n.t("shell.invalid_runtime"));
                 Theme.palette = candidate.theme;
                 Theme.source = candidate.themeSource !== undefined ? candidate.themeSource : "swayshell";
-                Theme.themeName = candidate.themeName !== undefined ? candidate.themeName : "catppuccin-mocha";
+                Theme.themeName = candidate.themeName !== undefined ? candidate.themeName : "retro-terminal";
                 Theme.barLook = candidate.bar.look;
                 Theme.barStyle = candidate.bar.style;
                 Theme.barHeight = candidate.bar.height;
                 Theme.iconSet = candidate.bar.iconSet;
                 Theme.configuredIconFont = candidate.bar.iconFont;
+                Theme.configuredFont = candidate.font;
                 Theme.barOpacity = candidate.bar.opacity;
                 Theme.panelOpacity = candidate.bar.panelOpacity;
                 Theme.barColor = candidate.bar.color;
                 Theme.background = candidate.bar.background ?? null;
+                Theme.panelBackgroundMode = candidate.panels.background.mode;
+                Theme.panelTransparency = candidate.panels.background.transparency;
+                root.startMenuPosition = candidate.panels.startMenuPosition ?? "button";
                 Theme.panelMode = candidate.bar.panelMode;
                 Theme.accentChoice = candidate.bar.accent;
                 const nextLayout = Resolved.layoutState(candidate);
                 if (JSON.stringify(nextLayout) !== JSON.stringify(root.runtime)) {
-                    panelHost.close();
+                    const openEntry = panelHost.entry;
+                    const nextEntry = openEntry ? nextLayout.modules[openEntry.id] : null;
+                    const sameContext = nextEntry && nextEntry.panel === openEntry.panel
+                        && nextLayout.lang === root.runtime.lang
+                        && nextLayout.bar.position === root.runtime.bar.position;
+                    const keepEditor = panelHost.panelItem?.editingBarLayout === true && sameContext
+                        && JSON.stringify(nextEntry.settings) === JSON.stringify(openEntry.settings);
+                    const keepSettingsPanel = panelHost.panelItem?.keepOpenOnSettingsChange === true && sameContext;
+                    if (keepSettingsPanel)
+                        panelHost.updateEntry(nextEntry);
+                    else if (!keepEditor)
+                        panelHost.close();
                     root.runtime = nextLayout;
                 }
                 root.loadedRevision = candidate.revision;
@@ -207,6 +252,8 @@ ShellRoot {
         }
 
         function open(moduleId: string): void {
+            if (sessionLockScreen.locked)
+                return;
             const screens = Quickshell.screens;
             if (screens.length === 0)
                 return;
@@ -214,6 +261,11 @@ ShellRoot {
             if (moduleId === "thispc") {
                 panelHost.close();
                 Quickshell.execDetached(["/usr/bin/thunar", "computer:///"]);
+                return;
+            }
+            if (moduleId === "task-manager") {
+                panelHost.close();
+                sessionMaintenance.openTaskManager();
                 return;
             }
             if (!panelHost.isOpen || panelHost.entry.id !== moduleId || panelHost.targetScreen !== screen)
@@ -224,14 +276,59 @@ ShellRoot {
             panelHost.close();
         }
 
+        function toggleStartMenu(): void {
+            if (sessionLockScreen.locked)
+                return;
+            if (panelHost.isOpen && panelHost.entry?.id === "startmenu")
+                panelHost.close();
+            else
+                open("startmenu");
+        }
+
         function isOpen(): bool {
             return panelHost.isOpen;
+        }
+
+        function lock(): void {
+            sessionLockScreen.lock();
+        }
+
+        function isLocked(): bool {
+            return sessionLockScreen.isLocked();
         }
     }
 
     PanelHost {
         id: panelHost
         services: root.services
+        startMenuPosition: root.startMenuPosition
+    }
+
+    MaintenanceService {
+        id: sessionMaintenance
+        probeOnStart: false
+        offerMiseOnStart: root.loadedRevision !== "" && Boolean(Quickshell.env("SWAYSOCK"))
+    }
+
+    PackageWindow {
+        id: packageWindow
+        firewall: firewallWindow
+    }
+
+    ExeSavesWindow { id: exeSavesWindow }
+
+    FirewallWindow {
+        id: firewallWindow
+    }
+
+    LockScreen {
+        id: sessionLockScreen
+        focusedOutput: workspaceService.focusedOutput
+        wallpapers: powerLoader.item?.wallpapers ?? null
+        onLockRequested: {
+            panelHost.close();
+            firewallWindow.close();
+        }
     }
 
     Variants {
@@ -464,6 +561,27 @@ ShellRoot {
                 border.width: Theme.barBorderWidth
                 border.color: Theme.barBorder
 
+                Repeater {
+                    model: Theme.flatBar ? 0 : 2
+
+                    Item {
+                        required property int index
+                        x: index === 0 ? 0 : island.width - width
+                        width: Theme.barPadding
+                        height: island.height
+
+                        DragSource {
+                            controller: section.dragController
+                            moduleId: island.modelData[0].id
+                            groupItem: island
+                        }
+                        HoverHandler {
+                            enabled: section.dragController?.allowed === true
+                            cursorShape: section.dragController?.dragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                        }
+                    }
+                }
+
                 Row {
                     id: controls
 
@@ -481,6 +599,7 @@ ShellRoot {
 
                             required property var modelData
                             required property int index
+                            readonly property Item dragIsland: island
                             // Cumulative intent width of the islands before this one plus the
                             // modules of this island up to this one must fit in maxWidth. No
                             // module is exempt: if even the first does not fit it is hidden.

@@ -53,6 +53,13 @@ test('settings and action allowlists', () => {
     assert.equal(model.temperature(2499), 4500);
     assert.equal(model.brightnessArgs('../bad', 1), null);
     assert.equal(model.brightnessArgs('intel_backlight', 1).join('|'), '--device|intel_backlight|--min-value=1|set|5%+');
+    assert.equal(model.brightnessSetArgs('intel_backlight', 64.5).join('|'),
+        '--device|intel_backlight|--min-value=1|set|65%');
+    for (const value of [-1, 101, NaN, Infinity, '75', '1%;echo']) {
+        assert.equal(model.brightnessSetArgs('intel_backlight', value), null);
+    }
+    assert.equal(model.brightnessSetArgs('intel_backlight', 0).at(-1), '1%');
+    assert.equal(model.brightnessSetArgs('../bad', 70), null);
     assert.equal(model.powerCommand('reboot;id'), null);
     assert.equal(model.powerCommand('constructor'), null);
     for (const value of [2500, 6500, true, '4000;reboot']) {
@@ -145,4 +152,79 @@ test('Bluetooth runner rejection clears stage for polls, actions and chained que
     s.reply(0, f.show);
     assert.equal(s.busy, false);
     assert.ok(s.nextAttempt > Date.now());
+});
+
+test('battery plugged and critical state thresholds', () => {
+    const lowDischarging = model.battery({...f.battery, capacity: '14', status: 'Discharging'});
+    assert.equal(lowDischarging.plugged, false);
+    assert.equal(lowDischarging.critical, true);
+    const edgeDischarging = model.battery({...f.battery, capacity: '15', status: 'Discharging'});
+    assert.equal(edgeDischarging.critical, false);
+    for (const status of ['Charging', 'Not charging', 'Full']) {
+        const entry = model.battery({...f.battery, capacity: '10', status});
+        assert.equal(entry.plugged, true);
+        assert.equal(entry.critical, false);
+        assert.equal(model.batteryPlugged(entry), true);
+        assert.equal(model.batteryCritical(10, status, false), false);
+    }
+    assert.equal(model.batteryCritical(0, 'Discharging', false), true);
+    assert.equal(model.batteryCritical(14, 'Unknown', false), true);
+    assert.equal(model.batteryCritical(14, 'Discharging', true), false);
+    assert.equal(model.batteryCritical(15, 'Discharging', false), false);
+});
+
+test('power profiles parser, allowlist args, UI state and UPower mapping', () => {
+    const fullOutput = [
+        '  performance:',
+        '    CpuDriver:  amd_pstate',
+        '    Degraded:   no',
+        '',
+        '* balanced:',
+        '    CpuDriver:  amd_pstate',
+        '',
+        '  power-saver:',
+        '    CpuDriver:  amd_pstate',
+    ].join('\n');
+    const full = model.parsePowerProfiles(fullOutput);
+    assert.equal(full.active, 'balanced');
+    assert.equal(full.hasPerformance, true);
+    assert.deepEqual(Array.from(full.profiles), ['power-saver', 'balanced', 'performance']);
+
+    const noPerfOutput = '* power-saver:\n    Driver: placeholder\n\n  balanced:\n    Driver: placeholder\n';
+    const noPerf = model.parsePowerProfiles(noPerfOutput);
+    assert.equal(noPerf.active, 'power-saver');
+    assert.equal(noPerf.hasPerformance, false);
+    assert.deepEqual(Array.from(noPerf.profiles), ['power-saver', 'balanced']);
+
+    for (const bad of ['', 'Failed to communicate with daemon', '  balanced:\n  power-saver:\n'])
+        assert.equal(model.parsePowerProfiles(bad), null);
+
+    assert.deepEqual(Array.from(model.powerProfileArgs('balanced', full.profiles)), ['set', 'balanced']);
+    assert.deepEqual(Array.from(model.powerProfileArgs('performance', full.profiles)), ['set', 'performance']);
+    assert.equal(model.powerProfileArgs('performance', noPerf.profiles), null);
+    for (const bad of ['turbo', 'balanced;id', '$(reboot)', '', null])
+        assert.equal(model.powerProfileArgs(bad, full.profiles), null);
+
+    const absent = model.powerProfileState(null);
+    assert.equal(absent.available, false);
+    assert.equal(absent.items.length, 0);
+
+    const stateNoPerf = model.powerProfileState(noPerf);
+    assert.equal(stateNoPerf.available, true);
+    assert.equal(stateNoPerf.active, 'power-saver');
+    assert.equal(stateNoPerf.hasPerformance, false);
+    assert.equal(stateNoPerf.items.length, 3);
+    assert.equal(stateNoPerf.items[0].active, true);
+    assert.equal(stateNoPerf.items[2].id, 'performance');
+    assert.equal(stateNoPerf.items[2].available, false);
+
+    const fakeEnum = {PowerSaver: 0, Balanced: 1, Performance: 2};
+    assert.equal(model.upowerProfileName(0, fakeEnum), 'power-saver');
+    assert.equal(model.upowerProfileName(1, fakeEnum), 'balanced');
+    assert.equal(model.upowerProfileName(2, fakeEnum), 'performance');
+    assert.equal(model.upowerProfileName(99, fakeEnum), '');
+    assert.equal(model.upowerProfileValue('power-saver', fakeEnum), 0);
+    assert.equal(model.upowerProfileValue('balanced', fakeEnum), 1);
+    assert.equal(model.upowerProfileValue('performance', fakeEnum), 2);
+    assert.equal(model.upowerProfileValue('unknown', fakeEnum), null);
 });

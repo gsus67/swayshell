@@ -2,8 +2,10 @@
 
 from contextlib import contextmanager
 import configparser
+import fcntl
 import grp
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -21,12 +23,16 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from default_apps import RECOMMENDED, set_recommended
-from swayshell import shell_update
-from swayshell.config import configured_language, identifier, xdg_dir
+from default_apps import RECOMMENDED, set_recommended, xdg_environment
+import exe_handler
+import exe_thumbnail
+from webicons import CACHE_EXTENSIONS, bundled_icons, favicon, resolve_icons
+from swayshell import shell_update, vpn
+from swayshell.config import configured_language, identifier, load_json, xdg_dir
 from swayshell.i18n import confirm, t, using_language
-from swayshell.manifest import discover, plain_text
+from swayshell.manifest import MODULE_SOURCE_FILE, discover, plain_text
 from swayshell.system_information import show_system_information
+from swayshell.task_manager import palette_from_argument, run_btop
 
 
 SUDO = "/usr/bin/sudo"
@@ -43,20 +49,24 @@ FZF = "/usr/bin/fzf"
 LSPCI = "/usr/bin/lspci"
 FOOT = "/usr/bin/foot"
 BTOP = "/usr/bin/btop"
+TOP = "/usr/bin/top"
 SYSTEMD_RUN = "/usr/bin/systemd-run"
 ENV = "/usr/bin/env"
 FLATPAK = "/usr/bin/flatpak"
 THUNAR = "/usr/bin/thunar"
 CURL = "/usr/bin/curl"
 BASH = "/usr/bin/bash"
+MISE_COPR = "jdxcode/mise"
+MISE_COPR_REPO = "copr:copr.fedorainfracloud.org:jdxcode:mise"
 AUR_HELPERS = ("/usr/bin/paru", "/usr/bin/yay")
 GIT = "/usr/bin/git"
 MAKEPKG = "/usr/bin/makepkg"
-WEB_BROWSERS = ("/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome-stable",
+CHROMIUM_BROWSERS = ("/usr/bin/chromium", "/usr/bin/chromium-browser")
+WEB_BROWSERS = (*CHROMIUM_BROWSERS, "/usr/bin/google-chrome-stable",
                 "/usr/bin/google-chrome", "/usr/bin/google-chrome-beta", "/usr/bin/google-chrome-unstable",
                 "/usr/bin/brave-browser", "/usr/bin/brave", "/usr/bin/brave-browser-stable",
                 "/usr/bin/brave-browser-beta", "/usr/bin/brave-browser-nightly")
-WINE = "/usr/bin/wine"
+UMU = "/usr/bin/umu-run"
 LUTRIS = "/usr/bin/lutris"
 NPM = "/usr/bin/npm"
 ROOT = Path(__file__).resolve().parents[3]
@@ -95,6 +105,12 @@ ARCH_REMOVAL_PROTECTED = re.compile(
 )
 STEAM = "com.valvesoftware.Steam"
 PROTON_GE = f"{STEAM}.CompatibilityTool.Proton-GE"
+HEROIC = "com.heroicgameslauncher.hgl"
+HEROIC_REF = f"app/{HEROIC}//stable"
+LOCALSEND = "org.localsend.localsend_app"
+LOCALSEND_REF = f"app/{LOCALSEND}//stable"
+SOBER = "org.vinegarhq.Sober"
+SOBER_REF = f"app/{SOBER}//stable"
 BATTLENET = "lutris:battlenet"
 FLATHUB = "https://dl.flathub.org/repo"
 FLATPAK_SCOPES = ("--user", "--system")
@@ -112,14 +128,51 @@ MESSAGING = (
     ("Element", "im.riot.Riot"),
     ("WhatsApp", "https://web.whatsapp.com"),
 )
+CORSAIR_URL = "https://www.corsair.com/web-hub/index.html"
+HEROIC_URL = "https://heroicgameslauncher.com/"
+BATTLENET_URL = "https://lutris.net/games/icon/battlenet.png"
+STEAM_URL = "https://store.steampowered.com/"
+LUTRIS_URL = "https://lutris.net/"
+ROBLOX_URL = "https://www.roblox.com/"
+WINE_URL = "https://www.winehq.org/"
+FLATHUB_URL = "https://flathub.org/"
+AUR_URL = "https://aur.archlinux.org/"
+MISE_URL = "https://mise.jdx.dev/"
+MESA_URL = "https://www.mesa3d.org/"
+LOCALSEND_URL = "https://localsend.org/"
+CLOUD_GAMES = {
+    "xbox-cloud-gaming": "https://www.xbox.com/play",
+    "geforce-now": "https://play.geforcenow.com",
+}
+MESSAGING_URLS = {
+    "telegram": "https://telegram.org/",
+    "signal": "https://signal.org/",
+    "element": "https://element.io/",
+    "whatsapp": MESSAGING[-1][1],
+}
+CORSAIR_RULE_PATH = Path("/etc/udev/rules.d/70-swayshell-corsair.rules")
+CORSAIR_RULE = 'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1b1c", TAG+="uaccess"\n'
+PKEXEC = "/usr/bin/pkexec"
+UDEVADM = "/usr/bin/udevadm"
+INSTALL = "/usr/bin/install"
 CATALOG_ACTIONS = {
     "install-aur", "install-flatpak", "remove-flatpak", "install-web-apps", "remove-web-apps",
     "install-messaging", "remove-messaging", "install-flatpak-app",
 }
-PACKAGE_ACTIONS = {"install", "remove", "install-packages", "remove-user-packages", "remove-all-packages"}
+PACKAGE_ACTIONS = {"install", "remove", "install-packages", "remove-user-packages", "remove-all-packages", "remove-aur"}
 GAMING_PACKAGES = {"lutris": "lutris"}
-GAMING_FLATPAKS = {"steam": f"app/{STEAM}", "proton-ge": f"runtime/{PROTON_GE}//stable"}
-GAMING_ACTIONS = ("steam", "lutris", "battlenet", "run-exe", "proton-ge")
+GAMING_FLATHUB_APPS = {"heroic": HEROIC_REF, "roblox": SOBER_REF}
+GAMING_FLATPAKS = {"steam": f"app/{STEAM}", "proton-ge": f"runtime/{PROTON_GE}//stable", "roblox": SOBER_REF}
+GAMING_ACTIONS = ("steam", "lutris", "battlenet", "run-exe", "proton-ge", "corsair-hub", *CLOUD_GAMES, *GAMING_FLATHUB_APPS)
+FLOATING_GAMES = {"run-exe", "corsair-hub", *CLOUD_GAMES, *GAMING_FLATHUB_APPS}
+EXE_HANDLER_ACTIONS = {"register-run-exe", "unregister-run-exe"}
+EXE_COMPONENTS = {"umu", "exe-desktop"}
+FLOATING_LOCALSEND = {"localsend", "remove-localsend"}
+GAMING_WEB_APPS = {"corsair-hub": CORSAIR_URL, **CLOUD_GAMES}
+GAMING_REMOVABLE = (GAMING_PACKAGES.keys() | GAMING_FLATPAKS.keys() | GAMING_FLATHUB_APPS.keys()
+                    | GAMING_WEB_APPS.keys()) - {"proton-ge"}
+NATIVE_REMOVALS = {"remove-mise": "mise", "remove-umu-launcher": "umu-launcher", "remove-wine": "wine"}
+FLOATING_REMOVALS = {*NATIVE_REMOVALS, "remove-game", "remove-proton-ge", "remove-run-exe"}
 CORE_MODULES = {"startmenu", "workspaces", "power", "settings", "clock", "about", "quicksettings"}
 COMPONENTS = {
     "flatpak": (FLATPAK, "Flatpak", ("flatpak",)),
@@ -128,8 +181,13 @@ COMPONENTS = {
     "fastfetch": (FASTFETCH, "fastfetch", ("fastfetch",)),
     "fzf": (FZF, "fzf", ("fzf",)),
     "chromium": (WEB_BROWSERS[0], "Chromium", ("chromium",)),
+    "chromium-native": (CHROMIUM_BROWSERS[0], "Chromium", ("chromium",)),
     "fwupd": (FWUPDMGR, "fwupd", ("fwupd",)),
-    "wine": (WINE, "Wine", ("wine",)),
+    "wireguard": (vpn.WG, "WireGuard", ("wireguard-tools",)),
+    "umu": (UMU, "umu-launcher", ("umu-launcher",)),
+    "exe-desktop": (exe_handler.UPDATE_DATABASE, "desktop-file-utils + xdg-utils",
+                    ("desktop-file-utils", "xdg-utils")),
+    "icoutils": (exe_thumbnail.WRESTOOL, "icoutils + bubblewrap", ("icoutils", "bubblewrap")),
     "npm": (NPM, "npm", ("npm",)),
     "curl": (CURL, "curl", ("curl",)),
     "yay": (AUR_HELPERS[1], "yay", ("yay",)),
@@ -143,15 +201,66 @@ AI_TOOLS = {
     "codex": ("codex", "npm", "@openai/codex"),
     "hermes": ("hermes", "script", "https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh"),
     "chatgpt": ("chatgpt", "rpm", "https://persistent.oaistatic.com/codex-app-prod/linux/rpm/latest"),
+    "opencode": ("opencode", "npm", "opencode-ai"),
+    "pi": ("pi", "npm", "@earendil-works/pi-coding-agent"),
 }
+AI_URLS = {
+    "antigravity": "https://antigravity.google/",
+    "claude": "https://claude.ai/",
+    "grok": "https://x.ai/",
+    "codex": "https://developers.openai.com/codex/",
+    "hermes": "https://nousresearch.com/",
+    "chatgpt": "https://chatgpt.com/",
+    "opencode": "https://opencode.ai/",
+    "pi": "https://pi.dev/",
+}
+ICON_GROUPS = {
+    "gaming": {
+        "steam": STEAM_URL,
+        "lutris": LUTRIS_URL,
+        "battlenet": BATTLENET_URL,
+        "corsair-hub": CORSAIR_URL,
+        **CLOUD_GAMES,
+        "heroic": HEROIC_URL,
+        "roblox": ROBLOX_URL,
+    },
+    "ai": AI_URLS,
+    "messaging": MESSAGING_URLS,
+    "install": {
+        "install-flatpak": FLATHUB_URL,
+        "add-flathub": FLATHUB_URL,
+        "remove-flatpak": FLATHUB_URL,
+        "install-aur": AUR_URL,
+    },
+    "development": {
+        "install-mise": MISE_URL,
+        "update-mise": MISE_URL,
+        "localsend": LOCALSEND_URL,
+    },
+    "compatibility": {
+        "run-exe": WINE_URL,
+    },
+    "drivers": {
+        "mesa": MESA_URL,
+    },
+}
+ALL_WEB_ICON_URLS = {entry_id: url for group in ICON_GROUPS.values() for entry_id, url in group.items()}
 CHATGPT_ARCHITECTURES = {"x86_64", "aarch64"}
 CHATGPT_RPM_MAX_BYTES = 512 * 1024 * 1024
+AI_SCRIPT_MAX_BYTES = 1024 * 1024
 ACTIONS = {
     "install-component": "startmenu.install",
+    "install-package": "startmenu.install",
     "install-ai": "startmenu.ai",
+    "remove-ai": "startmenu.ai",
     "install-default": "startmenu.defaults",
+    "install-mise": "startmenu.mise",
+    "offer-mise": "startmenu.mise",
+    "update-mise": "startmenu.update_mise",
     "remove-gaming": "startmenu.gaming",
+    "remove-localsend": "startmenu.localsend",
     "remove-modules": "settings.modules",
+    "localsend": "startmenu.localsend",
     "add-flathub": "startmenu.add_flathub",
     "shell-update": "startmenu.update_shell",
     "system-upgrade": "startmenu.update_system",
@@ -162,6 +271,15 @@ ACTIONS = {
     "system-information": "startmenu.information",
     **{name: f"startmenu.game_{name.replace('-', '_')}" for name in GAMING_ACTIONS},
     **{action: f"startmenu.{action.split('-')[0]}" for action in PACKAGE_ACTIONS | CATALOG_ACTIONS},
+    "remove-aur": "startmenu.aur",
+    "remove-game": "startmenu.gaming",
+    "remove-mise": "startmenu.mise",
+    "remove-proton-ge": "startmenu.game_proton_ge",
+    "remove-run-exe": "startmenu.remove_run_exe",
+    "register-run-exe": "startmenu.register_run_exe",
+    "unregister-run-exe": "startmenu.unregister_run_exe",
+    "remove-umu-launcher": "startmenu.game_umu_launcher",
+    "remove-wine": "startmenu.remove_wine",
 }
 
 
@@ -228,11 +346,12 @@ def official_fedora_repo(config):
 
 
 def fedora_manager():
-    enabled = [config for config in fedora_repositories(DNF).values() if config.get("enabled") != "0"]
+    enabled = {name: config for name, config in fedora_repositories(DNF).items() if config.get("enabled") != "0"}
     if not enabled:
         return ""
-    if all(map(official_fedora_repo, enabled)):
-        return "fedora"
+    mise_copr = enabled.pop(MISE_COPR_REPO, None)
+    if enabled and all(map(official_fedora_repo, enabled.values())):
+        return "fedora-mise" if mise_copr is not None else "fedora"
     return "fedora-external"
 
 
@@ -293,17 +412,22 @@ def installed_checkout():
     return app if app.exists() or app.is_symlink() else Path(__file__).resolve().parents[3]
 
 
-def capabilities():
+def capabilities(*, include_removals=False):
     system = distribution()
     package_manager = manager()
+    exclude_mise_copr = package_manager == "fedora-mise"
+    if exclude_mise_copr:
+        package_manager = "fedora"
     gpus = parse_gpus(probe(LSPCI, "-mm", "-nn"))
     mesa = package_manager in {"fedora", "arch"} and any(vendor in {"1002", "8086"} for vendor, _ in gpus)
     foot = all(map(available, (FOOT, SYSTEMD_RUN)))
-    return {
+    flathub = flathub_scope()
+    data = {
         "distribution": system,
         "native_installer": system in {"arch", "fedora"},
         "aur_supported": system == "arch",
         "manager": package_manager,
+        "exclude_mise_copr": exclude_mise_copr,
         "upgrade_reason": {"arch-external": "startmenu.arch_external",
                            "fedora-external": "startmenu.fedora_external"}.get(package_manager, ""),
         "gpus": [name for _, name in gpus],
@@ -319,9 +443,10 @@ def capabilities():
         "fzf": available(FZF),
         "native_packages": package_context(False) is not None,
         "aur": bool(aur_helper()),
-        "flathub": bool(flathub_scope()),
+        "flathub": bool(flathub),
         "flatpak": available(FLATPAK),
-        "wine": available(WINE),
+        "umu": available(UMU),
+        "exe_handler": exe_handler.registered(),
         "lutris": available(LUTRIS),
         "thunar": available(THUNAR),
         "files_launch": available(SYSTEMD_RUN),
@@ -329,7 +454,60 @@ def capabilities():
         "recommended_apps": {role: {"name": name, "ids": ids} for role, (_, name, ids) in RECOMMENDED.items()},
         "ai": {name: ai_status(name) for name in AI_TOOLS},
         "web_browser": bool(web_browser()),
+        "whatsapp_id": web_app_id(MESSAGING[-1][1]),
+        "corsair_hub_id": web_app_id(CORSAIR_URL),
+        "gaming_web_ids": {action: web_app_id(url) for action, url in CLOUD_GAMES.items()},
+        "steam_icon": flatpak_app_icon(flathub, STEAM) if flathub else "",
+        "heroic": {"id": HEROIC, "icon": flatpak_app_icon(flathub, HEROIC) if flathub else ""},
+        "localsend": {"id": LOCALSEND, "icon": flatpak_app_icon(flathub, LOCALSEND) if flathub else ""},
+        "roblox": {"id": SOBER, "icon": flatpak_app_icon(flathub, SOBER) if flathub else ""},
+        "messaging_icons": {name.lower(): flatpak_app_icon(flathub, app_id)
+                            for name, app_id in MESSAGING if not valid_web_url(app_id)} if flathub else {},
+        "web_icons": cached_web_icons(),
     }
+    if include_removals:
+        data["removals"] = removal_inventory()
+    return data
+
+
+def packaged_web_icons(entry_ids, bundle=None):
+    # A custom bundle directory adds to the repository bundle instead of hiding it.
+    packaged = bundled_icons(entry_ids, bundle) if bundle is not None else {}
+    return {**bundled_icons([key for key in entry_ids if key not in packaged]), **packaged}
+
+
+def cached_web_icons(directory=None, bundle=None):
+    # Icons packaged in the repository win and never need the cache or the network.
+    packaged = packaged_web_icons(ALL_WEB_ICON_URLS, bundle)
+    pending = {key: url for key, url in ALL_WEB_ICON_URLS.items() if key not in packaged}
+    return {**resolve_icons(pending, curl=CURL, valid_url=valid_web_url, directory=directory,
+                            fetch=False, page_only=(CORSAIR_URL,)), **packaged}
+
+
+def fetch_web_icons(group, directory=None, bundle=None):
+    if group not in ICON_GROUPS:
+        return {}
+    packaged = packaged_web_icons(ICON_GROUPS[group], bundle)
+    pending = {key: url for key, url in ICON_GROUPS[group].items() if key not in packaged}
+    return {**resolve_icons(pending, curl=CURL, valid_url=valid_web_url, directory=directory,
+                            page_only=(CORSAIR_URL,)), **packaged}
+
+
+def mise_offer_marker():
+    return xdg_dir("XDG_STATE_HOME", ".local/state") / "mise-offered"
+
+
+def offer_mise():
+    if mise_binary():
+        return 0
+    marker = mise_offer_marker()
+    marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except FileExistsError:
+        return None
+    os.close(fd)
+    return install_mise()
 
 
 def command(action, value, caps):
@@ -343,15 +521,16 @@ def command(action, value, caps):
         return [SUDO, "--", FWUPDMGR, "update"]
 
     manager = caps.get("manager")
+    dnf_options = (*DNF_OPTIONS, f"--disable-repo={MISE_COPR_REPO}") if caps.get("exclude_mise_copr") else DNF_OPTIONS
     if action == "system-upgrade":
         if manager == "fedora":
-            return [SUDO, "--", DNF, *DNF_OPTIONS, "upgrade"]
+            return [SUDO, "--", DNF, *dnf_options, "upgrade"]
         if manager == "arch":
             return [SUDO, "--", PACMAN, "-Syu"]
     if action == "mesa" and caps.get("mesa"):
         if manager == "fedora":
             operation = "upgrade" if caps.get("mesa_installed") else "install"
-            return [SUDO, "--", DNF, *DNF_OPTIONS, operation, "mesa-dri-drivers"]
+            return [SUDO, "--", DNF, *dnf_options, "-y", operation, "mesa-dri-drivers"]
         if manager == "arch":
             return [SUDO, "--", PACMAN, "-Syu", "extra/mesa"]
     return None
@@ -387,6 +566,8 @@ def component_command(component):
     if not component_available(component) and available(SUDO) and (context := package_context(True)):
         if context[0] == PACMAN and component == "thunar":
             packages = ("thunar", *packages[1:])
+        if component == "wireguard" and not vpn.wireguard_supported():
+            packages += ("networkmanager" if context[0] == PACMAN else "NetworkManager",)
         return package_command(context, True, packages, packages, assume_yes=True)
     return None
 
@@ -396,6 +577,12 @@ def component_available(component):
         return bool(task_manager_binary())
     if component == "chromium":
         return bool(web_browser())
+    if component == "chromium-native":
+        return bool(web_browser(chromium_only=True))
+    if component == "icoutils":
+        return all(map(available, (exe_thumbnail.WRESTOOL, exe_thumbnail.ICOTOOL, exe_thumbnail.BWRAP)))
+    if component == "wireguard":
+        return available(vpn.WG) and vpn.wireguard_supported()
     binary, _, packages = COMPONENTS[component]
     return available(binary) and ("xdg-utils" not in packages or available("/usr/bin/xdg-mime"))
 
@@ -441,10 +628,12 @@ def query_commands(context, installing, *, user_only=False):
     return (PACMAN, "-Qeq" if user_only else "-Qq"), (PACMAN, "-Qi", "--")
 
 
-def package_names(context, installing, targets=(), *, user_only=False):
+def package_names(context, installing, targets=(), *, user_only=False, cache_only=False, report_omitted=True):
     listing, _ = query_commands(context, installing, user_only=user_only)
     backend = context[0]
     if backend == DNF5 and not user_only:
+        if cache_only:
+            listing = (DNF5, "--cacheonly", *listing[1:])
         if targets:
             listing += ("--", *targets)
         rows = (line.split() for line in probe(*listing, timeout=90).splitlines())
@@ -454,11 +643,16 @@ def package_names(context, installing, targets=(), *, user_only=False):
     else:
         names = probe(*listing, timeout=15).splitlines()
     names = set(names) - {""}
-    if not installing and not targets:
+    if report_omitted and not installing and not targets:
         omitted = sum(not PACKAGE_NAME.fullmatch(name) for name in names)
         if omitted:
             print(t("startmenu.packages_omitted", count=omitted), flush=True)
     return {name for name in names if valid_package(name, backend, installing)}
+
+
+def foreign_package_names():
+    return {name for name in probe(PACMAN, "-Qmq", timeout=15).splitlines()
+            if valid_package(name, PACMAN, False)}
 
 
 class ArchRemovalPreviewError(Exception):
@@ -540,34 +734,42 @@ def select_packages(context, installing, names):
     return pick_rows(args, ordered)
 
 
-def execute_packages(action):
+def execute_packages(action, targets=()):
     installing = action in {"install", "install-packages"}
-    if installing and (result := ensure_component("fzf")) != 0:
+    if installing and not targets and (result := ensure_component("fzf")) != 0:
         return result
     if not installing and not available(FZF):
         print(t("startmenu.fzf_missing"))
         return 1
     query_options = {"user_only": True} if action in {"remove", "remove-user-packages"} else {}
     context = package_context(installing)
+    if action == "remove-aur" and (not context or context[0] != PACMAN):
+        return 2
     if not context:
         print(t("startmenu.official_packages_unavailable" if installing else "startmenu.packages_unavailable"))
         return 1
     if not available(SUDO):
         print(t("startmenu.terminal_missing"))
         return 1
-    names = package_names(context, installing, **query_options)
+
+    def installed_candidates():
+        if action == "remove-aur":
+            return foreign_package_names()
+        return package_names(context, installing, targets, **query_options)
+
+    names = installed_candidates()
     if not names:
         print(t("startmenu.packages_unavailable"))
         return 1
-    targets = select_packages(context, installing, names)
+    targets = targets or select_packages(context, installing, names)
     if not targets:
         return None
-    args = package_command(context, installing, targets, names)
+    args = package_command(context, installing, targets, names, assume_yes=installing)
 
     def recheck():
         if package_context(installing) != context:
             return None
-        return package_command(context, installing, targets, package_names(context, installing, targets, **query_options))
+        return package_command(context, installing, targets, installed_candidates(), assume_yes=installing)
 
     source = ("startmenu.source_installed" if not installing else
               "startmenu.source_fedora" if context[0] == DNF5 else "startmenu.source_arch")
@@ -669,6 +871,22 @@ def flatpak_catalog(installing):
     return catalog
 
 
+def flatpak_icon_dirs(scope):
+    base = (xdg_dir("XDG_DATA_HOME", ".local/share").with_name("flatpak")
+            if scope == "--user" else Path("/var/lib/flatpak"))
+    icons = base / "appstream" / "flathub" / platform.machine() / "active" / "icons"
+    return (icons / "64x64", icons / "128x128")
+
+
+def flatpak_app_icon(scope, app_id):
+    for directory in flatpak_icon_dirs(scope):
+        for filename in (f"{app_id}.png", f"{app_id}.desktop.png"):
+            path = directory / filename
+            if not path.is_symlink() and path.is_file():
+                return path.as_uri()
+    return ""
+
+
 def flatpak_install_entries():
     scope = flathub_scope()
     if not scope:
@@ -676,6 +894,11 @@ def flatpak_install_entries():
     output = probe(FLATPAK, "remote-ls", scope, "--app", "--arch=" + platform.machine(),
                    "--columns=ref,name,description", "--", "flathub", timeout=60,
                    error_key="startmenu.flathub_query_failed")
+    cached = {}
+    for directory in flatpak_icon_dirs(scope):
+        for path in directory.glob("*.png"):
+            if not path.is_symlink() and path.is_file():
+                cached.setdefault(path.stem.removesuffix(".desktop"), path.as_uri())
     entries = {}
     for row in output.splitlines():
         fields = row.split("\t", 2)
@@ -690,6 +913,9 @@ def flatpak_install_entries():
             name = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", app_id.rsplit(".", 1)[-1]).replace("_", " ")
         summary = plain_text(fields[2], 140).strip() if len(fields) > 2 else ""
         entries[ref] = {"ref": ref, "name": name[:80], "summary": summary}
+        icon = cached.get(app_id) or cached.get(app_id.removesuffix(".desktop"))
+        if icon:
+            entries[ref]["icon"] = icon
     return dict(sorted(entries.items(), key=lambda item: (item[1]["name"].casefold(), item[0])))
 
 
@@ -700,14 +926,50 @@ def ensure_flathub():
     return execute("add-flathub", "")
 
 
-def install_flatpak_app(ref, entry):
+def flatpak_app_command(ref, scope):
+    return [FLATPAK, "install", scope, "--", "flathub", ref]
+
+
+def install_flatpak_app(ref, entry, *, warning=""):
     scope = flathub_scope()
     if not scope:
         raise CatalogError("startmenu.flathub_missing")
-    args = [FLATPAK, "install", scope, "--", "flathub", ref]
+    args = flatpak_app_command(ref, scope)
     source = "startmenu.source_flathub" if scope == "--user" else "startmenu.source_flathub_system"
     return confirm_command(args, f"{t(ACTIONS['install-flatpak-app'])} — {entry['name']}", source,
-                           lambda: args if flathub_scope() == scope else None)
+                           lambda: args if flathub_scope() == scope else None, warning=warning)
+
+
+def localsend_removal(scope):
+    if scope not in FLATPAK_SCOPES or not available(FLATPAK):
+        return None
+    if not probe(FLATPAK, "info", scope, "--show-ref", "--", LOCALSEND_REF):
+        return None
+    return [FLATPAK, "uninstall", scope, "--", LOCALSEND_REF]
+
+
+def execute_localsend_install():
+    return install_flatpak_app(LOCALSEND_REF, {"name": t("startmenu.localsend")},
+                               warning="startmenu.localsend_firewall_note")
+
+
+def execute_localsend_removal():
+    if not available(FLATPAK):
+        raise CatalogError("startmenu.flatpak_missing")
+    entries = {
+        f"{t('startmenu.localsend')} · {flatpak_scope_label(scope)}": (scope, args)
+        for scope in FLATPAK_SCOPES
+        if (args := localsend_removal(scope))
+    }
+    if not entries:
+        raise CatalogError("startmenu.localsend_not_installed")
+    label = next(iter(entries)) if len(entries) == 1 else pick_removal(entries)
+    if label is None:
+        return None
+    scope, args = entries[label]
+    source = "startmenu.source_flatpak_user" if scope == "--user" else "startmenu.source_flatpak_system"
+    return confirm_command(args, f"{t('startmenu.remove')} — {label}", source,
+                           lambda: localsend_removal(scope))
 
 
 def pick_flatpak():
@@ -741,13 +1003,48 @@ def valid_web_url(url):
     return len(host) <= 253 and all(HOST_LABEL.fullmatch(label) for label in host.split("."))
 
 
+def _is_public_ip(ip):
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return (ip.is_global and not ip.is_private and not ip.is_loopback and not ip.is_link_local
+            and not ip.is_multicast and not ip.is_reserved and not ip.is_unspecified)
+
+
+def valid_favicon_url(url):
+    if not valid_web_url(url):
+        return False
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").rstrip(".").lower()
+    if not host or host == "localhost" or host.endswith(".localhost"):
+        return False
+    try:
+        return _is_public_ip(ipaddress.ip_address(host))
+    except ValueError:
+        pass
+    try:
+        results = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    if not results:
+        return False
+    for _, _, _, _, sockaddr in results:
+        try:
+            ip = ipaddress.ip_address(sockaddr[0].split("%", 1)[0])
+        except ValueError:
+            return False
+        if not _is_public_ip(ip):
+            return False
+    return True
+
+
 def valid_web_name(name):
     return (0 < len(name) <= 80 and name == name.strip() and any(char.isalnum() for char in name)
             and all(char.isalnum() or char in " .,!&'()+_-" for char in name))
 
 
-def web_browser():
-    return next((browser for browser in WEB_BROWSERS if available(browser)), None)
+def web_browser(*, chromium_only=False):
+    browsers = CHROMIUM_BROWSERS if chromium_only else WEB_BROWSERS
+    return next((browser for browser in browsers if available(browser)), None)
 
 
 def web_app_id(url):
@@ -844,11 +1141,11 @@ def web_app_args(operation, *values):
     return ["/usr/bin/python3", "-B", str(Path(__file__).resolve()), "web-app", operation, "--", *values]
 
 
-def web_app_command(installing, name_or_id, url="", *, required=False):
+def web_app_command(installing, name_or_id, url="", *, required=False, chromium_only=False):
     if installing:
-        browser = web_browser()
+        browser = web_browser(chromium_only=True) if chromium_only else web_browser()
         if not browser:
-            issue = "startmenu.web_browser_missing"
+            issue = "startmenu.cloud_gaming_chromium" if chromium_only else "startmenu.web_browser_missing"
         elif not valid_web_name(name_or_id):
             issue = "startmenu.web_app_name_invalid"
         elif not valid_web_url(url):
@@ -874,22 +1171,43 @@ def web_app_mutation(arguments):
             if not (valid_web_name(name) and valid_web_url(url) and browser in WEB_BROWSERS and available(browser)):
                 return 2
             # Keep temporary-file creation and cleanup in the directory we checked.
+            extension, image = (favicon(CURL, url, valid_favicon_url, page_only=url == CORSAIR_URL)
+                                if available(CURL) else ("", b""))
+            app_id = web_app_id(url)
             with open_app_directory(directory, create=True) as fd, tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8", dir=f"/proc/self/fd/{fd}",
             ) as entry:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                if os.path.lexists(f"/proc/self/fd/{fd}/{app_id}"):
+                    raise FileExistsError(app_id)
+                icon_name = f".{app_id}{extension}"
+                icon_path = str(directory / icon_name)
+                icon = "web-browser"
+                if image and icon_path.isprintable() and "\\" not in icon_path:
+                    with tempfile.NamedTemporaryFile(dir=f"/proc/self/fd/{fd}") as icon_file:
+                        icon_file.write(image)
+                        icon_file.flush()
+                        (Path(f"/proc/self/fd/{fd}") / icon_name).unlink(missing_ok=True)
+                        os.link(Path(icon_file.name).name, icon_name, src_dir_fd=fd, dst_dir_fd=fd,
+                                follow_symlinks=False)
+                    icon = icon_path
                 # Desktop Exec field codes use %% for a literal percent. The URL allowlist excludes quote escapes.
                 exec_url = url.replace("%", "%%")
                 entry.write(f'[Desktop Entry]\nType=Application\nName={name}\nExec={browser} "--app={exec_url}"\n'
-                            f'Icon=web-browser\nTerminal=false\n{WEB_MARKER}=true\n{WEB_MARKER}URL={url}\n')
+                            f'Icon={icon}\nTerminal=false\n{WEB_MARKER}=true\n{WEB_MARKER}URL={url}\n')
                 entry.flush()
-                os.link(Path(entry.name).name, web_app_id(url), src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+                os.link(Path(entry.name).name, app_id, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
             return 0
         if len(arguments) == 3 and arguments[:2] == ["remove", "--"]:
             app_id = arguments[2]
             with open_app_directory(directory) as fd:
-                if fd is not None and read_web_app(fd, app_id):
-                    os.unlink(app_id, dir_fd=fd)
-                    return 0
+                if fd is not None:
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                    if read_web_app(fd, app_id):
+                        os.unlink(app_id, dir_fd=fd)
+                        for extension in CACHE_EXTENSIONS:
+                            (Path(f"/proc/self/fd/{fd}") / f".{app_id}{extension}").unlink(missing_ok=True)
+                        return 0
     except CatalogError as error:
         print(t(str(error)))
     except FileExistsError:
@@ -927,6 +1245,18 @@ def web_app_removals():
             for app_id, name in web_app_entries().items()}
 
 
+def install_web_app(action, name, url, *, warning="", chromium_only=False):
+    browser_options = {"chromium_only": True} if chromium_only else {}
+    if not web_browser(**browser_options):
+        print(t("startmenu.cloud_gaming_chromium" if chromium_only else "startmenu.web_browser_missing"), flush=True)
+        if (result := ensure_component("chromium-native" if chromium_only else "chromium")) != 0:
+            return result
+    args = web_app_command(True, name, url, required=True, **browser_options)
+    title = name if action in CLOUD_GAMES else f"{t(ACTIONS[action])} — {name}"
+    return confirm_command(args, title, "startmenu.source_web_apps",
+                           lambda: web_app_command(True, name, url, required=True, **browser_options), warning=warning)
+
+
 def execute_catalog(action, app=""):
     installing = action.startswith("install-")
     category = action.split("-", 1)[1]
@@ -948,26 +1278,24 @@ def execute_catalog(action, app=""):
         url = input(t("startmenu.web_url_prompt") + " ").strip()
         if not url:
             return None
-        args = web_app_command(True, name, url, required=True)
-        return confirm_command(args, f"{t(ACTIONS[action])} — {name}", "startmenu.source_web_apps",
-                               lambda: web_app_command(True, name, url, required=True))
+        return install_web_app(action, name, url)
+    if action == "install-messaging" and app == "whatsapp":
+        return install_web_app(action, *MESSAGING[-1])
     if action == "install-messaging" and app:
-        result = ensure_component("chromium") if app == "whatsapp" else ensure_flathub()
+        result = ensure_flathub()
         if result != 0:
             return result
     if (category == "flatpak" or (category == "messaging" and app and app != "whatsapp")) and not available(FLATPAK):
         print(t("startmenu.flatpak_missing"))
         return 1
     if category == "messaging" and installing:
-        if app == "whatsapp" and not web_browser():
-            raise CatalogError("startmenu.web_browser_missing")
         if app and app != "whatsapp" and not flathub_scope():
             raise CatalogError("startmenu.flathub_missing")
         if not app and not (available(FLATPAK) or web_browser()):
             raise CatalogError("startmenu.messaging_missing")
     if action == "install-aur" and (result := ensure_component("fzf")) != 0:
         return result
-    if not app and not available(FZF):
+    if installing and not app and not available(FZF):
         print(t("startmenu.fzf_missing"))
         return 1
     if category == "aur":
@@ -995,6 +1323,9 @@ def execute_catalog(action, app=""):
         return 1
     if app and len(entries) == 1:
         selected = list(entries)
+    elif not installing:
+        label = pick_removal(entries)
+        selected = [label] if label is not None else []
     else:
         if not available(FZF):
             raise CatalogError("startmenu.fzf_missing")
@@ -1036,20 +1367,21 @@ def task_manager_binary():
     return trusted_btop(BTOP) or trusted_btop(shutil.which("btop"))
 
 
-def execute_task_manager():
+def execute_task_manager(value=""):
+    try:
+        palette = palette_from_argument(value)
+    except ValueError:
+        return 2
     btop = task_manager_binary()
-    if not btop:
-        result = execute("install-component", "btop")
-        if result != 0:
-            return result
-        btop = task_manager_binary()
-        if not btop:
-            print(t("startmenu.maintenance_unavailable"))
-            return 1
-    return subprocess.run([btop], check=False).returncode  # noqa: S603 - btop runs as the session user
+    if btop:
+        return run_btop(btop, palette)
+    if available(TOP):
+        return subprocess.run([TOP], check=False).returncode  # noqa: S603 - fixed executable, no shell
+    print(t("startmenu.maintenance_unavailable"))
+    return 1
 
 
-def native_games(actions):
+def native_games(actions, *, cache_only):
     context = package_context(True)
     if not context or not available(SUDO):
         return {}
@@ -1058,7 +1390,7 @@ def native_games(actions):
     candidates = sorted(packages.values())
     if not candidates:
         return {}
-    names = package_names(context, True, candidates)
+    names = package_names(context, True, candidates, cache_only=cache_only)
     source = "startmenu.source_fedora" if fedora else "startmenu.source_arch"
     entries = {action: (args, source) for action, name in packages.items()
                if (args := package_command(context, True, [name], names))}
@@ -1076,11 +1408,16 @@ def gaming_catalog(action=None):
     catalog = dict.fromkeys((action,) if action else GAMING_ACTIONS)
     native = catalog.keys() & GAMING_PACKAGES.keys()
     if native:
-        catalog.update(native_games(native))
+        catalog.update(native_games(native, cache_only=action is None))
     if "battlenet" in catalog and available(LUTRIS):
         catalog["battlenet"] = ([LUTRIS, BATTLENET], "startmenu.source_lutris_battlenet")
-    if "run-exe" in catalog and available(WINE):
-        catalog["run-exe"] = ([WINE], "startmenu.source_wine")
+    if "run-exe" in catalog and available(UMU):
+        catalog["run-exe"] = ([str(exe_handler.RUN_EXE)], "startmenu.source_umu")
+    cloud = catalog.keys() & CLOUD_GAMES.keys()
+    if cloud and (browser := web_browser(chromium_only=True)):
+        for game in cloud:
+            catalog[game] = (web_app_args("create", t(ACTIONS[game]), CLOUD_GAMES[game], browser),
+                             "startmenu.source_web_apps")
     if not available(FLATPAK):
         return catalog
     if "steam" in catalog:
@@ -1095,6 +1432,11 @@ def gaming_catalog(action=None):
                 catalog["proton-ge"] = ([FLATPAK, "install", scope, "--", "flathub",
                                          GAMING_FLATPAKS["proton-ge"]], source)
                 break
+    flathub_apps = catalog.keys() & GAMING_FLATHUB_APPS.keys()
+    if flathub_apps and (scope := flathub_scope()):
+        source = "startmenu.source_flathub" if scope == "--user" else "startmenu.source_flathub_system"
+        for game in flathub_apps:
+            catalog[game] = (flatpak_app_command(GAMING_FLATHUB_APPS[game], scope), source)
     return catalog
 
 
@@ -1103,15 +1445,77 @@ def game_command(action, path):
     if entry and action == "run-exe":
         if not path.is_file() or path.suffix.lower() not in {".exe", ".msi"} or not str(path).isprintable():
             return None
-        arguments = ["msiexec", "/i"] if path.suffix.lower() == ".msi" else []
-        return [*entry[0], *arguments, str(path)], entry[1]
+        return [*entry[0], str(path)], entry[1]
     return entry
 
 
+def corsair_rule_present():
+    try:
+        info = CORSAIR_RULE_PATH.lstat()
+    except FileNotFoundError:
+        return False
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o644
+            or info.st_size != len(CORSAIR_RULE) or CORSAIR_RULE_PATH.read_bytes() != CORSAIR_RULE.encode()):
+        raise CatalogError("startmenu.corsair_rule_conflict")
+    return True
+
+
+def corsair_usb_devices():
+    for device in Path("/sys/bus/usb/devices").glob("*"):
+        try:
+            if (device / "idVendor").read_text(encoding="ascii").strip() == "1b1c":
+                yield str(device.resolve(strict=True))
+        except (OSError, UnicodeError):
+            continue
+
+
+def install_corsair_hub():
+    if not web_browser():
+        print(t("startmenu.web_browser_missing"), flush=True)
+        if (result := ensure_component("chromium")) != 0:
+            return result
+    name = t("startmenu.game_corsair_hub")
+    app = web_app_command(True, name, CORSAIR_URL, required=True)
+    present = corsair_rule_present()
+    if not all(map(available, (PKEXEC, INSTALL, UDEVADM))):
+        raise CatalogError("startmenu.corsair_udev_missing")
+    write = [PKEXEC, INSTALL, "-m", "0644", "--", "/dev/stdin", str(CORSAIR_RULE_PATH)]
+    reload_rules = [PKEXEC, UDEVADM, "control", "--reload-rules"]
+    triggers = [[PKEXEC, UDEVADM, "trigger", "--action=add", "--subsystem-match=hidraw", "--parent-match=" + device]
+                for device in sorted(set(corsair_usb_devices()))]
+    commands = ([write] if not present else []) + [reload_rules, *triggers, app]
+    print(t("startmenu.corsair_warning"))
+    print(CORSAIR_RULE.rstrip())
+    for args in commands:
+        print(t("startmenu.terminal_command", command=shlex.join(args)))
+    if not confirm("startmenu.terminal_confirm"):
+        return None
+    if corsair_rule_present() != present or web_app_command(True, name, CORSAIR_URL, required=True) != app:
+        return 1
+    for args in commands:
+        result = subprocess.run(  # noqa: S603 - fixed system executables, scoped sysfs paths and validated web app
+            args, check=False, **({"input": CORSAIR_RULE.encode(), "stdout": subprocess.DEVNULL} if args == write else {}),
+        )
+        if result.returncode:
+            return result.returncode
+    return 0
+
+
 def execute_game(action):
+    if action == "corsair-hub":
+        return install_corsair_hub()
+    if action in CLOUD_GAMES:
+        return install_web_app(action, t(ACTIONS[action]), CLOUD_GAMES[action],
+                               warning="startmenu.cloud_gaming_compatibility", chromium_only=True)
+    if action in GAMING_FLATHUB_APPS:
+        warning = "startmenu.roblox_warning" if action == "roblox" else ""
+        return install_flatpak_app(GAMING_FLATHUB_APPS[action], {"name": t(ACTIONS[action])}, warning=warning)
     path = None
     if action == "run-exe":
-        if (result := ensure_component("wine")) != 0:
+        for component in ("umu", "icoutils"):
+            if (result := ensure_component(component)) != 0:
+                return result
+        if not exe_thumbnail.registered() and (result := configure_exe_thumbnail(True)) != 0:
             return result
         if (result := ensure_component("fzf")) != 0:
             return result
@@ -1145,31 +1549,80 @@ def execute_game(action):
                            warning=warning, extra_confirm=action == "proton-ge")
 
 
+def configure_exe_thumbnail(enable):
+    action = "install" if enable else "remove"
+    args = [sys.executable, "-IB", str(Path(exe_thumbnail.__file__).resolve()), action]
+    return confirm_command(args, t(f"exe_thumbnail.{action}"), "startmenu.source_local",
+                           lambda: args if exe_thumbnail.registered() != enable else None)
+
+
+def configure_exe_handler(enable):
+    env = xdg_environment()
+    current = None
+    _, desktop = exe_handler.paths()
+    if enable:
+        for component in ("umu", "exe-desktop"):
+            if (result := ensure_component(component)) != 0:
+                return result
+        current = exe_handler.current_defaults(env)
+        print(t("startmenu.exe_handler_register_detail"))
+        for args in exe_handler.commands(desktop):
+            print(t("startmenu.terminal_command", command=shlex.join(args)))
+        other = {mime: name for mime, name in current.items() if name and name != exe_handler.DESKTOP_ID}
+        for mime, name in other.items():
+            print(f"{mime}: {plain_text(name, 255)}")
+        prompt = "startmenu.exe_handler_replace" if other else "startmenu.terminal_confirm"
+    else:
+        print(t("startmenu.exe_handler_remove_detail"))
+        prompt = "startmenu.terminal_confirm"
+    if not confirm(prompt):
+        return None
+    try:
+        exe_handler.configure(enable, env, expected=current)
+    except FileExistsError:
+        print(t("startmenu.exe_handler_conflict"))
+        return 1
+    return 0
+
+
 def gaming_removal(action, scope=""):
-    if action in GAMING_FLATPAKS:
-        if scope not in FLATPAK_SCOPES or (action == "steam" and scope != "--user") or not available(FLATPAK):
+    if action in GAMING_WEB_APPS:
+        return web_app_command(False, web_app_id(GAMING_WEB_APPS[action]))
+    if ref := GAMING_FLATPAKS.get(action) or GAMING_FLATHUB_APPS.get(action):
+        if scope not in FLATPAK_SCOPES or not available(FLATPAK):
             return None
-        ref = GAMING_FLATPAKS[action]
         if not probe(FLATPAK, "info", scope, "--show-ref", "--", ref):
             return None
         return [FLATPAK, "uninstall", scope, "--", ref]
-    if action in GAMING_PACKAGES and available(SUDO) and (context := package_context(False)):
-        targets = [GAMING_PACKAGES[action]]
-        return package_command(context, False, targets, package_names(context, False, targets), keep_dependencies=True)
+    if action in GAMING_PACKAGES:
+        return native_removal(GAMING_PACKAGES[action])
     return None
 
 
-def execute_gaming_removal():
-    choices = [(action, "", t(ACTIONS[action])) for action in GAMING_PACKAGES]
-    choices += [(action, scope, f"{t(ACTIONS[action])} · {flatpak_scope_label(scope)}")
-                for action in GAMING_FLATPAKS for scope in FLATPAK_SCOPES]
+def native_removal(package):
+    context = package_context(False)
+    if not context or not available(SUDO):
+        return None
+    targets = [package]
+    return package_command(context, False, targets, package_names(context, False, targets), keep_dependencies=True)
+
+
+def execute_gaming_removal(game=""):
+    actions = (game,) if game else (*GAMING_PACKAGES, *GAMING_FLATPAKS)
+    choices = [(action, scope, f"{t(ACTIONS[action])} · {flatpak_scope_label(scope)}" if scope else t(ACTIONS[action]))
+               for action in actions
+               for scope in (FLATPAK_SCOPES if action in GAMING_FLATPAKS or action in GAMING_FLATHUB_APPS else ("",))]
     entries = {label: (action, scope, args) for action, scope, label in choices
                if (args := gaming_removal(action, scope))}
-    label = pick_removal(entries)
+    if not game and exe_thumbnail.registered():
+        entries[t("startmenu.game_run_exe")] = ("run-exe", "", ())
+    label = next(iter(entries)) if game and len(entries) == 1 else pick_removal(entries)
     if label is None:
         return None
     action, scope, args = entries[label]
-    source = "startmenu.source_installed"
+    if action == "run-exe":
+        return configure_exe_thumbnail(False)
+    source = "startmenu.source_web_apps" if action in GAMING_WEB_APPS else "startmenu.source_installed"
     if scope:
         source = "startmenu.source_flatpak_user" if scope == "--user" else "startmenu.source_flatpak_system"
     return confirm_command(args, f"{t('startmenu.remove')} — {label}", source,
@@ -1193,8 +1646,18 @@ def pick_removal(entries):
 def removable_modules(directory):
     bundled, _ = discover(ROOT / "shell/modules")
     modules, _ = discover(ROOT / "shell/modules", directory)
+    try:
+        overrides = load_json(directory.parent / "config.json").get("modules", {})
+    except (AttributeError, OSError, ValueError):
+        overrides = {}
     return {f"{t(module.get('nameKey', ''), default=module['name'])} · {name}": (name, name in bundled)
-            for name, module in modules.items() if name not in CORE_MODULES}
+            for name, module in modules.items() if name not in CORE_MODULES
+            and (name not in bundled or bundled_module_enabled(name, module, overrides))}
+
+
+def bundled_module_enabled(name, module, overrides):
+    override = overrides.get(name) if isinstance(overrides, dict) else None
+    return override.get("enabled", module["defaultEnabled"]) if isinstance(override, dict) else module["defaultEnabled"]
 
 
 def module_command(*args):
@@ -1242,16 +1705,11 @@ def execute_module_removal():
     if label is None:
         return None
     name, bundled = entries[label]
-    if bundled:
-        args = module_command("disable", "--", name)
-        return confirm_command(args, label, "startmenu.source_local",
-                               lambda: args if removable_modules(directory).get(label) == entries[label] else None,
-                               warning="startmenu.module_disable_detail")
-    if not confirm("startmenu.module_remove_confirm", name=label):
-        return None
-    if removable_modules(directory).get(label) != entries[label]:
-        raise CatalogError("startmenu.module_unavailable")
-    return archive_module(directory, name)
+    args = (module_command("disable", "--", name) if bundled else
+            ["/usr/bin/python3", "-B", str(Path(__file__).resolve()), "module-archive", "--", name])
+    return confirm_command(args, label, "startmenu.source_local",
+                           lambda: args if removable_modules(directory).get(label) == entries[label] else None,
+                           warning="startmenu.module_disable_detail" if bundled else "startmenu.module_archive_detail")
 
 
 def refresh_timezone(zone):
@@ -1353,6 +1811,13 @@ def install_chatgpt_rpm(args, target):
                     print(t("startmenu.maintenance_exec_failed"))
                     return info.returncode
                 print("".join(char if char.isprintable() or char in "\n\t" else "?" for char in info.stdout))
+                signature = subprocess.run(  # noqa: S603 - fixed RPM signature check on opened package
+                    [RPM, "-K", f"/proc/self/fd/{fd}"], pass_fds=(fd,),
+                    capture_output=True, text=True, errors="replace", timeout=15, check=False,
+                )
+                sig_output = (signature.stdout or signature.stderr).strip()
+                if sig_output:
+                    print("".join(char if char.isprintable() or char in "\n\t" else "?" for char in sig_output))
 
             print(t("startmenu.ai_package_install"))
             if not confirm_ai_install("chatgpt"):
@@ -1365,6 +1830,42 @@ def install_chatgpt_rpm(args, target):
             return subprocess.run(  # noqa: S603 - confirmed RPM in private directory
                 [SUDO, "--", DNF5, "install", str(path)], check=False,
             ).returncode
+
+
+def install_ai_script(name, args):
+    with tempfile.TemporaryDirectory(prefix="swayshell-ai-") as directory:
+        os.chmod(directory, 0o700)
+        fd, raw_path = tempfile.mkstemp(prefix=f"{name}-", suffix=".sh", dir=directory)
+        path = Path(raw_path)
+        try:
+            with os.fdopen(fd, "w+b") as script:
+                os.fchmod(script.fileno(), 0o600)
+                result = subprocess.run(args, stdout=script, check=False)  # noqa: S603 - fixed HTTPS URL
+                if result.returncode:
+                    return result.returncode
+                script.flush()
+                verified = os.fstat(script.fileno())
+                if not stat.S_ISREG(verified.st_mode) or not 0 < verified.st_size <= AI_SCRIPT_MAX_BYTES:
+                    print(t("startmenu.maintenance_exec_failed"))
+                    return 1
+                script.seek(0)
+                digest = hashlib.file_digest(script, "sha256").hexdigest()
+            print(t("startmenu.ai_script_path", path=str(path)))
+            print(f"SHA-256: {digest}")
+            print(t("startmenu.terminal_command", command=shlex.join([BASH, str(path)])))
+            if not confirm_ai_install(name):
+                return None
+            current = path.lstat()
+            if (not stat.S_ISREG(current.st_mode) or not os.path.samestat(verified, current)
+                    or verified.st_ctime_ns != current.st_ctime_ns):
+                print(t("startmenu.maintenance_exec_failed"))
+                return 1
+            result = subprocess.run([BASH, str(path)], check=False)  # noqa: S603 - confirmed script in private directory
+            if result.returncode == 0 and name == "hermes":
+                print(t("startmenu.ai_hermes_desktop"))
+            return result.returncode
+        finally:
+            path.unlink(missing_ok=True)
 
 
 def execute_ai(name):
@@ -1398,23 +1899,237 @@ def execute_ai(name):
     else:
         if installer == "rpm":
             target = f"{target}/{name}.{os.uname().machine}.rpm"
-        args = [CURL, "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", target]
+        args = [CURL, "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--", target]
         print(t("startmenu.ai_script_source", url=target))
         if installer == "rpm":
             args[2:2] = ["--max-time", "300", "--max-filesize", str(CHATGPT_RPM_MAX_BYTES)]
             return install_chatgpt_rpm(args, target)
+        args[2:2] = ["--max-time", "60", "--max-filesize", str(AI_SCRIPT_MAX_BYTES)]
+        return install_ai_script(name, args)
     if not confirm_ai_install(name):
         return None
 
-    if installer == "npm":
-        return subprocess.run(args, check=False).returncode  # noqa: S603 - fixed npm package, session user
+    return subprocess.run(args, check=False).returncode  # noqa: S603 - fixed npm package, session user
 
-    command = [BASH, "-o", "pipefail", "-c", 'bash_path=$1; shift; "$@" | "$bash_path"',
-               "swayshell-ai", BASH, *args]
-    result = subprocess.run(command, check=False)  # noqa: S603 - fixed shell program and allowlisted arguments
-    if result.returncode == 0 and name == "hermes":
-        print(t("startmenu.ai_hermes_desktop"))
-    return result.returncode
+
+def ai_removal_command(name):
+    entry = AI_TOOLS.get(name)
+    if not entry or entry[1] != "npm":
+        return None
+    tool_bin, _, target = entry
+    if not available(Path.home() / ".local/bin" / tool_bin):
+        return None
+    npm = npm_binary()
+    if not npm:
+        return None
+    return [npm, "uninstall", "-g", "--ignore-scripts", "--prefix", str(Path.home() / ".local"), target]
+
+
+def execute_ai_removal(name):
+    entry = AI_TOOLS.get(name)
+    if not entry or entry[1] != "npm":
+        return 2
+    if sys.stdin is None or not sys.stdin.isatty():
+        return None
+    if not all(map(available, (FOOT, SYSTEMD_RUN))):
+        print(t("startmenu.foot_missing"))
+        return 1
+    tool_bin, _, _ = entry
+    if not available(Path.home() / ".local/bin" / tool_bin):
+        print(t("startmenu.ai_not_installed", name=t(f"startmenu.ai_{name}")))
+        return 1
+    if not npm_binary():
+        print(t("startmenu.ai_npm_missing"))
+        return 1
+    args = ai_removal_command(name)
+    label = f"{t('startmenu.remove')} — {t(f'startmenu.ai_{name}')}"
+    return confirm_command(args, label, "startmenu.source_local", lambda: ai_removal_command(name))
+
+
+def mise_binary():
+    found = shutil.which("mise") or ""
+    if found and found.isprintable() and available(found):
+        return str(Path(found).absolute())
+    local = Path.home() / ".local/bin/mise"
+    return str(local) if available(local) else None
+
+
+def install_mise():
+    context = package_context(True)
+    if not context or not available(SUDO):
+        print(t("startmenu.mise_package_unavailable"))
+        return 1
+    targets = ("mise",)
+    if context[0] == PACMAN:
+        def args():
+            if package_context(True) == context:
+                return package_command(context, True, targets, targets, assume_yes=True)
+
+        return confirm_command(args(), "mise", "startmenu.source_arch", args, install=True)
+
+    def copr_enabled():
+        return fedora_repositories(DNF5).get(MISE_COPR_REPO, {}).get("enabled") == "1"
+
+    enable = [SUDO, "--", DNF5, "-y", "copr", "enable", MISE_COPR]
+    if not copr_enabled():
+        result = confirm_command(enable, t("startmenu.mise_enable_copr"), "startmenu.source_mise_copr",
+                                 lambda: enable if package_context(True) == context else None,
+                                 warning="startmenu.mise_copr_warning")
+        if result != 0:
+            return result
+
+    def args():
+        if package_context(True) != context or not copr_enabled():
+            return None
+        return [SUDO, "--", DNF5, *DNF_OPTIONS, "--repo=" + ",".join((*context[1], MISE_COPR_REPO)),
+                f"--setopt={MISE_COPR_REPO}.pkg_gpgcheck=True", f"--setopt={MISE_COPR_REPO}.sslverify=True",
+                "--exclude=kernel,kernel-*",
+                "-y", "install", "--", "mise"]
+
+    return confirm_command(args(), "mise", "startmenu.source_mise_copr", args, install=True)
+
+
+def npm_binary():
+    found = shutil.which("npm") or ""
+    if found and found.isprintable() and available(found):
+        return str(Path(found).absolute())
+    return None
+
+
+def has_git_modules():
+    modules_dir = xdg_dir("XDG_CONFIG_HOME", ".config") / "modules"
+    try:
+        if modules_dir.is_symlink() or not modules_dir.is_dir():
+            return False
+        return any(
+            not entry.name.startswith(".") and not entry.is_symlink() and entry.is_dir()
+            and os.path.lexists(entry / MODULE_SOURCE_FILE)
+            for entry in modules_dir.iterdir()
+        )
+    except OSError:
+        return False
+
+
+def tool_update_steps():
+    steps = []
+    binary = mise_binary()
+    if binary:
+        if binary != "/usr/bin/mise":
+            steps.append(("mise", [binary, "self-update", "--yes"]))
+        steps.append(("mise", [binary, "upgrade"]))
+    if available(FLATPAK):
+        for scope in FLATPAK_SCOPES:
+            if probe(FLATPAK, "list", scope, "--app", "--columns=ref").strip():
+                steps.append((
+                    f"Flatpak ({flatpak_scope_label(scope)})",
+                    [FLATPAK, "update", scope, "-y"],
+                ))
+        for scope in FLATPAK_SCOPES:
+            if probe(FLATPAK, "info", scope, "--show-ref", "--", GAMING_FLATPAKS["proton-ge"]).strip():
+                steps.append((
+                    f"Proton-GE ({flatpak_scope_label(scope)})",
+                    [FLATPAK, "update", scope, "-y", "--", GAMING_FLATPAKS["proton-ge"]],
+                ))
+    npm = npm_binary()
+    if npm:
+        prefix = str(Path.home() / ".local")
+        for name, (tool_bin, installer, target) in AI_TOOLS.items():
+            if installer == "npm" and available(Path.home() / ".local/bin" / tool_bin):
+                steps.append((
+                    t(f"startmenu.ai_{name}"),
+                    [npm, "install", "-g", "--ignore-scripts", "--include=optional", "--prefix",
+                     prefix, f"{target}@latest"],
+                ))
+    helper = aur_helper()
+    if helper and available(PACMAN) and probe(PACMAN, "-Qmq").strip():
+        steps.append(("AUR", [helper, "-Sua"]))
+    if has_git_modules():
+        steps.append((t("startmenu.tools_git_modules"), module_command("module", "update")))
+    return steps
+
+
+def execute_tools_update():
+    steps = tool_update_steps()
+    if not steps:
+        print(t("startmenu.tools_none_installed"))
+        return 0
+
+    home = Path.home()
+    binary = mise_binary()
+    if binary:
+        preview_status = 0
+        for subcommand in ("ls", "outdated"):
+            args = [binary, subcommand]
+            print(t("startmenu.terminal_command", command=shlex.join(args)), flush=True)
+            result = subprocess.run(args, cwd=home, check=False)  # noqa: S603 - detected mise and fixed subcommand
+            preview_status = preview_status or result.returncode
+        if preview_status:
+            return preview_status
+
+    print(t("startmenu.terminal_action", action=t("startmenu.update_mise")))
+    for label, args in steps:
+        print(t("startmenu.tools_step", tool=plain_text(label, 120), command=shlex.join(args)))
+    if any(label == "AUR" for label, _ in steps):
+        print(t("startmenu.aur_warning"))
+    if not confirm("startmenu.terminal_confirm"):
+        return None
+    if tool_update_steps() != steps:
+        print(t("startmenu.maintenance_unavailable"))
+        return 1
+    status = 0
+    for _, args in steps:
+        result = subprocess.run(args, cwd=home, check=False)  # noqa: S603 - confirmed fixed update arguments
+        status = status or result.returncode
+    return status
+
+
+def execute_mise(action):
+    if action == "update-mise":
+        return execute_tools_update()
+    binary = mise_binary()
+    if not binary:
+        return install_mise()
+    print(t("startmenu.mise_installed"))
+    return 0
+
+
+def removal_inventory():
+    context = package_context(False)
+    installed = package_names(context, False, report_omitted=False) if context else set()
+    explicit = package_names(context, False, user_only=True, report_omitted=False) if installed else set()
+    flatpaks = flatpak_catalog(False)
+    refs = set()
+    for scope, ref in flatpaks:
+        if scope in FLATPAK_SCOPES:
+            kind, app_id, _, branch = ref.split("/")
+            refs.update((f"{kind}/{app_id}", f"{kind}/{app_id}//{branch}"))
+    try:
+        web_apps = web_app_entries()
+    except (CatalogError, OSError):
+        web_apps = {}
+    messaging_ids = {ref.split("/")[1] for _, ref in flatpaks} | web_apps.keys()
+    games = {action for action, package in GAMING_PACKAGES.items() if package in installed}
+    games.update(action for action, ref in (GAMING_FLATPAKS | GAMING_FLATHUB_APPS).items()
+                 if action in GAMING_REMOVABLE and ref in refs)
+    games.update(action for action, url in GAMING_WEB_APPS.items() if web_app_id(url) in web_apps)
+    return {
+        "packages": bool(installed),
+        "user_packages": bool(explicit),
+        "aur": bool(context and context[0] == PACMAN and foreign_package_names()),
+        "web_apps": bool(web_apps),
+        "flatpak": bool(flatpaks),
+        "messaging": [name.lower() for name, target in MESSAGING
+                      if (web_app_id(target) if valid_web_url(target) else target) in messaging_ids],
+        "gaming": sorted(games),
+        "proton_ge": any(gaming_removal("proton-ge", scope) for scope in FLATPAK_SCOPES),
+        "run_exe": exe_thumbnail.registered(),
+        "wine": NATIVE_REMOVALS["remove-wine"] in installed,
+        "umu_launcher": NATIVE_REMOVALS["remove-umu-launcher"] in installed,
+        "ai": [name for name in AI_TOOLS if ai_removal_command(name)],
+        "mise": NATIVE_REMOVALS["remove-mise"] in installed,
+        "localsend": any(localsend_removal(scope) for scope in FLATPAK_SCOPES),
+        "modules": bool(removable_modules(xdg_dir("XDG_CONFIG_HOME", ".config") / "modules")),
+    }
 
 
 def execute(action, value):
@@ -1423,11 +2138,16 @@ def execute(action, value):
     if action == "shell-update":
         return 2 if value else shell_update.update(installed_checkout())
     if action in {"install-component", "install-default", "remove-modules", "remove-gaming", "add-flathub", "task-manager",
+                  *FLOATING_LOCALSEND, *FLOATING_REMOVALS, *EXE_HANDLER_ACTIONS,
                   *PACKAGE_ACTIONS, *CATALOG_ACTIONS, *GAMING_ACTIONS}:
         try:
+            if action == "remove-game":
+                return execute_gaming_removal(value) if value in GAMING_REMOVABLE else 2
             if action == "install-component":
                 if value not in COMPONENTS:
                     return 2
+                if value in EXE_COMPONENTS:
+                    return ensure_component(value)
                 context = package_context(True)
                 source = package_source(context) if context else "startmenu.source_local"
                 return confirm_command(component_command(value), COMPONENTS[value][1], source,
@@ -1459,13 +2179,32 @@ def execute(action, value):
                 if len(value) > 512 or ".." in value or not FLATPAK_REF.fullmatch(value):
                     return 2
                 return execute_catalog(action, value)
+            if action == "install-package":
+                targets = value.split()
+                if not 0 < len(targets) <= 100 or not all(PACKAGE_NAME.fullmatch(name) for name in targets):
+                    return 2
+                return execute_packages("install-packages", targets)
+            if action == "task-manager":
+                return execute_task_manager(value)
             if value and (action not in {"install-messaging", "remove-messaging"}
                           or value not in {name.lower() for name, _ in MESSAGING}):
                 return 2
-            if action == "task-manager":
-                return execute_task_manager()
+            if action == "localsend":
+                return execute_localsend_install()
+            if action == "remove-localsend":
+                return execute_localsend_removal()
             if action == "remove-gaming":
                 return execute_gaming_removal()
+            if action == "remove-proton-ge":
+                return execute_gaming_removal("proton-ge")
+            if action == "remove-run-exe":
+                return configure_exe_thumbnail(False) if exe_thumbnail.registered() else 1
+            if action in EXE_HANDLER_ACTIONS:
+                return configure_exe_handler(action == "register-run-exe")
+            if action in NATIVE_REMOVALS:
+                package = NATIVE_REMOVALS[action]
+                return confirm_command(native_removal(package), t(ACTIONS[action]), "startmenu.source_installed",
+                                       lambda: native_removal(package))
             if action == "remove-modules":
                 return execute_module_removal()
             if action in PACKAGE_ACTIONS:
@@ -1490,7 +2229,9 @@ def execute(action, value):
         DNF: "startmenu.source_fedora", PACMAN: "startmenu.source_arch",
         FWUPDMGR: "startmenu.source_firmware", TIMEDATECTL: "startmenu.source_local",
     }[args[2]] if args else ""
+    warning = "startmenu.mesa_arch_warning" if action == "mesa" and args and args[2] == PACMAN else ""
     return confirm_command(args, label, source, lambda: command(action, value, capabilities()),
+                           warning=warning,
                            on_success=(lambda: refresh_timezone(value)) if action == "timezone" else None)
 
 
@@ -1518,8 +2259,13 @@ def main(arguments):
         context = package_context(True)
         return 0 if context and context[0] == PACMAN else 1
     if arguments == ["probe"]:
-        print(json.dumps(capabilities()))
+        print(json.dumps(capabilities(include_removals=True)))
         return 0
+    if len(arguments) == 2 and arguments[0] == "web-icons" and arguments[1] in ICON_GROUPS:
+        print(json.dumps(fetch_web_icons(arguments[1])))
+        return 0
+    if arguments == ["mise-pending"]:
+        return 0 if not mise_binary() and not os.path.lexists(mise_offer_marker()) else 1
     if arguments == ["gaming"]:
         games = {name: bool(entry) for name, entry in gaming_catalog().items()}
         scopes = steam_scopes()
@@ -1533,8 +2279,26 @@ def main(arguments):
         except CatalogError:
             return 1
         return 0
+    if arguments == ["native-packages"]:
+        context = package_context(True)
+        if context is None:
+            return 1
+        names = sorted(package_names(context, True), key=lambda name: (name.casefold(), name))
+        print(json.dumps([{"ref": name, "name": name} for name in names]))
+        return 0
     if arguments[:1] == ["web-app"]:
         return web_app_mutation(arguments[1:])
+    if len(arguments) == 3 and arguments[:2] == ["module-archive", "--"] and os.geteuid() != 0:
+        directory = xdg_dir("XDG_CONFIG_HOME", ".config") / "modules"
+        name = arguments[2]
+        if (name, False) in removable_modules(directory).values():
+            with using_language(configured_language()):
+                try:
+                    return archive_module(directory, name)
+                except (OSError, CatalogError, subprocess.SubprocessError, ValueError):
+                    print(t("startmenu.module_unavailable"))
+                    return 1
+        return 2
     if len(arguments) == 4 and arguments[0] in {"run", "run-floating"} and arguments[2] in ACTIONS:
         if os.geteuid() == 0:
             return 1
@@ -1543,6 +2307,33 @@ def main(arguments):
             try:
                 if action == "install-ai":
                     result = execute_ai(value) if entrypoint == "run-floating" and has_foot_parent() else None
+                elif action == "remove-ai":
+                    if (entrypoint != "run-floating" or not sys.stdin.isatty() or not has_foot_parent()
+                            or value not in AI_TOOLS or AI_TOOLS[value][1] != "npm"):
+                        return 2
+                    result = execute_ai_removal(value)
+                elif action == "install-component" and value in {"wireguard", *EXE_COMPONENTS}:
+                    if entrypoint != "run-floating" or not sys.stdin.isatty() or not has_foot_parent():
+                        return 2
+                    result = execute(action, value)
+                elif action in FLOATING_REMOVALS:
+                    if entrypoint != "run-floating" or not sys.stdin.isatty() or not has_foot_parent():
+                        return 2
+                    if (action == "remove-game" and value not in GAMING_REMOVABLE) or (action != "remove-game" and value):
+                        return 2
+                    result = execute(action, value)
+                elif action in {"install-mise", "update-mise", "offer-mise", *FLOATING_GAMES,
+                                *FLOATING_LOCALSEND, *EXE_HANDLER_ACTIONS}:
+                    if entrypoint != "run-floating" or value or not sys.stdin.isatty() or not has_foot_parent():
+                        return 2
+                    if action == "offer-mise":
+                        result = offer_mise()
+                    elif action == "update-mise":
+                        result = execute_tools_update()
+                    elif action == "install-mise":
+                        result = execute_mise(action)
+                    else:
+                        result = execute(action, value)
                 elif entrypoint == "run":
                     result = execute(action, value)
                 else:
@@ -1553,6 +2344,8 @@ def main(arguments):
             except (OSError, subprocess.SubprocessError):
                 print(t("startmenu.maintenance_exec_failed"))
                 result = 1
+            if action in {"task-manager", "system-information"}:
+                return result if result >= 0 else 128 - result
             return finish_terminal(result)
     return 2
 

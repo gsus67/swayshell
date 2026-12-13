@@ -1,0 +1,54 @@
+"""JSON CLI bridge for the swayshell firewall window."""
+
+import json
+import os
+from pathlib import Path
+import sys
+
+
+LIB_DIR = Path(__file__).resolve().parents[2] / "lib"
+if LIB_DIR.is_dir():
+    sys.path.insert(0, str(LIB_DIR))
+
+from swayshell.firewall import FirewallError, detect_binaries, perform_action, read_status
+from swayshell.i18n import t, using_language
+
+
+def main(arguments, **options):
+    try:
+        if not arguments or arguments[0] == "status":
+            return read_status(privileged=False, **options)
+        if arguments[0] == "status-auth":
+            return read_status(privileged=True, **options)
+        return perform_action(arguments[0], arguments[1:], **options)
+    except FirewallError as error:
+        return {"ok": False, "messageKey": str(error)}
+    except Exception:
+        return {"ok": False, "messageKey": "firewall.action_failed"}
+
+
+def terminal_main(arguments):
+    if len(arguments) < 2 or not sys.stdin.isatty() or os.geteuid() == 0:
+        return 2
+    language, *action = arguments
+    binaries = detect_binaries()
+    # This helper already runs in a terminal outside the hardened service.
+    # Keep the controlling terminal available to pkexec's text agent.
+    binaries["systemd_run"] = ""
+    result = main(action, binaries=binaries)
+    with using_language(language):
+        if result.get("messageKey"):
+            print(t(result["messageKey"]))
+        if action == ["status-auth"] and result.get("rulesLoaded"):
+            for rule in result.get("rules", []):
+                print(" · ".join(value for value in (
+                    rule.get("zone"), t("firewall.kind_" + rule["kind"]),
+                    rule.get("target"), rule.get("action"), rule.get("direction"), rule.get("from"),
+                ) if value))
+    return 0 if result.get("ok") else 1
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--terminal"]:
+        sys.exit(terminal_main(sys.argv[2:]))
+    print(json.dumps(main(sys.argv[1:])))

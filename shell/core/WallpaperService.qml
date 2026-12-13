@@ -9,9 +9,21 @@ Scope {
     readonly property bool loading: catalogProcess.running
     readonly property bool running: operation.running
     property var images: []
+    property var configuredCurrent: ({desktop: null, lock: null})
+    readonly property var current: ({
+        desktop: catalogEntry(configuredCurrent.desktop),
+        lock: catalogEntry(configuredCurrent.lock)
+    })
     property string lockReason: "settings.working"
     property string messageKey: ""
     signal finished(string action, string message)
+
+    function catalogEntry(entry: var): var {
+        if (!entry?.path)
+            return entry;
+        const image = images.find(item => item.aliases?.includes(entry.path));
+        return image ? Object.assign({}, entry, {path: image.path, url: image.url}) : entry;
+    }
 
     function refresh(): void {
         if (!loading)
@@ -54,6 +66,8 @@ Scope {
         onExited: (code, status) => {
             const response = service.result(catalogOutput.text, code, status);
             service.images = response.images ?? [];
+            if (response.current)
+                service.configuredCurrent = response.current;
             if (!response.images)
                 service.messageKey = response.message || "wallpaper.operation_failed";
         }
@@ -64,9 +78,15 @@ Scope {
         property string action
         stdout: StdioCollector { id: operationOutput }
         onExited: (code, status) => {
-            const message = service.result(operationOutput.text, code, status).message ?? "wallpaper.operation_failed";
-            if (action !== "lock")
+            const response = service.result(operationOutput.text, code, status);
+            const message = response.message ?? "wallpaper.operation_failed";
+            if (action !== "lock") {
                 service.messageKey = message;
+                if (response.current)
+                    service.configuredCurrent = response.current;
+                if (action === "apply" || action === "restore")
+                    service.refresh();
+            }
             service.finished(action, message);
         }
     }

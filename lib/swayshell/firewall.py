@@ -1,0 +1,1148 @@
+"""Firewall backend detection, strict validation, argv construction and output parsing.
+
+Supports firewalld (firewall-cmd) and ufw without invoking a shell or storing credentials.
+Read operations avoid root privileges whenever possible; state-changing operations use
+pkexec with strictly validated argument lists.
+"""
+
+from dataclasses import dataclass
+import ipaddress
+import os
+from pathlib import Path
+import re
+import subprocess
+import xml.etree.ElementTree as ET
+
+
+FIREWALL_CMD_PATHS = (
+    "/usr/bin/firewall-cmd",
+    "/usr/sbin/firewall-cmd",
+    "/bin/firewall-cmd",
+    "/sbin/firewall-cmd",
+)
+UFW_PATHS = (
+    "/usr/bin/ufw",
+    "/usr/sbin/ufw",
+    "/bin/ufw",
+    "/sbin/ufw",
+)
+PKEXEC_PATHS = ("/usr/bin/pkexec",)
+SYSTEMCTL_PATHS = ("/usr/bin/systemctl", "/bin/systemctl")
+SYSTEMD_RUN_PATHS = ("/usr/bin/systemd-run",)
+FOOT_PATHS = ("/usr/bin/foot",)
+DNF_PATHS = ("/usr/bin/dnf5", "/usr/bin/dnf")
+PACMAN_PATHS = ("/usr/bin/pacman",)
+APT_PATHS = ("/usr/bin/apt", "/usr/bin/apt-get")
+
+BACKENDS = ("firewalld", "ufw")
+PROTOCOLS = ("tcp", "udp")
+UFW_DIRECTIONS = ("incoming", "outgoing")
+UFW_POLICIES = ("allow", "deny", "reject")
+UFW_RULE_ACTIONS = ("allow", "deny", "reject", "limit")
+UFW_RULE_DIRECTIONS = ("in", "out")
+
+UFW_CONF_PATH = Path("/etc/ufw/ufw.conf")
+UFW_DEFAULT_PATH = Path("/etc/default/ufw")
+FIREWALLD_VENDOR_DIR = Path("/usr/lib/firewalld/zones")
+PROC_STATUS_PATH = Path("/proc/self/status")
+
+SINGLE_PORT_RE = re.compile(r"[1-9][0-9]{0,4}", re.ASCII)
+PORT_RANGE_RE = re.compile(r"([1-9][0-9]{0,4})[-:]([1-9][0-9]{0,4})", re.ASCII)
+FIREWALLD_PORT_RE = re.compile(r"([1-9][0-9]{0,4})(?:-([1-9][0-9]{0,4}))?/(tcp|udp|sctp|dccp)", re.ASCII)
+UFW_TARGET_RE = re.compile(r"([1-9][0-9]{0,4})(?::([1-9][0-9]{0,4}))?(?:/(tcp|udp))?", re.ASCII)
+SERVICE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}", re.ASCII)
+ZONE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", re.ASCII)
+CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+UFW_RULE_LINE_RE = re.compile(
+    r"^(?:\[\s*[0-9]+\s*\]\s+)?"
+    r"(?P<to>.+?)\s+"
+    r"(?P<action>ALLOW|DENY|REJECT|LIMIT)"
+    r"(?:\s+(?P<direction>IN|OUT|FWD)\s+|\s{2,})"
+    r"(?P<source>.+)$",
+    re.ASCII,
+)
+UFW_DEFAULT_IN_RE = re.compile(r"\b(allow|deny|reject)\s*\((?:incoming|entrante)\)", re.IGNORECASE)
+UFW_DEFAULT_OUT_RE = re.compile(r"\b(allow|deny|reject)\s*\((?:outgoing|saliente)\)", re.IGNORECASE)
+UFW_DEFAULT_ROUTED_RE = re.compile(r"\b(allow|deny|reject|disabled)\s*\((?:routed|enrutado)\)", re.IGNORECASE)
+FIREWALLD_LIST_KINDS = {
+    "interfaces": "interface", "sources": "source", "protocols": "protocol",
+    "forward-ports": "forward-port", "source-ports": "source-port", "icmp-blocks": "icmp-block",
+}
+FIREWALLD_FLAG_KINDS = ("forward", "masquerade", "icmp-block-inversion")
+
+UFW_FILE_POLICY_MAP = {
+    "ACCEPT": "allow",
+    "DROP": "deny",
+    "REJECT": "reject",
+}
+
+COMMON_SERVICES = (
+    {"id": "ssh", "label": "SSH", "port": "22/tcp", "firewalld": "ssh", "ufw": "22/tcp"},
+    {"id": "http", "label": "HTTP", "port": "80/tcp", "firewalld": "http", "ufw": "80/tcp"},
+    {"id": "https", "label": "HTTPS", "port": "443/tcp", "firewalld": "https", "ufw": "443/tcp"},
+    {"id": "dns", "label": "DNS", "port": "53", "firewalld": "dns", "ufw": "53"},
+    {"id": "mdns", "label": "mDNS", "port": "5353/udp", "firewalld": "mdns", "ufw": "5353/udp"},
+    {"id": "ftp", "label": "FTP", "port": "21/tcp", "firewalld": "ftp", "ufw": "21/tcp"},
+    {"id": "smtp", "label": "SMTP", "port": "25/tcp", "firewalld": "smtp", "ufw": "25/tcp"},
+    {"id": "samba", "label": "Samba", "port": "445/tcp", "firewalld": "samba", "ufw": "445/tcp"},
+    {"id": "vnc-server", "label": "VNC", "port": "5900/tcp", "firewalld": "vnc-server", "ufw": "5900/tcp"},
+    {"id": "syncthing", "label": "Syncthing", "port": "22000/tcp", "firewalld": "syncthing", "ufw": "22000/tcp"},
+)
+COMMON_SERVICES_BY_ID = {entry["id"]: entry for entry in COMMON_SERVICES}
+
+SESSION_ENV_KEYS = (
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XAUTHORITY",
+    "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "XDG_SESSION_ID",
+    "XDG_SESSION_TYPE",
+    "XDG_CURRENT_DESKTOP",
+    "SWAYSOCK",
+)
+
+AUTH_REQUIRED_MARKERS = (
+    "need to be root",
+    "must be root",
+    "authorization failed",
+    "not authorized",
+    "permission denied",
+    "accessdenied",
+    "authentication is required",
+)
+
+POLKIT_AGENT_MISSING_MARKERS = (
+    "no authentication agent found",
+    "no polkit authentication agent",
+    "error starting text authentication agent",
+    "failed to start authentication agent",
+    "error opening current controlling terminal",
+    "unable to open controlling terminal",
+    "no controlling tty",
+    "cannot open /dev/tty",
+)
+
+
+class FirewallError(ValueError):
+    """Validation or execution error identified by an i18n message key."""
+
+
+@dataclass(frozen=True)
+class CommandResult:
+    returncode: int
+    stdout: str = ""
+    stderr: str = ""
+    os_error: bool = False
+
+
+def available(path):
+    return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def first_executable(paths, exists=available):
+    for candidate in paths:
+        if exists(candidate):
+            return candidate
+    return ""
+
+
+def detect_binaries(exists=available):
+    return {
+        "firewall_cmd": first_executable(FIREWALL_CMD_PATHS, exists),
+        "ufw": first_executable(UFW_PATHS, exists),
+        "pkexec": first_executable(PKEXEC_PATHS, exists),
+        "systemctl": first_executable(SYSTEMCTL_PATHS, exists),
+        "systemd_run": first_executable(SYSTEMD_RUN_PATHS, exists),
+        "foot": first_executable(FOOT_PATHS, exists),
+    }
+
+
+def suggest_install_command(exists=available):
+    if first_executable(DNF_PATHS, exists):
+        return "sudo dnf install firewalld && sudo systemctl enable --now firewalld"
+    if first_executable(PACMAN_PATHS, exists):
+        return "sudo pacman -S ufw && sudo systemctl enable --now ufw"
+    if first_executable(APT_PATHS, exists):
+        return "sudo apt install ufw && sudo ufw enable"
+    return "sudo dnf install firewalld  # /  sudo apt install ufw"
+
+
+def sanitize_text(value, limit=120):
+    if not isinstance(value, str):
+        return ""
+    cleaned = CONTROL_CHARS_RE.sub("", value).strip()
+    return cleaned[:limit]
+
+
+def _check_port_number(text):
+    number = int(text)
+    if not 1 <= number <= 65535:
+        raise FirewallError("firewall.port_invalid")
+    return number
+
+
+def validate_protocol(protocol):
+    if not isinstance(protocol, str) or not protocol.isascii() or protocol != protocol.strip():
+        raise FirewallError("firewall.protocol_invalid")
+    lowered = protocol.lower()
+    if lowered not in PROTOCOLS:
+        raise FirewallError("firewall.protocol_invalid")
+    return lowered
+
+
+def validate_port_input(value):
+    if not isinstance(value, str):
+        raise FirewallError("firewall.port_invalid")
+    single = SINGLE_PORT_RE.fullmatch(value)
+    if single:
+        return (_check_port_number(single.group(0)), None)
+    ranged = PORT_RANGE_RE.fullmatch(value)
+    if ranged:
+        start = _check_port_number(ranged.group(1))
+        end = _check_port_number(ranged.group(2))
+        if start >= end:
+            raise FirewallError("firewall.port_invalid")
+        return (start, end)
+    raise FirewallError("firewall.port_invalid")
+
+
+def format_port_spec(backend, port_value, protocol):
+    if backend not in BACKENDS:
+        raise FirewallError("firewall.backend_unsupported")
+    start, end = validate_port_input(port_value)
+    proto = validate_protocol(protocol)
+    if end is None:
+        return "".join((str(start), "/", proto))
+    separator = "-" if backend == "firewalld" else ":"
+    return "".join((str(start), separator, str(end), "/", proto))
+
+
+def validate_firewalld_port_spec(spec):
+    if not isinstance(spec, str):
+        raise FirewallError("firewall.port_invalid")
+    match = FIREWALLD_PORT_RE.fullmatch(spec)
+    if not match:
+        raise FirewallError("firewall.port_invalid")
+    start = _check_port_number(match.group(1))
+    end_text = match.group(2)
+    if end_text is not None:
+        end = _check_port_number(end_text)
+        if start >= end:
+            raise FirewallError("firewall.port_invalid")
+    return spec
+
+
+def validate_ufw_target(target):
+    if not isinstance(target, str):
+        raise FirewallError("firewall.port_invalid")
+    match = UFW_TARGET_RE.fullmatch(target)
+    if not match:
+        raise FirewallError("firewall.port_invalid")
+    start = _check_port_number(match.group(1))
+    end_text = match.group(2)
+    proto = match.group(3)
+    if end_text is not None:
+        end = _check_port_number(end_text)
+        if start >= end or proto is None:
+            raise FirewallError("firewall.port_invalid")
+    return target
+
+
+def validate_common_service(service):
+    if not isinstance(service, str) or service not in COMMON_SERVICES_BY_ID:
+        raise FirewallError("firewall.service_invalid")
+    return COMMON_SERVICES_BY_ID[service]
+
+
+def validate_firewalld_service(service):
+    if not isinstance(service, str) or not SERVICE_NAME_RE.fullmatch(service):
+        raise FirewallError("firewall.service_invalid")
+    return service
+
+
+def validate_zone(zone):
+    if not isinstance(zone, str) or ".." in zone or not ZONE_NAME_RE.fullmatch(zone):
+        raise FirewallError("firewall.zone_invalid")
+    return zone
+
+
+def validate_ufw_policy(direction, policy):
+    if not isinstance(direction, str) or direction not in UFW_DIRECTIONS:
+        raise FirewallError("firewall.policy_invalid")
+    if not isinstance(policy, str) or policy not in UFW_POLICIES:
+        raise FirewallError("firewall.policy_invalid")
+    return direction, policy
+
+
+def validate_ufw_rule(action, direction, target):
+    if not isinstance(action, str) or action not in UFW_RULE_ACTIONS:
+        raise FirewallError("firewall.rule_invalid")
+    if not isinstance(direction, str) or direction not in UFW_RULE_DIRECTIONS:
+        raise FirewallError("firewall.rule_invalid")
+    validated_target = validate_ufw_target(target)
+    return action, direction, validated_target
+
+
+def _require_binary(binaries, key, error_key="firewall.backend_unsupported"):
+    path = binaries.get(key, "") if isinstance(binaries, dict) else ""
+    if not path or not path.startswith("/"):
+        raise FirewallError(error_key)
+    return path
+
+
+def argv_set_enabled(backend, enabled, *, binaries):
+    if not isinstance(enabled, bool):
+        raise FirewallError("firewall.action_invalid")
+    pkexec = _require_binary(binaries, "pkexec", "firewall.pkexec_missing")
+    if backend == "firewalld":
+        systemctl = _require_binary(binaries, "systemctl")
+        verb = "enable" if enabled else "disable"
+        return [pkexec, systemctl, verb, "--now", "firewalld.service"]
+    if backend == "ufw":
+        ufw = _require_binary(binaries, "ufw")
+        if enabled:
+            return [pkexec, ufw, "--force", "enable"]
+        return [pkexec, ufw, "disable"]
+    raise FirewallError("firewall.backend_unsupported")
+
+
+def argv_set_zone(zone, *, binaries):
+    validated = validate_zone(zone)
+    pkexec = _require_binary(binaries, "pkexec", "firewall.pkexec_missing")
+    firewall_cmd = _require_binary(binaries, "firewall_cmd")
+    return [pkexec, firewall_cmd, "".join(("--set-default-zone=", validated))]
+
+
+def argv_set_policy(direction, policy, *, binaries):
+    valid_dir, valid_policy = validate_ufw_policy(direction, policy)
+    pkexec = _require_binary(binaries, "pkexec", "firewall.pkexec_missing")
+    ufw = _require_binary(binaries, "ufw")
+    return [pkexec, ufw, "default", valid_policy, valid_dir]
+
+
+def argv_add_port(backend, port_value, protocol, *, zone="", binaries):
+    spec = format_port_spec(backend, port_value, protocol)
+    pkexec = _require_binary(binaries, "pkexec", "firewall.pkexec_missing")
+    if backend == "firewalld":
+        valid_zone = validate_zone(zone)
+        firewall_cmd = _require_binary(binaries, "firewall_cmd")
+        return [pkexec, firewall_cmd, "".join(("--zone=", valid_zone)), "".join(("--add-port=", spec))]
+    if backend == "ufw":
+        ufw = _require_binary(binaries, "ufw")
+        return [pkexec, ufw, "allow", spec]
+    raise FirewallError("firewall.backend_unsupported")
+
+
+def argv_remove_port(backend, spec, *, zone="", binaries):
+    pkexec = _require_binary(binaries, "pkexec", "firewall.pkexec_missing")
+    if backend == "firewalld":
+        valid_zone = validate_zone(zone)
+        valid_spec = validate_firewalld_port_spec(spec)
+        firewall_cmd = _require_binary(binaries, "firewall_cmd")
+        return [pkexec, firewall_cmd, "".join(("--zone=", valid_zone)), "".join(("--remove-port=", valid_spec))]
+    if backend == "ufw":
+        valid_target = validate_ufw_target(spec)
+        ufw = _require_binary(binaries, "ufw")
+        return [pkexec, ufw, "--force", "delete", "allow", valid_target]
+    raise FirewallError("firewall.backend_unsupported")
+
+
+def argv_add_service(backend, service, *, zone="", binaries):
+    entry = validate_common_service(service)
+    pkexec = _require_binary(binaries, "pkexec", "firewall.pkexec_missing")
+    if backend == "firewalld":
+        valid_zone = validate_zone(zone)
+        firewall_cmd = _require_binary(binaries, "firewall_cmd")
+        return [
+            pkexec,
+            firewall_cmd,
+            "".join(("--zone=", valid_zone)),
+            "".join(("--add-service=", entry["firewalld"])),
+        ]
+    if backend == "ufw":
+        ufw = _require_binary(binaries, "ufw")
+        return [pkexec, ufw, "allow", entry["ufw"]]
+    raise FirewallError("firewall.backend_unsupported")
+
+
+def argv_remove_service(service, *, zone="", binaries):
+    valid_zone = validate_zone(zone)
+    valid_service = validate_firewalld_service(service)
+    pkexec = _require_binary(binaries, "pkexec", "firewall.pkexec_missing")
+    firewall_cmd = _require_binary(binaries, "firewall_cmd")
+    return [
+        pkexec,
+        firewall_cmd,
+        "".join(("--zone=", valid_zone)),
+        "".join(("--remove-service=", valid_service)),
+    ]
+
+
+def argv_remove_ufw_rule(action, direction, target, *, binaries):
+    valid_action, valid_direction, valid_target = validate_ufw_rule(action, direction, target)
+    pkexec = _require_binary(binaries, "pkexec", "firewall.pkexec_missing")
+    ufw = _require_binary(binaries, "ufw")
+    if valid_direction == "out":
+        return [pkexec, ufw, "--force", "delete", valid_action, "out", valid_target]
+    return [pkexec, ufw, "--force", "delete", valid_action, valid_target]
+
+
+def argv_firewalld_runtime_to_permanent(*, binaries):
+    pkexec = _require_binary(binaries, "pkexec", "firewall.pkexec_missing")
+    firewall_cmd = _require_binary(binaries, "firewall_cmd")
+    return [pkexec, firewall_cmd, "--runtime-to-permanent"]
+
+
+def argv_privileged_status(backend, *, zone="", binaries):
+    pkexec = _require_binary(binaries, "pkexec", "firewall.pkexec_missing")
+    if backend == "ufw":
+        ufw = _require_binary(binaries, "ufw")
+        return [pkexec, ufw, "status", "verbose"]
+    if backend == "firewalld":
+        firewall_cmd = _require_binary(binaries, "firewall_cmd")
+        if zone:
+            valid_zone = validate_zone(zone)
+            return [pkexec, firewall_cmd, "".join(("--zone=", valid_zone)), "--list-all"]
+        return [pkexec, firewall_cmd, "--list-all"]
+    raise FirewallError("firewall.backend_unsupported")
+
+
+def has_no_new_privs(status_path=PROC_STATUS_PATH):
+    try:
+        content = Path(status_path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    for line in content.splitlines():
+        if line.startswith("NoNewPrivs:"):
+            return line.split(":", 1)[1].strip() == "1"
+    return False
+
+
+def wrap_privileged_argv(argv, binaries, *, env=None, no_new_privs=None):
+    # swayshell.service runs with NoNewPrivileges=yes, which blocks setuid pkexec.
+    # Run pkexec in a transient user systemd unit whenever systemd-run is available
+    # so it executes outside the shell's cgroup and NoNewPrivileges context.
+    _ = no_new_privs
+    systemd_run = binaries.get("systemd_run", "") if isinstance(binaries, dict) else ""
+    if not systemd_run:
+        return list(argv)
+    source_env = os.environ if env is None else env
+    env_flags = []
+    for key in SESSION_ENV_KEYS:
+        value = source_env.get(key)
+        if value:
+            env_flags.append("".join(("--setenv=", key, "=", value)))
+    env_flags.append("--setenv=LC_ALL=C")
+    env_flags.append("--setenv=LANG=C")
+    return [
+        systemd_run,
+        "--user",
+        "--pipe",
+        "--quiet",
+        "--collect",
+        "--wait",
+        "--expand-environment=no",
+        "-p",
+        "Type=exec",
+        *env_flags,
+        "--",
+        *argv,
+    ]
+
+
+def parse_firewalld_zones(text):
+    zones = []
+    for token in (text or "").split():
+        if ".." not in token and ZONE_NAME_RE.fullmatch(token) and token not in zones:
+            zones.append(token)
+    return zones
+
+
+def parse_firewalld_list_all(text):
+    zone = ""
+    target = ""
+    interfaces = []
+    sources = []
+    services = []
+    ports = []
+    rich_rules = []
+    settings = []
+    section = ""
+
+    for raw_line in (text or "").splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        if not raw_line.startswith((" ", "\t")):
+            section = ""
+            header_zone = stripped.split(" ", 1)[0]
+            if ".." not in header_zone and ZONE_NAME_RE.fullmatch(header_zone):
+                zone = header_zone
+            continue
+        if section == "rich rules" and stripped.startswith("rule "):
+            rich_rules.append(stripped)
+            continue
+        if section == "forward-ports" and stripped.startswith("port="):
+            settings.append(("forward-port", stripped))
+            continue
+        if ":" not in stripped:
+            continue
+        key, raw_value = stripped.split(":", 1)
+        key = key.strip().lower()
+        value = raw_value.strip()
+        section = key
+        if key == "target":
+            target = sanitize_text(value, 32)
+        elif key == "interfaces":
+            interfaces = list(map(sanitize_text, value.split()))
+            settings.extend(("interface", interface) for interface in interfaces)
+        elif key == "sources":
+            sources = list(map(sanitize_text, value.split()))
+            settings.extend(("source", source) for source in sources)
+        elif key == "services":
+            for token in value.split():
+                if SERVICE_NAME_RE.fullmatch(token) and token not in services:
+                    services.append(token)
+        elif key == "ports":
+            for token in value.split():
+                if FIREWALLD_PORT_RE.fullmatch(token):
+                    try:
+                        validate_firewalld_port_spec(token)
+                    except FirewallError:
+                        continue
+                    if token not in ports:
+                        ports.append(token)
+        elif key == "rich rules":
+            if value:
+                rich_rules.append(value)
+        elif key in FIREWALLD_LIST_KINDS:
+            settings.extend((FIREWALLD_LIST_KINDS[key], item) for item in value.split())
+        elif key in FIREWALLD_FLAG_KINDS and value == "yes":
+            settings.append((key, ""))
+
+    rules = []
+    for svc in services:
+        rules.append({
+            "id": "".join(("service:", svc)),
+            "kind": "service",
+            "target": svc,
+            "protocol": "",
+            "action": "allow",
+            "direction": "in",
+            "from": "",
+            "families": "",
+            "removable": True,
+        })
+    for port_spec in ports:
+        proto = port_spec.rsplit("/", 1)[1]
+        rules.append({
+            "id": "".join(("port:", port_spec)),
+            "kind": "port",
+            "target": port_spec,
+            "protocol": proto,
+            "action": "allow",
+            "direction": "in",
+            "from": "",
+            "families": "",
+            "removable": True,
+        })
+    for index, rich in enumerate(rich_rules):
+        rules.append({
+            "id": "".join(("rich:", str(index))),
+            "kind": "rich",
+            "target": sanitize_text(rich, 2048),
+            "protocol": "",
+            "action": "rule",
+            "direction": "",
+            "from": "",
+            "families": "",
+            "removable": False,
+        })
+
+    for kind, value in settings:
+        rules.append({
+            "id": ":".join((kind, value)),
+            "kind": kind,
+            "target": sanitize_text(value),
+            "removable": False,
+        })
+
+    return {
+        "zone": zone,
+        "target": target,
+        "interfaces": interfaces,
+        "sources": sources,
+        "services": services,
+        "ports": ports,
+        "rules": rules,
+    }
+
+
+def _firewalld_zone_sections(text):
+    sections = {}
+    zone = ""
+    for line in text.splitlines():
+        if line and not line[0].isspace():
+            parts = line.split(maxsplit=1)
+            candidates = parse_firewalld_zones(parts[0])
+            zone = candidates[0] if candidates else ""
+            if zone:
+                sections[zone] = [line]
+        elif zone:
+            sections[zone].append(line)
+    return sections
+
+
+def _firewalld_factory_entries(zone, vendor_dir):
+    path = Path(vendor_dir) / (validate_zone(zone) + ".xml")
+    try:
+        if path.is_symlink():
+            return set()
+        root = ET.parse(path).getroot()  # noqa: S314 - fixed system package directory, never user-supplied XML
+    except (OSError, ET.ParseError):
+        return set()
+    entries = {("target", root.get("target", "default"))}
+    for element in root:
+        attrs = element.attrib
+        if element.tag in {"service", "interface", "icmp-block"}:
+            entries.add((element.tag, attrs.get("name", "")))
+        elif element.tag in {"port", "source-port"}:
+            entries.add((element.tag, "/".join((attrs.get("port", ""), attrs.get("protocol", "")))))
+        elif element.tag == "protocol":
+            entries.add((element.tag, attrs.get("value", "")))
+        elif element.tag == "source":
+            entries.add((element.tag, attrs.get("address") or "ipset:" + attrs.get("ipset", "")))
+        elif element.tag == "forward-port":
+            fields = (("port", "port"), ("proto", "protocol"), ("toport", "to-port"), ("toaddr", "to-addr"))
+            entries.add((element.tag, ":".join(key + "=" + attrs.get(attr, "") for key, attr in fields)))
+        elif element.tag in FIREWALLD_FLAG_KINDS:
+            entries.add((element.tag, ""))
+    return entries
+
+
+def _firewalld_zone_rules(zone, lines, vendor_dir):
+    parsed = parse_firewalld_list_all("\n".join(lines))
+    factory = _firewalld_factory_entries(zone, vendor_dir)
+    if parsed["target"]:
+        parsed["rules"].insert(0, {
+            "id": "target",
+            "kind": "target",
+            "target": parsed["target"],
+            "system": parsed["target"] == "default",
+            "removable": False,
+        })
+    for rule in parsed["rules"]:
+        rule["system"] = rule.get("system", False) or (rule["kind"], rule["target"]) in factory
+        rule["removable"] = rule["removable"] and not rule["system"]
+        rule["zone"] = zone
+        rule["id"] = ":".join((zone, rule["id"]))
+    return parsed["rules"]
+
+
+def _strip_v6_suffix(text):
+    cleaned = text.strip()
+    if cleaned.endswith("(v6)"):
+        return cleaned[:-4].strip(), True
+    address = cleaned.split(maxsplit=1)[0] if cleaned else ""
+    try:
+        return cleaned, ipaddress.ip_interface(address).version == 6
+    except ValueError:
+        pass
+    return cleaned, False
+
+
+def _is_valid_ufw_target(target):
+    try:
+        validate_ufw_target(target)
+        return True
+    except FirewallError:
+        return False
+
+
+def parse_ufw_status(text):
+    active = False
+    incoming = ""
+    outgoing = ""
+    routed = ""
+    in_table = False
+    rules = []
+    by_key = {}
+
+    for raw_line in (text or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        lower = line.lower()
+        if lower.startswith(("status:", "estado:")):
+            state_val = lower.split(":", 1)[1].strip()
+            active = state_val in {"active", "activo"}
+            continue
+        if lower.startswith(("default:", "predeterminado:")):
+            match_in = UFW_DEFAULT_IN_RE.search(line)
+            match_out = UFW_DEFAULT_OUT_RE.search(line)
+            match_routed = UFW_DEFAULT_ROUTED_RE.search(line)
+            if match_in:
+                incoming = match_in.group(1).lower()
+            if match_out:
+                outgoing = match_out.group(1).lower()
+            if match_routed:
+                routed = match_routed.group(1).lower()
+            continue
+        if line.startswith("--") and set(line.replace(" ", "")) == {"-"}:
+            in_table = True
+            continue
+        if not in_table:
+            continue
+
+        match = UFW_RULE_LINE_RE.match(line)
+        if not match:
+            continue
+        raw_to = match.group("to").strip()
+        action = match.group("action").lower()
+        raw_dir = (match.group("direction") or "IN").lower()
+        raw_from, _, comment = match.group("source").partition(" # ")
+        comment = sanitize_text(comment, 160)
+
+        target, to_v6 = _strip_v6_suffix(raw_to)
+        source, from_v6 = _strip_v6_suffix(raw_from)
+        is_v6 = to_v6 or from_v6
+
+        clean_target = sanitize_text(target, 80)
+        clean_source = sanitize_text(source, 80)
+        if not clean_target:
+            continue
+
+        proto = ""
+        if "/" in clean_target:
+            tail = clean_target.rsplit("/", 1)[1]
+            if tail in PROTOCOLS:
+                proto = tail
+
+        removable = (
+            raw_dir in UFW_RULE_DIRECTIONS
+            and action in UFW_RULE_ACTIONS
+            and clean_source == "Anywhere"
+            and target == clean_target
+            and source == clean_source
+            and not comment
+            and _is_valid_ufw_target(clean_target)
+        )
+        dedup_key = (action, raw_dir, target, source, comment)
+        if dedup_key in by_key:
+            existing = by_key[dedup_key]
+            if is_v6 and existing["families"] == "IPv4":
+                existing["families"] = "IPv4/IPv6"
+            elif not is_v6 and existing["families"] == "IPv6":
+                existing["families"] = "IPv4/IPv6"
+            continue
+
+        rule = {
+            "id": "ufw:" + ":".join(dedup_key if comment else dedup_key[:-1]),
+            "kind": "port" if _is_valid_ufw_target(clean_target) else "rule",
+            "target": clean_target,
+            "protocol": proto,
+            "action": action,
+            "direction": raw_dir,
+            "from": clean_source,
+            "families": "IPv6" if is_v6 else "IPv4",
+            "removable": removable,
+            "comment": comment,
+        }
+        by_key[dedup_key] = rule
+        rules.append(rule)
+
+    return {
+        "active": active,
+        "incoming": incoming,
+        "outgoing": outgoing,
+        "routed": routed,
+        "rules": rules,
+    }
+
+
+def parse_ufw_config_files(ufw_conf_text, default_ufw_text, *, include_routed=False):
+    active = False
+    incoming = ""
+    outgoing = ""
+    routed = ""
+    for raw_line in (ufw_conf_text or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if key.strip() == "ENABLED":
+            active = value.strip().strip('"').strip("'").lower() == "yes"
+    for raw_line in (default_ufw_text or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        mapped = UFW_FILE_POLICY_MAP.get(value.strip().strip('"').strip("'").upper(), "")
+        if key == "DEFAULT_INPUT_POLICY" and mapped:
+            incoming = mapped
+        elif key == "DEFAULT_OUTPUT_POLICY" and mapped:
+            outgoing = mapped
+        elif key == "DEFAULT_FORWARD_POLICY" and mapped:
+            routed = mapped
+    result = {
+        "active": active,
+        "incoming": incoming,
+        "outgoing": outgoing,
+    }
+    if include_routed:
+        result["routed"] = routed
+    return result
+
+
+def _set_ufw_rules(payload, parsed):
+    for key in ("active", "incoming", "outgoing"):
+        payload[key] = parsed[key]
+    policies = [
+        {"id": "policy:" + direction, "kind": "policy", "target": "", "action": parsed[key],
+         "direction": direction, "system": True, "removable": False}
+        for direction, key in (("in", "incoming"), ("out", "outgoing"), ("fwd", "routed"))
+        if parsed.get(key)
+    ]
+    payload["rules"] = policies + parsed.get("rules", [])
+
+
+def run_argv(argv, *, timeout=15):
+    env = {**os.environ, "LC_ALL": "C", "LANG": "C"}
+    try:
+        completed = subprocess.run(  # noqa: S603 - validated absolute executables and list argv, no shell
+            list(argv),
+            check=False,
+            timeout=timeout,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            stdin=subprocess.DEVNULL,
+            env=env,
+        )
+        return CommandResult(completed.returncode, completed.stdout, completed.stderr)
+    except subprocess.TimeoutExpired:
+        return CommandResult(-1, "", "timeout")
+    except OSError as error:
+        return CommandResult(-2, "", str(error), os_error=True)
+
+
+def _needs_auth_error(result):
+    combined = " ".join((result.stdout or "", result.stderr or "")).lower()
+    return any(marker in combined for marker in AUTH_REQUIRED_MARKERS)
+
+
+def _missing_polkit_agent_error(result):
+    combined = " ".join((result.stdout or "", result.stderr or "")).lower()
+    return any(marker in combined for marker in POLKIT_AGENT_MISSING_MARKERS)
+
+
+def _read_text_file(path):
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def detect_backend(binaries=None, *, runner=run_argv, ufw_conf_path=UFW_CONF_PATH):
+    bins = detect_binaries() if binaries is None else binaries
+    has_fwd = bool(bins.get("firewall_cmd"))
+    has_ufw = bool(bins.get("ufw"))
+    if not has_fwd and not has_ufw:
+        return "none"
+    if has_fwd and not has_ufw:
+        return "firewalld"
+    if has_ufw and not has_fwd:
+        return "ufw"
+
+    state = runner([bins["firewall_cmd"], "--state"], timeout=5)
+    if state.returncode == 0 and state.stdout.strip() == "running":
+        return "firewalld"
+
+    if bins.get("systemctl"):
+        if _needs_auth_error(state):
+            fw_unit = runner([bins["systemctl"], "is-active", "firewalld.service"], timeout=5)
+            if fw_unit.returncode == 0 and fw_unit.stdout.strip() == "active":
+                return "firewalld"
+        ufw_unit = runner([bins["systemctl"], "is-active", "ufw.service"], timeout=5)
+        if ufw_unit.returncode == 0 and ufw_unit.stdout.strip() == "active":
+            return "ufw"
+
+    conf = parse_ufw_config_files(_read_text_file(ufw_conf_path), "")
+    if conf["active"]:
+        return "ufw"
+    return "firewalld"
+
+
+def public_common_services():
+    return [
+        {"id": item["id"], "label": item["label"], "port": item["port"]}
+        for item in COMMON_SERVICES
+    ]
+
+
+def _base_payload(backend, binaries, exists=available):
+    return {
+        "ok": True,
+        "backend": backend,
+        "available": backend in BACKENDS,
+        "active": False,
+        "zone": "",
+        "zones": [],
+        "ruleZones": [],
+        "incoming": "",
+        "outgoing": "",
+        "rules": [],
+        "rulesLoaded": False,
+        "needsAuth": False,
+        "canMutate": bool(binaries.get("pkexec")),
+        "commonServices": public_common_services(),
+        "installHint": suggest_install_command(exists) if backend == "none" else "",
+        "canOpenTerminal": bool(binaries.get("foot")),
+        "messageKey": "",
+        "detail": "",
+    }
+
+
+def _classify_privileged_failure(result):
+    if result.os_error or result.returncode == -2:
+        return "firewall.action_failed"
+    if result.returncode == -1:
+        return "firewall.timeout"
+    if _missing_polkit_agent_error(result):
+        return "firewall.polkit_agent_missing"
+    if result.returncode == 126:
+        return "firewall.auth_cancelled"
+    if result.returncode == 127:
+        return "firewall.auth_failed"
+    if _needs_auth_error(result):
+        return "firewall.auth_failed"
+    return "firewall.action_failed"
+
+
+def _read_firewalld(payload, bins, runner, privileged, no_new_privs, vendor_dir):
+    firewall_cmd = bins["firewall_cmd"]
+    state = runner([firewall_cmd, "--state"], timeout=3)
+    active = state.returncode == 0 and state.stdout.strip() == "running"
+    inactive = state.returncode == 252 or state.stdout.strip() == "not running"
+    if not active and not inactive and bins.get("systemctl"):
+        unit = runner([bins["systemctl"], "is-active", "firewalld.service"], timeout=3)
+        active = unit.returncode == 0 and unit.stdout.strip() == "active"
+        inactive = unit.stdout.strip() in {"inactive", "failed"}
+    payload["active"] = active
+    if not active:
+        payload["rulesLoaded"] = inactive
+        if not inactive:
+            payload["ok"] = False
+            payload["messageKey"] = "firewall.read_failed"
+        return payload
+
+    zone_res = runner([firewall_cmd, "--get-default-zone"], timeout=3)
+    default_zone = zone_res.stdout.strip() if zone_res.returncode == 0 else ""
+    if parse_firewalld_zones(default_zone) != [default_zone] or not default_zone:
+        default_zone = ""
+    zones_res = runner([firewall_cmd, "--get-zones"], timeout=3)
+    payload["zone"] = default_zone
+    payload["zones"] = parse_firewalld_zones(zones_res.stdout) if zones_res.returncode == 0 else []
+
+    argv = [firewall_cmd, "--list-all-zones"]
+    result = runner(argv, timeout=5)
+    if result.returncode and privileged and _needs_auth_error(result):
+        if not bins.get("pkexec"):
+            payload.update(ok=False, needsAuth=True, messageKey="firewall.pkexec_missing")
+            return payload
+        result = runner(wrap_privileged_argv([bins["pkexec"], *argv], bins, no_new_privs=no_new_privs), timeout=45)
+        if result.returncode:
+            payload.update(ok=False, needsAuth=True, messageKey=_classify_privileged_failure(result))
+            return payload
+
+    payload["needsAuth"] = result.returncode != 0 and _needs_auth_error(result)
+    sections = _firewalld_zone_sections(result.stdout) if result.returncode == 0 else {}
+    if not default_zone:
+        default_zone = next((zone for zone, lines in sections.items() if "(default" in lines[0]), "")
+    if not sections or default_zone not in sections:
+        zone_flag = ["--zone=" + default_zone] if default_zone else []
+        default_result = runner([firewall_cmd, *zone_flag, "--list-all"], timeout=5)
+        if default_result.returncode == 0:
+            default_sections = _firewalld_zone_sections(default_result.stdout)
+            if default_sections:
+                default_zone = next(iter(default_sections))
+                sections.update(default_sections)
+        elif not sections:
+            payload["needsAuth"] = _needs_auth_error(result) or _needs_auth_error(default_result)
+            if not payload["needsAuth"]:
+                payload.update(ok=False, messageKey="firewall.read_failed")
+            return payload
+    if not sections:
+        payload.update(ok=False, messageKey="firewall.read_failed")
+        return payload
+
+    payload["zone"] = default_zone
+    payload["zones"] = list(dict.fromkeys([*payload["zones"], *sections]))
+    rule_zones = [default_zone] if default_zone in sections else []
+    for zone, lines in sections.items():
+        if zone not in rule_zones and "active)" in lines[0]:
+            rule_zones.append(zone)
+    payload["ruleZones"] = rule_zones
+    payload["rules"] = [
+        rule for zone in rule_zones for rule in _firewalld_zone_rules(zone, sections[zone], vendor_dir)
+    ]
+    payload["rulesLoaded"] = bool(rule_zones)
+    return payload
+
+
+def read_status(
+    *,
+    privileged=False,
+    binaries=None,
+    runner=run_argv,
+    exists=available,
+    ufw_conf_path=UFW_CONF_PATH,
+    ufw_default_path=UFW_DEFAULT_PATH,
+    no_new_privs=None,
+    firewalld_vendor_dir=FIREWALLD_VENDOR_DIR,
+):
+    bins = detect_binaries(exists) if binaries is None else binaries
+    backend = detect_backend(bins, runner=runner, ufw_conf_path=ufw_conf_path)
+    payload = _base_payload(backend, bins, exists=exists)
+    if backend == "none":
+        return payload
+
+    if backend == "firewalld":
+        return _read_firewalld(payload, bins, runner, privileged, no_new_privs, firewalld_vendor_dir)
+
+    # backend == "ufw"
+    ufw = bins["ufw"]
+    ufw_conf_text = _read_text_file(ufw_conf_path)
+    conf = parse_ufw_config_files(ufw_conf_text, _read_text_file(ufw_default_path), include_routed=True)
+    _set_ufw_rules(payload, conf)
+    if privileged:
+        if not bins.get("pkexec"):
+            payload.update(ok=False, needsAuth=True, messageKey="firewall.pkexec_missing")
+            return payload
+        cmd = argv_privileged_status("ufw", binaries=bins)
+        status_res = runner(wrap_privileged_argv(cmd, bins, no_new_privs=no_new_privs), timeout=60)
+        if status_res.returncode != 0:
+            payload.update(ok=False, needsAuth=True, messageKey=_classify_privileged_failure(status_res))
+            return payload
+    else:
+        status_res = runner([ufw, "status", "verbose"], timeout=8)
+    if status_res.returncode == 0 and status_res.stdout.strip():
+        parsed = parse_ufw_status(status_res.stdout)
+        for key in ("incoming", "outgoing", "routed"):
+            parsed[key] = parsed[key] or conf[key]
+        _set_ufw_rules(payload, parsed)
+        payload["rulesLoaded"] = True
+        return payload
+
+    # The readable configuration still supplies default policies.
+    if not ufw_conf_text and bins.get("systemctl"):
+        unit = runner([bins["systemctl"], "is-active", "ufw.service"], timeout=5)
+        if unit.returncode == 0 and unit.stdout.strip() == "active":
+            payload["active"] = True
+    if payload["active"] or not ufw_conf_text:
+        payload["needsAuth"] = True
+        payload["rulesLoaded"] = False
+    else:
+        payload["needsAuth"] = False
+        payload["rulesLoaded"] = True
+    return payload
+
+
+def _resolve_firewalld_zone(zone, binaries, runner):
+    if zone:
+        return validate_zone(zone)
+    res = runner([binaries["firewall_cmd"], "--get-default-zone"], timeout=5)
+    if res.returncode != 0:
+        raise FirewallError("firewall.zone_invalid")
+    return validate_zone(res.stdout.strip())
+
+
+def perform_action(
+    action,
+    args,
+    *,
+    binaries=None,
+    runner=run_argv,
+    exists=available,
+    ufw_conf_path=UFW_CONF_PATH,
+    ufw_default_path=UFW_DEFAULT_PATH,
+    no_new_privs=None,
+):
+    bins = detect_binaries(exists) if binaries is None else binaries
+    backend = detect_backend(bins, runner=runner, ufw_conf_path=ufw_conf_path)
+    if backend == "none":
+        payload = _base_payload("none", bins, exists=exists)
+        payload["ok"] = False
+        payload["messageKey"] = "firewall.backend_unsupported"
+        return payload
+
+    try:
+        if action == "set-enabled" and len(args) == 1 and args[0] in {"on", "off"}:
+            cmd = argv_set_enabled(backend, args[0] == "on", binaries=bins)
+            success_key = "firewall.enabled_saved" if args[0] == "on" else "firewall.disabled_saved"
+        elif action == "set-zone" and len(args) == 1 and backend == "firewalld":
+            cmd = argv_set_zone(args[0], binaries=bins)
+            success_key = "firewall.zone_saved"
+        elif action == "set-policy" and len(args) == 2 and backend == "ufw":
+            cmd = argv_set_policy(args[0], args[1], binaries=bins)
+            success_key = "firewall.policy_saved"
+        elif action == "add-port" and 2 <= len(args) <= 3:
+            zone = _resolve_firewalld_zone(args[2] if len(args) == 3 else "", bins, runner) if backend == "firewalld" else ""
+            cmd = argv_add_port(backend, args[0], args[1], zone=zone, binaries=bins)
+            success_key = "firewall.rule_added"
+        elif action == "remove-port" and 1 <= len(args) <= 2:
+            zone = _resolve_firewalld_zone(args[1] if len(args) == 2 else "", bins, runner) if backend == "firewalld" else ""
+            cmd = argv_remove_port(backend, args[0], zone=zone, binaries=bins)
+            success_key = "firewall.rule_removed"
+        elif action == "add-service" and 1 <= len(args) <= 2:
+            zone = _resolve_firewalld_zone(args[1] if len(args) == 2 else "", bins, runner) if backend == "firewalld" else ""
+            cmd = argv_add_service(backend, args[0], zone=zone, binaries=bins)
+            success_key = "firewall.rule_added"
+        elif action == "remove-service" and 1 <= len(args) <= 2 and backend == "firewalld":
+            zone = _resolve_firewalld_zone(args[1] if len(args) == 2 else "", bins, runner)
+            cmd = argv_remove_service(args[0], zone=zone, binaries=bins)
+            success_key = "firewall.rule_removed"
+        elif action == "remove-rule" and len(args) == 3 and backend == "ufw":
+            cmd = argv_remove_ufw_rule(args[0], args[1], args[2], binaries=bins)
+            success_key = "firewall.rule_removed"
+        elif action == "save-permanent" and len(args) == 0 and backend == "firewalld":
+            cmd = argv_firewalld_runtime_to_permanent(binaries=bins)
+            success_key = "firewall.permanent_saved"
+        else:
+            raise FirewallError("firewall.action_invalid")
+    except FirewallError as error:
+        state = read_status(
+            privileged=False,
+            binaries=bins,
+            runner=runner,
+            exists=exists,
+            ufw_conf_path=ufw_conf_path,
+            ufw_default_path=ufw_default_path,
+            no_new_privs=no_new_privs,
+        )
+        state["ok"] = False
+        state["messageKey"] = str(error)
+        return state
+
+    result = runner(wrap_privileged_argv(cmd, bins, no_new_privs=no_new_privs), timeout=60)
+    state = read_status(
+        privileged=False,
+        binaries=bins,
+        runner=runner,
+        exists=exists,
+        ufw_conf_path=ufw_conf_path,
+        ufw_default_path=ufw_default_path,
+        no_new_privs=no_new_privs,
+    )
+    if result.returncode != 0:
+        state["ok"] = False
+        state["messageKey"] = _classify_privileged_failure(result)
+        state["detail"] = sanitize_text(result.stderr or result.stdout, 140)
+        return state
+
+    state["ok"] = True
+    state["messageKey"] = success_key
+    return state

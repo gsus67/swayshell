@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import Quickshell
 import Quickshell.Wayland
+import qs.core as Core
 import qs.ui
 
 Scope {
@@ -40,9 +41,9 @@ Scope {
                 WlrLayershell.layer: WlrLayer.Overlay
                 WlrLayershell.keyboardFocus: visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
                 surfaceFormat.opaque: false
-                color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.72)
+                color: Core.Theme.clear
 
-                Item {
+                FocusScope {
                     id: rootItem
                     anchors.fill: parent
                     focus: true
@@ -60,13 +61,13 @@ Scope {
                     Rectangle {
                         id: frame
                         anchors.centerIn: parent
-                        width: Math.min(parent.width - 4 * Theme.spacing, 920)
-                        height: Math.min(parent.height - 4 * Theme.spacing,
-                                         speedView.implicitHeight + 2 * Theme.spacing)
-                        color: Theme.panelBackground
-                        radius: Theme.panelRadius
-                        border.width: Theme.borderWidth
-                        border.color: Theme.accent
+                        width: Math.min(parent.width - 4 * Core.Theme.spacing, 920)
+                        height: Math.min(parent.height - 4 * Core.Theme.spacing,
+                                         speedView.implicitHeight + 2 * Core.Theme.spacing)
+                        color: Core.Theme.panelBackground
+                        radius: Core.Theme.panelRadius
+                        border.width: Core.Theme.borderWidth
+                        border.color: Core.Theme.accent
                         clip: true
 
                         MouseArea {
@@ -76,7 +77,7 @@ Scope {
                         Flickable {
                             id: scroller
                             anchors.fill: parent
-                            anchors.margins: Theme.spacing
+                            anchors.margins: Core.Theme.spacing
                             clip: true
                             contentWidth: width
                             contentHeight: speedView.implicitHeight
@@ -84,7 +85,7 @@ Scope {
 
                             ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
 
-                            SpeedTestView {
+                            Core.SpeedTestView {
                                 id: speedView
                                 width: scroller.width - scrollBar.gutterWidth
                                 speedTest: overlay.speedTest

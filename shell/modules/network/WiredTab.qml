@@ -37,7 +37,7 @@ Column {
     ListRow {
         width: parent.width
         visible: wired.network.wiredUuid === ""
-        label: wired.ethernetDevices.length === 0 ? I18n.t("network.no_ethernet") : I18n.t("network.wired_none")
+        label: wired.ethernetDevices.length === 0 ? I18n.t("network.no_ethernet") : I18n.t("network.ipv4_no_profile")
         labelColor: Theme.muted
     }
     Ipv4Form {

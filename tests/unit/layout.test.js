@@ -41,3 +41,18 @@ assert.equal(clean(value), null);
 value = candidate(); delete value.modules.workspaces.section; delete value.modules.workspaces.order;
 value.layout.center.push(['unknown']);
 assert.deepEqual(clean(value).layout.center, [['clock'], ['workspaces']]);
+
+const editor = vm.createContext({});
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../../shell/modules/startmenu/BarLayout.js'), 'utf8'), editor);
+const editorLayout = {left: [['memory']], center: [['clock'], ['audio', 'network']], right: [['battery', 'cpu']]};
+const snapshot = JSON.stringify(editorLayout);
+const editResult = result => JSON.parse(JSON.stringify(result));
+assert.equal(editor.canShift(editorLayout, 'audio', -1, true), true);
+assert.equal(editor.canShift(editorLayout, 'audio', -1), false);
+assert.deepEqual(editResult(editor.shift(editorLayout, 'audio', -1, true)).center,
+    [['audio', 'network'], ['clock']]);
+assert.deepEqual(editResult(editor.relocate(editorLayout, 'network', 'center', 0, false, true)).center,
+    editorLayout.center);
+assert.deepEqual(editResult(editor.relocate(editorLayout, 'network', 'right', 0, false, true)),
+    {left: [['memory']], center: [['clock']], right: [['battery', 'cpu'], ['audio', 'network']]});
+assert.equal(JSON.stringify(editorLayout), snapshot);

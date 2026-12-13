@@ -20,6 +20,8 @@ shell/
     Theme.qml
     ModuleHost.qml
     PanelHost.qml
+    LockScreen.qml
+    LockBox.qml
     BarModule.qml
     Command.qml
   ui/
@@ -29,8 +31,8 @@ shell/
     Widget.qml
     Panel.qml
 themes/
-  catppuccin-mocha.json
   cielo.json
+  retro-terminal.json
 config/config.default.json
 systemd/swayshell.service
 scripts/install.sh
@@ -63,7 +65,7 @@ módulo de actualizaciones.
 `bin/swayshellctl` es una herramienta de gestión externa a la interfaz.
 Usa la biblioteca estándar de Python y pone la validación
 y gestión de archivos en `lib/swayshell/`. Expone `list`, `move`, `enable`, `disable`,
-`set lang`, `appearance`, `apply`, `doctor` y `restart`. `doctor` comprueba el paquete, la sesión, la
+`set lang`, `appearance`, `apply`, `files`, `lock`, `doctor` y `restart`. `doctor` comprueba el paquete, la sesión, la
 configuración y el IPC. `restart` reinicia el servicio systemd del usuario.
 
 `apply` serializa cambios, valida el candidato y conserva la última copia
@@ -83,7 +85,7 @@ usan español, igual que una clave de idioma inválida.
 Cada tema se define en un único archivo JSON en `themes/<nombre>.json` o en
 `${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/themes/<nombre>.json` (con prioridad
 para el del usuario) y se selecciona con `theme.name` (por defecto
-`"catppuccin-mocha"`), desde **Inicio → Apariencia → Tema** o mediante
+`"retro-terminal"`), desde **Inicio → Apariencia → Tema → Paleta** o mediante
 `swayshellctl appearance theme [nombre]`. Consulta el esquema completo y cómo
 instalar temas propios en [docs/TEMAS.md](TEMAS.md).
 
@@ -92,7 +94,7 @@ Con `"theme": {"source": "swayshell"}` (predeterminado), crea
 los campos que quieras cambiar.
 
 ```json
-{"base": "#202632", "text": "#f5f0eb", "accent": "#a6e3a1", "font": "monospace"}
+{"base": "#202632", "text": "#f5f0eb", "accent": "#a6e3a1", "font": "JetBrainsMono Nerd Font"}
 ```
 
 Los colores admitidos son `base`, `surface`, `text`, `muted`, `accent`,
@@ -104,8 +106,8 @@ paleta. Al editar o retirar el archivo, la barra y los paneles se actualizan
 en vivo. Los campos ausentes o inválidos usan la paleta de fábrica. Si ya
 tenías `theme.json`, puedes renombrarlo a `palette.json`. Se sigue leyendo
 `theme.json` cuando el archivo nuevo falta o está vacío.
-Con `"theme": {"source": "builtin"}` se usa directamente la paleta de fábrica,
-cuyo fondo por defecto es negro puro (`base` `#e6000000`, `surface` `#141414`).
+Con `"theme": {"source": "builtin"}` se usa directamente la paleta del tema
+seleccionado. Retro terminal usa `#e6000000` como base y `#141414` como superficie.
 
 El objeto opcional `shape` (en el JSON del tema o en `palette.json`) controla
 las formas de los controles y los paneles. Solo acepta datos literales; cualquier
@@ -120,20 +122,30 @@ defecto:
 | `shape.borderWidth` | `Theme.borderWidth` | Entero `0`–`3` px | `1` |
 | `shape.rowStyle` | `Theme.rowStyle` | `"flat"` o `"card"` | `"flat"` |
 
-En **Apariencia → Origen del tema**, elige **Fichero de swayshell** o
-**Predeterminada**. También puedes usar `swayshellctl appearance theme.source builtin`
-para seleccionar la paleta de fábrica. El antiguo nombre `"catppuccin-mocha"`
-usa la paleta propia.
+Para ajustar el origen del tema, edita `theme.source` en `config.json` o usa
+`swayshellctl appearance theme.source builtin` para seleccionar directamente la
+paleta del tema activo.
 
-`bar.panelMode` selecciona la paleta base `dark` (predeterminada) o `light`.
-En modo claro, tanto la barra como los paneles quedan opacos (alfa `1.0`).
-En modo oscuro, `bar.background.mode` (`solid` por defecto, `glass` o
-`transparent`) se aplica a la barra y a los paneles: la barra usa alfa `1.0`
-(`solid`), `0.5` (`glass`) o `0.0` (`transparent`), y los paneles usan en
-`Theme.panelBackground` (`Theme.panelAlpha`) alfa `1.0` (`solid`), `0.6`
-(`glass`) o `0.3` (`transparent`), siempre multiplicado por `bar.panelOpacity`
-(si `bar.background` falta, los paneles usan directamente `bar.panelOpacity`).
-Las superficies y botones seleccionados de los paneles derivan de `Theme.panelAlpha` mediante `Theme.surfaceGlass` (alfa `panelAlpha`) y `Theme.accentGlass` (alfa `1` si `panelAlpha >= 1`, `0` si `<= 0` y `0.35 + panelAlpha / 3` en el resto: `0.55` en `glass`, `0.45` en `transparent`).
+`bar.panelMode` selecciona la paleta `dark`, `light` o la preferida por el tema
+con `auto`. La barra usa `bar.background.mode`. En modo oscuro, sus valores
+`solid`, `glass` y `transparent` usan un alfa de `1.0`, `0.5` y `0.0`,
+respectivamente. En modo claro la barra usa alfa `1.0`.
+
+`panels.background.mode` ajusta los paneles y menús. `auto` sigue el modo de
+la barra y usa `solid` si falta `bar.background`. Los paneles multiplican
+el alfa de la tabla por `bar.panelOpacity`.
+
+| Modo | Alfa oscuro | Alfa claro |
+| --- | --- | --- |
+| `solid` | 1.0 | 1.0 |
+| `glass` | 0.6 | 0.92 |
+| `transparent` | 0.3 | 0.86 |
+
+En modo claro, la superficie aporta más color al mezclarse con el fondo para
+mantener legible el texto del tema. `Theme.surfaceGlass` usa el alfa del panel
+y `Theme.accentGlass` lo ajusta para destacar los controles seleccionados.
+Puedes cambiar los modos por separado con `swayshellctl appearance background.mode auto`
+y `swayshellctl appearance panels.background.mode glass`.
 `bar.accent` admite `auto` (el acento de la paleta), `blue`, `green`, `orange`,
 `pink`, `purple` o un color `#RRGGBB`. Los nombres tienen un tono por modo.
 Un valor inválido genera un aviso y usa el predeterminado.
@@ -147,10 +159,12 @@ La instalación escribe los colores `client.*` en el bloque gestionado de la
 configuración personal de Sway. Después de cambiar la apariencia, ejecuta
 `swayshellctl apply` para refrescar ese bloque. El borde enfocado usa el
 acento y el urgente usa `critical`. Ejecuta `swaymsg reload` para leer los
-colores actualizados o para recuperar los anteriores tras desinstalar.
+colores actualizados o para recuperar los anteriores tras desinstalar. La recarga
+activa también la regla de desenfoque para Cristal en SwayFX. En Sway estándar,
+Cristal se distingue de Transparente por su tinte más opaco.
 
 - `Theme` lee la paleta de fábrica y observa las paletas activas con `FileView`.
-- Al cambiar los colores efectivos, Quickshell envía la paleta RGB a
+- Al cambiar los colores efectivos o el modo claro/oscuro, Quickshell envía la paleta RGB y el modo a
   `scripts/gtk-appearance.py` en una unidad transitoria del usuario. El helper
   sustituye el bloque CSS gestionado de GTK 3 y GTK 4 de forma atómica y guarda
   la primera copia de los archivos preexistentes. También selecciona Papirus-Dark
@@ -158,19 +172,41 @@ colores actualizados o para recuperar los anteriores tras desinstalar.
 - El CSS gestionado solo usa las variables `@swayshell_*` y `alpha()` de ellas,
   sin colores fijos, y cubre Thunar entero: barra de ruta, botones, campos, panel
   lateral, menús, barras de desplazamiento, descripciones, pestañas, barra de
-  estado y cabeceras de listas. Según la luminosidad del color base, el helper
-  escribe `gtk-application-prefer-dark-theme` en los `settings.ini` y ejecuta
-  `gsettings set org.gnome.desktop.interface color-scheme` (si falta, se omite).
+  estado y cabeceras de listas. El helper escribe `gtk-application-prefer-dark-theme`
+  en los `settings.ini` de GTK 3 y 4 y usa `gsettings` para aplicar `prefer-dark`
+  o `default`. El portal de ajustes de GTK publica esta preferencia cuando está
+  activo. Thunar puede requerir un reinicio para releer `settings.ini`.
 - El lector de paleta valida los colores y los ajustes de `palette.json`.
 - El resolvedor de módulos coloca las pastillas en las secciones que ya usa el arrastre.
 - El script de Sway valida cada RGB antes de escribir comandos en el bloque que retira el instalador.
 
 Fondos del menú de inicio delega la validación de imágenes, las copias de
-seguridad, las escrituras atómicas y los comandos de Sway y swaylock al
+seguridad, las escrituras atómicas y los comandos de Sway y respaldo en swaylock al
 helper Python. Los cambios se ejecutan en un servicio transitorio del
 usuario para conservar la protección de escritura de la unidad de
 Quickshell. El instalador conserva los fondos y el listener de bloqueo
-del bloque gestionado al reconstruirlo.
+(`swayidle` → `swayshellctl lock`) del bloque gestionado al reconstruirlo.
+
+La pantalla de bloqueo nativa vive en `shell/core/LockScreen.qml`,
+`shell/core/LockAuth.js` y `shell/core/LockBox.qml`, encapsulando
+`Quickshell.Wayland` (`WlSessionLock` / `WlSessionLockSurface`) dentro de
+`qs.core`. Crea una superficie opaca por pantalla con el fondo actual (o el color
+base del tema si no hay imagen) desenfocado con `MultiEffect` a resolución
+reducida y ligeramente oscurecido, y muestra la caja de contraseña con el tema
+(`Theme.panelBackground`, `Theme.surfaceGlass`, borde y tipografía) y foco solo en
+la pantalla activa. El shell conserva `NoNewPrivileges=yes`; la clave se verifica
+en un ayudante aparte de una unidad transitoria del gestor de usuario
+(`systemd-run --user --pipe --quiet --collect --wait -- <unix_chkpwd> <usuario> nullok`,
+buscando `unix_chkpwd` en `/usr/bin` y `/usr/sbin`); este diseño cubre solo cuentas
+locales (`pam_unix`). `IpcHandler` expone `lock()` e `isLocked()` (activo solo
+cuando el compositor confirma el bloqueo) en el destino `swayshell`; tanto el menú
+de inicio como `swayshellctl lock` y `swayidle` invocan este bloqueo nativo,
+comprueban `isLocked()` tras un breve retardo y recurren a `swaylock` cuando el
+shell no está disponible o Sway rechaza `WlSessionLock`. Si el shell cae o se
+reinicia con la sesión bloqueada, un marcador privado en `$XDG_RUNTIME_DIR`
+asociado a la sesión activa de Sway permite al nuevo shell detectar el bloqueo y
+volver a mostrarlo automáticamente (y, si el servicio está detenido, puede
+invocarse `swayshellctl lock` desde una TTY con `WAYLAND_DISPLAY` y `SWAYSOCK`).
 
 Importa `qs.core` y, si necesitas controles compartidos, `qs.ui`. Un widget que
 extiende `BarModule` hereda el estilo de la barra. Usa `IconButton` para botones,
@@ -214,3 +250,23 @@ en el marco del panel y `Theme.switchShape` en interruptores). Obtén los glifos
   entrada previo. La capa reenvía las teclas al contenido y captura el clic
   exterior, mientras que el panel absorbe los clics interiores. Escape o el clic
   exterior cierran la capa y liberan el teclado.
+- La pantalla de bloqueo usa el protocolo Wayland `ext-session-lock` mediante
+  `WlSessionLock`: si el cliente termina de forma inesperada, el compositor
+  mantiene el bloqueo. El shell conserva `NoNewPrivileges=yes` en
+  `systemd/swayshell.service`; la comprobación de la contraseña queda separada del
+  shell en una unidad transitoria del gestor de usuario
+  (`systemd-run --user --pipe --quiet --collect --wait`) que ejecuta `unix_chkpwd`
+  para cuentas locales (`pam_unix`). La clave se envía únicamente por `stdin`
+  terminada en `\0` y se cierra `stdin` al instante: nunca viaja en `argv`, el
+  entorno, archivos ni registros. El búfer se limpia en éxito, fallo y error de
+  arranque; cada intento fallido impone una pausa de 2 segundos antes de aceptar
+  otro intento y cualquier error o ausencia de `systemd-run`/`unix_chkpwd` muestra
+  un aviso sin desbloquear jamás la sesión. Tras una caída o reinicio del shell
+  con la sesión bloqueada, la nueva instancia detecta el marcador de sesión en
+  `$XDG_RUNTIME_DIR` y vuelve a tomar el bloqueo (o puede ejecutarse
+  `swayshellctl lock` desde una TTY si el servicio no se reinicia).
+- Los comandos privilegiados del gestor de cortafuegos (`pkexec`) también se
+  lanzan mediante `systemd-run --user --pipe --quiet --collect --wait` con listas
+  de argumentos validadas y sin intérprete de shell para salir del cgroup y de
+  `NoNewPrivileges=yes` del shell. Si la sesión carece de un agente de polkit, se
+  informa claramente sin instalar paquetes.

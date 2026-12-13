@@ -23,9 +23,12 @@ Item {
         && (nightlight.active || gammaLoader.item?.supported === true)
     readonly property bool probingGamma: gammaLoader.item?.busy === true
     readonly property var outputs: audio ? audio.outputs.filter(node => node.ready && node.name !== "auto_null") : []
-    readonly property bool volumeReady: audio?.sinkReady === true && audio.sink.name !== "auto_null"
+    readonly property var inputs: audio?.inputs ? audio.inputs.filter(node => node.ready && node.name !== "auto_null") : []
+    readonly property var streams: audio?.streams ? audio.streams.filter(node => node.ready && node.audio) : []
+    readonly property bool volumeReady: audio?.sinkReady === true && audio.sink?.name !== "auto_null"
+    readonly property bool inputReady: audio?.sourceReady === true && audio.source?.name !== "auto_null"
     readonly property bool hasControls: !!(wifiReady || bluetooth?.available || nightlightReady || volumeReady
-        || outputs.length || brightness?.available || battery?.available)
+        || outputs.length || inputReady || inputs.length || streams.length || brightness?.available || battery?.available)
 
     function attach(services: var): void {
         hostServices = services;

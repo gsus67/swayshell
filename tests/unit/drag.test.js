@@ -99,6 +99,28 @@ assert.equal(args('audio', {section: 'center', anchor: 'cpu', side: 'before'}, i
 assert.deepEqual(clean(args('tray', {section: 'center', anchor: 'audio', side: 'before'}, islands)),
     ['move', 'tray', 'center', '--before', 'audio']);
 
+const pillSlots = [
+    {id: 'audio', x: 424, width: 36, islandStart: 420, islandEnd: 464},
+    {id: 'cpu', x: 474, width: 36, islandStart: 470, islandEnd: 560},
+    {id: 'tray', x: 520, width: 36, islandStart: 470, islandEnd: 560},
+];
+const pillDrop = (x, id = 'clock') => model.dropPoint('center', pillSlots, x, id, spans.center, true);
+for (const x of [464, 467, 470]) {
+    assert.deepEqual(clean(args('clock', pillDrop(x), islands)),
+        ['move', 'clock', 'center', '--before', 'cpu', '--new-island']);
+}
+assert.deepEqual(clean(args('clock', pillDrop(472), islands)),
+    ['move', 'clock', 'center', '--before', 'cpu']);
+assert.deepEqual(clean(args('clock', pillDrop(515), islands)),
+    ['move', 'clock', 'center', '--before', 'tray']);
+assert.deepEqual(clean(args('clock', pillDrop(560), islands)),
+    ['move', 'clock', 'center', '--after', 'tray', '--new-island']);
+assert.equal(args('audio', pillDrop(467, 'audio'), islands), null);
+assert.deepEqual(clean(args('audio', pillDrop(472, 'audio'), islands)),
+    ['move', 'audio', 'center', '--before', 'cpu']);
+assert.deepEqual(clean(args('cpu', pillDrop(467, 'cpu'), islands)),
+    ['move', 'cpu', 'center', '--before', 'tray', '--new-island']);
+
 // A hidden first module cannot consume the space ahead of a fallback drop.
 // Removing clock from the left also frees space for the destination.
 const metrics = {width: 200, spacing: 8, padding: 4, islandSpacing: 4, controlSpacing: 2, flat: false};
@@ -111,3 +133,31 @@ assert.equal(model.fitsMove(hidden, widths, beforeHidden, {...wider, flat: true,
 assert.equal(model.fitsMove(hidden, widths, ['move', 'clock', 'center', '--after', 'audio'], metrics), true);
 assert.equal(model.fitsMove(hidden, widths, ['move', 'clock', 'center', '--after', 'audio'],
     {...metrics, width: 185}), false);
+const pillWidths = {audio: 40, clock: 40, cpu: 40, tray: 40};
+assert.equal(model.fitsMove(islands, pillWidths, args('clock', pillDrop(467), islands),
+    {...metrics, width: 108}), false);
+assert.equal(model.fitsMove(islands, pillWidths, args('clock', pillDrop(450), islands),
+    {...metrics, width: 108}), true);
+
+const groupedLayout = {left: [], center: [['audio'], ['cpu', 'tray']], right: [['clock']]};
+const draggedGroup = model.groupMembers(groupedLayout, 'tray');
+const groupArgs = (id, target) => model.groupMoveArguments(modules, groupedLayout, id, target);
+const groupDrop = x => model.groupDropPoint('center', pillSlots, x, draggedGroup, spans.center);
+assert.deepEqual(clean(draggedGroup), ['cpu', 'tray']);
+assert.equal(groupDrop(500), null);
+assert.equal(groupArgs('tray', groupDrop(460)), null);
+assert.deepEqual(clean(groupArgs('tray', groupDrop(430))),
+    ['move', 'tray', 'center', '--before', 'audio', '--group']);
+assert.deepEqual(clean(groupArgs('clock', model.groupDropPoint('center', pillSlots, 500, ['clock'], spans.center))),
+    ['move', 'clock', 'center', '--before', 'cpu', '--group']);
+assert.deepEqual(clean(groupArgs('clock', model.groupDropPoint('center', pillSlots, 550, ['clock'], spans.center))),
+    ['move', 'clock', 'center', '--after', 'cpu', '--group']);
+assert.equal(groupArgs('tray', {section: 'center', anchor: 'cpu', side: 'after'}), null);
+assert.equal(groupArgs('tray', {section: 'right', anchor: '--help', side: 'before'}), null);
+const toEmptySection = groupArgs('tray',
+    model.groupDropPoint('left', [], 80, draggedGroup, spans.left));
+assert.deepEqual(clean(toEmptySection), ['move', 'tray', 'left', '--group']);
+assert.equal(model.fitsMove(groupedLayout, pillWidths, toEmptySection, {...metrics, width: 240}), true);
+assert.equal(model.fitsMove(groupedLayout, pillWidths, toEmptySection, {...metrics, width: 140}), false);
+assert.equal(model.fitsMove(groupedLayout, {...pillWidths, tray: 0}, toEmptySection,
+    {...metrics, width: 140}), true);

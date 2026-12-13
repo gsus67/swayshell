@@ -1,6 +1,8 @@
 import io
+import json
 import os
 from pathlib import Path
+import re
 import runpy
 import sys
 import tempfile
@@ -82,3 +84,106 @@ class DefaultAppsTests(unittest.TestCase):
             self.assertIn("broken or circular configuration symlink", error.getvalue())
         self.assertTrue(link.is_symlink())
         self.assertFalse(destination.exists())
+
+    def test_list_filters_desktop_entries_by_role_and_marks_only_eligible_defaults(self):
+        applications = self.config.parent / "data/applications"
+        applications.mkdir(parents=True)
+        entries = {
+            "imv": ("Graphics;Viewer;", "image/png;image/jpeg;image/webp;"),
+            "loupe": ("Graphics;Viewer;", "image/png;"),
+            "feh": ("Graphics;Viewer;", "image/jpeg;"),
+            "photo-editor": ("Graphics;RasterGraphics;", "image/png;"),
+            "document-viewer": ("Office;Graphics;Viewer;", "application/pdf;image/tiff;"),
+            "web-browser": ("WebBrowser;Graphics;Viewer;Player;TextEditor;FileManager;",
+                            "image/png;video/mp4;text/plain;inode/directory;"),
+            "web-handler": ("Graphics;Viewer;", "image/png;x-scheme-handler/https;"),
+            "video-player": ("AudioVideo;Player;", "video/mp4;"),
+            "music-player": ("AudioVideo;Player;", "audio/mpeg;"),
+            "video-editor": ("AudioVideo;AudioVideoEditing;", "video/mp4;"),
+            "text-editor": ("Utility;TextEditor;", "text/plain;"),
+            "word-processor": ("Office;WordProcessor;TextEditor;", "text/plain;"),
+            "file-manager": ("System;FileManager;", "inode/directory;"),
+            "disk-usage": ("System;Filesystem;", "inode/directory;"),
+        }
+        for name, (categories, mime) in entries.items():
+            (applications / f"{name}.desktop").write_text(
+                f"[Desktop Entry]\nType=Application\nName={name}\nExec=/usr/bin/true\n"
+                f"Categories={categories}\nMimeType={mime}\n",
+                encoding="utf-8",
+            )
+        env = {**self.env, "XDG_DATA_HOME": str(applications.parent),
+               "XDG_DATA_DIRS": str(applications.parent)}
+        defaults = {"image/png": "web-browser.desktop", "image/jpeg": "imv.desktop",
+                    "video/mp4": "video-player.desktop", "text/plain": "text-editor.desktop",
+                    "inode/directory": "file-manager.desktop"}
+
+        def xdg(args, _env):
+            self.assertEqual(args[:3], ["/usr/bin/xdg-mime", "query", "default"])
+            return defaults.get(args[3], "")
+
+        main = self.helper["main"]
+        with patch.dict(main.__globals__, {"xdg_environment": lambda: env, "xdg": xdg}):
+            for role, expected in {
+                "images": {"feh.desktop": False, "imv.desktop": True, "loupe.desktop": False},
+                "video": {"video-player.desktop": True},
+                "editor": {"text-editor.desktop": True},
+                "files": {"file-manager.desktop": True},
+            }.items():
+                with self.subTest(role=role), patch("sys.stdout", new_callable=io.StringIO) as out:
+                    self.assertEqual(main(["list", "en", role]), 0)
+                    self.assertEqual({row["id"]: row["current"] for row in json.loads(out.getvalue())}, expected)
+
+    def test_setting_images_rejects_a_browser_before_updating_xdg(self):
+        main = self.helper["main"]
+        browser = {"id": "browser.desktop", "name": "Browser", "terminal": False,
+                   "categories": ["WebBrowser"], "mime": ["image/png"]}
+        change = Mock(side_effect=AssertionError("invalid application reached the XDG writer"))
+        with (
+            patch.dict(main.__globals__, {"discover": lambda *_args, **_kwargs: [browser], "set_default": change}),
+            patch("os.geteuid", return_value=1000),
+        ):
+            self.assertEqual(main(["set", "en", "images", "browser.desktop"]), 2)
+
+    def test_summary_reports_resolved_default_app_icons_for_each_role(self):
+        main = self.helper["main"]
+        entries = [
+            {"id": "browser.desktop", "name": "Browser", "icon": "web-browser",
+             "mime": ["x-scheme-handler/http", "x-scheme-handler/https"], "terminal": False},
+            {"id": "files.desktop", "name": "Files", "icon": "org.xfce.thunar",
+             "mime": ["inode/directory"], "categories": ["FileManager"], "terminal": False},
+            {"id": "term.desktop", "name": "Terminal", "icon": "foot",
+             "mime": [], "terminal": True},
+        ]
+        defaults = {"browser": "browser.desktop", "files": "files.desktop", "terminal": "term.desktop"}
+        with (
+            patch.dict(os.environ, self.env),
+            patch.dict(main.__globals__, {
+                "discover": lambda *_args, **_kwargs: entries,
+                "current_default": lambda role, *_args: defaults.get(role, ""),
+            }),
+            patch("sys.stdout", new_callable=io.StringIO) as out,
+        ):
+            self.assertEqual(main(["summary", "en"]), 0)
+            summary = json.loads(out.getvalue())
+        self.assertEqual(summary, {
+            "browser": {"id": "browser.desktop", "name": "Browser", "icon": "web-browser"},
+            "files": {"id": "files.desktop", "name": "Files", "icon": "org.xfce.thunar"},
+            "terminal": {"id": "term.desktop", "name": "Terminal", "icon": "foot"},
+        })
+
+    def test_default_roles_in_panel_have_distinct_non_grid_icons(self):
+        panel = (MODULE / "Panel.qml").read_text(encoding="utf-8")
+        block = re.search(r"readonly property var defaultRoleIcons: \(\{(.*?)\}\)", panel, re.S)[1]
+        roles = re.findall(r'(\w+):\s*\{glyph:\s*"([\w-]+)",\s*theme:\s*\[([^\]]+)\]', block)
+        self.assertEqual([role for role, _, _ in roles], ["browser", "files", "terminal", "editor", "images", "video"])
+        glyphs = [glyph for _, glyph, _ in roles]
+        themes = [re.findall(r'"([^"]+)"', raw)[0] for _, _, raw in roles]
+        self.assertNotIn("apps", glyphs)
+        self.assertEqual(len(set(glyphs)), len(glyphs))
+        self.assertEqual(len(set(themes)), len(themes))
+        # Sibling cleanup and system entries also avoid repeating identical icons.
+        cleanup_block = re.search(r"readonly property var cleanupIcons: \(\{(.*?)\}\)", panel, re.S)[1]
+        cleanup_glyphs = re.findall(r':\s*"([\w-]+)"', cleanup_block)
+        self.assertEqual(len(set(cleanup_glyphs)), len(cleanup_glyphs))
+        self.assertIn('item("shortcuts", "startmenu.shortcuts", "keyboard"', panel)
+        self.assertIn('item("appearance-fonts", "startmenu.appearance_fonts", "font"', panel)
