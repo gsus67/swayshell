@@ -1,2 +1,3 @@
 .swayshell-smoke.*
 __pycache__/
+.icscratch/
