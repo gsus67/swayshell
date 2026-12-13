@@ -108,7 +108,7 @@ if ! installed_version=$(rpm -q --queryformat '%{VERSION}\n' quickshell) ||
 fi
 
 qml=$run_dir/shell.qml
-shot=$run_dir/popup.png
+shot=$run_dir/panel.png
 install -m 600 -- /dev/null "$log"
 
 ipc() {
@@ -136,11 +136,11 @@ done
 [[ $ready == true ]] || fail 'Falló la prueba de IPC, carga de qs.core o espacios de trabajo.'
 
 ipc open
-[[ $(ipc isOpen) == true ]] || fail 'El popup no se abrió por IPC.'
+[[ $(ipc isOpen) == true ]] || fail 'El panel no se abrió por IPC.'
 sleep 0.5
 timeout 5s grim "$shot"
 ipc close
-[[ $(ipc isOpen) == false ]] || fail 'El popup sigue abierto.'
+[[ $(ipc isOpen) == false ]] || fail 'El panel sigue abierto.'
 
 if ! LC_ALL=C grep -Ei -- 'GL_RENDERER|graphics device|graphics backend|rhi backend|software rendering|software rasterizer|llvmpipe|softpipe|virgl|renderer:' "$log"; then
     printf 'Qt no informó del renderer. Registro en la VM: %s\n' "$log" >&2

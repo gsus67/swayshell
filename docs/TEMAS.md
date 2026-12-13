@@ -15,7 +15,7 @@ swayshell busca el tema por su nombre (`[a-z0-9-]{1,40}`) en este orden:
 Temas incluidos:
 
 - `catppuccin-mocha` (predeterminado)
-- `windows` (estilo Windows 11 oscuro con variante `light` integrada)
+- `cielo` (tema claro-oscuro de superficies planas con acento azul, interruptores redondeados y tarjetas)
 
 Si el tema configurado en `config.json` no existe, es un enlace simbólico (se
 rechaza con `O_NOFOLLOW`), supera los 64 KiB, tiene un nombre inválido o falla
@@ -36,7 +36,7 @@ enlace simbólico, se rechaza con `O_NOFOLLOW` y se usa el tema empaquetado.
 
    ```sh
    swayshellctl appearance theme
-   swayshellctl appearance theme windows
+   swayshellctl appearance theme cielo
    swayshellctl appearance theme mi-tema
    ```
 
@@ -47,7 +47,7 @@ editar `theme.name` en `~/.config/swayshell/config.json` y aplicar los cambios:
 {
   "theme": {
     "source": "swayshell",
-    "name": "windows"
+    "name": "cielo"
   }
 }
 ```

@@ -30,7 +30,7 @@ shell/
     Panel.qml
 themes/
   catppuccin-mocha.json
-  windows.json
+  cielo.json
 config/config.default.json
 systemd/swayshell.service
 scripts/install.sh
@@ -199,8 +199,9 @@ en el marco del panel y `Theme.switchShape` en interruptores). Obtén los glifos
   Los archivos de configuración y de ejecución carecen de credenciales.
   Configuración, temporales y copias se crean con permisos `0600` en directorios
   privados `0700`.
-- Los paneles emergentes se abren con una capa de fondo temporal que solicita foco de
-  teclado exclusivo mientras está visible. El `PopupWindow` se ancla a esa capa
-  y se abre sin `grabFocus`, así también funciona por IPC sin un evento de entrada
-  previo. La capa reenvía las teclas al campo de texto y captura el clic
-  exterior. Escape o el clic exterior cierran ambas ventanas y liberan el teclado.
+- Los paneles emergentes se dibujan como un `Item` dentro de una capa de fondo
+  temporal (`PanelWindow`) que ocupa toda la pantalla y solicita foco de teclado
+  exclusivo mientras está visible, así también funciona por IPC sin un evento de
+  entrada previo. La capa reenvía las teclas al contenido y captura el clic
+  exterior, mientras que el panel absorbe los clics interiores. Escape o el clic
+  exterior cierran la capa y liberan el teclado.

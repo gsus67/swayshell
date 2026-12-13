@@ -6,8 +6,12 @@ Grid {
     id: stats
 
     required property var connection
-    readonly property alias measuring: measurements.measuring
+    property bool speedRunning: false
+    property string downloadSpeedText: ""
+    property string uploadSpeedText: ""
     readonly property alias measurable: measurements.measurable
+    readonly property alias ifname: measurements.ifname
+    readonly property alias link: measurements.link
 
     columns: 2
     columnSpacing: Theme.spacing * 2
@@ -16,11 +20,8 @@ Grid {
     NetworkMeasurements {
         id: measurements
         monitoring: stats.visible
+        paused: stats.speedRunning
         connection: stats.connection
-    }
-
-    function measure() {
-        measurements.measure();
     }
 
     component Metric: Item {
@@ -68,6 +69,6 @@ Grid {
     Metric { labelKey: "network.stat_uploaded"; value: measurements.uploadedText }
     Metric { labelKey: "network.stat_address"; value: measurements.address }
     Metric { labelKey: "network.active_gateway"; value: measurements.gateway }
-    Metric { labelKey: "network.stat_download_speed"; value: measurements.downloadSpeedText }
-    Metric { labelKey: "network.stat_upload_speed"; value: measurements.uploadSpeedText }
+    Metric { labelKey: "network.stat_download_speed"; value: stats.downloadSpeedText }
+    Metric { labelKey: "network.stat_upload_speed"; value: stats.uploadSpeedText }
 }
