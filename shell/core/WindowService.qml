@@ -9,9 +9,14 @@ Scope {
     I3IpcListener {
         subscriptions: ["window"]
         onIpcEvent: event => {
-            const payload = JSON.parse(event.data);
-            const window = payload.container;
-            if (payload.change !== "new" || !Number.isSafeInteger(window?.id)
+            let payload;
+            try {
+                payload = JSON.parse(event.data);
+            } catch (error) {
+                return;
+            }
+            const window = payload?.container;
+            if (payload?.change !== "new" || !Number.isSafeInteger(window?.id)
                     || !["swayshell-task-manager", "swayshell-system-information"].includes(window.app_id))
                 return;
             I3.dispatch("[con_id=" + window.id + "] blur " + (Theme.panelBlur ? "enable" : "disable"));

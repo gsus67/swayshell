@@ -1,6 +1,35 @@
 Iconos empaquetados de swayshell (todos se instalan con el repositorio, sin red ni caché).
 
-web/      Iconos oficiales de cada proyecto o servicio (ver scripts/bundle-icons.py).
+web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/bundle-icons.py), fichero -> origen:
+  add-flathub.png -> https://dl.flathub.org/assets/_next/public/apple-touch-icon.png
+  antigravity.svg -> https://antigravity.google/
+  battlenet.png -> https://lutris.net/games/icon/battlenet.png
+  chatgpt.png -> https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/favicon-180x180.9e0103ce69.png
+  claude.png -> https://claude.ai/images/claude_app_icon.png
+  codex.png -> https://openvsx.eclipsecontent.org/openai/chatgpt/alpine-arm64/26.51209.41427/blossom.dark.png
+  corsair-hub.png -> https://www.corsair.com/web-hub/index.html
+  element.png -> https://element.io/assets-32bb636196f91ed59d7a49190e26b42c/5ef25c0d30ee3108da4c25e9/5f0e1775cd41ebe29c04cac1_webclip.png
+  geforce-now.png -> https://play.geforcenow.com/mall/assets/img/GFN_logo1024_v2.png
+  grok.png -> https://grok.com/images/android-chrome-512x512.png
+  hermes.png -> https://raw.githubusercontent.com/NousResearch/hermes-agent/main/assets/icon-master.svg
+  heroic.svg -> https://raw.githubusercontent.com/Heroic-Games-Launcher/HeroicGamesLauncher/main/src/frontend/assets/brand/heroic-app-icon.svg
+  install-aur.png -> https://archlinux.org/static/archlinux_common_style/apple-touch-icon-144x144.png
+  install-flatpak.png -> https://flatpak.org/img/apple-touch-icon.png
+  install-mise.svg -> https://mise.jdx.dev/
+  localsend.png -> https://raw.githubusercontent.com/localsend/localsend/main/app/assets/img/logo-512.png
+  lutris.svg -> https://raw.githubusercontent.com/lutris/lutris/master/share/icons/hicolor/scalable/apps/net.lutris.Lutris.svg
+  mesa.svg -> https://docs.mesa3d.org/_static/logo.svg
+  opencode.png -> https://opencode.ai/
+  pi.svg -> https://pi.dev/
+  remove-flatpak.png -> https://flatpak.org/img/apple-touch-icon.png
+  roblox.png -> https://images.rbxcdn.com/905bd722ee0a6ceda3caacde54c0b081.png
+  run-exe.svg -> https://raw.githubusercontent.com/wine-mirror/wine/master/dlls/wineandroid.drv/wine.svg
+  signal.png -> https://raw.githubusercontent.com/signalapp/Signal-Desktop/main/build/icons/png/512x512.png
+  steam.png -> https://store.steampowered.com/apple-touch-icon.png
+  telegram.svg -> https://telegram.org/
+  update-mise.svg -> https://mise.jdx.dev/
+  whatsapp.svg -> https://static.whatsapp.net/rsrc.php/y1/r/FJbTMJqMap7.svg
+  xbox-cloud-gaming.png -> https://assets.play.xbox.com/playxbox/static/media/manifest-icon-512.8ee22594.png
 system/   Copias de iconos de apps preinstaladas y de iconos genéricos de último recurso:
   thunar.svg, mousepad.svg   Proyecto Xfce, GPL-2.0-or-later (licenses/GPL-2.0.txt)
   mpv.svg                    Proyecto mpv, GPL-2.0-or-later (licenses/GPL-2.0.txt)
