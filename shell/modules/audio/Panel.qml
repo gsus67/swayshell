@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import qs.core
 import qs.ui
@@ -20,9 +21,11 @@ Item {
         contentHeight: contents.implicitHeight
         boundsBehavior: Flickable.StopAtBounds
 
+        ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
+
         Column {
             id: contents
-            width: parent.width
+            width: parent.width - scrollBar.gutterWidth
             spacing: 2 * Theme.spacing
             AudioControl { width: parent.width; audio: panel.services.audio; input: false }
             AudioControl { width: parent.width; audio: panel.services.audio; input: true }

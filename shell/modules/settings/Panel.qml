@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import qs.core
 import qs.ui
@@ -48,12 +49,14 @@ Item {
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
 
+                ScrollBar.vertical: ThemedScrollBar { id: modulesScrollBar }
+
                 delegate: ListRow {
                     id: entry
                     required property var modelData
                     readonly property string moduleId: modelData.id
                     readonly property bool configurable: typeof modelData.enabled === "boolean"
-                    width: ListView.view.width
+                    width: ListView.view.width - modulesScrollBar.gutterWidth
                     height: Theme.menuRowHeight
                     label: modelData.name ?? moduleId
                     contextLabel: ["missing", "error"].includes(modelData.status) ? modelData.reason : moduleId
@@ -123,7 +126,7 @@ Item {
 
             MaintenanceService {
                 id: maintenance
-                onTerminalStarted: success => {
+                onLaunchFinished: success => {
                     if (success)
                         panel.Window.window?.close();
                     else
@@ -146,9 +149,11 @@ Item {
                 boundsBehavior: Flickable.StopAtBounds
                 model: zonePage.matches
 
+                ScrollBar.vertical: ThemedScrollBar { id: zonesScrollBar }
+
                 delegate: IconButton {
                     required property string modelData
-                    width: ListView.view.width
+                    width: ListView.view.width - zonesScrollBar.gutterWidth
                     label: modelData
                     highlighted: zonePage.selected === modelData
                     onClicked: zonePage.selected = modelData

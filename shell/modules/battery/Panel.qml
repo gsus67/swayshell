@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic
 import qs.core
 import qs.ui
 
@@ -28,9 +29,12 @@ Item {
         clip: true
         contentHeight: contents.implicitHeight
         boundsBehavior: Flickable.StopAtBounds
+
+        ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
+
         Column {
             id: contents
-            width: parent.width
+            width: parent.width - scrollBar.gutterWidth
             spacing: Theme.spacing
             Repeater {
                 model: panel.monitor ? panel.monitor.entries : []

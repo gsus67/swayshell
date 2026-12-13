@@ -133,7 +133,8 @@ function parseTimingLine(line) {
         return null;
     const ok = httpCode >= 200 && httpCode < 300 && Number(match[6]) === 0;
     const httpProtocol = /^(?:1\.[01]|2|3)$/.test(match[7]) ? match[7] : "";
-    return {httpCode, appconnect, pretransfer, starttransfer, total, ok, httpProtocol};
+    const rejection = httpCode === 429 ? "limit" : httpCode === 403 ? "blocked" : "";
+    return {httpCode, appconnect, pretransfer, starttransfer, total, ok, httpProtocol, rejection};
 }
 
 function latencyFromTiming(timing) {

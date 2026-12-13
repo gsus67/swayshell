@@ -487,6 +487,23 @@ Item {
                             rows: view.speedTest ? view.speedTest.uploadTable : []
                         }
                     }
+
+                    Text {
+                        width: parent.width
+                        visible: text !== ""
+                        text: {
+                            switch (view.speedTest?.rampNote) {
+                            case "limit": return I18n.t("network.speed_ramp_limit");
+                            case "blocked": return I18n.t("network.speed_ramp_blocked");
+                            default: return "";
+                            }
+                        }
+                        textFormat: Text.PlainText
+                        wrapMode: Text.WordWrap
+                        color: Theme.muted
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.labelFontSize
+                    }
                 }
             }
 

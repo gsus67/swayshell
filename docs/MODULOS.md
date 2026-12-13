@@ -655,6 +655,7 @@ o al cambiar de conexión):
   `time_total - time_pretransfer`. Los valores se muestran en Mbps
   (`1 Mbps = 1e6 bit/s`). Las filas «Velocidad de bajada» y «Velocidad de
   subida» del panel conservan el último P90 final.
+  Si Cloudflare detiene la rampa con HTTP 429 o 403, «Mediciones por tamaño» muestra un aviso de límite temporal por IP o de tamaño bloqueado, respectivamente.
 - **Latencia con carga**: durante descarga y subida se lanza una petición
   concurrente a `/__down?bytes=0` cada 400 ms en un proceso `curl` separado
   para calcular la mediana y el jitter bajo carga en cada dirección.

@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic
 import qs.core
 import qs.ui
 import "../../core/MonitorModel.js" as Model
@@ -19,9 +20,12 @@ Item {
         clip: true
         contentHeight: contents.implicitHeight
         boundsBehavior: Flickable.StopAtBounds
+
+        ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
+
         Column {
             id: contents
-            width: parent.width
+            width: parent.width - scrollBar.gutterWidth
             spacing: Theme.spacing
         ListRow { width: parent.width; label: I18n.t("memory.ram"); detail: snapshot ? Model.bytes(snapshot.used) + " / " + Model.bytes(snapshot.total) + " · " + snapshot.percent + "%" : "—" }
         ListRow { width: parent.width; label: I18n.t("memory.available"); detail: snapshot ? Model.bytes(snapshot.available) : "—" }

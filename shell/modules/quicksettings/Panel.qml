@@ -34,10 +34,12 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         clip: true
 
+        ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
+
         Column {
             id: contents
 
-            width: parent.width
+            width: parent.width - scrollBar.gutterWidth
             spacing: Theme.spacing
 
             Column {
@@ -172,7 +174,7 @@ Item {
                         }
                         background: Rectangle {
                             radius: Theme.controlRadius
-                            color: parent.hovered || parent.visualFocus ? Theme.surface : Theme.clear
+                            color: parent.hovered || parent.visualFocus ? Theme.surfaceGlass : Theme.clear
                         }
                     }
                 }

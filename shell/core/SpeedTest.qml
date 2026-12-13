@@ -46,6 +46,7 @@ Scope {
 
     property var downloadTable: []
     property var uploadTable: []
+    property string rampNote: ""
     property var server: null
 
     property bool initialized: false
@@ -56,6 +57,7 @@ Scope {
     property int repeatIndex: 0
     property bool tierHitThreshold: false
     property bool tierHadError: false
+    property string tierRejection: ""
     property var allDownloadPoints: []
     property var allUploadPoints: []
 
@@ -105,6 +107,7 @@ Scope {
         uploadLatency = [];
         downloadTable = [];
         uploadTable = [];
+        rampNote = "";
         allDownloadPoints = [];
         allUploadPoints = [];
         server = null;
@@ -112,6 +115,7 @@ Scope {
         repeatIndex = 0;
         tierHitThreshold = false;
         tierHadError = false;
+        tierRejection = "";
         phaseTimedOut = false;
     }
 
@@ -235,6 +239,7 @@ Scope {
         }]);
         tierHitThreshold = false;
         tierHadError = false;
+        tierRejection = "";
         mainProbe.runId = runId;
         mainProbe.phase = "download";
         mainProbe.bytes = tier.bytes;
@@ -254,7 +259,7 @@ Scope {
         loadedProbe.runId = 0;
         loadedProbe.phase = "";
         stopProcess(loadedProbe);
-        downloadTable = withoutFailedTier(downloadTable);
+        downloadTable = finishRampTable(downloadTable);
         downloadMbps = SpeedModel.percentile(allDownloadPoints, 0.9);
         if (downloadMbps !== null) {
             liveDownloadMbps = downloadMbps;
@@ -289,6 +294,7 @@ Scope {
         if (repeatIndex === 0) {
             tierHitThreshold = false;
             tierHadError = false;
+            tierRejection = "";
             uploadTable = uploadTable.concat([{
                 bytes: tier.bytes,
                 label: SpeedModel.formatSize(tier.bytes),
@@ -322,7 +328,7 @@ Scope {
         loadedProbe.runId = 0;
         loadedProbe.phase = "";
         stopProcess(loadedProbe);
-        uploadTable = withoutFailedTier(uploadTable);
+        uploadTable = finishRampTable(uploadTable);
         uploadMbps = SpeedModel.percentile(allUploadPoints, 0.9);
         if (uploadMbps !== null) {
             liveUploadMbps = uploadMbps;
@@ -336,10 +342,14 @@ Scope {
         }
     }
 
-    function withoutFailedTier(rows) {
+    function finishRampTable(rows) {
         const row = rows[tierIndex];
-        if (tierHadError && row && row.count === 0 && rows.some(item => item.count > 0))
-            return rows.slice(0, tierIndex);
+        if (tierHadError && row && row.count === 0) {
+            if (tierRejection)
+                rampNote = tierRejection;
+            if (rows.some(item => item.count > 0))
+                return rows.slice(0, tierIndex);
+        }
         return rows;
     }
 
@@ -463,8 +473,10 @@ Scope {
                     mainProbe.serverHeaders = "";
                 }
                 if (!timing.ok) {
-                    if (mainProbe.phase !== "latency")
+                    if (mainProbe.phase !== "latency") {
                         speed.tierHadError = true;
+                        speed.tierRejection = speed.tierRejection || timing.rejection;
+                    }
                     return;
                 }
                 if (mainProbe.received <= mainProbe.warmup)

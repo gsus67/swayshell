@@ -86,7 +86,7 @@ Item {
                     width: grid.width / 7
                     height: grid.cellHeight
                     radius: Theme.controlRadius
-                    color: isToday ? Theme.accent : Theme.clear
+                    color: isToday ? Theme.accentGlass : Theme.clear
 
                     Text {
                         anchors.centerIn: parent

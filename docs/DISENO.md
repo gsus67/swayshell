@@ -133,12 +133,15 @@ En modo oscuro, `bar.background.mode` (`solid` por defecto, `glass` o
 `Theme.panelBackground` (`Theme.panelAlpha`) alfa `1.0` (`solid`), `0.6`
 (`glass`) o `0.3` (`transparent`), siempre multiplicado por `bar.panelOpacity`
 (si `bar.background` falta, los paneles usan directamente `bar.panelOpacity`).
+Las superficies y botones seleccionados de los paneles derivan de `Theme.panelAlpha` mediante `Theme.surfaceGlass` (alfa `panelAlpha`) y `Theme.accentGlass` (alfa `1` si `panelAlpha >= 1`, `0` si `<= 0` y `0.35 + panelAlpha / 3` en el resto: `0.55` en `glass`, `0.45` en `transparent`).
 `bar.accent` admite `auto` (el acento de la paleta), `blue`, `green`, `orange`,
 `pink`, `purple` o un color `#RRGGBB`. Los nombres tienen un tono por modo.
 Un valor inválido genera un aviso y usa el predeterminado.
 Tras editar `config.json`, ejecuta `swayshellctl apply`. También puedes
 guardar el modo y el acento desde Apariencia o con
 `swayshellctl appearance panelMode light` y `swayshellctl appearance accent blue`.
+
+Los paneles desplazables muestran `ThemedScrollBar` con el acento del tema mientras el contenido desborda y reservan espacio para la barra solo cuando es visible.
 
 La instalación escribe los colores `client.*` en el bloque gestionado de la
 configuración personal de Sway. Después de cambiar la apariencia, ejecuta

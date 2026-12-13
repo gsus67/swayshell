@@ -65,6 +65,10 @@ Singleton {
         : Qt.rgba(barTint.r, barTint.g, barTint.b, barTint.a * barOpacity)
     readonly property real panelAlpha: light ? 1 : (background === null || background.mode === "solid" ? 1 : background.mode === "glass" ? 0.6 : 0.3) * panelOpacity
     readonly property color panelBackground: Qt.rgba(base.r, base.g, base.b, panelAlpha)
+    // Panel control fills follow panelAlpha (1 in light/solid). accentGlass lifts lower
+    // alphas linearly (0.35 + panelAlpha / 3 -> 0.55 in glass, 0.45 in transparent) for legibility.
+    readonly property color surfaceGlass: Qt.rgba(surface.r, surface.g, surface.b, panelAlpha)
+    readonly property color accentGlass: Qt.rgba(accent.r, accent.g, accent.b, panelAlpha >= 1 ? 1 : panelAlpha <= 0 ? 0 : 0.35 + panelAlpha / 3)
     readonly property bool flatBar: barStyle === "plano" || barStyle === "flat" || (barStyle === "islands" && swayLook)
     readonly property int barRadius: barStyle === "gotas" ? Math.floor(barHeight / 2) : radius
     readonly property int barBorderWidth: flatBar ? 0 : borderWidth

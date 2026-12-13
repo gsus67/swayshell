@@ -1,7 +1,9 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic
 import Quickshell
 import Quickshell.Wayland
+import qs.ui
 
 Scope {
     id: overlay
@@ -80,9 +82,11 @@ Scope {
                             contentHeight: speedView.implicitHeight
                             boundsBehavior: Flickable.StopAtBounds
 
+                            ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
+
                             SpeedTestView {
                                 id: speedView
-                                width: scroller.width
+                                width: scroller.width - scrollBar.gutterWidth
                                 speedTest: overlay.speedTest
                                 title: overlay.title
                                 ifname: overlay.ifname

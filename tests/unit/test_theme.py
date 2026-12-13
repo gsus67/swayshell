@@ -280,6 +280,79 @@ ShellRoot {
                                  [base[key] for key in ("r", "g", "b")])
                 self.assertAlmostEqual(actual["color"]["a"], case["expected"])
 
+    @unittest.skipUnless(shutil.which("node"), "node requerido para evaluar surfaceGlass y accentGlass")
+    def test_surface_and_accent_glass_follow_panel_alpha_and_light(self):
+        theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
+        alpha_expression = re.search(r"property real panelAlpha:\s*([^\n]+)", theme)
+        surface_expression = re.search(r"property color surfaceGlass:\s*(Qt\.rgba\([^)]*\))", theme)
+        accent_expression = re.search(r"property color accentGlass:\s*(Qt\.rgba\([^)]*\))", theme)
+        self.assertIsNotNone(alpha_expression)
+        self.assertIsNotNone(surface_expression)
+        self.assertIsNotNone(accent_expression)
+        palette = json.loads((ROOT / "themes/catppuccin-mocha.json").read_text(encoding="utf-8"))
+        surface = dict(zip(("r", "g", "b"),
+                           (int(palette["surface"][i:i + 2], 16) / 255 for i in (1, 3, 5))))
+        accent = dict(zip(("r", "g", "b"),
+                          (int(palette["accent"][i:i + 2], 16) / 255 for i in (1, 3, 5))))
+
+        def expected_accent_alpha(panel_alpha):
+            if panel_alpha >= 1:
+                return 1.0
+            if panel_alpha <= 0:
+                return 0.0
+            return 0.35 + panel_alpha / 3
+
+        cases = [
+            {"light": False, "background": None, "panelOpacity": opacity, "panel": opacity}
+            for opacity in (0, 0.5, 1)
+        ] + [
+            {"light": False, "background": {"mode": mode, "color": "auto"},
+             "panelOpacity": opacity, "panel": factor * opacity}
+            for mode, factor in (("solid", 1.0), ("glass", 0.6), ("transparent", 0.3))
+            for opacity in (0, 0.5, 1)
+        ] + [
+            {"light": True, "background": background, "panelOpacity": opacity, "panel": 1.0}
+            for background in (None, {"mode": "solid", "color": "auto"},
+                               {"mode": "glass", "color": "auto"},
+                               {"mode": "transparent", "color": "auto"})
+            for opacity in (0, 0.5, 1)
+        ]
+        result = subprocess.run(  # noqa: S603 - resolved node, fixed local expression evaluator
+            [shutil.which("node"), "-e", """
+                const fs = require('fs');
+                const vm = require('vm');
+                const {
+                    alphaExpression, surfaceExpression, accentExpression, surface, accent, cases,
+                } = JSON.parse(fs.readFileSync(0, 'utf8'));
+                const Qt = {rgba: (r, g, b, a) => ({r, g, b, a})};
+                console.log(JSON.stringify(cases.map(({light, background, panelOpacity}) => {
+                    const panelAlpha = vm.runInNewContext(alphaExpression, {light, background, panelOpacity});
+                    return {
+                        surfaceGlass: vm.runInNewContext(surfaceExpression, {Qt, surface, panelAlpha}),
+                        accentGlass: vm.runInNewContext(accentExpression, {Qt, accent, panelAlpha}),
+                    };
+                })));
+            """],
+            input=json.dumps({
+                "alphaExpression": alpha_expression[1].strip(),
+                "surfaceExpression": surface_expression[1],
+                "accentExpression": accent_expression[1],
+                "surface": surface,
+                "accent": accent,
+                "cases": cases,
+            }),
+            text=True, capture_output=True, check=True,
+        )
+        for case, actual in zip(cases, json.loads(result.stdout)):
+            with self.subTest(light=case["light"], background=case["background"],
+                              opacity=case["panelOpacity"]):
+                self.assertEqual([actual["surfaceGlass"][k] for k in ("r", "g", "b")],
+                                 [surface[k] for k in ("r", "g", "b")])
+                self.assertAlmostEqual(actual["surfaceGlass"]["a"], case["panel"])
+                self.assertEqual([actual["accentGlass"][k] for k in ("r", "g", "b")],
+                                 [accent[k] for k in ("r", "g", "b")])
+                self.assertAlmostEqual(actual["accentGlass"]["a"], expected_accent_alpha(case["panel"]))
+
     def test_network_and_quick_settings_sizes_use_theme(self):
         expected = {
             "modules/network/Panel.qml": ("networkPanelWidth", "networkPanelMaxHeight"),
@@ -514,6 +587,127 @@ ShellRoot {
                     self.assertAlmostEqual(state["r"], state["baseR"], places=3)
                     self.assertAlmostEqual(state["g"], state["baseG"], places=3)
                     self.assertAlmostEqual(state["b"], state["baseB"], places=3)
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar surfaceGlass y accentGlass en controles de panel")
+    def test_quickshell_glass_surfaces_and_selected_controls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+import qs.ui
+
+ShellRoot {
+    FloatingWindow {
+        visible: true
+        implicitWidth: 260
+        implicitHeight: 160
+        surfaceFormat.opaque: false
+        color: Theme.clear
+
+        Column {
+            ThemedField { id: field; width: 200 }
+            IconButton { id: panelSelected; label: "Cableado"; highlighted: true }
+            IconButton { id: barSelected; label: "1"; compact: true; highlighted: true }
+        }
+    }
+
+    function snapshot() {
+        return {
+            surfaceA: Theme.surfaceGlass.a,
+            surfaceR: Theme.surfaceGlass.r,
+            surfaceG: Theme.surfaceGlass.g,
+            surfaceB: Theme.surfaceGlass.b,
+            rawSurfaceR: Theme.surface.r,
+            rawSurfaceG: Theme.surface.g,
+            rawSurfaceB: Theme.surface.b,
+            accentA: Theme.accentGlass.a,
+            accentR: Theme.accentGlass.r,
+            accentG: Theme.accentGlass.g,
+            accentB: Theme.accentGlass.b,
+            rawAccentR: Theme.accent.r,
+            rawAccentG: Theme.accent.g,
+            rawAccentB: Theme.accent.b,
+            fieldA: field.color.a,
+            panelBtnA: panelSelected.color.a,
+            barBtnA: barSelected.color.a
+        };
+    }
+
+    Timer {
+        interval: 50
+        running: true
+        onTriggered: {
+            Theme.barLook = "catppuccin";
+            Theme.palette = {
+                base: "#224466", surface: "#112233", accent: "#4488cc",
+                light: {base: "#f3f3f3", surface: "#ffffff", accent: "#0067c0"}
+            };
+            const states = [];
+            for (const step of [
+                ["dark", null, 1.0],
+                ["dark", {mode: "solid", color: "auto"}, 1.0],
+                ["dark", {mode: "glass", color: "auto"}, 1.0],
+                ["dark", {mode: "transparent", color: "auto"}, 1.0],
+                ["light", {mode: "solid", color: "auto"}, 0.5],
+                ["light", {mode: "glass", color: "auto"}, 0.5],
+                ["light", {mode: "transparent", color: "auto"}, 0.5]
+            ]) {
+                Theme.panelMode = step[0];
+                Theme.background = step[1];
+                Theme.panelOpacity = step[2];
+                states.push(snapshot());
+            }
+            console.log("GLASS_STATES " + JSON.stringify(states));
+            Qt.quit();
+        }
+    }
+}
+""", encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                env=env, capture_output=True, text=True, timeout=10,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign"):
+                self.assertNotIn(error, output)
+            states = json.loads(next(line.split("GLASS_STATES ", 1)[1]
+                                     for line in output.splitlines() if "GLASS_STATES " in line))
+            expected = (
+                (1.0, 1.0),
+                (1.0, 1.0),
+                (0.6, 0.55),
+                (0.3, 0.45),
+                (1.0, 1.0),
+                (1.0, 1.0),
+                (1.0, 1.0),
+            )
+            self.assertEqual(len(states), len(expected))
+            for index, (state, (surface_alpha, accent_alpha)) in enumerate(zip(states, expected)):
+                with self.subTest(index=index, surface_alpha=surface_alpha, accent_alpha=accent_alpha):
+                    self.assertAlmostEqual(state["surfaceA"], surface_alpha, places=3)
+                    self.assertAlmostEqual(state["fieldA"], surface_alpha, places=3)
+                    self.assertAlmostEqual(state["surfaceR"], state["rawSurfaceR"], places=3)
+                    self.assertAlmostEqual(state["surfaceG"], state["rawSurfaceG"], places=3)
+                    self.assertAlmostEqual(state["surfaceB"], state["rawSurfaceB"], places=3)
+                    self.assertAlmostEqual(state["accentA"], accent_alpha, places=3)
+                    self.assertAlmostEqual(state["panelBtnA"], accent_alpha, places=3)
+                    self.assertAlmostEqual(state["accentR"], state["rawAccentR"], places=3)
+                    self.assertAlmostEqual(state["accentG"], state["rawAccentG"], places=3)
+                    self.assertAlmostEqual(state["accentB"], state["rawAccentB"], places=3)
+                    self.assertAlmostEqual(state["barBtnA"], 1.0, places=3)
 
     def test_all_shell_theme_members_exist(self):
         theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")

@@ -61,7 +61,7 @@ Column {
                     z: -1
                     radius: Theme.controlRadius
                     color: profileRow.activeFocus || wifi.uuid === saved.modelData.uuid
-                        ? Theme.surface : Theme.clear
+                        ? Theme.surfaceGlass : Theme.clear
                 }
                 TapHandler { onTapped: wifi.selectedUuid = saved.modelData.uuid }
             }
