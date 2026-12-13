@@ -13,6 +13,7 @@ Item {
     readonly property int tab: chosenTab >= 0 ? chosenTab : network.devicesKnown && !network.hasWifi ? 2 : 0
     property bool qrOpen: false
     readonly property bool showingQr: qrOpen && network.hotspotShareable
+    property bool speedOverlayOpen: false
     property string draftDnsMode: ""
     property string draftDns: ""
     readonly property var activeWifi: network.wifiEnabled && network.hasWifi && !network.hotspotActive
@@ -46,8 +47,86 @@ Item {
         qrOpen = false;
         body.contentY = 0;
     }
-    onVisibleChanged: if (!visible) qrOpen = false
+    onVisibleChanged: if (!visible) {
+        qrOpen = false;
+        closeSpeedOverlay();
+        speedTest.reset();
+    }
     onShowingQrChanged: if (!showingQr) qrOpen = false
+
+    SpeedTest {
+        id: speedTest
+        ifname: stats.ifname
+        linkKey: stats.link
+    }
+
+    function openSpeedOverlay() {
+        speedOverlayOpen = true;
+        if (speedWindowLoader.item) {
+            speedWindowLoader.item.open = true;
+            return;
+        }
+        speedWindowLoader.setSource(Qt.resolvedUrl("../../core/SpeedTestWindow.qml"), {
+            open: true,
+            screen: panel.screen,
+            speedTest: speedTest,
+            title: panel.title,
+            ifname: stats.ifname
+        });
+        speedWindowLoader.active = true;
+        if (speedWindowLoader.status === Loader.Error || !speedWindowLoader.item) {
+            speedOverlayOpen = false;
+            speedWindowLoader.active = false;
+        }
+    }
+
+    function unloadSpeedOverlay() {
+        if (!speedOverlayOpen)
+            speedWindowLoader.active = false;
+    }
+
+    function closeSpeedOverlay() {
+        if (speedWindowLoader.item)
+            speedWindowLoader.item.close();
+        else if (speedTest.running)
+            speedTest.cancel();
+        speedOverlayOpen = false;
+        speedWindowLoader.active = false;
+    }
+
+    Loader {
+        id: speedWindowLoader
+        active: false
+    }
+
+    Binding {
+        target: speedWindowLoader.item
+        property: "screen"
+        value: panel.screen
+        when: speedWindowLoader.item !== null
+    }
+
+    Binding {
+        target: speedWindowLoader.item
+        property: "title"
+        value: panel.title
+        when: speedWindowLoader.item !== null
+    }
+
+    Binding {
+        target: speedWindowLoader.item
+        property: "ifname"
+        value: stats.ifname
+        when: speedWindowLoader.item !== null
+    }
+
+    Connections {
+        target: speedWindowLoader.item
+        function onClosed() {
+            panel.speedOverlayOpen = false;
+            Qt.callLater(panel.unloadSpeedOverlay);
+        }
+    }
 
     Connections {
         target: panel.network
@@ -175,10 +254,13 @@ Item {
                 IconButton {
                     icon: Icons.glyph("network-measure")
                     description: I18n.t("network.measure")
-                    highlighted: stats.measuring
-                    interactive: stats.measurable && !stats.measuring
+                    highlighted: speedTest.running || panel.speedOverlayOpen
+                    interactive: stats.measurable && !speedTest.running
                     opacity: interactive ? 1 : Theme.disabledControlOpacity
-                    onClicked: stats.measure()
+                    onClicked: {
+                        panel.openSpeedOverlay();
+                        speedTest.start();
+                    }
                 }
                 IconButton {
                     icon: Icons.glyph("wifi-high")
@@ -204,7 +286,14 @@ Item {
             }
         }
 
-        NetworkStats { id: stats; width: parent.width; connection: panel.connection }
+        NetworkStats {
+            id: stats
+            width: parent.width
+            connection: panel.connection
+            speedRunning: speedTest.running
+            downloadSpeedText: speedTest.downloadSpeedText
+            uploadSpeedText: speedTest.uploadSpeedText
+        }
         Divider { width: parent.width }
 
         Text {

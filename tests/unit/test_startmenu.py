@@ -365,7 +365,7 @@ class DesktopEntryTests(unittest.TestCase):
             encoding="utf-8",
         )
         # Offscreen Qt lacks layer shell. Replace just the backdrop window and
-        # keep the real popup anchor, forwarding, loader and dismissal logic.
+        # keep the real panel geometry, forwarding, loader and dismissal logic.
         host = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
         host = host.replace("import Quickshell.Wayland", "import QtTest\nimport qs.core")
         host = host.replace("PanelWindow {", "FloatingWindow {")

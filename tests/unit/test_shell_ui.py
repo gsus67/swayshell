@@ -436,8 +436,9 @@ ShellRoot {
             host_logic = host_source.split("    PanelWindow {", 1)[0]
             host_logic = host_logic.replace("import Quickshell.Wayland\n", "")
             (root / "ProbeHost.qml").write_text(host_logic + '''
-    QtObject { id: backdrop; property bool visible: host.entry !== null }
-    Loader { id: content; active: host.entry !== null; asynchronous: true }
+    QtObject { id: backdrop; property bool visible: host.entry !== null && host.panelItem !== null }
+    Item { id: dismiss; focus: true }
+    Loader { id: content; active: false }
 }
 ''', encoding="utf-8")
             (root / "Probe.qml").write_text('''

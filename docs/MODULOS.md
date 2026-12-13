@@ -611,17 +611,50 @@ de `/proc/net/dev` y calcula las tasas a partir de dos muestras. Mientras el
 panel está abierto y hay puerta de enlace, lanza un `ping` periódico de un
 paquete cada dos segundos contra la puerta de enlace sin solapar sondas y
 mantiene una ventana deslizante de hasta 20 muestras para calcular la media de
-latencia y el porcentaje de pérdida; al cerrarse el panel o cambiar de enlace
-detiene las sondas y reinicia la ventana. Ni `1.1.1.1` ni el servicio externo
-de terceros `speed.cloudflare.com` se consultan en segundo plano: solo al
-pulsar el botón de medir se ejecuta la prueba completa contra la puerta de
-enlace y `1.1.1.1` (tres paquetes y hasta cuatro segundos por destino), seguida
-de un test de velocidad de bajada y subida contra `speed.cloudflare.com`
-mediante `/usr/bin/curl` (IPv4, ligado a la interfaz activa y con límite de 10
-segundos por dirección, sin solapar sondas y cancelable al cerrar el panel).
-Los resultados de velocidad se muestran en Mbit/s y el ping manual sustituye
-temporalmente a las lecturas en vivo antes de reanudar el seguimiento de la
-puerta de enlace. Los valores sin datos aparecen atenuados.
+latencia y el porcentaje de pérdida locales; al cerrarse el panel o cambiar de
+enlace detiene las sondas y reinicia la ventana. El servicio externo de
+terceros `speed.cloudflare.com` nunca se consulta en segundo plano ni al abrir
+el panel: solo al pulsar el botón de medir (o «Medir otra vez») se abre la
+pantalla completa del test de velocidad y comienzan las peticiones.
+
+El test de velocidad (`shell/core/SpeedTest.qml`, lógica pura en
+`shell/core/SpeedModel.js` y pantalla completa en `shell/core/SpeedTestWindow.qml`)
+sigue el método de Cloudflare mediante `/usr/bin/curl` sobre IPv4 (con `-q`,
+`-4`, `--noproxy '*'`, `--proto =https`, `--interface if!<interfaz>` con nombre
+de interfaz validado, argumentos en lista sin shell, límite de salida y tiempo
+máximo por fase de 30 s, cancelable con `Escape`, «Cerrar», al cerrar el panel
+o al cambiar de conexión):
+
+- **Endpoints**: consulta exclusivamente `https://speed.cloudflare.com/meta`
+  (metadatos del servidor y de tu red: `colo`, `city`, `country`,
+  `asOrganization`, `clientIp` y `httpProtocol`, validados y mostrados como
+  texto plano), `https://speed.cloudflare.com/__down?bytes=N` y
+  `https://speed.cloudflare.com/__up`.
+- **Qué se envía a Cloudflare**: peticiones HTTPS GET a `/meta` y `/__down`, y
+  cuerpos sintéticos de relleno (ceros `0` generados en memoria con
+  `Content-Length` exacto por stdin) en las subidas POST a `/__up`. No se envían
+  archivos del usuario ni datos personales locales; Cloudflare ve tu dirección
+  IP pública y las cabeceras estándar de la petición HTTP/TLS.
+- **Latencia sin carga**: 1 petición de calentamiento y 20 GET a
+  `/__down?bytes=0` reutilizando conexión; cada muestra usa
+  `time_starttransfer - time_appconnect` y se presenta su mediana (P50) y
+  jitter (media de diferencias absolutas consecutivas).
+- **Descarga y subida por rampa**: descarga con tamaños `100 kB ×10` (primera
+  de calentamiento descartable), `1 MB ×8`, `10 MB ×6`, `25 MB ×4`, `100 MB ×3`
+  y `250 MB ×2`; subida con `100 kB ×8`, `1 MB ×6`, `10 MB ×4`, `25 MB ×4` y
+  `50 MB ×3`. Si alguna petición del tamaño actual dura `>= 1000 ms`, la
+  dirección termina sin subir a tamaños mayores. Se descartan puntos con
+  duración `< 10 ms` (descarga: `time_total - time_starttransfer`; subida:
+  `time_total - time_pretransfer`), se muestra el valor en vivo en Mbps
+  (`1 Mbps = 1e6 bit/s`) y el resultado final es el percentil 0,9 (P90) global
+  junto con el desglose P90 por tamaño. Las filas «Velocidad de bajada» y
+  «Velocidad de subida» del panel conservan el último P90 final.
+- **Latencia con carga**: durante descarga y subida se lanza una petición
+  concurrente a `/__down?bytes=0` cada 400 ms en un proceso `curl` separado
+  para calcular la mediana y el jitter bajo carga en cada dirección.
+- **Pérdida de paquetes**: no se mide en el test de velocidad porque requiere
+  tráfico UDP/TURN que `curl` sobre HTTPS no realiza; no se muestra ningún valor
+  inventado. Los valores sin datos aparecen como «—» atenuados.
 
 **Proveedor DNS** está encima de las pestañas. Permite aplicar DHCP, Cloudflare
 (`1.1.1.1,1.0.0.1`), Google (`8.8.8.8,8.8.4.4`) o Personalizado (hasta cuatro
@@ -698,8 +731,8 @@ Los imports directos de `Quickshell*` viven en `shell/shell.qml` y en estos
 archivos de `shell/core`. Los módulos consumen sus propiedades, métodos y
 señales mediante `qs.core` o `services`.
 
-- `PanelHost.qml` y `BarDrag.qml` integran las ventanas y el arrastre con el compositor.
-- `Command.qml`, `LocalRunner.qml` e `Icons.qml` encapsulan procesos locales y glifos.
+- `PanelHost.qml`, `SpeedTestWindow.qml` y `BarDrag.qml` integran las ventanas y el arrastre con el compositor.
+- `Command.qml`, `LocalRunner.qml`, `SpeedTest.qml` e `Icons.qml` encapsulan procesos locales, mediciones y glifos.
 - `I18n.qml` y `Theme.qml` cargan los catálogos y los datos del tema.
 - `AudioService.qml`, `CpuService.qml`, `GpuService.qml`, `MemoryService.qml`,
   `NetworkService.qml`, `NightlightService.qml`, `SensorSource.qml` y

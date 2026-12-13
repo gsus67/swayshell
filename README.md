@@ -15,7 +15,7 @@ vivo.
 | Ajustes rápidos (`quicksettings`) | Wi-Fi, Bluetooth, luz nocturna, volumen, salida de audio, brillo, batería y acciones de sesión, según el equipo y las herramientas disponibles. |
 | Menú de inicio (`startmenu`) | Búsqueda y lanzamiento de aplicaciones, Instalar y Eliminar, Actualizar swayshell, Apariencia con fondos de escritorio y bloqueo, Módulos, Sistema y Energía. |
 | Ajustes (`settings`) | Módulos y Zona horaria desde el engranaje de la barra. |
-| Controles individuales | Audio (`audio`), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`) y energía (`power`). El panel de red muestra el tráfico y la conexión, permite medir latencia y velocidad (contactando con `speed.cloudflare.com`, servicio externo de terceros, solo al pulsar el botón), elegir el DNS y configurar IPv4 en Wi-Fi y Cableado. También permite gestionar y compartir el hotspot por QR. |
+| Controles individuales | Audio (`audio`), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`) y energía (`power`). El panel de red muestra el tráfico y la conexión, incluye una pantalla completa de test de velocidad en vivo con el método de Cloudflare (latencia sin carga y con carga, rampa de tamaños con P90 y datos del servidor contra `speed.cloudflare.com`, sin pérdida de paquetes, contactando la red solo al pulsar el botón), permite elegir el DNS y configurar IPv4 en Wi-Fi y Cableado. También permite gestionar y compartir el hotspot por QR. |
 | Monitorización | CPU (`cpu`), memoria (`memory`), GPU (`gpu`) y temperatura de CPU (`temperature`). |
 
 La configuración predeterminada activa los espacios de trabajo, el reloj y Ajustes.

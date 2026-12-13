@@ -24,12 +24,17 @@ Scope {
         centerX = x;
         edgeY = y;
         bottom = below;
-        content.setSource(module.panel, {settings: module.settings, screen: screen, services: host.services});
         entry = module;
+        content.setSource(module.panel, {settings: module.settings, screen: screen, services: host.services});
+        content.active = true;
+        if (content.status === Loader.Error || (content.status === Loader.Ready && host.panelItem === null))
+            close();
     }
 
     function close(): void {
         entry = null;
+        content.active = false;
+        dismiss.focus = true;
     }
 
     Binding {
@@ -52,7 +57,14 @@ Scope {
         WlrLayershell.keyboardFocus: visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
         color: Theme.clear
 
+        onVisibleChanged: {
+            if (!visible && host.entry !== null)
+                host.close();
+        }
+
         MouseArea {
+            id: dismiss
+
             anchors.fill: parent
             focus: true
             Keys.forwardTo: host.panelItem ? [host.panelItem] : []
@@ -60,24 +72,18 @@ Scope {
             onPressed: host.close()
         }
 
-        PopupWindow {
-            id: popup
+        Item {
+            id: panel
 
             readonly property int contentInset: Theme.panelRadius > 0 ? Math.ceil(Theme.panelRadius / 2) : 0
-            visible: backdrop.visible
-            anchor.window: backdrop
-            anchor.rect.x: Math.max(0, Math.min(host.centerX - implicitWidth / 2, backdrop.width - implicitWidth))
-            anchor.rect.y: Math.max(0, Math.min(
+            visible: host.panelItem !== null
+            x: Math.max(0, Math.min(host.centerX - implicitWidth / 2, backdrop.width - implicitWidth))
+            y: Math.max(0, Math.min(
                 host.bottom ? host.edgeY - implicitHeight : host.edgeY, backdrop.height - implicitHeight
             ))
-            implicitWidth: host.panelItem ? host.panelItem.implicitWidth + 2 * contentInset : 1
-            implicitHeight: host.panelItem ? host.panelItem.implicitHeight + 2 * contentInset : 1
-            color: Theme.clear
-
-            onVisibleChanged: {
-                if (!visible && backdrop.visible)
-                    host.close();
-            }
+            implicitWidth: host.panelItem ? host.panelItem.implicitWidth + 2 * contentInset : 0
+            implicitHeight: host.panelItem ? host.panelItem.implicitHeight + 2 * contentInset : 0
+            Keys.onEscapePressed: host.close()
 
             Rectangle {
                 anchors.fill: parent
@@ -85,18 +91,21 @@ Scope {
                 radius: Theme.panelRadius
             }
 
+            MouseArea {
+                anchors.fill: parent
+            }
+
             Loader {
                 id: content
 
                 anchors.fill: parent
-                anchors.margins: popup.contentInset
+                anchors.margins: panel.contentInset
                 clip: Theme.panelRadius > 0
-                active: host.entry !== null
-                asynchronous: true
+                active: false
 
                 onStatusChanged: {
                     if (status === Loader.Error || (status === Loader.Ready && host.panelItem === null))
-                        host.close();
+                        Qt.callLater(host.close);
                 }
             }
 

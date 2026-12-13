@@ -316,39 +316,6 @@ function pingArgs(ifname, address, count, deadline) {
     return ["/usr/bin/ping", "-4", "-n", "-I", ifname, "-c", String(packets), "-W", "1", "-w", String(wait), address];
 }
 
-var SPEED_DOWNLOAD_BYTES = 25000000;
-var SPEED_UPLOAD_BYTES = 5000000;
-var SPEED_TIMEOUT_SECONDS = 10;
-
-function speedArgs(ifname, direction, bytes, maxTime) {
-    if (!validIfname(ifname) || (direction !== "download" && direction !== "upload"))
-        return [];
-    const size = bytes === undefined
-        ? (direction === "download" ? SPEED_DOWNLOAD_BYTES : SPEED_UPLOAD_BYTES) : bytes;
-    const timeout = maxTime === undefined ? SPEED_TIMEOUT_SECONDS : maxTime;
-    if (!Number.isInteger(size) || size < 1 || size > 100000000
-            || !Number.isInteger(timeout) || timeout < 1 || timeout > 30)
-        return [];
-    const base = ["/usr/bin/curl", "-q", "-4", "--interface", "if!" + ifname,
-                  "--noproxy", "*", "--proto", "=https",
-                  "--max-time", String(timeout),
-                  "-sS", "-f", "-o", "/dev/null", "-w"];
-    if (direction === "download")
-        return base.concat(["%{speed_download}", "https://speed.cloudflare.com/__down?bytes=" + String(size)]);
-    return base.concat(["%{speed_upload}", "-X", "POST", "--data-binary", "@-",
-                        "https://speed.cloudflare.com/__up"]);
-}
-
-function speedSample(text) {
-    if (typeof text !== "string")
-        return null;
-    const trimmed = text.trim();
-    if (!/^\d+(?:\.\d+)?$/.test(trimmed))
-        return null;
-    const bytesPerSec = Number(trimmed);
-    return Number.isFinite(bytesPerSec) && bytesPerSec >= 0 ? bytesPerSec : null;
-}
-
 function activePingResult(internetResult, routerResult, liveWindow) {
     return internetResult || routerResult || liveWindow || null;
 }
@@ -364,12 +331,6 @@ function formatAmount(value, rate) {
         ++index;
     }
     return scaled.toFixed(index ? 1 : 0) + " " + units[index] + (rate ? "/s" : "");
-}
-
-function formatSpeed(bytesPerSec) {
-    if (typeof bytesPerSec !== "number" || !Number.isFinite(bytesPerSec) || bytesPerSec < 0)
-        return "";
-    return ((bytesPerSec * 8) / 1000000).toFixed(1) + " Mbit/s";
 }
 
 function formatTraffic(sample, field, rate) {

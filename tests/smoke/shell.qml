@@ -22,7 +22,7 @@ ShellRoot {
         }
 
         function isOpen(): bool {
-            return popup.visible;
+            return backdrop.visible;
         }
     }
 
@@ -120,6 +120,11 @@ ShellRoot {
         color: "transparent"
         visible: false
 
+        onVisibleChanged: {
+            if (visible)
+                entry.forceActiveFocus();
+        }
+
         MouseArea {
             anchors.fill: parent
             focus: true
@@ -129,28 +134,23 @@ ShellRoot {
             onPressed: backdrop.visible = false
         }
 
-        PopupWindow {
-            id: popup
+        Item {
+            id: panel
 
-            anchor.window: backdrop
-            anchor.rect.x: Math.max(0, backdrop.width - implicitWidth - 12)
-            anchor.rect.y: 56
+            x: Math.max(0, backdrop.width - implicitWidth - 12)
+            y: 56
             implicitWidth: 270
             implicitHeight: 54
             visible: backdrop.visible
-            color: "transparent"
-
-            onVisibleChanged: {
-                if (visible)
-                    entry.forceActiveFocus();
-                else if (backdrop.visible)
-                    backdrop.visible = false;
-            }
 
             Rectangle {
                 anchors.fill: parent
                 radius: Theme.radius
                 color: Theme.base
+
+                MouseArea {
+                    anchors.fill: parent
+                }
 
                 Rectangle {
                     anchors.fill: entry

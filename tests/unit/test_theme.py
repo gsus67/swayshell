@@ -656,26 +656,28 @@ ShellRoot {
             self.assertEqual(invalid["confirmRadii"], [4, 4])
             self.assertEqual((invalid["sliderBgRadius"], invalid["sliderHandleRadius"]), (4, 4))
 
-    def test_windows_theme_validates_and_matches_spec(self):
-        self.assertFalse((ROOT / "themes/windows-claro.json").exists())
-        windows = load_theme_strict("windows")
-        self.assertEqual(windows["base"], "#202020")
-        self.assertEqual(windows["surface"], "#2d2d2d")
-        self.assertEqual(windows["text"], "#ffffff")
-        self.assertEqual(windows["muted"], "#a1a1a1")
-        self.assertEqual(windows["accent"], "#0078d4")
-        self.assertEqual(windows["warning"], "#ffb900")
-        self.assertEqual(windows["critical"], "#e81123")
-        self.assertEqual((windows["radius"], windows["spacing"]), (8, 8))
-        self.assertEqual((windows["font"], windows["iconFont"]), ("Noto Sans", ""))
-        self.assertEqual(windows["shape"], {
+    def test_cielo_theme_validates_and_matches_spec(self):
+        self.assertFalse((ROOT / "themes/cielo-claro.json").exists())
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertNotIn("windows", discover_themes(Path(directory)))
+        cielo = load_theme_strict("cielo")
+        self.assertEqual(cielo["base"], "#202020")
+        self.assertEqual(cielo["surface"], "#2d2d2d")
+        self.assertEqual(cielo["text"], "#ffffff")
+        self.assertEqual(cielo["muted"], "#a1a1a1")
+        self.assertEqual(cielo["accent"], "#0078d4")
+        self.assertEqual(cielo["warning"], "#ffb900")
+        self.assertEqual(cielo["critical"], "#e81123")
+        self.assertEqual((cielo["radius"], cielo["spacing"]), (8, 8))
+        self.assertEqual((cielo["font"], cielo["iconFont"]), ("Noto Sans", ""))
+        self.assertEqual(cielo["shape"], {
             "switch": "pill", "controlRadius": 4, "panelRadius": 8, "borderWidth": 1, "rowStyle": "card",
         })
-        self.assertEqual(windows["light"], {
+        self.assertEqual(cielo["light"], {
             "base": "#f3f3f3", "surface": "#ffffff", "text": "#1b1b1b", "muted": "#5d5d5d",
             "accent": "#0067c0", "warning": "#9d5d00", "critical": "#c42b1c",
         })
-        self.assertTrue({"blue", "green", "orange", "pink", "purple"} <= set(windows["namedAccents"]))
+        self.assertTrue({"blue", "green", "orange", "pink", "purple"} <= set(cielo["namedAccents"]))
         self.assertEqual(load_theme_strict(DEFAULT_THEME)["shape"], {"switch": "square"})
 
     def test_theme_discovery_user_priority_and_unknown_keys(self):
@@ -692,28 +694,28 @@ ShellRoot {
             }
             (user_themes / "mi-tema.json").write_text(json.dumps(base_theme), encoding="utf-8")
             override = {**base_theme, "accent": "#123456"}
-            (user_themes / "windows.json").write_text(json.dumps(override), encoding="utf-8")
+            (user_themes / "cielo.json").write_text(json.dumps(override), encoding="utf-8")
             # Invalid filenames must be ignored by discovery.
             (user_themes / "Bad_Name.json").write_text(json.dumps(base_theme), encoding="utf-8")
 
             found = discover_themes(config_dir)
-            self.assertEqual(found, ["catppuccin-mocha", "mi-tema", "windows"])
-            self.assertEqual(find_theme_path("windows", config_dir), user_themes / "windows.json")
+            self.assertEqual(found, ["catppuccin-mocha", "cielo", "mi-tema"])
+            self.assertEqual(find_theme_path("cielo", config_dir), user_themes / "cielo.json")
             self.assertEqual(find_theme_path("catppuccin-mocha", config_dir), ROOT / "themes/catppuccin-mocha.json")
 
-            loaded, active = load_theme("windows", config_dir)
-            self.assertEqual(active, "windows")
+            loaded, active = load_theme("cielo", config_dir)
+            self.assertEqual(active, "cielo")
             self.assertEqual(loaded["accent"], "#123456")
             self.assertNotIn("extraUnknown", loaded)
             self.assertNotIn("unknownShape", loaded["shape"])
             self.assertNotIn("extraLight", loaded["light"])
 
     def test_theme_name_validation_and_config_compatibility(self):
-        for good in ("a", "windows", "catppuccin-mocha", "tema-2", "a" * 40):
+        for good in ("a", "cielo", "catppuccin-mocha", "tema-2", "a" * 40):
             with self.subTest(good=good):
                 self.assertTrue(valid_theme_name(good))
                 self.assertEqual(validate_config({"theme": {"name": good}})["theme"]["name"], good)
-        for bad in ("", "Windows", "a_b", "../etc", "a/b", "tema.json", "a" * 41, " ", "a b"):
+        for bad in ("", "Cielo", "a_b", "../etc", "a/b", "tema.json", "a" * 41, " ", "a b"):
             with self.subTest(bad=bad):
                 self.assertFalse(valid_theme_name(bad))
                 with self.assertLogs("swayshell.config", level="WARNING"):
@@ -835,30 +837,30 @@ ShellRoot {
             listed = run("appearance", "theme")
             self.assertEqual(listed.returncode, 0, listed.stderr)
             self.assertEqual(listed.stdout.splitlines(), [
-                "* catppuccin-mocha", "  mi-tema", "  windows",
+                "* catppuccin-mocha", "  cielo", "  mi-tema",
             ])
 
-            # Activate windows theme.
-            activate = run("appearance", "theme", "windows")
+            # Activate cielo theme.
+            activate = run("appearance", "theme", "cielo")
             self.assertEqual(activate.returncode, 0, activate.stderr)
-            self.assertEqual(json.loads(config.read_text())["theme"], {"name": "windows"})
+            self.assertEqual(json.loads(config.read_text())["theme"], {"name": "cielo"})
             state = json.loads(runtime.read_text())
-            self.assertEqual(state["themeName"], "windows")
+            self.assertEqual(state["themeName"], "cielo")
             self.assertEqual(state["theme"]["accent"], "#0078d4")
             self.assertEqual(state["theme"]["shape"]["switch"], "pill")
 
-            # Listing now marks windows active.
+            # Listing now marks cielo active.
             listed = run("appearance", "theme")
             self.assertEqual(listed.returncode, 0, listed.stderr)
             self.assertEqual(listed.stdout.splitlines(), [
-                "  catppuccin-mocha", "  mi-tema", "* windows",
+                "  catppuccin-mocha", "* cielo", "  mi-tema",
             ])
 
             # Changing theme.source preserves theme.name.
             source_change = run("appearance", "theme.source", "builtin")
             self.assertEqual(source_change.returncode, 0, source_change.stderr)
             self.assertEqual(json.loads(config.read_text())["theme"],
-                             {"name": "windows", "source": "builtin"})
+                             {"name": "cielo", "source": "builtin"})
 
             # Theme optional barStyle/barHeight/panelOpacity apply when not overridden in config.
             custom_result = run("appearance", "theme", "mi-tema")
@@ -896,55 +898,55 @@ ShellRoot {
             const assert = require('node:assert/strict');
             const fs = require('node:fs');
             const vm = require('node:vm');
-            const [resolvedPath, windowsPath, defaultPath] = process.argv.slice(1);
+            const [resolvedPath, cieloPath, defaultPath] = process.argv.slice(1);
             const context = vm.createContext({});
             vm.runInContext(fs.readFileSync(resolvedPath, 'utf8'), context);
             const clean = value => JSON.parse(JSON.stringify(value));
 
-            const win = clean(context.parseTheme(fs.readFileSync(windowsPath, 'utf8')));
-            assert.equal(win.base, '#202020');
-            assert.equal(win.accent, '#0078d4');
-            assert.equal(win.font, 'Noto Sans');
-            assert.equal(win.iconFont, '');
-            assert.deepEqual(win.shape, {switch: 'pill', controlRadius: 4, panelRadius: 8, borderWidth: 1, rowStyle: 'card'});
-            assert.equal(win.light.base, '#f3f3f3');
+            const cielo = clean(context.parseTheme(fs.readFileSync(cieloPath, 'utf8')));
+            assert.equal(cielo.base, '#202020');
+            assert.equal(cielo.accent, '#0078d4');
+            assert.equal(cielo.font, 'Noto Sans');
+            assert.equal(cielo.iconFont, '');
+            assert.deepEqual(cielo.shape, {switch: 'pill', controlRadius: 4, panelRadius: 8, borderWidth: 1, rowStyle: 'card'});
+            assert.equal(cielo.light.base, '#f3f3f3');
 
             const def = clean(context.parseTheme(fs.readFileSync(defaultPath, 'utf8')));
             assert.equal(def.base, '#e6000000');
 
             // Unknown keys ignored; oversized or malformed rejected.
-            const withExtra = JSON.parse(fs.readFileSync(windowsPath, 'utf8'));
+            const withExtra = JSON.parse(fs.readFileSync(cieloPath, 'utf8'));
             withExtra.unknownField = 'ignored';
             const parsedExtra = clean(context.parseTheme(JSON.stringify(withExtra)));
             assert.equal('unknownField' in parsedExtra, false);
             assert.equal(context.parseTheme(' '.repeat(65536)), null);
             assert.equal(context.parseTheme('{"base":"#202020"}'), null);
-            assert.equal(context.validThemeName('windows'), true);
+            assert.equal(context.validThemeName('cielo'), true);
             assert.equal(context.validThemeName('Bad_Name'), false);
 
             // sanitize keeps valid themeName and falls back invalid themeName.
             const baseRuntime = {
-                version: 1, revision: 'r1', lang: 'es', theme: win, themeName: 'windows',
+                version: 1, revision: 'r1', lang: 'es', theme: cielo, themeName: 'cielo',
                 bar: {position: 'top', height: 26, margin: 4, look: 'swayshell', style: 'plano',
                       iconSet: 'auto', iconFont: '', panelMode: 'dark', accent: 'blue'},
                 layout: {left: [], 'center-left': [], center: [], 'center-right': [], right: []},
                 modules: {}
             };
-            assert.equal(context.sanitize(baseRuntime).themeName, 'windows');
+            assert.equal(context.sanitize(baseRuntime).themeName, 'cielo');
             assert.equal(context.sanitize({...baseRuntime, themeName: '../bad'}).themeName, 'catppuccin-mocha');
             assert.equal(context.sanitize({...baseRuntime, themeName: 123}), null);
         """
         result = subprocess.run(  # noqa: S603 - resolved node, local Resolved.js validation
             [shutil.which("node"), "-e", script,
              str(ROOT / "shell/core/Resolved.js"),
-             str(ROOT / "themes/windows.json"),
+             str(ROOT / "themes/cielo.json"),
              str(ROOT / "themes/catppuccin-mocha.json")],
             text=True, capture_output=True, timeout=10,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     @unittest.skipUnless(QS, "quickshell requerido para probar cambio de tema y palette.json")
-    def test_quickshell_theme_name_switches_to_windows_and_keeps_palette_overrides(self):
+    def test_quickshell_theme_name_switches_to_cielo_and_keeps_palette_overrides(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shell = root / "shell"
@@ -974,7 +976,7 @@ ShellRoot {
             if (Theme.accent.toString() !== "#123456")
                 return;
             stop();
-            Theme.themeName = "windows";
+            Theme.themeName = "cielo";
             const overridden = {base: Theme.base.toString(), accent: Theme.accent.toString()};
             Theme.source = "builtin";
             const dark = {
@@ -985,7 +987,7 @@ ShellRoot {
             };
             Theme.panelMode = "light";
             const light = {base: Theme.base.toString(), accent: Theme.accent.toString()};
-            console.log("WINDOWS " + JSON.stringify({dark, light, overridden}));
+            console.log("CIELO " + JSON.stringify({dark, light, overridden}));
             Qt.quit();
         }
     }
@@ -1003,8 +1005,8 @@ ShellRoot {
             self.assertEqual(result.returncode, 0, output)
             for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign"):
                 self.assertNotIn(error, output)
-            data = json.loads(next(line.split("WINDOWS ", 1)[1]
-                                   for line in output.splitlines() if "WINDOWS " in line))
+            data = json.loads(next(line.split("CIELO ", 1)[1]
+                                   for line in output.splitlines() if "CIELO " in line))
             self.assertEqual(data["dark"], {
                 "base": "#202020", "surface": "#2d2d2d", "accent": "#0078d4", "font": "Noto Sans",
                 "switchShape": "pill", "controlRadius": 4, "panelRadius": 8, "rowStyle": "card",

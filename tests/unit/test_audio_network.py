@@ -696,21 +696,17 @@ class NetworkMeasurementsTests(unittest.TestCase):
                     .map(match => 'function ' + match[1] + '(' + match[2] + ') {' + match[3] + '}').join('\n');
                 const signals = [];
                 const state = {
-                    Model: model, monitoring: false, initialized: true,
+                    Model: model, monitoring: false, paused: false, initialized: true,
                     ifname: 'wlan0', address: '192.168.1.20', gateway: '192.168.1.1',
-                    manualActive: false, sample: null, liveWindow: null, routerResult: null, internetResult: null,
+                    sample: null, liveWindow: null,
                     liveProbe: {running: false, processId: 101, command: [], link: '', output: '',
                                 signal(sig) { signals.push(['live', sig]); this.running = false; }},
-                    probe: {running: false, processId: 102, command: [], link: '', output: '',
-                            internet: false, pending: false,
-                            signal(sig) { signals.push(['probe', sig]); this.running = false; }},
-                    internetHold: {running: false, restart() { this.running = true; }, stop() { this.running = false; }},
                     signals, out: null,
                 };
                 Object.defineProperty(state, 'link', {get() { return [this.ifname, this.address, this.gateway].join('/'); }});
                 state.measurements = state;
                 const context = vm.createContext(state);
-                for (const name of ['measuring', 'measurable', 'liveReady', 'result']) {
+                for (const name of ['measurable', 'liveReady', 'result']) {
                     const expr = source.match(new RegExp('^    readonly property \\w+ ' + name + ': (.*)$', 'm'))[1];
                     Object.defineProperty(state, name, {get: () => vm.runInContext(expr, context), configurable: true});
                 }
@@ -728,25 +724,19 @@ class NetworkMeasurementsTests(unittest.TestCase):
         self.assertEqual(self.scenario("""
             monitoring = false;
             runLiveProbe();
-            measure();
             const closed = {liveReady, liveTimerRunning, liveRunning: liveProbe.running,
-                            probeRunning: probe.running, liveCmd: liveProbe.command, probeCmd: probe.command};
+                            liveCmd: liveProbe.command};
             monitoring = true;
             gateway = '';
             runLiveProbe();
             const noGateway = {liveReady, liveTimerRunning, liveRunning: liveProbe.running};
-            measure();
-            const manualOnly = {probeRunning: probe.running, target: probe.command[probe.command.length - 1],
-                                measuring, liveTimerRunning};
-            out = {closed, noGateway, manualOnly};
+            out = {closed, noGateway};
         """), {
-            "closed": {"liveReady": False, "liveTimerRunning": False, "liveRunning": False,
-                       "probeRunning": False, "liveCmd": [], "probeCmd": []},
+            "closed": {"liveReady": False, "liveTimerRunning": False, "liveRunning": False, "liveCmd": []},
             "noGateway": {"liveReady": False, "liveTimerRunning": False, "liveRunning": False},
-            "manualOnly": {"probeRunning": True, "target": "1.1.1.1", "measuring": True, "liveTimerRunning": False},
         })
 
-    def test_live_probe_avoids_overlap_and_resets_window_on_stop(self):
+    def test_live_probe_avoids_overlap_pauses_and_resets_window_on_stop(self):
         self.assertEqual(self.scenario("""
             monitoring = true;
             runLiveProbe();
@@ -755,32 +745,31 @@ class NetworkMeasurementsTests(unittest.TestCase):
             runLiveProbe();
             const noLiveOverlap = liveProbe.command[0] === 'sentinel';
             liveWindow = Model.pingWindow(null, {loss: 0, latency: 5});
-            measure();
-            const duringManual = {measuring, liveTimerRunning, liveRunning: liveProbe.running,
-                                  probeCmd: probe.command.slice(), signals: signals.slice()};
+            paused = true;
+            stopProcess(liveProbe);
+            const duringPause = {liveReady, liveTimerRunning, liveRunning: liveProbe.running, signals: signals.slice()};
             runLiveProbe();
-            const noManualOverlap = !liveProbe.running;
+            const noPauseOverlap = !liveProbe.running;
+            paused = false;
             monitoring = false;
             resetPing();
-            out = {firstCmd, noLiveOverlap, duringManual, noManualOverlap,
-                   afterStop: {liveReady, liveTimerRunning, measuring, liveWindow, result, signals}};
+            out = {firstCmd, noLiveOverlap, duringPause, noPauseOverlap,
+                   afterStop: {liveReady, liveTimerRunning, liveWindow, result, signals}};
         """), {
             "firstCmd": ["/usr/bin/ping", "-4", "-n", "-I", "wlan0", "-c", "1", "-W", "1", "-w", "2", "192.168.1.1"],
             "noLiveOverlap": True,
-            "duringManual": {
-                "measuring": True,
+            "duringPause": {
+                "liveReady": True,
                 "liveTimerRunning": False,
                 "liveRunning": False,
-                "probeCmd": ["/usr/bin/ping", "-4", "-n", "-I", "wlan0", "-c", "3", "-W", "1", "-w", "4", "192.168.1.1"],
                 "signals": [["live", 9]],
             },
-            "noManualOverlap": True,
+            "noPauseOverlap": True,
             "afterStop": {
                 "liveReady": False,
                 "liveTimerRunning": False,
-                "measuring": False,
                 "liveWindow": None,
                 "result": None,
-                "signals": [["live", 9], ["probe", 9]],
+                "signals": [["live", 9]],
             },
         })
