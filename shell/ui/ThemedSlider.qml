@@ -15,13 +15,13 @@ Slider {
         width: slider.availableWidth
         height: Theme.sliderTrackHeight
         color: Theme.surface
-        radius: Theme.radius
+        radius: Theme.controlRadius
 
         Rectangle {
             width: slider.visualPosition * parent.width
             height: parent.height
             color: Theme.accent
-            radius: Theme.radius
+            radius: Theme.controlRadius
         }
     }
 
@@ -31,7 +31,7 @@ Slider {
         implicitWidth: Theme.sliderHandleSize
         implicitHeight: Theme.sliderHandleSize
         color: Theme.accent
-        radius: Theme.radius
+        radius: Theme.controlRadius
         border.width: slider.visualFocus ? Theme.borderWidth : 0
         border.color: Theme.accentText
     }

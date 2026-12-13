@@ -24,9 +24,9 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell.config import (
     APPEARANCE_KEYS, ConfigError, DEFAULT_THEME, MAX_ORDER, SECTIONS, atomic_bytes, atomic_json,
-    change_appearance, configured_language, identifier, load_json, migrate_config,
-    remove_module_references, retire_bar_modules, sync_directory,
-    validate_config, xdg_dir,
+    change_appearance, configured_language, discover_themes, identifier, load_json, load_theme,
+    load_theme_strict, migrate_config, remove_module_references, retire_bar_modules, sync_directory,
+    validate_config, valid_theme_name, xdg_dir,
 )
 from swayshell.i18n import LANGUAGES, argparse_messages, confirm, t, using_language
 from swayshell.manifest import (
@@ -176,8 +176,13 @@ def valid_runtime(path, modules_dir):
         if not {"height", "margin", "position"} <= bar.keys():
             raise ConfigError(t("cli.runtime_fields"))
         config = {"version": data.get("version"), "lang": data.get("lang"), "bar": bar, "layout": data["layout"]}
+        theme_obj = {}
         if "themeSource" in data and data["themeSource"] != "":
-            config["theme"] = {"source": data["themeSource"]}
+            theme_obj["source"] = data["themeSource"]
+        if "themeName" in data and data["themeName"] != "":
+            theme_obj["name"] = data["themeName"]
+        if theme_obj:
+            config["theme"] = theme_obj
         look = validate_config(config)["bar"]["look"]
         if bar.get("look", look) != look:
             return False
@@ -272,6 +277,40 @@ def publish(path, runtime, config_path, updated_config, executable, *, prepare=F
             raise
 
 
+def _theme_bar_defaults(theme_data):
+    extra = {}
+    if "barStyle" in theme_data:
+        extra["style"] = theme_data["barStyle"]
+    if "barHeight" in theme_data:
+        extra["height"] = theme_data["barHeight"]
+    if "panelOpacity" in theme_data:
+        extra["panelOpacity"] = theme_data["panelOpacity"]
+    return extra
+
+
+def _peek_theme(raw, defaults, config_dir):
+    if not isinstance(raw, dict):
+        return None, None
+    theme = raw.get("theme")
+    if theme is None:
+        theme = defaults.get("theme", DEFAULT_THEME)
+    if isinstance(theme, dict):
+        name = theme.get("name")
+        if name is None:
+            default_theme = defaults.get("theme", {})
+            name = default_theme.get("name", DEFAULT_THEME) if isinstance(default_theme, dict) else DEFAULT_THEME
+    elif isinstance(theme, str):
+        name = theme
+    else:
+        return None, None
+    if not valid_theme_name(name):
+        return None, None
+    try:
+        return load_theme_strict(name, config_dir), name
+    except ConfigError:
+        return None, None
+
+
 def configuration(raw, defaults, config_dir, action, module_id=None, move=None, *,
                   safe=False, lang=None, appearance=(), toggles=()):
     # Preserve the original defaults for settings omitted by existing files.
@@ -287,9 +326,24 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
     if not safe:
         roots.append(config_dir / "modules")
     modules, errors = discover(*roots)
-    validated = validate_config(raw, defaults)
+    explicit_theme = None
+    for key, value in appearance:
+        if key == "theme":
+            explicit_theme = value
+    if explicit_theme is not None:
+        theme_data = load_theme_strict(explicit_theme, config_dir)
+        active_theme = explicit_theme
+    else:
+        theme_data, active_theme = _peek_theme(raw, defaults, config_dir)
+    effective_defaults = defaults
+    if theme_data is not None:
+        extra_bar = _theme_bar_defaults(theme_data)
+        if extra_bar:
+            effective_defaults = {**defaults, "bar": {**defaults["bar"], **extra_bar}}
+    named_accents = theme_data.get("namedAccents") if theme_data is not None else None
+    validated = validate_config(raw, effective_defaults, named_accents=named_accents)
     if appearance:
-        changed = change_appearance(raw, appearance)
+        changed = change_appearance(raw, appearance, named_accents=named_accents)
     if module_id is not None:
         requested_ids = [module_id] if isinstance(module_id, str) else module_id
         if action == "move":
@@ -297,7 +351,7 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
             if value not in modules:
                 raise ConfigError(f'{value}: {errors.get(value, t("resolve.unknown_module"))}')
             changed = move_module({**raw, "version": 1}, validated, modules, errors, value,
-                                  defaults=defaults, **move)
+                                  defaults=effective_defaults, **move)
         else:
             toggles = [(value, action == "enable") for value in requested_ids]
     elif action == "set":
@@ -312,14 +366,21 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
                 raise ConfigError(f'{value}: {errors.get(value, t("resolve.unknown_module"))}')
             changed.setdefault("modules", {}).setdefault(value, {})["enabled"] = enabled
     if changed is not None:
-        validated = validate_config(changed, defaults)
-    theme = validated["theme"]
-    source = theme["source"] if isinstance(theme, dict) else ""
-    theme_path = ROOT / "themes" / f'{DEFAULT_THEME if source else theme}.json'
-    if not theme_path.is_file():
-        raise ConfigError(t("cli.unknown_theme"))
-    runtime, report = resolve(validated, modules, errors, load_json(theme_path), package_installed)
+        validated = validate_config(changed, effective_defaults, named_accents=named_accents)
+    theme_cfg = validated["theme"]
+    source = theme_cfg["source"] if isinstance(theme_cfg, dict) else ""
+    if theme_data is None:
+        requested_name = theme_cfg["name"] if isinstance(theme_cfg, dict) else theme_cfg
+        theme_data, active_theme = load_theme(requested_name, config_dir, lang=validated["lang"])
+        extra_bar = _theme_bar_defaults(theme_data)
+        if extra_bar or "namedAccents" in theme_data:
+            effective_defaults = {**defaults, "bar": {**defaults["bar"], **extra_bar}}
+            effective_raw = changed if changed is not None else raw
+            validated = validate_config(effective_raw, effective_defaults,
+                                        named_accents=theme_data.get("namedAccents"))
+    runtime, report = resolve(validated, modules, errors, theme_data, package_installed)
     runtime["themeSource"] = source
+    runtime["themeName"] = active_theme
     return runtime, report, changed
 
 
@@ -679,7 +740,7 @@ def parse_args():
     setting.add_argument("value", choices=LANGUAGES)
     appearance = commands.add_parser("appearance", help=t("cli.appearance_help"))
     appearance.add_argument("key", choices=APPEARANCE_KEYS)
-    appearance.add_argument("value")
+    appearance.add_argument("value", nargs="?")
     for action in ("doctor", "restart"):
         commands.add_parser(action)
     commands.add_parser("files", help=t("cli.files_help"))
@@ -702,6 +763,8 @@ def parse_args():
         changes = args.appearance or args.enable or args.disable
         if (args.if_missing and changes) or set(args.enable) & set(args.disable):
             apply.error(t("cli.apply_conflict"))
+    if args.action == "appearance" and args.value is None and args.key != "theme":
+        appearance.error(t("cli.appearance_value_required", key=args.key))
     return args
 
 
@@ -731,7 +794,8 @@ def execute(args, config_dir):
         return 0
 
     appearance = toggles = ()
-    if args.action == "appearance":
+    list_themes = args.action == "appearance" and args.key == "theme" and args.value is None
+    if args.action == "appearance" and not list_themes:
         appearance = [(args.key, args.value)]
     elif args.action == "apply":
         appearance = args.appearance
@@ -765,11 +829,24 @@ def execute(args, config_dir):
     # Only a missing config receives the new layout, enabled modules and background.
     fresh = {key: bundled[key] for key in ("layout", "modules")}
     fresh["bar"] = {"background": bundled["bar"]["background"]}
+    if list_themes:
+        raw = read_optional(config_path, fresh)
+        peeked, _ = _peek_theme(raw, defaults, config_dir)
+        validated = validate_config(raw, defaults,
+                                    named_accents=peeked.get("namedAccents") if peeked is not None else None)
+        theme_cfg = validated["theme"]
+        requested_name = theme_cfg["name"] if isinstance(theme_cfg, dict) else theme_cfg
+        _, active_name = load_theme(requested_name, config_dir, lang=validated["lang"])
+        for name in discover_themes(config_dir):
+            marker = "*" if name == active_name else " "
+            print(f"{marker} {name}")
+        return 0
     if args.action == "list":
         raw = read_optional(config_path, fresh)
         runtime, report, _ = configuration(raw, defaults, config_dir, "list")
         if args.settings:
             print(json.dumps({"bar": runtime["bar"], "themeSource": runtime["themeSource"],
+                              "themeName": runtime["themeName"], "themes": discover_themes(config_dir),
                               "modules": report}, ensure_ascii=True))
         elif args.json:
             print(json.dumps(report, ensure_ascii=True))
@@ -798,7 +875,9 @@ def execute(args, config_dir):
             print(t("cli.safe_start", error=plain_text(str(error), 180)), file=sys.stderr)
             runtime, report, changed = configuration(fresh, defaults, config_dir, args.action, safe=True)
         publish(state_path, runtime, config_path, changed, executable, prepare=prepare)
-        sway_colors = changed is None or any(key in {"theme.source", "accent", "panelMode"} for key, _ in appearance)
+        sway_colors = changed is None or any(
+            key in {"theme", "theme.source", "accent", "panelMode"} for key, _ in appearance
+        )
         if args.action in {"apply", "appearance"} and not prepare and sway_colors:
             try:
                 result = subprocess.run(  # noqa: S603 - fixed local integration script and arguments

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "lang": "es",
-  "theme": {"source": "swayshell"},
+  "theme": {"source": "swayshell", "name": "catppuccin-mocha"},
   "bar": {
     "position": "top",
     "height": 26,

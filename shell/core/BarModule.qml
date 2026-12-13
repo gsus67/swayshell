@@ -29,7 +29,7 @@ Item {
 
         anchors.fill: parent
         compact: true
-        radius: Theme.radius
+        radius: Theme.controlRadius
         visible: module.hasContent
         icon: module.icon
         label: module.text

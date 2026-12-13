@@ -125,6 +125,8 @@ interfaz y de la CLI. Puedes cambiar a inglés (`en`) con
   de uno o varios módulos.
 - `swayshellctl move <id> <sección>` cambia la posición de un módulo. También
   puedes [reordenarlo con el ratón](docs/MODULOS.md#reordenar-con-el-ratón).
+- `swayshellctl appearance theme [nombre]` lista los temas disponibles y activa
+  el tema elegido (consulta la [guía de temas](docs/TEMAS.md)).
 - `swayshellctl apply` valida y aplica los cambios hechos en `config.json`.
 - `swayshellctl module install <url-https|dir> [--enable] [--yes]` instala
   un módulo externo. `swayshellctl module update [id] [--yes]` actualiza
@@ -165,7 +167,10 @@ Consulta [la guía para crear e instalar un módulo](docs/MODULOS.md#crear-e-ins
 con `swayshellctl files` o **Super+E** cuando Sway deja libre ese atajo.
 Si falta Thunar, la entrada permanece visible y la línea de estado indica el motivo.
 
-La paleta de swayshell
+Los temas de swayshell controlan tanto la paleta de colores como las formas de
+la interfaz (radios de controles y paneles, grosor de borde, estilo de filas e
+interruptores cuadrados o en píldora mediante la clave `shape`; consulta la
+[guía de temas](docs/TEMAS.md) y [Diseño y arquitectura](docs/DISENO.md)). La paleta de swayshell
 se aplica a GTK 3 y GTK 4 y cambia con el tema de Apariencia. Thunar abre en
 vista de iconos, con la barra de menú oculta, la ruta y el buscador compactos y
 una selección redondeada en el panel lateral. Si Papirus-Dark está instalado,
@@ -176,6 +181,7 @@ mediante un tema de usuario que hereda Papirus-Dark. [Papirus Folders](https://g
 - [Instalación, actualización, recuperación y desinstalación](docs/INSTALACION.md)
 - [Menú de inicio, búsqueda y acciones de sesión](docs/STARTMENU.md)
 - [Módulos, disposición, estilos y traducciones](docs/MODULOS.md)
+- [Temas, esquema JSON e instalación de temas propios](docs/TEMAS.md)
 - [Diseño y arquitectura de swayshell](docs/DISENO.md)
 
 ## Pruebas

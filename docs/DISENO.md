@@ -28,7 +28,9 @@ shell/
     module.json
     Widget.qml
     Panel.qml
-themes/catppuccin-mocha.json
+themes/
+  catppuccin-mocha.json
+  windows.json
 config/config.default.json
 systemd/swayshell.service
 scripts/install.sh
@@ -78,6 +80,13 @@ usan español, igual que una clave de idioma inválida.
 
 ## Tema común
 
+Cada tema se define en un único archivo JSON en `themes/<nombre>.json` o en
+`${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/themes/<nombre>.json` (con prioridad
+para el del usuario) y se selecciona con `theme.name` (por defecto
+`"catppuccin-mocha"`), desde **Inicio → Apariencia → Tema** o mediante
+`swayshellctl appearance theme [nombre]`. Consulta el esquema completo y cómo
+instalar temas propios en [docs/TEMAS.md](TEMAS.md).
+
 Con `"theme": {"source": "swayshell"}` (predeterminado), crea
 `${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/palette.json`. Basta con añadir
 los campos que quieras cambiar.
@@ -97,6 +106,19 @@ tenías `theme.json`, puedes renombrarlo a `palette.json`. Se sigue leyendo
 `theme.json` cuando el archivo nuevo falta o está vacío.
 Con `"theme": {"source": "builtin"}` se usa directamente la paleta de fábrica,
 cuyo fondo por defecto es negro puro (`base` `#e6000000`, `surface` `#141414`).
+
+El objeto opcional `shape` (en el JSON del tema o en `palette.json`) controla
+las formas de los controles y los paneles. Solo acepta datos literales; cualquier
+clave ausente, fuera de rango o con tipo incorrecto se ignora y usa el valor por
+defecto:
+
+| Clave JSON | Propiedad en `Theme` | Valores / rango | Defecto |
+| --- | --- | --- | --- |
+| `shape.switch` | `Theme.switchShape` | `"square"` o `"pill"` | `"square"` |
+| `shape.controlRadius` | `Theme.controlRadius` | Entero `0`–`24` px | `Theme.radius` |
+| `shape.panelRadius` | `Theme.panelRadius` | Entero `0`–`32` px | `Theme.radius` |
+| `shape.borderWidth` | `Theme.borderWidth` | Entero `0`–`3` px | `1` |
+| `shape.rowStyle` | `Theme.rowStyle` | `"flat"` o `"card"` | `"flat"` |
 
 En **Apariencia → Origen del tema**, elige **Fichero de swayshell** o
 **Predeterminada**. También puedes usar `swayshellctl appearance theme.source builtin`
@@ -151,8 +173,9 @@ dibuja el fondo y el borde del panel. El contenido del panel debe dejar un marge
 Vincula el texto normal a `Theme.text`, `Theme.fontFamily` y `Theme.bodyFontSize`.
 Para etiquetas secundarias usa `Theme.muted`, `Theme.labelFontSize` y
 `Font.AllUppercase`. Para elementos activos usa `Theme.accent` y
-`Theme.accentText`. Si dibujas un control propio, sus bordes usan
-`Theme.borderWidth`, `Theme.accent` y `Theme.radius`. Obtén los glifos mediante
+`Theme.accentText`. Si dibujas un control propio, sus bordes y esquinas usan
+`Theme.borderWidth`, `Theme.accent` y `Theme.controlRadius` (o `Theme.panelRadius`
+en el marco del panel y `Theme.switchShape` en interruptores). Obtén los glifos mediante
 `Icons.glyph()` y muestra traducciones con `I18n.t()`.
 
 ## Seguridad

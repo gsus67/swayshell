@@ -165,11 +165,13 @@ Item {
                             y: (parent.height - height) / 2
                             implicitWidth: Theme.audioMarkerSize
                             implicitHeight: Theme.audioMarkerSize
+                            radius: Theme.controlRadius
                             color: parent.highlighted ? Theme.accent : Theme.clear
                             border.width: Theme.borderWidth
                             border.color: Theme.accent
                         }
                         background: Rectangle {
+                            radius: Theme.controlRadius
                             color: parent.hovered || parent.visualFocus ? Theme.surface : Theme.clear
                         }
                     }

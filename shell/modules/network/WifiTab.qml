@@ -59,7 +59,7 @@ Column {
                 Rectangle {
                     anchors.fill: parent
                     z: -1
-                    radius: Theme.radius
+                    radius: Theme.controlRadius
                     color: profileRow.activeFocus || wifi.uuid === saved.modelData.uuid
                         ? Theme.surface : Theme.clear
                 }

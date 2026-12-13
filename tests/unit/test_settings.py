@@ -51,7 +51,9 @@ class SettingsTests(unittest.TestCase):
         code, out = self.run_cli("list", "--settings")
         data = json.loads(out)
         self.assertEqual(code, 0)
-        self.assertTrue({"bar", "themeSource", "modules"} <= data.keys())
+        self.assertTrue({"bar", "themeSource", "themeName", "themes", "modules"} <= data.keys())
+        self.assertEqual(data["themeName"], "catppuccin-mocha")
+        self.assertTrue({"catppuccin-mocha", "windows"} <= set(data["themes"]))
         ids = {row["id"] for row in data["modules"]}
         self.assertIn("clock", ids)
         self.assertFalse({"about", "settings"} & ids)
@@ -73,7 +75,7 @@ class SettingsTests(unittest.TestCase):
         ])
 
     def test_appearance_refreshes_sway_colors_only_for_palette_changes(self):
-        for key, value in (("accent", "#aabbcc"), ("theme.source", "builtin"), ("panelMode", "light")):
+        for key, value in (("accent", "#aabbcc"), ("theme", "windows"), ("theme.source", "builtin"), ("panelMode", "light")):
             with self.subTest(key=key):
                 self.assertEqual(self.run_cli("appearance", key, value)[0], 0, self.err.getvalue())
                 self.assertEqual(len(self.refresh_calls), 1)
@@ -154,7 +156,7 @@ class SettingsTests(unittest.TestCase):
         self.assertFalse((SETTINGS / "Appearance.qml").exists())
         self.assertNotIn("appearance", (SETTINGS / "Panel.qml").read_text().lower())
         menu = (ROOT / "shell/modules/startmenu/Panel.qml").read_text()
-        for key in ("accent", "theme.source", "style", "background.mode", "background.color"):
+        for key in ("theme", "accent", "theme.source", "style", "background.mode", "background.color"):
             self.assertIn(f'key: "{key}"', menu)
         self.assertIn('"groups"', menu)
 

@@ -20,6 +20,7 @@ Item {
     property bool plainDetail: false
     property bool caption: !menuStyle && ((!unavailable && detail !== "") || detailIcon !== "")
     property color labelColor: caption ? Theme.muted : Theme.text
+    readonly property bool cardRow: Theme.rowStyle === "card" && !menuStyle && label !== ""
     opacity: unavailable ? Theme.disabledControlOpacity : 1
     implicitWidth: title.implicitWidth + subtitle.implicitWidth + leadingGlyph.implicitWidth + detailGlyph.implicitWidth + switchTrack.width + 3 * Theme.spacing
     implicitHeight: Math.max(title.implicitHeight, subtitle.implicitHeight, leadingGlyph.implicitHeight, detailGlyph.implicitHeight, switchTrack.height) + Theme.spacing
@@ -35,10 +36,15 @@ Item {
     }
 
     Rectangle {
+        id: rowBackground
+        objectName: "rowBackground"
         anchors.fill: parent
         z: -1
-        radius: Theme.radius
-        color: row.switchInteractive && (hover.hovered || row.activeFocus) ? Theme.surface : Theme.clear
+        radius: Theme.controlRadius
+        color: row.switchInteractive && (hover.hovered || row.activeFocus) ? Theme.surface
+            : row.cardRow ? Theme.surface : Theme.clear
+        border.width: row.cardRow ? Theme.borderWidth : 0
+        border.color: row.switchInteractive && (hover.hovered || row.activeFocus) ? Theme.accent : Theme.muted
     }
     HoverHandler {
         id: hover
@@ -122,23 +128,26 @@ Item {
     }
     Rectangle {
         id: switchTrack
+        objectName: "switchTrack"
         anchors.right: detailGlyph.left
         anchors.verticalCenter: parent.verticalCenter
         visible: row.switchVisible
         height: visible ? Theme.labelFontSize + 2 : 0
         width: height * 2
-        radius: height / 2
+        radius: Theme.switchShape === "pill" ? height / 2 : 0
         color: row.switchChecked ? Theme.accent : Theme.surface
         border.color: row.switchChecked ? Theme.accent : Theme.muted
         border.width: Theme.borderWidth
 
         Rectangle {
+            id: switchThumb
+            objectName: "switchThumb"
             readonly property real inset: switchTrack.height / 6
             x: row.switchChecked ? parent.width - width - inset : inset
             anchors.verticalCenter: parent.verticalCenter
             height: parent.height - 2 * inset
             width: height
-            radius: height / 2
+            radius: Theme.switchShape === "pill" ? height / 2 : 0
             color: row.switchChecked ? Theme.accentText : Theme.muted
         }
     }

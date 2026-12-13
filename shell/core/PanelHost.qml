@@ -63,25 +63,34 @@ Scope {
         PopupWindow {
             id: popup
 
+            readonly property int contentInset: Theme.panelRadius > 0 ? Math.ceil(Theme.panelRadius / 2) : 0
             visible: backdrop.visible
             anchor.window: backdrop
             anchor.rect.x: Math.max(0, Math.min(host.centerX - implicitWidth / 2, backdrop.width - implicitWidth))
             anchor.rect.y: Math.max(0, Math.min(
                 host.bottom ? host.edgeY - implicitHeight : host.edgeY, backdrop.height - implicitHeight
             ))
-            implicitWidth: host.panelItem ? host.panelItem.implicitWidth : 1
-            implicitHeight: host.panelItem ? host.panelItem.implicitHeight : 1
-            color: Theme.panelBackground
+            implicitWidth: host.panelItem ? host.panelItem.implicitWidth + 2 * contentInset : 1
+            implicitHeight: host.panelItem ? host.panelItem.implicitHeight + 2 * contentInset : 1
+            color: Theme.clear
 
             onVisibleChanged: {
                 if (!visible && backdrop.visible)
                     host.close();
             }
 
+            Rectangle {
+                anchors.fill: parent
+                color: Theme.panelBackground
+                radius: Theme.panelRadius
+            }
+
             Loader {
                 id: content
 
                 anchors.fill: parent
+                anchors.margins: popup.contentInset
+                clip: Theme.panelRadius > 0
                 active: host.entry !== null
                 asynchronous: true
 
@@ -94,7 +103,7 @@ Scope {
             Rectangle {
                 anchors.fill: parent
                 color: Theme.clear
-                radius: Theme.radius
+                radius: Theme.panelRadius
                 border.width: Theme.borderWidth
                 border.color: Theme.accent
             }

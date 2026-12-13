@@ -174,7 +174,8 @@ ShellRoot {
                 if (candidate === null)
                     throw new Error(I18n.t("shell.invalid_runtime"));
                 Theme.palette = candidate.theme;
-                Theme.source = candidate.themeSource ?? "swayshell";
+                Theme.source = candidate.themeSource !== undefined ? candidate.themeSource : "swayshell";
+                Theme.themeName = candidate.themeName !== undefined ? candidate.themeName : "catppuccin-mocha";
                 Theme.barLook = candidate.bar.look;
                 Theme.barStyle = candidate.bar.style;
                 Theme.barHeight = candidate.bar.height;

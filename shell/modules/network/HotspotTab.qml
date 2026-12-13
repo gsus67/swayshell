@@ -50,7 +50,7 @@ Column {
             width: badge.implicitWidth + 2 * Theme.spacing
             height: badge.implicitHeight + Theme.menuRowSpacing
             color: hotspot.active ? Theme.accent : Theme.surface
-            radius: height / 2
+            radius: Theme.switchShape === "pill" ? height / 2 : 0
 
             Text {
                 id: badge
