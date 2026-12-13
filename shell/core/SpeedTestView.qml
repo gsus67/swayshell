@@ -31,7 +31,7 @@ Item {
             return Theme.accent;
         return Theme.muted;
     }
-    readonly property string serverLocation: speedTest ? SpeedModel.formatLocation(speedTest.server) : ""
+    readonly property var server: speedTest ? speedTest.server : null
 
     implicitWidth: 880
     implicitHeight: content.implicitHeight + 2 * Theme.spacing
@@ -167,7 +167,7 @@ Item {
             }
             Text {
                 width: parent.width * 0.24
-                text: I18n.t("network.speed_col_points")
+                text: I18n.t("network.speed_col_requests")
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
                 horizontalAlignment: Text.AlignHCenter
@@ -517,33 +517,22 @@ Item {
                     InfoRow {
                         width: parent.width
                         label: I18n.t("network.speed_location")
-                        value: view.serverLocation
+                        value: view.server?.colo || ""
                     }
                     InfoRow {
                         width: parent.width
                         label: I18n.t("network.speed_network")
-                        value: view.speedTest && view.speedTest.server ? view.speedTest.server.asOrganization : ""
+                        value: view.server?.asn ? "AS" + view.server.asn : ""
                     }
                     InfoRow {
                         width: parent.width
                         label: I18n.t("network.speed_ip")
-                        value: view.speedTest && view.speedTest.server ? view.speedTest.server.clientIp : ""
+                        value: view.server?.clientIp || ""
                     }
                     InfoRow {
                         width: parent.width
                         label: I18n.t("network.speed_protocol")
-                        value: view.speedTest && view.speedTest.server ? view.speedTest.server.httpProtocol : ""
-                    }
-
-                    Text {
-                        width: parent.width
-                        text: I18n.t("network.speed_source_note")
-                        textFormat: Text.PlainText
-                        wrapMode: Text.Wrap
-                        color: Theme.muted
-                        opacity: Theme.disabledControlOpacity
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.labelFontSize
+                        value: view.server?.httpProtocol ? "HTTP/" + view.server.httpProtocol : ""
                     }
                 }
             }

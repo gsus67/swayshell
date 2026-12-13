@@ -38,7 +38,6 @@ class SpeedModelTests(unittest.TestCase):
             {"bytes": 10000000, "count": 6, "warmup": 0},
             {"bytes": 25000000, "count": 4, "warmup": 0},
             {"bytes": 100000000, "count": 3, "warmup": 0},
-            {"bytes": 250000000, "count": 2, "warmup": 0},
         ])
         self.assertEqual(self.call("uploadRamp"), [
             {"bytes": 100000, "count": 8, "warmup": 0},
@@ -67,23 +66,29 @@ class SpeedModelTests(unittest.TestCase):
         self.assertAlmostEqual(self.call("jitter", [10, 14, 12, 16]), 10.0 / 3.0)
 
     def test_timing_parser_latency_and_bandwidth_rules(self):
-        parsed = self.call("parseTimingLine", "200 0.010 0.012 0.025 0.125\n")
+        parsed = self.call("parseTimingLine", "speed-timing 200 0.010 0.012 0.025 0.125 0\n")
         self.assertEqual(parsed, {
             "httpCode": 200,
             "appconnect": 0.01,
             "pretransfer": 0.012,
             "starttransfer": 0.025,
             "total": 0.125,
+            "ok": True,
+            "httpProtocol": "",
         })
         self.assertAlmostEqual(self.call("latencyFromTiming", parsed), 15.0)
 
         for bad in [
-            "", "   ", "500 0.01 0.01 0.02 0.03", "000 0 0 0 0",
-            "200 0.01 0.02 0.03", "200 0.01 0.02 0.03 0.04 extra",
-            "200 -0.01 0.02 0.03 0.04", "200 0,01 0,02 0,03 0,04", None, 123,
+            "", "   ", "speed-timing 200 0.01 0.02 0.03 0.04",
+            "speed-timing 200 -0.01 0.02 0.03 0.04 0", "speed-timing 200 0,01 0,02 0,03 0,04 0",
+            "Header: speed-timing 200 0 0 0 1 0 2", " speed-timing 200 0 0 0 1 0 2", None, 123,
         ]:
             with self.subTest(bad_line=bad):
                 self.assertIsNone(self.call("parseTimingLine", bad))
+
+        for line in ("speed-timing 403 0 0 0 0 22", "speed-timing 200 0 0 0 1 18", "speed-timing 302 0 0 0 1 0"):
+            with self.subTest(line=line):
+                self.assertFalse(self.call("parseTimingLine", line)["ok"])
 
         self.assertIsNone(self.call("latencyFromTiming", {"appconnect": 0.05, "starttransfer": 0.01}))
 
@@ -91,49 +96,75 @@ class SpeedModelTests(unittest.TestCase):
         down = self.call("bandwidthFromTiming", "download", 1000000, parsed)
         self.assertAlmostEqual(down["durationMs"], 100.0)
         self.assertAlmostEqual(down["mbps"], 80.0)
+        self.assertTrue(down["valid"])
         self.assertFalse(down["hitThreshold"])
 
         # Upload duration = total - pretransfer = 0.113 s -> 1e6 * 8 / 0.113 / 1e6.
         up = self.call("bandwidthFromTiming", "upload", 1000000, parsed)
         self.assertAlmostEqual(up["durationMs"], 113.0)
         self.assertAlmostEqual(up["mbps"], 8.0 / 0.113)
+        self.assertTrue(up["valid"])
         self.assertFalse(up["hitThreshold"])
 
-        # Points with duration < 10 ms are discarded.
+        # Fast transfers count as requests and yield no bandwidth sample.
         too_fast = self.call("bandwidthFromTiming", "download", 100000, {
             "appconnect": 0.0, "pretransfer": 0.001, "starttransfer": 0.010, "total": 0.019,
         })
         self.assertIsNone(too_fast["mbps"])
+        self.assertFalse(too_fast["valid"])
         self.assertFalse(too_fast["hitThreshold"])
+
+        boundary = self.call("bandwidthFromTiming", "download", 100000, {
+            "starttransfer": 0.020, "total": 0.030,
+        })
+        self.assertTrue(boundary["valid"])
+        self.assertAlmostEqual(boundary["mbps"], 80.0)
 
         # Duration >= 1000 ms marks hitThreshold.
         slow = self.call("bandwidthFromTiming", "download", 1000000, {
             "appconnect": 0.0, "pretransfer": 0.001, "starttransfer": 0.010, "total": 1.010,
         })
         self.assertTrue(slow["hitThreshold"])
+        self.assertTrue(slow["valid"])
         self.assertAlmostEqual(slow["mbps"], 8.0)
 
-    def test_meta_parser_validates_bounds_and_sanitizes_control_chars(self):
-        raw = json.dumps({
-            "colo": "MAD\n",
-            "city": "Madrid\u202e",
-            "country": "ES",
-            "asOrganization": "<b>ISP</b> " + ("x" * 120),
-            "clientIp": "198.51.100.7",
-            "httpProtocol": "HTTP/2",
+    def test_server_headers_are_case_insensitive_and_use_curl_protocol(self):
+        raw = (
+            "HTTP/2 103\r\ncf-meta-city: Ignored\r\ncf-meta-country: XX\r\n\r\n"
+            "HTTP/2 200\r\nCf-MeTa-CoLo: MAD\r\nCF-META-CITY: Madrid\u202e\r\n"
+            "cf-meta-country: ES\r\ncf-meta-asn: 64500\r\ncf-meta-ip: 198.51.100.7\r\n"
+            "fake-protocol: speed-timing 200 0 0 0 1 0 3\r\n\r\n"
+            "speed-timing 200 0 0 0 1 0 2\n"
+        )
+        self.assertEqual(self.call("parseServerHeaders", raw), {
+            "colo": "MAD", "city": "Madrid", "country": "ES", "asn": "64500",
+            "clientIp": "198.51.100.7", "httpProtocol": "2",
         })
-        meta = self.call("parseMeta", raw)
-        self.assertEqual(meta["colo"], "MAD")
-        self.assertEqual(meta["city"], "Madrid")
-        self.assertEqual(meta["country"], "ES")
-        self.assertTrue(meta["asOrganization"].startswith("<b>ISP</b> "))
-        self.assertEqual(len(meta["asOrganization"]), 80)
-        self.assertEqual(meta["clientIp"], "198.51.100.7")
-        self.assertEqual(meta["httpProtocol"], "HTTP/2")
 
-        for bad in ["", "{}", "[]", "not json", "x" * 9000, json.dumps({"colo": 123}), None]:
-            with self.subTest(bad_meta=bad):
-                self.assertIsNone(self.call("parseMeta", bad))
+    def test_server_headers_accept_cloudflare_response(self):
+        raw = (
+            "HTTP/2 200\r\ncf-meta-ip: 198.51.100.7\r\ncf-meta-colo: STL\r\n"
+            "colo: STL\r\ncity: Beardstown\r\ncountry: US\r\nasn: 10971\r\n\r\n"
+            "speed-timing 200 0 0 0 1 0 2\n"
+        )
+        self.assertEqual(self.call("parseServerHeaders", raw), {
+            "colo": "STL", "city": "Beardstown", "country": "US", "asn": "10971",
+            "clientIp": "198.51.100.7", "httpProtocol": "2",
+        })
+
+    def test_server_header_fields_are_bounded_printable_ascii(self):
+        raw = (
+            f"cf-meta-ip: {'a' * 50}\nCoLo: {'b' * 12}\n"
+            f"city: {'c' * 80}\ncountry: {'d' * 12}\n"
+            "asn: 12345678901\n\nspeed-timing 200 0 0 0 1 0 1.123456789\n"
+        )
+        self.assertEqual(self.call("parseServerHeaders", raw), {
+            "clientIp": "a" * 45, "colo": "b" * 8, "city": "c" * 64, "country": "d" * 8,
+            "asn": "", "httpProtocol": "",
+        })
+        for bad in ("", "x" * 16385, "HTTP/2 200\n\n", "asn: AS123", "ip: 198.51.100.9", None):
+            with self.subTest(value_type=type(bad), length=len(bad or "")):
+                self.assertIsNone(self.call("parseServerHeaders", bad))
 
     def test_dial_scale_ticks_fraction_and_formatters(self):
         for value, expected in [
@@ -166,18 +197,14 @@ class SpeedModelTests(unittest.TestCase):
         self.assertEqual(self.call("formatSize", 100000), "100 kB")
         self.assertEqual(self.call("formatSize", 1000000), "1 MB")
         self.assertEqual(self.call("formatSize", 25000000), "25 MB")
-        self.assertEqual(
-            self.call("formatLocation", {"colo": "MAD", "city": "Madrid", "country": "ES"}),
-            "MAD · Madrid, ES",
-        )
 
     def test_curl_argv_builders_enforce_security_flags_and_reject_invalid_inputs(self):
         lat = self.call("latencyArgs", "wlan0", 21, 20)
+        loaded = self.call("latencyArgs", "enp1s0", 1, 5, False)
         down = self.call("downloadArgs", "wlan0", 100000, 10, 25)
         up = self.call("uploadArgs", "wlan0", 1000000, 20)
-        meta = self.call("metaArgs", "enp1s0", 8)
 
-        for argv, expected_if in ((lat, "if!wlan0"), (down, "if!wlan0"), (up, "if!wlan0"), (meta, "if!enp1s0")):
+        for argv, expected_if in ((lat, "if!wlan0"), (down, "if!wlan0"), (up, "if!wlan0"), (loaded, "if!enp1s0")):
             self.assertEqual(argv[0], "/usr/bin/curl")
             self.assertEqual(argv[1:3], ["-q", "-4"])
             self.assertEqual(argv[argv.index("--noproxy") + 1], "*")
@@ -189,30 +216,36 @@ class SpeedModelTests(unittest.TestCase):
             self.assertTrue(urls)
             for url in urls:
                 self.assertTrue(
-                    url == "https://speed.cloudflare.com/meta"
-                    or url == "https://speed.cloudflare.com/__up"
+                    url == "https://speed.cloudflare.com/__up"
                     or re.fullmatch(r"https://speed\.cloudflare\.com/__down\?bytes=\d+", url),
                     url,
                 )
 
         self.assertEqual(lat.count("https://speed.cloudflare.com/__down?bytes=0"), 21)
         self.assertEqual(lat.count("/dev/null"), 21)
+        split_at = lat.index("--next")
+        first, rest = lat[:split_at], lat[split_at + 1:]
+        self.assertEqual(first[first.index("-D") + 1], "-")
+        self.assertIn("%{http_version}", first[first.index("-w") + 1])
+        self.assertEqual(first.count("https://speed.cloudflare.com/__down?bytes=0"), 1)
+        self.assertNotIn("-D", rest)
+        self.assertNotIn("-D", loaded)
+        for flag in ("-4", "--noproxy", "--proto", "--interface", "-f"):
+            self.assertIn(flag, rest)
         self.assertEqual(down.count("https://speed.cloudflare.com/__down?bytes=100000"), 10)
         self.assertEqual(down.count("/dev/null"), 10)
         self.assertIn("Content-Length: 1000000", up)
         self.assertIn("--data-binary", up)
         self.assertIn("@-", up)
-        self.assertEqual(meta[-1], "https://speed.cloudflare.com/meta")
 
         for bad_if in ["", "-wlan", "--config", "wlan0;id", "$(id)", "wlan0\n", "a" * 16, None, 42]:
             with self.subTest(bad_if=bad_if):
                 self.assertEqual(self.call("latencyArgs", bad_if), [])
                 self.assertEqual(self.call("downloadArgs", bad_if, 100000), [])
                 self.assertEqual(self.call("uploadArgs", bad_if, 100000), [])
-                self.assertEqual(self.call("metaArgs", bad_if), [])
 
         # Reject non-ramp sizes and out-of-range counts/timeouts.
-        for bad_bytes in [0, -1, 12345, 50000000, "100000", None]:
+        for bad_bytes in [0, -1, 12345, 50000000, 250000000, "100000", None]:
             with self.subTest(bad_download_bytes=bad_bytes):
                 self.assertEqual(self.call("downloadArgs", "wlan0", bad_bytes), [])
         for bad_bytes in [0, -1, 12345, 100000000, "100000", None]:
@@ -223,7 +256,6 @@ class SpeedModelTests(unittest.TestCase):
         self.assertEqual(self.call("latencyArgs", "wlan0", 0), [])
         self.assertEqual(self.call("latencyArgs", "wlan0", 26), [])
         self.assertEqual(self.call("uploadArgs", "wlan0", 100000, 31), [])
-        self.assertEqual(self.call("metaArgs", "wlan0", 16), [])
 
 
 class SpeedTestStructureTests(unittest.TestCase):
@@ -250,6 +282,7 @@ class SpeedTestStructureTests(unittest.TestCase):
         view = (ROOT / "shell/core/SpeedTestView.qml").read_text(encoding="utf-8")
         self.assertNotIn("stat_loss", view)
         self.assertNotIn("packet_loss", view)
+        self.assertNotIn("network.speed_source_note", view, "The server card should omit the measurement footer")
         self.assertIn("network.speed_latency", view)
         self.assertIn("network.speed_latency_download", view)
         self.assertIn("network.speed_latency_upload", view)
@@ -311,29 +344,38 @@ class SpeedTestRuntimeTests(unittest.TestCase):
             data = json.loads(payload)
             self.assertEqual(data["beforeStartCalls"], False)
             self.assertEqual(data["done"]["state"], "done")
-            self.assertEqual(data["done"]["server"]["colo"], "MAD")
-            self.assertEqual(data["done"]["server"]["asOrganization"], "<b>Test ISP</b>")
+            self.assertEqual(data["done"]["server"], {
+                "colo": "STL", "city": "Beardstown", "country": "US", "asn": "10971",
+                "clientIp": "198.51.100.10", "httpProtocol": "2",
+            })
             self.assertEqual(data["done"]["unloadedCount"], 4)
             self.assertAlmostEqual(data["done"]["unloadedMedian"], 13.0)
             self.assertAlmostEqual(data["done"]["unloadedJitter"], 10.0 / 3.0, places=3)
             self.assertEqual(data["done"]["downloadTableLen"], 2)
-            self.assertEqual(data["done"]["downloadTier0Count"], 1)
+            self.assertEqual(data["done"]["downloadTier0"], {
+                "bytes": 100000, "label": "100 kB", "count": 9, "total": 9, "points": [], "p90": None,
+            })
             self.assertEqual(data["done"]["downloadTier1Count"], 2)
             self.assertEqual(data["done"]["uploadTableLen"], 1)
-            self.assertEqual(data["done"]["downloadSpeedText"], "72.0 Mbps")
-            self.assertEqual(data["done"]["uploadSpeedText"], "18.1 Mbps")
+            self.assertEqual(data["done"]["uploadTier0"]["count"], 2)
+            self.assertEqual(data["done"]["uploadTier0"]["total"], 3)
+            self.assertAlmostEqual(data["done"]["uploadTier0"]["p90"], 20.0)
+            self.assertEqual(data["done"]["uploadSpeedText"], "20.0 Mbps")
+            self.assertEqual(data["done"]["downloadSpeedText"], "76.0 Mbps")
             self.assertGreaterEqual(data["done"]["loadedDownCount"], 1)
             self.assertGreaterEqual(data["done"]["loadedUpCount"], 1)
             self.assertEqual(data["afterLinkReset"], {"state": "idle", "download": None, "upload": None, "server": None})
             self.assertEqual(data["afterCancel"], "cancelled")
 
             calls = (root / "calls").read_text(encoding="utf-8").splitlines()
-            self.assertIn("meta", calls)
-            self.assertIn("down:100000:3", calls)
+            self.assertIn("lat:5", calls)
+            self.assertIn("down:100000:10", calls)
             self.assertIn("down:1000000:2", calls)
-            self.assertNotIn("down:10000000:2", calls)
-            self.assertEqual(calls.count("up:100000"), 2)
-            self.assertNotIn("up:1000000", calls)
+            self.assertIn("down:100000000:3", calls)
+            self.assertNotIn("down:25000000:2", calls)
+            self.assertEqual(calls.count("up:100000"), 3)
+            self.assertEqual(calls.count("up:1000000"), 2)
+            self.assertNotIn("up:10000000", calls)
 
     def test_speed_test_view_renders_empty_and_populated_states(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -361,13 +403,14 @@ class SpeedTestRuntimeTests(unittest.TestCase):
             self.assertTrue(actual["emptyHasDash"])
             self.assertTrue(actual["populatedHasSpeed"])
             self.assertTrue(actual["populatedHasServer"])
+            self.assertTrue(actual["locationWithoutColoShowsDash"])
+            self.assertTrue(actual["emptyRowP90"])
             self.assertTrue(actual["allPlainText"])
             self.assertLess(actual["desktopHeight"], 760)
             self.assertGreater(actual["compactHeight"], actual["desktopHeight"])
 
 
 FAKE_CURL_PROCESS = r"""
-import json
 from pathlib import Path
 import sys
 import time
@@ -388,40 +431,41 @@ calls = root / "calls"
 urls = [arg for arg in args if arg.startswith("https://speed.cloudflare.com/")]
 assert urls, args
 
-if urls == ["https://speed.cloudflare.com/meta"]:
-    with calls.open("a") as log:
-        print("meta", file=log)
-    print(json.dumps({
-        "colo": "MAD",
-        "city": "Madrid",
-        "country": "ES",
-        "asOrganization": "<b>Test ISP</b>\n",
-        "clientIp": "198.51.100.10",
-        "httpProtocol": "HTTP/2",
-    }))
-elif urls[0] == "https://speed.cloudflare.com/__down?bytes=0":
+def timing(values):
+    print(f"speed-timing {values}")
+
+if urls[0] == "https://speed.cloudflare.com/__down?bytes=0":
     with calls.open("a") as log:
         print(f"lat:{len(urls)}", file=log)
     if len(urls) == 1:
-        print("200 0.010 0.011 0.040 0.041")
+        assert "-D" not in args, args
+        timing("200 0.010 0.011 0.040 0.041 0")
     else:
-        print("200 0.050 0.051 0.500 0.501")
-        print("200 0.000 0.001 0.010 0.011")
-        print("200 0.000 0.001 0.014 0.015")
-        print("200 0.000 0.001 0.012 0.013")
-        print("200 0.000 0.001 0.016 0.017")
+        assert args[args.index("-D") + 1] == "-", args
+        print("HTTP/2 200\r\ncf-meta-ip: 198.51.100.10\r\ncf-meta-colo: STL\r\n"
+              "colo: STL\r\ncity: Beardstown\r\ncountry: US\r\nasn: 10971\r\n\r")
+        timing("200 0.050 0.051 0.500 0.501 0 2")
+        timing("200 0.000 0.001 0.010 0.011 0")
+        timing("200 0.000 0.001 0.014 0.015 0")
+        timing("200 0.000 0.001 0.012 0.013 0")
+        timing("200 0.000 0.001 0.016 0.017 0")
 elif urls[0].startswith("https://speed.cloudflare.com/__down?bytes="):
     size = int(urls[0].split("bytes=", 1)[1])
     with calls.open("a") as log:
         print(f"down:{size}:{len(urls)}", file=log)
     time.sleep(0.18)
     if size == 100000:
-        print("200 0.010 0.011 0.020 2.020")
-        print("200 0.000 0.001 0.010 0.015")
-        print("200 0.000 0.001 0.010 0.030")
+        timing("200 0.010 0.011 0.020 2.020 0")
+        for _ in range(9):
+            timing("200 0.000 0.001 0.010 0.015 0")
     elif size == 1000000:
-        print("200 0.000 0.001 0.010 0.110")
-        print("200 0.000 0.001 0.010 1.010")
+        timing("200 0.000 0.001 0.010 0.110 0")
+        timing("200 0.000 0.001 0.010 0.210 0")
+    elif size == 100000000:
+        timing("403 0.000 0.001 0.010 0.011 22")
+        timing("429 0.000 0.001 0.010 0.011 22")
+        timing("200 0.000 0.001 0.010 0.020 18")
+        sys.exit(18)
 elif urls == ["https://speed.cloudflare.com/__up"]:
     cl_header = next(arg for arg in args if arg.startswith("Content-Length: "))
     expected_len = int(cl_header.split(": ", 1)[1])
@@ -431,10 +475,16 @@ elif urls == ["https://speed.cloudflare.com/__up"]:
         print(f"up:{expected_len}", file=log)
     up_count = sum(1 for line in calls.read_text().splitlines() if line == f"up:{expected_len}")
     time.sleep(0.18)
-    if up_count == 1:
-        print("200 0.000 0.010 0.020 0.050")
+    if expected_len == 1000000:
+        timing("429 0.000 0.010 0.020 0.030 22")
+        sys.exit(22)
+    elif up_count == 1:
+        timing("200 0.000 0.010 0.020 0.050 0")
+    elif up_count == 2:
+        timing("403 0.000 0.010 0.020 0.030 22")
+        sys.exit(22)
     else:
-        print("200 0.000 0.010 0.020 1.010")
+        timing("200 0.000 0.010 0.014 0.015 0")
 else:
     raise AssertionError(f"Unexpected URLs: {urls}")
 """
@@ -458,13 +508,15 @@ ShellRoot {
         unloadedCount: 4
         loadedIntervalMs: 40
         downloadRamp: [
-            {bytes: 100000, count: 3, warmup: 1},
+            {bytes: 100000, count: 10, warmup: 1},
             {bytes: 1000000, count: 2, warmup: 0},
-            {bytes: 10000000, count: 2, warmup: 0}
+            {bytes: 100000000, count: 3, warmup: 0},
+            {bytes: 25000000, count: 2, warmup: 0}
         ]
         uploadRamp: [
-            {bytes: 100000, count: 2, warmup: 0},
-            {bytes: 1000000, count: 2, warmup: 0}
+            {bytes: 100000, count: 3, warmup: 0},
+            {bytes: 1000000, count: 2, warmup: 0},
+            {bytes: 10000000, count: 2, warmup: 0}
         ]
     }
 
@@ -501,9 +553,10 @@ ShellRoot {
                     unloadedMedian: speed.unloadedMedianMs,
                     unloadedJitter: speed.unloadedJitterMs,
                     downloadTableLen: speed.downloadTable.length,
-                    downloadTier0Count: speed.downloadTable[0]?.count ?? -1,
+                    downloadTier0: speed.downloadTable[0],
                     downloadTier1Count: speed.downloadTable[1]?.count ?? -1,
                     uploadTableLen: speed.uploadTable.length,
+                    uploadTier0: speed.uploadTable[0],
                     downloadSpeedText: speed.downloadSpeedText,
                     uploadSpeedText: speed.uploadSpeedText,
                     loadedDownCount: speed.downloadLatency.length,
@@ -603,6 +656,7 @@ ShellRoot {
         property bool emptyHasDash: false
         property bool populatedHasSpeed: false
         property bool populatedHasServer: false
+        property bool emptyRowP90: false
         property bool allPlainText: false
         property real desktopHeight: 0
 
@@ -624,30 +678,36 @@ ShellRoot {
                 mockSpeed.uploadLatencyMedianMs = 31.0;
                 mockSpeed.uploadLatencyJitterMs = 5.1;
                 mockSpeed.downloadTable = [
-                    {bytes: 100000, label: "100 kB", count: 9, total: 9, points: [480], p90: 480},
+                    {bytes: 100000, label: "100 kB", count: 9, total: 9, points: [], p90: null},
                     {bytes: 1000000, label: "1 MB", count: 8, total: 8, points: [475], p90: 475}
                 ];
                 mockSpeed.uploadTable = [
                     {bytes: 100000, label: "100 kB", count: 8, total: 8, points: [95.5], p90: 95.5}
                 ];
                 mockSpeed.server = {
-                    colo: "MAD", city: "Madrid", country: "ES",
-                    asOrganization: "<script>ISP</script>", clientIp: "198.51.100.10", httpProtocol: "HTTP/2"
+                    colo: "STL", city: "Beardstown", country: "US",
+                    asn: "10971", clientIp: "198.51.100.10", httpProtocol: "2"
                 };
                 phase = 1;
             } else if (phase === 1) {
                 desktopHeight = view.implicitHeight;
                 const popTexts = allTexts(view);
                 populatedHasSpeed = popTexts.some(t => t.text === "480") && popTexts.some(t => t.text === "95.5");
-                populatedHasServer = popTexts.some(t => t.text === "MAD · Madrid, ES")
-                    && popTexts.some(t => t.text === "<script>ISP</script>");
+                const location = popTexts.find(t => t.text === I18n.t("network.speed_location"));
+                populatedHasServer = !!location && allTexts(location.parent).some(t => t.text === "STL")
+                    && ["AS10971", "198.51.100.10", "HTTP/2"].every(value => popTexts.some(t => t.text === value));
+                const shortTier = popTexts.find(t => t.text === "9/9");
+                emptyRowP90 = !!shortTier && allTexts(shortTier.parent).some(t => t.text === "—");
                 allPlainText = popTexts.every(t => t.textFormat === Text.PlainText);
                 view.width = 500;
+                mockSpeed.server = {city: "Beardstown", country: "US"};
                 phase = 2;
             } else {
                 const compactHeight = view.implicitHeight;
+                const location = allTexts(view).find(t => t.text === I18n.t("network.speed_location"));
+                const locationWithoutColoShowsDash = !!location && allTexts(location.parent).some(t => t.text === "—");
                 console.log("VIEW_RESULT " + JSON.stringify({
-                    emptyHasDash, populatedHasSpeed, populatedHasServer, allPlainText,
+                    emptyHasDash, populatedHasSpeed, populatedHasServer, locationWithoutColoShowsDash, emptyRowP90, allPlainText,
                     desktopHeight, compactHeight
                 }));
                 Qt.quit();

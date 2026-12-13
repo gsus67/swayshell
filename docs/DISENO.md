@@ -126,7 +126,13 @@ para seleccionar la paleta de fábrica. El antiguo nombre `"catppuccin-mocha"`
 usa la paleta propia.
 
 `bar.panelMode` selecciona la paleta base `dark` (predeterminada) o `light`.
-En modo claro, el fondo de la barra usa el color elegido con opacidad completa.
+En modo claro, tanto la barra como los paneles quedan opacos (alfa `1.0`).
+En modo oscuro, `bar.background.mode` (`solid` por defecto, `glass` o
+`transparent`) se aplica a la barra y a los paneles: la barra usa alfa `1.0`
+(`solid`), `0.5` (`glass`) o `0.0` (`transparent`), y los paneles usan en
+`Theme.panelBackground` (`Theme.panelAlpha`) alfa `1.0` (`solid`), `0.6`
+(`glass`) o `0.3` (`transparent`), siempre multiplicado por `bar.panelOpacity`
+(si `bar.background` falta, los paneles usan directamente `bar.panelOpacity`).
 `bar.accent` admite `auto` (el acento de la paleta), `blue`, `green`, `orange`,
 `pink`, `purple` o un color `#RRGGBB`. Los nombres tienen un tono por modo.
 Un valor inválido genera un aviso y usa el predeterminado.
