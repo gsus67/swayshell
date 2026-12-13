@@ -23,9 +23,16 @@ ID_PATTERN = re.compile(r"[a-z][a-z0-9-]{0,63}")
 COLOR_PATTERN = re.compile(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?")
 RGB_PATTERN = re.compile(r"#[0-9a-fA-F]{6}")
 DEFAULT_THEME = "catppuccin-mocha"
+THEME_NAME_PATTERN = re.compile(r"[a-z0-9-]{1,40}")
+THEME_MAX_BYTES = 65536
 THEME_SOURCES = ("swayshell", "builtin")
+THEME_BAR_STYLES = ("plano", "gotas")
+THEME_SWITCH_SHAPES = ("square", "pill")
+THEME_ROW_STYLES = ("flat", "card")
+ACCENT_NAME_PATTERN = re.compile(r"[a-z][a-z0-9-]{0,31}")
+BUNDLED_THEMES_DIR = Path(__file__).resolve().parents[2] / "themes"
 PALETTE_COLOR_KEYS = ("base", "surface", "text", "muted", "accent", "warning", "critical")
-APPEARANCE_KEYS = ("panelMode", "accent", "theme.source", "style", "background.mode", "background.color", "groups")
+APPEARANCE_KEYS = ("panelMode", "accent", "theme", "theme.source", "style", "background.mode", "background.color", "groups")
 PANEL_MODES = ("dark", "light")
 ICON_SETS = ("auto", "unicode", "nerd")
 ICON_FONT_PATTERN = re.compile(r"[A-Za-z0-9 -]{0,64}")
@@ -190,15 +197,202 @@ def object_fields(data, allowed, label):
     return data
 
 
+def valid_theme_name(value):
+    return isinstance(value, str) and THEME_NAME_PATTERN.fullmatch(value) is not None
+
+
+def theme_dirs(config_dir=None, *, bundled_dir=None):
+    """Return (user_dir, bundled_dir) in lookup priority order."""
+    if config_dir is None:
+        config_dir = xdg_dir("XDG_CONFIG_HOME", ".config")
+    return Path(config_dir) / "themes", BUNDLED_THEMES_DIR if bundled_dir is None else Path(bundled_dir)
+
+
+def _valid_theme_color(key, value):
+    pattern = COLOR_PATTERN if key == "base" else RGB_PATTERN
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def _read_theme_json(path):
+    """Read a regular UTF-8 JSON file strictly smaller than 64 KiB without following a final symlink."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        raise ConfigError(t("config.theme_unreadable", name=path.name)) from exc
+    try:
+        with os.fdopen(fd, "rb") as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                raise ConfigError(t("config.theme_regular", name=path.name))
+            raw = source.read(THEME_MAX_BYTES)
+    except ConfigError:
+        raise
+    except OSError as exc:
+        raise ConfigError(t("config.theme_unreadable", name=path.name)) from exc
+    if len(raw) >= THEME_MAX_BYTES:
+        raise ConfigError(t("config.theme_too_large", name=path.name))
+    try:
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=_pairs,
+                          parse_constant=_number, parse_float=_number)
+    except (ValueError, RecursionError) as exc:
+        if isinstance(exc, json.JSONDecodeError):
+            reason = t("config.invalid_json", line=exc.lineno, column=exc.colno)
+        else:
+            reason = str(exc) if isinstance(exc, ConfigError) else t("config.invalid_encoding")
+        raise ConfigError(f"{path.name}: {reason}") from exc
+
+
+def _validate_theme_shape(raw):
+    if not isinstance(raw, dict):
+        raise ConfigError(t("config.theme_invalid_field", field="shape"))
+    shape = {}
+    if "switch" in raw:
+        if not isinstance(raw["switch"], str) or raw["switch"] not in THEME_SWITCH_SHAPES:
+            raise ConfigError(t("config.theme_invalid_field", field="shape.switch"))
+        shape["switch"] = raw["switch"]
+    for key, maximum in (("controlRadius", 24), ("panelRadius", 32), ("borderWidth", 3)):
+        if key in raw:
+            value = raw[key]
+            if type(value) is not int or not 0 <= value <= maximum:
+                raise ConfigError(t("config.theme_invalid_field", field=f"shape.{key}"))
+            shape[key] = value
+    if "rowStyle" in raw:
+        if not isinstance(raw["rowStyle"], str) or raw["rowStyle"] not in THEME_ROW_STYLES:
+            raise ConfigError(t("config.theme_invalid_field", field="shape.rowStyle"))
+        shape["rowStyle"] = raw["rowStyle"]
+    return shape
+
+
+def validate_theme(data):
+    """Validate a theme JSON object with strict ranges and enums; ignore unknown keys."""
+    if not isinstance(data, dict):
+        raise ConfigError(t("config.expected_object", label="theme"))
+    result = {}
+    for key in PALETTE_COLOR_KEYS:
+        if key not in data or not _valid_theme_color(key, data[key]):
+            raise ConfigError(t("config.theme_invalid_field", field=key))
+        result[key] = data[key]
+    if "light" in data:
+        light_raw = data["light"]
+        if not isinstance(light_raw, dict):
+            raise ConfigError(t("config.theme_invalid_field", field="light"))
+        light = {}
+        for key in PALETTE_COLOR_KEYS:
+            if key in light_raw:
+                if not _valid_theme_color(key, light_raw[key]):
+                    raise ConfigError(t("config.theme_invalid_field", field=f"light.{key}"))
+                light[key] = light_raw[key]
+        result["light"] = light
+    if "namedAccents" in data:
+        accents_raw = data["namedAccents"]
+        if not isinstance(accents_raw, dict) or len(accents_raw) > 32:
+            raise ConfigError(t("config.theme_invalid_field", field="namedAccents"))
+        accents = {}
+        for name, pair in accents_raw.items():
+            if (not isinstance(name, str) or name == "auto" or not ACCENT_NAME_PATTERN.fullmatch(name)
+                    or not isinstance(pair, list) or len(pair) != 2
+                    or not all(isinstance(color, str) and RGB_PATTERN.fullmatch(color) for color in pair)):
+                raise ConfigError(t("config.theme_invalid_field", field=f"namedAccents.{name}"))
+            accents[name] = list(pair)
+        result["namedAccents"] = accents
+    if "shape" in data:
+        result["shape"] = _validate_theme_shape(data["shape"])
+    for key in ("font", "iconFont"):
+        if key in data:
+            value = data[key]
+            if not isinstance(value, str) or not ICON_FONT_PATTERN.fullmatch(value):
+                raise ConfigError(t("config.theme_invalid_field", field=key))
+            result[key] = value
+    for key, minimum, maximum in (("radius", 0, 48), ("spacing", 2, 24), ("barHeight", 24, 96)):
+        if key in data:
+            value = data[key]
+            if type(value) is not int or not minimum <= value <= maximum:
+                raise ConfigError(t("config.theme_invalid_field", field=key))
+            result[key] = value
+    if "barStyle" in data:
+        if not isinstance(data["barStyle"], str) or data["barStyle"] not in THEME_BAR_STYLES:
+            raise ConfigError(t("config.theme_invalid_field", field="barStyle"))
+        result["barStyle"] = data["barStyle"]
+    if "panelOpacity" in data:
+        value = data["panelOpacity"]
+        if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1:
+            raise ConfigError(t("config.theme_invalid_field", field="panelOpacity"))
+        result["panelOpacity"] = value
+    return result
+
+
+def find_theme_path(name, config_dir=None, *, bundled_dir=None):
+    """Find a theme file by validated name; user themes override bundled ones."""
+    if not valid_theme_name(name):
+        return None
+    user_dir, pkg_dir = theme_dirs(config_dir, bundled_dir=bundled_dir)
+    for directory in (user_dir, pkg_dir):
+        candidate = directory / f"{name}.json"
+        if os.path.lexists(candidate):
+            return candidate
+    return None
+
+
+def load_theme_strict(name, config_dir=None, *, bundled_dir=None):
+    """Load and validate a theme by name without falling back."""
+    if not valid_theme_name(name):
+        raise ConfigError(t("config.theme_invalid_name", name=name))
+    path = find_theme_path(name, config_dir, bundled_dir=bundled_dir)
+    if path is None:
+        raise ConfigError(t("cli.unknown_theme"))
+    return validate_theme(_read_theme_json(path))
+
+
+def load_theme(name, config_dir=None, *, bundled_dir=None, lang=None):
+    """Load and validate a theme by name; warn and fall back to DEFAULT_THEME on error."""
+    target = name if isinstance(name, str) else ""
+    try:
+        return load_theme_strict(target, config_dir, bundled_dir=bundled_dir), target
+    except ConfigError as error:
+        with using_language(lang or DEFAULT_LANGUAGE):
+            LOG.warning(t("config.theme_fallback", name=target, error=error))
+        if target != DEFAULT_THEME:
+            try:
+                return load_theme_strict(DEFAULT_THEME, config_dir, bundled_dir=bundled_dir), DEFAULT_THEME
+            except ConfigError as default_error:
+                with using_language(lang or DEFAULT_LANGUAGE):
+                    LOG.warning(t("config.theme_fallback", name=DEFAULT_THEME, error=default_error))
+        _, pkg_dir = theme_dirs(config_dir, bundled_dir=bundled_dir)
+        return validate_theme(_read_theme_json(pkg_dir / f"{DEFAULT_THEME}.json")), DEFAULT_THEME
+
+
+def discover_themes(config_dir=None, *, bundled_dir=None):
+    """Return sorted names of valid themes in bundled and user directories."""
+    user_dir, pkg_dir = theme_dirs(config_dir, bundled_dir=bundled_dir)
+    candidates = {}
+    for directory in (pkg_dir, user_dir):
+        if not directory.is_dir():
+            continue
+        for entry in sorted(directory.iterdir()):
+            if entry.suffix != ".json":
+                continue
+            name = entry.stem
+            if valid_theme_name(name):
+                candidates[name] = entry
+    valid = []
+    for name in sorted(candidates):
+        try:
+            validate_theme(_read_theme_json(candidates[name]))
+        except ConfigError:
+            continue
+        valid.append(name)
+    return valid
+
+
 @cache
 def bundled_accents():
-    path = Path(__file__).resolve().parents[2] / "themes" / f"{DEFAULT_THEME}.json"
+    path = BUNDLED_THEMES_DIR / f"{DEFAULT_THEME}.json"
     return load_json(path)["namedAccents"]
 
 
-def valid_accent(value):
+def valid_accent(value, named_accents=None):
+    accents = bundled_accents() if named_accents is None else named_accents
     return isinstance(value, str) and (
-        value == "auto" or RGB_PATTERN.fullmatch(value) is not None or value in bundled_accents()
+        value == "auto" or RGB_PATTERN.fullmatch(value) is not None or value in accents
     )
 
 
@@ -211,19 +405,24 @@ def bar_groups(value):
     return value
 
 
-def change_appearance(raw, fields):
+def change_appearance(raw, fields, *, named_accents=None):
     changed = deepcopy(raw)
     bar = changed.setdefault("bar", {})
     seen = set()
     for key, value in fields:
         if (key in seen or key not in APPEARANCE_KEYS
                 or (key == "panelMode" and value not in PANEL_MODES)
-                or (key == "accent" and not valid_accent(value))
+                or (key == "accent" and not valid_accent(value, named_accents))
+                or (key == "theme" and not valid_theme_name(value))
                 or (key == "style" and value not in ("plano", "gotas"))):
             raise ConfigError(t("cli.invalid_appearance", key=key))
         seen.add(key)
         if key == "theme.source":
-            changed["theme"] = {"source": value}
+            existing = changed.get("theme")
+            changed["theme"] = {**(existing if isinstance(existing, dict) else {}), "source": value}
+        elif key == "theme":
+            existing = changed.get("theme")
+            changed["theme"] = {**(existing if isinstance(existing, dict) else {}), "name": value}
         elif key.startswith("background."):
             bar["background"] = {**bar.get("background", {}), key.split(".")[1]: value}
         elif key == "groups":
@@ -232,6 +431,8 @@ def change_appearance(raw, fields):
             ] if value.strip() else []
         else:
             bar[key] = value
+    if not bar and "bar" not in raw:
+        changed.pop("bar", None)
     return changed
 
 
@@ -270,24 +471,38 @@ def retire_bar_modules(data):
     return remove_module_references(data, RETIRED_MODULES)
 
 
-def validate_config(data, defaults=None):
+def validate_config(data, defaults=None, *, named_accents=None):
     data = retire_bar_modules(data)
     data = object_fields(data, {"version", "lang", "theme", "bar", "layout", "modules"}, "config")
     if type(data.get("version", 1)) is not int or data.get("version", 1) != 1:
         raise ConfigError(t("config.version"))
     defaults = defaults or {}
     lang = normalize_language(data.get("lang", defaults.get("lang", DEFAULT_LANGUAGE)))
-    theme = data.get("theme", defaults.get("theme", DEFAULT_THEME))
+    default_theme = defaults.get("theme", {"source": "swayshell", "name": DEFAULT_THEME})
+    if isinstance(default_theme, dict):
+        default_source = default_theme.get("source", "swayshell")
+        default_name = default_theme.get("name", DEFAULT_THEME)
+    else:
+        default_source = "swayshell"
+        default_name = DEFAULT_THEME
+    theme = data.get("theme", default_theme)
     if theme == DEFAULT_THEME:
-        theme = {"source": "swayshell"}
+        theme = {"source": "swayshell", "name": DEFAULT_THEME}
     if isinstance(theme, dict):
-        theme = object_fields(theme, {"source"}, "theme")
-        source = theme.get("source", "swayshell")
+        theme = object_fields(theme, {"source", "name"}, "theme")
+        source = theme.get("source", default_source)
         if not isinstance(source, str):
             raise ConfigError(t("config.theme_source"))
         if source not in THEME_SOURCES:
             source = "swayshell"
-        theme = {"source": source}
+        name = theme.get("name", default_name)
+        if not isinstance(name, str):
+            raise ConfigError(t("config.theme_name"))
+        if not valid_theme_name(name):
+            with using_language(lang):
+                LOG.warning(t("config.theme_name_fallback", name=name))
+            name = DEFAULT_THEME
+        theme = {"source": source, "name": name}
     else:
         theme = identifier(theme)
     bar = {"position": "top", "height": 26, "margin": 4, "look": "swayshell", "style": "islands",
@@ -349,7 +564,7 @@ def validate_config(data, defaults=None):
         if bar["panelMode"] not in PANEL_MODES:
             LOG.warning(t("config.panel_mode_fallback"))
             bar["panelMode"] = "dark"
-        if not valid_accent(bar["accent"]):
+        if not valid_accent(bar["accent"], named_accents):
             LOG.warning(t("config.accent_fallback"))
             bar["accent"] = "auto"
 

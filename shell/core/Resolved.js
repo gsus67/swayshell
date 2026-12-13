@@ -11,6 +11,14 @@ function rgbColor(value) {
     return typeof value === "string" && value.length === 7 && /^#[0-9a-fA-F]{6}$/.test(value);
 }
 
+function hexColor(value) {
+    return typeof value === "string" && /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(value);
+}
+
+function validThemeName(value) {
+    return typeof value === "string" && /^[a-z0-9-]{1,40}$/.test(value);
+}
+
 function localQml(value) {
     return typeof value === "string" && value.startsWith("file:///");
 }
@@ -18,6 +26,45 @@ function localQml(value) {
 function opacity(value) {
     return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1
         ? value : 1;
+}
+
+function parseShape(raw) {
+    const shape = {};
+    if (!object(raw))
+        return shape;
+    if (own(raw, "switch") && (raw.switch === "square" || raw.switch === "pill"))
+        shape.switch = raw.switch;
+    if (own(raw, "controlRadius") && Number.isInteger(raw.controlRadius)
+            && raw.controlRadius >= 0 && raw.controlRadius <= 24)
+        shape.controlRadius = raw.controlRadius;
+    if (own(raw, "panelRadius") && Number.isInteger(raw.panelRadius)
+            && raw.panelRadius >= 0 && raw.panelRadius <= 32)
+        shape.panelRadius = raw.panelRadius;
+    if (own(raw, "borderWidth") && Number.isInteger(raw.borderWidth)
+            && raw.borderWidth >= 0 && raw.borderWidth <= 3)
+        shape.borderWidth = raw.borderWidth;
+    if (own(raw, "rowStyle") && (raw.rowStyle === "flat" || raw.rowStyle === "card"))
+        shape.rowStyle = raw.rowStyle;
+    return shape;
+}
+
+function resolveShape(live, palette, bundled, fallbackRadius) {
+    const baseRadius = Number.isInteger(fallbackRadius) && fallbackRadius >= 0 ? fallbackRadius : 0;
+    const merged = {};
+    for (const source of [bundled, palette, live]) {
+        if (!object(source) || !own(source, "shape"))
+            continue;
+        const parsed = parseShape(source.shape);
+        for (const key of Object.keys(parsed))
+            merged[key] = parsed[key];
+    }
+    return {
+        switchShape: own(merged, "switch") ? merged.switch : "square",
+        controlRadius: own(merged, "controlRadius") ? merged.controlRadius : baseRadius,
+        panelRadius: own(merged, "panelRadius") ? merged.panelRadius : baseRadius,
+        borderWidth: own(merged, "borderWidth") ? merged.borderWidth : 1,
+        rowStyle: own(merged, "rowStyle") ? merged.rowStyle : "flat"
+    };
 }
 
 function paletteOverrides(text) {
@@ -40,10 +87,132 @@ function paletteOverrides(text) {
             palette.radius = data.radius;
         if (Number.isInteger(data.spacing) && data.spacing >= 2 && data.spacing <= 24)
             palette.spacing = data.spacing;
+        if (own(data, "shape")) {
+            const shape = parseShape(data.shape);
+            if (Object.keys(shape).length)
+                palette.shape = shape;
+        }
     } catch (error) {
         // An invalid edit or missing file uses the bundled palette.
     }
     return palette;
+}
+
+function parseTheme(text) {
+    if (typeof text !== "string" || !text.length || text.length >= 65536)
+        return null;
+    let data;
+    try {
+        data = JSON.parse(text);
+    } catch (error) {
+        return null;
+    }
+    if (!object(data))
+        return null;
+    const colorKeys = ["base", "surface", "text", "muted", "accent", "warning", "critical"];
+    const validColor = (key, value) => key === "base" ? hexColor(value) : rgbColor(value);
+    const result = {};
+    for (const key of colorKeys) {
+        if (!own(data, key) || !validColor(key, data[key]))
+            return null;
+        result[key] = data[key];
+    }
+    if (own(data, "light")) {
+        if (!object(data.light))
+            return null;
+        const light = {};
+        for (const key of colorKeys) {
+            if (own(data.light, key)) {
+                if (!validColor(key, data.light[key]))
+                    return null;
+                light[key] = data.light[key];
+            }
+        }
+        result.light = light;
+    }
+    if (own(data, "namedAccents")) {
+        if (!object(data.namedAccents))
+            return null;
+        const keys = Object.keys(data.namedAccents);
+        if (keys.length > 32)
+            return null;
+        const accents = {};
+        for (const name of keys) {
+            const pair = data.namedAccents[name];
+            if (name === "auto" || !/^[a-z][a-z0-9-]{0,31}$/.test(name)
+                    || !Array.isArray(pair) || pair.length !== 2
+                    || !rgbColor(pair[0]) || !rgbColor(pair[1]))
+                return null;
+            accents[name] = [pair[0], pair[1]];
+        }
+        result.namedAccents = accents;
+    }
+    if (own(data, "shape")) {
+        if (!object(data.shape))
+            return null;
+        const rawShape = data.shape;
+        const shape = {};
+        if (own(rawShape, "switch")) {
+            if (rawShape.switch !== "square" && rawShape.switch !== "pill")
+                return null;
+            shape.switch = rawShape.switch;
+        }
+        if (own(rawShape, "controlRadius")) {
+            if (!Number.isInteger(rawShape.controlRadius) || rawShape.controlRadius < 0 || rawShape.controlRadius > 24)
+                return null;
+            shape.controlRadius = rawShape.controlRadius;
+        }
+        if (own(rawShape, "panelRadius")) {
+            if (!Number.isInteger(rawShape.panelRadius) || rawShape.panelRadius < 0 || rawShape.panelRadius > 32)
+                return null;
+            shape.panelRadius = rawShape.panelRadius;
+        }
+        if (own(rawShape, "borderWidth")) {
+            if (!Number.isInteger(rawShape.borderWidth) || rawShape.borderWidth < 0 || rawShape.borderWidth > 3)
+                return null;
+            shape.borderWidth = rawShape.borderWidth;
+        }
+        if (own(rawShape, "rowStyle")) {
+            if (rawShape.rowStyle !== "flat" && rawShape.rowStyle !== "card")
+                return null;
+            shape.rowStyle = rawShape.rowStyle;
+        }
+        result.shape = shape;
+    }
+    for (const key of ["font", "iconFont"]) {
+        if (own(data, key)) {
+            if (!fontName(data[key]))
+                return null;
+            result[key] = data[key];
+        }
+    }
+    if (own(data, "radius")) {
+        if (!Number.isInteger(data.radius) || data.radius < 0 || data.radius > 48)
+            return null;
+        result.radius = data.radius;
+    }
+    if (own(data, "spacing")) {
+        if (!Number.isInteger(data.spacing) || data.spacing < 2 || data.spacing > 24)
+            return null;
+        result.spacing = data.spacing;
+    }
+    if (own(data, "barStyle")) {
+        if (data.barStyle !== "plano" && data.barStyle !== "gotas")
+            return null;
+        result.barStyle = data.barStyle;
+    }
+    if (own(data, "barHeight")) {
+        if (!Number.isInteger(data.barHeight) || data.barHeight < 24 || data.barHeight > 96)
+            return null;
+        result.barHeight = data.barHeight;
+    }
+    if (own(data, "panelOpacity")) {
+        if (typeof data.panelOpacity !== "number" || !Number.isFinite(data.panelOpacity)
+                || data.panelOpacity < 0 || data.panelOpacity > 1)
+            return null;
+        result.panelOpacity = data.panelOpacity;
+    }
+    return result;
 }
 
 function fontName(value) {
@@ -101,12 +270,17 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
     const accent = own(bar, "accent") ? bar.accent : "auto";
     const hasThemeSource = own(candidate, "themeSource");
     const source = hasThemeSource ? candidate.themeSource : "swayshell";
+    const hasThemeName = own(candidate, "themeName");
+    const themeName = hasThemeName ? candidate.themeName : "catppuccin-mocha";
     const background = bar.background;
     const validBackground = object(background) && ["transparent", "glass", "solid"].includes(background.mode)
         && (["auto", "black"].includes(background.color) || rgbColor(background.color))
         && Object.keys(background).every(key => key === "mode" || key === "color");
     const modeValid = ["dark", "light"].includes(panelMode);
-    const accentValid = typeof accent === "string" && (accent === "auto" || own(namedAccents, accent) || rgbColor(accent));
+    const themeAccents = object(candidate.theme) && object(candidate.theme.namedAccents)
+        ? candidate.theme.namedAccents : {};
+    const accentValid = typeof accent === "string" && (accent === "auto"
+        || own(themeAccents, accent) || own(namedAccents, accent) || rgbColor(accent));
     if (!modeValid) warn("config.panel_mode_fallback");
     if (!accentValid) warn("config.accent_fallback");
     if ((bar.position !== "top" && bar.position !== "bottom")
@@ -115,6 +289,7 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
         || !fontName(iconFont)
         || !["plano", "gotas", "islands", "flat"].includes(style)
         || typeof source !== "string"
+        || typeof themeName !== "string"
         || (own(bar, "background") && !validBackground)
         || (own(bar, "groups") && !validGroups(bar.groups))
         || !Number.isInteger(bar.height) || bar.height < 24 || bar.height > 96
@@ -171,6 +346,7 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
     return {
         version: 1, revision: candidate.revision, theme: candidate.theme, lang: language(candidate.lang),
         themeSource: hasThemeSource ? (source === "builtin" ? source : "swayshell") : undefined,
+        themeName: hasThemeName ? (validThemeName(themeName) ? themeName : "catppuccin-mocha") : undefined,
         bar: {
             position: bar.position, height: bar.height, margin: bar.margin,
             look: look === "catppuccin" ? look : "swayshell", style: style, iconSet: iconSet,

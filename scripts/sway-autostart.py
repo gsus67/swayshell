@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 from swayshell.config import (
     ConfigError, DEFAULT_THEME, RGB_PATTERN, configured_language, load_json,
-    palette_overrides, validate_config, xdg_dir,
+    load_theme, palette_overrides, valid_theme_name, validate_config, xdg_dir,
 )
 from swayshell.i18n import LANGUAGES, argparse_messages, t, using_language
 from swayshell.sway_config import (
@@ -76,28 +76,47 @@ def client_colors(palette):
 def sway_palette(config_dir):
     defaults = validate_config(load_json(ROOT / "config/config.default.json"))
     settings = config_dir / "config.json"
+    raw = None
+    if settings.is_file():
+        try:
+            raw = load_json(settings)
+        except (FileNotFoundError, ConfigError):
+            raw = None
+    default_name = defaults["theme"]["name"] if isinstance(defaults["theme"], dict) else defaults["theme"]
+    selected_name = default_name
+    lang = defaults["lang"]
+    if isinstance(raw, dict):
+        lang = raw.get("lang", lang)
+        raw_theme = raw.get("theme")
+        if isinstance(raw_theme, dict) and valid_theme_name(raw_theme.get("name")):
+            selected_name = raw_theme["name"]
+        elif valid_theme_name(raw_theme):
+            selected_name = raw_theme
+    loaded, _ = load_theme(selected_name, config_dir, lang=lang)
     try:
-        config = validate_config(load_json(settings), defaults) if settings.is_file() else defaults
-    except (FileNotFoundError, ConfigError):
+        config = (
+            validate_config(raw, defaults, named_accents=loaded.get("namedAccents"))
+            if raw is not None else defaults
+        )
+    except ConfigError:
         config = defaults
+        if selected_name != default_name:
+            loaded, _ = load_theme(default_name, config_dir, lang=defaults["lang"])
     theme = config["theme"]
     bundled = load_json(ROOT / "themes" / f"{DEFAULT_THEME}.json")
     light = config["bar"]["panelMode"] == "light"
-    palette = {**bundled, **(bundled["light"] if light else {})}
+    palette = {**bundled, **loaded}
+    if light:
+        palette.update(bundled.get("light", {}))
+        palette.update(loaded.get("light", {}))
     # The bundled dark base has Qt alpha first, whereas Sway decorations are opaque.
     palette["base"] = "#" + palette["base"][-6:]
     if isinstance(theme, dict):
         palette.update(palette_overrides(theme["source"], config_dir))
-    elif not light:
-        try:
-            legacy = load_json(ROOT / "themes" / f"{theme}.json")
-        except (FileNotFoundError, ConfigError):
-            legacy = {}
-        palette.update({key: value for key, value in legacy.items()
-                        if isinstance(value, str) and RGB_PATTERN.fullmatch(value)})
     accent = config["bar"]["accent"]
+    accents = loaded.get("namedAccents") or bundled["namedAccents"]
     if accent != "auto":
-        palette["accent"] = bundled["namedAccents"][accent][light] if accent in bundled["namedAccents"] else accent
+        palette["accent"] = accents[accent][light] if accent in accents else accent
     return palette
 
 

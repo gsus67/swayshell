@@ -24,7 +24,7 @@ Rectangle {
     implicitWidth: compact ? Theme.barControlWidth(captionWidth, icon !== "", label !== "", workspaceIndicator)
                            : Math.max(Theme.rowHeight, captionWidth + 2 * Theme.spacing)
     implicitHeight: compact ? Theme.controlHeight : Theme.rowHeight
-    radius: Theme.radius
+    radius: Theme.controlRadius
     color: highlighted && !flatControl ? Theme.accent
         : hover.hovered || activeFocus ? (compact ? Theme.barHover : Theme.surface) : Theme.clear
     border.width: !compact && activeFocus ? Theme.borderWidth : 0

@@ -43,7 +43,7 @@ BarModule {
                 compact: true
                 workspaceIndicator: true
                 height: buttons.height
-                radius: Theme.radius
+                radius: Theme.controlRadius
                 label: Theme.plainText(modelData.label, 16)
                 description: workspace ? Theme.plainText(workspace.name, 128) : label
                 highlighted: workspace !== null && workspace.active

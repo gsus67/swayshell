@@ -64,7 +64,12 @@ FocusScope {
         item("battlenet", "startmenu.game_battlenet", "gamepad", "Battle.net Blizzard Lutris"),
         item("proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE")
     ]
+    readonly property var themeOptions: {
+        const list = configuration.data && Array.isArray(configuration.data.themes) ? configuration.data.themes : [];
+        return list.length > 0 ? list : [Theme.themeName || "catppuccin-mocha"];
+    }
     readonly property var choices: ({
+        themes: {key: "theme", icon: "appearance", options: themeOptions},
         accents: {key: "accent", icon: "palette", options: Theme.accentOptions},
         source: {key: "theme.source", icon: "theme-source", options: ["swayshell", "builtin"]},
         style: {key: "style", icon: "bar-style", options: ["plano", "gotas"]},
@@ -147,12 +152,13 @@ FocusScope {
         defaults: defaultRoles.map(role => item("defaults-" + role, "startmenu.default_" + role, "apps", role, true)),
         energy: powerActions,
         appearance: [
-            item("mode", "startmenu.theme", "nightlight", "Theme Light Dark Claro Oscuro"),
+            item("mode", "startmenu.panel_mode", "nightlight", "Theme Mode Light Dark Claro Oscuro"),
             item("accents", "startmenu.accent", "palette", "Accent", true),
             item("source", "startmenu.theme_source", "theme-source", "Theme source swayshell default builtin", true),
             item("style", "startmenu.bar_style", "bar-style", "Bar style flat pills", true),
             item("bgmode", "startmenu.background_mode", "background-mode", "Bar background transparent glass solid", true),
             item("bgcolor", "startmenu.background_color", "background-color", "Background color", true),
+            item("themes", "startmenu.theme", "appearance", "Theme Palette Preset Tema Paleta", true),
             item("wallpapers", "wallpaper.title", "wallpaper", "Wallpapers Backgrounds", true),
             item("groups", "startmenu.groups", "groups", "Module groups", true)
         ],
@@ -285,9 +291,13 @@ FocusScope {
     function currentChoice(level: string): string {
         if (level === "accents")
             return Theme.accentChoice;
-        const bar = configuration.data?.bar;
-        return ({source: configuration.data?.themeSource, style: bar?.style,
-            bgmode: bar?.background?.mode, bgcolor: bar?.background?.color})[level] ?? "";
+        if (level === "themes")
+            return (configuration.data && configuration.data.themeName) || Theme.themeName;
+        const bar = configuration.data ? configuration.data.bar : null;
+        return ({source: configuration.data ? configuration.data.themeSource : "",
+            style: bar ? bar.style : "",
+            bgmode: bar && bar.background ? bar.background.mode : "",
+            bgcolor: bar && bar.background ? bar.background.color : ""})[level] ?? "";
     }
 
     function saveChoice(level: string, entry: var): void {
@@ -741,7 +751,7 @@ FocusScope {
             height: Theme.menuHeaderHeight
             visible: !panel.confirming
             color: Theme.clear
-            radius: Theme.radius
+            radius: Theme.controlRadius
             border.color: Theme.accent
             border.width: Theme.borderWidth
 
@@ -898,7 +908,7 @@ FocusScope {
                     Rectangle {
                         anchors.fill: parent
                         z: -1
-                        radius: Theme.radius
+                        radius: Theme.controlRadius
                         color: row.selected ? Theme.surface : Theme.clear
                     }
                     HoverHandler {

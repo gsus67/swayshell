@@ -13,16 +13,20 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
-from swayshell.config import ConfigError, load_json, validate_config
+from swayshell.config import (
+    ConfigError, DEFAULT_THEME, THEME_MAX_BYTES, discover_themes, find_theme_path,
+    load_json, load_theme, load_theme_strict, valid_theme_name, validate_config, validate_theme,
+)
 
 
 class ThemeTests(unittest.TestCase):
     def test_theme_source_and_bar_background_validation(self):
         defaults = validate_config(load_json(ROOT / "config/config.default.json"))
-        self.assertEqual(validate_config({}, defaults)["theme"], {"source": "swayshell"})
+        self.assertEqual(validate_config({}, defaults)["theme"], {"source": "swayshell", "name": "catppuccin-mocha"})
         for source in ("swayshell", "builtin"):
             self.assertEqual(validate_config({"theme": {"source": source}})["theme"]["source"], source)
-        self.assertEqual(validate_config({"theme": "catppuccin-mocha"})["theme"], {"source": "swayshell"})
+        self.assertEqual(validate_config({"theme": "catppuccin-mocha"})["theme"],
+                         {"source": "swayshell", "name": "catppuccin-mocha"})
         for mode in ("transparent", "glass", "solid"):
             for color in ("auto", "black", "#aBc012"):
                 background = {"mode": mode, "color": color}
@@ -46,6 +50,32 @@ class ThemeTests(unittest.TestCase):
             for value in ("#abcdef\n", "#abcdef00", "#abcdef; exec id", "#xyzxyz", 1):
                 with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                     commands({**palette, key: value})
+
+    def test_sway_palette_uses_custom_theme_named_accents(self):
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        bundled = load_json(ROOT / "themes" / f"{DEFAULT_THEME}.json")
+        self.assertNotIn("coral", bundled["namedAccents"])
+        with tempfile.TemporaryDirectory() as directory:
+            config_dir = Path(directory) / "swayshell"
+            user_themes = config_dir / "themes"
+            user_themes.mkdir(parents=True)
+            custom = {
+                "base": "#101010", "surface": "#1c1c1c", "text": "#f0f0f0", "muted": "#999999",
+                "accent": "#22aa88", "warning": "#ffbb00", "critical": "#ee3344",
+                "namedAccents": {"coral": ["#ff5533", "#cc2200"]},
+            }
+            (user_themes / "mi-tema.json").write_text(json.dumps(custom), encoding="utf-8")
+            for mode, expected in (("dark", "#ff5533"), ("light", "#cc2200")):
+                with self.subTest(mode=mode):
+                    (config_dir / "config.json").write_text(json.dumps({
+                        "version": 1,
+                        "theme": {"source": "builtin", "name": "mi-tema"},
+                        "bar": {"panelMode": mode, "accent": "coral"},
+                    }), encoding="utf-8")
+                    palette = autostart["sway_palette"](config_dir)
+                    self.assertEqual(palette["accent"], expected)
+                    focused = autostart["client_colors"](palette)[0]
+                    self.assertTrue(focused.startswith(f"client.focused {expected} ".encode("ascii")))
 
     @unittest.skipUnless(QS, "quickshell requerido para probar la recarga de la paleta")
     def test_quickshell_watches_palette_and_applies_background_modes(self):
@@ -369,3 +399,615 @@ ShellRoot {
             used = set(re.findall(r"\bTheme\.(\w+)", path.read_text(encoding="utf-8")))
             with self.subTest(path=str(path.relative_to(ROOT))):
                 self.assertEqual(used - declared, set(), "Undefined Theme members")
+
+    def test_default_theme_sets_square_switch_shape(self):
+        palette = json.loads((ROOT / "themes/catppuccin-mocha.json").read_text(encoding="utf-8"))
+        self.assertEqual(palette.get("shape"), {"switch": "square"})
+
+    @unittest.skipUnless(shutil.which("node"), "node requerido para validar tokens shape de Resolved.js")
+    def test_shape_tokens_validation_and_defaults(self):
+        script = r"""
+            const assert = require('node:assert/strict');
+            const fs = require('node:fs');
+            const vm = require('node:vm');
+            const context = vm.createContext({});
+            vm.runInContext(fs.readFileSync(fs.readFileSync(0, 'utf8').trim(), 'utf8'), context);
+            const clean = value => JSON.parse(JSON.stringify(value));
+
+            // Defaults without shape and compatibility with legacy radius.
+            assert.deepEqual(clean(context.resolveShape({}, {}, {}, 0)),
+                {switchShape: 'square', controlRadius: 0, panelRadius: 0, borderWidth: 1, rowStyle: 'flat'});
+            assert.deepEqual(clean(context.resolveShape({}, {}, {}, 6)),
+                {switchShape: 'square', controlRadius: 6, panelRadius: 6, borderWidth: 1, rowStyle: 'flat'});
+
+            // Valid lower and upper bounds, including explicit zeros overriding fallbacks.
+            assert.deepEqual(clean(context.resolveShape({}, {shape: {
+                switch: 'square', controlRadius: 0, panelRadius: 0, borderWidth: 0, rowStyle: 'flat'
+            }}, {}, 10)),
+                {switchShape: 'square', controlRadius: 0, panelRadius: 0, borderWidth: 0, rowStyle: 'flat'});
+            assert.deepEqual(clean(context.resolveShape({}, {shape: {
+                switch: 'pill', controlRadius: 24, panelRadius: 32, borderWidth: 3, rowStyle: 'card'
+            }}, {}, 0)),
+                {switchShape: 'pill', controlRadius: 24, panelRadius: 32, borderWidth: 3, rowStyle: 'card'});
+
+            // Non-object shape values are ignored.
+            for (const badShape of [null, undefined, [], 'pill', 42, true]) {
+                assert.deepEqual(clean(context.parseShape(badShape)), {});
+                assert.deepEqual(clean(context.resolveShape({shape: badShape}, {shape: badShape}, {}, 5)),
+                    {switchShape: 'square', controlRadius: 5, panelRadius: 5, borderWidth: 1, rowStyle: 'flat'});
+            }
+
+            // Out-of-range and wrong-type values per key are ignored and fall back to defaults.
+            const invalidCases = {
+                switch: ['', 'round', 'SQUARE', 'PILL', true, 0, null, [], {}],
+                controlRadius: [-1, 25, 1.5, '4', true, false, null, [], {}],
+                panelRadius: [-1, 33, 2.5, '8', true, false, null, [], {}],
+                borderWidth: [-1, 4, 1.5, '2', true, false, null, [], {}],
+                rowStyle: ['', 'glass', 'CARD', 1, true, null, [], {}]
+            };
+            for (const [key, values] of Object.entries(invalidCases)) {
+                for (const value of values) {
+                    assert.deepEqual(clean(context.parseShape({[key]: value})), {}, `${key}=${JSON.stringify(value)}`);
+                    assert.deepEqual(clean(context.resolveShape({}, {shape: {[key]: value}}, {}, 7)),
+                        {switchShape: 'square', controlRadius: 7, panelRadius: 7, borderWidth: 1, rowStyle: 'flat'});
+                }
+            }
+
+            // Valid sibling keys survive alongside invalid or unknown keys.
+            assert.deepEqual(clean(context.parseShape({
+                switch: 'pill', controlRadius: 99, panelRadius: 10, borderWidth: '2', rowStyle: 'card', extra: 'x'
+            })), {switch: 'pill', panelRadius: 10, rowStyle: 'card'});
+
+            // Live overrides parse shape and respect precedence: bundled < palette < live.
+            const live = context.paletteOverrides(JSON.stringify({
+                shape: {controlRadius: 8, borderWidth: 2, panelRadius: 999}
+            }));
+            assert.deepEqual(clean(live.shape), {controlRadius: 8, borderWidth: 2});
+            assert.equal('shape' in context.paletteOverrides(JSON.stringify({shape: {switch: 'bad'}})), false);
+            assert.deepEqual(clean(context.resolveShape(
+                live,
+                {shape: {switch: 'pill', controlRadius: 4}},
+                {shape: {switch: 'square'}},
+                6
+            )), {switchShape: 'pill', controlRadius: 8, panelRadius: 6, borderWidth: 2, rowStyle: 'flat'});
+        """
+        result = subprocess.run(  # noqa: S603 - resolved node, local Resolved.js validation
+            [shutil.which("node"), "-e", script],
+            input=str(ROOT / "shell/core/Resolved.js"),
+            text=True, capture_output=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_shared_components_use_shape_tokens(self):
+        expected = {
+            "ui/ListRow.qml": ("switchShape", "controlRadius", "rowStyle", "borderWidth"),
+            "ui/ThemedField.qml": ("controlRadius", "borderWidth"),
+            "ui/IconButton.qml": ("controlRadius", "borderWidth"),
+            "ui/ThemedSlider.qml": ("controlRadius", "borderWidth"),
+            "core/PanelHost.qml": ("panelRadius", "borderWidth"),
+            "modules/network/HotspotTab.qml": ("switchShape",),
+        }
+        for path, tokens in expected.items():
+            source = (ROOT / "shell" / path).read_text(encoding="utf-8")
+            for token in tokens:
+                with self.subTest(path=path, token=token):
+                    self.assertIn(f"Theme.{token}", source)
+        for path in sorted((ROOT / "shell").rglob("*.qml")):
+            source = path.read_text(encoding="utf-8")
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                self.assertIsNone(
+                    re.search(r"\bradius:\s*height\s*/\s*2\b", source),
+                    "Hardcoded pill radius must use Theme.switchShape",
+                )
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar tokens de forma y switchShape")
+    def test_quickshell_shape_tokens_and_switch_shape(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+import qs.ui
+
+ShellRoot {
+    Window {
+        visible: true
+        width: 360
+        height: 320
+
+        Column {
+            width: 240
+            ListRow {
+                id: row
+                width: parent.width
+                label: "Wi-Fi"
+                switchVisible: true
+                switchChecked: true
+                switchInteractive: true
+            }
+            ThemedField { id: field; width: parent.width }
+            IconButton { id: button; label: "OK" }
+            ConfirmationButtons { id: confirm; active: true }
+            ThemedSlider { id: slider; width: parent.width; value: 0.5 }
+        }
+    }
+
+    function findByName(item, name) {
+        if (item.objectName === name)
+            return item;
+        const list = item.children || [];
+        for (let i = 0; i < list.length; i++) {
+            const found = findByName(list[i], name);
+            if (found)
+                return found;
+        }
+        return null;
+    }
+
+    function snapshot() {
+        const bg = findByName(row, "rowBackground");
+        const track = findByName(row, "switchTrack");
+        const thumb = findByName(row, "switchThumb");
+        return {
+            switchShape: Theme.switchShape,
+            controlRadius: Theme.controlRadius,
+            panelRadius: Theme.panelRadius,
+            borderWidth: Theme.borderWidth,
+            rowStyle: Theme.rowStyle,
+            trackHeight: track.height,
+            trackRadius: track.radius,
+            thumbHeight: thumb.height,
+            thumbRadius: thumb.radius,
+            rowBgRadius: bg.radius,
+            rowBgBorder: bg.border.width,
+            fieldRadius: field.radius,
+            fieldBorder: field.border.width,
+            buttonRadius: button.radius,
+            confirmRadii: [confirm.children[0].radius, confirm.children[1].radius],
+            sliderBgRadius: slider.background.radius,
+            sliderHandleRadius: slider.handle.radius
+        };
+    }
+
+    Timer {
+        interval: 80
+        running: true
+        onTriggered: {
+            const defaults = snapshot();
+            Theme.palette = {radius: 8};
+            const legacy = snapshot();
+            Theme.palette = {
+                radius: 2,
+                shape: {switch: "pill", controlRadius: 6, panelRadius: 12, borderWidth: 2, rowStyle: "card"}
+            };
+            const pill = snapshot();
+            Theme.palette = {
+                radius: 4,
+                shape: {switch: "invalid", controlRadius: 99, panelRadius: -1, borderWidth: 5, rowStyle: "invalid"}
+            };
+            const invalid = snapshot();
+            console.log("SHAPE " + JSON.stringify({defaults, legacy, pill, invalid}));
+            Qt.quit();
+        }
+    }
+}
+""", encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                env=env, capture_output=True, text=True, timeout=15,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign"):
+                self.assertNotIn(error, output)
+            payload = next(line.split("SHAPE ", 1)[1] for line in output.splitlines() if "SHAPE " in line)
+            data = json.loads(payload)
+
+            defaults = data["defaults"]
+            self.assertEqual(defaults["switchShape"], "square")
+            self.assertEqual((defaults["controlRadius"], defaults["panelRadius"], defaults["borderWidth"]), (0, 0, 1))
+            self.assertEqual(defaults["rowStyle"], "flat")
+            self.assertEqual((defaults["trackRadius"], defaults["thumbRadius"]), (0, 0))
+            self.assertEqual((defaults["rowBgRadius"], defaults["rowBgBorder"]), (0, 0))
+            self.assertEqual((defaults["fieldRadius"], defaults["fieldBorder"], defaults["buttonRadius"]), (0, 1, 0))
+            self.assertEqual(defaults["confirmRadii"], [0, 0])
+            self.assertEqual((defaults["sliderBgRadius"], defaults["sliderHandleRadius"]), (0, 0))
+
+            legacy = data["legacy"]
+            self.assertEqual(legacy["switchShape"], "square")
+            self.assertEqual((legacy["controlRadius"], legacy["panelRadius"], legacy["borderWidth"]), (8, 8, 1))
+            self.assertEqual(legacy["rowStyle"], "flat")
+            self.assertEqual((legacy["trackRadius"], legacy["thumbRadius"]), (0, 0))
+            self.assertEqual((legacy["rowBgRadius"], legacy["rowBgBorder"]), (8, 0))
+            self.assertEqual((legacy["fieldRadius"], legacy["buttonRadius"]), (8, 8))
+            self.assertEqual(legacy["confirmRadii"], [8, 8])
+            self.assertEqual((legacy["sliderBgRadius"], legacy["sliderHandleRadius"]), (8, 8))
+
+            pill = data["pill"]
+            self.assertEqual(pill["switchShape"], "pill")
+            self.assertEqual((pill["controlRadius"], pill["panelRadius"], pill["borderWidth"]), (6, 12, 2))
+            self.assertEqual(pill["rowStyle"], "card")
+            self.assertGreater(pill["trackHeight"], 0)
+            self.assertAlmostEqual(pill["trackRadius"], pill["trackHeight"] / 2)
+            self.assertAlmostEqual(pill["thumbRadius"], pill["thumbHeight"] / 2)
+            self.assertEqual((pill["rowBgRadius"], pill["rowBgBorder"]), (6, 2))
+            self.assertEqual((pill["fieldRadius"], pill["fieldBorder"], pill["buttonRadius"]), (6, 2, 6))
+            self.assertEqual(pill["confirmRadii"], [6, 6])
+            self.assertEqual((pill["sliderBgRadius"], pill["sliderHandleRadius"]), (6, 6))
+
+            invalid = data["invalid"]
+            self.assertEqual(invalid["switchShape"], "square")
+            self.assertEqual((invalid["controlRadius"], invalid["panelRadius"], invalid["borderWidth"]), (4, 4, 1))
+            self.assertEqual(invalid["rowStyle"], "flat")
+            self.assertEqual((invalid["trackRadius"], invalid["thumbRadius"]), (0, 0))
+            self.assertEqual((invalid["rowBgRadius"], invalid["rowBgBorder"]), (4, 0))
+            self.assertEqual((invalid["fieldRadius"], invalid["fieldBorder"], invalid["buttonRadius"]), (4, 1, 4))
+            self.assertEqual(invalid["confirmRadii"], [4, 4])
+            self.assertEqual((invalid["sliderBgRadius"], invalid["sliderHandleRadius"]), (4, 4))
+
+    def test_windows_theme_validates_and_matches_spec(self):
+        self.assertFalse((ROOT / "themes/windows-claro.json").exists())
+        windows = load_theme_strict("windows")
+        self.assertEqual(windows["base"], "#202020")
+        self.assertEqual(windows["surface"], "#2d2d2d")
+        self.assertEqual(windows["text"], "#ffffff")
+        self.assertEqual(windows["muted"], "#a1a1a1")
+        self.assertEqual(windows["accent"], "#0078d4")
+        self.assertEqual(windows["warning"], "#ffb900")
+        self.assertEqual(windows["critical"], "#e81123")
+        self.assertEqual((windows["radius"], windows["spacing"]), (8, 8))
+        self.assertEqual((windows["font"], windows["iconFont"]), ("Noto Sans", ""))
+        self.assertEqual(windows["shape"], {
+            "switch": "pill", "controlRadius": 4, "panelRadius": 8, "borderWidth": 1, "rowStyle": "card",
+        })
+        self.assertEqual(windows["light"], {
+            "base": "#f3f3f3", "surface": "#ffffff", "text": "#1b1b1b", "muted": "#5d5d5d",
+            "accent": "#0067c0", "warning": "#9d5d00", "critical": "#c42b1c",
+        })
+        self.assertTrue({"blue", "green", "orange", "pink", "purple"} <= set(windows["namedAccents"]))
+        self.assertEqual(load_theme_strict(DEFAULT_THEME)["shape"], {"switch": "square"})
+
+    def test_theme_discovery_user_priority_and_unknown_keys(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_dir = Path(directory) / "swayshell"
+            user_themes = config_dir / "themes"
+            user_themes.mkdir(parents=True)
+            base_theme = {
+                "base": "#111111", "surface": "#222222", "text": "#eeeeee", "muted": "#aaaaaa",
+                "accent": "#336699", "warning": "#ffaa00", "critical": "#cc2222",
+                "extraUnknown": "ignored",
+                "shape": {"switch": "pill", "unknownShape": 99},
+                "light": {"base": "#fafafa", "extraLight": "#000000"},
+            }
+            (user_themes / "mi-tema.json").write_text(json.dumps(base_theme), encoding="utf-8")
+            override = {**base_theme, "accent": "#123456"}
+            (user_themes / "windows.json").write_text(json.dumps(override), encoding="utf-8")
+            # Invalid filenames must be ignored by discovery.
+            (user_themes / "Bad_Name.json").write_text(json.dumps(base_theme), encoding="utf-8")
+
+            found = discover_themes(config_dir)
+            self.assertEqual(found, ["catppuccin-mocha", "mi-tema", "windows"])
+            self.assertEqual(find_theme_path("windows", config_dir), user_themes / "windows.json")
+            self.assertEqual(find_theme_path("catppuccin-mocha", config_dir), ROOT / "themes/catppuccin-mocha.json")
+
+            loaded, active = load_theme("windows", config_dir)
+            self.assertEqual(active, "windows")
+            self.assertEqual(loaded["accent"], "#123456")
+            self.assertNotIn("extraUnknown", loaded)
+            self.assertNotIn("unknownShape", loaded["shape"])
+            self.assertNotIn("extraLight", loaded["light"])
+
+    def test_theme_name_validation_and_config_compatibility(self):
+        for good in ("a", "windows", "catppuccin-mocha", "tema-2", "a" * 40):
+            with self.subTest(good=good):
+                self.assertTrue(valid_theme_name(good))
+                self.assertEqual(validate_config({"theme": {"name": good}})["theme"]["name"], good)
+        for bad in ("", "Windows", "a_b", "../etc", "a/b", "tema.json", "a" * 41, " ", "a b"):
+            with self.subTest(bad=bad):
+                self.assertFalse(valid_theme_name(bad))
+                with self.assertLogs("swayshell.config", level="WARNING"):
+                    cfg = validate_config({"theme": {"name": bad}, "bar": {"height": 30}})
+                self.assertEqual(cfg["theme"], {"source": "swayshell", "name": DEFAULT_THEME})
+                self.assertEqual(cfg["bar"]["height"], 30)
+        for non_string in (None, True, 1, [], {}):
+            with self.subTest(non_string=non_string), self.assertRaises(ConfigError):
+                validate_config({"theme": {"name": non_string}})
+        # Configs without theme.name preserve existing theme.source and default to catppuccin-mocha.
+        self.assertEqual(validate_config({"theme": {"source": "builtin"}})["theme"],
+                         {"source": "builtin", "name": DEFAULT_THEME})
+
+    def test_oversized_symlink_and_invalid_themes_fall_back_with_warning(self):
+        valid = {
+            "base": "#202020", "surface": "#2d2d2d", "text": "#ffffff", "muted": "#a1a1a1",
+            "accent": "#0078d4", "warning": "#ffb900", "critical": "#e81123",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            config_dir = Path(directory) / "swayshell"
+            user_themes = config_dir / "themes"
+            user_themes.mkdir(parents=True)
+
+            # File >= 64 KiB rejected and falls back to default with warning.
+            oversized = {**valid, "padding": "x" * THEME_MAX_BYTES}
+            (user_themes / "huge.json").write_text(json.dumps(oversized), encoding="utf-8")
+            with self.assertRaises(ConfigError):
+                load_theme_strict("huge", config_dir)
+            with self.assertLogs("swayshell.config", level="WARNING"):
+                data, active = load_theme("huge", config_dir)
+            self.assertEqual(active, DEFAULT_THEME)
+            self.assertEqual(data["base"], "#e6000000")
+            self.assertNotIn("huge", discover_themes(config_dir))
+
+            # Symlinked theme file is rejected.
+            real = Path(directory) / "outside.json"
+            real.write_text(json.dumps(valid), encoding="utf-8")
+            (user_themes / "linked.json").symlink_to(real)
+            with self.assertRaises(ConfigError):
+                load_theme_strict("linked", config_dir)
+            with self.assertLogs("swayshell.config", level="WARNING"):
+                _, active = load_theme("linked", config_dir)
+            self.assertEqual(active, DEFAULT_THEME)
+            self.assertNotIn("linked", discover_themes(config_dir))
+
+            # Malformed JSON and strict field validation failures.
+            (user_themes / "broken.json").write_text("{broken", encoding="utf-8")
+            with self.assertLogs("swayshell.config", level="WARNING"):
+                _, active = load_theme("broken", config_dir)
+            self.assertEqual(active, DEFAULT_THEME)
+
+            # Corrupt user override of default theme falls back to bundled default.
+            (user_themes / f"{DEFAULT_THEME}.json").write_text('{"base": "bad"}', encoding="utf-8")
+            with self.assertLogs("swayshell.config", level="WARNING"):
+                data, active = load_theme(DEFAULT_THEME, config_dir)
+            self.assertEqual(active, DEFAULT_THEME)
+            self.assertEqual(data["base"], "#e6000000")
+
+        invalid_payloads = (
+            [],
+            {k: v for k, v in valid.items() if k != "accent"},
+            {**valid, "surface": "#12345678"},
+            {**valid, "base": "red"},
+            {**valid, "radius": -1},
+            {**valid, "radius": 49},
+            {**valid, "radius": True},
+            {**valid, "spacing": 1},
+            {**valid, "spacing": 25},
+            {**valid, "barHeight": 23},
+            {**valid, "barHeight": 97},
+            {**valid, "barStyle": "rounded"},
+            {**valid, "panelOpacity": -0.1},
+            {**valid, "panelOpacity": 1.1},
+            {**valid, "panelOpacity": True},
+            {**valid, "font": "Bad\nFont"},
+            {**valid, "iconFont": "a" * 65},
+            {**valid, "shape": "pill"},
+            {**valid, "shape": {"switch": "round"}},
+            {**valid, "shape": {"controlRadius": 25}},
+            {**valid, "shape": {"panelRadius": 33}},
+            {**valid, "shape": {"borderWidth": 4}},
+            {**valid, "shape": {"rowStyle": "glass"}},
+            {**valid, "light": "white"},
+            {**valid, "light": {"text": "invalid"}},
+            {**valid, "namedAccents": {"blue": ["#112233"]}},
+            {**valid, "namedAccents": {"auto": ["#112233", "#445566"]}},
+            {**valid, "namedAccents": {"BAD": ["#112233", "#445566"]}},
+        )
+        for payload in invalid_payloads:
+            with self.subTest(payload=payload), self.assertRaises(ConfigError):
+                validate_theme(payload)
+
+    def test_cli_appearance_theme_lists_activates_and_rejects_invalid(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = {**os.environ, "HOME": directory, "XDG_CONFIG_HOME": str(root / "config"),
+                   "XDG_STATE_HOME": str(root / "state"), "XDG_RUNTIME_DIR": directory}
+            for key in ("SWAYSOCK", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):
+                env.pop(key, None)
+            config = root / "config/swayshell/config.json"
+            runtime = root / "state/swayshell/resolved.json"
+            user_themes = root / "config/swayshell/themes"
+            user_themes.mkdir(parents=True)
+            custom = {
+                "base": "#101010", "surface": "#1c1c1c", "text": "#f0f0f0", "muted": "#999999",
+                "accent": "#22aa88", "warning": "#ffbb00", "critical": "#ee3344",
+                "barStyle": "gotas", "barHeight": 32, "panelOpacity": 0.9,
+            }
+            (user_themes / "mi-tema.json").write_text(json.dumps(custom), encoding="utf-8")
+            (user_themes / "roto.json").write_text('{"base": "nope"}', encoding="utf-8")
+            cli = [sys.executable, str(ROOT / "bin/swayshellctl")]
+
+            def run(*args):
+                return subprocess.run(  # noqa: S603 - fixed local CLI and test arguments
+                    [*cli, *args], text=True, capture_output=True, timeout=10, env=env,
+                )
+
+            # List themes before activation: default theme is marked active.
+            listed = run("appearance", "theme")
+            self.assertEqual(listed.returncode, 0, listed.stderr)
+            self.assertEqual(listed.stdout.splitlines(), [
+                "* catppuccin-mocha", "  mi-tema", "  windows",
+            ])
+
+            # Activate windows theme.
+            activate = run("appearance", "theme", "windows")
+            self.assertEqual(activate.returncode, 0, activate.stderr)
+            self.assertEqual(json.loads(config.read_text())["theme"], {"name": "windows"})
+            state = json.loads(runtime.read_text())
+            self.assertEqual(state["themeName"], "windows")
+            self.assertEqual(state["theme"]["accent"], "#0078d4")
+            self.assertEqual(state["theme"]["shape"]["switch"], "pill")
+
+            # Listing now marks windows active.
+            listed = run("appearance", "theme")
+            self.assertEqual(listed.returncode, 0, listed.stderr)
+            self.assertEqual(listed.stdout.splitlines(), [
+                "  catppuccin-mocha", "  mi-tema", "* windows",
+            ])
+
+            # Changing theme.source preserves theme.name.
+            source_change = run("appearance", "theme.source", "builtin")
+            self.assertEqual(source_change.returncode, 0, source_change.stderr)
+            self.assertEqual(json.loads(config.read_text())["theme"],
+                             {"name": "windows", "source": "builtin"})
+
+            # Theme optional barStyle/barHeight/panelOpacity apply when not overridden in config.
+            custom_result = run("appearance", "theme", "mi-tema")
+            self.assertEqual(custom_result.returncode, 0, custom_result.stderr)
+            custom_state = json.loads(runtime.read_text())
+            self.assertEqual(custom_state["themeName"], "mi-tema")
+            self.assertEqual(custom_state["bar"]["style"], "gotas")
+            self.assertEqual(custom_state["bar"]["height"], 32)
+            self.assertAlmostEqual(custom_state["bar"]["panelOpacity"], 0.9)
+
+            # Reject unknown, invalid-name, or broken theme without altering config/runtime.
+            before = (config.read_bytes(), runtime.read_bytes())
+            for bad in ("no-existe", "BAD_NAME", "../etc", "roto"):
+                with self.subTest(bad=bad):
+                    rejected = run("appearance", "theme", bad)
+                    self.assertNotEqual(rejected.returncode, 0)
+                    self.assertEqual((config.read_bytes(), runtime.read_bytes()), before)
+
+            # Missing value for non-theme appearance key still fails argparse.
+            missing_val = run("appearance", "accent")
+            self.assertEqual(missing_val.returncode, 2)
+
+            # Applying a config with a missing theme falls back to default with warning.
+            config.write_text(json.dumps({"version": 1, "theme": {"name": "desaparecido"}}), encoding="utf-8")
+            applied = run("apply")
+            self.assertEqual(applied.returncode, 0, applied.stderr)
+            self.assertIn("desaparecido", applied.stderr)
+            fallback_state = json.loads(runtime.read_text())
+            self.assertEqual(fallback_state["themeName"], DEFAULT_THEME)
+            self.assertEqual(fallback_state["theme"]["base"], "#e6000000")
+
+    @unittest.skipUnless(shutil.which("node"), "node requerido para validar parseTheme en Resolved.js")
+    def test_resolved_js_parses_themes_and_sanitizes_theme_name(self):
+        script = r"""
+            const assert = require('node:assert/strict');
+            const fs = require('node:fs');
+            const vm = require('node:vm');
+            const [resolvedPath, windowsPath, defaultPath] = process.argv.slice(1);
+            const context = vm.createContext({});
+            vm.runInContext(fs.readFileSync(resolvedPath, 'utf8'), context);
+            const clean = value => JSON.parse(JSON.stringify(value));
+
+            const win = clean(context.parseTheme(fs.readFileSync(windowsPath, 'utf8')));
+            assert.equal(win.base, '#202020');
+            assert.equal(win.accent, '#0078d4');
+            assert.equal(win.font, 'Noto Sans');
+            assert.equal(win.iconFont, '');
+            assert.deepEqual(win.shape, {switch: 'pill', controlRadius: 4, panelRadius: 8, borderWidth: 1, rowStyle: 'card'});
+            assert.equal(win.light.base, '#f3f3f3');
+
+            const def = clean(context.parseTheme(fs.readFileSync(defaultPath, 'utf8')));
+            assert.equal(def.base, '#e6000000');
+
+            // Unknown keys ignored; oversized or malformed rejected.
+            const withExtra = JSON.parse(fs.readFileSync(windowsPath, 'utf8'));
+            withExtra.unknownField = 'ignored';
+            const parsedExtra = clean(context.parseTheme(JSON.stringify(withExtra)));
+            assert.equal('unknownField' in parsedExtra, false);
+            assert.equal(context.parseTheme(' '.repeat(65536)), null);
+            assert.equal(context.parseTheme('{"base":"#202020"}'), null);
+            assert.equal(context.validThemeName('windows'), true);
+            assert.equal(context.validThemeName('Bad_Name'), false);
+
+            // sanitize keeps valid themeName and falls back invalid themeName.
+            const baseRuntime = {
+                version: 1, revision: 'r1', lang: 'es', theme: win, themeName: 'windows',
+                bar: {position: 'top', height: 26, margin: 4, look: 'swayshell', style: 'plano',
+                      iconSet: 'auto', iconFont: '', panelMode: 'dark', accent: 'blue'},
+                layout: {left: [], 'center-left': [], center: [], 'center-right': [], right: []},
+                modules: {}
+            };
+            assert.equal(context.sanitize(baseRuntime).themeName, 'windows');
+            assert.equal(context.sanitize({...baseRuntime, themeName: '../bad'}).themeName, 'catppuccin-mocha');
+            assert.equal(context.sanitize({...baseRuntime, themeName: 123}), null);
+        """
+        result = subprocess.run(  # noqa: S603 - resolved node, local Resolved.js validation
+            [shutil.which("node"), "-e", script,
+             str(ROOT / "shell/core/Resolved.js"),
+             str(ROOT / "themes/windows.json"),
+             str(ROOT / "themes/catppuccin-mocha.json")],
+            text=True, capture_output=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar cambio de tema y palette.json")
+    def test_quickshell_theme_name_switches_to_windows_and_keeps_palette_overrides(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (root / "swayshell").mkdir()
+            (root / "swayshell/palette.json").write_text('{"accent":"#123456"}', encoding="utf-8")
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    Timer {
+        property int ticks: 0
+        interval: 40
+        repeat: true
+        running: true
+        onTriggered: {
+            if (++ticks > 80) {
+                console.error("TIMEOUT " + Theme.accent.toString());
+                Qt.exit(1);
+                return;
+            }
+            if (Theme.accent.toString() !== "#123456")
+                return;
+            stop();
+            Theme.themeName = "windows";
+            const overridden = {base: Theme.base.toString(), accent: Theme.accent.toString()};
+            Theme.source = "builtin";
+            const dark = {
+                base: Theme.base.toString(), surface: Theme.surface.toString(),
+                accent: Theme.accent.toString(), font: Theme.fontFamily,
+                switchShape: Theme.switchShape, controlRadius: Theme.controlRadius,
+                panelRadius: Theme.panelRadius, rowStyle: Theme.rowStyle
+            };
+            Theme.panelMode = "light";
+            const light = {base: Theme.base.toString(), accent: Theme.accent.toString()};
+            console.log("WINDOWS " + JSON.stringify({dark, light, overridden}));
+            Qt.quit();
+        }
+    }
+}
+""", encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                env=env, capture_output=True, text=True, timeout=10,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign"):
+                self.assertNotIn(error, output)
+            data = json.loads(next(line.split("WINDOWS ", 1)[1]
+                                   for line in output.splitlines() if "WINDOWS " in line))
+            self.assertEqual(data["dark"], {
+                "base": "#202020", "surface": "#2d2d2d", "accent": "#0078d4", "font": "Noto Sans",
+                "switchShape": "pill", "controlRadius": 4, "panelRadius": 8, "rowStyle": "card",
+            })
+            self.assertEqual(data["light"], {"base": "#f3f3f3", "accent": "#0067c0"})
+            self.assertEqual(data["overridden"], {"base": "#202020", "accent": "#123456"})

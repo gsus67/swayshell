@@ -82,7 +82,7 @@ Item {
 
         anchors.fill: parent
         compact: true
-        radius: Theme.radius
+        radius: Theme.controlRadius
         visible: host.failed
         interactive: false
         urgent: true

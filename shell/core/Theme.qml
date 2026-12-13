@@ -10,10 +10,11 @@ Singleton {
 
     property var palette: ({})
     property string source: "swayshell"
+    property string themeName: "catppuccin-mocha"
     property string iconSet: "auto"
     // Exact installed family; bar.iconFont wins over the theme's, empty means auto.
     property string configuredIconFont: ""
-    readonly property string iconFont: configuredIconFont || livePalette.iconFont || palette.iconFont || ""
+    readonly property string iconFont: configuredIconFont || livePalette.iconFont || palette.iconFont || selectedTheme.iconFont || ""
     property string barLook: "swayshell"
     property string barStyle: "islands"
     property real barOpacity: 1.0
@@ -24,10 +25,29 @@ Singleton {
     property string accentChoice: "auto"
     readonly property bool light: panelMode === "light"
     readonly property var bundled: bundledPalette(bundledFile.text())
-    readonly property var namedAccents: bundled.namedAccents ?? ({})
+    readonly property bool hasResolvedTheme: Resolved.object(palette) && Resolved.own(palette, "base")
+    readonly property var selectedTheme: {
+        if (hasResolvedTheme)
+            return bundled;
+        if (Resolved.validThemeName(themeName)) {
+            const userData = Resolved.parseTheme(userThemeFile.text());
+            if (userData !== null)
+                return userData;
+            if (themeName !== "catppuccin-mocha") {
+                const pkgData = Resolved.parseTheme(bundledThemeFile.text());
+                if (pkgData !== null)
+                    return pkgData;
+            }
+        }
+        return bundled;
+    }
+    readonly property var namedAccents: Resolved.object(palette) && Resolved.object(palette.namedAccents)
+        ? palette.namedAccents
+        : (Resolved.object(selectedTheme) && Resolved.object(selectedTheme.namedAccents)
+            ? selectedTheme.namedAccents
+            : (Resolved.object(bundled) && Resolved.object(bundled.namedAccents) ? bundled.namedAccents : ({})))
     readonly property var accentOptions: ["auto", ...Object.keys(namedAccents)]
     readonly property color clear: "transparent"
-    readonly property int borderWidth: 1
     // Config uses CSS #RRGGBBAA; QML color strings use #AARRGGBB.
     readonly property color black: "#000000"
     readonly property color white: "#ffffff"
@@ -72,9 +92,15 @@ Singleton {
     readonly property color accentText: contrastingInk(accent)
     readonly property color warning: tone("warning", text)
     readonly property color critical: tone("critical", text)
-    readonly property int radius: livePalette.radius ?? palette.radius ?? 0
-    readonly property int spacing: livePalette.spacing ?? palette.spacing ?? bundled.spacing ?? 8
-    readonly property string fontFamily: livePalette.font ?? palette.font ?? "monospace"
+    readonly property int radius: livePalette.radius ?? palette.radius ?? selectedTheme.radius ?? 0
+    readonly property var shape: Resolved.resolveShape(livePalette, palette, selectedTheme, radius)
+    readonly property string switchShape: shape.switchShape
+    readonly property int controlRadius: shape.controlRadius
+    readonly property int panelRadius: shape.panelRadius
+    readonly property int borderWidth: shape.borderWidth
+    readonly property string rowStyle: shape.rowStyle
+    readonly property int spacing: livePalette.spacing ?? palette.spacing ?? selectedTheme.spacing ?? bundled.spacing ?? 8
+    readonly property string fontFamily: livePalette.font || palette.font || selectedTheme.font || "monospace"
     readonly property int bodyFontSize: 13
     readonly property int labelFontSize: 11
     readonly property int glyphMeasureSize: 64
@@ -124,6 +150,24 @@ Singleton {
         printErrors: false
     }
 
+    FileView {
+        id: bundledThemeFile
+        path: !theme.hasResolvedTheme && Resolved.validThemeName(theme.themeName) && theme.themeName !== "catppuccin-mocha"
+            ? Quickshell.shellPath("../themes/" + theme.themeName + ".json") : ""
+        blockLoading: true
+        printErrors: false
+    }
+
+    FileView {
+        id: userThemeFile
+        path: !theme.hasResolvedTheme && Resolved.validThemeName(theme.themeName)
+            ? theme.configHome + "/swayshell/themes/" + theme.themeName + ".json" : ""
+        blockLoading: true
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+    }
+
     component PaletteFile: FileView {
         watchChanges: true
         printErrors: false
@@ -155,8 +199,13 @@ Singleton {
     }
 
     function tone(key: string, fallback: color): color {
-        const baseTone = light ? bundled.light?.[key] : (palette[key] ?? bundled[key]);
-        return livePalette[key] ?? (baseTone || fallback);
+        const paletteLight = Resolved.object(palette) && Resolved.object(palette.light) ? palette.light : null;
+        const selectedLight = Resolved.object(selectedTheme) && Resolved.object(selectedTheme.light) ? selectedTheme.light : null;
+        const bundledLight = Resolved.object(bundled) && Resolved.object(bundled.light) ? bundled.light : null;
+        const baseTone = light
+            ? ((paletteLight && paletteLight[key]) || (selectedLight && selectedLight[key]) || (bundledLight && bundledLight[key]))
+            : ((Resolved.object(palette) && palette[key]) || (Resolved.object(selectedTheme) && selectedTheme[key]) || (Resolved.object(bundled) && bundled[key]));
+        return (Resolved.object(livePalette) && livePalette[key]) || baseTone || fallback;
     }
 
     function accentColor(): color {

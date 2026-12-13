@@ -22,7 +22,7 @@ Rectangle {
 
     implicitWidth: Theme.fieldWidth
     implicitHeight: Theme.rowHeight
-    radius: Theme.radius
+    radius: Theme.controlRadius
     color: Theme.surface
     border.width: Theme.borderWidth
     border.color: field.invalid ? Theme.warning : input.activeFocus ? Theme.accent : Theme.muted

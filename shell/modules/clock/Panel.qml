@@ -85,7 +85,7 @@ Item {
                                                     && day === calendar.today.getDate()
                     width: grid.width / 7
                     height: grid.cellHeight
-                    radius: Theme.radius
+                    radius: Theme.controlRadius
                     color: isToday ? Theme.accent : Theme.clear
 
                     Text {

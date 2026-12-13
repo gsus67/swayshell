@@ -158,7 +158,7 @@ FocusScope {
         objectName: "informationHeader"
         anchors { top: parent.top; left: parent.left; right: parent.right; margins: Theme.menuPadding }
         height: Theme.menuHeaderHeight
-        radius: Theme.radius
+        radius: Theme.controlRadius
         color: Theme.clear
         border.color: Theme.accent
         border.width: Theme.borderWidth
@@ -471,7 +471,7 @@ FocusScope {
 
         Rectangle {
             anchors.fill: parent
-            radius: Theme.radius
+            radius: Theme.controlRadius
             color: row.selectedStyle ? Theme.surface : Theme.clear
             border.width: row.editing || row.activeFocus ? Theme.borderWidth : 0
             border.color: Theme.accent
@@ -486,7 +486,7 @@ FocusScope {
                 anchors { left: parent.left; verticalCenter: parent.verticalCenter }
                 width: Math.min(parent.width, Math.ceil(keyText.implicitWidth) + 2 * Theme.menuRowSpacing + 2 * Theme.borderWidth)
                 height: keyText.implicitHeight + Theme.menuRowSpacing
-                radius: Theme.radius
+                radius: Theme.controlRadius
                 color: row.selectedStyle ? Theme.base : Theme.surface
                 border.width: Theme.borderWidth
                 border.color: row.editing ? Theme.accent : Theme.muted
