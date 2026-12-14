@@ -1,0 +1,40 @@
+{
+  "base": "#f3f3f3",
+  "surface": "#ffffff",
+  "text": "#1b1b1b",
+  "muted": "#626c78",
+  "accent": "#0067c0",
+  "warning": "#805b00",
+  "critical": "#b42318",
+  "radius": 8,
+  "spacing": 8,
+  "font": "JetBrainsMono Nerd Font",
+  "iconFont": "",
+  "panelMode": "light",
+  "shape": {
+    "switch": "pill",
+    "controlRadius": 4,
+    "panelRadius": 8,
+    "borderWidth": 1,
+    "rowStyle": "card"
+  },
+  "light": {
+    "base": "#f3f3f3",
+    "surface": "#ffffff",
+    "text": "#1b1b1b",
+    "muted": "#626c78",
+    "accent": "#0067c0",
+    "warning": "#805b00",
+    "critical": "#b42318"
+  },
+  "namedAccents": {
+    "blue": ["#0067c0", "#0067c0"],
+    "brown": ["#775338", "#775338"],
+    "cyan": ["#006b76", "#006b76"],
+    "green": ["#14733b", "#14733b"],
+    "magenta": ["#8344a5", "#8344a5"],
+    "orange": ["#a9460b", "#a9460b"],
+    "red": ["#b42318", "#b42318"],
+    "yellow": ["#805b00", "#805b00"]
+  }
+}
