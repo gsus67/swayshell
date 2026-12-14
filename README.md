@@ -28,6 +28,7 @@ respuesta de latencia sin carga. `curl` indica la versión HTTP.
 
 En **Instalar → Desarrollo → mise** puedes revisar y confirmar el instalador
 oficial en la terminal flotante. El ejecutable se guarda en `~/.local/bin/mise`.
+
 **Actualizar → Herramientas (mise)** muestra las versiones instaladas y las
 actualizaciones disponibles antes de pedir confirmación.
 
@@ -50,6 +51,9 @@ El instalador también los ofrece como paquetes opcionales.
 [Guía del menú de inicio](docs/STARTMENU.md).
 
 ## Instalar y actualizar
+
+Consulta la [Política de actualizaciones y rollback](docs/ACTUALIZACIONES.md)
+para elegir canal y recuperar la última versión funcional.
 
 Selecciona una etiqueta publicada en la página de releases y sustituye `vX.Y.Z`.
 Descarga los archivos en una carpeta vacía:

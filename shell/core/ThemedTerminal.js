@@ -33,6 +33,8 @@ const maintenanceTitles = {
     "remove-wine": ["startmenu.remove", "startmenu.remove_wine"],
     "add-flathub": ["startmenu.add_flathub"],
     "shell-update": ["startmenu.update_shell"],
+    "shell-update-main": ["startmenu.shell_update_main"],
+    "shell-rollback": ["startmenu.shell_update_rollback"],
     "system-upgrade": ["startmenu.update_system"],
     "ssh-server": ["startmenu.ssh_server"],
     "update-mise": ["startmenu.update", "startmenu.update_mise"],

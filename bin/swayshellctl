@@ -22,6 +22,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
+from swayshell import shell_update
 from swayshell.config import (
     APPEARANCE_KEYS, ConfigError, DEFAULT_THEME, MAX_ORDER, SECTIONS, atomic_bytes, atomic_json,
     canonical_theme_name, change_appearance, change_screen_off, configured_language, discover_themes, identifier,
@@ -789,7 +790,13 @@ def module_remove(raw_id, config_dir, state_dir, executable):
 
 def parse_args():
     parser = argparse.ArgumentParser(description=t("cli.description"))
+    parser.add_argument("--version", action="version", version="swayshell 1")
     commands = parser.add_subparsers(dest="action", required=True)
+    updater = commands.add_parser("update", help=t("startmenu.update_shell"))
+    updater.add_argument("--yes", action="store_true")
+    mode = updater.add_mutually_exclusive_group()
+    mode.add_argument("--channel", choices=("stable", "main"), help=t("startmenu.shell_update_channel_help"))
+    mode.add_argument("--rollback", action="store_true", help=t("startmenu.shell_update_rollback"))
     listing = commands.add_parser("list").add_mutually_exclusive_group()
     listing.add_argument("--json", action="store_true")
     listing.add_argument("--settings", action="store_true", help=t("cli.list_settings_help"))
@@ -868,6 +875,8 @@ def main():
 
 
 def execute(args, config_dir):
+    if args.action == "update":
+        return shell_update.update(ROOT, assume_yes=args.yes, channel=args.channel, rollback=args.rollback)
     if args.action == "exe-saves-startup":
         script = ROOT / "shell/modules/startmenu/exe_saves.py"
         return subprocess.run(  # noqa: S603 - fixed bundled helper, without a shell
