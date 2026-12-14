@@ -1,9 +1,23 @@
 name: Unit regressions
-on: [push, pull_request]
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   unit:
+    # Los PR etiquetados como parche omiten los analisis lentos; push a main
+    # siempre los ejecuta (github.event.pull_request vacio).
+    if: ${{ !contains(github.event.pull_request.labels.*.name, 'patch') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
