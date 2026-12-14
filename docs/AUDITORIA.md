@@ -1,0 +1,252 @@
+# Auditoría de seguridad de swayshell
+
+Fecha: 2026-12-14. Revisión: `531cb0aca247162ee4df97bd23d8417fde79cf67`.
+Alcance: árbol local, lectura de código, analizadores locales y pruebas aisladas con temporales. No se instalaron paquetes, no se elevaron privilegios y no se alteraron servicios, red ni configuración personal. El único archivo creado en el proyecto es este informe.
+
+Las severidades califican el impacto condicionado por las precondiciones descritas. «Confirmado» acredita el comportamiento observado, no una explotación remota ni un incidente. No se confirmó ningún hallazgo crítico. Las pruebas con dobles sustituyen procesos externos: verifican decisiones del programa, no el comportamiento real del sistema operativo.
+
+## Confirmado
+
+### C01 — Alta: ejecución de scripts descargados sin autenticidad independiente
+
+- Ubicación: `docs/INSTALACION.md:4`, `scripts/bootstrap.sh:170`, `scripts/bootstrap.sh:177`, `scripts/bootstrap.sh:180`; `shell/modules/startmenu/maintenance.py:2235` y `shell/modules/startmenu/maintenance.py:2246`.
+- Evidencia: `rg -n 'curl.*\||\|.*bash' scripts/bootstrap.sh scripts/install.sh docs/INSTALACION.md` encuentra la tubería de descarga y ejecución en la documentación, no dentro de los dos scripts. El bootstrap descarga `main` y ejecuta su instalador sin verificar una firma. El instalador de scripts calcula y muestra SHA-256, pero no lo compara con un valor esperado. La prueba P2 devuelve `status=0, bash_called=True` para contenido arbitrario aprobado mediante un doble de confirmación.
+- Precondición e impacto: compromiso del origen autorizado o de su contenido servido; ejecución con permisos del usuario después de la confirmación prevista. TLS y la confirmación existen; un resumen calculado sobre lo recién descargado no autentica el contenido. No se comprobó una elusión de TLS ni de la confirmación.
+- Corrección pequeña: retirar la tubería del ejemplo; descargar una versión concreta y verificar firma o resumen fijado desde una fuente independiente antes de ejecutar. Para cada instalador remoto, exigir versión y resumen esperados en el catálogo.
+
+### C02 — Media: el fallo de firma de un paquete no detiene el flujo local
+
+- Ubicación: `shell/modules/startmenu/maintenance.py:2197`, `shell/modules/startmenu/maintenance.py:2201`, `shell/modules/startmenu/maintenance.py:2214`.
+- Evidencia: el retorno de `rpm -K` solo se imprime. P3 simula retorno 1 de esa comprobación y observa `signature_rejected=True, privileged_install_reached=True, status=0`.
+- Precondición e impacto: paquete descargado que no supera esa comprobación y posterior consentimiento del usuario. El programa llega a invocar el gestor privilegiado; **no está probado que el gestor real acepte el paquete**, pues conserva sus propias políticas. Tampoco hay comparación del resumen impreso con uno esperado.
+- Corrección pequeña: rechazar antes de confirmar/instalar si falta el verificador o su retorno no es cero; comprobar además identidad de la clave permitida y versión o resumen esperado. Añadir regresión que exija cero llamadas privilegiadas tras una firma inválida.
+
+### C03 — Media: no existe una política de actualización estable verificada
+
+- Ubicación: `scripts/bootstrap.sh:124`, `scripts/bootstrap.sh:170`, `scripts/bootstrap.sh:177`; `lib/swayshell/shell_update.py:143`, `lib/swayshell/shell_update.py:225`, `lib/swayshell/shell_update.py:228`.
+- Evidencia: `rg -n 'stable|main|verify|rollback|flock' scripts/bootstrap.sh lib/swayshell/shell_update.py`. El bootstrap exige `main`; el actualizador acepta el upstream `refs/heads/...` configurado, consulta su commit y exige avance rápido. `rev-parse --verify` comprueba que el objeto es un commit, no una firma ni su aprobación como versión estable. No se selecciona una publicación estable autenticada.
+- Impacto: una instalación ordinaria sigue desarrollo; cambiar el upstream puede seleccionar otra rama del mismo origen admitido. No se afirmó que exista actualmente una rama estable remota ni que se pueda cambiar el origen validado.
+- Corrección pequeña: introducir una política explícita de canal con lista cerrada; para estable resolver una versión aprobada y verificar su firma, mostrando el canal antes de confirmar.
+
+### C04 — Media: fallo de aplicación sin restauración del checkout
+
+- Ubicación: `lib/swayshell/shell_update.py:260`, `lib/swayshell/shell_update.py:261`, `lib/swayshell/shell_update.py:262`, `lib/swayshell/shell_update.py:284`.
+- Evidencia: P1 crea dos repositorios temporales usando la infraestructura de pruebas existente, simula fallo de `apply` y obtiene `apply_failure_status=1, head_still_new=True`. La nueva revisión permanece instalada; `restart` no llega a ejecutarse.
+- Impacto: código instalado nuevo y estado anterior o parcialmente aplicado; disponibilidad y recuperación manual. La prueba no demuestra que toda escritura de configuración sea irreversible.
+- Corrección pequeña: conservar revisión previa y estado publicado; ante fallo, restaurar ambos de forma controlada y verificar arranque. Evitar un restablecimiento destructivo indiscriminado que pueda borrar cambios concurrentes.
+
+### C05 — Media: módulos externos ejecutan código con autoridad del proceso
+
+- Ubicación: `lib/swayshell/manifest.py:85`, `lib/swayshell/manifest.py:89`; `shell/core/ModuleHost.qml:34`, `shell/core/ModuleHost.qml:37`; `shell/core/PanelHost.qml:33`.
+- Evidencia: P4 valida un manifiesto `network: false`, activado por defecto, cuyo QML contiene un `Process`; resultado `process_qml_network_false_accepted=True`. Los hosts cargan directamente el QML y entregan servicios compartidos completos. `docs/MODULOS.md:983` reconoce acceso a procesos, archivos, red y servicios; no son permisos impuestos por un aislamiento.
+- Impacto y límite: instalar/activar un módulo malicioso concede ejecución como usuario, dentro de las restricciones efectivas del servicio. Puede afectar también al proceso que aloja el bloqueo. Esto es un límite de confianza documentado, **no un escape demostrado ni un fallo de autenticación reproducido**. El contrato visual se valida después de instanciar el QML.
+- Corrección pequeña: aviso explícito de ejecución de código al instalar/activar módulos externos, incluso con `network: false`; mantenerlos desactivados hasta aceptación. Una frontera fuerte requiere proceso separado e interfaz limitada y merece otro PR.
+
+### C06 — Baja: los directorios padre enlazados redirigen la instalación
+
+- Ubicación: `scripts/install.sh:454`, `scripts/install.sh:534`, `scripts/install.sh:688`, `scripts/install.sh:692`.
+- Evidencia: P5 ejecuta únicamente la función `ensure_directory` extraída del archivo, en un temporal con `config` enlazado a `outside`; resultado `writes_through_parent_symlink=True`. `[[ -d ... ]]` acepta el directorio enlazado. Las comprobaciones de propiedad del enlace final `app` no validan todos los padres.
+- Impacto: escritura en un destino diferente del aparente, con permisos del usuario. Una configuración enlazada puede ser deliberada; no se demostró escalada de privilegios ni capacidad de otro usuario para cambiar esos padres.
+- Corrección pequeña: resolver y mostrar el destino real antes de instalar; rechazar padres ajenos o escribibles por terceros. Definir expresamente si se permiten directorios de configuración enlazados, en lugar de prohibirlos sin comprobar compatibilidad.
+
+### C07 — Baja: desinstalación por nombre o heurística puede borrar archivos ajenos
+
+- Ubicación: `scripts/install.sh:525`, `scripts/install.sh:615`, `scripts/install.sh:616`, `scripts/install.sh:703`, `scripts/install.sh:716`.
+- Evidencia: `nl -ba scripts/install.sh | sed -n '519,532p;608,620p;697,717p'`. El fragmento de tema se borra si es archivo regular no enlazado, sin comparar contenido ni acreditar origen. La migración elimina la unidad antigua por nombre; no aplica `owns_unit` a esa unidad. La identificación de versiones anteriores de la unidad actual depende de dos líneas de texto.
+- Precondición e impacto: el usuario reutilizó esos nombres o personalizó el fragmento; pérdida de configuración o parada de un servicio que no pertenece a la instalación. No se ejecutó ninguna desinstalación real.
+- Corrección pequeña: conservar contenido personalizado con aviso; verificar un marcador y el contenido esperado antes de borrar/migrar. No detener ni eliminar la unidad antigua sin acreditar propiedad.
+
+### C08 — Media: el rechazo de root llega después de ejecutar código
+
+- Ubicación: `scripts/install.sh:7`, `scripts/install.sh:12`, `scripts/install.sh:45`, `scripts/install.sh:65`.
+- Evidencia: `nl -ba scripts/install.sh | sed -n '5,12p;45,65p'`. Antes de comprobar EUID se localiza `python3` por PATH y se ejecuta. Al rechazar root se llama a `fail`, que traduce el mensaje mediante Python importando código de `root/lib`. El rechazo no es una barrera anterior a la ejecución.
+- Precondición e impacto: ejecución accidental como root de una copia o PATH manipulados; el mensaje de rechazo puede llegar después de ejecutar código privilegiado. Ejecutar una copia shell hostil ya implica confianza; no se atribuye aquí una escalada accesible a un usuario sin esa invocación privilegiada. El bootstrap sí comprueba EUID antes de localizar Git.
+- Corrección pequeña: mover la comprobación EUID al inicio, con mensaje literal sin traductor, antes de resolver intérpretes/importar código; usar rutas de ejecutables conocidas para pasos privilegiados.
+
+### C09 — Media: una etiqueta omite verificaciones previas a integrar
+
+- Ubicación: `.github/workflows/unit.yml:20`, `.github/workflows/osv.yml:22`, `.github/workflows/codeql.yml:23`.
+- Evidencia: `rg -n 'if:|patch|permissions:|uses:' .github/workflows/*.yml`. Los tres trabajos condicionan toda su ejecución a la ausencia de `patch`. Se aplica a cualquier modificación del PR; no hay filtro por alcance de archivos. El análisis de secretos, las reglas Python y ShellCheck del flujo de seguridad permanecen activos.
+- Impacto: cambios de código etiquetados pueden llegar a revisión sin esas regresiones ni esos dos análisis. El push a `main` los ejecuta después. No se consultaron las reglas remotas de protección de rama: no se afirma que un usuario sin permisos pueda etiquetar o integrar.
+- Corrección pequeña: retirar la excepción de las pruebas unitarias y análisis de seguridad; si se requiere optimización, separar pruebas rápidas obligatorias de integraciones costosas, conservando nombres de trabajos requeridos.
+
+### C10 — Baja: dependencia del analizador Python sin fijar
+
+- Ubicación: `.github/workflows/security.yml:39`.
+- Evidencia: `sed -n '36,40p' .github/workflows/security.yml`: la instalación de `ruff` no fija versión ni resumen. Todas las referencias `uses:` observadas sí están fijadas a identificadores de 40 caracteres hexadecimales.
+- Impacto: resultados y cadena de suministro del analizador cambian sin revisión del repositorio; no se confirmó compromiso de ninguna dependencia.
+- Corrección pequeña: fijar versión y hashes del analizador en un archivo de requisitos mínimo, actualizado mediante PR.
+
+## No confirmado
+
+Estos puntos requieren validación adicional. La severidad es potencial y no incrementa el recuento de defectos confirmados.
+
+| Hipótesis | Severidad potencial | Archivo:línea y evidencia disponible | Validación pendiente y corrección pequeña si se confirma |
+| --- | --- | --- | --- |
+| Dos actualizaciones intercalan merge, apply y restart | media | `lib/swayshell/shell_update.py:255`: hay dos revalidaciones, pero ningún bloqueo que cubra toda la operación; los bloqueos internos de Git solo cubren sus operaciones. | Prueba concurrente con barreras tras la última revalidación; añadir bloqueo por checkout durante toda la transacción y volver a comprobar el estado dentro de él. No se reprodujo corrupción. |
+| Carrera de sustitución de directorios al copiar módulos | media | `lib/swayshell/manifest.py:185`, `lib/swayshell/manifest.py:208`: recorrido por rutas; `O_NOFOLLOW` protege el archivo final, no fija cada padre. Existen comprobaciones de contención y rechazo de enlaces. | Intentar intercambio concurrente del directorio fuente en un temporal; si se reproduce, recorrer por descriptores con apertura sin seguimiento. No se demostró traversal estático. |
+| Desbloqueo ante caída del proceso o comportamiento del compositor | alta | `shell/core/LockScreen.qml:510`, `systemd/swayshell.service:14`: hay bloqueo de sesión y reinicio; las pruebas locales no equivalen a una sesión real. | VM con varios monitores, caída de autenticador, caída del proceso, suspensión y reinicio. Mantener bloqueo seguro en el compositor y un autenticador independiente del QML externo. |
+| Inyección en firewall, VPN, SSH o DNS | alta | `lib/swayshell/firewall.py:195`, `lib/swayshell/vpn.py:96`, `shell/modules/startmenu/maintenance.py:498`, `shell/core/NetworkModel.js:164`: validación y argv separados. | No se identificó una cadena que atraviese estas defensas. Ampliar regresiones con opciones, controles y nombres ambiguos; no introducir shell para estos datos. |
+| Borrado fuera del plan de limpieza por carrera | alta | `shell/modules/startmenu/cleanup.py:377`, `shell/modules/startmenu/cleanup.py:644`: revalidación, descriptores e identidades; en limpieza del sistema la herramienta privilegiada vuelve a recorrer destinos. | Prueba adversarial entre revalidación y ejecución privilegiada, en entorno desechable. Preferir objetivos inmutables o validar dentro del componente privilegiado. No se ejecutó limpieza real. |
+| Instalar un paquete con firma inválida pese a la política del gestor | alta | `shell/modules/startmenu/maintenance.py:2214`: P3 solo acredita que se llega al gestor. | Paquete de prueba y configuración de firmas en VM. Bloquear antes de invocarlo como propone C02; no afirmar aceptación por el gestor sin esa prueba. |
+
+## Controles verificados y cobertura por área
+
+- **Bootstrap e instalación:** `set -euo pipefail`, umask 077, rechazo de root, Git aislado de configuración global, origen exacto, TLS obligatorio, hooks desactivados, avance rápido y rechazo de cambios locales (`scripts/bootstrap.sh:20`, `scripts/bootstrap.sh:103`). No hay tubería de descarga/ejecución dentro de los scripts revisados. La simulación retorna antes de descargar/instalar en `scripts/bootstrap.sh:163` y antes de ejecutar el gestor en `scripts/install.sh:261`; sale antes de crear enlaces/unidades en `scripts/install.sh:658`. Esto no significa que una simulación no ejecute sondas, traductor o lecturas. No se ejecutó el instalador completo contra el sistema.
+- **Actualización:** binario Git absoluto, origen único, configuración admitida por lista, limpieza del checkout, rechazo de cambios ocultos y submódulos, previsualización en repositorio temporal, confirmación y descarga del mismo identificador visto (`lib/swayshell/shell_update.py:17`, `lib/swayshell/shell_update.py:127`, `lib/swayshell/shell_update.py:218`, `lib/swayshell/shell_update.py:248`). Estas defensas no sustituyen firma, canal, transacción o bloqueo global.
+- **Traversal de módulos:** `_qml` restringe a un nombre QML simple y rechaza enlaces/salidas del directorio (`lib/swayshell/manifest.py:45`). El árbol rechaza enlaces, archivos especiales y excesos de tamaño, profundidad y número (`lib/swayshell/manifest.py:178`); se revalida la copia y se publica por renombrado (`lib/swayshell/manifest.py:345`). No se encontró bypass estático con `../` ni enlace final. Una declaración de red no limita el código QML (C05).
+- **Contraseñas y bloqueo:** `LockAuth.js:35` construye argv solo con runner, helper y usuario; `LockAuth.js:60` consume una carga terminada en NUL una sola vez; `LockScreen.qml:476` la envía por stdin y cierra la entrada. `LockBox.qml:112` limpia el campo antes de emitir. No se encontró contraseña colocada expresamente en argv, entorno o registros en este flujo. No se inspeccionó memoria de procesos ni se usaron contraseñas reales. Las cadenas administradas no garantizan borrado físico de memoria.
+- **Fallos de autenticación:** `LockAuth.js:76` solo acepta salida normal y código cero. `LockScreen.qml:491` rechaza timeout antes del veredicto y `LockScreen.qml:503` desbloquea únicamente en la rama de éxito; fallos de arranque mantienen el bloqueo (`LockScreen.qml:223`). Esto acredita lógica local, no garantía ante fallos del compositor.
+- **Servicio y privilegios:** `systemd/swayshell.service:16` aplica `NoNewPrivileges`, sistema de archivos protegido, temporales privados y umask 0077; app y módulos figuran como solo lectura. Se permiten escrituras de configuración, estado, caché y runtime. `lib/swayshell/firewall.py:424`, `shell/core/MaintenanceService.qml:74` y `LockAuth.js:41` usan unidades transitorias del usuario para ejecutar fuera de ese confinamiento. Es una vía explícita de diseño: no equivale a root automático; las operaciones administrativas aún pasan por autorización. No se halló una regla local de elevación sin contraseña en los archivos revisados.
+- **Firewall:** puertos, protocolos, zonas, políticas y servicios se validan antes de crear argv; `pkexec` apunta a herramientas del sistema (`lib/swayshell/firewall.py:298`). No se encontró interpolación de datos en un shell. No se modificaron reglas reales ni se probó el agente de autorización.
+- **VPN:** `lib/swayshell/vpn.py:99` usa selector `id`, verifica tipo y limita acción; la importación abre cada componente sin seguir enlaces y limita tamaño (`lib/swayshell/vpn.py:143`). Las claves pasan por una tubería al importador, sin copiar el perfil en un temporal de texto. No se activó una conexión real ni se comprobó política de rutas/DNS de perfiles importados.
+- **SSH:** unidades y acciones están predefinidas; se muestra aviso y se confirma/revalida (`shell/modules/startmenu/maintenance.py:498`, `shell/modules/startmenu/maintenance.py:2479`). No se cambió la configuración del servidor. Una lectura fallida del estado no se interpreta directamente como autorización para activar.
+- **DNS:** `NetworkModel.js:142` restringe DNS personalizado a hasta cuatro direcciones IPv4; `NetworkModel.js:164` valida UUID y construye argv; `NetworkService.qml:89` invoca ruta absoluta. No se encontró inyección. Los campos modificados son IPv4: no se acredita ausencia de DNS IPv6 ni cifrado DNS. Un modo IPv4 no debe presentarse como garantía de privacidad de todo el tráfico.
+- **Instaladores:** distinguir los scripts sin resumen esperado (C01), la comprobación de firma no vinculante (C02) y los artefactos que sí comparan digest (`shell/modules/startmenu/maintenance.py:703`, `shell/modules/startmenu/maintenance.py:730`). No se generaliza un defecto a todos los instaladores.
+- **EXE:** `run-exe.sh:56` valida archivo y extensión, usa arrays y separadores de opción; `run-exe.sh:89` ejecuta el programa con autoridad del usuario. Es ejecución intencional, no aislamiento de aplicaciones desconocidas. Sus registros son privados, con límite de número (`run-exe.sh:15`); no se garantiza que la salida de una aplicación nunca contenga información privada. La extracción de iconos sí tiene namespace sin red, límites y entrada de solo lectura (`exe_thumbnail.py:153`). No se lanzó ningún EXE real.
+- **Limpieza:** `cleanup.py:395` compara plan, identidad, archivos abiertos y contenido del árbol; elimina usando descriptores. `cleanup.py:644` revalida antes de elevar. La retirada de módulos comprueba contención, mantiene bloqueo y restaura el directorio ante errores de publicación (`bin/swayshellctl:747`, `bin/swayshellctl:780`). No hay evidencia de un borrado arbitrario confirmado en estas rutas.
+- **Flujos automatizados:** las acciones están fijadas a SHA; permisos generales de lectura y escritura de resultados de seguridad solo en trabajos de análisis. No se observó evento privilegiado de PR con checkout del código ajeno. La unidad ejecuta `python3 -m unittest`; el análisis semántico declara solo Python y las reglas Python excluyen tests. ShellCheck cubre `scripts/*.sh` y `tests/smoke/*.sh`, pero deja fuera `shell/modules/startmenu/run-exe.sh`. No hay trabajo que monte un compositor y pruebe el bloqueo real. `tests/unit/test_lockscreen.py:279` condiciona pruebas QML a disponer del ejecutable, de modo que un estado verde puede incluir omisiones. No se obtuvo cobertura porcentual ni se consultaron resultados remotos.
+
+## Evidencia reproducible de las pruebas aisladas
+
+P1 — fallo de aplicación; solo repositorios temporales, transporte local sustituido por la infraestructura existente:
+
+```python
+import contextlib, io, sys
+from unittest.mock import patch
+sys.path.insert(0, 'lib')
+from swayshell import shell_update as u
+from tests.unit.test_startmenu_shell_update import ShellUpdateTests
+c = ShellUpdateTests()
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        c.setUp()
+        latest = c.newer_version()
+        with patch.object(u, 'run_cli', side_effect=u.UpdateError('startmenu.shell_update_apply_failed')):
+            status, _, _ = c.run_update('', assume_yes=True)
+        changed = c.git(c.clone, 'rev-parse', 'HEAD') == latest
+    print(status, changed)  # 1 True
+finally:
+    c.doCleanups()
+```
+
+P2 y P3 — decisiones de instaladores; descarga, autorización y ejecución totalmente sustituidas:
+
+```python
+import contextlib, io, runpy, sys
+from types import SimpleNamespace
+from unittest.mock import patch
+sys.path[:0] = ['lib', 'shell/modules/startmenu']
+h = runpy.run_path('shell/modules/startmenu/maintenance.py')
+f = h['install_ai_script']  # P2
+# Para P3 sustituir la asignación anterior por:
+# f = next(v for v in h.values() if callable(v) and hasattr(v, '__code__')
+#          and v.__code__.co_firstlineno == 2172)
+calls = []
+def fake(args, **kw):
+    calls.append(args)
+    out = kw.get('stdout')
+    if hasattr(out, 'write'):
+        out.write(b'#!/bin/sh\nexit 0\n')
+        out.flush()
+    return SimpleNamespace(returncode=1 if '-K' in args else 0,
+                           stdout='', stderr='invalid signature' if '-K' in args else '')
+with patch.dict(f.__globals__, subprocess=SimpleNamespace(run=fake),
+                available=lambda _: True, confirm_ai_install=lambda _: True), \
+        contextlib.redirect_stdout(io.StringIO()):
+    # P3: f(['/usr/bin/true'], 'https://example.invalid/audit.rpm')
+    status = f('audit', ['/usr/bin/true'])
+print(status, calls[-1][0])
+# P2: 0 /usr/bin/bash. P3: 0 /usr/bin/sudo, aun después del retorno 1 de -K.
+```
+
+P4 — validación del manifiesto; no se ejecuta QML:
+
+```python
+import sys, tempfile
+from pathlib import Path
+sys.path.insert(0, 'lib')
+from swayshell.manifest import validate_manifest
+with tempfile.TemporaryDirectory() as tmp:
+    d = Path(tmp) / 'demo'
+    d.mkdir()
+    (d / 'Widget.qml').write_text('import QtQuick\nimport Quickshell.Io\n'
+        'Item { Process { command: ["/usr/bin/true"]; running: true } }')
+    m = dict(schema=1, id='demo', name='Demo', widget='Widget.qml',
+             defaultEnabled=True, defaultSection='left', network=False)
+    print(validate_manifest(m, d)['id'])  # demo
+```
+
+P5 — padres enlazados; se ejecuta solo la función extraída:
+
+```python
+import tempfile, subprocess
+from pathlib import Path
+s = Path('scripts/install.sh').read_text()
+body = s[s.index('ensure_directory() {'):s.index('\nedit_sway() {')]
+with tempfile.TemporaryDirectory() as tmp:
+    d = Path(tmp)
+    (d / 'outside').mkdir()
+    (d / 'config').symlink_to(d / 'outside', target_is_directory=True)
+    subprocess.run(['bash', '-c', body + '\nensure_directory "$1"',
+                    'audit', str(d / 'config' / 'swayshell')], check=True)
+    print((d / 'outside' / 'swayshell').is_dir())  # True
+```
+
+Ejecutar estos bloques desde la raíz mediante `PYTHONDONTWRITEBYTECODE=1 python3 -B`, usando entrada estándar. No requieren red, autorización ni escritura persistente en el proyecto.
+
+## Analizadores y pruebas
+
+| Comando ejecutado | Resultado y alcance |
+| --- | --- |
+| `gitleaks detect --no-banner --redact --source . --log-level warn` | Salida 0, sin hallazgos comunicados. Escaneo del historial local disponible; no acredita historial remoto completo ni ausencia universal de secretos. |
+| `shellcheck -f gcc scripts/*.sh tests/smoke/*.sh` | Salida 0. No cubre por sí mismo el lanzador EXE ubicado fuera de esos patrones. |
+| `shellcheck -f gcc shell/modules/startmenu/run-exe.sh` | Salida 0 en la comprobación adicional local; ese archivo no queda cubierto por el patrón del flujo automatizado actual. |
+| `ruff check --no-cache --select S --exclude tests .` | Salida 0. Respeta supresiones locales; no demuestra seguridad de los comandos admitidos. |
+| `osv-scanner scan --recursive .` | Salida 128: no encontró fuentes de paquetes analizables. **Sin cobertura efectiva de vulnerabilidades de dependencias**; no es un resultado limpio. |
+| `hadolint --version` y búsqueda de archivos de contenedor | Versión 2.16.1 disponible; no hay archivos de contenedor encontrados a los que aplicar reglas. No aplicable, no escaneo aprobado. |
+
+Se ejecutó la selección de regresiones siguiente, con bytecode desactivado:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest \
+  tests.unit.test_startmenu_shell_update tests.unit.test_lockscreen \
+  tests.unit.test_module_cli tests.unit.test_firewall tests.unit.test_vpn \
+  tests.unit.test_startmenu_cleanup tests.unit.test_install \
+  tests.unit.test_install_packages tests.unit.test_exe_thumbnail tests.unit.test_exe_saves
+```
+
+Resultado de esa selección: **229 pruebas, 165,485 segundos, OK, sin omisiones comunicadas**. Incluye las pruebas QML fuera de pantalla disponibles en este entorno. No equivale a la suite completa ni a integración con compositor, autorización, paquetes o red reales. Las cinco pruebas aisladas P1–P5 se ejecutaron además de esta selección.
+
+## Tamaño y propuesta de división
+
+Evidencia: `wc -lc` sobre los cinco archivos indicados; tamaño en bytes, sin inferir tiempos de ejecución.
+El tamaño no es por sí solo una vulnerabilidad. Severidad de mantenibilidad: **baja**; aumenta el coste de revisar límites de confianza y regresiones.
+
+| Archivo:línea | Líneas | Bytes | División pequeña propuesta |
+| --- | ---: | ---: | --- |
+| `shell/modules/startmenu/maintenance.py:1` | 2794 | 123195 | Extraer primero descarga/verificación de artefactos; después operaciones SSH, paquetes y catálogo. Mantener un despachador fino y funciones públicas compatibles. |
+| `shell/modules/startmenu/Panel.qml:1` | 1774 | 88817 | Extraer vistas de categorías y diálogos; conservar estado y navegación en el contenedor. |
+| `bin/swayshellctl:1` | 1043 | 47165 | Separar comandos de módulos y publicación transaccional; dejar parser y despacho en el ejecutable. |
+| `shell/core/FirewallView.qml:1` | 986 | 42928 | Separar edición de reglas, estado y confirmaciones; mantener un único propietario del estado de operación. |
+| `lib/swayshell/firewall.py:1` | 1140 | 42476 | Extraer validadores puros, analizadores por backend y ejecutor privilegiado con argv tipado. |
+
+Corrección propuesta: una extracción por PR, sin cambios funcionales simultáneos, con las regresiones correspondientes. No se recomienda dividir por un límite arbitrario de líneas ni afirmar mejoras de rendimiento sin medición.
+
+## Plan de PRs pequeños
+
+Orden obligatorio: **Seguridad > Estabilidad > Compatibilidad > Mantenibilidad > Rendimiento**.
+
+1. **Seguridad:** bloquear C02 ante verificador ausente, retorno inválido o clave no autorizada; regresión que compruebe ausencia de invocación privilegiada.
+2. **Seguridad:** fijar versión y autenticidad de scripts externos y sustituir la tubería del ejemplo (C01); probar rechazo de contenido alterado y cancelación sin ejecución.
+3. **Seguridad:** retirar excepción `patch` de controles obligatorios (C09); incluir lanzador EXE en ShellCheck y fijar analizador Python (C10).
+4. **Seguridad:** adelantar rechazo de root (C08); probar con intérprete señuelo que no se invoca antes del rechazo.
+5. **Seguridad:** aviso de autoridad real de módulos externos (C05), con aceptación antes de activarlos. Diseño de aislamiento separado solo tras definir una interfaz mínima.
+6. **Seguridad:** política de canal estable y firma de versiones (C03), con regresiones para canal desconocido, firma inválida y revisión distinta de la previsualizada.
+7. **Estabilidad:** transacción de actualización con recuperación (C04); conservar el estado previo y probar fallos de apply y restart. Añadir prueba de concurrencia y bloqueo por checkout en un PR posterior pequeño.
+8. **Estabilidad:** proteger archivos personalizados y acreditar propiedad al migrar/desinstalar (C07); pruebas de nombres coincidentes y contenido modificado.
+9. **Compatibilidad:** definir soporte de padres enlazados y comprobar destino efectivo (C06). Añadir pruebas de escritorio real para bloqueo y documentar alcance IPv4 del selector DNS; no prometer integración que el CI omite.
+10. **Mantenibilidad:** extraer una responsabilidad de cada archivo grande según la tabla, empezando por verificadores y construcción de argv; mantener interfaces y regresiones.
+11. **Rendimiento:** medir latencia de apertura de menús, número de sondas y memoria del QML; optimizar únicamente el cuello de botella medido en otro PR.
+
+Este informe no crea commits, incidencias ni PRs y no cambia código.
