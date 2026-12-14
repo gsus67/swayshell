@@ -178,6 +178,9 @@ interfaz y de la CLI. Puedes cambiar a inglés (`en`) con
 
 ## Módulos externos
 
+Lee la [política de confianza y los riesgos reales](docs/MODULOS-EXTERNOS.md).
+Los externos quedan desactivados hasta autorización explícita del contenido.
+
 Puedes instalar módulos propios o de terceros en
 `${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/modules/<id>` sin tocar los
 módulos incluidos. La CLI valida el manifiesto y sus archivos dentro del
@@ -187,6 +190,7 @@ tareas de ejemplo en [examples/modules/taskbar](examples/modules/taskbar/module.
 
 ```sh
 swayshellctl module install examples/modules/taskbar
+swayshellctl module trust taskbar
 swayshellctl enable taskbar
 swayshellctl module remove taskbar
 ```

@@ -22,7 +22,7 @@ from swayshell.resolve import resolve
 
 class ManifestTests(unittest.TestCase):
     def test_enabled_menu_uses_the_module_hosts(self):
-        manifests, errors = discover(MODULE.parent)
+        manifests, errors = discover(MODULE.parent, official_roots=(MODULE.parent,))
         self.assertEqual(errors, {})
         for settings in ({}, {"show-power": False}, {"show-power": True}):
             with self.subTest(settings=settings):
@@ -34,7 +34,7 @@ class ManifestTests(unittest.TestCase):
                 self.assertEqual(runtime["modules"]["startmenu"]["panel"], (MODULE / "Panel.qml").as_uri())
 
     def test_explicit_power_widget_config_survives_the_disabled_default(self):
-        manifests, errors = discover(MODULE.parent)
+        manifests, errors = discover(MODULE.parent, official_roots=(MODULE.parent,))
         defaults = json.loads((ROOT / "config/config.default.json").read_text())
         for config in (validate_config(defaults), validate_config({})):
             runtime, report = resolve(config, manifests, errors, {})

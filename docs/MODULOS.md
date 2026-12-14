@@ -1,3 +1,5 @@
+Consulta la [política de confianza de módulos externos](MODULOS-EXTERNOS.md) antes de instalarlos.
+
 # Crear un módulo
 
 Crea un directorio `<id>` en `shell/modules/` para distribuir el módulo con la
@@ -46,7 +48,7 @@ instalarlos desde los repositorios oficiales.
 3. Sube el contenido de `saludo/` a un repositorio Git, con `module.json`
    en la raíz.
 4. Instala el módulo usando la URL HTTPS del repositorio. Añade `--enable`
-   para activarlo al terminar.
+   para solicitar autorización explícita y activarlo al terminar.
 
    ```sh
    swayshellctl module install https://github.com/TU_USUARIO/saludo.git --enable
@@ -59,7 +61,8 @@ el ejemplo incluido.
 
 ```sh
 bin/swayshellctl module install examples/modules/taskbar
-bin/swayshellctl enable taskbar
+bin/swayshellctl module trust taskbar
+swayshellctl enable taskbar
 bin/swayshellctl module remove taskbar
 ```
 
@@ -75,9 +78,13 @@ bin/swayshellctl module remove taskbar
   instalado desde Git, o solo el del ID indicado. Muestra el commit anterior
   y el nuevo antes de reemplazar el módulo de forma atómica. Conserva su
   configuración. Los cambios se cargan al aplicar la configuración o al
-  reiniciar la barra.
+  reiniciar la barra. Si cambia el contenido, se revoca la confianza y queda
+  desactivado hasta repetir `module trust <id>` y activarlo.
 - La instalación y la actualización piden confirmación `[S/n]`. Intro
   acepta. Sin terminal, usa `--yes` para aceptar de forma explícita.
+- `module trust <id>` muestra las declaraciones y el SHA-256, advierte del riesgo
+  real y exige escribir el ID. Intro, `--yes` o una entrada sin terminal no
+  autorizan la ejecución. Lee la [política completa](MODULOS-EXTERNOS.md).
 - `module remove <id>` solo elimina módulos locales instalados por el usuario
   (rechaza módulos incluidos en `shell/modules/`), pide confirmación `[S/n]`,
   lo desactiva y limpia sus referencias en la configuración si estaba activo, y
@@ -1001,7 +1008,7 @@ Pendientes del informe de revisión independiente:
   unidad), que puede cortar antes del límite anunciado.
 - **8:** el QML local es código de confianza con acceso a Process, FileView,
   red y los servicios compartidos; `network`, paquetes y `Command` no son
-  un sandbox. No hay aviso adicional de confianza al activar desde la CLI.
+  un sandbox. Los externos requieren `module trust <id>` antes de activarlos.
   Los errores de carga se aíslan; los errores de bindings y bucles que
   bloquean el proceso no. Instala solo módulos de confianza.
 - **9:** cada cambio en la configuración resuelta recrea los widgets de todas las pantallas

@@ -23,7 +23,7 @@ GLOBALS = CLI["main"].__globals__
 
 class LayoutTests(unittest.TestCase):
     def setUp(self):
-        self.modules, self.errors = discover(ROOT / "shell/modules")
+        self.modules, self.errors = discover(ROOT / "shell/modules", official_roots=(ROOT / "shell/modules",))
         self.defaults = validate_config(load_json(ROOT / "config/config.default.json"))
 
     def test_fresh_layout_enables_only_the_requested_controls(self):
@@ -296,7 +296,7 @@ class LayoutTests(unittest.TestCase):
                 return output.getvalue()
 
             with patch.dict(os.environ, env, clear=True), patch.dict(
-                GLOBALS, discover=lambda *_: discover(broken),
+                GLOBALS, discover=lambda *_, **__: discover(broken),
                 revision=lambda *args: None, service_active=lambda: False,
             ):
                 rows = {row["id"]: row for row in json.loads(command("list", "--json"))}
