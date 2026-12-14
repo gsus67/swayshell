@@ -32,6 +32,7 @@ shell/
     Panel.qml
 themes/
   cielo.json
+  eleven.json
   retro-terminal.json
 config/config.default.json
 systemd/swayshell.service
