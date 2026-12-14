@@ -385,6 +385,22 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 else:
                     run.assert_not_called()
 
+    def test_executable_picker_skips_hidden_and_internal_directories(self):
+        select = self.helper["select_executable"]
+        home = Path.home()
+        selected = "Downloads/Example Installer.MSI"
+        with (
+            patch.dict(select.__globals__, {"available": lambda _path: True}),
+            patch("subprocess.run", return_value=SimpleNamespace(returncode=0, stdout=selected + "\0")) as run,
+        ):
+            self.assertEqual(select(), home / selected)
+
+        run.assert_called_once()
+        argv = run.call_args.args[0]
+        self.assertEqual([arg for arg in argv if arg.startswith("--walker=")], ["--walker=file"])
+        self.assertIn("--walker-skip=.git,node_modules,.var,.cache,.local,.config,.steam,.wine,snap,proc", argv)
+        self.assertEqual(run.call_args.kwargs["cwd"], home)
+
     def test_replacing_exe_defaults_requires_confirmation(self):
         configure = self.helper["configure_exe_handler"]
         handler = self.helper["exe_handler"]
