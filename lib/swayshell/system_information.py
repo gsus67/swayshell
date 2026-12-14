@@ -51,7 +51,8 @@ def system_age():
     return t("startmenu.info_unknown")
 
 
-KEY_WIDTH = 22
+# Leave room for the longest translated label in UTF-8 and its padding.
+KEY_WIDTH = 24
 RULE_WIDTH = 52
 
 
