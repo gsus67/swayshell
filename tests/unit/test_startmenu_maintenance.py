@@ -352,10 +352,9 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     self.assertIn(f"{mime}={desktop_id};", existing.read_text())
         self.assertIn("inode/directory=existing.desktop;", existing.read_text())
 
-    def test_umu_install_uses_only_the_confirmed_floating_terminal(self):
+    def test_arch_umu_install_uses_only_the_confirmed_floating_terminal(self):
         main = self.helper["main"]
-        expected = ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", "--repo=fedora,updates",
-                    "--exclude=kernel,kernel-*", "--assumeyes", "install", "--", "umu-launcher"]
+        expected = ["/usr/bin/sudo", "--", "/usr/bin/pacman", "-S", "--noconfirm", "--", "umu-launcher"]
         for entrypoint, foot, answer, should_run in (
             ("run", True, "yes", False), ("run-floating", False, "yes", False),
             ("run-floating", True, "no", False), ("run-floating", True, "yes", True),
@@ -365,7 +364,9 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 patch.dict(main.__globals__, {
                     "available": lambda path: path == "/usr/bin/sudo",
                     "component_available": Mock(side_effect=[False, False, False, True]),
-                    "package_context": lambda _: ("/usr/bin/dnf5", ("fedora", "updates")),
+                    "os_release": lambda: {"ID": "arch"},
+                    "package_context": lambda _: ("/usr/bin/pacman", ("core", "extra")),
+                    "probe": lambda *_args, **_kwargs: "umu-launcher",
                     "has_foot_parent": lambda: foot,
                 }),
                 patch("os.geteuid", return_value=1000),
@@ -376,7 +377,8 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 self.assertEqual(main([entrypoint, "en", "install-component", "umu"]),
                                  0 if entrypoint == "run-floating" and foot else 2)
                 if entrypoint == "run-floating" and foot:
-                    self.assertIn("install -- umu-launcher", output.getvalue())
+                    self.assertIn("-S --noconfirm -- umu-launcher", output.getvalue())
+                    self.assertIn("Verified package repositories", output.getvalue())
                     self.assertIn("umu-launcher", prompt.call_args_list[0].args[0])
                 if should_run:
                     run.assert_called_once_with(expected, check=False)
@@ -1226,6 +1228,11 @@ class ExeLauncherTests(unittest.TestCase):
             [str(self.launcher), str(target)], env=self.env, check=False, timeout=10,
         ).returncode
 
+    def isolate_launcher_path(self):
+        for tool in ("realpath", "mkdir", "chmod", "flock", "date", "mktemp", "ln", "rm"):
+            (self.bin / tool).symlink_to(Path("/usr/bin") / tool)
+        self.env["PATH"] = str(self.bin)
+
     def test_launches_exe_and_msi_with_their_own_directory_and_argv(self):
         for name, prefix, gameid, protonpath in (
             ("game & test.ExE", str(self.home / ".local/share/umu/default"), "umu-default", "GE-Proton"),
@@ -1254,11 +1261,23 @@ class ExeLauncherTests(unittest.TestCase):
         self.assertEqual(argv[0], "--")
         self.assertIn(r"a\\&amp;&lt;b&gt;.exe (exit 23)", argv[2])
 
+    def test_launches_zipapp_when_umu_is_absent_from_path(self):
+        original = self.bin / "umu-run"
+        zipapp = self.home / "umu-run"
+        original.rename(zipapp)
+        self.isolate_launcher_path()
+        script = self.launcher.read_text().replace("/usr/local/bin/umu-run", str(zipapp))
+        self.launcher = self.home / "run-exe.sh"
+        self.launcher.write_text(script)
+        self.launcher.chmod(0o700)
+        target = self.home / "test.exe"
+        target.touch()
+        self.assertEqual(self.launch(target), 0)
+        self.assertEqual(os.fsdecode(self.argv.read_bytes()).split("\0")[-2], str(target))
+
     def test_missing_umu_notifies_and_preserves_unowned_logs_during_pruning(self):
         (self.bin / "umu-run").unlink()
-        for tool in ("realpath", "mkdir", "chmod", "flock", "date", "mktemp", "ln", "rm"):
-            (self.bin / tool).symlink_to(Path("/usr/bin") / tool)
-        self.env["PATH"] = str(self.bin)
+        self.isolate_launcher_path()
         self.cache.mkdir(parents=True)
         for index in range(32):
             (self.cache / f"launch-2000-{index:02d}.log").write_text("swayshell exe log\n")

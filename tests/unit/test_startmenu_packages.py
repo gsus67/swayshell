@@ -1,13 +1,16 @@
 from contextlib import chdir
+import hashlib
 import io
 import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import socket
 import stat
 import struct
 import subprocess
+import tarfile
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -70,6 +73,213 @@ class PackageMenuTests(unittest.TestCase):
         }):
             self.assertEqual(self.helper["package_context"](True), (FEDORA[0], ("renamed",)))
             self.assertEqual(self.helper["package_context"](False), (FEDORA[0], ()))
+
+    def test_fedora_umu_release_requires_verified_download_and_confirmation(self):
+        payload = b"test RPM"
+        digest = hashlib.sha256(payload).hexdigest()
+        file_name = "umu-launcher-1.4.4.fc44.x86_64.rpm"
+        official_url = f"https://github.com/Open-Wine-Components/umu-launcher/releases/download/1.4.4/{file_name}"
+        install = ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", "--repo=fedora,updates",
+                   "--exclude=kernel,kernel-*", "--assumeyes", "install", "--"]
+        cases = (
+            ("verified", 0, payload, "x86_64", "yes", 0, 1, "Downloaded from the project's official releases"),
+            ("bad hash", 0, b"altered", "x86_64", "", 1, 0, "SHA-256 does not match"),
+            ("download failed", 22, payload, "x86_64", "", 22, 0, "Could not download"),
+            ("wrong architecture", 0, payload, "aarch64", "", 1, 0, "RPM metadata does not match"),
+            ("declined", 0, payload, "x86_64", "no", 0, 0, "Downloaded from the project's official releases"),
+            ("replaced", 0, payload, "x86_64", "yes", 1, 0, "This action is unavailable"),
+        )
+        for case, download_code, contents, rpm_arch, answer, result, installs, message in cases:
+            with self.subTest(case=case):
+                rpm = None
+                confirmed = False
+                installed = False
+                processes = []
+
+                def run(args, *, check, **kwargs):
+                    nonlocal rpm, installed
+                    self.assertFalse(check)
+                    processes.append(args[0])
+                    if args[0] == "/usr/bin/curl":
+                        self.assertEqual(args[1], "-q")
+                        self.assertEqual(args[args.index("--proto") + 1], "=https")
+                        self.assertEqual(args[args.index("--proto-redir") + 1], "=https")
+                        self.assertEqual(args[-1], official_url)
+                        download = kwargs["stdout"]
+                        rpm = Path(download.name)
+                        self.assertEqual(rpm.name, file_name)
+                        self.assertEqual(stat.S_IMODE(rpm.parent.stat().st_mode), 0o700)
+                        self.assertEqual(stat.S_IMODE(rpm.stat().st_mode), 0o600)
+                        download.write(contents)
+                        return SimpleNamespace(returncode=download_code)
+                    if args[0] == "/usr/bin/rpm":
+                        fd, = kwargs["pass_fds"]
+                        self.assertEqual(args[-1], f"/proc/self/fd/{fd}")
+                        self.assertEqual(os.pread(fd, len(payload), 0), payload)
+                        return SimpleNamespace(returncode=0, stdout=f"umu-launcher\n1.4.4\n1.20260725.fc44\n{rpm_arch}\n")
+                    self.assertTrue(confirmed)
+                    self.assertEqual(args, [*install, str(rpm)])
+                    self.assertEqual(rpm.read_bytes(), payload)
+                    installed = True
+                    return SimpleNamespace(returncode=0)
+
+                def answer_prompt(prompt=""):
+                    nonlocal confirmed
+                    if not prompt:
+                        return ""
+                    self.assertIn(f"SHA-256 {digest}", output.getvalue())
+                    self.assertNotIn("Verified package repositories", output.getvalue())
+                    if case == "replaced":
+                        rpm.unlink()
+                        rpm.write_bytes(b"replacement")
+                    confirmed = answer == "yes"
+                    return answer
+
+                with patch.dict(self.functions, {
+                    "os_release": lambda: {"ID": "fedora", "VERSION_ID": "44"},
+                    "available": lambda path: not str(path).endswith("/umu-run") or installed,
+                    "package_context": lambda _installing: FEDORA,
+                    "has_foot_parent": lambda: True,
+                    "UMU_RPM_SHA256": {("44", "x86_64"): digest},
+                }), patch("os.uname", return_value=SimpleNamespace(machine="x86_64")), \
+                        patch("os.geteuid", return_value=1000), patch("os.umask", wraps=os.umask) as umask, \
+                        patch("subprocess.run", side_effect=run), patch("builtins.input", side_effect=answer_prompt), \
+                        patch("sys.stdout", new_callable=io.StringIO) as output:
+                    self.assertEqual(self.helper["main"](["run-floating", "en", "install-component", "umu"]),
+                                     result, output.getvalue())
+                    self.assertIn(message, output.getvalue())
+                    umask.assert_any_call(0o077)
+                self.assertEqual(processes.count("/usr/bin/sudo"), installs)
+                if case in {"bad hash", "download failed"}:
+                    self.assertEqual(processes, ["/usr/bin/curl"])
+                self.assertFalse(rpm.parent.exists())
+
+    def test_fedora_umu_zipapp_requires_verified_archive_and_confirmation(self):
+        payload = b"test zipapp"
+
+        def zipapp_bundle(symlink=False):
+            bundle = io.BytesIO()
+            with tarfile.open(fileobj=bundle, mode="w") as archive:
+                member = tarfile.TarInfo("umu/umu-run")
+                if symlink:
+                    member.type = tarfile.SYMTYPE
+                    member.linkname = "/etc/passwd"
+                    archive.addfile(member)
+                else:
+                    member.size = len(payload)
+                    archive.addfile(member, io.BytesIO(payload))
+                alias = tarfile.TarInfo("umu/umu_run.py")
+                alias.type = tarfile.SYMTYPE
+                alias.linkname = "umu-run"
+                archive.addfile(alias)
+            return bundle.getvalue()
+
+        data = zipapp_bundle()
+        digest = hashlib.sha256(data).hexdigest()
+        symlink = zipapp_bundle(symlink=True)
+        for case, contents, expected_digest, download_code, answer, expected, installs, message in (
+            ("45", data, digest, 0, "yes", 0, 1, "Official umu-launcher zipapp"),
+            ("46", data, digest, 0, "yes", 0, 1, "Official umu-launcher zipapp"),
+            ("digest", b"wrong digest", digest, 0, "yes", 1, 0, "SHA-256 does not match"),
+            ("ctime", data, digest, 0, "yes", 1, 0, "SHA-256 does not match"),
+            ("destination", data, digest, 0, "yes", 1, 0, "unavailable"),
+            ("download status", data, digest, 22, "yes", 22, 0, "Could not download"),
+            ("curl missing", data, digest, FileNotFoundError(), "yes", 1, 0, "Could not download"),
+            ("curl exception", data, digest, subprocess.CalledProcessError(22, "curl"),
+             "yes", 22, 0, "Could not download"),
+            ("declined", data, digest, 0, "no", 0, 0, "Official umu-launcher zipapp"),
+            ("symlink", symlink, hashlib.sha256(symlink).hexdigest(), 0, "yes", 1, 0, "archive could not be read"),
+        ):
+            with self.subTest(case=case):
+                version = "46" if case == "46" else "45"
+                installed = False
+                archive_path = None
+                target = str(Path(self.enterContext(tempfile.TemporaryDirectory())) / "umu-run")
+                copy = shutil.copyfileobj
+
+                def copy_payload(source, destination):
+                    if case == "ctime":
+                        archive_path.chmod(0o600)
+                    copy(source, destination)
+
+                def reply(question=""):
+                    if question and case == "destination":
+                        Path(target).write_bytes(b"existing file")
+                    return answer if question else ""
+
+                def run(args, *, check, **kwargs):
+                    nonlocal installed, archive_path
+                    self.assertFalse(check)
+                    if args[0] == "/usr/bin/curl":
+                        self.assertEqual(args[-1], self.functions["UMU_RELEASE_URL"] + "/umu-launcher-1.4.4-zipapp.tar")
+                        for option in ("--proto", "--proto-redir"):
+                            self.assertEqual(args[args.index(option) + 1], "=https")
+                        download = kwargs["stdout"]
+                        archive_path = Path(download.name)
+                        self.assertEqual(stat.S_IMODE(archive_path.parent.stat().st_mode), 0o700)
+                        self.assertEqual(stat.S_IMODE(archive_path.stat().st_mode), 0o600)
+                        if isinstance(download_code, Exception):
+                            raise download_code
+                        download.write(contents)
+                        return SimpleNamespace(returncode=download_code)
+                    self.assertIn(f"Official umu-launcher zipapp, SHA-256 {digest}", output.getvalue())
+                    self.assertIn("Install umu-launcher?", prompt.call_args_list[0].args[0])
+                    self.assertEqual(args[:7], ["/usr/bin/sudo", "--", "/usr/bin/install", "-DT", "-m", "0755", "--"])
+                    self.assertEqual(args[-1], target)
+                    self.assertEqual(Path(args[-2]).read_bytes(), payload)
+                    installed = True
+                    return SimpleNamespace(returncode=0)
+
+                with patch.dict(self.functions, {
+                    "os_release": lambda: {"ID": "fedora", "VERSION_ID": version},
+                    "available": lambda path: path in ("/usr/bin/curl", "/usr/bin/sudo", "/usr/bin/install")
+                    or (installed and path == target),
+                    "has_foot_parent": lambda: True,
+                    "UMU_ZIPAPP": target,
+                    "UMU_ZIPAPP_SHA256": expected_digest,
+                }), patch("shutil.copyfileobj", side_effect=copy_payload), \
+                        patch("os.uname", return_value=SimpleNamespace(machine="x86_64")), \
+                        patch("os.geteuid", return_value=1000), patch("builtins.input", side_effect=reply) as prompt, \
+                        patch("subprocess.run", side_effect=run) as process, \
+                        patch("sys.stdout", new_callable=io.StringIO) as output:
+                    self.assertEqual(self.helper["main"](["run-floating", "en", "install-component", "umu"]),
+                                     expected, output.getvalue())
+                    self.assertIn(message, output.getvalue())
+                self.assertEqual(process.call_count, 1 + installs)
+                self.assertFalse(archive_path.parent.exists())
+                if case == "destination":
+                    self.assertEqual(Path(target).read_bytes(), b"existing file")
+
+    def test_umu_zipapp_install_skips_download_when_destination_already_exists(self):
+        zipapp = Path(self.enterContext(tempfile.TemporaryDirectory())) / "umu-run"
+        zipapp.write_bytes(b"existing file")
+        with patch.dict(self.functions, {"UMU_ZIPAPP": str(zipapp), "available": lambda _path: True}), \
+                patch("subprocess.run") as run, patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(self.helper["install_umu_zipapp"](), 1)
+        run.assert_not_called()
+        self.assertEqual(zipapp.read_bytes(), b"existing file")
+
+    def test_umu_uses_matching_rpm_on_fedora_and_package_manager_on_arch(self):
+        for system, version, expected_tool in (
+            ("fedora", "43", "/usr/bin/rpm"),
+            ("fedora", "44", "/usr/bin/rpm"),
+            ("arch", "", "/usr/bin/pacman"),
+        ):
+            with self.subTest(system=system, version=version), patch.dict(self.functions, {
+                "os_release": lambda: {"ID": system, "VERSION_ID": version},
+                "available": lambda path: not str(path).endswith("/umu-run"),
+                "package_context": lambda _installing: FEDORA if system == "fedora" else ARCH,
+                "probe": lambda *_args, **_kwargs: "umu-launcher",
+            }), patch("os.uname", return_value=SimpleNamespace(machine="x86_64")), \
+                    patch("builtins.input", return_value=""), patch("sys.stdout", new=io.StringIO()), \
+                    patch("subprocess.run", return_value=SimpleNamespace(returncode=22)) as run:
+                self.assertEqual(self.helper["ensure_component"]("umu"), 22)
+                args = run.call_args.args[0]
+                if expected_tool == "/usr/bin/rpm":
+                    self.assertTrue(args[-1].endswith(f".fc{version}.x86_64.rpm"))
+                else:
+                    self.assertEqual(args, ["/usr/bin/sudo", "--", expected_tool, "-S", "--noconfirm",
+                                            "--", "umu-launcher"])
 
     def test_fedora_system_upgrade_excludes_the_mise_copr(self):
         copr = self.functions["MISE_COPR_REPO"]
@@ -1138,7 +1348,7 @@ class PackageMenuTests(unittest.TestCase):
             self.assertEqual(fedora["run-exe"], ([str(HELPER.with_name("run-exe.sh"))], "startmenu.source_umu"))
             self.assertTrue(fedora["proton-ge"][0][-1].endswith(".Proton-GE//stable"))
             context.return_value = ARCH
-            with patch.dict(self.functions, {"available": lambda path: path != "/usr/bin/umu-run"}):
+            with patch.dict(self.functions, {"available": lambda path: not str(path).endswith("/umu-run")}):
                 arch = catalog()
             self.assertTrue(arch["lutris"])
             self.assertTrue(arch["battlenet"])
@@ -1495,6 +1705,87 @@ class PackageMenuTests(unittest.TestCase):
                     names.side_effect = None
                     self.assertEqual(main(["run-floating", "en", action, ""]), 0)
                     run.assert_called_once_with(args, check=False)
+
+    def test_umu_removal_covers_zipapp_and_installed_package_with_one_confirmation(self):
+        zipapp = Path(self.enterContext(tempfile.TemporaryDirectory())) / "umu-run"
+        payload = b"test zipapp"
+        zipapp.write_bytes(payload)
+        zipapp.chmod(0o700)
+        remove_zipapp = ["/usr/bin/sudo", "--", "/usr/bin/rm", "-f", "--", str(zipapp)]
+        remove_package = ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "remove", "--", "umu-launcher"]
+        main = self.helper["main"]
+        with patch.dict(self.functions, {
+            "UMU_ZIPAPP": str(zipapp),
+            "UMU_ZIPAPP_EXECUTABLE_SHA256": hashlib.sha256(payload).hexdigest(),
+            "native_removal": Mock(side_effect=[None, None, remove_package, remove_package]),
+            "has_foot_parent": lambda: True,
+            "available": lambda path: path in ("/usr/bin/sudo", "/usr/bin/rm", str(zipapp)),
+        }), patch("builtins.input", side_effect=["yes", "", "yes", ""]) as prompt, \
+                patch("sys.stdout", new_callable=io.StringIO) as output, \
+                patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+            self.assertEqual(main(["run-floating", "en", "remove-umu-launcher", ""]), 0)
+            run.assert_called_once_with(remove_zipapp, check=False)
+            run.reset_mock()
+            self.assertEqual(main(["run-floating", "en", "remove-umu-launcher", ""]), 0)
+            self.assertEqual([call.args[0] for call in run.call_args_list], [remove_package, remove_zipapp])
+            self.assertIn(" ".join(remove_zipapp), output.getvalue())
+            self.assertIn(" ".join(remove_package), output.getvalue())
+            self.assertEqual(sum(bool(call.args and call.args[0]) for call in prompt.call_args_list), 2)
+
+    def test_umu_removal_ignores_foreign_files_and_symlinks(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        zipapp = directory / "umu-run"
+        foreign = b"unrelated file"
+        zipapp.write_bytes(foreign)
+        official = directory / "official"
+        official.write_bytes(b"test zipapp")
+        with patch.dict(self.functions, {
+            "UMU_ZIPAPP": str(zipapp),
+            "UMU_ZIPAPP_EXECUTABLE_SHA256": hashlib.sha256(official.read_bytes()).hexdigest(),
+            "package_context": lambda _installing: None,
+            "native_removal": lambda _package: None,
+            "flatpak_catalog": lambda _installing: {},
+            "web_app_entries": dict,
+            "gaming_removal": lambda *_args: None,
+            "ai_removal_command": lambda _name: None,
+            "localsend_removal": lambda _scope: None,
+            "removable_modules": lambda _directory: {},
+            "has_foot_parent": lambda: True,
+            "available": lambda _path: True,
+        }), patch("builtins.input", return_value="yes"), patch("os.geteuid", return_value=1000), \
+                patch("sys.stdout", new_callable=io.StringIO), patch("subprocess.run") as run:
+            for target in (None, official):
+                with self.subTest(target=target):
+                    if target:
+                        zipapp.unlink()
+                        zipapp.symlink_to(target)
+                    self.assertFalse(self.helper["removal_inventory"]()["umu_launcher"])
+                    self.assertEqual(self.helper["main"](["run-floating", "en", "remove-umu-launcher", ""]), 1)
+                    run.assert_not_called()
+                    self.assertEqual(zipapp.read_bytes(), official.read_bytes() if target else foreign)
+
+    def test_umu_removal_rechecks_zipapp_after_native_removal(self):
+        zipapp = Path(self.enterContext(tempfile.TemporaryDirectory())) / "umu-run"
+        payload = b"test zipapp"
+        zipapp.write_bytes(payload)
+        remove_package = ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "remove", "--", "umu-launcher"]
+
+        def remove_native(*_args, **_kwargs):
+            zipapp.write_bytes(b"replacement file")
+            return SimpleNamespace(returncode=0)
+
+        with patch.dict(self.functions, {
+            "UMU_ZIPAPP": str(zipapp),
+            "UMU_ZIPAPP_EXECUTABLE_SHA256": hashlib.sha256(payload).hexdigest(),
+            "native_removal": lambda _package: remove_package,
+            "has_foot_parent": lambda: True,
+            "available": lambda _path: True,
+        }), patch("builtins.input", return_value="yes"), patch("os.geteuid", return_value=1000), \
+                patch("sys.stdout", new_callable=io.StringIO), \
+                patch("subprocess.run", side_effect=remove_native) as run:
+            self.assertEqual(self.helper["main"](["run-floating", "en", "remove-umu-launcher", ""]), 1)
+        run.assert_called_once_with(remove_package, check=False)
+        self.assertEqual(zipapp.read_bytes(), b"replacement file")
 
     def test_remove_aur_uses_only_removable_foreign_packages(self):
         foreign = self.helper["foreign_package_names"]

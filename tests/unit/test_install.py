@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # Executables of the base system the installer already requires (systemd, coreutils, util-linux,
 # PAM, bash), so they need no package of their own.
 BASE_SYSTEM = {
-    "bash", "busctl", "env", "find", "flock", "id", "install", "journalctl", "stat", "systemctl",
+    "bash", "busctl", "env", "find", "flock", "id", "install", "journalctl", "rm", "stat", "systemctl",
     "swayshellctl", "systemd-run", "test", "timedatectl", "top", "unix_chkpwd", "uptime",
 }
 # Executables owned by the start menu catalogs (distribution package manager, mise, npm), by the
@@ -235,13 +235,10 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Faltan dependencias obligatorias: foot.", result.stderr)
         self.assertIn("sudo fastfetch fzf", result.stderr)
-        optional = {
-            "wl-copy": "wl-copy (wl-clipboard). Copia los datos de conexión",
-            "qrencode": "qrencode. Genera el código QR",
-            "fwupdmgr": "fwupdmgr (fwupd). Permite actualizar el firmware",
-            "lspci": "lspci (pciutils). Identifica las GPU",
-        }
-        for feature in optional.values():
+        optional = ("wl-copy", "qrencode", "fwupdmgr", "lspci")
+        for feature in ("qrencode + wl-clipboard. Genera el código QR",
+                        "fwupd. Habilita las actualizaciones de firmware",
+                        "pciutils. Identifica las GPU"):
             self.assertIn(feature, result.stderr)
         self.assertFalse(self.cli_link.exists())
         for executable in ("foot", "sudo", "fastfetch", "fzf", *optional):
@@ -249,8 +246,8 @@ class InstallTests(unittest.TestCase):
         result = self.install("--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("Herramientas de terminal que faltan", result.stderr)
-        for executable in optional:
-            self.assertNotIn(executable, result.stderr)
+        for package in ("wl-clipboard", "qrencode", "fwupd", "pciutils"):
+            self.assertNotIn(package, result.stderr)
 
     def test_installer_and_autostart_use_configured_language(self):
         self.config_dir.mkdir(parents=True)
@@ -1223,7 +1220,7 @@ class InstallTests(unittest.TestCase):
                 with self.subTest(executable=name):
                     self.assertIn(key, package_map, "no package for " + name)
 
-    def test_missing_shell_tools_are_offered_with_a_visible_command_and_never_installed_silently(self):
+    def test_missing_shell_tools_are_listed_without_a_command_in_dry_run(self):
         for name in ("bash", "python3", "dirname"):
             (self.tools / name).symlink_to(shutil.which(name))
         self.env["PATH"] = str(self.tools)
@@ -1233,6 +1230,8 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         for name in ("qrencode + wl-clipboard", "NetworkManager + curl + iputils", "pciutils",
                      "fwupd", "power-profiles-daemon", "brightnessctl", "polkit + udev"):
-            self.assertIn(name + " (opcional)", result.stderr)
+            self.assertIn(f"  - {name}.", result.stderr)
+        self.assertNotIn("Comando de instalación", result.stderr)
+        self.assertNotIn("[S/n]", result.stderr)
         self.assertFalse(self.log.exists())
         self.assertFalse(self.cli_link.exists())

@@ -19,6 +19,7 @@ Item {
     required property var runtime
     // Section items by name, exposing hosts() in visual order, plus hidden hosts on request.
     required property var sections
+    property bool vertical: false
     readonly property bool allowed: runtime.bar.dragReorder !== false
     // idle -> pressed -> dragging -> idle; "cancelled" lasts until the button is
     // released after Escape interrupted a drag.
@@ -143,35 +144,40 @@ Item {
             : DragModel.moveArguments(runtime.modules, runtime.layout, sourceId, point);
     }
 
+    function startOf(item): real {
+        const point = mapFromItem(item, 0, 0);
+        return vertical ? point.y : point.x;
+    }
+
     function locate(position): var {
         const grouped = !Theme.flatBar;
         if (wholeGroup && !grouped)
             return null;
-        if (grouped && (position.y <= 0 || position.y >= height))
+        const along = DragModel.dropCoordinate(position, Qt.size(width, height), vertical, grouped);
+        if (along === null)
             return null;
-        const x = position.x;
         const spans = {};
         for (const name of DragModel.sections()) {
             const section = sections[name];
             if (!section)
                 continue;
-            const start = drag.mapFromItem(section, 0, 0).x;
-            spans[name] = {start: start, end: start + section.width};
+            const start = startOf(section);
+            spans[name] = {start: start, end: start + (vertical ? section.height : section.width)};
         }
-        const name = DragModel.sectionAt(x, spans);
+        const name = DragModel.sectionAt(along, spans);
         if (!spans[name])
             return null;
         const slots = sections[name].hosts().map(host => {
-            const slot = {id: host.entry.id, x: drag.mapFromItem(host, 0, 0).x, width: host.width};
+            const slot = {id: host.entry.id, x: startOf(host), width: vertical ? host.height : host.width};
             if (grouped) {
-                slot.islandStart = drag.mapFromItem(host.dragIsland, 0, 0).x;
-                slot.islandEnd = slot.islandStart + host.dragIsland.width;
+                slot.islandStart = startOf(host.dragIsland);
+                slot.islandEnd = slot.islandStart + (vertical ? host.dragIsland.height : host.dragIsland.width);
             }
             return slot;
         });
         const point = wholeGroup
-            ? DragModel.groupDropPoint(name, slots, x, DragModel.groupMembers(runtime.layout, sourceId), spans[name])
-            : DragModel.dropPoint(name, slots, x, sourceId, spans[name], grouped);
+            ? DragModel.groupDropPoint(name, slots, along, DragModel.groupMembers(runtime.layout, sourceId), spans[name])
+            : DragModel.dropPoint(name, slots, along, sourceId, spans[name], grouped);
         const args = moveArguments(point);
         if (!args)
             return wholeGroup ? null : point;
@@ -180,10 +186,10 @@ Item {
         for (const section of Object.values(sections)) {
             for (const host of section.hosts(false)) {
                 if (host.wanted)
-                    widths[host.entry.id] = host.implicitWidth;
+                    widths[host.entry.id] = vertical ? host.implicitHeight : host.implicitWidth;
             }
         }
-        const metrics = {width: width, spacing: Theme.spacing, padding: Theme.barPadding,
+        const metrics = {width: vertical ? height : width, spacing: Theme.spacing, padding: Theme.barPadding,
                          controlSpacing: Theme.barControlSpacing, flat: Theme.flatBar,
                          islandSpacing: Theme.flatBar ? 0 : Theme.barPadding};
         return DragModel.fitsMove(runtime.layout, widths, args, metrics) ? point : null;
@@ -270,9 +276,10 @@ Item {
         anchors.centerIn: parent
         visible: saveError.running
         width: Math.min(parent.width, message.implicitWidth + 2 * Theme.barPadding)
-        height: parent.height
+        height: drag.vertical ? Theme.controlHeight : parent.height
         color: Theme.panelBackground
         radius: Theme.radius
+        Accessible.name: I18n.t("bar.order_failed")
 
         Text {
             id: message
@@ -282,9 +289,9 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             elide: Text.ElideRight
             textFormat: Text.PlainText
-            text: I18n.t("bar.order_failed")
+            text: drag.vertical ? Icons.glyph("warning") : I18n.t("bar.order_failed")
             color: Theme.warning
-            font.family: Theme.barFontFamily
+            font.family: drag.vertical ? Icons.iconFont : Theme.barFontFamily
             font.pixelSize: Theme.barFontSize
         }
     }
@@ -293,10 +300,11 @@ Item {
         id: indicator
 
         visible: drag.dragging && drag.target !== null
-        width: 2
-        height: drag.height
+        width: drag.vertical ? drag.width : 2
+        height: drag.vertical ? 2 : drag.height
         radius: Theme.radius
-        x: drag.target ? Math.max(0, Math.min(drag.width - width, drag.target.edge - width / 2)) : 0
+        x: !drag.vertical && drag.target ? Math.max(0, Math.min(drag.width - width, drag.target.edge - width / 2)) : 0
+        y: drag.vertical && drag.target ? Math.max(0, Math.min(drag.height - height, drag.target.edge - height / 2)) : 0
         color: Theme.barAccent
     }
 
@@ -306,8 +314,10 @@ Item {
         visible: drag.dragging
         width: drag.sourceItem ? drag.sourceItem.width : 0
         height: drag.sourceItem ? drag.sourceItem.height : 0
-        x: Math.max(0, Math.min(drag.width - width, drag.cursor.x - drag.grabOffset.x))
-        y: (drag.height - height) / 2
+        x: drag.vertical ? (drag.width - width) / 2
+            : Math.max(0, Math.min(drag.width - width, drag.cursor.x - drag.grabOffset.x))
+        y: drag.vertical ? Math.max(0, Math.min(drag.height - height, drag.cursor.y - drag.grabOffset.y))
+            : (drag.height - height) / 2
         opacity: 0.7
         radius: Theme.radius
         color: ghostImage.status === Image.Ready ? Theme.clear : Theme.barHover

@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.core
+import "core/BarGeometry.js" as BarGeometry
 import "core/DragModel.js" as DragModel
 import "core/Resolved.js" as Resolved
 
@@ -339,7 +340,9 @@ ShellRoot {
 
             required property var modelData
             readonly property var options: root.runtime.bar
-            readonly property bool onBottom: options.position === "bottom"
+            readonly property string position: options.position
+            readonly property bool vertical: BarGeometry.vertical(position)
+            readonly property real length: vertical ? height : width
             readonly property int outerMargin: Theme.flatBar ? 0 : options.margin
             readonly property int wantedCount: Number(leftSection.wanted) + Number(centerLeftSection.wanted)
                                                + Number(centerSection.wanted) + Number(centerRightSection.wanted)
@@ -355,14 +358,20 @@ ShellRoot {
 
             screen: modelData
             visible: shown
-            anchors { top: !bar.onBottom; bottom: bar.onBottom; left: true; right: true }
-            margins {
-                left: bar.outerMargin
-                right: bar.outerMargin
-                top: bar.onBottom ? 0 : bar.outerMargin
-                bottom: bar.onBottom ? bar.outerMargin : 0
+            anchors {
+                top: bar.vertical || bar.position === "top"
+                bottom: bar.vertical || bar.position === "bottom"
+                left: !bar.vertical || bar.position === "left"
+                right: !bar.vertical || bar.position === "right"
             }
-            implicitHeight: options.height
+            margins {
+                top: bar.anchors.top ? bar.outerMargin : 0
+                bottom: bar.anchors.bottom ? bar.outerMargin : 0
+                left: bar.anchors.left ? bar.outerMargin : 0
+                right: bar.anchors.right ? bar.outerMargin : 0
+            }
+            implicitWidth: vertical ? options.height : 0
+            implicitHeight: vertical ? 0 : options.height
             // Keep an alpha-capable Wayland surface across live style and opacity changes.
             surfaceFormat.opaque: false
             color: Theme.clear
@@ -380,8 +389,7 @@ ShellRoot {
             Section {
                 id: leftSection
 
-                anchors.left: parent.left
-                maxWidth: DragModel.sideLimit(parent.width, Theme.spacing)
+                maxLength: DragModel.sideLimit(bar.length, Theme.spacing)
                 islands: root.runtime.layout.left
                 output: bar.modelData
                 barWindow: bar
@@ -391,9 +399,9 @@ ShellRoot {
             Section {
                 id: centerLeftSection
 
-                readonly property real gap: centerSection.x - leftSection.width
-                x: leftSection.width + (gap - width) / 2
-                maxWidth: DragModel.innerLimit(gap, Theme.spacing)
+                readonly property real gap: centerSection.start - leftSection.length
+                start: leftSection.length + (gap - length) / 2
+                maxLength: DragModel.innerLimit(gap, Theme.spacing)
                 islands: root.runtime.layout["center-left"]
                 output: bar.modelData
                 barWindow: bar
@@ -403,9 +411,9 @@ ShellRoot {
             Section {
                 id: centerSection
 
-                anchors.horizontalCenter: parent.horizontalCenter
+                start: (bar.length - length) / 2
                 // Keep the centred group inside the gap left by the wider side section.
-                maxWidth: DragModel.centerLimit(parent.width, leftSection.width, rightSection.width, Theme.spacing)
+                maxLength: DragModel.centerLimit(bar.length, leftSection.length, rightSection.length, Theme.spacing)
                 islands: root.runtime.layout.center
                 output: bar.modelData
                 barWindow: bar
@@ -415,10 +423,10 @@ ShellRoot {
             Section {
                 id: centerRightSection
 
-                readonly property real centerEnd: centerSection.x + centerSection.width
-                readonly property real gap: rightSection.x - centerEnd
-                x: centerEnd + (gap - width) / 2
-                maxWidth: DragModel.innerLimit(gap, Theme.spacing)
+                readonly property real centerEnd: centerSection.start + centerSection.length
+                readonly property real gap: rightSection.start - centerEnd
+                start: centerEnd + (gap - length) / 2
+                maxLength: DragModel.innerLimit(gap, Theme.spacing)
                 islands: root.runtime.layout["center-right"]
                 output: bar.modelData
                 barWindow: bar
@@ -428,8 +436,8 @@ ShellRoot {
             Section {
                 id: rightSection
 
-                anchors.right: parent.right
-                maxWidth: DragModel.sideLimit(parent.width, Theme.spacing)
+                start: bar.length - length
+                maxLength: DragModel.sideLimit(bar.length, Theme.spacing)
                 islands: root.runtime.layout.right
                 output: bar.modelData
                 barWindow: bar
@@ -440,6 +448,7 @@ ShellRoot {
                 id: barDrag
 
                 runtime: root.runtime
+                vertical: bar.vertical
                 sections: ({left: leftSection, "center-left": centerLeftSection,
                             center: centerSection, "center-right": centerRightSection, right: rightSection})
                 onDragStarted: panelHost.close()
@@ -448,7 +457,7 @@ ShellRoot {
         }
     }
 
-    component Section: Row {
+    component Section: Item {
         id: section
 
         required property var islands
@@ -459,51 +468,69 @@ ShellRoot {
                 ? [islands.reduce((all, group) => all.concat(group), [])] : islands;
             return groups.map(group => group.map(id => root.runtime.modules[id]));
         }
-        readonly property bool wanted: children.some(child => child.wanted === true)
-        // Modules that do not fit in maxWidth are hidden one by one (and their island
-        // with them). Use the fitted widths for geometry even before Row polishes.
-        property real maxWidth: Infinity
+        readonly property bool vertical: barWindow.vertical
+        readonly property var islandItems: (vertical ? islandColumn : islandRow).children
+            .filter(item => item !== islandRepeater).sort((a, b) => a.index - b.index)
+        readonly property bool wanted: hosts(false).some(host => host.wanted)
+        property real start: 0
+        // Use fitted lengths for geometry before the positioner lays out its children.
+        property real maxLength: Infinity
         // BarDrag of the bar window (null: modules are not draggable).
         property var dragController: null
-        width: {
+        readonly property real length: {
             let used = 0;
-            for (let i = 0; i < islandRepeater.count; i++) {
-                const width = islandRepeater.itemAt(i)?.fittingWidth ?? 0;
-                if (width > 0)
-                    used += (used > 0 ? spacing : 0) + width;
+            for (const island of islandItems) {
+                const length = island.fittingLength;
+                if (length > 0)
+                    used += (used > 0 ? spacing : 0) + length;
             }
             return used;
         }
-        height: parent.height
-        spacing: Theme.flatBar ? 0 : Theme.barPadding
+        readonly property real spacing: Theme.flatBar ? 0 : Theme.barPadding
+        x: vertical ? 0 : start
+        y: vertical ? start : 0
+        width: vertical ? barWindow.width : length
+        height: vertical ? length : barWindow.height
         visible: wanted
 
         // Include clipped modules when checking which modules would fit after a move.
         function hosts(visibleOnly = true) {
             let found = [];
-            for (let i = 0; i < islandRepeater.count; i++) {
-                const island = islandRepeater.itemAt(i);
-                if (island && (!visibleOnly || island.visible))
+            for (const island of islandItems) {
+                if (!visibleOnly || island.visible)
                     found = found.concat(island.hosts(visibleOnly));
             }
             return found;
         }
 
-        // Intent width of the islands before islandIndex, separated by the section spacing.
-        function widthBefore(islandIndex) {
+        // Intent length of the preceding islands, including section spacing.
+        function lengthBefore(islandIndex) {
             let used = 0;
-            for (let i = 0; i < islandIndex && i < islandRepeater.count; i++) {
-                const width = islandRepeater.itemAt(i)?.intentWidth ?? 0;
-                if (width <= 0)
+            for (const island of islandItems) {
+                if (island.index >= islandIndex)
+                    break;
+                const length = island.intentLength;
+                if (length <= 0)
                     continue;
-                used += (used > 0 ? spacing : 0) + width;
+                used += (used > 0 ? spacing : 0) + length;
             }
             return used;
+        }
+
+        Row {
+            id: islandRow
+            spacing: section.spacing
+        }
+
+        Column {
+            id: islandColumn
+            spacing: section.spacing
         }
 
         Repeater {
             id: islandRepeater
 
+            parent: section.vertical ? islandColumn : islandRow
             model: section.entries
 
             Rectangle {
@@ -511,50 +538,46 @@ ShellRoot {
 
                 required property var modelData
                 required property int index
-                readonly property bool wanted: controls.children.some(child => child.wanted === true)
+                readonly property var moduleItems: (section.vertical ? controlsColumn : controlsRow).children
+                    .filter(item => item !== moduleRepeater).sort((a, b) => a.index - b.index)
+                readonly property bool wanted: hosts(false).some(host => host.wanted)
                 // The island shows while at least one of its modules fits; modules are
                 // trimmed one by one (ModuleHost.fits), so a lone module that does not
                 // fit hides its island instead of overlapping the neighbouring sections.
-                readonly property real fittingWidth: {
-                    for (let i = moduleRepeater.count - 1; i >= 0; i--) {
-                        const item = moduleRepeater.itemAt(i);
-                        if (item && item.wanted && item.fits)
-                            return widthThrough(i);
+                readonly property real fittingLength: {
+                    const items = moduleItems;
+                    for (let i = items.length - 1; i >= 0; i--) {
+                        if (items[i].wanted && items[i].fits)
+                            return lengthThrough(items[i].index);
                     }
                     return 0;
                 }
-                readonly property bool fits: fittingWidth > 0
+                readonly property bool fits: fittingLength > 0
                 function hosts(visibleOnly) {
-                    const found = [];
-                    for (let i = 0; i < moduleRepeater.count; i++) {
-                        const item = moduleRepeater.itemAt(i);
-                        if (item && (!visibleOnly || item.visible))
-                            found.push(item);
-                    }
-                    return found;
+                    return moduleItems.filter(item => !visibleOnly || item.visible);
                 }
 
-                // Width the island would have with its wanted modules up to `last`,
-                // from intent (implicitWidth), never from visibility, so trimming a
-                // module cannot feed back into its own test. 0 when none is wanted.
-                readonly property real intentWidth: widthThrough(moduleRepeater.count - 1)
+                // Measure the prefix from implicit sizes so clipping a module
+                // cannot feed back into the calculation.
+                readonly property real intentLength: lengthThrough(Infinity)
 
-                function widthThrough(last) {
+                function lengthThrough(last) {
                     let used = 0;
                     let any = false;
-                    // count makes the binding re-run as sibling delegates appear.
-                    for (let i = 0; i <= last && i < moduleRepeater.count; i++) {
-                        const item = moduleRepeater.itemAt(i);
-                        if (!item || !item.wanted)
+                    for (const item of moduleItems) {
+                        if (item.index > last)
+                            break;
+                        if (!item.wanted)
                             continue;
-                        used += (any ? controls.spacing : 0) + item.implicitWidth;
+                        used += (any ? Theme.barControlSpacing : 0)
+                            + (section.vertical ? item.implicitHeight : item.implicitWidth);
                         any = true;
                     }
                     return any ? used + 2 * Theme.barPadding : 0;
                 }
 
-                implicitWidth: fittingWidth
-                height: section.height
+                width: section.vertical ? section.width : fittingLength
+                height: section.vertical ? fittingLength : section.height
                 visible: wanted && fits
                 radius: Theme.barRadius
                 color: Theme.flatBar ? Theme.clear : Theme.barBackground
@@ -566,9 +589,10 @@ ShellRoot {
 
                     Item {
                         required property int index
-                        x: index === 0 ? 0 : island.width - width
-                        width: Theme.barPadding
-                        height: island.height
+                        x: section.vertical || index === 0 ? 0 : island.width - width
+                        y: !section.vertical || index === 0 ? 0 : island.height - height
+                        width: section.vertical ? island.width : Theme.barPadding
+                        height: section.vertical ? Theme.barPadding : island.height
 
                         DragSource {
                             controller: section.dragController
@@ -583,69 +607,80 @@ ShellRoot {
                 }
 
                 Row {
-                    id: controls
+                    id: controlsRow
 
                     x: Theme.barPadding
                     height: parent.height
                     spacing: Theme.barControlSpacing
+                }
 
-                    Repeater {
-                        id: moduleRepeater
+                Column {
+                    id: controlsColumn
 
-                        model: island.modelData
+                    y: Theme.barPadding
+                    width: island.width
+                    spacing: Theme.barControlSpacing
+                }
 
-                        ModuleHost {
-                            id: module
+                Repeater {
+                    id: moduleRepeater
 
-                            required property var modelData
-                            required property int index
-                            readonly property Item dragIsland: island
-                            // Cumulative intent width of the islands before this one plus the
-                            // modules of this island up to this one must fit in maxWidth. No
-                            // module is exempt: if even the first does not fit it is hidden.
-                            readonly property bool fits: {
-                                if (!module.wanted)
-                                    return false;
-                                const own = island.widthThrough(module.index);
-                                const before = section.widthBefore(island.index);
-                                return before + (before > 0 ? section.spacing : 0) + own <= section.maxWidth;
-                            }
+                    parent: section.vertical ? controlsColumn : controlsRow
+                    model: island.modelData
 
-                            visible: wanted && fits
-                            // Controls are a little shorter than the island: breathing room, not a slab.
-                            height: Math.min(controls.height, Theme.controlHeight)
-                            anchors.verticalCenter: parent && parent === controls ? parent.verticalCenter : undefined
-                            entry: modelData
-                            screen: section.output
-                            services: root.services
-                            suppressClick: section.dragController !== null && section.dragController.suppressClick
+                    ModuleHost {
+                        id: module
 
-                            DragSource {
-                                controller: section.dragController
-                                moduleId: module.entry.id
-                            }
+                        required property var modelData
+                        required property int index
+                        readonly property Item dragIsland: island
+                        // Cumulative length of preceding islands and modules must fit. No
+                        // module is exempt: if even the first does not fit it is hidden.
+                        readonly property bool fits: {
+                            if (!module.wanted)
+                                return false;
+                            const own = island.lengthThrough(module.index);
+                            const before = section.lengthBefore(island.index);
+                            return before + (before > 0 ? section.spacing : 0) + own <= section.maxLength;
+                        }
 
-                            onPanelRequested: {
-                                // A drag (or the click that ends one) must not open the panel.
-                                if (module.suppressClick)
-                                    return;
-                                const center = module.mapToItem(null, module.width / 2, 0).x;
-                                const margin = section.barWindow.outerMargin;
-                                const edge = section.barWindow.height + margin + Theme.panelGap;
-                                panelHost.toggle(
-                                    module.entry, module.screen, center + margin,
-                                    section.barWindow.onBottom ? module.screen.height - edge : edge,
-                                    section.barWindow.onBottom
-                                );
-                            }
+                        visible: wanted && fits
+                        // Controls are a little shorter than the island: breathing room, not a slab.
+                        vertical: section.vertical
+                        width: vertical ? controlsColumn.width : implicitWidth
+                        height: vertical ? implicitHeight : Math.min(controlsRow.height, Theme.controlHeight)
+                        anchors.verticalCenter: parent && parent === controlsRow ? parent.verticalCenter : undefined
+                        entry: modelData
+                        screen: section.output
+                        services: root.services
+                        suppressClick: section.dragController !== null && section.dragController.suppressClick
 
-                            Connections {
-                                target: root
+                        DragSource {
+                            controller: section.dragController
+                            moduleId: module.entry.id
+                        }
 
-                                function onPanelRequested(moduleId, output) {
-                                    if (module.entry.id === moduleId && module.screen.name === output)
-                                        module.openPanel();
-                                }
+                        onPanelRequested: {
+                            // A drag (or the click that ends one) must not open the panel.
+                            if (module.suppressClick)
+                                return;
+                            const bar = section.barWindow;
+                            const center = module.mapToItem(null, module.width / 2, module.height / 2);
+                            const along = (bar.vertical ? center.y : center.x) + bar.outerMargin;
+                            const thickness = bar.vertical ? bar.width : bar.height;
+                            const extent = bar.vertical ? module.screen.width : module.screen.height;
+                            const inset = thickness + bar.outerMargin + Theme.panelGap;
+                            const trailing = bar.position === "right" || bar.position === "bottom";
+                            panelHost.toggle(module.entry, module.screen, along,
+                                             trailing ? extent - inset : inset, bar.position);
+                        }
+
+                        Connections {
+                            target: root
+
+                            function onPanelRequested(moduleId, output) {
+                                if (module.entry.id === moduleId && module.screen.name === output)
+                                    module.openPanel();
                             }
                         }
                     }

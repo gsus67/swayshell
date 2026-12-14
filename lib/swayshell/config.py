@@ -36,7 +36,9 @@ BUNDLED_THEMES_DIR = Path(__file__).resolve().parents[2] / "themes"
 PALETTE_COLOR_KEYS = ("base", "surface", "text", "muted", "accent", "warning", "critical")
 APPEARANCE_KEYS = ("panelMode", "accent", "theme", "theme.source", "style", "background.mode",
                    "background.color", "background.transparency", "panels.background.mode",
-                   "panels.background.transparency", "panels.startMenuPosition", "groups", "iconFont", "font")
+                   "panels.background.transparency", "panels.startMenuPosition", "groups", "iconFont", "font",
+                   "position")
+BAR_POSITIONS = ("top", "right", "bottom", "left")
 PANEL_MODES = ("dark", "light")
 BACKGROUND_MODES = ("solid", "glass", "transparent")
 BACKGROUND_CHOICES = ("auto", *BACKGROUND_MODES)
@@ -451,6 +453,7 @@ def change_appearance(raw, fields, *, named_accents=None):
         if (key in seen or key not in APPEARANCE_KEYS
                 or (key == "panelMode" and value not in ("auto", *PANEL_MODES))
                 or (key == "panels.startMenuPosition" and value not in ("button", "center"))
+                or (key == "position" and value not in BAR_POSITIONS)
                 or (key == "accent" and not valid_accent(value, named_accents))
                 or (key == "theme" and not valid_theme_name(value))
                 or (key == "style" and value not in ("auto", *THEME_BAR_STYLES))):
@@ -579,7 +582,7 @@ def validate_config(data, defaults=None, *, named_accents=None):
     if ("layout" in data or section_layout) and "groups" not in requested_bar:
         bar.pop("groups", None)
     bar.update(requested_bar)
-    if bar["position"] not in ("top", "bottom"):
+    if bar["position"] not in BAR_POSITIONS:
         raise ConfigError(t("config.bar_position"))
     if not isinstance(bar["look"], str):
         raise ConfigError(t("config.bar_look"))

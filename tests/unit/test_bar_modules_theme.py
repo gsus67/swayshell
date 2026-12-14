@@ -38,6 +38,7 @@ class BarModulesThemeTests(unittest.TestCase):
                 (root / name).symlink_to(ROOT / name, target_is_directory=True)
             # The offscreen platform cannot create layer-shell windows.
             host = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
+            host = host.replace('import "BarGeometry.js"', 'import "core/BarGeometry.js"')
             host = host[:host.index("    // The blur surface")] + "}\n"
             host = host.replace("import Quickshell.Wayland\n", "")
             host = host.replace("PanelWindow {", "FloatingWindow {")
@@ -192,7 +193,7 @@ ShellRoot {
                     Theme.themeName = "retro-terminal";
                     Theme.panelMode = "dark";
                     Theme.background = {mode: "solid", color: "auto"};
-                    panels.toggle(root.entry(root.modules[index]), Quickshell.screens[0], 250, 28, false);
+                    panels.toggle(root.entry(root.modules[index]), Quickshell.screens[0], 250, 28, "top");
                 } else if (!panels.isOpen) {
                     return;
                 } else if (step === 1) {
