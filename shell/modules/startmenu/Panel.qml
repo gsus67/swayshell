@@ -155,7 +155,7 @@ FocusScope {
         "appearance-fonts": "appearance", style: "appearance-bar", bgmode: "appearance-bar",
         "panel-bgmode": "appearance-panels", "panel-mode": "appearance-panels",
         themes: "appearance-theme", accents: "appearance-theme",
-        "shell-font": "appearance-fonts", "menu-position": "appearance"
+        "shell-font": "appearance-fonts", "bar-position": "appearance-bar", "menu-position": "appearance-bar"
     })
     readonly property var fontFamilies: Icons.families.filter(family => family !== "auto" && Resolved.fontName(family))
     readonly property var backgroundModes: ["auto", "transparent", "glass", "solid"]
@@ -167,6 +167,7 @@ FocusScope {
         "panel-bgmode": {key: "panels.background.mode", icon: "background-mode", options: backgroundModes},
         "panel-mode": {key: "panelMode", icon: "nightlight", options: ["auto", "dark", "light"]},
         "shell-font": {key: "font", icon: "font", options: fontOptions(Theme.configuredFont, fontFamilies)},
+        "bar-position": {key: "position", icon: "bar-style", options: Resolved.barPositions()},
         "menu-position": {key: "panels.startMenuPosition", icon: "apps", options: ["button", "center"]}
     })
     readonly property var optionPages: Object.keys(choices).reduce((all, id) => {
@@ -328,12 +329,13 @@ FocusScope {
             item("appearance-panels", "startmenu.appearance_panels", "background-mode", "Panels", true),
             item("appearance-theme", "startmenu.theme", "appearance", "Theme", true),
             item("appearance-fonts", "startmenu.appearance_fonts", "font", "Fonts", true),
-            item("menu-position", "startmenu.menu_position", "apps", "Start menu position", true),
             item("wallpapers", "wallpaper.title", "wallpaper", "Wallpapers Backgrounds", true)
         ],
         "appearance-bar": [
             item("style", "startmenu.bar_style", "bar-style", "Bar style flat pills", true),
-            item("bgmode", "startmenu.background_mode", "background-mode", "Bar transparency glass solid", true)
+            item("bgmode", "startmenu.background_mode", "background-mode", "Bar transparency glass solid", true),
+            item("bar-position", "startmenu.bar_position", "bar-style", "Bar position", true),
+            item("menu-position", "startmenu.menu_position", "apps", "Start menu position", true)
         ],
         "appearance-panels": [
             item("panel-bgmode", "startmenu.panel_background_mode", "background-mode", "Panel transparency glass solid", true),
@@ -678,6 +680,7 @@ FocusScope {
         return ({style: configuration.data?.barStyleChoice ?? bar?.style ?? "auto", bgmode: bar?.background?.mode ?? "auto",
             "panel-mode": Theme.panelMode, "panel-bgmode": Theme.panelBackgroundMode,
             "shell-font": Theme.configuredFont || "auto",
+            "bar-position": bar?.position ?? "top",
             "menu-position": configuration.data?.panels?.startMenuPosition ?? "button"})[level] ?? "";
     }
 

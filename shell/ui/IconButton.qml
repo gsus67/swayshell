@@ -5,6 +5,7 @@ Rectangle {
     id: button
 
     property string label: ""
+    property bool elideLabel: false
     property string icon: ""
     property url iconSource: ""
     property string iconTone: ""
@@ -89,6 +90,10 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             text: Theme.plainText(button.label, 80)
             textFormat: Text.PlainText
+            width: button.elideLabel
+                ? Math.min(implicitWidth, Math.max(0, button.width - button.iconWidth - captionRow.spacing))
+                : implicitWidth
+            elide: button.elideLabel ? Text.ElideRight : Text.ElideNone
             color: button.highlighted && !button.flatControl
                 ? (button.compact ? Theme.accentText : Theme.controlAccentText(button))
                 : button.urgent ? Theme.warning : button.contentColor

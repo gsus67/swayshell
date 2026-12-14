@@ -293,11 +293,20 @@ class ResolvedTests(unittest.TestCase):
     def test_invalid_state_or_bar_is_rejected(self):
         for value in (None, [], {}, {"version": 1}):
             self.assertIsNone(self.sanitize(value))
-        for bar in ([], "top", {"position": "left"},
+        for bar in ([], "top", {**self.candidate()["bar"], "position": "diagonal"},
                     {"position": "top", "height": "34", "margin": 8}):
             value = self.candidate()
             value["bar"] = bar
             self.assertIsNone(self.sanitize(value))
+
+    def test_bar_accepts_each_edge(self):
+        for position in ("top", "right", "bottom", "left"):
+            with self.subTest(position=position):
+                value = self.candidate()
+                value["bar"]["position"] = position
+                actual = self.sanitize(value)
+                self.assertIsNotNone(actual)
+                self.assertEqual(actual["bar"]["position"], position)
 
     def test_malformed_modules_are_discarded(self):
         for entry in (None, [], {}, {"id": "other", "widget": "file:///Widget.qml"}):

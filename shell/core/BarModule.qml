@@ -13,6 +13,7 @@ Item {
     property string icon: ""
     // The host enables the standard label for built-in modules that display values.
     property bool showText: false
+    property bool vertical: false
     property string text: ""
     property string tooltip: ""
     property color contentColor: Theme.barForeground
@@ -34,7 +35,8 @@ Item {
         radius: Theme.controlRadius
         visible: module.hasContent
         icon: module.icon
-        label: module.showText ? module.text : ""
+        label: module.showText && (!module.vertical || module.icon === "") ? module.text : ""
+        elideLabel: module.vertical
         contentColor: module.contentColor
         description: module.tooltip
         interactive: module.hasPanel
