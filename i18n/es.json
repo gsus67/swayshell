@@ -1,4 +1,8 @@
 {
+  "install.invalid_home": "HOME debe ser una ruta absoluta distinta de /.",
+  "install.invalid_destination": "Destino no válido: {path}",
+  "install.destination_outside_home": "Destino fuera de HOME: {path} -> {resolved}",
+  "install.destination_resolved": "Destino: {path} -> {resolved}",
   "module.tasks.name": "Barra de tareas",
   "taskbar.pin_hint": "Clic central: cerrar · Clic derecho: anclar",
   "taskbar.unpin_hint": "Clic central: cerrar · Clic derecho: desanclar",

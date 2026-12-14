@@ -25,6 +25,12 @@ message() {
             install.package_command) printf 'Comando de instalación:\n' ;;
             install.package_terminal_title) printf 'Instalar · swayshell\n' ;;
             install.package_manager_missing) printf 'Instala las dependencias desde los repositorios oficiales del sistema.\n' ;;
+            install.invalid_home)
+                case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
+                    en|en[_-]*|en.*) printf 'HOME must be an absolute path other than /.\n' ;;
+                    *) printf 'HOME debe ser una ruta absoluta distinta de /.\n' ;;
+                esac
+                ;;
             install.fedora_key_missing)
                 case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
                     en|en[_-]*|en.*) printf 'The Fedora package signature key was not found. Check the fedora-gpg-keys package.\n' ;;
@@ -88,6 +94,53 @@ for argument in "$@"; do
             ;;
     esac
 done
+
+# Resolve existing parents as well as missing tails before any user-file writes.
+# Internal configuration links remain supported; managed app/CLI links are checked separately.
+check_destinations() {
+    if [[ ${HOME:-} != /* || ${HOME:-} =~ ^/+$ ]]; then fail install.invalid_home; fi
+    [[ -n $translator ]] || return 0
+    "$translator" -I -B - "$root/lib" <<'DESTINATIONS'
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from swayshell.config import configured_language
+from swayshell.i18n import t, using_language
+
+def translated(key, **fields):
+    with using_language(configured_language()):
+        return t(key, **fields)
+home = Path(os.environ.get("HOME", ""))
+if not home.is_absolute() or home.resolve() == Path("/"):
+    raise SystemExit(translated("install.invalid_home"))
+home = home.resolve()
+def xdg(name, fallback):
+    value = Path(os.environ.get(name) or str(home / fallback))
+    return value if value.is_absolute() else home / fallback
+
+config = xdg("XDG_CONFIG_HOME", ".config")
+state = xdg("XDG_STATE_HOME", ".local/state")
+cache = xdg("XDG_CACHE_HOME", ".cache")
+paths = [config, config / "swayshell", config / "swayshell/modules",
+         config / "systemd/user", config / "sway/config", config / "foot/foot.ini",
+         config / "foot/swayshell-theme.ini", config / "sway-bar", home / ".local/bin",
+         state / "swayshell", cache / "swayshell", home / ".sway/config"]
+paths += [home / name for name in (".bash_profile", ".bash_login", ".profile", ".zprofile")]
+paths.append(Path(os.environ.get("ZDOTDIR") or str(home)) / ".zprofile")
+for path in paths:
+    try:
+        resolved = path.resolve()
+    except (OSError, RuntimeError) as error:
+        raise SystemExit(translated("install.invalid_destination", path=path)) from error
+    if not resolved.is_relative_to(home):
+        raise SystemExit(translated("install.destination_outside_home", path=path, resolved=resolved))
+    if path != resolved:
+        print(translated("install.destination_resolved", path=path, resolved=resolved))
+DESTINATIONS
+}
+check_destinations
 
 has_command() {
     type -P "$1" >/dev/null
@@ -368,7 +421,8 @@ if ! has_command systemctl; then fail install.missing_dependencies dependencies=
 if $uninstall; then
     if [[ -z $translator ]]; then fail install.python_required; fi
 else
-    required=(quickshell sway swaybg foot git python3)
+    required=(quickshell sway swaybg foot python3)
+    if [[ -e $root/.git ]]; then required+=(git); fi
     if has_command rpm && [[ $(rpm -E %fedora 2>/dev/null) =~ ^[0-9]+$ ]]; then
         required+=(python3-gobject-base glib2)
     fi
@@ -403,6 +457,8 @@ else
         fi
     fi
     if [[ -z $translator ]]; then exit 0; fi
+
+    check_destinations
 
     # Keep the dry-run summary of tools used by the terminal and its pickers.
     if $dry_run; then
@@ -534,6 +590,7 @@ matches_previous_unit() {
 }
 
 ensure_directory() {
+    check_destinations
     if [[ ! -d $1 ]]; then
         ensure_directory "$(dirname -- "$1")"
         install -d -m 700 -- "$1"
