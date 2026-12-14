@@ -3,6 +3,7 @@
   "lang": "es",
   "theme": {"source": "swayshell", "name": "retro-terminal"},
   "panels": {"background": {"mode": "auto"}, "startMenuPosition": "button"},
+  "idle": {"screenOff": 10},
   "bar": {
     "position": "top",
     "height": 26,

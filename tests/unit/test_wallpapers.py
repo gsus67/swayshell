@@ -1,5 +1,8 @@
+import json
 import os
 from pathlib import Path
+import shlex
+import signal
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -38,6 +41,53 @@ class WallpaperTests(unittest.TestCase):
         self.sway_config.write_bytes(self.original_sway)
         self.lock_config.write_bytes(self.original_lock)
         self.lock_config.chmod(0o644)
+        self.xdg = self.base / "xdg config"
+        self.xdg.mkdir()
+        environment = patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.xdg)})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    @staticmethod
+    def expected_listener(screen_off):
+        """Managed swayidle directive for a screen-off delay in minutes."""
+        lock = shlex.quote(bg.lock_listener_command())
+        power_on = shlex.quote('/usr/bin/swaymsg "output * power on"')
+        line = f"exec /usr/bin/swayidle -w lock {lock}"
+        if screen_off:
+            power_off = shlex.quote('/usr/bin/swaymsg "output * power off"')
+            line += f" timeout {screen_off * 60} {power_off} resume {power_on}"
+        return os.fsencode(line + f" unlock {power_on}")
+
+    def write_screen_off(self, minutes):
+        directory = self.xdg / "swayshell"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "config.json").write_text(
+            json.dumps({"idle": {"screenOff": minutes}}), encoding="utf-8")
+
+    def refresh(self, value):
+        """Run refresh_listener on the temporary Sway config with the live tools mocked."""
+        lock = bg.lock_listener_command()
+        variants = bg.managed_variants("/usr/bin/swayidle", lock, "/usr/bin/swaymsg")
+        environment = {"XDG_CONFIG_HOME": str(self.home / ".config"),
+                       "XDG_STATE_HOME": str(self.base / "state")}
+        with patch.dict(os.environ, environment), \
+                patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}"), \
+                patch("swayshell.wallpapers.stop_managed_listener", return_value=[]) as stop, \
+                patch("swayshell.wallpapers.apply_live", return_value=True) as live:
+            result = bg.refresh_listener(value, home=self.home)
+        return result, stop, live, variants
+
+    def seed_listener(self, screen_off):
+        self.sway_config.write_bytes(
+            self.original_sway.replace(END, self.expected_listener(screen_off) + b"\n" + END))
+
+    @staticmethod
+    def write_process(proc, pid, argv, uid=None):
+        directory = proc / str(pid)
+        directory.mkdir(parents=True)
+        (directory / "cmdline").write_bytes(b"".join(os.fsencode(argument) + b"\0" for argument in argv))
+        owner = os.geteuid() if uid is None else uid
+        (directory / "status").write_text(f"Name:\tswayidle\nUid:\t{owner}\t{owner}\t{owner}\t{owner}\n")
 
     def image(self, name, content=None):
         path = self.home / name
@@ -304,13 +354,19 @@ class WallpaperTests(unittest.TestCase):
 
     @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
     def test_wallpapers_adds_one_listener_and_tolerates_missing_block_for_lock_only(self, _):
+        # The delay is the one decided in the code (10 minutes → timeout 600).
+        line = self.expected_listener(10)
+        self.assertIn(b" timeout 600 ", line)
         self.assertEqual(self.change("apply", "lock", "solid", "#112233"), "wallpaper.saved")
         updated = self.sway_config.read_bytes()
-        line = bg.listener_line("/usr/bin/swayidle", bg.lock_listener_command())
         self.assertIn(line + b"\n" + END, updated)
         self.assertEqual(preserved_wallpaper_lines(updated), [bg.IDLE_MARKER, line])
+        self.assertEqual(updated.count(bg.IDLE_MARKER), 1)
+        self.assertEqual(updated.count(line), 1)
         self.change("apply", "lock", "solid", "#223344")
         self.assertEqual(self.sway_config.read_bytes(), updated)
+        self.assertEqual(self.sway_config.read_bytes().count(bg.IDLE_MARKER), 1)
+        self.assertEqual(self.sway_config.read_bytes().count(line), 1)
         unmanaged = b"# unmanaged Sway configuration\n"
         self.sway_config.write_bytes(unmanaged)
         self.assertEqual(self.change("apply", "lock", "solid", "#334455"), "wallpaper.saved")
@@ -320,6 +376,194 @@ class WallpaperTests(unittest.TestCase):
         self.sway_config.unlink()
         self.assertEqual(self.change("apply", "lock", "solid", "#445566"), "wallpaper.saved")
         self.assertFalse(self.sway_config.exists())
+
+    @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
+    def test_listener_line_without_screen_off_keeps_lock_and_unlock_only(self, _):
+        line = self.expected_listener(0)
+        self.assertNotIn(b" timeout ", line)
+        self.assertNotIn(b" resume ", line)
+        self.assertIn(b" unlock ", line)
+        for value in (0, "never"):
+            with self.subTest(value=value):
+                self.assertEqual(bg.listener_line(
+                    "/usr/bin/swayidle", bg.lock_listener_command(),
+                    screen_off=value, swaymsg="/usr/bin/swaymsg"), line)
+        self.assertEqual(bg.listener_lines(self.original_sway, screen_off=0), [bg.IDLE_MARKER, line])
+        self.write_screen_off(0)
+        self.assertEqual(self.change("apply", "lock", "solid", "#112233"), "wallpaper.saved")
+        self.assertEqual(preserved_wallpaper_lines(self.sway_config.read_bytes()), [bg.IDLE_MARKER, line])
+
+    @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
+    def test_listener_line_timeout_resume_and_unlock_follow_each_delay(self, _):
+        for minutes in (1, 5, 10, 15, 30):
+            with self.subTest(minutes=minutes):
+                line = self.expected_listener(minutes)
+                self.assertIn(f" timeout {minutes * 60} ".encode(), line)
+                self.assertEqual(bg.listener_line(
+                    "/usr/bin/swayidle", bg.lock_listener_command(),
+                    screen_off=minutes, swaymsg="/usr/bin/swaymsg"), line)
+                self.assertEqual(bg.listener_lines(self.original_sway, screen_off=minutes),
+                                 [bg.IDLE_MARKER, line])
+                self.write_screen_off(minutes)
+                self.assertEqual(self.change("apply", "lock", "solid", "#112233"), "wallpaper.saved")
+                self.assertEqual(preserved_wallpaper_lines(self.sway_config.read_bytes()),
+                                 [bg.IDLE_MARKER, line])
+                self.sway_config.write_bytes(self.original_sway)
+
+    @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
+    def test_refresh_listener_applies_delay_changes_to_the_running_session(self, _):
+        self.seed_listener(10)
+        result, stop, live, variants = self.refresh("5")
+        self.assertTrue(result)
+        updated = self.sway_config.read_bytes()
+        self.assertIn(self.expected_listener(5) + b"\n", updated)
+        self.assertNotIn(b" timeout 600 ", updated)
+        self.assertEqual(updated.count(bg.IDLE_MARKER), 1)
+        self.assertEqual(updated.count(self.expected_listener(5)), 1)
+        lock = bg.lock_listener_command()
+        old = bg.listener_arguments("/usr/bin/swayidle", lock, screen_off=10, swaymsg="/usr/bin/swaymsg")
+        new = bg.listener_arguments("/usr/bin/swayidle", lock, screen_off=5, swaymsg="/usr/bin/swaymsg")
+        # The previous listener is among the exact command lines being stopped.
+        self.assertIn(old, variants)
+        stop.assert_called_once_with(variants)
+        self.assertEqual([call.args[0] for call in live.call_args_list],
+                         [["reload"], ["exec", shlex.join(new)]])
+
+    @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
+    def test_refresh_listener_never_leaves_no_timeout_alive(self, _):
+        for value in ("nunca", "never", "0", 0):
+            with self.subTest(value=value):
+                self.seed_listener(10)
+                result, stop, live, variants = self.refresh(value)
+                self.assertTrue(result)
+                updated = self.sway_config.read_bytes()
+                self.assertIn(self.expected_listener(0) + b"\n", updated)
+                self.assertNotIn(b" timeout ", updated)
+                stop.assert_called_once_with(variants)
+                executed = [call.args[0] for call in live.call_args_list]
+                self.assertEqual(executed[0], ["reload"])
+                self.assertNotIn("timeout", shlex.split(executed[1][1]))
+
+    @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
+    def test_refresh_listener_respects_a_foreign_lock_listener(self, _):
+        foreign = b'exec swayidle -w lock "swaylock -f"\n'
+        for seed in (b"", self.expected_listener(10) + b"\n"):
+            config = self.original_sway.replace(END, seed + END) + foreign
+            with self.subTest(managed=bool(seed)):
+                self.sway_config.write_bytes(config)
+                result, stop, live, _ = self.refresh("5")
+                self.assertFalse(result)
+                self.assertEqual(self.sway_config.read_bytes(), config)
+                stop.assert_not_called()
+                live.assert_not_called()
+
+    @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
+    def test_refresh_listener_is_idempotent(self, _):
+        self.seed_listener(10)
+        self.assertTrue(self.refresh("5")[0])
+        updated = self.sway_config.read_bytes()
+        self.assertEqual(updated.count(bg.IDLE_MARKER), 1)
+        self.assertEqual(updated.count(self.expected_listener(5)), 1)
+        result, stop, live, _ = self.refresh("5")
+        self.assertFalse(result)
+        self.assertEqual(self.sway_config.read_bytes(), updated)
+        stop.assert_not_called()
+        live.assert_not_called()
+
+    def test_managed_listener_pids_match_exact_command_lines_only(self):
+        lock = bg.lock_listener_command()
+        managed = bg.listener_arguments("/usr/bin/swayidle", lock, screen_off=10, swaymsg="/usr/bin/swaymsg")
+        legacy = ["/usr/bin/swayidle", "-w", "lock", lock]
+        foreign = ["/usr/bin/swayidle", "-w", "lock", "swaylock -f"]
+        variants = bg.managed_variants("/usr/bin/swayidle", lock, "/usr/bin/swaymsg")
+        with TemporaryDirectory() as directory:
+            proc = Path(directory)
+            self.write_process(proc, 101, managed)
+            self.write_process(proc, 106, bg.listener_arguments(
+                "/usr/bin/swayidle", lock, screen_off=5, swaymsg="/usr/bin/swaymsg"))
+            self.write_process(proc, 102, legacy)
+            self.write_process(proc, 103, ["sleep", "infinity"])
+            self.write_process(proc, 107, foreign)
+            self.write_process(proc, 108, ["swayidle", "-w", "lock", lock])
+            self.write_process(proc, 104, managed, uid=os.geteuid() + 1)
+            (proc / "105").mkdir()
+            (proc / "self").mkdir()
+            self.assertEqual(bg.managed_listener_pids([managed], proc=proc), [101])
+            # The legacy `exec swayidle -w lock <cmd>` line is migrated like the current ones.
+            self.assertEqual(bg.managed_listener_pids([legacy], proc=proc), [102])
+            matched = bg.managed_listener_pids(variants, proc=proc)
+            self.assertEqual(matched, [101, 102, 106])
+            # A lock handler of the user with its own command line stays foreign.
+            self.assertFalse({103, 107, 108} & set(matched))
+
+    def test_stop_managed_listener_kills_only_matched_pids_by_pid(self):
+        lock = bg.lock_listener_command()
+        managed = bg.listener_arguments("/usr/bin/swayidle", lock, screen_off=10, swaymsg="/usr/bin/swaymsg")
+        with TemporaryDirectory() as directory:
+            proc = Path(directory)
+            self.write_process(proc, 101, managed)
+            self.write_process(proc, 102, ["/usr/bin/swayidle", "-w", "lock", lock])
+            killed = []
+
+            def kill(pid, signal_number):
+                killed.append((pid, signal_number))
+                (proc / str(pid) / "cmdline").unlink()
+
+            with patch("swayshell.wallpapers.os.kill", side_effect=kill):
+                stopped = bg.stop_managed_listener([managed], proc=proc)
+            self.assertEqual(stopped, [101])
+            self.assertEqual(killed, [(101, signal.SIGTERM)])
+
+    @patch("swayshell.wallpapers.run_command", return_value=True)
+    @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
+    def test_turn_screen_off_arms_a_one_shot_listener_on_the_session(self, _, run):
+        with patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "/run/sway.1000.sock"}):
+            self.assertIsNone(bg.turn_screen_off())
+        command = run.call_args.args[0]
+        self.assertEqual(command[0], "/usr/bin/systemd-run")
+        self.assertIn("--user", command)
+        self.assertIn("--setenv=WAYLAND_DISPLAY=wayland-1", command)
+        self.assertTrue(any(argument.startswith("--unit=swayshell-screen-off-") for argument in command))
+        self.assertEqual(command[command.index("--") + 1:],
+                         bg.screen_off_listener_arguments("/usr/bin/swayidle", "/usr/bin/swaymsg"))
+
+    @patch("swayshell.wallpapers.run_command", return_value=False)
+    @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
+    def test_turn_screen_off_needs_the_session_tools_and_reports_a_failed_launch(self, _, run):
+        with patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "sway.sock"}):
+            with self.assertRaisesRegex(bg.WallpaperError, "screen_off_failed"):
+                bg.turn_screen_off()
+        run.assert_called_once()
+        for environment in ({"WAYLAND_DISPLAY": "", "SWAYSOCK": "sway.sock"},
+                            {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": ""}):
+            with self.subTest(environment=environment), patch.dict(os.environ, environment), \
+                    self.assertRaisesRegex(bg.WallpaperError, "screen_off_tools_missing"):
+                bg.turn_screen_off()
+        with patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "sway.sock"}), \
+                patch("swayshell.wallpapers.executable", return_value=None), \
+                self.assertRaisesRegex(bg.WallpaperError, "screen_off_tools_missing"):
+            bg.turn_screen_off()
+
+    @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
+    def test_screen_off_listener_arguments_turn_the_display_off_and_wake_it_back(self, _):
+        arguments = bg.screen_off_listener_arguments("/usr/bin/swayidle", "/usr/bin/swaymsg")
+        self.assertEqual(arguments[0], "/usr/bin/swayidle")
+        self.assertEqual(arguments[1:3], ["-w", "timeout"])
+        # The one-shot fires right away instead of waiting for the configured delay.
+        self.assertLessEqual(int(arguments[3]), 5)
+        self.assertEqual(arguments[4], '/usr/bin/swaymsg "output * power off"')
+        self.assertEqual(arguments[5], "resume")
+        # The wake clause powers the display on and quits its own listener.
+        self.assertEqual(arguments[6], '/usr/bin/swaymsg "output * power on"; kill "$PPID"')
+
+    @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
+    def test_screen_off_listener_arguments_reject_unsafe_executables(self, _):
+        for idle, swaymsg in (("/usr/bin/sway;msg", "/usr/bin/swaymsg"),
+                              ("/usr/bin/swayidle", '/usr/bin/sway"msg'),
+                              ("/usr/bin/sway\nidle", "/usr/bin/swaymsg"),
+                              ("/usr/bin/swayidle", "/usr/bin/say $HI")):
+            with self.subTest(idle=idle, swaymsg=swaymsg), self.assertRaises(bg.WallpaperError):
+                bg.screen_off_listener_arguments(idle, swaymsg)
 
     @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
     def test_existing_listener_is_preserved(self, _):
