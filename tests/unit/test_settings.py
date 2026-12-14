@@ -69,7 +69,7 @@ class SettingsTests(unittest.TestCase):
         code, output = self.run_cli("list", "--settings")
         self.assertEqual(code, 0, self.err.getvalue())
         layout = json.loads(output)["barLayout"]
-        self.assertEqual(layout["left"], [["startmenu", "workspaces"]])
+        self.assertEqual(layout["left"], [["startmenu", "workspaces"], ["tasks"]])
         self.assertEqual(layout["center"], [["clock"]])
 
     def bar_layout(self):
@@ -86,7 +86,7 @@ class SettingsTests(unittest.TestCase):
         state = self.root / "state/swayshell/resolved.json"
         initial_runtime = json.loads(state.read_text())["layout"]
         after = json.loads(json.dumps(before))
-        after["left"] = [["startmenu"]]
+        after["left"] = [["startmenu"], ["tasks"]]
         after["center"] = [["brightness"], ["nightlight"], ["clock", "workspaces"]]
 
         self.assertEqual(self.save_bar_layout(before, after), 0, self.err.getvalue())
