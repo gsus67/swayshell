@@ -91,7 +91,10 @@ instalar temas propios en [docs/TEMAS.md](TEMAS.md).
 
 Con `"theme": {"source": "swayshell"}` (predeterminado), crea
 `${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/palette.json`. Basta con añadir
-los campos que quieras cambiar.
+los campos que quieras cambiar. Al aplicar el tema se regenera también el
+tema de la terminal `foot` (`~/.config/foot/swayshell-theme.ini` y, solo si no
+existe, un `~/.config/foot/foot.ini` con `include=`); si ya tienes un
+`foot.ini` propio nunca se toca. Detalles en [docs/TEMAS.md](TEMAS.md).
 
 ```json
 {"base": "#202632", "text": "#f5f0eb", "accent": "#a6e3a1", "font": "JetBrainsMono Nerd Font"}

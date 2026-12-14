@@ -127,7 +127,8 @@ class SettingsTests(unittest.TestCase):
         ])
 
     def test_appearance_refreshes_sway_colors_only_for_palette_changes(self):
-        for key, value in (("accent", "#aabbcc"), ("theme", "cielo"), ("theme.source", "builtin"), ("panelMode", "light")):
+        for key, value in (("accent", "#aabbcc"), ("theme", "cielo"), ("theme.source", "builtin"),
+                            ("panelMode", "light"), ("font", "DejaVu Sans Mono")):
             with self.subTest(key=key):
                 self.assertEqual(self.run_cli("appearance", key, value)[0], 0, self.err.getvalue())
                 self.assertEqual(len(self.refresh_calls), 1)
