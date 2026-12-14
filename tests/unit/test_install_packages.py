@@ -64,6 +64,8 @@ class InstallerPackagesTests(unittest.TestCase):
                   'for package in "$@"; do\n'
                   'case $package in\n'
                   '  git) mv "$STUB_BIN/git.next" "$STUB_BIN/git" ;;\n'
+                  '  bubblewrap) ln -s sway "$STUB_BIN/bwrap" ;;\n'
+                  '  icoutils) ln -s sway "$STUB_BIN/icotool"; ln -s sway "$STUB_BIN/wrestool" ;;\n'
                   '  foot|btop|fastfetch|gvfs|papirus-icon-theme|mousepad|imv|mpv) ln -s sway "$STUB_BIN/$package" ;;\n'
                   '  Thunar) ln -s sway "$STUB_BIN/thunar" ;;\n'
                   '  xdg-utils) ln -s sway "$STUB_BIN/xdg-mime" ;;\n'
@@ -474,6 +476,37 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertEqual(args[-2:], ["install", "foot"])
         self.assertEqual(set(self.home.rglob("*")), before)
 
+    def test_icon_tools_share_the_required_confirmation_and_transaction(self):
+        self.floating_terminal()
+        self.leave_only_required_foot_missing()
+        self.fake_git("git.next")
+        for name in ("git", "bwrap", "icotool", "wrestool"):
+            (self.bin / name).unlink()
+        status, output = self.run_in_terminal(self.install_script, b"\nn\n")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(output.count("[S/n]"), 1, output)
+        self.assertIn("¿Instalar las dependencias obligatorias?", output)
+        log = self.log.read_text()
+        self.assertEqual(log.count("dnf <install>\n"), 1)
+        self.assertIn("dnf <install>\ndnf <git>\ndnf <bubblewrap>\ndnf <icoutils>\n", log)
+
+    def test_missing_icon_package_does_not_stop_installation(self):
+        self.floating_terminal()
+        self.leave_only_required_foot_missing()
+        self.fake_git("git.next")
+        for name in ("git", "bwrap", "icotool", "wrestool"):
+            (self.bin / name).unlink()
+        (self.bin / "dnf").rename(self.bin / "dnf-available")
+        self.stub("dnf", 'for package in "$@"; do [[ $package != icoutils ]] || exit 1; done\n'
+                  'exec "$STUB_BIN/dnf-available" "$@"\n')
+        status, output = self.run_in_terminal(self.install_script, b"\nn\n")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(output.count("[S/n]"), 1, output)
+        self.assertIn("Aviso: faltan herramientas para los iconos de programas de Windows: icotool wrestool.", output)
+        self.assertTrue((self.bin / "git").exists())
+        self.assertTrue((self.bin / "bwrap").exists())
+        self.assertTrue((self.home / ".local/bin/swayshellctl").exists())
+
     def test_optional_dry_run_lists_all_missing_packages_and_their_reasons(self):
         for name in ("quickshell", "sway", "foot", "git", "curl", "pipewire"):
             self.stub(name)
@@ -497,16 +530,16 @@ class InstallerPackagesTests(unittest.TestCase):
             "fastfetch", "fzf", "Thunar + Papirus-Dark", "Mousepad", "imv", "mpv", "qrencode + wl-clipboard",
             "NetworkManager + iputils", "WireGuard", "firewalld", "pciutils", "fwupd", "power-profiles-daemon",
             "brightnessctl", "WirePlumber", "polkit + udev", "swaylock + swayidle + procps-ng", "libnotify",
-            "bubblewrap + icotool (icoutils) + wrestool (icoutils)",
             "xdg-mime + gio (GLib) + gsettings (GLib) + desktop-file-utils",
         ])
         self.assertNotIn("[Y/n]", result.stderr)
-        command = next(line for line in result.stderr.splitlines() if line.startswith(str(self.bin / "sudo")))
-        args = shlex.split(command)
-        self.assertEqual(args[:2], [str(self.bin / "sudo"), "/usr/bin/dnf"])
-        self.assertIn("qrencode", args[args.index("install") + 1:])
-        self.assertIn("icoutils", args[args.index("install") + 1:])
-        self.assertEqual(args.count("glib2"), 1)
+        commands = [shlex.split(line) for line in result.stderr.splitlines() if line.startswith(str(self.bin / "sudo"))]
+        self.assertEqual(len(commands), 2)
+        standard, optional = commands
+        self.assertEqual(standard[:2], [str(self.bin / "sudo"), "/usr/bin/dnf"])
+        self.assertEqual(standard[standard.index("install") + 1:], ["bubblewrap", "icoutils"])
+        self.assertIn("qrencode", optional[optional.index("install") + 1:])
+        self.assertEqual(optional.count("glib2"), 1)
         self.assertNotIn("Unavailable.", result.stderr)
         self.assertFalse(self.log.exists())
 
@@ -555,14 +588,14 @@ class InstallerPackagesTests(unittest.TestCase):
             self.stub(name)
         self.stub("rpm", 'if [[ $1 == -E ]]; then echo 45; '
                   'elif [[ $3 == gvfs || $3 == papirus-icon-theme ]]; then [[ -x $STUB_BIN/$3 ]]; fi\n')
-        for name in ("icotool", "wrestool", "gio", "gsettings"):
+        for name in ("gio", "gsettings"):
             (self.bin / name).unlink()
         result = self.install("--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
         log = self.log.read_text()
         self.assertIn("dnf <Thunar>\ndnf <gvfs>\ndnf <papirus-icon-theme>", log)
         self.assertIn("dnf <mousepad>\ndnf <imv>\ndnf <mpv>", log)
-        for package in ("install", "xdg-utils", "icoutils", "glib2"):
+        for package in ("install", "xdg-utils", "glib2"):
             self.assertEqual(log.count(f"dnf <{package}>\n"), 1)
         self.assertTrue(log.startswith(
             'swaymsg <-q>\nswaymsg <for_window [app_id="^swayshell-maintenance$"] floating enable>\n'

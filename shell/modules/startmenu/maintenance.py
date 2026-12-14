@@ -2563,7 +2563,15 @@ def execute(action, value):
     if action == "system-information":
         return show_system_information(FASTFETCH, value, distribution())
     if action == "shell-update":
-        return 2 if value else shell_update.update(installed_checkout())
+        if value:
+            return 2
+
+        def ensure_exe_icon_tools():
+            if not component_available("icoutils"):
+                if ensure_component("icoutils") != 0:
+                    raise shell_update.UpdateError("startmenu.shell_update_icon_tools_failed")
+
+        return shell_update.update(installed_checkout(), on_success=ensure_exe_icon_tools)
     if action == "ssh-server":
         return execute_ssh_server(value)
     if action in {"install-component", "install-default", "remove-modules", "remove-gaming", "add-flathub", "task-manager",
