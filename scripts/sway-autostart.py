@@ -19,6 +19,7 @@ from swayshell.config import (
     ConfigError, DEFAULT_THEME, RGB_PATTERN, configured_language, load_json,
     load_theme, palette_overrides, valid_theme_name, validate_config, xdg_dir,
 )
+from swayshell.foot_theme import apply_foot_theme
 from swayshell.i18n import LANGUAGES, argparse_messages, t, using_language
 from swayshell.sway_config import (
     BEGIN, DEFAULT_WALLPAPER, END, append_block, block_bounds, config_lock, expand_config, logical_lines,
@@ -128,6 +129,9 @@ def sway_palette(config_dir):
     palette["base"] = "#" + palette["base"][-6:]
     if isinstance(theme, dict):
         palette.update(palette_overrides(theme["source"], config_dir))
+    if config["font"]:
+        # The configured font wins over the theme's, like Theme.qml (configuredFont first).
+        palette["font"] = config["font"]
     accent = config["bar"]["accent"]
     accents = loaded.get("namedAccents") or bundled["namedAccents"]
     if accent != "auto":
@@ -594,11 +598,24 @@ def main():
             with nullcontext() if preview else config_lock():
                 if args.colors_only:
                     config_dir = xdg_dir("XDG_CONFIG_HOME", ".config")
-                    colors = client_colors(sway_palette(config_dir))
+                    palette = sway_palette(config_dir)
+                    colors = client_colors(palette)
                     paths = (args.path,) if args.path else (config_dir.with_name("sway") / "config",
                                                             Path.home() / ".sway/config")
                     for path in paths:
                         update_client_colors(path, colors, preview=preview)
+                    # An explicit --path targets another setup: leave the real foot alone.
+                    if not preview and args.path is None:
+                        try:
+                            foot_status, foot_changed = apply_foot_theme(config_dir, palette)
+                        except OSError:
+                            print(t("cli.foot_theme_failed"), file=sys.stderr)
+                        except (KeyError, ValueError):
+                            # An incomplete palette must never abort --colors-only.
+                            print(t("cli.foot_palette_incomplete"), file=sys.stderr)
+                        else:
+                            if foot_status == "kept" and foot_changed:
+                                print(t("cli.foot_user_config"), file=sys.stderr)
                 elif args.login_profile:
                     update_login_profile(args.path, uninstall=args.uninstall, preview=preview)
                 else:
