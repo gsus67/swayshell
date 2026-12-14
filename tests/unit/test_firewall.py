@@ -673,6 +673,24 @@ class FirewallWorkflowTests(unittest.TestCase):
         self.assertIn("privileged ? 75000 : 30000", service_qml)
         self.assertNotIn("15000", service_qml)
 
+    def test_firewall_window_hides_while_sudo_terminal_runs(self):
+        service_qml = (ROOT / "shell/core/FirewallService.qml").read_text(encoding="utf-8")
+        self.assertIn("readonly property bool terminalRunning: terminal.running", service_qml)
+
+        window_qml = (ROOT / "shell/core/FirewallWindow.qml").read_text(encoding="utf-8")
+        # La superficie se oculta mientras la terminal pide la clave, sin cerrar el estado:
+        # visible depende de terminalRunning pero open sigue siendo true.
+        self.assertIn(
+            "visible: overlay.open && !(overlay.firewall && overlay.firewall.terminalRunning)",
+            window_qml,
+        )
+        self.assertNotIn("open = false;", window_qml.split("function close")[0])
+        # El clic-fuera no cierra el panel mientras la terminal está abierta.
+        self.assertRegex(
+            window_qml,
+            r"onClicked:\s*\{\s*if \(overlay\.firewall && overlay\.firewall\.terminalRunning\)\s*return;",
+        )
+
     def test_firewall_i18n_keys_exist_in_spanish_and_english(self):
         es = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
         en = json.loads((ROOT / "i18n/en.json").read_text(encoding="utf-8"))
