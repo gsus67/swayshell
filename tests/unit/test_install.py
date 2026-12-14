@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
-from swayshell.foot_theme import stub_ini
+from swayshell.foot_theme import stub_ini, theme_ini
 
 # Executables of the base system the installer already requires (systemd, coreutils, util-linux,
 # PAM, bash), so they need no package of their own.
@@ -77,8 +77,9 @@ class InstallTests(unittest.TestCase):
             '  is-active) [ -f "$HOME/active" ] && exit 0; exit 3 ;;\n'
             '  list-unit-files) [ "$#" = 4 ] || exit 1; '
             'if [ -f "$HOME/enabled" ]; then printf "swayshell.service enabled disabled\\n"; fi ;;\n'
-            '  disable) if [ "$*" = "--user disable --now sway-bar.service" ] && '
-            '[ -L "$XDG_CONFIG_HOME/systemd/user/sway-bar.service" ]; then exit 1; fi ;;\n'
+            '  disable) if [ "$*" = "--user disable --now sway-bar.service" ]; then '
+            'if [ -L "$XDG_CONFIG_HOME/systemd/user/sway-bar.service" ]; then exit 1; fi; '
+            'rm -f -- "$XDG_CONFIG_HOME/systemd/user/sway-session.target.wants/sway-bar.service"; fi ;;\n'
             '  reset-failed) [ ! -f "$HOME/reset-fails" ] ;;\n'
             'esac\n',
         )
@@ -331,7 +332,7 @@ class InstallTests(unittest.TestCase):
         self.assertIn("Autoarranque y archivos de instalación retirados", removed.stdout)
         self.assertFalse(self.sway_config.exists())
 
-    def test_install_migrates_before_linking_and_retires_broken_unit_once(self):
+    def test_install_migrates_before_linking_and_retires_owned_unit_once(self):
         old_dir = self.config_home / "sway-bar"
         old_modules = old_dir / "modules"
         old_modules.mkdir(parents=True)
@@ -341,7 +342,7 @@ class InstallTests(unittest.TestCase):
         old_config.write_text('{"bar": {"height": 34}}\n', encoding="utf-8")
         self.unit_dir.mkdir(parents=True)
         old_unit = self.unit_dir / "sway-bar.service"
-        old_unit.symlink_to("missing")
+        old_unit.write_bytes((ROOT / "systemd/swayshell.service").read_bytes())
         wants_dir = self.unit_dir / "sway-session.target.wants"
         wants_dir.mkdir()
         old_enablement = wants_dir / old_unit.name
@@ -362,7 +363,7 @@ class InstallTests(unittest.TestCase):
                 self.assertIn("modules/linked.qml", result.stderr)
                 self.assertIn("app", result.stderr)
 
-        self.assertFalse(old_unit.is_symlink())
+        self.assertFalse(old_unit.exists())
         self.assertFalse(old_enablement.is_symlink())
         self.assertTrue(overrides.is_dir())
         unit = self.unit_dir / "swayshell.service"
@@ -390,6 +391,60 @@ class InstallTests(unittest.TestCase):
             "--user import-environment WAYLAND_DISPLAY SWAYSOCK",
             "--user reset-failed swayshell.service",
         ])
+
+    def test_install_retires_broken_legacy_unit_and_its_enablement_links(self):
+        self.unit_dir.mkdir(parents=True)
+        old = self.unit_dir / "sway-bar.service"
+        old.symlink_to("missing")
+        links = []
+        for suffix in ("wants", "requires"):
+            directory = self.unit_dir / f"sway-session.target.{suffix}"
+            directory.mkdir()
+            link = directory / old.name
+            link.symlink_to("../sway-bar.service")
+            links.append(link)
+        for _ in range(2):
+            result = self.install()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(old.is_symlink())
+            for link in links:
+                self.assertFalse(link.is_symlink())
+        calls = self.log.read_text().splitlines()
+        self.assertEqual(calls.count("--user disable --now sway-bar.service"), 1)
+
+    def test_install_removes_orphan_links_and_preserves_foreign_legacy_unit(self):
+        self.unit_dir.mkdir(parents=True)
+        old = self.unit_dir / "sway-bar.service"
+        foreign_content = b"[Service]\nExecStart=/usr/bin/sleep infinity\n"
+        for content in (None, foreign_content):
+            with self.subTest(content=content):
+                if content is not None:
+                    old.write_bytes(content)
+                self.log.unlink(missing_ok=True)
+                links = []
+                for suffix in ("wants", "requires"):
+                    directory = self.unit_dir / f"orphan.target.{suffix}"
+                    directory.mkdir(exist_ok=True)
+                    link = directory / old.name
+                    link.symlink_to("../sway-bar.service")
+                    links.append(link)
+                    foreign_dir = self.unit_dir / f"foreign.target.{suffix}"
+                    foreign_dir.mkdir(exist_ok=True)
+                    foreign = foreign_dir / old.name
+                    if not foreign.is_symlink():
+                        foreign.symlink_to("../unrelated.service")
+                result = self.install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                for link in links:
+                    self.assertEqual(link.is_symlink(), content is not None)
+                    link.unlink(missing_ok=True)
+                for suffix in ("wants", "requires"):
+                    foreign = self.unit_dir / f"foreign.target.{suffix}" / old.name
+                    self.assertEqual(os.readlink(foreign), "../unrelated.service")
+                if content is not None:
+                    self.assertEqual(old.read_bytes(), content)
+                self.assertNotIn("--user disable --now sway-bar.service",
+                                 self.log.read_text().splitlines())
 
     def test_updates_units_from_previous_and_current_socket_launchers(self):
         self.write_sway_config(b"# Sway config\n")
@@ -572,7 +627,7 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("arrancará al iniciar sesión en Sway", result.stdout)
                 self.assertEqual(self.log.read_text().splitlines(), [
-                    "--user show-environment", "--user list-unit-files --no-legend --no-pager",
+                    "--user show-environment",
                     "--user is-active --quiet swayshell.service", "--user enable swayshell.service",
                 ])
                 self.assertTrue((self.unit_dir / "swayshell.service").is_file())
@@ -619,7 +674,8 @@ class InstallTests(unittest.TestCase):
         foot = self.config_home / "foot"
         foot.mkdir(parents=True)
         fragment = foot / "swayshell-theme.ini"
-        fragment.write_bytes(b"[colors-dark]\n")
+        palette = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))["sway_palette"](self.config_dir)
+        fragment.write_bytes(theme_ini(palette).encode())
         return foot / "foot.ini", fragment
 
     def test_uninstall_removes_the_exact_foot_stub(self):
@@ -680,6 +736,19 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(stub.read_bytes(), original)
         self.assertEqual(fragment.read_bytes(), fragment_bytes)
+
+    def test_uninstall_dry_run_preserves_foreign_foot_theme(self):
+        stub, fragment = self.make_foot()
+        foreign = b"[colors]\nbackground=123456\n"
+        fragment.write_bytes(foreign)
+        original = b"[main]\nfont=Custom\n"
+        stub.write_bytes(original)
+        result = self.install("--uninstall", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(fragment.read_bytes(), foreign)
+        self.assertNotIn(str(fragment), result.stdout)
+        self.assertEqual(stub.read_bytes(), original)
+        self.assertFalse(self.log.exists())
 
     def test_stub_body_of_install_sh_matches_stub_ini(self):
         # The literal stub of scripts/install.sh must stay byte for byte what

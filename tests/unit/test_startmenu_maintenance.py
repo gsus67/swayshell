@@ -1325,7 +1325,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     def confirm_rpm(_):
                         self.assertIn(hashlib.sha256(b"mock rpm").hexdigest(), output.getvalue())
                         self.assertIn("Name : ChatGPT?", output.getvalue())
-                        self.assertIn("digests SIGNATURES NOT OK", output.getvalue())
+                        self.assertIn("digests signatures OK", output.getvalue())
                         self.assertIn(execute.__globals__["t"]("startmenu.ai_package_install"), output.getvalue())
                         if replace:
                             rpm.unlink()
@@ -1357,7 +1357,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                             self.assertTrue(Path(args[-1]).samefile(rpm))
                             if args[1] == "-qip":
                                 return Mock(returncode=0, stdout="Name : ChatGPT\x1b\n")
-                            return Mock(returncode=1, stdout=f"/proc/self/fd/{fd}: digests SIGNATURES NOT OK\n", stderr="")
+                            return Mock(returncode=0, stdout=f"/proc/self/fd/{fd}: digests signatures OK\n", stderr="")
                         self.assertEqual(args[:-1], ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "install"])
                         self.assertEqual(Path(args[-1]), rpm)
                         return Mock(returncode=install_code)
@@ -1368,6 +1368,35 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     self.assertEqual(process.call_count, 1 if download_code else 3 if replace else 4)
                     self.assertEqual(prompt.call_count, int(not download_code))
                     self.assertFalse(rpm.parent.exists())
+
+    def test_rpm_verification_failure_never_confirms_or_invokes_privileged_install(self):
+        install = self.helper["install_chatgpt_rpm"]
+        for verifier, query_code, signature_code in ((False, 0, 0), (True, 1, 0), (True, 0, 1)):
+            with self.subTest(verifier=verifier, query=query_code, signature=signature_code):
+                calls = []
+                package_path = None
+
+                def run(args, **kwargs):
+                    nonlocal package_path
+                    calls.append(args)
+                    if args == ["download"]:
+                        package = kwargs["stdout"]
+                        package_path = Path(package.name)
+                        package.write(b"test rpm")
+                        package.flush()
+                        return Mock(returncode=0)
+                    self.assertEqual(args[0], install.__globals__["RPM"])
+                    code = query_code if args[1] == "-qip" else signature_code
+                    return Mock(returncode=code, stdout="invalid signature", stderr="")
+
+                confirm = Mock(return_value=True)
+                with patch.dict(install.__globals__, {
+                    "available": lambda _: verifier, "confirm_ai_install": confirm,
+                }), patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()):
+                    self.assertNotEqual(install(["download"], "https://example.invalid/test.rpm"), 0)
+                confirm.assert_not_called()
+                self.assertFalse(any(args[0] == install.__globals__["SUDO"] for args in calls))
+                self.assertFalse(package_path.parent.exists())
 
     def test_rpm_query_uses_the_open_file_and_rejects_a_replacement_before_install(self):
         install = self.helper["install_chatgpt_rpm"]
