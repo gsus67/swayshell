@@ -1,10 +1,15 @@
 import io
+import json
 import os
 from pathlib import Path
 import runpy
+import shutil
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import Mock, patch
 
@@ -19,9 +24,23 @@ class ShellUpdateTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch("sys.stdin.isatty", return_value=True))
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "state"),
+                                                 "XDG_CONFIG_HOME": str(self.root / "config")}))
+        self.release_number = 0
         self.upstream = self.root / "upstream"
         self.clone = self.root / "installed checkout"
         self.git(self.root, "init", "-q", "-b", "main", "--", str(self.upstream))
+        initial_cli = self.upstream / "bin/swayshellctl"
+        initial_cli.parent.mkdir()
+        initial_cli.write_text("#!/usr/bin/python3\n")
+        initial_cli.chmod(0o700)
+        source = Path(__file__).resolve().parents[2]
+        shutil.copytree(source / "lib", self.upstream / "lib", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(source / "config", self.upstream / "config")
+        shutil.copytree(source / "themes", self.upstream / "themes")
+        shutil.copytree(source / "i18n", self.upstream / "i18n")
+        shutil.copytree(source / "shell/modules/clock", self.upstream / "shell/modules/clock")
+        self.git(self.upstream, "add", "bin/swayshellctl", "lib", "config", "shell", "themes", "i18n")
         self.add_commit(self.upstream, "first", "initial checkout")
         self.git(self.root, "clone", "-q", "--", str(self.upstream), str(self.clone))
         self.git(self.clone, "remote", "set-url", "origin", shell_update.ORIGIN)
@@ -55,13 +74,16 @@ class ShellUpdateTests(unittest.TestCase):
         (checkout / name).write_text(message)
         self.git(checkout, "add", "--", name)
         self.git(checkout, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", message)
+        if checkout == self.upstream:
+            self.release_number += 1
+            self.git(checkout, "tag", f"v0.0.{self.release_number}")
         return self.git(checkout, "rev-parse", "HEAD")
 
     def newer_version(self):
         cli = self.upstream / "bin/swayshellctl"
-        cli.parent.mkdir()
+        cli.parent.mkdir(exist_ok=True)
         cli.write_text(f"#!/usr/bin/python3\nimport sys\nwith open({str(self.actions)!r}, 'a') as out:\n"
-                       "    out.write(sys.argv[1] + '\\n')\n")
+                       "    if sys.argv[1] != '--version': out.write(sys.argv[1] + '\\n')\n")
         cli.chmod(0o700)
         self.git(self.upstream, "add", "--", "bin/swayshellctl")
         return self.add_commit(self.upstream, "new", "describe the change")
@@ -304,13 +326,284 @@ class ShellUpdateTests(unittest.TestCase):
                 prompt.assert_not_called()
                 self.assertFalse(any("fetch" in args for args in self.calls))
 
-    def test_ahead_of_upstream_cannot_update(self):
+    def test_stable_ahead_is_successful_and_leaves_checkout_untouched(self):
         local = self.add_commit(self.clone, "local", "ahead")
-        status, output, prompt = self.run_update("y")
-        self.assertEqual(status, 1, output)
-        self.assertIn("ahead", output)
-        prompt.assert_not_called()
+        before = {path.relative_to(self.clone): path.read_bytes()
+                  for path in self.clone.rglob("*") if path.is_file()}
+        for language, message in (("en", "already ahead of the latest stable release"),
+                                  ("es", "por delante del último release estable")):
+            status, output, prompt = self.run_update("y", language=language)
+            self.assertEqual(status, 0, output)
+            self.assertIn(message, output)
+            self.assertIn("--channel main", output)
+            prompt.assert_not_called()
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), local)
+        self.assertEqual(before, {path.relative_to(self.clone): path.read_bytes()
+                                  for path in self.clone.rglob("*") if path.is_file()})
+        self.assertFalse(self.actions.exists())
+        self.assertFalse((self.root / "state/swayshell/last-working.json").exists())
+
+    def test_rollback_preserves_later_local_commits_in_backup_branch(self):
+        self.newer_version()
+        self.assertEqual(self.run_update("y")[0], 0)
+        local = self.add_commit(self.clone, "personal", "local work after update")
+        with using_language("en"), patch("sys.stdout", new=io.StringIO()) as output:
+            self.assertEqual(shell_update.update(self.clone, rollback=True, assume_yes=True), 0)
+        backups = self.git(self.clone, "for-each-ref", "--format=%(refname:short)",
+                           "refs/heads/swayshell-backup-*").splitlines()
+        self.assertEqual(len(backups), 1)
+        self.assertIn(backups[0], output.getvalue())
+        self.assertEqual(self.git(self.clone, "rev-parse", backups[0]), local)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+        self.assertEqual(self.git(self.clone, "show", backups[0] + ":personal"), "local work after update")
+
+    def test_checkpoint_rejects_commit_absent_from_installed_repository(self):
+        foreign = self.newer_version()
+        directory = self.root / "state/swayshell"
+        directory.mkdir(parents=True)
+        runtime = directory / "resolved.json"
+        runtime.write_bytes(b"keep runtime")
+        checkpoint = {"worktree": str(self.clone), "commit": foreign, "runtime": None}
+        with self.assertRaisesRegex(shell_update.UpdateError, "no_checkpoint"):
+            shell_update.restore_checkpoint(shell_update.locate(self.clone), checkpoint, directory)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+        self.assertEqual(runtime.read_bytes(), b"keep runtime")
+        self.assertFalse(any("fetch" in args for args in self.calls))
+
+    def test_failed_backup_creation_prevents_reset_and_runtime_change(self):
+        self.newer_version()
+        self.assertEqual(self.run_update("y")[0], 0)
+        current = self.git(self.clone, "rev-parse", "HEAD")
+        directory = self.root / "state/swayshell"
+        runtime = directory / "resolved.json"
+        runtime.write_bytes(b"current runtime")
+        real_git = shell_update.run_git
+
+        def fail_branch(args, **kwargs):
+            if "branch" in args:
+                raise shell_update.UpdateError("startmenu.shell_update_recovery_failed")
+            return real_git(args, **kwargs)
+
+        with patch.object(shell_update, "run_git", side_effect=fail_branch):
+            self.assertEqual(shell_update.update(self.clone, rollback=True, assume_yes=True), 1)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), current)
+        self.assertEqual(runtime.read_bytes(), b"current runtime")
+
+    def test_recovery_ignores_signals_through_reset_runtime_and_restart(self):
+        self.newer_version()
+        self.assertEqual(self.run_update("y")[0], 0)
+        runtime = self.root / "state/swayshell/resolved.json"
+        runtime.write_bytes(b"new runtime")
+        signals = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+        previous = {}
+        phases = []
+        real_git = shell_update.run_git
+        real_cli = shell_update.run_cli
+        real_unlink = Path.unlink
+
+        def interrupt(phase):
+            phases.append(phase)
+            for signum in signals:
+                os.kill(os.getpid(), signum)
+
+        def reset(args, **kwargs):
+            result = real_git(args, **kwargs)
+            if "reset" in args:
+                interrupt("reset")
+            return result
+
+        def unlink(path, **kwargs):
+            if path == runtime:
+                interrupt("runtime")
+            return real_unlink(path, **kwargs)
+
+        def restart(cli, command, error):
+            if command[-1] == "restart":
+                interrupt("restart")
+            return real_cli(cli, command, error)
+
+        def unexpected(signum, frame):
+            raise AssertionError(f"Unprotected signal {signum}")
+
+        try:
+            for signum in signals:
+                previous[signum] = signal.signal(signum, unexpected)
+            with patch.object(shell_update, "run_git", side_effect=reset), \
+                    patch.object(Path, "unlink", unlink), \
+                    patch.object(shell_update, "run_cli", side_effect=restart):
+                self.assertEqual(shell_update.update(self.clone, rollback=True, assume_yes=True), 0)
+            self.assertEqual(phases, ["reset", "runtime", "restart"])
+            self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+            self.assertFalse(runtime.exists())
+            for signum in signals:
+                self.assertIs(signal.getsignal(signum), unexpected)
+            with self.assertRaisesRegex(shell_update.UpdateError, "no_checkpoint"):
+                shell_update.restore_checkpoint(shell_update.locate(self.clone), {}, runtime.parent)
+            for signum in signals:
+                self.assertIs(signal.getsignal(signum), unexpected)
+        finally:
+            for signum, handler in previous.items():
+                signal.signal(signum, handler)
+
+    def test_forward_signals_restore_checkout_runtime_and_handlers(self):
+        self.newer_version()
+        directory = self.root / "state/swayshell"
+        directory.mkdir(parents=True)
+        runtime = directory / "resolved.json"
+        runtime.write_bytes(b"previous runtime")
+        real_git, real_cli, real_health = shell_update.run_git, shell_update.run_cli, shell_update.health_check
+
+        def unexpected(signum, frame):
+            raise AssertionError(f"Unprotected forward signal {signum}")
+
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            for phase in ("merge", "apply", "health", "restart"):
+                with self.subTest(signal=signum, phase=phase):
+                    interrupted = []
+
+                    def interrupt(current_phase, *, phase=phase, signum=signum, interrupted=interrupted):
+                        if current_phase == phase and not interrupted:
+                            interrupted.append(current_phase)
+                            runtime.write_bytes(b"new runtime")
+                            os.kill(os.getpid(), signum)
+
+                    def git(args, **kwargs):
+                        result = real_git(args, **kwargs)
+                        if "merge" in args:
+                            interrupt("merge")
+                        return result
+
+                    def cli(path, command, error):
+                        result = real_cli(path, command, error)
+                        interrupt(command[-1])
+                        return result
+
+                    def health(repo):
+                        real_health(repo)
+                        interrupt("health")
+
+                    previous = signal.signal(signum, unexpected)
+                    try:
+                        with patch.object(shell_update, "run_git", side_effect=git), \
+                                patch.object(shell_update, "run_cli", side_effect=cli), \
+                                patch.object(shell_update, "health_check", side_effect=health):
+                            status, output, _ = self.run_update("y")
+                        self.assertEqual(status, 1, output)
+                        self.assertEqual(interrupted, [phase])
+                        self.assertIn("restored", output)
+                        self.assertIn("interrupted", output)
+                        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+                        self.assertEqual(runtime.read_bytes(), b"previous runtime")
+                        self.assertIs(signal.getsignal(signum), unexpected)
+                    finally:
+                        signal.signal(signum, previous)
+
+    def test_forward_signal_guard_restores_handlers_on_success(self):
+        previous = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP)}
+        with shell_update.update_signal_guard():
+            for signum in previous:
+                self.assertTrue(callable(signal.getsignal(signum)))
+        self.assertEqual(previous, {s: signal.getsignal(s) for s in previous})
+
+    def test_forward_signal_guard_does_not_install_handlers_in_worker_thread(self):
+        entered = []
+
+        def worker():
+            with shell_update.update_signal_guard():
+                entered.append(True)
+
+        with patch.object(signal, "signal") as install:
+            thread = threading.Thread(target=worker)
+            thread.start()
+            thread.join(timeout=5)
+            self.assertFalse(thread.is_alive())
+        self.assertEqual(entered, [True])
+        install.assert_not_called()
+
+    def test_failed_automatic_recovery_explains_manual_recovery_in_both_languages(self):
+        self.newer_version()
+        for language, warning in (("en", "Automatic rollback failed"), ("es", "Falló la reversión automática")):
+            with self.subTest(language=language), \
+                    patch.object(shell_update, "run_cli", side_effect=OSError("apply failed")), \
+                    patch.object(shell_update, "restore_checkpoint", side_effect=OSError("restore failed")):
+                status, output, _ = self.run_update("y", language=language)
+            self.assertEqual(status, 1, output)
+            self.assertIn(warning, output)
+            self.assertIn("swayshellctl update --rollback", output)
+            self.assertIn("last-working.json", output)
+            # The failed recovery leaves the new checkout installed.
+            self.git(self.clone, "reset", "--keep", self.original)
+
+    def test_health_check_rejects_broken_python_even_when_cli_succeeds(self):
+        self.newer_version()
+        broken = self.upstream / "lib/swayshell/resolve.py"
+        broken.write_text("this is not valid Python !!!")
+        self.git(self.upstream, "add", "lib/swayshell/resolve.py")
+        self.add_commit(self.upstream, "broken-python", "broken release")
+        status, output, _ = self.run_update("y")
+        self.assertEqual(status, 1, output)
+        self.assertIn("health check failed", output)
+        self.assertIn("restored", output)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+
+    def test_automatic_recovery_protects_child_processes_from_signals(self):
+        self.newer_version()
+        cli = self.upstream / "bin/swayshellctl"
+        cli.write_text("#!/usr/bin/python3\nraise SystemExit(4)\n")
+        self.git(self.upstream, "add", "bin/swayshellctl")
+        self.add_commit(self.upstream, "bad-apply", "fail apply")
+        real_cli = shell_update.run_cli
+        phases = []
+
+        def recover(cli, command, error):
+            if command[-1] in ("--help", "restart"):
+                phases.append(command[-1])
+                # A child receives the ignored dispositions across exec too.
+                script = ("import os, signal\n"
+                          "for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):\n"
+                          "    os.kill(os.getpid(), s)\n")
+                result = subprocess.run([sys.executable, "-I", "-c", script], check=False)
+                self.assertEqual(result.returncode, 0)
+                for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+                    os.kill(os.getpid(), signum)
+            return real_cli(cli, command, error)
+
+        signals = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+        previous = {signum: signal.getsignal(signum) for signum in signals}
+        with patch.object(shell_update, "run_cli", side_effect=recover):
+            status, output, _ = self.run_update("y")
+        self.assertEqual(status, 1, output)
+        self.assertIn("restored", output)
+        self.assertEqual(phases, ["--help", "restart"])
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+        self.assertEqual(previous, {signum: signal.getsignal(signum) for signum in signals})
+
+    def test_existing_state_directory_is_private_even_with_open_umask(self):
+        directory = self.root / "state/swayshell"
+        directory.mkdir(parents=True)
+        directory.chmod(0o777)
+        previous_umask = os.umask(0)
+        try:
+            with shell_update.update_lock():
+                self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
+                self.assertEqual(stat.S_IMODE((directory / "update.lock").stat().st_mode), 0o600)
+        finally:
+            os.umask(previous_umask)
+
+    def test_state_directory_with_foreign_owner_or_symlink_is_rejected(self):
+        directory = self.root / "state/swayshell"
+        directory.mkdir(parents=True)
+        owner = directory.stat().st_uid
+        with patch.object(shell_update.os, "getuid", return_value=owner + 1):
+            with self.assertRaisesRegex(shell_update.UpdateError, "state_unsafe"):
+                with shell_update.update_lock():
+                    self.fail("foreign directory accepted")
+        self.assertFalse((directory / "update.lock").exists())
+        directory.rmdir()
+        directory.symlink_to(self.clone, target_is_directory=True)
+        with self.assertRaises(OSError):
+            with shell_update.update_lock():
+                self.fail("symlink accepted")
 
     def test_index_flags_that_hide_changes_are_rejected(self):
         for flag in ("skip-worktree", "assume-unchanged"):
@@ -483,17 +776,19 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(sum("fetch" in args for args in self.calls), 1)
         self.assertFalse(self.actions.exists())
 
-    def test_apply_failure_leaves_the_updated_checkout_without_restarting(self):
+    def test_apply_failure_restores_previous_checkout(self):
         self.newer_version()
         cli = self.upstream / "bin/swayshellctl"
         cli.write_text("#!/usr/bin/python3\nraise SystemExit(4)\n")
         self.git(self.upstream, "add", "--", "bin/swayshellctl")
-        latest = self.add_commit(self.upstream, "broken", "make apply fail")
+        self.add_commit(self.upstream, "broken", "make apply fail")
         status, output, _ = self.run_update("y")
         self.assertEqual(status, 1, output)
         self.assertIn("swayshellctl apply failed", output)
-        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), latest)
-        self.assertEqual([args[1:] for args in self.calls if args[0] == str(self.cli)], [["apply"]])
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+        self.assertIn("restored", output)
+        self.assertEqual([args[1:] for args in self.calls if args[0] == str(self.cli)],
+                         [["apply"], ["--help"], ["restart"]])
 
     def test_hooks_and_global_rewrites_are_ignored_and_local_rewrites_are_rejected(self):
         self.newer_version()
@@ -525,3 +820,222 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(status, 1, output)
         self.assertIn("Git checkout", output)
         prompt.assert_not_called()
+
+    def test_stable_uses_semver_and_ignores_development_and_malformed_tags(self):
+        release = self.newer_version()
+        self.git(self.upstream, "tag", "v2.10.0", release)
+        development = self.add_commit(self.upstream, "development", "unreleased work")
+        for tag in ("v2.9.99", "v99.0", "v999.0.0-rc1", "v03.0.0", "2.99.0"):
+            self.git(self.upstream, "tag", tag, development)
+        status, output, _ = self.run_update("y")
+        self.assertEqual(status, 0, output)
+        self.assertIn("v2.10.0", output)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), release)
+
+    def test_stable_accepts_annotated_tag_pointing_to_a_commit(self):
+        latest = self.newer_version()
+        self.git(self.upstream, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 "tag", "-a", "v2.0.0", "-m", "release", latest)
+        status, output, _ = self.run_update("y")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), latest)
+
+    def test_stable_without_valid_tags_never_falls_back_to_main(self):
+        self.newer_version()
+        for tag in self.git(self.upstream, "tag").splitlines():
+            self.git(self.upstream, "tag", "-d", tag)
+        self.git(self.upstream, "tag", "v9.0.0-preview")
+        status, output, prompt = self.run_update("y")
+        self.assertEqual(status, 1, output)
+        self.assertIn("No stable", output)
+        prompt.assert_not_called()
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+        self.assertFalse(self.actions.exists())
+
+    def test_stable_rejects_tag_whose_object_is_not_a_commit(self):
+        self.newer_version()
+        tree = self.git(self.upstream, "rev-parse", "HEAD^{tree}")
+        self.git(self.upstream, "tag", "v9.0.0", tree)
+        status, output, prompt = self.run_update("y")
+        self.assertEqual(status, 1, output)
+        prompt.assert_not_called()
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+
+    def test_main_requires_explicit_cli_or_config_selection(self):
+        self.newer_version()
+        latest = self.add_commit(self.upstream, "development", "development revision")
+        self.git(self.upstream, "tag", "-d", f"v0.0.{self.release_number}")
+        with using_language("en"), patch("sys.stdout", new=io.StringIO()) as output:
+            status = shell_update.main([str(self.clone), "--yes", "--channel", "main"])
+        self.assertEqual(status, 0, output.getvalue())
+        self.assertIn("channel: main", output.getvalue())
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), latest)
+        newer = self.add_commit(self.upstream, "next", "next development")
+        self.git(self.upstream, "tag", "-d", f"v0.0.{self.release_number}")
+        config = self.root / "config/swayshell/config.json"
+        config.parent.mkdir(parents=True)
+        config.write_text('{"updateChannel": "main"}')
+        status, output, _ = self.run_update("y")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), newer)
+        from swayshell.config import validate_config
+        self.assertEqual(validate_config({"updateChannel": "main"})["updateChannel"], "main")
+
+    def test_unknown_config_channel_is_rejected_before_fetch(self):
+        config = self.root / "config/swayshell/config.json"
+        config.parent.mkdir(parents=True)
+        config.write_text('{"updateChannel": "other"}')
+        status, output, prompt = self.run_update("y")
+        self.assertEqual(status, 1, output)
+        prompt.assert_not_called()
+        self.assertFalse(any("fetch" in args for args in self.calls))
+
+    def test_checkpoint_is_atomic_private_and_manual_rollback_preserves_config(self):
+        import json
+        import stat
+        directory = self.root / "state/swayshell"
+        directory.mkdir(parents=True)
+        runtime = directory / "resolved.json"
+        runtime.write_bytes(b'{"old": true}\n')
+        config = self.root / "config/swayshell/config.json"
+        config.parent.mkdir(parents=True)
+        config.write_text('{"lang": "en"}')
+        personal = config.read_bytes()
+        self.newer_version()
+        previous_umask = os.umask(0)
+        try:
+            status, output, _ = self.run_update("y")
+        finally:
+            os.umask(previous_umask)
+        self.assertEqual(status, 0, output)
+        checkpoint = directory / "last-working.json"
+        self.assertEqual(json.loads(checkpoint.read_text())["commit"], self.original)
+        self.assertEqual(stat.S_IMODE(checkpoint.stat().st_mode), 0o600)
+        self.assertFalse(list(directory.glob(".last-working.json.*")))
+        runtime.write_bytes(b'{"new": true}\n')
+        self.calls.clear()
+        with using_language("en"), patch("sys.stdout", new=io.StringIO()) as output:
+            status = shell_update.main([str(self.clone), "--rollback", "--yes"])
+        self.assertEqual(status, 0, output.getvalue())
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+        self.assertEqual(runtime.read_bytes(), b'{"old": true}\n')
+        self.assertEqual(config.read_bytes(), personal)
+        self.assertFalse(any("fetch" in args for args in self.calls))
+
+    def test_lock_prevents_second_update_and_rollback(self):
+        with shell_update.update_lock():
+            status, output, prompt = self.run_update("y")
+            self.assertEqual(status, 1, output)
+            self.assertIn("already running", output)
+            prompt.assert_not_called()
+            with using_language("en"), patch("sys.stdout", new=io.StringIO()) as rollback_output:
+                self.assertEqual(shell_update.update(self.clone, rollback=True, assume_yes=True), 1)
+            self.assertIn("already running", rollback_output.getvalue())
+        self.assertFalse(any("fetch" in args for args in self.calls))
+        self.assertEqual(self.run_update()[0], 0)
+
+    def test_health_and_restart_failures_restore_checkout_and_generated_state(self):
+        for action in ("health", "restart"):
+            with self.subTest(action=action):
+                # A fresh installation starts at the old revision after each recovery.
+                if not (self.upstream / "new").exists():
+                    self.newer_version()
+                cli = self.upstream / "bin/swayshellctl"
+                cli.write_text("#!/usr/bin/python3\nimport sys\nfrom pathlib import Path\n"
+                               f"Path({str(self.root / 'state/swayshell/resolved.json')!r}).write_text('new')\n"
+                               f"raise SystemExit(4 if sys.argv[1] == {action!r} else 0)\n")
+                self.git(self.upstream, "add", "bin/swayshellctl")
+                module = self.upstream / "shell/modules/clock/module.json"
+                if action == "health":
+                    original_manifest = module.read_bytes()
+                    module.write_text("{}")
+                else:
+                    module.write_bytes(original_manifest)
+                self.git(self.upstream, "add", "shell/modules/clock/module.json")
+                self.add_commit(self.upstream, "failure-" + action, "bad release")
+                directory = self.root / "state/swayshell"
+                directory.mkdir(parents=True, exist_ok=True)
+                runtime = directory / "resolved.json"
+                runtime.write_bytes(b"old state")
+                status, output, _ = self.run_update("y")
+                self.assertEqual(status, 1, output)
+                self.assertIn("restored", output)
+                self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+                self.assertEqual(runtime.read_bytes(), b"old state")
+
+    def test_rollback_without_checkpoint_is_reported(self):
+        with using_language("en"), patch("sys.stdout", new=io.StringIO()) as output:
+            self.assertEqual(shell_update.update(self.clone, rollback=True, assume_yes=True), 1)
+        self.assertIn("No valid last working version", output.getvalue())
+
+    def test_menu_explicit_development_and_rollback_actions(self):
+        maintenance = Path(__file__).resolve().parents[2] / "shell/modules/startmenu/maintenance.py"
+        execute = runpy.run_path(str(maintenance))["execute"]
+        with patch.object(shell_update, "update", return_value=0) as update:
+            self.assertEqual(execute("shell-update-main", ""), 0)
+            self.assertEqual(update.call_args.kwargs["channel"], "main")
+            self.assertEqual(execute("shell-rollback", ""), 0)
+            self.assertTrue(update.call_args.kwargs["rollback"])
+
+    def test_state_replace_failure_preserves_checkpoint_and_checkout(self):
+        self.newer_version()
+        directory = self.root / "state/swayshell"
+        directory.mkdir(parents=True)
+        checkpoint = directory / "last-working.json"
+        checkpoint.write_bytes(b"previous checkpoint")
+        with patch.object(shell_update.os, "replace", side_effect=OSError("cannot replace")):
+            status, output, _ = self.run_update("y")
+        self.assertEqual(status, 1, output)
+        self.assertEqual(checkpoint.read_bytes(), b"previous checkpoint")
+        self.assertFalse(list(directory.glob(".last-working.json.*")))
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+        self.assertFalse(self.actions.exists())
+
+    def test_published_tag_change_after_preview_cannot_change_authorized_commit(self):
+        authorized = self.newer_version()
+        tag = f"v0.0.{self.release_number}"
+
+        def move_tag(_message):
+            newer = self.add_commit(self.upstream, "later", "later work")
+            self.git(self.upstream, "tag", "-f", tag, newer)
+            return "y"
+
+        with using_language("en"), patch("sys.stdout", new=io.StringIO()) as output, \
+                patch("builtins.input", side_effect=move_tag):
+            self.assertEqual(shell_update.update(self.clone), 0, output.getvalue())
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), authorized)
+
+    def test_rollback_decline_leaves_checkout_and_checkpoint_unchanged(self):
+        self.newer_version()
+        self.assertEqual(self.run_update("y")[0], 0)
+        current = self.git(self.clone, "rev-parse", "HEAD")
+        checkpoint = self.root / "state/swayshell/last-working.json"
+        saved = checkpoint.read_bytes()
+        with using_language("en"), patch("sys.stdout", new=io.StringIO()), \
+                patch("builtins.input", return_value="n") as prompt:
+            self.assertEqual(shell_update.update(self.clone, rollback=True), 1)
+        prompt.assert_called_once()
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), current)
+        self.assertEqual(checkpoint.read_bytes(), saved)
+
+    def test_manual_rollback_refuses_dirty_checkout_without_erasing_changes(self):
+        self.newer_version()
+        self.assertEqual(self.run_update("y")[0], 0)
+        current = self.git(self.clone, "rev-parse", "HEAD")
+        (self.clone / "first").write_text("personal edit")
+        with using_language("en"), patch("sys.stdout", new=io.StringIO()) as output:
+            self.assertEqual(shell_update.update(self.clone, rollback=True, assume_yes=True), 1)
+        self.assertIn("working tree", output.getvalue())
+        self.assertEqual((self.clone / "first").read_text(), "personal edit")
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), current)
+
+    def test_public_cli_parses_and_dispatches_update_and_rollback(self):
+        cli = runpy.run_path(str(Path(__file__).resolve().parents[2] / "bin/swayshellctl"))
+        for flags, channel, rollback in ((["--channel", "main"], "main", False),
+                                          (["--rollback"], None, True), ([], None, False)):
+            with self.subTest(flags=flags), patch("sys.argv", ["swayshellctl", "update", "--yes", *flags]):
+                args = cli["parse_args"]()
+                with patch.object(shell_update, "update", return_value=0) as update:
+                    self.assertEqual(cli["execute"](args, self.root / "config"), 0)
+                self.assertEqual(update.call_args.kwargs,
+                                 {"assume_yes": True, "channel": channel, "rollback": rollback})
