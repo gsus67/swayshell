@@ -51,17 +51,41 @@ El instalador también los ofrece como paquetes opcionales.
 
 ## Instalar y actualizar
 
+Selecciona una etiqueta publicada en la página de releases y sustituye `vX.Y.Z`.
+Descarga los archivos en una carpeta vacía:
+
 ```sh
-curl -fsSL https://raw.githubusercontent.com/gsus67/swayshell/main/scripts/bootstrap.sh | bash
+release=vX.Y.Z
+base=https://github.com/gsus67/swayshell/releases/download/$release
+curl --fail --location --proto '=https' --proto-redir '=https' -o "swayshell-$release.tar.gz" "$base/swayshell-$release.tar.gz"
+curl --fail --location --proto '=https' --proto-redir '=https' -o SHA256SUMS "$base/SHA256SUMS"
+sha256sum --check SHA256SUMS &&
+  tar --extract --gzip --file "swayshell-$release.tar.gz" &&
+  bash swayshell/scripts/bootstrap.sh --release "$release"
 ```
 
-- Si falta Git, ofrece instalarlo para descargar swayshell cuando puede abrir un terminal flotante.
-- Pide confirmación antes de instalar las dependencias obligatorias desde los repositorios verificados del sistema. Intro acepta las preguntas de instalación. Ofrece además, por grupos y con el comando visible, las herramientas que usan las funciones (`qrencode`, `wl-clipboard`, `NetworkManager`, `firewalld`, `pciutils`, `fwupd`, `brightnessctl`, `pipewire`…; lista completa en `docs/INSTALACION.md`) sin activar ningún servicio.
-- Ofrece las herramientas opcionales por separado, incluido el grupo Thunar, GVfs y Papirus-Dark. Ejecuta el instalador con tu usuario. Las operaciones de paquetes requieren foot y una sesión activa de Sway.
+Revisa que `SHA256SUMS` enumere únicamente el tarball esperado. El bootstrap
+vuelve a descargar y verificar el release antes de instalarlo en
+`~/.local/share/swayshell-src`. Una discrepancia aborta antes de extraer o
+arrancar el instalador. Usa `--dry-run` para mostrar el plan sin descargar ni
+modificar archivos, y `--yes` para aceptar la instalación de paquetes.
+Sin copia Git previa, se exige `--release ETIQUETA`; no se selecciona `main`
+por defecto. Si `swayshell-src` ya contiene `.git`, se conserva y se actualiza
+por avance rápido desde el origen oficial, con la copia limpia. Solo ese flujo
+requiere Git y mantiene disponible la actualización desde el menú.
+Para actualizar una instalación de release, repite el procedimiento con la
+nueva etiqueta. La actualización del menú requiere una copia Git y no se
+aplica al árbol extraído de un release.
 
-Vuelve a usar el mismo comando para actualizar una copia limpia de `main`
-en `~/.local/share/swayshell-src`. Añade `-s -- --dry-run` después de `bash`
-para ver el plan, o `-s -- --yes` para aceptar los paquetes sin preguntas.
+El bootstrap consulta las firmas publicadas aunque falte el verificador:
+si hay firma y falta `minisign` o `gpg`, aborta. `--allow-unsigned` permite
+omitir explícitamente ese caso; no permite firmas inválidas ni errores de red.
+`--require-signature` exige una firma verificada incluso ante un 404 y tiene
+prioridad sobre `--allow-unsigned`. SHA256SUMS del mismo origen solo detecta
+corrupción; no autentica el release.
+
+Consulta [la guía de instalación](docs/INSTALACION.md) para las firmas,
+los requisitos y la recuperación de una copia anterior.
 Se requiere Python 3.11 o posterior y un gestor de usuario de systemd.
 El menú de inicio requiere además `python3-gobject-base` y `glib2`.
 
