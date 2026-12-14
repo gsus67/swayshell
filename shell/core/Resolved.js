@@ -347,6 +347,7 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
         }
         modules[id] = {
             id: id, name: entry.name, settings: entry.settings, widget: entry.widget,
+            external: entry.external === true, trusted: entry.trusted === true,
             panel: localQml(entry.panel) ? entry.panel : ""
         };
         if (own(entry, "section")) modules[id].section = entry.section;

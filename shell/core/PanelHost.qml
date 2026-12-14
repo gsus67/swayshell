@@ -20,6 +20,9 @@ Scope {
     readonly property bool externalDialogOpen: panelItem?.wallpaperDialogOpen === true
 
     function toggle(module: var, screen: var, along: real, edge: real, position: string): void {
+        // External QML has the full authority of this process after authorization.
+        if (module.external === true && module.trusted !== true)
+            return;
         const wasOpen = entry !== null && entry.id === module.id && targetScreen === screen;
         close();
         if (wasOpen)

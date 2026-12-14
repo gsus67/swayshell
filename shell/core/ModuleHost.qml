@@ -31,6 +31,9 @@ Item {
     width: implicitWidth
 
     function load(): void {
+        // Authorization is checked before instantiation; declarations are not a sandbox.
+        if (entry.external === true && entry.trusted !== true)
+            return;
         loader.setSource(entry.widget, {
             settings: entry.settings,
             screen: host.screen,

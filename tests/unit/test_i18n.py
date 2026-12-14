@@ -180,7 +180,7 @@ class I18nTests(unittest.TestCase):
                 self.assertEqual(t("greeting", name="Ana"), "Hola, Ana")
 
     def test_bundled_names_and_reports_follow_resolved_language(self):
-        modules, errors = discover(ROOT / "shell/modules")
+        modules, errors = discover(ROOT / "shell/modules", official_roots=(ROOT / "shell/modules",))
         for lang, name, reason in (("es", "Reloj", "activo"), ("en", "Clock", "active")):
             with self.subTest(lang=lang):
                 runtime, report = resolve(validate_config({"lang": lang}), modules, errors, {})
