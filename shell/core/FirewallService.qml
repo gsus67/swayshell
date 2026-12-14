@@ -37,6 +37,7 @@ Scope {
     property var authRetry: []
     property bool starting: false
     property bool timedOut: false
+    readonly property bool terminalRunning: terminal.running
 
     Component.onDestruction: stopProcess()
 
