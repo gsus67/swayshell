@@ -211,6 +211,7 @@ class WallpaperTests(unittest.TestCase):
             (directory / "unsupported.txt").write_text("skip")
         items = bg.catalog(self.home, self.assets, self.library)
         self.assertEqual({item["name"] for item in items}, {
+            "eleven-horizon.png",
             "swayshell-aurora-acantilado.jpeg",
             "swayshell-aurora-fiordo.jpeg",
             "swayshell-cristal-fluido.jpeg",
@@ -220,6 +221,14 @@ class WallpaperTests(unittest.TestCase):
             "Imágenes.JPEG",
             "wallpapers.JPEG",
         })
+
+    def test_bundled_wallpapers_are_credited(self):
+        credits = (ROOT / "assets/wallpapers/CREDITS").read_text(encoding="utf-8")
+        for path in sorted(self.assets.iterdir()):
+            if path.suffix.lower() in bg.IMAGE_SUFFIXES:
+                with self.subTest(file=path.name):
+                    self.assertIn(path.name, credits)
+                    self.assertTrue(bg.read_image(str(path), self.home, self.assets)[1])
 
     def test_catalog_prefers_original_name_and_tracks_the_identical_stored_copy(self):
         assets = self.base / "assets"

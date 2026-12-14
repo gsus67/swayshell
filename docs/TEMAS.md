@@ -16,6 +16,7 @@ Temas incluidos:
 
 - `retro-terminal` (Retro terminal, predeterminado)
 - `cielo` (tema claro-oscuro de superficies planas con acento azul, interruptores redondeados y tarjetas)
+- `eleven` (Eleven, tema claro de superficies planas con acento azul, interruptores redondeados y tarjetas)
 
 Si el tema configurado en `config.json` no existe, es un enlace simbólico (se
 rechaza con `O_NOFOLLOW`), supera los 64 KiB, tiene un nombre inválido o falla
@@ -227,6 +228,46 @@ salvo que la última línea queda terminada en salto de línea si venía sin él
 la línea `include=` del tema de foot»); un `foot.ini` tuyo que nunca llevó el
 `include` no se toca. Si no se puede editar el archivo, se informa por la
 salida de error y la desinstalación termina con error, sin tocarlo.
+
+## Tema `eleven`
+
+`eleven` es un tema **claro** (`panelMode: "light"`) de superficies planas con
+tarjetas y controles redondeados. Su paleta es original del autor del proyecto
+(gsus67). `eleven-horizon.png` es un fondo original del mismo autor y se distribuye
+bajo la misma licencia del proyecto (archivo `LICENSE`); su procedencia consta en
+`assets/wallpapers/CREDITS`.
+
+Paleta del tema (modo claro):
+
+| Clave del tema | Valor | Uso |
+| --- | --- | --- |
+| `base` | `#f3f3f3` | fondo de ventana |
+| `surface` | `#ffffff` | fondo más claro (tarjetas) |
+| `text` | `#1b1b1b` | texto principal |
+| `muted` | `#626c78` | texto secundario |
+| `accent` | `#0067c0` | acento |
+| `warning` | `#805b00` | amarillo |
+| `critical` | `#b42318` | rojo |
+
+- El bloque `light` repite la misma paleta porque el tema solo define modo
+  claro: el tema se ve igual con `bar.panelMode` en `"light"` o en `"dark"`.
+- `namedAccents` recoge los ocho tonos del tema (azul, marrón, cian, verde,
+  magenta, naranja, rojo y amarillo). Cada par `[colorOscuro, colorClaro]` repite
+  el mismo valor, por el motivo anterior. Los nombres de acento pertenecen a
+  cada tema: si cambias a un tema que no los define, el acento vuelve a `auto`.
+- Los demás niveles de superficie y de texto del tema no tienen clave
+  equivalente en el esquema y no se usan. Tampoco hay campo para el color del
+  botón de inicio del tema (`#0078d4`), así que no se asigna.
+- Todos los colores de texto del tema superan el contraste 4,5:1 sobre `base`
+  y `surface` (ver `tests/unit/test_theme.py`).
+
+### Fondo `assets/wallpapers/eleven-horizon.png`
+
+El esquema de un tema no incluye fondos, así que el fondo del tema Eleven
+(`assets/wallpapers/eleven-horizon.png`, 2560x1440) se empaqueta junto al resto
+de fondos y se documenta su procedencia en `assets/wallpapers/CREDITS`. Para
+usarlo, elígelo en **Inicio → Apariencia → Fondos**, donde aparecen los fondos
+empaquetados junto a los de tus carpetas de imágenes.
 
 ## Límites
 
