@@ -22,6 +22,7 @@ ShellRoot {
     property string startMenuPosition: "button"
     Binding { target: I18n; property: "language"; value: root.runtime.lang }
     readonly property var services: ({clock: minuteClock, workspaces: workspaceService, windows: windowService,
+                                      taskbar: taskbarLoader.item,
                                       audio: audioLoader.item, network: networkService,
                                       cpu: cpuLoader.item, memory: memoryLoader.item,
                                       gpu: gpuLoader.item, temperature: temperatureLoader.item,
@@ -181,6 +182,12 @@ ShellRoot {
     WorkspaceService { id: workspaceService }
 
     WindowService { id: windowService }
+
+    Loader {
+        id: taskbarLoader
+        active: root.runtime.modules.tasks !== undefined
+        sourceComponent: TaskbarService {}
+    }
 
     SystemClock {
         id: minuteClock

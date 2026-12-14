@@ -43,16 +43,17 @@ class LayoutTests(unittest.TestCase):
         enabled = {row["id"] for row in report if row.get("enabled")}
         self.assertEqual(enabled, set(expected_order))
         disabled = set(self.modules) - set(expected_order)
-        self.assertTrue({"gpu", "power", "quicksettings", "temperature", "vpn"} <= disabled)
+        self.assertTrue({"gpu", "power", "quicksettings", "tasks", "temperature", "vpn"} <= disabled)
         for row in report:
             if row["id"] in disabled:
                 self.assertIs(row.get("enabled"), False)
                 self.assertEqual(row["status"], "disabled")
                 self.assertNotIn(row["id"], runtime["modules"])
         report_ids = [row["id"] for row in report]
-        self.assertEqual(report_ids[:len(expected_order)], expected_order)
+        expected_report_order = expected_order[:2] + ["tasks"] + expected_order[2:]
+        self.assertEqual(report_ids[:len(expected_report_order)], expected_report_order)
         editor_layout, _ = module_layout(self.defaults, self.modules, self.errors, edit_groups=True)
-        self.assertEqual(editor_layout["left"], [["startmenu"], ["workspaces"]])
+        self.assertEqual(editor_layout["left"], [["startmenu"], ["workspaces"], ["tasks"]])
         self.assertEqual(editor_layout["center-left"], [])
         self.assertEqual(editor_layout["center"], [["brightness"], ["nightlight"], ["clock"]])
         self.assertEqual(editor_layout["center-right"], [])
@@ -82,13 +83,16 @@ class LayoutTests(unittest.TestCase):
                 return json.loads(output.getvalue())
 
             fresh = list_settings()
-            self.assertEqual(fresh["barLayout"]["left"], [["startmenu"], ["workspaces"]])
+            self.assertEqual(fresh["barLayout"]["left"], [["startmenu"], ["workspaces"], ["tasks"]])
             self.assertEqual(fresh["barLayout"]["center"], [["brightness"], ["nightlight"], ["clock"]])
             self.assertEqual(fresh["barLayout"]["right"][:6],
                              [["cpu"], ["memory"], ["bluetooth"], ["network"], ["audio"], ["battery"]])
-            self.assertEqual([row["id"] for row in fresh["modules"][:len(expected_order)]], expected_order)
+            expected_report_order = expected_order[:2] + ["tasks"] + expected_order[2:]
+            self.assertEqual([row["id"] for row in fresh["modules"][:len(expected_report_order)]],
+                             expected_report_order)
             self.assertEqual([row["id"] for row in fresh["modules"] if row.get("enabled")], expected_order)
-            self.assertTrue(all(not row.get("enabled") for row in fresh["modules"][len(expected_order):]))
+            self.assertIs(next(row for row in fresh["modules"] if row["id"] == "tasks")["enabled"], False)
+            self.assertTrue(all(not row.get("enabled") for row in fresh["modules"][len(expected_report_order):]))
 
             user_config = directory / "config/swayshell/config.json"
             atomic_json(user_config, {
@@ -96,7 +100,7 @@ class LayoutTests(unittest.TestCase):
                 "modules": {"audio": {"enabled": True}},
             })
             existing = list_settings()
-            self.assertEqual(existing["barLayout"]["left"], [["workspaces"]])
+            self.assertEqual(existing["barLayout"]["left"], [["workspaces"], ["tasks"]])
             self.assertEqual(existing["barLayout"]["center"], [["clock"]])
             self.assertEqual(existing["barLayout"]["right"][0], ["audio"])
             self.assertEqual({row["id"] for row in existing["modules"] if row.get("enabled")},
@@ -124,7 +128,7 @@ class LayoutTests(unittest.TestCase):
         layout, positions = module_layout(config, self.modules)
         reverse, _ = module_layout(config, dict(reversed(list(self.modules.items()))))
         self.assertEqual(layout, reverse)
-        self.assertEqual(layout["left"], [["startmenu"], ["clock"], ["workspaces"]])
+        self.assertEqual(layout["left"], [["startmenu"], ["clock"], ["workspaces"], ["tasks"]])
         self.assertEqual(positions["audio"]["section"], "right")
         runtime, report = resolve(config, self.modules, self.errors, {})
         self.assertEqual(runtime["layout"]["left"], [["clock"], ["workspaces"]])
@@ -165,7 +169,8 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(layout["center"], [["clock", "workspaces"]])
         self.assertEqual(positions["audio"]["section"], "right")
         partial = validate_config({"layout": {"left": [["clock"]]}}, self.defaults)
-        self.assertEqual(module_layout(partial, self.modules)[0]["left"], [["clock"], ["workspaces"]])
+        self.assertEqual(module_layout(partial, self.modules)[0]["left"],
+                         [["clock"], ["tasks"], ["workspaces"]])
         config = validate_config({}, self.defaults)
         self.assertEqual(module_layout(config, self.modules)[0]["center"],
                          [["brightness"], ["nightlight"], ["clock"]])
@@ -184,15 +189,15 @@ class LayoutTests(unittest.TestCase):
                "layout": {"left": [["clock"], ["memory"], ["workspaces"]], "right": [["cpu"]]}}
         config = validate_config(raw, self.defaults)
         layout, _ = module_layout(config, self.modules)
-        self.assertEqual(layout["left"], [["clock", "workspaces"], ["memory"]])
+        self.assertEqual(layout["left"], [["clock", "workspaces"], ["memory"], ["tasks"]])
         self.assertEqual(layout["right"][0], ["cpu"])
         runtime, _ = resolve(config, self.modules, self.errors, {})
         self.assertEqual(runtime["layout"]["left"], [["clock", "workspaces"]])
         changed, layout = self.move(raw, "workspaces", "left", after="memory", new_island=True)
-        self.assertEqual(layout["left"], [["clock"], ["memory"], ["workspaces"]])
+        self.assertEqual(layout["left"], [["clock"], ["memory"], ["workspaces"], ["tasks"]])
         self.assertIn(["add-on"], changed["bar"]["groups"])
         changed, layout = self.move(raw, "workspaces", "right", before="cpu", whole_group=True)
-        self.assertEqual(layout["left"], [["memory"]])
+        self.assertEqual(layout["left"], [["memory"], ["tasks"]])
         self.assertEqual(layout["right"][:2], [["clock", "workspaces"], ["cpu"]])
         self.assertIn(["add-on"], changed["bar"]["groups"])
 
@@ -374,9 +379,9 @@ class LayoutTests(unittest.TestCase):
                         "network": {"enabled": True}},
         }
         changed, layout = self.move(raw, "clock", "left", after="startmenu", whole_group=True)
-        self.assertEqual(layout["left"], [["startmenu"], ["clock", "workspaces"]])
+        self.assertEqual(layout["left"], [["startmenu"], ["clock", "workspaces"], ["tasks"]])
         changed, layout = self.move(changed, "clock", "right", before="network", whole_group=True)
-        self.assertEqual(layout["left"], [["startmenu"]])
+        self.assertEqual(layout["left"], [["startmenu"], ["tasks"]])
         self.assertEqual(layout["right"][:2], [["clock", "workspaces"], ["audio", "network"]])
         self.assertEqual(changed["modules"], raw["modules"])
         runtime, _ = resolve(validate_config(changed, self.defaults), self.modules, self.errors, {})
@@ -405,7 +410,7 @@ class LayoutTests(unittest.TestCase):
         # An island loses the moved member without being split.
         changed, layout = self.move(raw, "network", "left", after="workspaces")
         self.assertEqual((layout["left"], layout["right"][:2]),
-                         ([["workspaces", "network"]], [["audio"], ["battery"]]))
+                         ([["workspaces", "network"], ["tasks"]], [["audio"], ["battery"]]))
         changed, layout = self.move(raw, "audio", "right", after="battery")
         self.assertEqual(layout["right"][:2], [["network"], ["battery", "audio"]])
         for placement in ({"index": 1, "new_island": True}, {"after": "clock"}, {"index": 99},
@@ -418,7 +423,7 @@ class LayoutTests(unittest.TestCase):
                "modules": {"clock": {"section": "left", "order": 4}, "workspaces": {"order": 0}}}
         changed, layout = self.move(raw, "audio", "left", after="clock")
         self.assertNotIn("modules", changed)
-        self.assertEqual(layout["left"], [["clock", "audio"]])
+        self.assertEqual(layout["left"], [["tasks"], ["clock", "audio"]])
         self.assertEqual(layout["center"], [["workspaces"]])
 
     def test_configuration_failure_does_not_mutate_input(self):

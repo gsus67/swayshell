@@ -20,7 +20,8 @@ FocusScope {
 
     readonly property bool elevenLayout: Layout.isEleven(Theme.selectedThemeName)
     readonly property bool elevenHome: elevenLayout && page === "root" && !filtering && !confirming
-    readonly property alias applications: apps
+    readonly property var apps: services?.taskbar?.applications ?? localApps
+    readonly property var applications: apps
     readonly property alias searchField: search
     readonly property var elevenApps: pages.apps.filter(entry => entry.id !== "thispc")
         .map(entry => Object.assign({page: "apps"}, entry))
@@ -353,6 +354,9 @@ FocusScope {
             item("wallpapers", "wallpaper.title", "wallpaper", "Wallpapers Backgrounds", true)
         ],
         "appearance-bar": [
+            Object.assign(item("tasks", "module.tasks.name", "application", "Taskbar windows pinned apps"), {
+                module: configuration.data?.modules?.find(entry => entry.id === "tasks")
+            }),
             item("style", "startmenu.bar_style", "bar-style", "Bar style flat pills", true),
             item("bgmode", "startmenu.background_mode", "background-mode", "Bar transparency glass solid", true),
             item("bar-position", "startmenu.bar_position", "bar-style", "Bar position", true),
@@ -887,7 +891,7 @@ FocusScope {
                 return "wallpaper.image_mode_required";
             return "";
         }
-        if (level === "modules" && entry.module) {
+        if ((level === "modules" || entry.id === "tasks") && entry.module) {
             if (configuration.canToggle(entry.module))
                 return "";
             if (configuration.busy || configuration.failed)
@@ -1010,7 +1014,7 @@ FocusScope {
             if (entry.id === "thispc")
                 maintenance.openComputer();
             else
-                apps.launch(entry);
+                apps.launch(entry, panel);
         } else if (entry.id === "task-manager") {
             maintenance.openTaskManager();
         } else if (entry.id === "firewall") {
@@ -1039,7 +1043,7 @@ FocusScope {
                 power.arm(entry.id);
             else
                 power.execute(entry.id);
-        } else if (level === "modules") {
+        } else if (level === "modules" || entry.id === "tasks" && entry.module) {
             if (page !== level)
                 setPage(level, pages[level].findIndex(row => row.id === entry.id));
             configuration.toggle(entry.module);
@@ -1173,9 +1177,15 @@ FocusScope {
     }
 
     ApplicationService {
-        id: apps
-        preferencesEnabled: panel.elevenLayout
-        onLaunchFinished: success => {
+        id: localApps
+        preferencesEnabled: panel.elevenLayout && !panel.services?.taskbar
+    }
+
+    Connections {
+        target: panel.apps
+        function onLaunchFinished(success: bool, origin: var): void {
+            if (origin !== panel)
+                return;
             if (success)
                 panel.close();
             else {
