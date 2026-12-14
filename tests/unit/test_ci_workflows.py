@@ -1,0 +1,72 @@
+"""La politica de CI por tipo de version: los jobs lentos se omiten en PR con la etiqueta patch."""
+import re
+import unittest
+from pathlib import Path
+
+WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+
+# Workflow con jobs rapidos (corren siempre) frente a workflows con jobs lentos.
+FAST = {"security.yml": ["gitleaks", "ruff-s", "shellcheck", "forbidden-words"]}
+SLOW = {"codeql.yml": "analyze", "osv.yml": "osv-scan", "unit.yml": "unit"}
+
+PULL_REQUEST_TYPES = "types: [opened, synchronize, reopened, labeled, unlabeled]"
+PATCH_GUARD = "if: ${{ !contains(github.event.pull_request.labels.*.name, 'patch') }}"
+
+JOBS = re.compile(r"^jobs:\n(.*?)(?=^\S|\Z)", re.M | re.S)
+JOB_KEY = re.compile(r"^  ([A-Za-z0-9_-]+):$", re.M)
+
+
+def jobs(text: str) -> dict[str, str]:
+    """Devuelve {job: bloque} del mapa jobs:, con claves indentadas 2 espacios."""
+    section = JOBS.search(text)
+    if section is None:
+        raise ValueError("seccion jobs: no encontrada")
+    body = section.group(1)
+    keys = list(JOB_KEY.finditer(body))
+    return {
+        m.group(1): body[m.end(): keys[i + 1].start() if i + 1 < len(keys) else len(body)]
+        for i, m in enumerate(keys)
+    }
+
+
+def job_level_ifs(block: str) -> list[str]:
+    """Devuelve los `if:` de nivel job (4 espacios) del bloque, sin comentarios ni steps."""
+    return [line.strip() for line in block.splitlines() if line.startswith("    if:")]
+
+
+class CiPolicyTest(unittest.TestCase):
+    def test_every_workflow_and_job_is_classified(self):
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            self.assertIn(path.name, {**FAST, **SLOW}, f"{path.name} sin clasificar")
+            listed = set(FAST.get(path.name, ()))
+            if path.name in SLOW:
+                listed.add(SLOW[path.name])
+            self.assertEqual(set(jobs(path.read_text(encoding="utf-8"))), listed, path.name)
+
+    def test_pull_request_types_react_to_labels(self):
+        for name in list(FAST) + list(SLOW):
+            text = (WORKFLOWS / name).read_text(encoding="utf-8")
+            self.assertIn(PULL_REQUEST_TYPES, text, name)
+
+    def test_slow_jobs_skip_patch_pull_requests(self):
+        for name, job in SLOW.items():
+            block = jobs((WORKFLOWS / name).read_text(encoding="utf-8"))[job]
+            self.assertEqual(job_level_ifs(block), [PATCH_GUARD], f"{name}:{job}")
+
+    def test_fast_jobs_run_on_patch_pull_requests(self):
+        for name, jobs_ in FAST.items():
+            text = (WORKFLOWS / name).read_text(encoding="utf-8")
+            self.assertNotIn("labels.*.name", text, name)
+            for job in jobs_:
+                self.assertEqual(job_level_ifs(jobs(text)[job]), [], f"{name}:{job}")
+
+    def test_push_to_main_runs_everything(self):
+        for name in list(FAST) + list(SLOW):
+            text = (WORKFLOWS / name).read_text(encoding="utf-8")
+            push = re.search(r"^  push:\n((?:    .*\n)*)", text, re.M)
+            self.assertIsNotNone(push, name)
+            self.assertIn("branches: [main]", push.group(1), name)
+
+
+if __name__ == "__main__":
+    unittest.main()
