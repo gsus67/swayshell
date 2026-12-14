@@ -99,6 +99,25 @@ Admite tres ajustes en `config.json`:
 - `current-screen`: limita las ventanas a la pantalla de la barra cuando el
   compositor informa su salida (booleano, defecto `true`).
 
+### Barra de tareas integrada
+
+**Inicio → Apariencia → Barra → Barra de tareas** activa el módulo `tasks`,
+desactivado por defecto. Se coloca en la sección izquierda y admite el mismo
+editor de grupos que los demás módulos. No cambia la barra al estar desactivado.
+Muestra un botón por ventana de Sway, incluidas las flotantes y XWayland, y las
+aplicaciones ancladas de Inicio primero. Clic enfoca la ventana o lanza el
+anclado; clic central cierra esa ventana; clic derecho ancla o desancla si existe
+una entrada en el catálogo. Los anclados se comparten con Inicio y persisten
+en su archivo privado de preferencias. Los títulos se muestran como texto plano
+al pasar el puntero. El indicador distingue ventanas abiertas, activas y urgentes;
+el icono procede de la entrada de aplicación y del tema de iconos, con respaldo
+genérico. La rueda permite recorrer los botones que excedan `max-items`
+(1–20, defecto 8), también en barras verticales.
+
+`TaskbarService` usa Sway IPC y `ApplicationService` para lanzar y anclar;
+`Widget.qml` conserva el contrato `BarModule` y las medidas y colores de `Theme`.
+El servicio se carga únicamente al activar el módulo.
+
 ## Posición y orden
 
 Cada módulo admite `section` (`left`, `center-left`, `center`, `center-right`, `right`) y `order` (entero
