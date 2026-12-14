@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
@@ -841,20 +842,133 @@ def picker_environment():
     return {key: value for key, value in os.environ.items() if not key.startswith("FZF_DEFAULT_")}
 
 
-def select_executable():
+EXECUTABLE_SUFFIXES = (".exe", ".msi")
+SKIPPED_DIRECTORIES = frozenset(
+    {".git", "node_modules", ".var", ".cache", ".local", ".config", ".steam", ".wine", "snap", "proc"}
+)
+STEAM_LIBRARY = Path(".local/share/Steam/steamapps/common")
+FLATPAK_STEAM_LIBRARY = Path(".var/app") / STEAM / STEAM_LIBRARY
+STEAM_NOISE = ("proton", "ge-proton")
+
+
+def current_user():
+    try:
+        return pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        return os.environ.get("USER", "")
+
+
+def search_roots(home=None, base=Path("/"), user=None):
+    """Roots to scan: external disks and the game libraries before the home."""
+    home = Path.home() if home is None else Path(home)
+    user = user or current_user()
+    parents = [base / "run/media" / user, base / "media" / user] if user else []
+    parents.append(base / "mnt")
+    roots = []
+    for parent in parents:
+        try:
+            roots += sorted(child for child in parent.iterdir() if child.is_dir())
+        except OSError:
+            continue
+    for library in (home / STEAM_LIBRARY, home / FLATPAK_STEAM_LIBRARY):
+        if library.is_dir():
+            roots.append(library)
+    return [*roots, home]
+
+
+def steam_noise(name):
+    """Compatibility tool builds and bundled redists hold no user program."""
+    lowered = name.casefold()
+    return lowered == "_commonredist" or lowered.startswith(STEAM_NOISE)
+
+
+def in_steam_library(path):
+    """True for a folder at or below any ``.../steamapps/common`` game library."""
+    parts = Path(path).parts
+    return any(parts[index:index + 2] == ("steamapps", "common") for index in range(len(parts) - 1))
+
+
+def executable_candidates(roots, max_depth=8, limit=5000, timeout=10.0, clock=time.monotonic, home=None):
+    """Absolute .exe/.msi paths under the roots, without following symlinks.
+
+    Hidden directories and the internal ones are pruned only under the home;
+    external disks are scanned as they are. Inside any game library folder
+    (``.../steamapps/common``) the compatibility tool builds and the bundled
+    redists are skipped wherever the disk is mounted. Only the first
+    ``max_depth`` directory levels, the root included, are scanned, and the
+    walk is sorted so the scan is deterministic. Each root has its own
+    ``limit`` of results and its own ``timeout`` seconds, so one slow disk
+    cannot starve the other roots; a root cut short is reported on the standard
+    error. Broken symlinks are ignored and the results are deduplicated by the
+    file real path.
+    """
+    home = Path.home() if home is None else Path(home)
+    found = []
+    seen = set()
+    walked = set()
+    for root in roots:
+        base = os.path.abspath(os.fspath(root))
+        identity = os.path.realpath(base)
+        if identity in walked or not os.path.isdir(base):
+            continue
+        walked.add(identity)
+        internal = Path(base).is_relative_to(home)
+        deadline = clock() + timeout
+        taken = 0
+        for current, dirnames, filenames in os.walk(base, followlinks=False):
+            if clock() >= deadline:
+                print(t("startmenu.exe_search_timeout", path=base, seconds=f"{timeout:g}"), file=sys.stderr)
+                break
+            relative = os.path.relpath(current, base)
+            depth = 0 if relative == os.curdir else relative.count(os.sep) + 1
+            library = in_steam_library(current)
+            dirnames[:] = [] if depth + 1 >= max_depth else sorted(
+                name for name in dirnames
+                if (not internal or (not name.startswith(".") and name not in SKIPPED_DIRECTORIES))
+                and not (library and steam_noise(name))
+            )
+            for name in sorted(filenames):
+                if taken >= limit:
+                    break
+                candidate = os.path.join(current, name)
+                if not name.lower().endswith(EXECUTABLE_SUFFIXES) or not os.path.isfile(candidate):
+                    continue
+                real = os.path.realpath(candidate)
+                if real in seen:
+                    continue
+                seen.add(real)
+                found.append(candidate)
+                taken += 1
+            if taken >= limit:
+                print(t("startmenu.exe_search_limit", path=base, limit=limit), file=sys.stderr)
+                break
+    return found
+
+
+def select_executable(home=None):
     if not available(FZF):
         raise CatalogError("startmenu.fzf_missing")
+    candidates = executable_candidates(search_roots(home=home), home=home)
+    if not candidates:
+        print(t("startmenu.exe_not_found"))
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            try:
+                input(t("startmenu.exe_search_pause"))
+            except (EOFError, KeyboardInterrupt):
+                pass
+        return None
+    # fzf reads NUL separated absolute paths from stdin. No shell, fixed argv.
     result = subprocess.run(  # noqa: S603 - absolute fzf executable and fixed picker options
-        [
-            FZF, "--walker=file",
-            "--walker-skip=.git,node_modules,.var,.cache,.local,.config,.steam,.wine,snap,proc",
-            "--query=.exe$ | .msi$", "-i", "--print0", "--header", t("startmenu.exe_path"),
-        ],
-        cwd=Path.home(), stdout=subprocess.PIPE, text=True, env=picker_environment(), check=False,
+        [FZF, "--read0", "--print0", "-i", "--header", t("startmenu.exe_path")],
+        input=b"".join(os.fsencode(path) + b"\0" for path in candidates),
+        cwd=Path.home(), stdout=subprocess.PIPE, env=picker_environment(), check=False,
     )
     if result.returncode not in {0, 1, 130}:
         raise CatalogError("startmenu.maintenance_exec_failed")
-    return Path.home() / result.stdout[:-1] if result.returncode == 0 and result.stdout.endswith("\0") else None
+    if result.returncode != 0 or not result.stdout.endswith(b"\0"):
+        return None
+    selected = Path(os.fsdecode(result.stdout[:-1]))
+    return selected if selected.is_absolute() else Path.home() / selected
 
 
 def select_packages(context, installing, names):
