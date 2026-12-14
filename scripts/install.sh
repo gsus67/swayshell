@@ -549,6 +549,25 @@ owns_foot_stub() {
     cmp -s -- "$foot_stub" <(stub_body)
 }
 
+owns_foot_theme() {
+    [[ -f $foot_theme && ! -L $foot_theme ]] || return 1
+    "$translator" -I -B -c '
+import runpy
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1] + "/lib")
+from swayshell.foot_theme import theme_ini
+
+try:
+    palette = runpy.run_path(sys.argv[1] + "/scripts/sway-autostart.py")["sway_palette"](Path(sys.argv[2]))
+    expected = theme_ini(palette).encode()
+    sys.exit(Path(sys.argv[3]).read_bytes() != expected)
+except (OSError, ValueError, KeyError):
+    sys.exit(1)
+' "$root" "$config_dir" "$foot_theme"
+}
+
 foot_include_present() {
     [[ -f $foot_stub && ! -L $foot_stub ]] || return 1
     grep -aFxq -- "include=$foot_theme" "$foot_stub"
@@ -575,18 +594,20 @@ drop_foot_include() {
 }
 
 owns_unit() {
+    local unit_path=${1:-$unit_path}
     [[ -f $unit_path && ! -L $unit_path ]] &&
         { cmp -s -- "$root/systemd/$unit" "$unit_path" ||
-            matches_previous_unit; }
+            matches_previous_unit "$unit_path"; }
 }
 
 matches_previous_unit() {
+    local candidate=$1
     # Identify copies left by older installers while preserving unrelated units.
-    grep -Fxq 'WorkingDirectory=%E/swayshell/app' "$unit_path" &&
+    grep -Fxq 'WorkingDirectory=%E/swayshell/app' "$candidate" &&
         grep -Fxq \
             -e 'ExecStart=quickshell --no-color -p %E/swayshell/app/shell/shell.qml' \
             -e "ExecStart=/usr/bin/env \"I3SOCK=\${SWAYSOCK}\" /usr/bin/quickshell --no-color -p %E/swayshell/app/shell/shell.qml" \
-            "$unit_path"
+            "$candidate"
 }
 
 ensure_directory() {
@@ -650,7 +671,7 @@ if $uninstall; then
             message install.dry_uninstall_sway "path=$path"
         done
         message install.dry_uninstall_files "unit=$unit_path" "app=$app" "cli=$cli"
-        if [[ -f $foot_theme && ! -L $foot_theme ]] || owns_foot_stub || foot_include_present; then
+        if owns_foot_theme || owns_foot_stub || foot_include_present; then
             message install.dry_uninstall_foot "path=$config_home/foot"
         fi
         exit 0
@@ -671,9 +692,11 @@ if $uninstall; then
     if owns_link "$cli" "$root/bin/swayshellctl"; then rm -- "$cli"; fi
     if owns_link "$app" "$root"; then rm -- "$app"; fi
     foot_removed=false
-    if [[ -f $foot_theme && ! -L $foot_theme ]]; then
+    if owns_foot_theme; then
         rm -- "$foot_theme"
         foot_removed=true
+    elif exists "$foot_theme"; then
+        message install.foot_theme_kept "path=$foot_theme" >&2
     fi
     if owns_foot_stub; then
         rm -- "$foot_stub"
@@ -735,7 +758,6 @@ fi
 
 # Check the manager before making changes, even when installing outside Sway.
 systemctl --user show-environment >/dev/null
-installed_units=$(systemctl --user list-unit-files --no-legend --no-pager)
 running=false
 if systemctl --user is-active --quiet "$unit"; then
     running=true
@@ -757,10 +779,11 @@ old_path=$unit_dir/$legacy_unit
 # A dangling wants/requires link may be invisible in list-unit-files.
 legacy_links=()
 for link in "$unit_dir"/*.wants/"$legacy_unit" "$unit_dir"/*.requires/"$legacy_unit"; do
-    if [[ -L $link ]]; then legacy_links+=("$link"); fi
+    if [[ -L $link && $(readlink -m -- "$link") == "$(readlink -m -- "$old_path")" ]]; then
+        legacy_links+=("$link")
+    fi
 done
-if exists "$old_path" || (( ${#legacy_links[@]} )) ||
-    [[ $installed_units =~ (^|$'\n')"$legacy_unit"[[:blank:]] ]]; then
+if owns_unit "$old_path" || [[ -L $old_path && ! -e $old_path ]]; then
     broken=false
     for link in "$old_path" "${legacy_links[@]}"; do
         if [[ -L $link && ! -e $link ]]; then broken=true; fi
@@ -774,7 +797,12 @@ if exists "$old_path" || (( ${#legacy_links[@]} )) ||
     fi
     rm -f -- "$old_path"
     message install.legacy_removed "unit=$legacy_unit" >&2
+elif exists "$old_path"; then
+    message install.legacy_kept "unit=$legacy_unit" >&2
 fi
+for link in "${legacy_links[@]}"; do
+    if [[ -L $link && ! -e $link ]]; then rm -f -- "$link"; fi
+done
 
 if ! cmp -s -- "$root/systemd/$unit" "$unit_path"; then
     temporary=$(mktemp -- "$unit_dir/.swayshell.service.XXXXXXXX")

@@ -2187,22 +2187,27 @@ def install_chatgpt_rpm(args, target):
                 return 1
             package.seek(0)
             print(f"SHA-256: {hashlib.file_digest(package, 'sha256').hexdigest()}")
-            if available(RPM):
-                info = subprocess.run(  # noqa: S603 - fixed RPM command and opened package
-                    [RPM, "-qip", f"/proc/self/fd/{fd}"], pass_fds=(fd,),
-                    capture_output=True, text=True, errors="replace", timeout=15, check=False,
-                )
-                if info.returncode:
-                    print(t("startmenu.maintenance_exec_failed"))
-                    return info.returncode
-                print("".join(char if char.isprintable() or char in "\n\t" else "?" for char in info.stdout))
-                signature = subprocess.run(  # noqa: S603 - fixed RPM signature check on opened package
-                    [RPM, "-K", f"/proc/self/fd/{fd}"], pass_fds=(fd,),
-                    capture_output=True, text=True, errors="replace", timeout=15, check=False,
-                )
-                sig_output = (signature.stdout or signature.stderr).strip()
-                if sig_output:
-                    print("".join(char if char.isprintable() or char in "\n\t" else "?" for char in sig_output))
+            if not available(RPM):
+                print(t("startmenu.ai_rpm_verifier_missing"))
+                return 1
+            info = subprocess.run(  # noqa: S603 - fixed RPM command and opened package
+                [RPM, "-qip", f"/proc/self/fd/{fd}"], pass_fds=(fd,),
+                capture_output=True, text=True, errors="replace", timeout=15, check=False,
+            )
+            if info.returncode:
+                print(t("startmenu.maintenance_exec_failed"))
+                return info.returncode
+            print("".join(char if char.isprintable() or char in "\n\t" else "?" for char in info.stdout))
+            signature = subprocess.run(  # noqa: S603 - fixed RPM signature check on opened package
+                [RPM, "-K", f"/proc/self/fd/{fd}"], pass_fds=(fd,),
+                capture_output=True, text=True, errors="replace", timeout=15, check=False,
+            )
+            sig_output = (signature.stdout or signature.stderr).strip()
+            if sig_output:
+                print("".join(char if char.isprintable() or char in "\n\t" else "?" for char in sig_output))
+            if signature.returncode:
+                print(t("startmenu.ai_rpm_signature_failed"))
+                return signature.returncode
 
             print(t("startmenu.ai_package_install"))
             if not confirm_ai_install("chatgpt"):
