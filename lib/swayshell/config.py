@@ -45,6 +45,8 @@ BACKGROUND_CHOICES = ("auto", *BACKGROUND_MODES)
 ICON_SETS = ("auto", "unicode", "nerd")
 ICON_FONT_PATTERN = re.compile(r"[A-Za-z0-9 -]{0,64}")
 MAX_ORDER = 2147483647
+SCREEN_OFF_CHOICES = (0, 1, 5, 10, 15, 30)
+DEFAULT_SCREEN_OFF = 10
 LOG = logging.getLogger(__name__)
 
 
@@ -439,6 +441,45 @@ def validate_layout(value, defaults=None):
     return layout
 
 
+def screen_off_minutes(value):
+    """Return the validated screen-off delay in minutes; 0 disables it."""
+    if isinstance(value, str):
+        if value in ("never", "nunca"):
+            return 0
+        if not value.isdecimal():
+            raise ConfigError(t("config.screen_off"))
+        try:
+            value = int(value)
+        except ValueError as error:
+            raise ConfigError(t("config.screen_off")) from error
+    if type(value) is not int or value not in SCREEN_OFF_CHOICES:
+        raise ConfigError(t("config.screen_off"))
+    return value
+
+
+def configured_screen_off(config_dir=None):
+    """Return the configured screen-off delay in minutes without touching the system."""
+    directory = config_dir if config_dir is not None else xdg_dir("XDG_CONFIG_HOME", ".config")
+    try:
+        raw = load_json(directory / "config.json")
+        idle = raw.get("idle") if isinstance(raw, dict) else None
+        return screen_off_minutes(
+            idle.get("screenOff", DEFAULT_SCREEN_OFF) if isinstance(idle, dict) else DEFAULT_SCREEN_OFF)
+    except (ConfigError, OSError, ValueError, TypeError, RecursionError):
+        return DEFAULT_SCREEN_OFF
+
+
+def change_screen_off(raw, value):
+    """Return a copy of raw with the validated screen-off delay stored."""
+    changed = deepcopy(raw)
+    changed.setdefault("version", 1)
+    existing = changed.get("idle")
+    if existing is not None and not isinstance(existing, dict):
+        raise ConfigError(t("config.expected_object", label="idle"))
+    changed["idle"] = {**(existing or {}), "screenOff": screen_off_minutes(value)}
+    return changed
+
+
 def background_transparency(value, key):
     if value == "auto" or (type(value) is int and 0 <= value <= 100):
         return value
@@ -526,7 +567,8 @@ def retire_bar_modules(data):
 
 def validate_config(data, defaults=None, *, named_accents=None):
     data = retire_bar_modules(data)
-    data = object_fields(data, {"version", "lang", "theme", "bar", "panels", "font", "layout", "modules"}, "config")
+    data = object_fields(data, {"version", "lang", "theme", "bar", "panels", "font", "layout", "modules", "idle"},
+                         "config")
     if type(data.get("version", 1)) is not int or data.get("version", 1) != 1:
         raise ConfigError(t("config.version"))
     defaults = defaults or {}
@@ -615,6 +657,12 @@ def validate_config(data, defaults=None, *, named_accents=None):
         raise ConfigError(t("config.panels_background_mode"))
     if "transparency" in panel_background:
         background_transparency(panel_background["transparency"], "panels.background.transparency")
+    idle = object_fields(data.get("idle", {}), {"screenOff"}, "idle")
+    default_idle = defaults.get("idle")
+    screen_off = screen_off_minutes(idle.get(
+        "screenOff",
+        (default_idle if isinstance(default_idle, dict) else {}).get("screenOff", DEFAULT_SCREEN_OFF),
+    ))
     font = data.get("font", defaults.get("font", ""))
     if not isinstance(font, str) or not ICON_FONT_PATTERN.fullmatch(font):
         raise ConfigError(t("config.font"))
@@ -668,7 +716,7 @@ def validate_config(data, defaults=None, *, named_accents=None):
         modules[module_id] = dict(entry)
     return {"version": 1, "lang": lang, "theme": theme, "bar": bar,
             "panels": {"background": panel_background, "startMenuPosition": start_menu_position}, "font": font,
-            "layout": layout, "modules": modules}
+            "layout": layout, "modules": modules, "idle": {"screenOff": screen_off}}
 
 
 def atomic_json(path, data):
