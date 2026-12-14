@@ -284,6 +284,8 @@ ACTIONS = {
     "localsend": "startmenu.localsend",
     "add-flathub": "startmenu.add_flathub",
     "shell-update": "startmenu.update_shell",
+    "shell-update-main": "startmenu.shell_update_main",
+    "shell-rollback": "startmenu.shell_update_rollback",
     "system-upgrade": "startmenu.update_system",
     "timezone": "startmenu.timezone",
     "mesa": "startmenu.mesa",
@@ -2562,7 +2564,7 @@ def removal_inventory():
 def execute(action, value):
     if action == "system-information":
         return show_system_information(FASTFETCH, value, distribution())
-    if action == "shell-update":
+    if action in {"shell-update", "shell-update-main", "shell-rollback"}:
         if value:
             return 2
 
@@ -2571,7 +2573,9 @@ def execute(action, value):
                 if ensure_component("icoutils") != 0:
                     raise shell_update.UpdateError("startmenu.shell_update_icon_tools_failed")
 
-        return shell_update.update(installed_checkout(), on_success=ensure_exe_icon_tools)
+        return shell_update.update(installed_checkout(), on_success=ensure_exe_icon_tools,
+                                  channel="main" if action == "shell-update-main" else None,
+                                  rollback=action == "shell-rollback")
     if action == "ssh-server":
         return execute_ssh_server(value)
     if action in {"install-component", "install-default", "remove-modules", "remove-gaming", "add-flathub", "task-manager",

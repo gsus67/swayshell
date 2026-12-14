@@ -1520,7 +1520,7 @@ ShellRoot {
                     "root search missed Drivers or the driver view missed the GPU");
                 host.press(Qt.Key_Left);
                 root.require(panel.page === "update" && panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "shell-update,system-upgrade,update-mise,timezone,drivers,firmware", "wrong Update entries");
+                    "shell-update,shell-update-main,shell-rollback,system-upgrade,update-mise,timezone,drivers,firmware", "wrong Update entries");
                 host.press(Qt.Key_Up);
                 host.press(Qt.Key_Return);
                 root.require(panel.page === "timezone" && panel.menuEntries.length === 3, "missing time zone picker");
