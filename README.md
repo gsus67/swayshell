@@ -198,6 +198,7 @@ mediante un tema de usuario que hereda Papirus-Dark. [Papirus Folders](https://g
 - [Módulos, disposición, estilos y traducciones](docs/MODULOS.md)
 - [Temas, esquema JSON e instalación de temas propios](docs/TEMAS.md)
 - [Diseño y arquitectura de swayshell](docs/DISENO.md)
+- [Integración continua y PR de parche](docs/CI.md)
 
 ## Pruebas
 
@@ -222,6 +223,11 @@ revisiones semanales:
   OSV-Scanner.
 - `codeql.yml`: análisis estático de seguridad sobre el código Python con CodeQL.
 - `.github/dependabot.yml`: mantiene actualizadas semanalmente las acciones de CI.
+
+Los análisis lentos (`codeql.yml`, `osv.yml` y `unit.yml`) se omiten en los PR
+con la etiqueta `patch`; los rápidos de `security.yml` corren siempre, y los
+`push` a `main` ejecutan todo. Consulta [la guía de CI](docs/CI.md) para marcar
+un PR como parche.
 
 ## Licencia
 
