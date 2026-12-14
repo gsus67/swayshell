@@ -41,6 +41,25 @@ for (const [x, section] of [[310, 'left'], [344, 'left'], [346, 'center-left'],
     assert.equal(model.sectionAt(x, spans), section, String(x));
 assert.equal(model.sectionAt(5, {}), 'center');
 
+// A vertical bar uses y for placement and keeps the drop inside its narrow width.
+const verticalSize = {width: 26, height: 1000};
+const verticalSpans = {left: {start: 0, end: 32}, center: {start: 450, end: 550},
+    right: {start: 980, end: 1000}};
+const verticalSlots = [{id: 'audio', x: 460, width: 24, islandStart: 450, islandEnd: 550},
+    {id: 'cpu', x: 490, width: 24, islandStart: 450, islandEnd: 550}];
+const verticalDrop = model.dropCoordinate({x: 13, y: 487}, verticalSize, true, true);
+const verticalSection = model.sectionAt(verticalDrop, verticalSpans);
+assert.equal(verticalSection, 'center');
+assert.deepEqual(clean(model.dropPoint(verticalSection, verticalSlots, verticalDrop, 'clock',
+    verticalSpans.center, true)), {section: 'center', anchor: 'cpu', side: 'before', edge: 490, newIsland: false});
+assert.deepEqual(clean(model.groupDropPoint(verticalSection, verticalSlots, verticalDrop, ['clock'],
+    verticalSpans.center)), {section: 'center', anchor: 'audio', side: 'before', edge: 450});
+for (const point of [{x: -1, y: 487}, {x: 27, y: 487}, {x: 13, y: -1}, {x: 13, y: 1001}]) {
+    assert.equal(model.dropCoordinate(point, verticalSize, true, true), null);
+    assert.equal(model.dropCoordinate(point, verticalSize, true, false), null);
+}
+assert.equal(model.dropCoordinate({x: 487, y: 13}, {width: 1000, height: 26}, false, true), 487);
+
 // Drop point between modules and on the original slot.
 const slots = [{id: 'audio', x: 400, width: 40}, {id: 'cpu', x: 450, width: 40}, {id: 'tray', x: 500, width: 40}];
 assert.deepEqual(clean(model.dropPoint('center', slots, 410, 'tray', spans.center)),

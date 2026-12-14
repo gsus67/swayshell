@@ -26,7 +26,14 @@ message() {
                     *) printf 'No se encontró la clave de firma de los paquetes de Fedora. Comprueba el paquete fedora-gpg-keys.\n' ;;
                 esac
                 ;;
-            install.package_terminal_missing) printf 'La instalación de paquetes requiere una terminal interactiva o una sesión de Sway con foot.\n' ;;
+            install.package_terminal_missing)
+                case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
+                    en|en[_-]*|en.*)
+                        printf 'Package installation requires an interactive terminal or a Sway session with foot.\n' ;;
+                    *)
+                        printf 'La instalación de paquetes requiere una terminal interactiva o una sesión de Sway con foot.\n' ;;
+                esac
+                ;;
             install.as_root) printf 'Ejecuta el instalador con tu usuario.\n' ;;
             install.required_unavailable|install.python_required)
                 printf 'Se necesita Python 3.11 o posterior. Consulta docs/INSTALACION.md.\n' ;;
@@ -43,7 +50,10 @@ from swayshell.config import configured_language
 from swayshell.i18n import t, using_language
 
 with using_language(configured_language()):
-    print(t(sys.argv[2], **dict(arg.split("=", 1) for arg in sys.argv[3:])))
+    fields = dict(arg.split("=", 1) for arg in sys.argv[3:])
+    if "reason_key" in fields:
+        fields["reason"] = t(fields.pop("reason_key"))
+    print(t(sys.argv[2], **fields))
 ' "$root/lib" "$@"
 }
 
@@ -114,7 +124,6 @@ has_font() {
 available() {
     case $1 in
         python3) [[ -n $translator ]] ;;
-        fonts) has_font nerd && { has_font symbols || has_font dejavu; } ;;
         nerd-font) has_font nerd ;;
         symbols-font) has_font symbols || has_font dejavu ;;
         chromium)
@@ -129,9 +138,11 @@ available() {
         python3-gobject-base|glib2) rpm -q -- "$1" >/dev/null 2>&1 ;;
         nightlight) has_command wlsunset || has_command gammastep ;;
         firewall-cmd) has_command firewall-cmd || has_command ufw || [[ -x /usr/sbin/ufw ]] ;;
-        thunar)
-            has_command thunar && { { has_command rpm && rpm -q -- gvfs papirus-icon-theme >/dev/null 2>&1; } ||
-                { has_command pacman && pacman -Qq -- gvfs papirus-icon-theme >/dev/null 2>&1; }; }
+        gvfs|papirus)
+            local package=$1
+            if [[ $package == papirus ]]; then package=papirus-icon-theme; fi
+            { has_command rpm && rpm -q -- "$package" >/dev/null 2>&1; } ||
+                { has_command pacman && pacman -Qq -- "$package" >/dev/null 2>&1; }
             ;;
         *) has_command "$1" ;;
     esac
@@ -157,7 +168,10 @@ manager_command=()
 detect_package_manager() {
     local sudo_bin repo channel key
     if has_command dnf && sudo_bin=$(type -P sudo); then
-        key=$(fedora_gpg_key) || fail install.fedora_key_missing
+        if ! key=$(fedora_gpg_key); then
+            message install.fedora_key_missing >&2
+            return 1
+        fi
         [[ $sudo_bin = /* ]] || sudo_bin=$PWD/$sudo_bin
         packages=([quickshell]=quickshell [sway]=sway [swaybg]=swaybg [foot]=foot [git]=git [python3]=python3
             [python3-gobject-base]=python3-gobject-base [glib2]=glib2
@@ -221,35 +235,117 @@ confirm_default_yes() {
     esac
 }
 
-offer_packages() {
-    local prompt=$1 dependency package
+offer_packages() (
+    local kind=$1 dependency package status
     shift
-    if (( ${#manager_command[@]} == 0 )); then detect_package_manager; fi
+    if (( ${#manager_command[@]} == 0 )); then detect_package_manager || return 1; fi
     if (( ${#manager_command[@]} == 0 )); then
-        if [[ $prompt == install.required_prompt ]]; then message install.package_manager_missing >&2; fi
+        message install.package_manager_missing >&2
         return 1
     fi
-    local -a command=("${manager_command[@]}")
+    local -a targets=() terminal=()
+    local -A selected=()
     for dependency in "$@"; do
         package=${packages[$dependency]}
-        case " ${command[*]} " in *" $package "*) continue ;; esac
-        command+=("$package")
+        if [[ ${selected[$package]:-} ]]; then continue; fi
+        selected[$package]=1
+        targets+=("$package")
     done
     message install.package_command >&2
-    printf '%q ' "${command[@]}" >&2
+    printf '%q ' "${manager_command[@]}" "${targets[@]}" >&2
     printf '\n' >&2
-    if ! $yes && ! $dry_run && ! confirm_default_yes "$prompt"; then return 1; fi
     if $dry_run; then return 0; fi
+    if [[ $kind == required ]] && ! $yes && ! confirm_default_yes install.required_prompt; then return 1; fi
     if [[ -S ${SWAYSOCK:-} ]] && has_command foot && has_command swaymsg &&
         swaymsg -q 'for_window [app_id="^swayshell-maintenance$"] floating enable'; then
-        foot -T "$(message install.package_terminal_title)" -o locked-title=yes -a swayshell-maintenance -- "${command[@]}"
-    elif [[ -t 0 ]]; then
-        "${command[@]}"
-    elif ( : </dev/tty ) 2>/dev/null; then
-        "${command[@]}" </dev/tty
+        terminal=(foot -T "$(message install.package_terminal_title)" -o locked-title=yes -a swayshell-maintenance --)
+    elif [[ ! -t 0 ]]; then
+        if ( : </dev/tty ) 2>/dev/null; then
+            exec </dev/tty >/dev/tty 2>&1
+        else
+            message install.package_terminal_missing >&2
+            return 1
+        fi
+    fi
+    if "${terminal[@]}" "${manager_command[@]}" "${targets[@]}"; then
+        return 0
     else
-        message install.package_terminal_missing >&2
-        return 1
+        status=$?
+    fi
+    if [[ $kind == required ]] || (( ${#targets[@]} == 1 )); then return "$status"; fi
+
+    message install.optional_batch_retry "status=$status" >&2
+    for package in "${targets[@]}"; do
+        if "${terminal[@]}" "${manager_command[@]}" "$package"; then
+            continue
+        else
+            message install.optional_package_failed "package=$package" "status=$?" >&2
+        fi
+    done
+    return 0
+)
+
+collect_optional() {
+    local feature=$1 entry key name names=
+    shift
+    for entry in "$@"; do
+        key=${entry%%:*}
+        if available "$key"; then continue; fi
+        name=${entry#*:}
+        names+=${names:+" + "}$name
+        optional_dependencies+=("$key")
+    done
+    if [[ -n $names ]]; then
+        optional_names+=("$names")
+        optional_reasons+=("install.optional_$feature")
+    fi
+}
+
+collect_optionals() {
+    optional_dependencies=()
+    optional_names=()
+    optional_reasons=()
+    collect_optional fonts 'nerd-font:Nerd Font' 'symbols-font:Noto Sans Symbols 2'
+    collect_optional chromium chromium:Chromium
+    collect_optional flatpak flatpak
+    collect_optional btop btop
+    collect_optional bluez bluez
+    collect_optional nightlight nightlight:wlsunset/gammastep
+    collect_optional fastfetch fastfetch
+    collect_optional fzf fzf
+    collect_optional thunar thunar:Thunar gvfs:GVfs papirus:Papirus-Dark
+    collect_optional mousepad mousepad:Mousepad
+    collect_optional imv imv
+    collect_optional mpv mpv
+    collect_optional hotspot qrencode wl-copy:wl-clipboard
+    collect_optional network nmcli:NetworkManager curl ping:iputils
+    collect_optional wireguard wg:WireGuard
+    collect_optional firewall firewall-cmd:firewalld
+    collect_optional drivers lspci:pciutils
+    collect_optional firmware fwupdmgr:fwupd
+    collect_optional power powerprofilesctl:power-profiles-daemon
+    collect_optional brightness brightnessctl
+    collect_optional audio pipewire:PipeWire wpctl:WirePlumber
+    collect_optional privileges pkexec:polkit udevadm:udev
+    collect_optional lock swaylock swayidle pgrep:procps-ng
+    collect_optional notifications notify-send:libnotify
+    collect_optional exe_icons bwrap:bubblewrap 'icotool:icotool (icoutils)' 'wrestool:wrestool (icoutils)'
+    collect_optional desktop_integration xdg-mime 'gio:gio (GLib)' 'gsettings:gsettings (GLib)' \
+        update-desktop-database:desktop-file-utils
+}
+
+show_optionals() {
+    local template=$1 index
+    for index in "${!optional_names[@]}"; do
+        message "$template" "name=${optional_names[index]}" "reason_key=${optional_reasons[index]}" >&2
+    done
+}
+
+seed_default_app() {
+    local dependency=$1 name=$2 role=$3
+    if available "$dependency" && available xdg-mime &&
+        ! "$translator" -B "$root/shell/modules/startmenu/default_apps.py" seed "$seed_language" "$role"; then
+        message install.default_app_failed "name=$name" >&2
     fi
 }
 
@@ -268,7 +364,7 @@ else
     done
     if (( ${#missing[@]} )); then
         message install.missing_dependencies "dependencies=${missing[*]}" >&2
-        if ! offer_packages install.required_prompt "${missing[@]}" && ! $dry_run; then
+        if ! offer_packages required "${missing[@]}" && ! $dry_run; then
             fail install.required_unavailable
         fi
         if ! $dry_run; then
@@ -311,93 +407,22 @@ print(configured_language(fallback=re.split(r"[_@.-]", os.environ.get("LANG", ""
             message install.mise_dependency >&2
         fi
     fi
-    for dependency in fonts chromium flatpak btop bluez nightlight fastfetch fzf thunar mousepad imv mpv; do
-        reason=$(message "install.optional_$dependency")
-        name=$dependency
-        optional=("$dependency")
-        role=
-        case $dependency in
-            fonts)
-                optional=()
-                if ! available nerd-font; then optional+=(nerd-font); fi
-                if ! available symbols-font; then optional+=(symbols-font); fi
-                case ${#optional[@]} in
-                    2) name="Nerd Font + Noto Sans Symbols 2" ;;
-                    1)
-                        if [[ ${optional[0]} == nerd-font ]]; then
-                            name="Nerd Font"
-                        else
-                            name="Noto Sans Symbols 2"
-                        fi
-                        ;;
-                esac
-                ;;
-            nightlight) name=wlsunset/gammastep ;;
-            thunar) name="Thunar + GVfs + Papirus-Dark"; optional+=(gvfs papirus) ;;
-            mousepad) name=Mousepad; role=editor ;;
-            imv) role=images ;;
-            mpv) role=video ;;
-        esac
-        if [[ -n $role ]] && ! available xdg-mime; then optional+=(xdg-mime); fi
-        if ! available "$dependency" || { [[ -n $role ]] && ! available xdg-mime; }; then
-            message install.optional_offer "name=$name" "reason=$reason" >&2
-            if ! offer_packages install.optional_prompt "${optional[@]}" || { ! $dry_run && ! available "$dependency"; }; then
-                message install.optional_unavailable "name=$name" "reason=$reason" >&2
-                continue
-            fi
+    collect_optionals
+    if (( ${#optional_dependencies[@]} )); then
+        message install.optional_list_title >&2
+        show_optionals install.optional_offer
+        if $dry_run || $yes || confirm_default_yes install.optional_batch_prompt; then
+            offer_packages optional "${optional_dependencies[@]}" ||
+                message install.optional_batch_failed "status=$?" >&2
+            if ! $dry_run; then collect_optionals; fi
         fi
-        if ! $dry_run && [[ -n $role ]] &&
-            ! "$translator" -B "$root/shell/modules/startmenu/default_apps.py" seed "$seed_language" "$role"; then
-            message install.default_app_failed "name=$name" >&2
-        fi
-    done
-    # Tools the shell runs by absolute path. Each group is one confirmed transaction; nothing here
-    # enables a system service, so the reasons of the groups that ship one say so.
-    unmet=()
-    offer_feature() {
-        local feature=$1 name=$2 key reason before
-        local -a absent=()
-        shift 2
-        for key in "$@"; do
-            if ! available "$key"; then absent+=("$key"); fi
-        done
-        if (( ${#absent[@]} == 0 )); then return 0; fi
-        reason=$(message "install.optional_${feature//-/_}")
-        message install.optional_offer "name=$name" "reason=$reason" >&2
-        if ! offer_packages install.optional_prompt "${absent[@]}"; then
-            message install.optional_unavailable "name=$name" "reason=$reason" >&2
-            unmet+=("${absent[@]}")
-            return 0
-        fi
-        if $dry_run; then return 0; fi
-        before=${#unmet[@]}
-        for key in "${absent[@]}"; do
-            if ! available "$key"; then unmet+=("$key"); fi
-        done
-        if (( ${#unmet[@]} > before )); then
-            message install.optional_unavailable "name=$name" "reason=$reason" >&2
-        fi
-    }
-    offer_feature hotspot "qrencode + wl-clipboard" qrencode wl-copy
-    offer_feature network "NetworkManager + curl + iputils" nmcli curl ping
-    offer_feature wireguard WireGuard wg
-    offer_feature firewall firewalld firewall-cmd
-    offer_feature drivers pciutils lspci
-    offer_feature firmware fwupd fwupdmgr
-    offer_feature power power-profiles-daemon powerprofilesctl
-    offer_feature brightness brightnessctl brightnessctl
-    offer_feature audio "PipeWire + WirePlumber" pipewire wpctl
-    offer_feature privileges "polkit + udev" pkexec udevadm
-    offer_feature lock "swaylock + swayidle + procps-ng" swaylock swayidle pgrep
-    offer_feature notifications libnotify notify-send
-    offer_feature exe-icons "bubblewrap + icoutils" bwrap icotool wrestool
-    offer_feature desktop-integration "GLib + desktop-file-utils" gio gsettings update-desktop-database
-    # Last resort: tell the user what stays disabled when a package could not be installed.
-    for executable in "${unmet[@]}"; do
-        case $executable in
-            wl-copy|qrencode|fwupdmgr|lspci) message "install.optional_${executable//-/_}" >&2 ;;
-        esac
-    done
+        if ! $dry_run; then show_optionals install.optional_unavailable; fi
+    fi
+    if ! $dry_run; then
+        seed_default_app mousepad Mousepad editor
+        seed_default_app imv imv images
+        seed_default_app mpv mpv video
+    fi
 fi
 
 case ${XDG_CONFIG_HOME:-} in

@@ -39,6 +39,15 @@ function exceeds(startX, startY, x, y, limit) {
     return Math.hypot(x - startX, y - startY) >= max;
 }
 
+function dropCoordinate(point, size, vertical, grouped) {
+    if (vertical) {
+        if (point.x <= 0 || point.x >= size.width || point.y < 0 || point.y > size.height)
+            return null;
+        return point.y;
+    }
+    return grouped && (point.y <= 0 || point.y >= size.height) ? null : point.x;
+}
+
 // Module IDs of one section in visual order, taken from the runtime layout.
 function flat(layout, section) {
     if (!own(layout, section) || !Array.isArray(layout[section]))

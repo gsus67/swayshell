@@ -50,6 +50,7 @@ class InstallerPackagesTests(unittest.TestCase):
             for original, directory in (("/etc/pki/rpm-gpg", self.etc_keys),
                                         ("/usr/share/pki/rpm-gpg", self.share_keys)):
                 script = script.replace(original, shlex.quote(str(directory)))
+            script = script.replace("/usr/sbin/ufw", shlex.quote(str(self.bin / "ufw")))
             path = checkout / "scripts" / name
             path.write_text(script, encoding="utf-8")
             path.chmod(0o700)
@@ -60,24 +61,22 @@ class InstallerPackagesTests(unittest.TestCase):
         (self.bin / "python3").symlink_to(sys.executable)
         self.stub("swaybg")
         self.stub("dnf", 'printf "dnf <%s>\\n" "$@" >> "$LOG"\n'
-                  'case ${!#} in\n'
+                  'for package in "$@"; do\n'
+                  'case $package in\n'
                   '  git) mv "$STUB_BIN/git.next" "$STUB_BIN/git" ;;\n'
-                  '  foot|btop) ln -s sway "$STUB_BIN/${!#}" ;;\n'
-                  '  cascadia-mono-nf-fonts|google-noto-sans-symbols-2-fonts)\n'
-                  '    for arg in "$@"; do\n'
-                  '      case $arg in\n'
-                  '        cascadia-mono-nf-fonts) printf "Cascadia Mono NF\\n" >> "$HOME/fonts.list" ;;\n'
-                  '        google-noto-sans-symbols-2-fonts) printf "Noto Sans Symbols 2\\n" >> "$HOME/fonts.list" ;;\n'
-                  '      esac\n'
-                  '    done\n'
+                  '  foot|btop|fastfetch|gvfs|papirus-icon-theme|mousepad|imv|mpv) ln -s sway "$STUB_BIN/$package" ;;\n'
+                  '  Thunar) ln -s sway "$STUB_BIN/thunar" ;;\n'
+                  '  xdg-utils) ln -s sway "$STUB_BIN/xdg-mime" ;;\n'
+                  '  cascadia-mono-nf-fonts) printf "Cascadia Mono NF\\n" >> "$HOME/fonts.list" ;;\n'
+                  '  google-noto-sans-symbols-2-fonts) printf "Noto Sans Symbols 2\\n" >> "$HOME/fonts.list" ;;\n'
+                  'esac\n'
+                  'done\n'
+                  'if [[ -f $HOME/fonts.list && ! -x $STUB_BIN/fc-list ]]; then\n'
                   '    printf \'%s\\n\' "#!$STUB_BIN/bash" '
                   '\'while IFS= read -r line; do printf "%s\\n" "$line"; done < "$HOME/fonts.list"\' > "$HOME/fc-list.tmp"\n'
                   '    install -m 700 "$HOME/fc-list.tmp" "$STUB_BIN/fc-list"\n'
-                  '    rm -f "$HOME/fc-list.tmp" ;;\n'
-                  '  papirus-icon-theme) ln -s sway "$STUB_BIN/thunar" ;;\n'
-                  '  xdg-utils) ln -s sway "$STUB_BIN/xdg-mime"; ln -s sway "$STUB_BIN/${@: -2:1}" ;;\n'
-                  '  mousepad|imv|mpv) ln -s sway "$STUB_BIN/${!#}" ;;\n'
-                  'esac\n')
+                  '    rm -f "$HOME/fc-list.tmp"\n'
+                  'fi\n')
         self.stub("sudo", 'printf "sudo <%s>\\n" "$@" >> "$LOG"\n'
                   '[[ $1 == /usr/bin/dnf ]] || exit 90\n'
                   'shift\nexec "$STUB_BIN/dnf" "$@"\n')
@@ -151,16 +150,19 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertFalse(self.log.exists())
         self.assertFalse(self.source.exists())
 
-    def run_in_terminal(self, script, answer, *, piped=False, prompt=b"[S/n]"):
+    def run_in_terminal(self, script, answer, *script_args, piped=False, redirect_stdin=False, prompt=b"[S/n]"):
         reader, writer = os.pipe()
         pid, terminal = pty.fork()
         if pid == 0:
             os.close(writer)
             if piped:
                 os.dup2(reader, 0)
+            elif redirect_stdin:
+                with open(os.devnull, "rb") as detached:
+                    os.dup2(detached.fileno(), 0)
             os.close(reader)
             args = ["bash", "-s"] if piped else ["bash", str(script)]
-            os.execve(self.bin / "bash", args, self.env)  # noqa: S606 - fixed Bash and local script
+            os.execve(self.bin / "bash", [*args, *script_args], self.env)  # noqa: S606 - fixed Bash and local script
         os.close(reader)
         self.addCleanup(os.close, terminal)
         output = bytearray()
@@ -185,7 +187,6 @@ class InstallerPackagesTests(unittest.TestCase):
                     break
                 output.extend(chunk)
                 if not answered and prompt in output:
-                    self.assertIn(f"{self.bin / 'sudo'} /usr/bin/dnf".encode(), output)
                     os.write(terminal, answer)
                     answered = True
             else:
@@ -325,7 +326,7 @@ class InstallerPackagesTests(unittest.TestCase):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Necesario para Web apps y Mensajería", result.stderr)
-        self.assertEqual(result.stderr.count("[S/n]"), 11)
+        self.assertEqual(result.stderr.count("[S/n]"), 1)
         self.assertIn("Nerd Font + Noto Sans Symbols 2", result.stderr)
         self.assertIn("btop", result.stderr)
         self.assertIn("No disponible", result.stderr)
@@ -392,35 +393,70 @@ class InstallerPackagesTests(unittest.TestCase):
                 self.stub_fonts(*installed)
                 result = self.install("--yes", "--dry-run")
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertNotIn("cascadia-mono-nf-fonts", result.stderr)
-                self.assertNotIn("google-noto-sans-symbols-2-fonts", result.stderr)
+                self.assertNotIn("Nerd Font", result.stderr)
+                self.assertNotIn("Noto Sans Symbols 2", result.stderr)
         self.stub_fonts("Noto Sans Symbols 2")
         only_nerd = self.install("--yes", "--dry-run")
         self.assertEqual(only_nerd.returncode, 0, only_nerd.stderr)
-        self.assertIn("install cascadia-mono-nf-fonts", only_nerd.stderr)
-        self.assertNotIn("google-noto-sans-symbols-2-fonts", only_nerd.stderr)
+        self.assertIn("- Nerd Font.", only_nerd.stderr)
+        self.assertNotIn("Noto Sans Symbols 2", only_nerd.stderr)
         self.stub_fonts("JetBrainsMono Nerd Font")
         only_symbols = self.install("--yes", "--dry-run")
         self.assertEqual(only_symbols.returncode, 0, only_symbols.stderr)
-        self.assertIn("install google-noto-sans-symbols-2-fonts", only_symbols.stderr)
-        self.assertNotIn("cascadia-mono-nf-fonts", only_symbols.stderr)
+        self.assertIn("- Noto Sans Symbols 2.", only_symbols.stderr)
+        self.assertNotIn("Nerd Font", only_symbols.stderr)
         self.stub_fonts("DejaVu Sans")
         without_nerd = self.install("--yes", "--dry-run")
         self.assertEqual(without_nerd.returncode, 0, without_nerd.stderr)
-        self.assertIn("install cascadia-mono-nf-fonts", without_nerd.stderr)
-        self.assertNotIn("google-noto-sans-symbols-2-fonts", without_nerd.stderr)
+        self.assertIn("- Nerd Font.", without_nerd.stderr)
+        self.assertNotIn("Noto Sans Symbols 2", without_nerd.stderr)
 
-    def test_optional_btop_accepts_enter_from_tty(self):
+    def test_optionals_share_one_prompt_and_one_transaction(self):
         self.floating_terminal()
         self.stub_fonts("Cascadia Mono NF", "Noto Sans Symbols 2")
         for name in ("quickshell", "sway", "git", "chromium", "flatpak",
-                     "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar", "mousepad", "imv", "mpv", "xdg-mime"):
+                     "bluetoothctl", "wlsunset", "fzf", "thunar", "mousepad", "imv", "mpv", "xdg-mime"):
             self.stub(name)
-        status, output = self.run_in_terminal(self.install_script, b"\n")
+        status, output = self.run_in_terminal(self.install_script, b"\n\n")
         self.assertEqual(status, 0, output)
-        self.assertIn("[S/n]", output)
-        self.assertIn("dnf <btop>", self.log.read_text())
-        self.assertTrue((self.bin / "btop").is_symlink())
+        listed, prompt, _ = output.partition("¿Instalar todos los paquetes opcionales?")
+        self.assertTrue(prompt, output)
+        self.assertIn("btop", listed)
+        self.assertIn("fastfetch", listed)
+        self.assertEqual(output.count("[S/n]"), 1)
+        log = self.log.read_text()
+        self.assertEqual(log.count("dnf <install>"), 1)
+        self.assertIn("dnf <btop>\ndnf <fastfetch>", log)
+
+    def test_optional_decline_skips_all_packages_and_explains_whats_missing(self):
+        self.floating_terminal()
+        self.stub_fonts("Cascadia Mono NF", "Noto Sans Symbols 2")
+        for name in ("quickshell", "sway", "git", "chromium", "flatpak", "bluetoothctl", "wlsunset",
+                     "fzf", "thunar", "mousepad", "imv", "mpv", "xdg-mime"):
+            self.stub(name)
+        status, output = self.run_in_terminal(self.install_script, b"n\nn\n")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(output.count("[S/n]"), 1)
+        self.assertIn("btop — No disponible. Monitor de procesos", output)
+        self.assertIn("fastfetch — No disponible. Muestra los detalles", output)
+        self.assertFalse(self.log.exists())
+
+    def test_required_and_optional_prompts_confirm_separate_transactions(self):
+        self.floating_terminal()
+        self.fake_git("git.next")
+        self.stub_fonts("Cascadia Mono NF", "Noto Sans Symbols 2")
+        for name in ("quickshell", "sway", "chromium", "flatpak", "bluetoothctl", "wlsunset",
+                     "fastfetch", "fzf", "thunar", "mousepad", "imv", "mpv", "xdg-mime"):
+            self.stub(name)
+        status, output = self.run_in_terminal(self.install_script, b"\n\n")
+        self.assertEqual(status, 0, output)
+        prompts = [line for line in output.splitlines() if line.endswith("[S/n]")]
+        self.assertEqual(prompts, ["¿Instalar las dependencias obligatorias? [S/n]",
+                                   "¿Instalar todos los paquetes opcionales? [S/n]"])
+        log = self.log.read_text()
+        self.assertEqual(log.count("dnf <install>\n"), 2)
+        self.assertIn("dnf <install>\ndnf <git>\n", log)
+        self.assertTrue(log.endswith("dnf <install>\ndnf <btop>\n"), log)
 
     def test_dry_run_leaves_home_untouched_and_prints_exact_command(self):
         self.stub("quickshell")
@@ -437,6 +473,42 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertIn("--exclude=kernel,kernel-*", args)
         self.assertEqual(args[-2:], ["install", "foot"])
         self.assertEqual(set(self.home.rglob("*")), before)
+
+    def test_optional_dry_run_lists_all_missing_packages_and_their_reasons(self):
+        for name in ("quickshell", "sway", "foot", "git", "curl", "pipewire"):
+            self.stub(name)
+        self.stub("rpm", 'if [[ $1 == -E ]]; then echo 45; else [[ $3 != papirus-icon-theme ]]; fi\n')
+        for name in ("qrencode", "wl-copy", "nmcli", "ping", "wg", "firewall-cmd", "lspci", "fwupdmgr",
+                     "powerprofilesctl", "brightnessctl", "wpctl", "pkexec", "udevadm", "swaylock", "swayidle",
+                     "pgrep", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
+                     "update-desktop-database"):
+            (self.bin / name).unlink()
+        config = self.home / ".config/swayshell/config.json"
+        config.parent.mkdir(parents=True)
+        config.write_text('{"lang": "en"}', encoding="utf-8")
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Missing optional packages:", result.stderr)
+        self.assertIn("- qrencode + wl-clipboard. Generates the hotspot QR code", result.stderr)
+        listed = [line.removeprefix("  - ").partition(". ")[0] for line in result.stderr.splitlines()
+                  if line.startswith("  - ")]
+        self.assertEqual(listed, [
+            "Nerd Font + Noto Sans Symbols 2", "Chromium", "flatpak", "btop", "bluez", "wlsunset/gammastep",
+            "fastfetch", "fzf", "Thunar + Papirus-Dark", "Mousepad", "imv", "mpv", "qrencode + wl-clipboard",
+            "NetworkManager + iputils", "WireGuard", "firewalld", "pciutils", "fwupd", "power-profiles-daemon",
+            "brightnessctl", "WirePlumber", "polkit + udev", "swaylock + swayidle + procps-ng", "libnotify",
+            "bubblewrap + icotool (icoutils) + wrestool (icoutils)",
+            "xdg-mime + gio (GLib) + gsettings (GLib) + desktop-file-utils",
+        ])
+        self.assertNotIn("[Y/n]", result.stderr)
+        command = next(line for line in result.stderr.splitlines() if line.startswith(str(self.bin / "sudo")))
+        args = shlex.split(command)
+        self.assertEqual(args[:2], [str(self.bin / "sudo"), "/usr/bin/dnf"])
+        self.assertIn("qrencode", args[args.index("install") + 1:])
+        self.assertIn("icoutils", args[args.index("install") + 1:])
+        self.assertEqual(args.count("glib2"), 1)
+        self.assertNotIn("Unavailable.", result.stderr)
+        self.assertFalse(self.log.exists())
 
     def test_dnf_uses_the_first_regular_fedora_key_for_both_repositories(self):
         self.share_key.touch()
@@ -481,13 +553,17 @@ class InstallerPackagesTests(unittest.TestCase):
         for name in ("quickshell", "sway", "git", "chromium-browser", "flatpak", "btop",
                      "bluetoothctl", "wlsunset", "fastfetch", "fzf"):
             self.stub(name)
+        self.stub("rpm", 'if [[ $1 == -E ]]; then echo 45; '
+                  'elif [[ $3 == gvfs || $3 == papirus-icon-theme ]]; then [[ -x $STUB_BIN/$3 ]]; fi\n')
+        for name in ("icotool", "wrestool", "gio", "gsettings"):
+            (self.bin / name).unlink()
         result = self.install("--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
         log = self.log.read_text()
         self.assertIn("dnf <Thunar>\ndnf <gvfs>\ndnf <papirus-icon-theme>", log)
-        self.assertIn("dnf <mousepad>\ndnf <xdg-utils>", log)
-        self.assertIn("dnf <imv>", log)
-        self.assertIn("dnf <mpv>", log)
+        self.assertIn("dnf <mousepad>\ndnf <imv>\ndnf <mpv>", log)
+        for package in ("install", "xdg-utils", "icoutils", "glib2"):
+            self.assertEqual(log.count(f"dnf <{package}>\n"), 1)
         self.assertTrue(log.startswith(
             'swaymsg <-q>\nswaymsg <for_window [app_id="^swayshell-maintenance$"] floating enable>\n'
             'foot <-T>\nfoot <Instalar · swayshell>\nfoot <-o>\nfoot <locked-title=yes>\n'
@@ -496,12 +572,15 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertNotIn("Chromium", result.stderr)
         self.assertNotIn("[S/n]", result.stderr)
 
-    def test_missing_foot_can_be_installed_in_the_current_terminal(self):
+    def leave_only_required_foot_missing(self):
         self.stub_fonts("Cascadia Mono NF", "Noto Sans Symbols 2")
         for name in ("quickshell", "sway", "git", "chromium", "flatpak", "btop",
                      "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar",
                      "mousepad", "imv", "mpv", "xdg-mime"):
             self.stub(name)
+
+    def test_required_installation_falls_back_to_terminal_after_one_confirmation(self):
+        self.leave_only_required_foot_missing()
         script = self.install_script
         for answer in (b"n\n", b"\x04"):
             with self.subTest(answer=answer):
@@ -511,8 +590,67 @@ class InstallerPackagesTests(unittest.TestCase):
 
         status, output = self.run_in_terminal(script, b"\n")
         self.assertEqual(status, 0, output)
-        self.assertIn("dnf <foot>", self.log.read_text())
-        self.assertTrue((self.bin / "foot").exists())
+        self.assertEqual(output.count("[S/n]"), 1)
+        log = self.log.read_text()
+        self.assertEqual(log.count("dnf <install>\n"), 1)
+        self.assertIn("dnf <install>\ndnf <foot>\n", log)
+        self.assertNotIn("foot <", log)
+
+    def test_required_installation_uses_dev_tty_with_redirected_stdin(self):
+        self.leave_only_required_foot_missing()
+        self.stub("sudo", '[[ -t 0 && -t 1 && -t 2 ]] || exit 90\n'
+                  'printf "sudo <%s>\\n" "$@" >> "$LOG"\n'
+                  'shift\nexec "$STUB_BIN/dnf" "$@"\n')
+        status, output = self.run_in_terminal(self.install_script, b"yes\n", redirect_stdin=True)
+        self.assertEqual(status, 0, output)
+        self.assertIn("dnf <install>\ndnf <foot>\n", self.log.read_text())
+
+    def test_optional_installation_uses_current_terminal_after_confirmation(self):
+        self.leave_only_required_foot_missing()
+        self.stub("foot")
+        (self.bin / "btop").unlink()
+        status, output = self.run_in_terminal(self.install_script, b"yes\n")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(output.count("[S/n]"), 1)
+        self.assertIn("dnf <install>\ndnf <btop>\n", self.log.read_text())
+
+    def test_optional_installation_with_yes_uses_dev_tty_with_redirected_stdin(self):
+        self.leave_only_required_foot_missing()
+        self.stub("foot")
+        (self.bin / "btop").unlink()
+        self.stub("sudo", '[[ -t 0 && -t 1 && -t 2 ]] || exit 90\n'
+                  'shift\nexec "$STUB_BIN/dnf" "$@"\n')
+        status, output = self.run_in_terminal(self.install_script, b"", "--yes", redirect_stdin=True)
+        self.assertEqual(status, 0, output)
+        self.assertNotIn("[S/n]", output)
+        self.assertIn("dnf <install>\ndnf <btop>\n", self.log.read_text())
+
+    def test_optional_installation_with_yes_skips_packages_without_a_terminal(self):
+        self.leave_only_required_foot_missing()
+        self.stub("foot")
+        (self.bin / "btop").unlink()
+        result = self.install("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("btop — No disponible", result.stderr)
+        self.assertFalse(self.log.exists())
+
+    def test_failed_optional_batch_retries_packages_and_reports_failures(self):
+        self.leave_only_required_foot_missing()
+        self.floating_terminal()
+        for name in ("btop", "fastfetch"):
+            (self.bin / name).unlink()
+        (self.bin / "dnf").rename(self.bin / "dnf.ok")
+        self.stub("dnf", 'printf "%s\\n" "${!#}" >> "$HOME/attempts"\n'
+                  'case " $* " in *" fastfetch "*) exit 42 ;; esac\n'
+                  'exec "$STUB_BIN/dnf.ok" "$@"\n')
+        status, output = self.run_in_terminal(self.install_script, b"yes\n")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(output.count("[S/n]"), 1)
+        self.assertEqual((self.home / "attempts").read_text().splitlines(), ["fastfetch", "btop", "fastfetch"])
+        self.assertIn("Falló el lote de paquetes opcionales (código 42)", output)
+        self.assertIn("No se pudo instalar el paquete opcional fastfetch (código 42)", output)
+        self.assertIn("fastfetch — No disponible", output)
+        self.assertNotIn("btop — No disponible", output)
 
     def test_install_yes_skips_packages_without_a_terminal_or_sway(self):
         for name in ("quickshell", "sway", "git"):

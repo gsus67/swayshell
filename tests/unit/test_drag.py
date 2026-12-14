@@ -109,6 +109,7 @@ import Quickshell
 import qs.core
 ShellRoot {
     id: root
+    property bool vertical: false
     property var runtime: ({
         bar: {dragReorder: true},
         layout: {left: [["clock"]], center: [["audio", "cpu"]], right: []},
@@ -118,14 +119,26 @@ ShellRoot {
     property var log: ({})
     component Stub: Item {
         property var list: []
+        property real offset: 0
+        property real length: 0
+        x: root.vertical ? 0 : offset
+        y: root.vertical ? offset : 0
+        width: root.vertical ? 26 : length
+        height: root.vertical ? length : 26
         function hosts() { return list; }
     }
     component Host: Rectangle {
         property var entry
         property bool wanted: true
         property Item dragIsland
+        property real offset: 0
         implicitWidth: 40
-        width: implicitWidth; height: 22; color: "red"
+        implicitHeight: 40
+        x: root.vertical ? 0 : offset
+        y: root.vertical ? offset : 0
+        width: root.vertical ? 22 : implicitWidth
+        height: root.vertical ? implicitHeight : 22
+        color: "red"
     }
     Component {
         id: temporaryHost
@@ -136,19 +149,22 @@ ShellRoot {
     }
     Item {
         id: stage
-        width: 600; height: 26
-        Item { id: leftPill; x: 0; width: 48 }
-        Item { id: firstPill; x: 246; width: 48 }
-        Item { id: secondPill; x: 296; width: 48 }
-        Host { id: clockHost; entry: ({id: "clock"}); x: 0; dragIsland: leftPill }
-        Host { id: audioHost; entry: ({id: "audio"}); x: 250; dragIsland: firstPill }
-        Host { id: cpuHost; entry: ({id: "cpu"}); x: 300; dragIsland: secondPill }
-        Stub { id: leftStub; width: 40; list: [clockHost] }
-        Stub { id: centerStub; x: 250; width: 90; list: [audioHost, cpuHost] }
-        Stub { id: rightStub; x: stage.width }
+        property real length: 600
+        width: root.vertical ? 26 : length
+        height: root.vertical ? length : 26
+        Stub { id: leftPill; length: 48 }
+        Stub { id: firstPill; offset: 246; length: 48 }
+        Stub { id: secondPill; offset: 296; length: 48 }
+        Host { id: clockHost; entry: ({id: "clock"}); dragIsland: leftPill }
+        Host { id: audioHost; entry: ({id: "audio"}); offset: 250; dragIsland: firstPill }
+        Host { id: cpuHost; entry: ({id: "cpu"}); offset: 300; dragIsland: secondPill }
+        Stub { id: leftStub; length: 40; list: [clockHost] }
+        Stub { id: centerStub; offset: 250; length: 90; list: [audioHost, cpuHost] }
+        Stub { id: rightStub; offset: stage.length }
         BarDrag {
             id: drag
             runtime: root.runtime
+            vertical: root.vertical
             sections: ({left: leftStub, center: centerStub, right: rightStub})
             onMoveRequested: args => root.moves.push(args)
         }
@@ -187,13 +203,13 @@ ShellRoot {
             drag.release();
             log.ownSlot = [root.moves.length, clockHost.opacity];
             // A destination that would clip the module cannot be saved.
-            stage.width = 100;
+            stage.length = 100;
             drag.press("clock", clockHost, Qt.point(10, 10));
             drag.move(Qt.point(300, 10));
             log.clippedTarget = drag.target;
             drag.release();
             log.clippedMoves = root.moves.length;
-            stage.width = 600;
+            stage.length = 600;
             // A reload clears a live drag, including the previous release's click guard.
             drag.press("clock", clockHost, Qt.point(10, 10));
             drag.move(Qt.point(310, 10));
@@ -220,15 +236,17 @@ ShellRoot {
         onTriggered: {
             const log = root.log;
             log.destroyed = [drag.phase, drag.suppressClick, root.moves.length];
-            // Hover inside a pill, then release in the gap between two pills.
+            // On a vertical bar, reject the area beside the bar, then drop between pills.
+            root.vertical = true;
             Theme.barStyle = "gotas";
             root.runtime = {bar: root.runtime.bar, layout: {left: [["clock"]], center: [["audio"], ["cpu"]], right: []},
                 modules: root.runtime.modules};
             drag.press("clock", clockHost, Qt.point(10, 10));
-            drag.move(Qt.point(120, 10));
-            drag.move(Qt.point(310, 10));
+            drag.move(Qt.point(30, 310));
+            log.outsideVerticalBar = drag.target;
+            drag.move(Qt.point(10, 310));
             log.dropTarget = drag.target;
-            drag.release(Qt.point(295, 10));
+            drag.release(Qt.point(10, 295));
             log.dropMoves = root.moves;
             log.afterPhase = drag.phase;
             console.log("RESULT " + JSON.stringify(log));
@@ -328,6 +346,7 @@ class BarDragTests(unittest.TestCase):
             self.assertEqual(actual["disabledPhase"], "idle")
             self.assertEqual(actual["beforeDestruction"], "dragging")
             self.assertEqual(actual["destroyed"], ["idle", False, 0])
+            self.assertIsNone(actual["outsideVerticalBar"])
             self.assertEqual(actual["dropTarget"]["anchor"], "cpu")
             self.assertFalse(actual["dropTarget"]["newIsland"])
             expected = ["move", "clock", "center", "--before", "cpu", "--new-island"]

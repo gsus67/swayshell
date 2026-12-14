@@ -16,6 +16,16 @@ let value = candidate();
 assert.deepEqual(clean(value).layout.center, [['clock'], ['workspaces']]); // equal orders allowed
 const sections = ['left', 'center-left', 'center', 'center-right', 'right'];
 assert.deepEqual(Object.keys(clean(value).layout), sections);
+for (const position of ['top', 'right', 'bottom', 'left']) {
+    value = candidate();
+    value.bar.position = position;
+    const runtime = context.sanitize(value);
+    assert.ok(runtime, position);
+    assert.equal(context.layoutState(runtime).bar.position, position);
+}
+value = candidate();
+value.bar.position = 'diagonal';
+assert.equal(clean(value), null);
 for (const section of sections) {
     value = candidate();
     value.layout = {left: [], center: [], right: []};

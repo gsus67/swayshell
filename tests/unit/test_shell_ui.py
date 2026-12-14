@@ -117,7 +117,7 @@ class ShellSourceTests(unittest.TestCase):
         self.assertRegex(bar, r"id: flatBackground\s+anchors\.fill: parent\s+visible: Theme\.flatBar"
                               r"\s+color: Theme\.barBackground\b")
         self.assertNotIn("flatAccent", bar)
-        section = shell[shell.index("component Section: Row {"):]
+        section = shell[shell.index("component Section: Item {"):]
         self.assertRegex(section, r"spacing: Theme\.flatBar \? 0 : Theme\.barPadding\b")
         self.assertRegex(section, r"color: Theme\.flatBar \? Theme\.clear : Theme\.barBackground"
                                   r"\s+border\.width: Theme\.barBorderWidth\b")
@@ -225,11 +225,11 @@ ShellRoot {
     def test_workspace_host_drives_bar_window_visibility_without_binding_loops(self):
         source = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
         visibility = source[source.index("            readonly property int wantedCount:"):
-                            source.index("            anchors { top: !bar.onBottom")]
+                            source.index("            anchors {\n                top: bar.vertical")]
         visibility = visibility.replace("            screen: modelData\n", "")
         sections = source[source.index("            Section {"):source.index("            BarDrag {")]
         sections = sections.replace("dragController: barDrag", "dragController: null")
-        section = source[source.index("    component Section: Row {"):]
+        section = source[source.index("    component Section: Item {"):]
         probe = '''
             Timer {
                 interval: 25
@@ -260,17 +260,21 @@ ShellRoot {
                         Qt.quit();
                         return;
                     }
-                    const expected = states.length % 2 === 1;
+                    const expected = [false, true, true, false, true][states.length];
                     if (bar.visible !== expected || leftSection.wanted !== expected
                             || hosts.length !== Number(expected))
                         return;
                     if (expected && (!hosts[0].widget || !hosts[0].widget.available
                             || !hosts[0].wanted || !hosts[0].visible || hosts[0].implicitWidth <= 0))
                         return;
+                    if (expected && bar.vertical && hosts[0].height <= bar.width)
+                        return;
                     states.push(bar.visible);
-                    if (states.length === 4) {
+                    if (states.length === 5) {
                         console.log("RESULT " + JSON.stringify(states));
                         Qt.quit();
+                    } else if (states.length === 2) {
+                        bar.vertical = true;
                     } else {
                         setWorkspaces(!expected);
                     }
@@ -298,8 +302,10 @@ ShellRoot {
     Window {
         id: bar
         property var modelData: ({name: "TEST"})
-        width: 1000
-        height: 26
+        property bool vertical: false
+        readonly property real length: vertical ? height : width
+        width: vertical ? 26 : 1000
+        height: vertical ? 1000 : 26
 ''' + visibility + sections + probe + "    }\n" + section
             (root / "shell.qml").write_text(fixture, encoding="utf-8")
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
@@ -314,7 +320,7 @@ ShellRoot {
             for error in ("ReferenceError", "TypeError", "Binding loop"):
                 self.assertNotIn(error, output)
             payload = next((line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line), "[]")
-            self.assertEqual(json.loads(payload), [False, True, False, True], output)
+            self.assertEqual(json.loads(payload), [False, True, True, False, True], output)
 
     def test_switching_the_bar_look_styles_existing_controls(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -652,6 +658,7 @@ ShellRoot {
             host_source = (ROOT / "shell/core/PanelHost.qml").read_text()
             host_logic = host_source.split("    PanelWindow {", 1)[0]
             host_logic = host_logic.replace("import Quickshell.Wayland\n", "")
+            host_logic = host_logic.replace('import "BarGeometry.js"', 'import "core/BarGeometry.js"')
             (root / "ProbeHost.qml").write_text(host_logic + '''
     QtObject { id: backdrop; property bool visible: host.entry !== null && host.panelItem !== null }
     Item { id: dismiss; focus: true }
@@ -682,7 +689,7 @@ ShellRoot {
         onTriggered: {
             if (phase === 0) {
                 host.toggle({id: "probe", panel: Qt.resolvedUrl("Probe.qml"), settings: {}},
-                    null, 0, 0, false);
+                    null, 0, 0, "top");
                 phase = 1;
                 return;
             }

@@ -283,6 +283,14 @@ ShellRoot {
         with self.assertLogs("swayshell.config", level="WARNING"):
             self.assertEqual(validate_config({"bar": {"panelMode": "sepia"}})["bar"]["panelMode"], "dark")
 
+    def test_bar_position_defaults_to_top_and_rejects_unknown_edges(self):
+        defaults = load_json(ROOT / "config/config.default.json")
+        self.assertEqual(validate_config({})["bar"]["position"], "top")
+        self.assertEqual(validate_config({}, defaults)["bar"]["position"], "top")
+        for position in ("diagonal", "RIGHT", "", None, [], 1):
+            with self.subTest(position=position), self.assertRaisesRegex(ConfigError, "bar.position"):
+                validate_config({"bar": {"position": position}}, defaults)
+
     def test_appearance_cli_atomically_publishes_user_config_and_runtime(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -316,6 +324,15 @@ ShellRoot {
             before = (config.read_bytes(), runtime.read_bytes())
             result = run("appearance", "accent", "#0000")
             self.assertEqual(result.returncode, 1)
+            self.assertEqual((config.read_bytes(), runtime.read_bytes()), before)
+            for position in ("right", "left", "top", "bottom"):
+                with self.subTest(position=position):
+                    result = run("appearance", "position", position)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(config.read_text()), {"bar": {**expected, "position": position}})
+                    self.assertEqual(json.loads(runtime.read_text())["bar"]["position"], position)
+            before = (config.read_bytes(), runtime.read_bytes())
+            self.assertEqual(run("appearance", "position", "diagonal").returncode, 1)
             self.assertEqual((config.read_bytes(), runtime.read_bytes()), before)
 
     @unittest.skipUnless(shutil.which("node"), "node requerido para evaluar el alfa de los fondos")
