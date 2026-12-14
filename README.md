@@ -224,10 +224,9 @@ revisiones semanales:
 - `codeql.yml`: análisis estático de seguridad sobre el código Python con CodeQL.
 - `.github/dependabot.yml`: mantiene actualizadas semanalmente las acciones de CI.
 
-Los análisis lentos (`codeql.yml`, `osv.yml` y `unit.yml`) se omiten en los PR
-con la etiqueta `patch`; los rápidos de `security.yml` corren siempre, y los
-`push` a `main` ejecutan todo. Consulta [la guía de CI](docs/CI.md) para marcar
-un PR como parche.
+Todas las verificaciones se ejecutan siempre en todos los PR, independientemente
+de sus etiquetas, y en los `push` a `main`. Consulta [la guía de CI](docs/CI.md)
+para conocer las comprobaciones.
 
 ## Licencia
 

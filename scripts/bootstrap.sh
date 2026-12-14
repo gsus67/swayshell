@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+if (( EUID == 0 )); then
+    printf 'Ejecuta el bootstrap con tu usuario.\n' >&2
+    exit 1
+fi
+
 set -euo pipefail
 umask 077
 
@@ -144,7 +149,6 @@ main() {
             *) fail 'Uso: bootstrap.sh [--yes] [--dry-run]' 'Usage: bootstrap.sh [--yes] [--dry-run]' ;;
         esac
     done
-    (( EUID != 0 )) || fail 'Ejecuta el bootstrap con tu usuario.' 'Run the bootstrap as your own user.'
     [[ $HOME == /* ]] || fail 'HOME debe ser una ruta absoluta.' 'HOME must be an absolute path.'
     source=$HOME/.local/share/swayshell-src
     if [[ -e $source || -L $source ]]; then updating=true; fi

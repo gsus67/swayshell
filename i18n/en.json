@@ -357,7 +357,6 @@
   "install.optional_mpv": "Adds a lightweight video player.",
   "install.default_app_failed": "Could not register {name} as a default application.",
   "install.package_terminal_missing": "Package installation requires an interactive terminal or a Sway session with foot.",
-  "install.as_root": "Run the installer as your own user.",
   "install.optional_bluez": "Enables Bluetooth controls.",
   "install.optional_nightlight": "Enables night light with wlsunset or gammastep.",
   "install.optional_fastfetch": "Shows hardware details in System Information.",

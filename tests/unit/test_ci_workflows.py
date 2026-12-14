@@ -1,16 +1,15 @@
-"""La politica de CI por tipo de version: los jobs lentos se omiten en PR con la etiqueta patch."""
+"""Las verificaciones obligatorias corren en todo PR, incluidas las etiquetas patch."""
 import re
 import unittest
 from pathlib import Path
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 
-# Workflow con jobs rapidos (corren siempre) frente a workflows con jobs lentos.
+# Verificaciones de seguridad y trabajos obligatorios adicionales.
 FAST = {"security.yml": ["gitleaks", "ruff-s", "shellcheck", "forbidden-words"]}
 SLOW = {"codeql.yml": "analyze", "osv.yml": "osv-scan", "unit.yml": "unit"}
 
 PULL_REQUEST_TYPES = "types: [opened, synchronize, reopened, labeled, unlabeled]"
-PATCH_GUARD = "if: ${{ !contains(github.event.pull_request.labels.*.name, 'patch') }}"
 
 JOBS = re.compile(r"^jobs:\n(.*?)(?=^\S|\Z)", re.M | re.S)
 JOB_KEY = re.compile(r"^  ([A-Za-z0-9_-]+):$", re.M)
@@ -48,10 +47,15 @@ class CiPolicyTest(unittest.TestCase):
             text = (WORKFLOWS / name).read_text(encoding="utf-8")
             self.assertIn(PULL_REQUEST_TYPES, text, name)
 
-    def test_slow_jobs_skip_patch_pull_requests(self):
+    def test_required_jobs_run_on_patch_pull_requests(self):
         for name, job in SLOW.items():
-            block = jobs((WORKFLOWS / name).read_text(encoding="utf-8"))[job]
-            self.assertEqual(job_level_ifs(block), [PATCH_GUARD], f"{name}:{job}")
+            text = (WORKFLOWS / name).read_text(encoding="utf-8")
+            self.assertNotIn("labels.*.name", text, name)
+            self.assertEqual(job_level_ifs(jobs(text)[job]), [], f"{name}:{job}")
+
+    def test_ruff_version_is_pinned(self):
+        block = jobs((WORKFLOWS / "security.yml").read_text(encoding="utf-8"))["ruff-s"]
+        self.assertRegex(block, r"install --disable-pip-version-check ruff==\d+\.\d+\.\d+\s*\n")
 
     def test_fast_jobs_run_on_patch_pull_requests(self):
         for name, jobs_ in FAST.items():
