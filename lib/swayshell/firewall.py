@@ -322,13 +322,20 @@ def argv_set_policy(direction, policy, *, binaries):
     return [pkexec, ufw, "default", valid_policy, valid_dir]
 
 
+def optional_zone_arg(zone):
+    # An empty zone means "default zone": firewall-cmd picks it on its own.
+    if zone == "":
+        return []
+    return ["".join(("--zone=", validate_zone(zone)))]
+
+
 def argv_add_port(backend, port_value, protocol, *, zone="", binaries):
     spec = format_port_spec(backend, port_value, protocol)
     pkexec = _require_binary(binaries, "pkexec", "firewall.pkexec_missing")
     if backend == "firewalld":
-        valid_zone = validate_zone(zone)
+        zone_arg = optional_zone_arg(zone)
         firewall_cmd = _require_binary(binaries, "firewall_cmd")
-        return [pkexec, firewall_cmd, "".join(("--zone=", valid_zone)), "".join(("--add-port=", spec))]
+        return [pkexec, firewall_cmd] + zone_arg + ["".join(("--add-port=", spec))]
     if backend == "ufw":
         ufw = _require_binary(binaries, "ufw")
         return [pkexec, ufw, "allow", spec]
@@ -338,10 +345,10 @@ def argv_add_port(backend, port_value, protocol, *, zone="", binaries):
 def argv_remove_port(backend, spec, *, zone="", binaries):
     pkexec = _require_binary(binaries, "pkexec", "firewall.pkexec_missing")
     if backend == "firewalld":
-        valid_zone = validate_zone(zone)
+        zone_arg = optional_zone_arg(zone)
         valid_spec = validate_firewalld_port_spec(spec)
         firewall_cmd = _require_binary(binaries, "firewall_cmd")
-        return [pkexec, firewall_cmd, "".join(("--zone=", valid_zone)), "".join(("--remove-port=", valid_spec))]
+        return [pkexec, firewall_cmd] + zone_arg + ["".join(("--remove-port=", valid_spec))]
     if backend == "ufw":
         valid_target = validate_ufw_target(spec)
         ufw = _require_binary(binaries, "ufw")
@@ -353,12 +360,9 @@ def argv_add_service(backend, service, *, zone="", binaries):
     entry = validate_common_service(service)
     pkexec = _require_binary(binaries, "pkexec", "firewall.pkexec_missing")
     if backend == "firewalld":
-        valid_zone = validate_zone(zone)
+        zone_arg = optional_zone_arg(zone)
         firewall_cmd = _require_binary(binaries, "firewall_cmd")
-        return [
-            pkexec,
-            firewall_cmd,
-            "".join(("--zone=", valid_zone)),
+        return [pkexec, firewall_cmd] + zone_arg + [
             "".join(("--add-service=", entry["firewalld"])),
         ]
     if backend == "ufw":
@@ -368,14 +372,11 @@ def argv_add_service(backend, service, *, zone="", binaries):
 
 
 def argv_remove_service(service, *, zone="", binaries):
-    valid_zone = validate_zone(zone)
+    zone_arg = optional_zone_arg(zone)
     valid_service = validate_firewalld_service(service)
     pkexec = _require_binary(binaries, "pkexec", "firewall.pkexec_missing")
     firewall_cmd = _require_binary(binaries, "firewall_cmd")
-    return [
-        pkexec,
-        firewall_cmd,
-        "".join(("--zone=", valid_zone)),
+    return [pkexec, firewall_cmd] + zone_arg + [
         "".join(("--remove-service=", valid_service)),
     ]
 
@@ -1051,15 +1052,6 @@ def read_status(
     return payload
 
 
-def _resolve_firewalld_zone(zone, binaries, runner):
-    if zone:
-        return validate_zone(zone)
-    res = runner([binaries["firewall_cmd"], "--get-default-zone"], timeout=5)
-    if res.returncode != 0:
-        raise FirewallError("firewall.zone_invalid")
-    return validate_zone(res.stdout.strip())
-
-
 def perform_action(
     action,
     args,
@@ -1090,19 +1082,19 @@ def perform_action(
             cmd = argv_set_policy(args[0], args[1], binaries=bins)
             success_key = "firewall.policy_saved"
         elif action == "add-port" and 2 <= len(args) <= 3:
-            zone = _resolve_firewalld_zone(args[2] if len(args) == 3 else "", bins, runner) if backend == "firewalld" else ""
+            zone = args[2] if len(args) == 3 else ""
             cmd = argv_add_port(backend, args[0], args[1], zone=zone, binaries=bins)
             success_key = "firewall.rule_added"
         elif action == "remove-port" and 1 <= len(args) <= 2:
-            zone = _resolve_firewalld_zone(args[1] if len(args) == 2 else "", bins, runner) if backend == "firewalld" else ""
+            zone = args[1] if len(args) == 2 else ""
             cmd = argv_remove_port(backend, args[0], zone=zone, binaries=bins)
             success_key = "firewall.rule_removed"
         elif action == "add-service" and 1 <= len(args) <= 2:
-            zone = _resolve_firewalld_zone(args[1] if len(args) == 2 else "", bins, runner) if backend == "firewalld" else ""
+            zone = args[1] if len(args) == 2 else ""
             cmd = argv_add_service(backend, args[0], zone=zone, binaries=bins)
             success_key = "firewall.rule_added"
         elif action == "remove-service" and 1 <= len(args) <= 2 and backend == "firewalld":
-            zone = _resolve_firewalld_zone(args[1] if len(args) == 2 else "", bins, runner)
+            zone = args[1] if len(args) == 2 else ""
             cmd = argv_remove_service(args[0], zone=zone, binaries=bins)
             success_key = "firewall.rule_removed"
         elif action == "remove-rule" and len(args) == 3 and backend == "ufw":
