@@ -9,6 +9,7 @@ Item {
     required property var screen
     required property var services
 
+    property real minimumWidth: 0
     property bool available: true
     property string icon: ""
     // The host enables the standard label for built-in modules that display values.
@@ -24,7 +25,7 @@ Item {
 
     signal togglePanel()
 
-    implicitWidth: hasContent ? defaultButton.implicitWidth : 0
+    implicitWidth: hasContent ? Math.max(minimumWidth, defaultButton.implicitWidth) : 0
     implicitHeight: defaultButton.implicitHeight
 
     IconButton {

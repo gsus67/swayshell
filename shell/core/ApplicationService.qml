@@ -7,9 +7,52 @@ Scope {
     id: apps
 
     property var entries: []
+    property bool preferencesEnabled: false
+    property var preferences: ({pinned: [], recent: []})
+    property var preferenceQueue: []
+    property var launchingEntry: null
+    readonly property var pinnedIds: preferences.pinned ?? []
+    readonly property var recentIds: preferences.recent ?? []
+    property bool preferencesFailed: false
+    property bool launchResultPending: false
+    onPreferencesEnabledChanged: if (preferencesEnabled) preference("list", "")
+
+    function preference(action: string, id: string): void {
+        if (preferenceRunner.running) {
+            preferenceQueue = preferenceQueue.concat([{action, id}]);
+            return;
+        }
+        preferenceRunner.arguments = [action, ...(id ? [id] : [])];
+        preferenceRunner.running = true;
+    }
+
+    function togglePinned(entry: var): void {
+        if (preferencesEnabled && entries.some(app => app.id === entry.id)) preference("toggle", entry.id);
+    }
+
+    ScriptProcess {
+        id: preferenceRunner
+        script: "modules/startmenu/preferences.py"
+        onExited: code => {
+            apps.preferencesFailed = code !== 0;
+            if (code === 0) {
+                try { apps.preferences = JSON.parse(text); }
+                catch (error) { apps.preferencesFailed = true; }
+            }
+            if (apps.launchResultPending && !apps.preferenceQueue.length) {
+                apps.launchResultPending = false;
+                apps.launchFinished(true);
+            }
+            if (apps.preferenceQueue.length) {
+                const next = apps.preferenceQueue[0];
+                apps.preferenceQueue = apps.preferenceQueue.slice(1);
+                Qt.callLater(() => apps.preference(next.action, next.id));
+            }
+        }
+    }
     property bool loading: true
     property bool failed: false
-    readonly property bool launchPending: launchDeadline.running
+    readonly property bool launchPending: launchDeadline.running || launchResultPending
     signal launchFinished(bool success)
 
     // Packaged icons come first for known entries; user applications pass themeFirst so their theme icon wins.
@@ -21,6 +64,7 @@ Scope {
     function launch(entry: var): void {
         if (launchPending || launcher.running)
             return;
+        launchingEntry = entry;
         launcher.command = ["/usr/bin/python3", Quickshell.shellPath("modules/startmenu/launch.py"), entry.path];
         launchDeadline.start();
         launcher.running = true;
@@ -46,7 +90,12 @@ Scope {
             if (!apps.launchPending)
                 return;
             launchDeadline.stop();
-            apps.launchFinished(code === 0 && status === 0);
+            if (code === 0 && status === 0 && apps.preferencesEnabled && apps.launchingEntry) {
+                apps.launchResultPending = true;
+                apps.preference("recent", apps.launchingEntry.id);
+            } else {
+                apps.launchFinished(code === 0 && status === 0);
+            }
         }
     }
 
