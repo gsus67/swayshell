@@ -1,4 +1,8 @@
 {
+  "install.invalid_home": "HOME must be an absolute path other than /.",
+  "install.invalid_destination": "Invalid destination: {path}",
+  "install.destination_outside_home": "Destination outside HOME: {path} -> {resolved}",
+  "install.destination_resolved": "Destination: {path} -> {resolved}",
   "module.tasks.name": "Taskbar",
   "taskbar.pin_hint": "Middle click: close · Right click: pin",
   "taskbar.unpin_hint": "Middle click: close · Right click: unpin",

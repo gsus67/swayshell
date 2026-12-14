@@ -1,0 +1,33 @@
+name: Verified release assets
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build and publish release with SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ $RELEASE_TAG =~ ^v[a-zA-Z0-9._-]+$ ]]
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          archive="swayshell-$RELEASE_TAG.tar.gz"
+          git archive --format=tar --prefix=swayshell/ HEAD | gzip -n > "$work/$archive"
+          (cd "$work" && sha256sum "$archive" > SHA256SUMS)
+          gh release create "$RELEASE_TAG" --verify-tag --generate-notes \
+            "$work/$archive" "$work/SHA256SUMS"
