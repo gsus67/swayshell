@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
 from swayshell.config import validate_config
-from swayshell.i18n import confirm, t, using_language
+from swayshell.i18n import LANGUAGES, confirm, t, using_language
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
 from swayshell.system_information import fastfetch_config
@@ -62,7 +62,6 @@ class I18nTests(unittest.TestCase):
         self.assertEqual(config["logo"]["color"]["1"], "38;2;17;34;51")
         self.assertEqual(config["logo"]["color"]["2"], "38;2;68;68;68")
         self.assertEqual(config["logo"]["color"]["7"], "38;2;238;238;238")
-        self.assertEqual(config["display"]["key"]["width"], 22)
         headings = [module["format"] for module in config["modules"]
                     if isinstance(module, dict) and module["type"] == "custom" and "─" in module["format"]]
         self.assertEqual(len(headings), 3)
@@ -72,6 +71,16 @@ class I18nTests(unittest.TestCase):
                               if isinstance(module, dict) and module["type"] == "disk"), "/")
         self.assertEqual(next(module["folders"] for module in config["modules"]
                               if isinstance(module, dict) and module["type"] == "disk"), "/")
+
+    def test_fastfetch_translated_labels_fit_the_key_column(self):
+        palette = dict(accent="#112233", text="#eeeeee", muted="#444444")
+        for language in LANGUAGES:
+            with self.subTest(language=language), using_language(language):
+                config = fastfetch_config(palette, "7", "2026-01-01")
+                labels = (module["key"] for module in config["modules"]
+                          if isinstance(module, dict) and "key" in module)
+                longest = max(labels, key=lambda label: len(label.encode("utf-8")))
+                self.assertLess(len(longest.encode("utf-8")), config["display"]["key"]["width"], longest)
 
     def test_catalog_covers_python_qml_and_bundled_names(self):
         spanish = json.loads((ROOT / "i18n/es.json").read_text())
