@@ -845,7 +845,11 @@ def select_executable():
     if not available(FZF):
         raise CatalogError("startmenu.fzf_missing")
     result = subprocess.run(  # noqa: S603 - absolute fzf executable and fixed picker options
-        [FZF, "--walker=file,hidden", "--query=.exe$ | .msi$", "-i", "--print0", "--header", t("startmenu.exe_path")],
+        [
+            FZF, "--walker=file",
+            "--walker-skip=.git,node_modules,.var,.cache,.local,.config,.steam,.wine,snap,proc",
+            "--query=.exe$ | .msi$", "-i", "--print0", "--header", t("startmenu.exe_path"),
+        ],
         cwd=Path.home(), stdout=subprocess.PIPE, text=True, env=picker_environment(), check=False,
     )
     if result.returncode not in {0, 1, 130}:
