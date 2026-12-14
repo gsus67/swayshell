@@ -999,7 +999,7 @@ def execute(args, config_dir):
             runtime, report, changed = configuration(fresh, defaults, config_dir, args.action, safe=True)
         publish(state_path, runtime, config_path, changed, executable, prepare=prepare)
         sway_colors = changed is None or any(
-            key in {"theme", "theme.source", "accent", "panelMode"} for key, _ in appearance
+            key in {"theme", "theme.source", "accent", "panelMode", "font"} for key, _ in appearance
         )
         if args.action in {"apply", "appearance"} and not prepare and sway_colors:
             try:

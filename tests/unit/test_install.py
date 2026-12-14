@@ -8,12 +8,15 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "lib"))
+from swayshell.foot_theme import stub_ini
 
 # Executables of the base system the installer already requires (systemd, coreutils, util-linux,
 # PAM, bash), so they need no package of their own.
@@ -561,6 +564,90 @@ class InstallTests(unittest.TestCase):
         result = self.install("--uninstall")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.sway_config.exists())
+
+    def make_foot(self):
+        foot = self.config_home / "foot"
+        foot.mkdir(parents=True)
+        fragment = foot / "swayshell-theme.ini"
+        fragment.write_bytes(b"[colors-dark]\n")
+        return foot / "foot.ini", fragment
+
+    def test_uninstall_removes_the_exact_foot_stub(self):
+        stub, fragment = self.make_foot()
+        stub.write_bytes(stub_ini(str(fragment)).encode())
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(stub.exists())
+        self.assertFalse(fragment.exists())
+
+    def test_uninstall_keeps_user_settings_and_drops_only_the_include(self):
+        stub, fragment = self.make_foot()
+        include = f"include={fragment}\n"
+        stub.write_bytes(stub_ini(str(fragment)).encode() + b"font=Hack\n")
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(fragment.exists())
+        self.assertEqual(stub.read_bytes(),
+                         stub_ini(str(fragment)).replace(include, "").encode() + b"font=Hack\n")
+
+    def test_uninstall_keeps_a_foot_ini_that_never_carried_the_include(self):
+        stub, fragment = self.make_foot()
+        original = b"[main]\nfont=Hack\n"
+        stub.write_bytes(original)
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(stub.read_bytes(), original)
+        self.assertFalse(fragment.exists())
+
+    def test_uninstall_keeps_a_symlinked_foot_ini(self):
+        stub, fragment = self.make_foot()
+        target = self.home / "elsewhere.ini"
+        original = stub_ini(str(fragment)).encode()
+        target.write_bytes(original)
+        stub.symlink_to(target)
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(stub.is_symlink())
+        self.assertEqual(target.read_bytes(), original)
+        self.assertFalse(fragment.exists())
+
+    def test_uninstall_keeps_non_utf8_lines_of_the_user_foot_ini(self):
+        stub, fragment = self.make_foot()
+        include = f"include={fragment}\n".encode()
+        original = b"# caf\xe9 latin-1\n" + include + b"pad=2x2\n"
+        stub.write_bytes(original)
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(stub.read_bytes(), original.replace(include, b""))
+
+    def test_uninstall_dry_run_touches_nothing_under_foot(self):
+        stub, fragment = self.make_foot()
+        include = f"include={fragment}\n".encode()
+        original = b"# caf\xe9 latin-1\n" + include + b"pad=2x2\n"
+        stub.write_bytes(original)
+        fragment_bytes = fragment.read_bytes()
+        result = self.install("--uninstall", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(stub.read_bytes(), original)
+        self.assertEqual(fragment.read_bytes(), fragment_bytes)
+
+    def test_stub_body_of_install_sh_matches_stub_ini(self):
+        # The literal stub of scripts/install.sh must stay byte for byte what
+        # swayshell.foot_theme.stub_ini writes: run the real shell function and
+        # compare its output with the Python stub.
+        text = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        literals = re.search(r"^stub_header='[^']*'\nstub_note='[^']*'$", text, re.MULTILINE)
+        function = re.search(r"^stub_body\(\) \{.*?^\}", text, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(literals, "stub literals not found in scripts/install.sh")
+        self.assertIsNotNone(function, "stub_body() not found in scripts/install.sh")
+        fragment = str(self.config_home / "foot/swayshell-theme.ini")
+        harness = "\n".join((literals.group(0), function.group(0),
+                             "foot_theme=$1", "stub_body"))
+        result = subprocess.run(  # noqa: S603 - fixed bash running the extracted stub_body()
+            ["bash", "-c", harness, "stub_body", fragment],  # noqa: S607 - fixed bash above
+            capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, stub_ini(fragment).encode())
 
     def test_sway_managed_block_imports_the_portal_environment(self):
         original = b"set $mod Mod4\n"
