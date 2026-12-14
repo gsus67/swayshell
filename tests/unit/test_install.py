@@ -25,8 +25,8 @@ BASE_SYSTEM = {
 # user's own choice, or by drivers. swayshell detects them and hides what needs them when absent.
 CATALOG_MANAGED = {
     "apt", "apt-get", "dnf", "dnf5", "lutris", "makepkg", "mise", "npm", "nvidia-smi", "pacman",
-    "pacman-conf", "paccache", "paru", "rpm", "sudo", "ufw", "umu-run", "xdg-terminal-exec", "yay",
-    "xfconf-query", "google-chrome", "google-chrome-stable", "google-chrome-beta",
+    "pacman-conf", "paccache", "paru", "rpm", "sshd", "sudo", "ufw", "umu-run", "xdg-terminal-exec",
+    "yay", "xfconf-query", "google-chrome", "google-chrome-stable", "google-chrome-beta",
     "google-chrome-unstable", "brave", "brave-browser", "brave-browser-stable",
     "brave-browser-beta", "brave-browser-nightly", "chromium-browser", "python3", "qs",
 }
