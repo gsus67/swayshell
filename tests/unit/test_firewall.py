@@ -1,0 +1,931 @@
+import ast
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+QS = shutil.which("quickshell") or shutil.which("qs")
+sys.path.insert(0, str(ROOT / "lib"))
+
+from swayshell import firewall as fw
+
+
+FIREWALLD_LIST_ALL_SAMPLE = """\
+FedoraWorkstation (default, active)
+  target: default
+  ingress-priority: 0
+  egress-priority: 0
+  icmp-block-inversion: no
+  interfaces: wlp0s20f3 enp1s0
+  sources: 192.168.10.0/24
+  services: cockpit dhcpv6-client mdns ssh --evil;id
+  ports: 8080/tcp 6000-6010/udp 99999/tcp bad;port/tcp
+  protocols: gre
+  forward: yes
+  masquerade: no
+  forward-ports:
+  source-ports:
+  icmp-blocks:
+  rich rules:
+\trule family="ipv4" source address="10.0.0.0/8" accept
+"""
+
+UFW_VERBOSE_SAMPLE = """\
+Status: active
+Logging: on (low)
+Default: deny (incoming), allow (outgoing), disabled (routed)
+New profiles: skip
+
+To                         Action      From
+--                         ------      ----
+22/tcp                     ALLOW IN    Anywhere
+80/tcp                     ALLOW IN    Anywhere
+8000:8010/udp              ALLOW IN    Anywhere
+53                         ALLOW IN    Anywhere
+443/tcp                    ALLOW IN    192.168.1.0/24
+25/tcp                     DENY OUT    Anywhere
+Apache Full                ALLOW IN    Anywhere
+22/tcp (v6)                ALLOW IN    Anywhere (v6)
+8000:8010/udp (v6)         ALLOW IN    Anywhere (v6)
+53 (v6)                    ALLOW IN    Anywhere (v6)
+9090/tcp (v6)              ALLOW IN    Anywhere (v6)
+"""
+
+UFW_NUMBERED_SAMPLE = """\
+Status: active
+
+     To                         Action      From
+     --                         ------      ----
+[ 1] 22/tcp                     ALLOW IN    Anywhere
+[ 2] 80/tcp                     ALLOW IN    10.0.0.0/8
+[ 3] 22/tcp (v6)                ALLOW IN    Anywhere (v6)
+"""
+
+UFW_SPANISH_SAMPLE = """\
+Estado: activo
+Registro: on (low)
+Predeterminado: deny (incoming), allow (outgoing), disabled (routed)
+
+Hasta                      Acción      Desde
+--                         ------      ----
+22/tcp                     ALLOW IN    Anywhere
+"""
+
+FIREWALLD_ACTIVE_ZONES_SAMPLE = """\
+home (active)
+  target: default
+  interfaces: enp1s0
+  sources: 10.10.0.0/16
+  services: ssh https
+  ports: 4321/sctp
+  rich rules:
+    rule family="ipv4" source address="10.0.0.0/8" accept
+public (default)
+  target: default
+  services: ssh dhcpv6-client mdns
+  ports: 8080/tcp
+unused
+  target: default
+  services: ftp
+"""
+
+
+class FirewallValidationTests(unittest.TestCase):
+    def test_valid_ports_and_ranges(self):
+        self.assertEqual(fw.validate_port_input("22"), (22, None))
+        self.assertEqual(fw.validate_port_input("1"), (1, None))
+        self.assertEqual(fw.validate_port_input("65535"), (65535, None))
+        self.assertEqual(fw.validate_port_input("8000-8010"), (8000, 8010))
+        self.assertEqual(fw.validate_port_input("8000:8010"), (8000, 8010))
+        self.assertEqual(fw.format_port_spec("firewalld", "8080", "tcp"), "8080/tcp")
+        self.assertEqual(fw.format_port_spec("firewalld", "8000:8010", "udp"), "8000-8010/udp")
+        self.assertEqual(fw.format_port_spec("ufw", "8000-8010", "tcp"), "8000:8010/tcp")
+        self.assertEqual(fw.format_port_spec("ufw", "443", "TCP"), "443/tcp")
+
+    def test_invalid_ports_and_injection_payloads_are_rejected(self):
+        bad_ports = (
+            "", " ", "0", "00", "080", "65536", "999999", "-1", "-80", "+80",
+            "80-80", "90-80", "80-65536", "0-80", "80-", "-80", "80:80", "80:70",
+            "80/tcp", "80;id", "80 && whoami", "80 | cat /etc/passwd", "$(id)",
+            "`id`", "80\n443", "80\x00", " 80", "80 ", "--add-port=80",
+            "\u0668\u0660",  # Arabic-Indic digits must not pass ASCII port regex.
+            None, 80,
+        )
+        for bad in bad_ports:
+            with self.subTest(port=bad):
+                with self.assertRaises(fw.FirewallError):
+                    fw.validate_port_input(bad)
+
+    def test_protocol_service_zone_policy_and_rule_validation_rejects_injection(self):
+        for bad_proto in ("", "icmp", "tcp;id", "tcp\n", " tcp", "tcp/udp", None):
+            with self.subTest(proto=bad_proto):
+                with self.assertRaises(fw.FirewallError):
+                    fw.validate_protocol(bad_proto)
+
+        for bad_service in ("", "ssh;id", "$(id)", "http\n", "--reload", "unknown-custom", "SSH", None):
+            with self.subTest(service=bad_service):
+                with self.assertRaises(fw.FirewallError):
+                    fw.validate_common_service(bad_service)
+
+        for bad_fwd_svc in ("", "-ssh", "ssh;id", "ssh$(id)", "ssh\n", "SSH", "a" * 65, None):
+            with self.subTest(fwd_service=bad_fwd_svc):
+                with self.assertRaises(fw.FirewallError):
+                    fw.validate_firewalld_service(bad_fwd_svc)
+        self.assertEqual(fw.validate_firewalld_service("dhcpv6-client"), "dhcpv6-client")
+
+        for bad_zone in ("", "-public", "--reload", "public;id", "public\n", "../etc", "a..b", "pub lic", None):
+            with self.subTest(zone=bad_zone):
+                with self.assertRaises(fw.FirewallError):
+                    fw.validate_zone(bad_zone)
+        self.assertEqual(fw.validate_zone("FedoraWorkstation"), "FedoraWorkstation")
+        self.assertEqual(fw.validate_zone("nm-shared"), "nm-shared")
+
+        for direction, policy in (("routed", "deny"), ("incoming", "drop"), ("incoming;id", "deny"), ("incoming", "allow\n")):
+            with self.subTest(direction=direction, policy=policy):
+                with self.assertRaises(fw.FirewallError):
+                    fw.validate_ufw_policy(direction, policy)
+
+        # UFW port ranges require explicit protocol; injection targets must be rejected.
+        for bad_target in ("8000:8010", "8000-8010/tcp", "22/tcp;id", "22/tcp\n", "0/tcp", "80,443/tcp", "OpenSSH"):
+            with self.subTest(ufw_target=bad_target):
+                with self.assertRaises(fw.FirewallError):
+                    fw.validate_ufw_target(bad_target)
+        for ok_target in ("22/tcp", "53", "8000:8010/udp"):
+            self.assertEqual(fw.validate_ufw_target(ok_target), ok_target)
+
+
+class FirewallArgvTests(unittest.TestCase):
+    bins = {
+        "firewall_cmd": "/usr/bin/firewall-cmd",
+        "ufw": "/usr/bin/ufw",
+        "pkexec": "/usr/bin/pkexec",
+        "systemctl": "/usr/bin/systemctl",
+        "systemd_run": "/usr/bin/systemd-run",
+        "foot": "/usr/bin/foot",
+    }
+
+    def test_firewalld_argv_construction(self):
+        self.assertEqual(
+            fw.argv_set_enabled("firewalld", True, binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/systemctl", "enable", "--now", "firewalld.service"],
+        )
+        self.assertEqual(
+            fw.argv_set_enabled("firewalld", False, binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/systemctl", "disable", "--now", "firewalld.service"],
+        )
+        self.assertEqual(
+            fw.argv_set_zone("FedoraWorkstation", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--set-default-zone=FedoraWorkstation"],
+        )
+        self.assertEqual(
+            fw.argv_add_port("firewalld", "8000:8010", "udp", zone="public", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--zone=public", "--add-port=8000-8010/udp"],
+        )
+        self.assertEqual(
+            fw.argv_remove_port("firewalld", "8080/tcp", zone="public", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--zone=public", "--remove-port=8080/tcp"],
+        )
+        self.assertEqual(
+            fw.argv_add_service("firewalld", "https", zone="public", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--zone=public", "--add-service=https"],
+        )
+        self.assertEqual(
+            fw.argv_remove_service("cockpit", zone="public", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--zone=public", "--remove-service=cockpit"],
+        )
+        self.assertEqual(
+            fw.argv_firewalld_runtime_to_permanent(binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--runtime-to-permanent"],
+        )
+
+    def test_ufw_argv_construction(self):
+        self.assertEqual(
+            fw.argv_set_enabled("ufw", True, binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/ufw", "--force", "enable"],
+        )
+        self.assertEqual(
+            fw.argv_set_enabled("ufw", False, binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/ufw", "disable"],
+        )
+        self.assertEqual(
+            fw.argv_set_policy("incoming", "deny", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/ufw", "default", "deny", "incoming"],
+        )
+        self.assertEqual(
+            fw.argv_add_port("ufw", "8000-8010", "tcp", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/ufw", "allow", "8000:8010/tcp"],
+        )
+        self.assertEqual(
+            fw.argv_add_service("ufw", "ssh", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/ufw", "allow", "22/tcp"],
+        )
+        self.assertEqual(
+            fw.argv_add_service("ufw", "dns", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/ufw", "allow", "53"],
+        )
+        self.assertEqual(
+            fw.argv_remove_ufw_rule("allow", "in", "22/tcp", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/ufw", "--force", "delete", "allow", "22/tcp"],
+        )
+        self.assertEqual(
+            fw.argv_remove_ufw_rule("deny", "out", "25/tcp", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/ufw", "--force", "delete", "deny", "out", "25/tcp"],
+        )
+        self.assertEqual(
+            fw.argv_privileged_status("ufw", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/ufw", "status", "verbose"],
+        )
+
+    def test_missing_pkexec_raises_clear_error(self):
+        no_pkexec = {**self.bins, "pkexec": ""}
+        with self.assertRaisesRegex(fw.FirewallError, "firewall.pkexec_missing"):
+            fw.argv_set_enabled("ufw", True, binaries=no_pkexec)
+
+    def test_no_new_privs_wraps_pkexec_with_systemd_run(self):
+        cmd = ["/usr/bin/pkexec", "/usr/bin/ufw", "allow", "80/tcp"]
+        no_systemd_run = {**self.bins, "systemd_run": ""}
+        self.assertEqual(fw.wrap_privileged_argv(cmd, no_systemd_run, env={}), cmd)
+        for nnp in (None, False, True):
+            with self.subTest(no_new_privs=nnp):
+                wrapped = fw.wrap_privileged_argv(
+                    cmd, self.bins,
+                    env={"WAYLAND_DISPLAY": "wayland-1", "XDG_RUNTIME_DIR": "/run/user/1000"},
+                    no_new_privs=nnp,
+                )
+                self.assertEqual(
+                    wrapped[:6],
+                    ["/usr/bin/systemd-run", "--user", "--pipe", "--quiet", "--collect", "--wait"],
+                )
+                self.assertIn("--expand-environment=no", wrapped)
+                self.assertIn("--setenv=WAYLAND_DISPLAY=wayland-1", wrapped)
+                self.assertIn("--setenv=LC_ALL=C", wrapped)
+                self.assertEqual(wrapped[wrapped.index("--") + 1:], cmd)
+
+    def test_firewall_python_files_have_no_fstrings_and_no_shell_true(self):
+        for rel in ("lib/swayshell/firewall.py", "shell/core/firewall_cli.py"):
+            source = (ROOT / rel).read_text(encoding="utf-8")
+            tree = ast.parse(source)
+            for node in ast.walk(tree):
+                self.assertNotIsInstance(node, ast.JoinedStr, f"f-string found in {rel}")
+                if isinstance(node, ast.Call):
+                    for kw in node.keywords:
+                        if kw.arg == "shell":
+                            self.assertFalse(
+                                isinstance(kw.value, ast.Constant) and kw.value.value is True,
+                                f"shell=True found in {rel}",
+                            )
+
+
+class FirewallParsingTests(unittest.TestCase):
+    def test_parse_firewalld_list_all_filters_malformed_tokens_and_extracts_rules(self):
+        parsed = fw.parse_firewalld_list_all(FIREWALLD_LIST_ALL_SAMPLE)
+        self.assertEqual(parsed["zone"], "FedoraWorkstation")
+        self.assertEqual(parsed["target"], "default")
+        self.assertEqual(parsed["interfaces"], ["wlp0s20f3", "enp1s0"])
+        self.assertEqual(parsed["services"], ["cockpit", "dhcpv6-client", "mdns", "ssh"])
+        self.assertEqual(parsed["ports"], ["8080/tcp", "6000-6010/udp"])
+        kinds = [(r["kind"], r["target"], r["removable"]) for r in parsed["rules"]]
+        self.assertIn(("service", "ssh", True), kinds)
+        self.assertIn(("port", "8080/tcp", True), kinds)
+        self.assertIn(("port", "6000-6010/udp", True), kinds)
+        self.assertIn(("rich", 'rule family="ipv4" source address="10.0.0.0/8" accept', False), kinds)
+        self.assertFalse(any("--evil" in r["target"] or "99999" in r["target"] for r in parsed["rules"]))
+
+    def test_parse_firewalld_zones(self):
+        zones = fw.parse_firewalld_zones("FedoraWorkstation public --evil ../bad nm-shared public\n")
+        self.assertEqual(zones, ["FedoraWorkstation", "public", "nm-shared"])
+
+    def test_parse_ufw_status_verbose_deduplicates_v6_and_marks_safety(self):
+        parsed = fw.parse_ufw_status(UFW_VERBOSE_SAMPLE)
+        self.assertTrue(parsed["active"])
+        self.assertEqual(parsed["incoming"], "deny")
+        self.assertEqual(parsed["outgoing"], "allow")
+        by_target = {(r["target"], r["from"]): r for r in parsed["rules"]}
+        self.assertEqual(by_target[("22/tcp", "Anywhere")]["families"], "IPv4/IPv6")
+        self.assertTrue(by_target[("22/tcp", "Anywhere")]["removable"])
+        self.assertEqual(by_target[("8000:8010/udp", "Anywhere")]["families"], "IPv4/IPv6")
+        self.assertTrue(by_target[("8000:8010/udp", "Anywhere")]["removable"])
+        self.assertEqual(by_target[("53", "Anywhere")]["families"], "IPv4/IPv6")
+        self.assertTrue(by_target[("53", "Anywhere")]["removable"])
+        self.assertEqual(by_target[("9090/tcp", "Anywhere")]["families"], "IPv6")
+        self.assertTrue(by_target[("9090/tcp", "Anywhere")]["removable"])
+        # Custom source subnet and app profile stay visible but non-removable.
+        self.assertFalse(by_target[("443/tcp", "192.168.1.0/24")]["removable"])
+        self.assertFalse(by_target[("Apache Full", "Anywhere")]["removable"])
+        # Outgoing deny rule is parsed with action & direction.
+        out_rule = by_target[("25/tcp", "Anywhere")]
+        self.assertEqual((out_rule["action"], out_rule["direction"], out_rule["removable"]), ("deny", "out", True))
+
+    def test_parse_ufw_status_inactive_numbered_and_spanish(self):
+        inactive = fw.parse_ufw_status("Status: inactive\n")
+        self.assertFalse(inactive["active"])
+        self.assertEqual(inactive["rules"], [])
+
+        numbered = fw.parse_ufw_status(UFW_NUMBERED_SAMPLE)
+        self.assertTrue(numbered["active"])
+        self.assertEqual(len(numbered["rules"]), 2)
+        self.assertEqual(numbered["rules"][0]["target"], "22/tcp")
+        self.assertEqual(numbered["rules"][0]["families"], "IPv4/IPv6")
+        self.assertFalse(numbered["rules"][1]["removable"])
+
+        spanish = fw.parse_ufw_status(UFW_SPANISH_SAMPLE)
+        self.assertTrue(spanish["active"])
+        self.assertEqual(spanish["incoming"], "deny")
+        self.assertEqual(spanish["outgoing"], "allow")
+        self.assertEqual(len(spanish["rules"]), 1)
+
+    def test_ufw_verbose_preserves_long_targets_comments_and_routed_rules(self):
+        status = fw.parse_ufw_status(UFW_VERBOSE_SAMPLE + (
+            "2001:db8:1:2:3:4:5:6789 8443/tcp ALLOW FWD   2001:db8::/64 on eth0 # example\n"
+            "22/tcp                     ALLOW IN    Anywhere                   # maintenance\n"
+        ))
+        routed = next((rule for rule in status["rules"] if rule["direction"] == "fwd"), {})
+        self.assertEqual(routed.get("target"), "2001:db8:1:2:3:4:5:6789 8443/tcp")
+        self.assertEqual(routed.get("families"), "IPv6")
+        self.assertEqual(routed.get("comment"), "example")
+        self.assertTrue(any(rule.get("comment") == "maintenance" for rule in status["rules"]))
+
+    def test_parse_ufw_config_files(self):
+        conf = fw.parse_ufw_config_files(
+            "# comment\nENABLED=yes\nLOGLEVEL=low\n",
+            'DEFAULT_INPUT_POLICY="DROP"\nDEFAULT_OUTPUT_POLICY="ACCEPT"\n',
+        )
+        self.assertEqual(conf, {"active": True, "incoming": "deny", "outgoing": "allow"})
+        conf_off = fw.parse_ufw_config_files("ENABLED=no\n", 'DEFAULT_INPUT_POLICY="REJECT"\n')
+        self.assertEqual(conf_off, {"active": False, "incoming": "reject", "outgoing": ""})
+
+
+class FirewallWorkflowTests(unittest.TestCase):
+    def test_firewalld_lists_active_and_default_zones_rootlessly(self):
+        cmd = "/usr/bin/firewall-cmd"
+        calls = []
+
+        def runner(argv, timeout=15):
+            calls.append(argv)
+            samples = {
+                (cmd, "--state"): "running\n",
+                (cmd, "--get-default-zone"): "public\n",
+                (cmd, "--get-zones"): "home public unused\n",
+                (cmd, "--list-all-zones"): FIREWALLD_ACTIVE_ZONES_SAMPLE,
+            }
+            if tuple(argv) in samples:
+                return fw.CommandResult(0, samples[tuple(argv)])
+            return fw.CommandResult(1, "", "unexpected")
+
+        with tempfile.TemporaryDirectory() as directory:
+            for zone, services in (("public", ("ssh", "dhcpv6-client", "mdns")), ("home", ("ssh",))):
+                content = "".join('<service name="' + name + '"/>' for name in services)
+                (Path(directory) / (zone + ".xml")).write_text("<zone>" + content + "</zone>", encoding="utf-8")
+            status = fw.read_status(
+                binaries={"firewall_cmd": cmd}, runner=runner, firewalld_vendor_dir=directory,
+            )
+        self.assertTrue(status["rulesLoaded"])
+        self.assertEqual(status["zone"], "public")
+        self.assertEqual(status["ruleZones"], ["public", "home"])
+        by_target = {(rule["zone"], rule["target"]): rule for rule in status["rules"]}
+        for service in ("ssh", "dhcpv6-client", "mdns"):
+            self.assertTrue(by_target[("public", service)]["system"])
+            self.assertFalse(by_target[("public", service)]["removable"])
+        self.assertTrue(by_target[("home", "https")]["removable"])
+        self.assertIn(("home", "4321/sctp"), by_target)
+        self.assertIn(("home", "enp1s0"), by_target)
+        self.assertIn(("home", "10.10.0.0/16"), by_target)
+        self.assertNotIn(("unused", "ftp"), by_target)
+        self.assertTrue(all(argv[0] == cmd for argv in calls))
+
+    def test_firewalld_authorization_failure_does_not_look_inactive(self):
+        cmd = "/usr/bin/firewall-cmd"
+        systemctl = "/usr/bin/systemctl"
+
+        def runner(argv, timeout=15):
+            if argv == [systemctl, "is-active", "firewalld.service"]:
+                return fw.CommandResult(0, "active\n")
+            return fw.CommandResult(1, "", "org.freedesktop.DBus.Error.AccessDenied")
+
+        status = fw.read_status(
+            binaries={"firewall_cmd": cmd, "systemctl": systemctl, "pkexec": "/usr/bin/pkexec"},
+            runner=runner,
+        )
+        self.assertTrue(status["active"])
+        self.assertTrue(status["needsAuth"])
+        self.assertFalse(status["rulesLoaded"])
+
+    def test_ufw_status_exposes_all_three_default_policies(self):
+        def runner(argv, timeout=15):
+            if argv[-2:] == ["status", "verbose"]:
+                return fw.CommandResult(0, UFW_VERBOSE_SAMPLE)
+            return fw.CommandResult(1, "", "unexpected")
+
+        status = fw.read_status(binaries={"ufw": "/usr/bin/ufw"}, runner=runner)
+        policies = {rule["direction"]: rule for rule in status["rules"] if rule["kind"] == "policy"}
+        self.assertEqual({direction: rule["action"] for direction, rule in policies.items()},
+                         {"in": "deny", "out": "allow", "fwd": "disabled"})
+        self.assertTrue(all(rule["system"] and not rule["removable"] for rule in policies.values()))
+
+    def test_backend_detection_and_missing_backend_hint(self):
+        only_fwd = {"firewall_cmd": "/usr/bin/firewall-cmd", "ufw": "", "systemctl": "/usr/bin/systemctl"}
+        only_ufw = {"firewall_cmd": "", "ufw": "/usr/bin/ufw", "systemctl": "/usr/bin/systemctl"}
+        both = {"firewall_cmd": "/usr/bin/firewall-cmd", "ufw": "/usr/bin/ufw", "systemctl": "/usr/bin/systemctl"}
+        none = {"firewall_cmd": "", "ufw": "", "systemctl": "/usr/bin/systemctl"}
+
+        self.assertEqual(fw.detect_backend(only_fwd), "firewalld")
+        self.assertEqual(fw.detect_backend(only_ufw), "ufw")
+        self.assertEqual(fw.detect_backend(none), "none")
+
+        # When both binaries exist, prefer whichever is active.
+        def fwd_running(argv, timeout=5):
+            if argv == ["/usr/bin/firewall-cmd", "--state"]:
+                return fw.CommandResult(0, "running\n")
+            return fw.CommandResult(3, "inactive\n")
+
+        def ufw_active(argv, timeout=5):
+            if argv == ["/usr/bin/firewall-cmd", "--state"]:
+                return fw.CommandResult(252, "not running\n")
+            if argv == ["/usr/bin/systemctl", "is-active", "ufw.service"]:
+                return fw.CommandResult(0, "active\n")
+            return fw.CommandResult(1, "")
+
+        self.assertEqual(fw.detect_backend(both, runner=fwd_running), "firewalld")
+        self.assertEqual(fw.detect_backend(both, runner=ufw_active), "ufw")
+
+        # Missing backend never executes installs; only returns suggested command.
+        self.assertIn("dnf install firewalld", fw.suggest_install_command(exists=lambda p: p == "/usr/bin/dnf5"))
+        self.assertIn("pacman -S ufw", fw.suggest_install_command(exists=lambda p: p == "/usr/bin/pacman"))
+        self.assertIn("apt install ufw", fw.suggest_install_command(exists=lambda p: p == "/usr/bin/apt"))
+
+        status = fw.read_status(binaries=none, exists=lambda p: p == "/usr/bin/dnf5")
+        self.assertEqual(status["backend"], "none")
+        self.assertFalse(status["available"])
+        self.assertIn("dnf install firewalld", status["installHint"])
+
+    def test_ufw_rootless_read_fallback_and_polkit_cancellation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            ufw_conf = base / "ufw.conf"
+            ufw_default = base / "ufw"
+            ufw_conf.write_text("ENABLED=yes\n", encoding="utf-8")
+            ufw_default.write_text('DEFAULT_INPUT_POLICY="DROP"\nDEFAULT_OUTPUT_POLICY="ACCEPT"\n', encoding="utf-8")
+            bins = {
+                "firewall_cmd": "", "ufw": "/usr/bin/ufw", "pkexec": "/usr/bin/pkexec",
+                "systemctl": "/usr/bin/systemctl", "systemd_run": "", "foot": "/usr/bin/foot",
+            }
+            calls = []
+
+            def runner(argv, timeout=15):
+                calls.append(argv)
+                if argv == ["/usr/bin/ufw", "status", "verbose"]:
+                    return fw.CommandResult(1, "", "ERROR: You need to be root to run this script\n")
+                if argv == ["/usr/bin/pkexec", "/usr/bin/ufw", "status", "verbose"]:
+                    return fw.CommandResult(0, UFW_VERBOSE_SAMPLE, "")
+                if argv[0] == "/usr/bin/pkexec" and "allow" in argv:
+                    return fw.CommandResult(126, "", "Error executing command as another user: Request dismissed\n")
+                return fw.CommandResult(0, "")
+
+            # Non-root status succeeds using readable config files without calling pkexec.
+            status = fw.read_status(
+                privileged=False, binaries=bins, runner=runner,
+                ufw_conf_path=ufw_conf, ufw_default_path=ufw_default, no_new_privs=False,
+            )
+            self.assertTrue(status["ok"])
+            self.assertEqual(status["backend"], "ufw")
+            self.assertTrue(status["active"])
+            self.assertEqual(status["incoming"], "deny")
+            self.assertEqual(status["outgoing"], "allow")
+            self.assertTrue(status["needsAuth"])
+            self.assertFalse(status["rulesLoaded"])
+            self.assertFalse(any(c[0] == "/usr/bin/pkexec" for c in calls))
+
+            # Explicit privileged read loads rules via pkexec.
+            authed = fw.read_status(
+                privileged=True, binaries=bins, runner=runner,
+                ufw_conf_path=ufw_conf, ufw_default_path=ufw_default, no_new_privs=False,
+            )
+            self.assertTrue(authed["ok"])
+            self.assertTrue(authed["rulesLoaded"])
+            self.assertGreaterEqual(len(authed["rules"]), 5)
+
+            # Cancelled polkit prompt (126) surfaces firewall.auth_cancelled.
+            cancelled = fw.perform_action(
+                "add-port", ["8080", "tcp"], binaries=bins, runner=runner,
+                ufw_conf_path=ufw_conf, ufw_default_path=ufw_default, no_new_privs=False,
+            )
+            self.assertFalse(cancelled["ok"])
+            self.assertEqual(cancelled["messageKey"], "firewall.auth_cancelled")
+
+            # Injection attempt never invokes pkexec.
+            before = len(calls)
+            rejected = fw.perform_action(
+                "add-port", ["80;id", "tcp"], binaries=bins, runner=runner,
+                ufw_conf_path=ufw_conf, ufw_default_path=ufw_default, no_new_privs=False,
+            )
+            self.assertFalse(rejected["ok"])
+            self.assertEqual(rejected["messageKey"], "firewall.port_invalid")
+            self.assertFalse(any(c[0] == "/usr/bin/pkexec" for c in calls[before:]))
+
+    def test_firewalld_read_and_action_flow(self):
+        bins = {
+            "firewall_cmd": "/usr/bin/firewall-cmd", "ufw": "", "pkexec": "/usr/bin/pkexec",
+            "systemctl": "/usr/bin/systemctl", "systemd_run": "", "foot": "/usr/bin/foot",
+        }
+        calls = []
+
+        def runner(argv, timeout=15):
+            calls.append(argv)
+            if argv == ["/usr/bin/firewall-cmd", "--state"]:
+                return fw.CommandResult(0, "running\n")
+            if argv == ["/usr/bin/firewall-cmd", "--get-default-zone"]:
+                return fw.CommandResult(0, "FedoraWorkstation\n")
+            if argv == ["/usr/bin/firewall-cmd", "--get-zones"]:
+                return fw.CommandResult(0, "FedoraWorkstation public home\n")
+            if argv == ["/usr/bin/firewall-cmd", "--zone=FedoraWorkstation", "--list-all"]:
+                return fw.CommandResult(0, FIREWALLD_LIST_ALL_SAMPLE)
+            if argv == ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--zone=FedoraWorkstation", "--add-port=8080/tcp"]:
+                return fw.CommandResult(0, "success\n")
+            return fw.CommandResult(1, "", "unexpected")
+
+        res = fw.perform_action("add-port", ["8080", "tcp", "FedoraWorkstation"],
+                                binaries=bins, runner=runner, no_new_privs=False)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["messageKey"], "firewall.rule_added")
+        self.assertEqual(res["zone"], "FedoraWorkstation")
+        self.assertIn(
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--zone=FedoraWorkstation", "--add-port=8080/tcp"],
+            calls,
+        )
+
+    def test_classify_privileged_failure_distinguishes_os_error_from_auth_failed(self):
+        missing = fw.run_argv(["/nonexistent-swayshell-firewall-binary"])
+        self.assertTrue(missing.os_error)
+        self.assertNotEqual(missing.returncode, 127)
+        self.assertEqual(fw._classify_privileged_failure(missing), "firewall.action_failed")
+        self.assertEqual(
+            fw._classify_privileged_failure(fw.CommandResult(127, "", "Not authorized")),
+            "firewall.auth_failed",
+        )
+        self.assertEqual(
+            fw._classify_privileged_failure(fw.CommandResult(126, "", "Request dismissed")),
+            "firewall.auth_cancelled",
+        )
+        self.assertEqual(
+            fw._classify_privileged_failure(fw.CommandResult(-1, "", "timeout")),
+            "firewall.timeout",
+        )
+
+        bins = {
+            "firewall_cmd": "/usr/bin/firewall-cmd", "ufw": "", "pkexec": "/usr/bin/pkexec",
+            "systemctl": "/usr/bin/systemctl", "systemd_run": "", "foot": "/usr/bin/foot",
+        }
+
+        def missing_pkexec_runner(argv, timeout=15):
+            if argv[0] == "/usr/bin/pkexec":
+                return missing
+            if argv == ["/usr/bin/firewall-cmd", "--state"]:
+                return fw.CommandResult(0, "running\n")
+            if argv == ["/usr/bin/firewall-cmd", "--get-default-zone"]:
+                return fw.CommandResult(0, "public\n")
+            if argv == ["/usr/bin/firewall-cmd", "--get-zones"]:
+                return fw.CommandResult(0, "public\n")
+            return fw.CommandResult(0, FIREWALLD_LIST_ALL_SAMPLE)
+
+        res = fw.perform_action("add-port", ["8080", "tcp", "public"],
+                                binaries=bins, runner=missing_pkexec_runner, no_new_privs=False)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["messageKey"], "firewall.action_failed")
+
+    def test_privileged_commands_run_through_systemd_run_and_detect_missing_polkit_agent(self):
+        bins = {
+            "firewall_cmd": "/usr/bin/firewall-cmd", "ufw": "", "pkexec": "/usr/bin/pkexec",
+            "systemctl": "/usr/bin/systemctl", "systemd_run": "/usr/bin/systemd-run", "foot": "/usr/bin/foot",
+        }
+        calls = []
+
+        def no_agent_runner(argv, timeout=15):
+            calls.append(argv)
+            if argv[0] == "/usr/bin/systemd-run":
+                return fw.CommandResult(
+                    127,
+                    "",
+                    "Error executing command as another user: No authentication agent found.\n",
+                )
+            if argv == ["/usr/bin/firewall-cmd", "--state"]:
+                return fw.CommandResult(0, "running\n")
+            if argv == ["/usr/bin/firewall-cmd", "--get-default-zone"]:
+                return fw.CommandResult(0, "public\n")
+            if argv == ["/usr/bin/firewall-cmd", "--get-zones"]:
+                return fw.CommandResult(0, "public\n")
+            return fw.CommandResult(0, FIREWALLD_LIST_ALL_SAMPLE)
+
+        res = fw.perform_action("add-port", ["8080", "tcp", "public"], binaries=bins, runner=no_agent_runner)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["messageKey"], "firewall.polkit_agent_missing")
+        privileged_calls = [c for c in calls if c[0] == "/usr/bin/systemd-run"]
+        self.assertEqual(len(privileged_calls), 1)
+        self.assertEqual(
+            privileged_calls[0][:6],
+            ["/usr/bin/systemd-run", "--user", "--pipe", "--quiet", "--collect", "--wait"],
+        )
+        self.assertEqual(
+            privileged_calls[0][privileged_calls[0].index("--") + 1:],
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--zone=public", "--add-port=8080/tcp"],
+        )
+
+        # TTY/polkit agent failures with different exit codes also map to firewall.polkit_agent_missing.
+        for sample in (
+            fw.CommandResult(127, "", "Error opening current controlling terminal for the process (1234): No such device or address\n"),
+            fw.CommandResult(1, "", "Error starting text authentication agent: no controlling tty\n"),
+            fw.CommandResult(127, "", "No polkit authentication agent found\n"),
+        ):
+            with self.subTest(stderr=sample.stderr):
+                self.assertEqual(fw._classify_privileged_failure(sample), "firewall.polkit_agent_missing")
+
+        # Privileged status reads also wrap pkexec via systemd-run and report missing polkit agent.
+        status_calls = []
+        ufw_bins = {**bins, "firewall_cmd": "", "ufw": "/usr/bin/ufw"}
+
+        def ufw_no_agent(argv, timeout=15):
+            status_calls.append(argv)
+            return fw.CommandResult(127, "", "Error opening current controlling terminal for the process: No such device\n")
+
+        status = fw.read_status(privileged=True, binaries=ufw_bins, runner=ufw_no_agent)
+        self.assertFalse(status["ok"])
+        self.assertEqual(status["messageKey"], "firewall.polkit_agent_missing")
+        self.assertEqual(
+            status_calls[0][:6],
+            ["/usr/bin/systemd-run", "--user", "--pipe", "--quiet", "--collect", "--wait"],
+        )
+        self.assertEqual(
+            status_calls[0][status_calls[0].index("--") + 1:],
+            ["/usr/bin/pkexec", "/usr/bin/ufw", "status", "verbose"],
+        )
+
+    def test_firewall_window_keyboard_focus_and_service_deadline(self):
+        window_qml = (ROOT / "shell/core/FirewallWindow.qml").read_text(encoding="utf-8")
+        self.assertIn("WlrKeyboardFocus.OnDemand", window_qml)
+        self.assertNotIn("WlrKeyboardFocus.Exclusive", window_qml)
+
+        service_qml = (ROOT / "shell/core/FirewallService.qml").read_text(encoding="utf-8")
+        self.assertIn("privileged ? 75000 : 30000", service_qml)
+        self.assertNotIn("15000", service_qml)
+
+    def test_firewall_i18n_keys_exist_in_spanish_and_english(self):
+        es = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
+        en = json.loads((ROOT / "i18n/en.json").read_text(encoding="utf-8"))
+        es_fw = {k for k in es if k.startswith("firewall.") or k == "startmenu.firewall"}
+        en_fw = {k for k in en if k.startswith("firewall.") or k == "startmenu.firewall"}
+        self.assertEqual(es_fw, en_fw)
+        self.assertGreaterEqual(len(es_fw), 40)
+        for key in (
+            "firewall.confirm_disable",
+            "firewall.confirm_policy",
+            "firewall.confirm_remove",
+            "firewall.polkit_agent_missing",
+        ):
+            self.assertIn(key, es_fw)
+        self.assertIn("polkit", es["firewall.polkit_agent_missing"].lower())
+        self.assertIn("polkit", en["firewall.polkit_agent_missing"].lower())
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar FirewallView")
+    def test_firewall_view_qml_renders_and_validates_port_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            shell = base / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (base / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (base / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    FirewallService { id: svc }
+    QtObject {
+        id: mockSvc
+        property string backend: "ufw"
+        property bool available: true
+        property bool active: true
+        property string zone: ""
+        property var zones: []
+        property string incoming: "deny"
+        property string outgoing: "allow"
+        property var rules: [{
+            id: "ufw:allow:in:22/tcp:Anywhere", kind: "port", target: "22/tcp",
+            protocol: "tcp", action: "allow", direction: "in", from: "Anywhere",
+            families: "IPv4/IPv6", removable: true
+        }]
+        property bool rulesLoaded: true
+        property bool needsAuth: false
+        property bool canMutate: true
+        property var commonServices: [{id: "ssh", label: "SSH", port: "22/tcp"}]
+        property string installHint: ""
+        property bool canOpenTerminal: false
+        property bool loading: false
+        property bool busy: false
+        property string messageKey: ""
+        property bool messageIsError: false
+        property string detail: ""
+        property var calls: []
+
+        function validPortInput(value) { return svc.validPortInput(value); }
+        function setEnabled(enabled) { calls.push(["setEnabled", enabled]); active = enabled; }
+        function setPolicy(direction, policy) {
+            calls.push(["setPolicy", direction, policy]);
+            if (direction === "incoming") incoming = policy;
+            else if (direction === "outgoing") outgoing = policy;
+        }
+        function removeRule(rule) { calls.push(["removeRule", rule.id]); return true; }
+        function setZone(newZone) { zone = newZone; }
+        function addPort(port, proto) { calls.push(["addPort", port, proto]); return true; }
+        function addService(serviceId) { calls.push(["addService", serviceId]); return true; }
+        function savePermanent() {}
+        function refresh() {}
+        function refreshPrivileged() {}
+        function openTerminal() {}
+    }
+
+    function findBy(item, predicate) {
+        if (!item) return null;
+        if (predicate(item)) return item;
+        const list = item.children || [];
+        for (let i = 0; i < list.length; i++) {
+            const found = findBy(list[i], predicate);
+            if (found) return found;
+        }
+        return null;
+    }
+
+    Window {
+        visible: true
+        width: 760
+        height: 600
+        FirewallView {
+            id: view
+            width: 720
+            firewall: svc
+        }
+        FirewallView {
+            id: confirmView
+            width: 720
+            firewall: mockSvc
+        }
+    }
+
+    Timer {
+        interval: 20
+        running: true
+        repeat: false
+        onTriggered: {
+            svc.backend = "ufw";
+            svc.available = true;
+            svc.active = true;
+            svc.incoming = "deny";
+            svc.outgoing = "allow";
+            svc.canMutate = true;
+            svc.rulesLoaded = true;
+            svc.rules = [{id: "ufw:allow:in:22/tcp:Anywhere", kind: "port", target: "22/tcp",
+                protocol: "tcp", action: "allow", direction: "in", from: "Anywhere", families: "IPv4/IPv6", removable: true}];
+            svc.commonServices = [{id: "ssh", label: "SSH", port: "22/tcp"}];
+
+            const statusToggle = root.findBy(confirmView, item => item.objectName === "firewallStatusToggle");
+            const confirmCard = root.findBy(confirmView, item => item.objectName === "firewallConfirmation");
+            const confirmText = root.findBy(confirmView, item => item.objectName === "firewallConfirmationText");
+            const confirmButtons = root.findBy(confirmView, item => item.objectName === "firewallConfirmationButtons");
+            const cancelBtn = root.findBy(confirmButtons, item => item.label === I18n.t("common.cancel"));
+            const confirmBtn = root.findBy(confirmButtons, item => item.label === I18n.t("common.confirm"));
+            const allowInBtn = root.findBy(confirmView, item => item.objectName === "firewallPolicy_incoming_allow");
+            const removeBtn = root.findBy(confirmView, item => item.objectName === "firewallRemoveRule");
+
+            // Disabling firewall requires confirmation.
+            statusToggle.switchRequested();
+            const disableArmed = confirmView.confirming && confirmCard.visible
+                && confirmText.text === I18n.t("firewall.confirm_disable")
+                && mockSvc.calls.length === 0;
+            cancelBtn.clicked();
+            const disableCanceled = !confirmView.confirming && mockSvc.calls.length === 0;
+            statusToggle.switchRequested();
+            confirmBtn.clicked();
+            const disableConfirmed = !confirmView.confirming && !mockSvc.active
+                && JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1]) === JSON.stringify(["setEnabled", false]);
+
+            // Enabling firewall runs directly without confirmation.
+            statusToggle.switchRequested();
+            const enableDirect = !confirmView.confirming && mockSvc.active
+                && JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1]) === JSON.stringify(["setEnabled", true]);
+
+            // Changing default policy requires confirmation.
+            const callsBeforePolicy = mockSvc.calls.length;
+            allowInBtn.clicked();
+            const policyArmed = confirmView.confirming && mockSvc.calls.length === callsBeforePolicy
+                && confirmText.text.includes(I18n.t("firewall.policy_incoming"))
+                && confirmText.text.includes(I18n.t("firewall.policy_allow"));
+            cancelBtn.clicked();
+            const policyCanceled = !confirmView.confirming && mockSvc.calls.length === callsBeforePolicy;
+            allowInBtn.clicked();
+            confirmBtn.clicked();
+            const policyConfirmed = !confirmView.confirming
+                && JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1]) === JSON.stringify(["setPolicy", "incoming", "allow"]);
+
+            // Removing a rule requires confirmation.
+            const callsBeforeRemove = mockSvc.calls.length;
+            removeBtn.clicked();
+            const removeArmed = confirmView.confirming && mockSvc.calls.length === callsBeforeRemove
+                && confirmText.text.includes("22/tcp");
+            cancelBtn.clicked();
+            const removeCanceled = !confirmView.confirming && mockSvc.calls.length === callsBeforeRemove;
+            removeBtn.clicked();
+            confirmBtn.clicked();
+            const removeConfirmed = !confirmView.confirming
+                && JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1])
+                    === JSON.stringify(["removeRule", "ufw:allow:in:22/tcp:Anywhere"]);
+
+            const portField = root.findBy(confirmView, item => item.objectName === "firewallPortField");
+            const addPort = root.findBy(confirmView, item => item.objectName === "firewallAddPort");
+            portField.edited("8000:8010");
+            addPort.clicked();
+            const portAdded = addPort.visible
+                && JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1]) === '["addPort","8000:8010","tcp"]';
+            const portKeptUntilSuccess = confirmView.portText === "8000:8010";
+            confirmView.addMode = 1;
+            const addService = root.findBy(confirmView, item => item.objectName === "firewallAddService");
+            addService.clicked();
+            const serviceAdded = addService.visible
+                && JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1]) === '["addService","ssh"]';
+            mockSvc.active = false;
+            const activate = root.findBy(confirmView, item => item.objectName === "firewallActivate");
+            const inactiveOffersActivation = Boolean(activate && activate.visible && !addService.visible);
+            const callsBeforeInactive = mockSvc.calls.length;
+            addService.clicked();
+            const inactiveBlocksWrite = mockSvc.calls.length === callsBeforeInactive;
+
+            svc.pendingRequest = ["add-port", "8080", "tcp"];
+            svc.applyResponse({ok: false, messageKey: "firewall.polkit_agent_missing"});
+            const authRetryOffersOriginalRequest = svc.authRetry.join(" ") === "add-port 8080 tcp";
+            view.portText = "8080";
+            svc.applyResponse({ok: true, messageKey: "firewall.rule_added"});
+            const successfulPortClearsField = view.portText === "";
+
+            const checks = [
+                svc.validPortInput("8080"),
+                svc.validPortInput("8000-8010"),
+                svc.validPortInput("8000:8010"),
+                !svc.validPortInput("0"),
+                !svc.validPortInput("65536"),
+                !svc.validPortInput("90-80"),
+                !svc.validPortInput("80;id"),
+                view.implicitHeight > 0,
+                view.subtitleText === I18n.t("firewall.rule_added"),
+                Boolean(statusToggle && confirmCard && confirmText && confirmButtons
+                    && cancelBtn && confirmBtn && allowInBtn && removeBtn),
+                disableArmed,
+                disableCanceled,
+                disableConfirmed,
+                enableDirect,
+                policyArmed,
+                policyCanceled,
+                policyConfirmed,
+                removeArmed,
+                removeCanceled,
+                removeConfirmed,
+                portAdded,
+                portKeptUntilSuccess,
+                serviceAdded,
+                inactiveOffersActivation,
+                inactiveBlocksWrite,
+                authRetryOffersOriginalRequest,
+                successfulPortClearsField
+            ];
+            if (!checks.every(Boolean)) {
+                console.error("FIREWALL_QML_FAILED", JSON.stringify(checks));
+                Qt.exit(1);
+                return;
+            }
+            console.log("FIREWALL_QML_OK");
+            Qt.quit();
+        }
+    }
+}
+""", encoding="utf-8")
+            env = {
+                **os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory,
+            }
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved quickshell and local test fixture
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                env=env, text=True, capture_output=True, timeout=10,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn("FIREWALL_QML_OK", output)
+            for err in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                self.assertNotIn(err, output)

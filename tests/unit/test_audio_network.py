@@ -1,12 +1,15 @@
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 NODE = shutil.which("node")
+QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell.config import validate_config
@@ -42,6 +45,9 @@ class ModelTests(unittest.TestCase):
                                 (1, 100), (2, 100), (None, 0), ("1", 0)]:
             with self.subTest(value=value):
                 self.assertEqual(self.audio("percent", value), expected)
+        for value, expected in [(-0.2, 0), (0.5, 50), (1, 100), (1.25, 125), (1.5, 150), (2.2, 150)]:
+            with self.subTest(stream_value=value):
+                self.assertEqual(self.audio("percent", value, 1.5), expected)
 
     def test_audio_wheel_steps_and_boundaries(self):
         for value, direction, expected in [(0, 1, .05), (.45, 1, .5), (.45, -1, .4),
@@ -51,9 +57,42 @@ class ModelTests(unittest.TestCase):
                 self.assertEqual(self.audio("step", value, direction), expected)
 
     def test_audio_icon_levels_and_mute(self):
-        self.assertEqual([self.audio("icon", value, False) for value in [0, .01, .33, .34, .66, .67, 1]],
-                         ["audio-muted", "audio-low", "audio-low", "audio-medium", "audio-medium", "audio-high", "audio-high"])
+        self.assertEqual([self.audio("icon", value, False) for value in [0, .01, .33, .34, .66, .67, 1, 1.5]],
+                         ["audio-muted", "audio-low", "audio-low", "audio-medium", "audio-medium",
+                          "audio-high", "audio-high", "audio-high"])
         self.assertEqual(self.audio("icon", 1, True), "audio-muted")
+
+    def test_audio_labels_and_stream_icon_validation(self):
+        self.assertEqual(self.audio("deviceLabel", {"description": "USB DAC", "nickname": "DAC", "name": "alsa"}), "USB DAC")
+        self.assertEqual(self.audio("deviceLabel", {"description": "", "nickname": "Auriculares", "name": "bt"}), "Auriculares")
+        self.assertEqual(self.audio("deviceLabel", {"name": "auto_null"}), "auto_null")
+        self.assertEqual(self.audio("deviceLabel", None), "")
+        self.assertEqual(
+            self.audio("streamLabel", {"properties": {"application.name": "Firefox", "media.name": "Music"}, "name": "fx"}),
+            "Firefox",
+        )
+        self.assertEqual(
+            self.audio("streamLabel", {"properties": {"media.name": "Playback", "application.process.binary": "mpv"}, "name": "n"}),
+            "Playback",
+        )
+        self.assertEqual(
+            self.audio("streamLabel", {"properties": {"application.process.binary": "spotify"}, "name": "n"}),
+            "spotify",
+        )
+        self.assertEqual(
+            self.audio("streamIconName", {"properties": {"application.icon-name": "org.mozilla.firefox"}}),
+            "org.mozilla.firefox",
+        )
+        self.assertEqual(
+            self.audio("streamIconName", {"properties": {"application.icon-name": "../bad", "application.process.binary": "mpv"}}),
+            "mpv",
+        )
+        for bad in ("/usr/share/icons/x.png", "https://example.invalid/x.svg", "a..b", "bad name", "x\x00y", ""):
+            with self.subTest(bad=bad):
+                self.assertEqual(
+                    self.audio("streamIconName", {"properties": {"application.icon-name": bad}}),
+                    "",
+                )
 
     def test_wifi_presence_includes_disabled_and_disconnected_devices(self):
         for devices, expected in [([], False), ([{"type": "ethernet"}], False),
@@ -142,7 +181,7 @@ class ModelTests(unittest.TestCase):
         plan = self.network(
             "globalDnsPlan",
             wifi_profiles + wired_profiles + [{"name": "swayshell-hotspot", "uuid": hotspot_uuid}],
-            "cloudflare",
+            "public_1",
             "",
             f"{wifi_uuid}\n{hotspot_uuid}\n",
         )
@@ -167,9 +206,19 @@ class AudioBindingTests(unittest.TestCase):
                 const levels = vm.createContext({});
                 vm.runInContext(fs.readFileSync(path.join(root, 'core/AudioLevels.js'), 'utf8'), levels);
                 const pipewire = {ready: false, defaultAudioSink: null, defaultAudioSource: null,
+                                  preferredDefaultAudioSink: null, preferredDefaultAudioSource: null,
                                   nodes: {values: []}};
-                const service = {Pipewire: pipewire, PwNodeType: {Audio: 1}, Levels: levels,
-                                 Icons: {glyph: name => name}};
+                const nodeTypes = {Audio: 1, Video: 2, Sink: 4, Source: 8, Stream: 16,
+                                   AudioSink: 5, AudioSource: 9, AudioOutStream: 21, AudioInStream: 25};
+                const iconQuickshell = {iconPath: name => name ? 'image://icon/' + name : ''};
+                const iconsContext = vm.createContext({});
+                vm.runInContext(fs.readFileSync(path.join(root, 'core/SystemIcons.js'), 'utf8').replace('.pragma library', ''), iconsContext);
+                const PackagedIcons = {resolve: (names, options = {}) => iconsContext.resolve(names, {
+                    base: 'file:///icons/system/', theme: name => iconQuickshell.iconPath(name),
+                    themeFirst: options.themeFirst === true, generic: options.generic ?? ''})};
+                const service = {Pipewire: pipewire, PwNodeType: nodeTypes, Levels: levels,
+                                 Icons: {glyph: name => name}, PackagedIcons,
+                                 Quickshell: iconQuickshell};
                 service.audio = service;
                 const context = vm.createContext(service);
                 // Evaluate the production binding expressions with controlled PipeWire snapshots.
@@ -182,27 +231,35 @@ class AudioBindingTests(unittest.TestCase):
                     }
                     return source;
                 }
-                bind('core/AudioService.qml', service, context);
-                const trackerExpression = fs.readFileSync(path.join(root, 'core/AudioService.qml'), 'utf8')
-                    .match(/^        objects: (.*)$/m)[1];
+                const serviceSource = bind('core/AudioService.qml', service, context);
+                const methods = [...serviceSource.matchAll(/^    function (\w+)\((.*?)\): \w+ \{([\s\S]*?)^    \}/gm)]
+                    .map(match => 'function ' + match[1] + '(' + match[2].replace(/:\s*\w+/g, '') + ') {' + match[3] + '}').join('\n');
+                vm.runInContext(methods, context);
+                const trackerExpression = serviceSource.match(/^        objects: (.*)$/m)[1];
                 Object.defineProperty(service, 'tracked', {get: () => vm.runInContext(trackerExpression, context)});
-                const widget = {services: {audio: service}, I18n};
+                const widget = {services: {audio: service}, I18n, text: ''};
                 const widgetScope = vm.createContext(widget);
                 const source = bind('modules/audio/Widget.qml', widget, widgetScope);
-                for (const name of ['available', 'icon', 'text']) {
-                    const expression = source.match(new RegExp('^    ' + name + ': (.*)$', 'm'))[1];
-                    Object.defineProperty(widget, name, {get: () => vm.runInContext(expression, widgetScope)});
+                for (const name of ['available', 'icon', 'text', 'showText']) {
+                    const binding = source.match(new RegExp('^    ' + name + ': (.*)$', 'm'));
+                    if (binding || (name !== 'text' && name !== 'showText')) {
+                        Object.defineProperty(widget, name, {get: () => vm.runInContext(binding[1], widgetScope)});
+                    }
                 }
-                const panel = {audio: service, input: true, Levels: levels, I18n};
+                const panel = {audio: service, input: true, Levels: levels, I18n, Icons: {glyph: name => name}};
                 const panelScope = vm.createContext(panel);
                 const panelSource = fs.readFileSync(path.join(root, 'modules/audio/Panel.qml'), 'utf8');
-                for (const match of panelSource.matchAll(/^        readonly property \w+ (\w+): (.*)$/gm)) {
+                const deviceSection = panelSource.slice(
+                    panelSource.indexOf('component DeviceSection:'),
+                    panelSource.indexOf('component StreamRow:')
+                );
+                for (const match of deviceSection.matchAll(/^        readonly property \w+ (\w+): (.*(?:\n {12,}.*)*)/gm)) {
                     Object.defineProperty(panel, match[1], {get: () => vm.runInContext(match[2], panelScope)});
                 }
                 panel.control = panel;
                 Object.defineProperty(panel, 'detail', {get: () => vm.runInContext(
-                    panelSource.match(/^            detail: (.*)$/m)[1], panelScope)});
-                const scenario = vm.createContext({pipewire, service, widget, panel, result: null});
+                    deviceSection.match(/^            detail: (.*)$/m)[1], panelScope)});
+                const scenario = vm.createContext({pipewire, nodeTypes, service, widget, panel, result: null});
                 vm.runInContext(fs.readFileSync(0, 'utf8'), scenario, {timeout: 1000});
                 console.log(JSON.stringify(scenario.result));
             """, str(ROOT / "shell")],
@@ -214,24 +271,26 @@ class AudioBindingTests(unittest.TestCase):
         self.assertEqual(self.scenario("""
             const before = widget.available;
             pipewire.ready = true;
-            result = {before, after: widget.available, icon: widget.icon, text: widget.text};
-        """), {"before": True, "after": True, "icon": "audio-unavailable", "text": ""})
+            result = {before, after: widget.available, icon: widget.icon, text: widget.text, showText: widget.showText};
+        """), {"before": True, "after": True, "icon": "audio-unavailable", "text": "", "showText": False})
 
     def test_dummy_output_arrives_becomes_ready_and_is_removed(self):
         self.assertEqual(self.scenario("""
             pipewire.ready = true;
-            const sink = {ready: false, audio: null, type: 1, isSink: true, isStream: false,
+            const sink = {ready: false, audio: null, type: nodeTypes.AudioSink, isSink: true, isStream: false,
                           name: 'auto_null', description: 'Dummy Output'};
             pipewire.defaultAudioSink = sink;
             pipewire.nodes.values = [sink];
             const pending = widget.text;
             sink.audio = {volume: 1, muted: false}; sink.ready = true;
-            const ready = {text: widget.text, icon: widget.icon, outputs: service.outputs.length};
+            panel.input = false;
+            const ready = {text: widget.text, icon: widget.icon, outputs: service.outputs.length,
+                           panelDetail: panel.detail};
             sink.audio.muted = true;
             const muted = widget.icon;
             pipewire.defaultAudioSink = null; pipewire.nodes.values = [];
             result = {pending, ready, muted, removed: widget.text, available: widget.available};
-        """), {"pending": "", "ready": {"text": "100%", "icon": "audio-high", "outputs": 1},
+        """), {"pending": "", "ready": {"text": "", "icon": "audio-high", "outputs": 1, "panelDetail": "100%"},
                "muted": "audio-muted", "removed": "", "available": True})
 
     def test_no_sources_omits_the_input_volume_label(self):
@@ -240,22 +299,361 @@ class AudioBindingTests(unittest.TestCase):
             result = {ready: panel.ready, choices: panel.choices, detail: panel.detail};
         """), {"ready": False, "choices": [], "detail": ""})
 
-    def test_non_default_unbound_audio_nodes_are_selectable_and_tracked(self):
+    def test_non_default_unbound_audio_nodes_and_playback_streams_are_tracked(self):
         self.assertEqual(self.scenario("""
-            const node = (name, type, isSink, isStream = false) =>
-                ({name, type, isSink, isStream, audio: null});
-            pipewire.nodes.values = [node('speaker', 1, true), node('headset', 1, true),
-                node('mic', 1, false), node('video', 2, false), node('stream', 1, true, true)];
-            result = {outputs: service.outputs.map(n => n.name), inputs: service.inputs.map(n => n.name),
-                tracked: service.tracked.map(n => n.name)};
-        """), {"outputs": ["speaker", "headset"], "inputs": ["mic"],
-               "tracked": ["speaker", "headset", "mic"]})
+            const node = (name, type, isSink, isStream = false, properties = {}) =>
+                ({name, type, isSink, isStream, audio: null, ready: false, properties});
+            const speaker = node('speaker', nodeTypes.AudioSink, true);
+            const headset = node('headset', nodeTypes.AudioSink, true);
+            const mic = node('mic', nodeTypes.AudioSource, false);
+            const video = node('video', nodeTypes.Video, false);
+            const playback = node('firefox', nodeTypes.AudioOutStream, false, true,
+                {'application.name': 'Firefox', 'application.icon-name': 'firefox'});
+            const capture = node('obs-rec', nodeTypes.AudioInStream, true, true);
+            pipewire.nodes.values = [speaker, headset, mic, video, playback, capture];
+            service.select(headset, false);
+            service.select(mic, true);
+            result = {
+                outputs: service.outputs.map(n => n.name),
+                inputs: service.inputs.map(n => n.name),
+                streams: service.streams.map(n => n.name),
+                tracked: service.tracked.map(n => n.name),
+                preferredSink: pipewire.preferredDefaultAudioSink?.name,
+                preferredSource: pipewire.preferredDefaultAudioSource?.name,
+                streamIcon: service.streamIcon(playback),
+            };
+        """), {"outputs": ["speaker", "headset"], "inputs": ["mic"], "streams": ["firefox"],
+               "tracked": ["speaker", "headset", "mic", "firefox"],
+               "preferredSink": "headset", "preferredSource": "mic",
+               "streamIcon": "image://icon/firefox"})
+
+    def test_stream_volume_allows_150_percent_while_devices_clamp_to_100(self):
+        self.assertEqual(self.scenario("""
+            const sink = {ready: true, isStream: false, audio: {volume: 0.5, muted: false}};
+            const app = {ready: true, isStream: true, audio: {volume: 0.5, muted: false}};
+            service.setVolume(sink, 1.5);
+            service.setVolume(app, 1.5);
+            const atLimit = app.audio.volume;
+            service.setVolume(app, 2.0);
+            service.toggleMute(app);
+            result = {sinkVolume: sink.audio.volume, atLimit, clampedStream: app.audio.volume, muted: app.audio.muted};
+        """), {"sinkVolume": 1, "atLimit": 1.5, "clampedStream": 1.5, "muted": True})
 
     def test_panel_volume_label_clamps_amplified_volume(self):
         self.assertEqual(self.scenario("""
             pipewire.defaultAudioSource = {ready: true, audio: {volume: 1.5}};
             result = panel.detail;
         """), "100%")
+
+
+@unittest.skipUnless(QS, "quickshell requerido para probar el panel de audio")
+class AudioPanelQmlTests(unittest.TestCase):
+    def test_three_section_panel_and_icon_only_bar_widget(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "audio-panel"
+            root.mkdir()
+            (root.parent / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (root.parent / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            for name in ("core", "ui", "modules"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            shell = root / "shell.qml"
+            shell.write_text(
+                QML_AUDIO_PANEL
+                .replace("WIDGET_URL", json.dumps((root / "modules/audio/Widget.qml").as_uri()))
+                .replace("PANEL_URL", json.dumps((root / "modules/audio/Panel.qml").as_uri())),
+                encoding="utf-8",
+            )
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved Quickshell, fixed local test fixture
+                [QS, "-p", str(shell), "--no-color"], env=env,
+                capture_output=True, text=True, timeout=12,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn("AUDIO_PANEL_PASSED", output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign"):
+                self.assertNotIn(error, output)
+
+
+QML_AUDIO_PANEL = r'''
+pragma ComponentBehavior: Bound
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    property var calls: []
+    property int phase: 0
+    readonly property string tinyPng: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    readonly property var services: ({audio: audio})
+
+    function record(entry) { calls = calls.concat([entry]); }
+    function findAll(item, name, out = []) {
+        if (!item)
+            return out;
+        if (item.objectName === name)
+            out.push(item);
+        const kids = item.children;
+        if (kids) {
+            for (let i = 0; i < kids.length; ++i)
+                findAll(kids[i], name, out);
+        }
+        return out;
+    }
+    function find(item, name) {
+        return findAll(item, name)[0] || null;
+    }
+    function require(condition, message) {
+        if (!condition)
+            throw new Error(message + " (fase " + phase + ")");
+    }
+
+    QtObject {
+        id: speakerAudio
+        property real volume: 0.5
+        property bool muted: false
+    }
+    QtObject {
+        id: speaker
+        property string name: "alsa_speaker"
+        property string description: "Altavoces"
+        property bool ready: true
+        property bool isStream: false
+        property var audio: speakerAudio
+    }
+    QtObject {
+        id: headphonesAudio
+        property real volume: 0.7
+        property bool muted: false
+    }
+    QtObject {
+        id: headphones
+        property string name: "usb_headphones"
+        property string description: "Auriculares USB"
+        property bool ready: true
+        property bool isStream: false
+        property var audio: headphonesAudio
+    }
+    QtObject {
+        id: builtInMicAudio
+        property real volume: 0.6
+        property bool muted: false
+    }
+    QtObject {
+        id: builtInMic
+        property string name: "builtin_mic"
+        property string description: "Micrófono interno"
+        property bool ready: true
+        property bool isStream: false
+        property var audio: builtInMicAudio
+    }
+    QtObject {
+        id: usbMicAudio
+        property real volume: 0.8
+        property bool muted: false
+    }
+    QtObject {
+        id: usbMic
+        property string name: "usb_mic"
+        property string description: "Micrófono USB"
+        property bool ready: true
+        property bool isStream: false
+        property var audio: usbMicAudio
+    }
+    QtObject {
+        id: playerAudio
+        property real volume: 0.8
+        property bool muted: false
+    }
+    QtObject {
+        id: playerStream
+        property string name: "player"
+        property bool ready: true
+        property bool isStream: true
+        property var properties: ({"application.name": "<b>Player</b>\u0001", "application.icon-name": "player"})
+        property var audio: playerAudio
+    }
+    QtObject {
+        id: callAudio
+        property real volume: 1.0
+        property bool muted: false
+    }
+    QtObject {
+        id: callStream
+        property string name: "call-app"
+        property bool ready: true
+        property bool isStream: true
+        property var properties: ({"application.name": "Llamada"})
+        property var audio: callAudio
+    }
+
+    QtObject {
+        id: audio
+        property bool available: true
+        property bool hasDevices: false
+        property real streamMaxVolume: 1.5
+        property var sink: hasDevices ? speaker : null
+        property var source: hasDevices ? builtInMic : null
+        readonly property bool sinkReady: !!(sink && sink.ready && sink.audio)
+        readonly property bool sourceReady: !!(source && source.ready && source.audio)
+        readonly property var outputs: hasDevices ? [speaker, headphones] : []
+        readonly property var inputs: hasDevices ? [builtInMic, usbMic] : []
+        readonly property var streams: hasDevices ? [playerStream, callStream] : []
+        readonly property string icon: Icons.glyph(sinkReady ? "audio-high" : "audio-unavailable")
+
+        function setVolume(node, value) {
+            const limit = node.isStream ? streamMaxVolume : 1;
+            const clamped = Math.max(0, Math.min(limit, value));
+            node.audio.volume = clamped;
+            root.record("vol:" + node.name + ":" + Math.round(clamped * 100));
+        }
+        function toggleMute(node) {
+            node.audio.muted = !node.audio.muted;
+            root.record("mute:" + node.name + ":" + node.audio.muted);
+        }
+        function adjust(direction) { root.record("adjust:" + direction); }
+        function select(node, input) {
+            if (input)
+                source = node;
+            else
+                sink = node;
+            root.record("select:" + (input ? "in" : "out") + ":" + node.name);
+        }
+        function nodeLabel(node) { return node.description || node.name; }
+        function streamLabel(node) { return node.properties["application.name"] || node.name; }
+        function streamIcon(node) { return node.properties["application.icon-name"] ? root.tinyPng : ""; }
+    }
+
+    Item {
+        width: 360
+        height: 540
+
+        ModuleHost {
+            id: widgetHost
+            entry: ({id: "audio", widget: WIDGET_URL, panel: PANEL_URL, settings: {}})
+            screen: null
+            services: root.services
+        }
+
+        Loader {
+            id: panelLoader
+            width: parent.width
+            height: parent.height
+            Component.onCompleted: setSource(PANEL_URL, {settings: {}, screen: null, services: root.services})
+        }
+    }
+
+    Timer {
+        interval: 25
+        running: true
+        repeat: true
+        onTriggered: {
+            try {
+                root.verify();
+            } catch (error) {
+                console.error(error);
+                Qt.exit(1);
+            }
+        }
+    }
+
+    Timer {
+        interval: 8000
+        running: true
+        onTriggered: {
+            console.error("Tiempo agotado en fase " + root.phase);
+            Qt.exit(2);
+        }
+    }
+
+    function verify() {
+        const panel = panelLoader.item;
+        if (phase === 0 && widgetHost.contractValid && panel) {
+            require(widgetHost.widget.icon !== "" && !widgetHost.widget.showText && widgetHost.widget.text === "",
+                "el widget de la barra debe mostrar solo icono sin texto");
+            require(find(panel, "outputHeader").label === "Salida", "sección Salida");
+            require(find(panel, "inputHeader").label === "Entrada", "sección Entrada");
+            require(find(panel, "streamsHeader").label === "Fuentes", "sección Fuentes");
+            require(find(panel, "outputEmpty").visible && find(panel, "inputEmpty").visible
+                && find(panel, "streamsEmpty").visible, "estados vacíos iniciales");
+            audio.hasDevices = true;
+            phase++;
+        } else if (phase === 1 && panel) {
+            const rows = findAll(panel, "streamRow");
+            const icons = findAll(panel, "streamIcon");
+            if (rows.length !== 2 || icons.length !== 2 || icons[0].status !== Image.Ready)
+                return;
+            require(!find(panel, "outputEmpty").visible && !find(panel, "inputEmpty").visible
+                && !find(panel, "streamsEmpty").visible, "los estados vacíos deben ocultarse");
+
+            const outDevices = findAll(panel, "outputDevice");
+            require(outDevices.length === 2 && outDevices[0].highlighted && !outDevices[1].highlighted,
+                "dispositivos de salida");
+            outDevices[1].clicked();
+            require(audio.sink === headphones && outDevices[1].highlighted, "cambio de salida predeterminada");
+
+            const inDevices = findAll(panel, "inputDevice");
+            require(inDevices.length === 2 && inDevices[0].highlighted && !inDevices[1].highlighted,
+                "dispositivos de entrada");
+            inDevices[1].clicked();
+            require(audio.source === usbMic && inDevices[1].highlighted, "cambio de micrófono predeterminado");
+
+            const outSlider = find(panel, "outputVolume");
+            outSlider.value = 0.65;
+            outSlider.moved();
+            find(panel, "outputMute").clicked();
+
+            const inSlider = find(panel, "inputVolume");
+            inSlider.value = 0.4;
+            inSlider.moved();
+            find(panel, "inputMute").clicked();
+
+            const fallbacks = findAll(panel, "streamFallbackIcon");
+            require(icons[0].visible && !fallbacks[0].visible, "icono de aplicación cargado");
+            require(!icons[1].visible && fallbacks[1].visible, "icono genérico de respaldo");
+
+            const names = findAll(panel, "streamName");
+            require(names[0].text === "<b>Player</b>" && names[0].textFormat === Text.PlainText,
+                "nombre de flujo saneado y plano");
+
+            const sliders = findAll(panel, "streamVolume");
+            const percents = findAll(panel, "streamPercent");
+            require(sliders[0].to === 1.5, "el deslizador de fuente debe llegar a 150 %");
+            sliders[0].value = 1.5;
+            sliders[0].moved();
+            require(percents[0].text === "150%" && Qt.colorEqual(percents[0].color, Theme.warning),
+                "porcentaje amplificado de 150 %");
+            findAll(panel, "streamMute")[0].clicked();
+
+            I18n.language = "en";
+            phase++;
+        } else if (phase === 2 && panel && I18n.selectedLanguage === "en"
+                   && find(panel, "outputHeader").label === "Output") {
+            require(find(panel, "inputHeader").label === "Input"
+                && find(panel, "streamsHeader").label === "Streams", "traducción al inglés");
+
+            require(JSON.stringify(calls) === JSON.stringify([
+                "select:out:usb_headphones",
+                "select:in:usb_mic",
+                "vol:usb_headphones:65",
+                "mute:usb_headphones:true",
+                "vol:usb_mic:40",
+                "mute:usb_mic:true",
+                "vol:player:150",
+                "mute:player:true",
+            ]), "llamadas registradas: " + calls);
+
+            console.log("AUDIO_PANEL_PASSED");
+            Qt.exit(0);
+        }
+    }
+}
+'''
 
 
 class ModuleContractTests(unittest.TestCase):
@@ -470,11 +868,11 @@ class NetworkRunnerTests(unittest.TestCase):
             reply(0, 'ipv4.method:auto\nipv4.ignore-auto-dns:no\n');
             result = {first, retrying, afterRetryFailure, retriedAgain, second, errorKey, current: ipv4Profiles[uuid]};
         """), {
-            "first": ["manual", "ipv4Read", "google"],
+            "first": ["manual", "ipv4Read", "public_8"],
             "retrying": {"busy": True, "task": "ipv4Read", "errorKey": "", "method": "manual"},
             "afterRetryFailure": {"busy": False, "method": "manual", "errorKey": "network.ipv4_read_failed"},
             "retriedAgain": False,
-            "second": ["manual", "ipv4Read", "google"],
+            "second": ["manual", "ipv4Read", "public_8"],
             "errorKey": "",
             "current": {"method": "auto", "address": "", "gateway": "", "dns": "", "dnsMode": "dhcp"},
         })
@@ -515,7 +913,7 @@ class NetworkRunnerTests(unittest.TestCase):
     def test_ipv4_apply_reapplies_the_same_active_link_and_stops_on_failure(self):
         uuid = "aabbccdd-1111-2222-3333-444444444444"
         cfg = ("{addressEdited: true, method: 'manual', address: '192.168.1.20/24', gateway: '192.168.1.1', "
-               "dnsEdited: true, dnsMode: 'cloudflare', dns: ''}")
+               "dnsEdited: true, dnsMode: 'public_1', dns: ''}")
         setup = f"available = true; profiles = [{{name: 'cafe', uuid: '{uuid}'}}];"
         active = f"{uuid}:wlan0:/org/freedesktop/NetworkManager/ActiveConnection/3"
         ok = self.scenario(setup + f"""
@@ -546,7 +944,7 @@ class NetworkRunnerTests(unittest.TestCase):
             "address": "192.168.1.20/24",
             "gateway": "192.168.1.1",
             "dns": "1.1.1.1, 1.0.0.1",
-            "dnsMode": "cloudflare",
+            "dnsMode": "public_1",
         })
         self.assertTrue(ok["needsRead"])
 
@@ -629,7 +1027,7 @@ class NetworkRunnerTests(unittest.TestCase):
             readIpv4('{wifi_uuid}');
             reply(0, 'ipv4.method:manual\\nipv4.ignore-auto-dns:no\\n');
             const rejected = applyGlobalDns('custom', 'bad');
-            const started = applyGlobalDns('cloudflare', '');
+            const started = applyGlobalDns('public_1', '');
             const commands = [process.command.slice(8)];
             reply(0, '{wifi_uuid}\\n{hotspot_uuid}\\n'); commands.push(process.command.slice(8));
             reply(0, ''); commands.push(process.command.slice(8));
@@ -648,7 +1046,7 @@ class NetworkRunnerTests(unittest.TestCase):
                 ["connection", "up", "uuid", wifi_uuid],
             ],
             "task": "status",
-            "globalDnsAppliedEvents": [{"mode": "cloudflare", "custom": ""}],
+            "globalDnsAppliedEvents": [{"mode": "public_1", "custom": ""}],
             "cachedMode": "dhcp",
         })
 

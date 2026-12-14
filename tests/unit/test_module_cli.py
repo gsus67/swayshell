@@ -198,7 +198,10 @@ class ModuleCliTests(unittest.TestCase):
             scaffold = self.root / "my-module"
             self.assertEqual({path.name for path in scaffold.iterdir()},
                              {"module.json", "Widget.qml", "README.md"})
-            self.assertIn("BarModule", (scaffold / "Widget.qml").read_text(encoding="utf-8"))
+            widget = (scaffold / "Widget.qml").read_text(encoding="utf-8")
+            self.assertIn("BarModule", widget)
+            self.assertRegex(widget, r"\bicon:\s*Icons\.glyph\(")
+            self.assertNotRegex(widget, r"\b(?:text|label)\s*:")
             self.assertEqual(self.run_cli("module", "validate", "my-module")[0], 0)
             self.assertFalse(self.config_dir.exists())
             (scaffold / "README.md").write_text("Keep me", encoding="utf-8")
@@ -486,6 +489,8 @@ class ModuleCliTests(unittest.TestCase):
         self.assertNotIn("import Quickshell", qml)
         self.assertIn("BarModule", qml)
         self.assertIn("services?.windows", qml)
+        self.assertRegex(qml, r"\bicon:\s*Icons\.glyph\(")
+        self.assertNotRegex(qml, r"\blabel\s*:")
 
         self.assertEqual(self.run_cli("module", "install", str(example), answer="")[0], 0)
         self.assertTrue((self.modules_dir / "taskbar/Widget.qml").is_file())

@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import re
@@ -22,7 +23,7 @@ class GtkAppearanceTests(unittest.TestCase):
         icon.parent.mkdir(parents=True)
         icon.touch()
         self.enterContext(patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root), "XDG_DATA_HOME": str(data),
-                                                 "XDG_DATA_DIRS": str(data)}))
+                                                 "XDG_DATA_DIRS": str(data), "XDG_STATE_HOME": str(self.root / "state")}))
 
     def test_theme_changes_replace_only_the_block_and_preserve_the_original(self):
         css = b"/* personal */\r\n"
@@ -32,9 +33,11 @@ class GtkAppearanceTests(unittest.TestCase):
             directory.mkdir()
             (directory / "gtk.css").write_bytes(css)
             (directory / "settings.ini").write_bytes(ini)
-        with patch("subprocess.run"):
+        with patch("os.access", return_value=True), patch("subprocess.run") as run:
             self.gtk["configure_gtk"](PALETTE)
             self.gtk["configure_gtk"]({**PALETTE, "accent": "#123456"})
+        self.assertEqual([call.args[0][-2:] for call in run.call_args_list],
+                         [["color-scheme", "prefer-dark"]] * 2)
         for version in (3, 4):
             directory = self.root / f"gtk-{version}.0"
             result = (directory / "gtk.css").read_bytes()
@@ -51,7 +54,7 @@ class GtkAppearanceTests(unittest.TestCase):
             self.assertEqual((directory / "settings.ini.swayshell.bak").read_bytes(), ini)
             self.assertEqual((directory / "settings.ini").read_bytes(),
                              b"# personal\n[Settings]\ngtk-application-prefer-dark-theme=1\n"
-                             b"gtk-icon-theme-name=Papirus-Dark\ngtk-font-name=Sans 11\n[Other]\nuntouched=1\n")
+                             b"gtk-font-name=Sans 11\ngtk-icon-theme-name=Old\n[Other]\nuntouched=1\n")
             for path in directory.iterdir():
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
@@ -76,6 +79,11 @@ class GtkAppearanceTests(unittest.TestCase):
                               ("user-home", "user-orange-home")):
             self.assertEqual((theme / f"48x48/places/{icon}.svg").resolve(), places / f"{variant}.svg")
         self.assertEqual(original.readlink(), Path("folder-blue.svg"))
+        with patch("subprocess.run"):
+            self.gtk["configure_gtk"]({**PALETTE, "accent": "#2030cc"})
+        for version in (3, 4):
+            self.assertIn("gtk-icon-theme-name=SwayShell-Papirus-Dark-blue",
+                          (self.root / f"gtk-{version}.0/settings.ini").read_text())
 
     def test_invalid_palette_leaves_user_files_intact(self):
         with self.assertRaises(ValueError):
@@ -121,7 +129,7 @@ class GtkAppearanceTests(unittest.TestCase):
             self.gtk["configure_gtk"](light)
             self.gtk["configure_gtk"](PALETTE)
         self.assertEqual([call.args[0][-2:] for call in run.call_args_list], [
-            ["color-scheme", "prefer-light"], ["icon-theme", "Papirus-Dark"],
+            ["color-scheme", "default"], ["icon-theme", "Papirus-Dark"],
             ["color-scheme", "prefer-dark"], ["icon-theme", "Papirus-Dark"],
         ])
         self.assertEqual((self.root / "gtk-4.0/settings.ini").read_bytes().count(b"prefer-dark-theme=1"), 1)
@@ -131,18 +139,59 @@ class GtkAppearanceTests(unittest.TestCase):
         with patch("os.access", return_value=True), patch("subprocess.run", side_effect=OSError):
             self.gtk["configure_gtk"](PALETTE)
 
+    def test_explicit_mode_reaches_both_gtk_versions_even_with_the_same_palette(self):
+        ini = (b"# user settings\r\n  [Settings]\r\ngtk-font-name=Sans 11\r\n"
+               b"gtk-application-prefer-dark-theme=0\r\n[Other]\r\n"
+               b"gtk-application-prefer-dark-theme=leave me\r\n[Settings]\r\n"
+               b"gtk-theme-name=Adwaita\r\ngtk-application-prefer-dark-theme=0\r\n")
+        settings = [self.root / f"gtk-{version}.0/settings.ini" for version in (3, 4)]
+        for path in settings:
+            path.parent.mkdir()
+            path.write_bytes(ini)
+        for mode, flag, scheme in (("dark", b"1", "prefer-dark"), ("light", b"0", "default")):
+            with self.subTest(mode=mode), patch("os.geteuid", return_value=1000), \
+                    patch("os.access", return_value=True), patch("subprocess.run") as run:
+                self.assertEqual(self.gtk["main"](["theme", json.dumps(PALETTE), mode]), 0)
+                self.assertEqual(run.call_args_list[0].args[0], [
+                    "/usr/bin/gsettings", "set", "org.gnome.desktop.interface", "color-scheme", scheme,
+                ])
+                for path in settings:
+                    self.assertEqual(path.read_bytes(),
+                                     b"# user settings\r\n  [Settings]\r\ngtk-font-name=Sans 11\r\n"
+                                     b"[Other]\r\ngtk-application-prefer-dark-theme=leave me\r\n[Settings]\r\n"
+                                     b"gtk-application-prefer-dark-theme=" + flag + b"\r\n"
+                                     b"gtk-icon-theme-name=Papirus-Dark\r\ngtk-theme-name=Adwaita\r\n")
+                    self.assertEqual(path.with_suffix(".ini.swayshell.bak").read_bytes(), ini)
+
+    def test_css_error_does_not_block_color_scheme_or_the_other_gtk_version(self):
+        broken = self.root / "gtk-3.0/gtk.css"
+        broken.parent.mkdir()
+        broken.write_bytes(self.gtk["BEGIN"])
+        with patch("os.access", return_value=True), patch("subprocess.run") as run:
+            with self.assertRaisesRegex(ValueError, "GTK block"):
+                self.gtk["configure_gtk"](PALETTE)
+        self.assertEqual(broken.read_bytes(), self.gtk["BEGIN"])
+        self.assertEqual(run.call_args_list[0].args[0][-2:], ["color-scheme", "prefer-dark"])
+        for version in (3, 4):
+            self.assertIn(b"gtk-application-prefer-dark-theme=1",
+                          (self.root / f"gtk-{version}.0/settings.ini").read_bytes())
+        self.assertTrue((self.root / "gtk-4.0/gtk.css").is_file())
+
     def test_gtk3_directory_link_does_not_block_gtk4_or_gsettings(self):
         linked = self.root / "existing"
         linked.mkdir()
+        settings = linked / "settings.ini"
+        original = b"[Settings]\ngtk-icon-theme-name=Personal\n"
+        settings.write_bytes(original)
         (self.root / "gtk-3.0").symlink_to(linked, target_is_directory=True)
         with patch("os.access", return_value=True), patch("subprocess.run") as run:
             self.gtk["configure_gtk"](PALETTE)
-        self.assertEqual(list(linked.iterdir()), [])
+        self.assertEqual(list(linked.iterdir()), [settings])
+        self.assertEqual(settings.read_bytes(), original)
         self.assertTrue((self.root / "gtk-4.0/gtk.css").is_file())
         self.assertIn(b"gtk-icon-theme-name=Papirus-Dark", (self.root / "gtk-4.0/settings.ini").read_bytes())
         self.assertEqual([call.args[0] for call in run.call_args_list], [
             ["/usr/bin/gsettings", "set", "org.gnome.desktop.interface", "color-scheme", "prefer-dark"],
-            ["/usr/bin/gsettings", "set", "org.gnome.desktop.interface", "icon-theme", "Papirus-Dark"],
         ])
 
     def test_files_sets_the_icon_view_and_sidebar_before_opening_home(self):
@@ -175,3 +224,86 @@ class GtkAppearanceTests(unittest.TestCase):
                     patch("subprocess.run", side_effect=error), patch("os.execv") as launch:
                 self.gtk["open_files"]("/")
                 launch.assert_called_once_with("/usr/bin/thunar", ["/usr/bin/thunar", "--", "/"])
+
+    def test_translucent_and_solid_css_follow_opacity(self):
+        glass = self.gtk["render_css"](PALETTE, gtk3=True, opacity=0.80).decode()
+        self.assertIn("@define-color swayshell_window_bg alpha(@swayshell_base, 0.80);", glass)
+        self.assertIn("@define-color swayshell_view_bg alpha(@swayshell_base, 0);", glass)
+        self.assertIn("@define-color swayshell_chrome_bg alpha(@swayshell_surface, 0.41);", glass)
+        self.assertIn("@define-color swayshell_popup_bg alpha(@swayshell_surface, 0.80);", glass)
+        self.assertNotIn("window.thunar, window.thunar.background", glass)
+        rules = "\n".join(line for line in glass.splitlines() if not line.startswith("@define-color"))
+        self.assertNotRegex(rules, r"rgba?\(|#[0-9a-fA-F]|\b(white|black)\b")
+        self.assertEqual(re.findall(r"#[0-9a-fA-F]{3,8}\b", glass), list(PALETTE.values()))
+
+        solid = self.gtk["render_css"](PALETTE, gtk3=True, opacity=1.0).decode()
+        self.assertIn("@define-color swayshell_window_bg @swayshell_base;", solid)
+        self.assertIn("@define-color swayshell_view_bg @swayshell_base;", solid)
+        self.assertIn("@define-color swayshell_chrome_bg @swayshell_surface;", solid)
+        self.assertIn("@define-color swayshell_popup_bg @swayshell_surface;", solid)
+        self.assertNotIn("window.thunar, window.thunar.background", solid)
+
+        sway_gtk3 = self.gtk["render_css"](PALETTE, gtk3=True, opacity=0.72, sway_opacity=True).decode()
+        self.assertIn("window.thunar, window.thunar.background", sway_gtk3)
+        self.assertIn("window.thunar iconview:not(:selected)", sway_gtk3)
+        sway_gtk4 = self.gtk["render_css"](PALETTE, gtk3=False, opacity=0.72, sway_opacity=True).decode()
+        self.assertNotIn("window.thunar", sway_gtk4)
+
+    def test_sway_thunar_opacity_rules_apply_and_restore_idempotently(self):
+        expected_rule = self.gtk["thunar_for_window_command"]()
+        self.assertTrue(expected_rule.startswith('for_window [app_id="^[Tt]hunar$"] exec --no-startup-id '))
+        self.assertTrue(expected_rule.endswith(" apply-opacity"))
+        self.assertEqual(self.gtk["sway_thunar_commands"](0.8), (
+            expected_rule,
+            '[app_id="^[Tt]hunar$"] opacity set 0.80',
+        ))
+        self.assertEqual(self.gtk["sway_thunar_commands"](0.6), (
+            expected_rule,
+            '[app_id="^[Tt]hunar$"] opacity set 0.60',
+        ))
+        self.assertEqual(self.gtk["sway_thunar_commands"](1.0), (
+            expected_rule,
+            '[app_id="^[Tt]hunar$"] opacity set 1.00',
+        ))
+        sock = str(self.root / "sway.sock")
+        state = self.root / "state/swayshell/thunar-opacity"
+        with patch.dict(os.environ, {"SWAYSOCK": sock}), patch("os.geteuid", return_value=1000), \
+                patch("os.access", return_value=True), patch.object(Path, "is_socket", return_value=True), \
+                patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as run:
+            self.assertEqual(self.gtk["main"](["theme", json.dumps(PALETTE), "dark", "0.80"]), 0)
+            self.assertEqual(state.read_text(encoding="ascii"), "0.80\n")
+            self.assertEqual(stat.S_IMODE(state.stat().st_mode), 0o600)
+            gtk3_glass = (self.root / "gtk-3.0/gtk.css").read_text()
+            self.assertIn("@define-color swayshell_window_bg alpha(@swayshell_base, 0.80);", gtk3_glass)
+            self.assertIn("window.thunar, window.thunar.background", gtk3_glass)
+            self.assertEqual(self.gtk["main"](["theme", json.dumps(PALETTE), "dark", "1.00"]), 0)
+            self.assertEqual(state.read_text(encoding="ascii"), "1.00\n")
+            gtk3_solid = (self.root / "gtk-3.0/gtk.css").read_text()
+            self.assertIn("@define-color swayshell_window_bg @swayshell_base;", gtk3_solid)
+            self.assertNotIn("window.thunar, window.thunar.background", gtk3_solid)
+            self.assertEqual(self.gtk["main"](["apply-opacity"]), 0)
+        sway_calls = [call.args[0] for call in run.call_args_list if call.args[0][0] == "/usr/bin/swaymsg"]
+        self.assertEqual(sway_calls, [
+            ["/usr/bin/swaymsg", "-q", "--", expected_rule],
+            ["/usr/bin/swaymsg", "-q", "--", '[app_id="^[Tt]hunar$"] opacity set 0.80'],
+            ["/usr/bin/swaymsg", "-q", "--", expected_rule],
+            ["/usr/bin/swaymsg", "-q", "--", '[app_id="^[Tt]hunar$"] opacity set 1.00'],
+            ["/usr/bin/swaymsg", "-q", "--", '[app_id="^[Tt]hunar$"] opacity set 1.00'],
+        ])
+
+    def test_missing_sway_socket_falls_back_to_css_translucency(self):
+        with patch.dict(os.environ, {"SWAYSOCK": ""}), patch("os.geteuid", return_value=1000), \
+                patch("os.access", return_value=True), patch("subprocess.run") as run:
+            self.assertEqual(self.gtk["main"](["theme", json.dumps(PALETTE), "dark", "0.72"]), 0)
+        self.assertFalse(any(call.args[0][0] == "/usr/bin/swaymsg" for call in run.call_args_list))
+        gtk3_css = (self.root / "gtk-3.0/gtk.css").read_text()
+        self.assertIn("@define-color swayshell_window_bg alpha(@swayshell_base, 0.72);", gtk3_css)
+        self.assertNotIn("window.thunar, window.thunar.background", gtk3_css)
+
+    def test_invalid_opacity_is_rejected_before_side_effects(self):
+        for bad in ("0", "0.05", "1.5", "0.8; exec x", "nan", True, -0.2, float("inf")):
+            with self.subTest(opacity=bad), patch("subprocess.run") as run:
+                with self.assertRaises(ValueError):
+                    self.gtk["configure_gtk"](PALETTE, "dark", bad)
+                run.assert_not_called()
+        self.assertFalse((self.root / "gtk-3.0").exists())

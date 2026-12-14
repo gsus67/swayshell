@@ -64,17 +64,19 @@ class NetworkPanelModelTests(unittest.TestCase):
                 self.assertIsNone(self.call("dnsList", bad))
 
     def test_dns_presets_and_modes(self):
-        self.assertEqual(self.call("dnsServers", "cloudflare", ""), ["1.1.1.1", "1.0.0.1"])
-        self.assertEqual(self.call("dnsServers", "google", ""), ["8.8.8.8", "8.8.4.4"])
+        self.assertEqual(self.call("dnsServers", "public_1", ""), ["1.1.1.1", "1.0.0.1"])
+        self.assertEqual(self.call("dnsServers", "public_8", ""), ["8.8.8.8", "8.8.4.4"])
         self.assertEqual(self.call("dnsServers", "dhcp", "1.1.1.1"), [])
         self.assertEqual(self.call("dnsServers", "custom", "9.9.9.9"), ["9.9.9.9"])
         self.assertIsNone(self.call("dnsServers", "custom", "bad"))
         self.assertIsNone(self.call("dnsServers", "toString", ""))
 
     def test_dns_preset_requires_ignoring_automatic_dns(self):
-        fields = "ipv4.method:auto\nipv4.dns:8.8.8.8,8.8.4.4\nipv4.ignore-auto-dns:"
-        self.assertEqual(self.call("profileIpv4", fields + "yes")["dnsMode"], "google")
-        self.assertEqual(self.call("profileIpv4", fields + "no")["dnsMode"], "custom")
+        for addresses, mode in (("1.1.1.1,1.0.0.1", "public_1"), ("8.8.8.8,8.8.4.4", "public_8")):
+            with self.subTest(addresses=addresses):
+                fields = f"ipv4.method:auto\nipv4.dns:{addresses}\nipv4.ignore-auto-dns:"
+                self.assertEqual(self.call("profileIpv4", fields + "yes")["dnsMode"], mode)
+                self.assertEqual(self.call("profileIpv4", fields + "no")["dnsMode"], "custom")
 
     def test_traffic_rates_use_elapsed_time_and_reset_when_counters_wrap(self):
         line = "  enp1s0: 4200 10 0 0 0 0 0 0 2200 12 0 0 0 0 0 0\n"
@@ -198,7 +200,7 @@ class NetworkPanelModelTests(unittest.TestCase):
     def test_ipv4_plan_updates_only_edited_groups(self):
         untouched = {"method": "auto", "address": "", "gateway": "", "dnsMode": "dhcp", "dns": ""}
         self.assertEqual(self.call("ipv4Plan", UUID, untouched), [])
-        self.assertEqual(self.call("ipv4Plan", UUID, {**untouched, "dnsEdited": True, "dnsMode": "google"}),
+        self.assertEqual(self.call("ipv4Plan", UUID, {**untouched, "dnsEdited": True, "dnsMode": "public_8"}),
                          ["connection", "modify", "uuid", UUID, "ipv4.dns", "8.8.8.8,8.8.4.4",
                           "ipv4.ignore-auto-dns", "yes"])
         manual = {**untouched, "addressEdited": True, "method": "manual",
@@ -210,15 +212,20 @@ class NetworkPanelModelTests(unittest.TestCase):
         self.assertEqual(self.call("ipv4Reactivate", UUID, UUID + "\n"),
                          ["connection", "up", "uuid", UUID])
 
+    def test_ipv4_plan_requires_a_profile_even_with_valid_edits(self):
+        manual = {"method": "manual", "address": "192.0.2.20/24", "gateway": "", "addressEdited": True}
+        self.assertEqual(self.call("ipv4Plan", "", manual), [])
+        self.assertEqual(self.call("ipv4Plan", UUID, manual)[:4], ["connection", "modify", "uuid", UUID])
+
     def test_applied_profile_ipv4_merges_only_edited_groups(self):
-        current = {"method": "auto", "address": "", "gateway": "", "dns": "1.1.1.1, 1.0.0.1", "dnsMode": "cloudflare"}
+        current = {"method": "auto", "address": "", "gateway": "", "dns": "1.1.1.1, 1.0.0.1", "dnsMode": "public_1"}
         manual = self.call("appliedProfileIpv4", current, {
             "addressEdited": True, "method": "manual", "address": "192.168.1.20/24", "gateway": "192.168.1.1",
             "dnsEdited": False, "dnsMode": "dhcp", "dns": "",
         })
         self.assertEqual(manual, {
             "method": "manual", "address": "192.168.1.20/24", "gateway": "192.168.1.1",
-            "dns": "1.1.1.1, 1.0.0.1", "dnsMode": "cloudflare",
+            "dns": "1.1.1.1, 1.0.0.1", "dnsMode": "public_1",
         })
         back_to_auto = self.call("appliedProfileIpv4", manual, {
             "addressEdited": True, "method": "auto", "address": "192.168.1.20/24", "gateway": "192.168.1.1",
@@ -232,11 +239,11 @@ class NetworkPanelModelTests(unittest.TestCase):
             "method": "manual", "address": "192.168.1.20/24", "gateway": "192.168.1.1",
             "dns": "9.9.9.9, 4.4.4.4", "dnsMode": "custom",
         })
-        google_dns = self.call("appliedProfileIpv4", None, {
-            "dnsEdited": True, "dnsMode": "google", "dns": "",
+        static_dns = self.call("appliedProfileIpv4", None, {
+            "dnsEdited": True, "dnsMode": "public_8", "dns": "",
         })
-        self.assertEqual(google_dns, {
-            "method": "", "address": "", "gateway": "", "dns": "8.8.8.8, 8.8.4.4", "dnsMode": "google",
+        self.assertEqual(static_dns, {
+            "method": "", "address": "", "gateway": "", "dns": "8.8.8.8, 8.8.4.4", "dnsMode": "public_8",
         })
         dhcp_dns = self.call("appliedProfileIpv4", custom_dns, {
             "dnsEdited": True, "dnsMode": "dhcp", "dns": "",
@@ -274,12 +281,12 @@ class NetworkPanelModelTests(unittest.TestCase):
             ["connection", "modify", "uuid", wired_uuid, "ipv4.dns", "", "ipv4.ignore-auto-dns", "no"],
             ["connection", "up", "uuid", wifi_uuid],
         ])
-        self.assertEqual(self.call("globalDnsPlan", saved, "cloudflare", "", wired_uuid + "\n"), [
+        self.assertEqual(self.call("globalDnsPlan", saved, "public_1", "", wired_uuid + "\n"), [
             ["connection", "modify", "uuid", wifi_uuid, "ipv4.dns", "1.1.1.1,1.0.0.1", "ipv4.ignore-auto-dns", "yes"],
             ["connection", "modify", "uuid", wired_uuid, "ipv4.dns", "1.1.1.1,1.0.0.1", "ipv4.ignore-auto-dns", "yes"],
             ["connection", "up", "uuid", wired_uuid],
         ])
-        self.assertEqual(self.call("globalDnsPlan", saved, "google", "", ""), [
+        self.assertEqual(self.call("globalDnsPlan", saved, "public_8", "", ""), [
             ["connection", "modify", "uuid", wifi_uuid, "ipv4.dns", "8.8.8.8,8.8.4.4", "ipv4.ignore-auto-dns", "yes"],
             ["connection", "modify", "uuid", wired_uuid, "ipv4.dns", "8.8.8.8,8.8.4.4", "ipv4.ignore-auto-dns", "yes"],
         ])
@@ -307,8 +314,8 @@ class NetworkPanelModelTests(unittest.TestCase):
         for mode, custom in cases:
             with self.subTest(mode=mode, custom=custom):
                 self.assertEqual(self.call("globalDnsPlan", saved, mode, custom, UUID + "\n"), [])
-        self.assertEqual(self.call("globalDnsPlan", [], "cloudflare", "", UUID + "\n"), [])
-        self.assertEqual(self.call("globalDnsPlan", None, "cloudflare", "", UUID + "\n"), [])
+        self.assertEqual(self.call("globalDnsPlan", [], "public_1", "", UUID + "\n"), [])
+        self.assertEqual(self.call("globalDnsPlan", None, "public_1", "", UUID + "\n"), [])
 
     def test_global_dns_plan_excludes_swayshell_hotspot(self):
         hotspot_uuid = "bbbbbbbb-1111-2222-3333-444444444444"
@@ -321,7 +328,7 @@ class NetworkPanelModelTests(unittest.TestCase):
             {"name": "cafe-dup", "uuid": UUID},
             {"name": "eth", "uuid": wired_uuid},
         ]
-        self.assertEqual(self.call("globalDnsPlan", mixed, "cloudflare", "", active), [
+        self.assertEqual(self.call("globalDnsPlan", mixed, "public_1", "", active), [
             ["connection", "modify", "uuid", UUID, "ipv4.dns", "1.1.1.1,1.0.0.1", "ipv4.ignore-auto-dns", "yes"],
             ["connection", "modify", "uuid", wired_uuid, "ipv4.dns", "1.1.1.1,1.0.0.1", "ipv4.ignore-auto-dns", "yes"],
             ["connection", "up", "uuid", UUID],
@@ -420,6 +427,34 @@ class NetworkPanelModelTests(unittest.TestCase):
                 f"wired:{UUID}:802-3-ethernet")
         self.assertEqual(self.call("profiles", text), [{"name": "cafe", "uuid": UUID}])
         self.assertEqual(self.call("profiles", text, "802-3-ethernet"), [{"name": "wired", "uuid": UUID}])
+
+    def test_icon_follows_active_connection_and_offline_state(self):
+        wifi_down = {"name": "wlan0", "type": "wifi", "state": "disconnected", "connection": "--"}
+        wifi_off = {"name": "wlan0", "type": "wifi", "state": "unavailable", "connection": "--"}
+        wifi_up = {"name": "wlan0", "type": "wifi", "state": "connected", "connection": "home"}
+        eth_down = {"name": "eth0", "type": "ethernet", "state": "disconnected", "connection": "--"}
+        eth_up = {"name": "eth0", "type": "ethernet", "state": "connected", "connection": "Wired"}
+
+        self.assertEqual(self.call("icon", [wifi_down, eth_up], []), "ethernet")
+        self.assertEqual(self.call("icon", [wifi_off, eth_up], []), "ethernet")
+        self.assertEqual(self.call("icon", [wifi_up, eth_up], [{"active": True, "ssid": "home", "signal": 90}]),
+                         "ethernet")
+        for signal, expected in [(0, "wifi-low"), (33, "wifi-low"), (34, "wifi-medium"),
+                                 (66, "wifi-medium"), (67, "wifi-high"), (100, "wifi-high")]:
+            with self.subTest(signal=signal):
+                self.assertEqual(
+                    self.call("icon", [wifi_up, eth_down], [{"active": True, "ssid": "home", "signal": signal}]),
+                    expected,
+                )
+        self.assertEqual(self.call("icon", [wifi_up, eth_down], []), "wifi-low")
+        self.assertEqual(self.call("icon", [wifi_down, eth_down], []), "network-offline")
+        self.assertEqual(self.call("icon", [eth_down], []), "network-offline")
+        self.assertEqual(self.call("icon", [], []), "network-offline")
+
+        self.assertEqual(self.call("offlineIcon", [wifi_down, eth_down], True), "network-offline")
+        self.assertEqual(self.call("offlineIcon", [wifi_off, eth_down], False), "wifi-off")
+        self.assertEqual(self.call("offlineIcon", [eth_down], False), "network-offline")
+        self.assertEqual(self.call("offlineIcon", [], False), "network-offline")
 
 
 @unittest.skipUnless(QS, "Quickshell requerido para probar la orquestación de red")
@@ -589,6 +624,59 @@ class NetworkServiceTests(unittest.TestCase):
             for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
                 self.assertNotIn(error, output)
 
+    def test_panel_header_icon_follows_network_service_icon(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (base / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            root = base / "shell"
+            root.mkdir()
+            for name in ("core", "ui", "modules"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            panel_url = (root / "modules/network/Panel.qml").as_uri()
+            (root / "shell.qml").write_text(HEADER_ICON_PROBE.replace("PANEL_URL", json.dumps(panel_url)))
+            environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                           "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
+            environment.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
+                capture_output=True, text=True, timeout=10,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                self.assertNotIn(error, output)
+
+    def test_panel_opens_qr_when_hotspot_becomes_shareable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (base / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            root = base / "shell"
+            root.mkdir()
+            for name in ("core", "ui", "modules"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            panel_url = (root / "modules/network/Panel.qml").as_uri()
+            (root / "shell.qml").write_text(QR_AUTO_PROBE.replace("PANEL_URL", json.dumps(panel_url)))
+            environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                           "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
+            environment.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
+                capture_output=True, text=True, timeout=10,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertNotIn("S3cretPass", output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                self.assertNotIn(error, output)
+
+    def test_panel_qr_is_black_on_white_with_quiet_zone(self):
+        source = (ROOT / "shell/modules/network/Panel.qml").read_text()
+        self.assertIn("color: Theme.white", source)
+        self.assertIn("quietZone", source)
+        self.assertNotIn("qrOpen: true", source)
+
 
 NETWORK_PROCESS = r"""
 from pathlib import Path
@@ -741,7 +829,7 @@ ShellRoot {
                 }
                 field.text = "";
                 if (field.children[0].echoMode !== TextInput.Password || network.applyIpv4(CLIENT_UUID, {}) ||
-                    !network.applyIpv4(CLIENT_UUID, {dnsEdited: true, dnsMode: "google"})) {
+                    !network.applyIpv4(CLIENT_UUID, {dnsEdited: true, dnsMode: "public_8"})) {
                     Qt.exit(1);
                     return;
                 }
@@ -751,7 +839,7 @@ ShellRoot {
                 break;
             case 3:
                 if (!network.wifiProfileActive(CLIENT_UUID) ||
-                    !network.applyIpv4(CLIENT_UUID, {dnsEdited: true, dnsMode: "google"})) {
+                    !network.applyIpv4(CLIENT_UUID, {dnsEdited: true, dnsMode: "public_8"})) {
                     Qt.exit(1);
                     return;
                 }
@@ -907,7 +995,7 @@ ShellRoot {
                 savedDnsOk = form.saved?.method === "manual"
                     && form.saved?.address === "192.168.1.20/24"
                     && form.saved?.dns === "1.1.1.1, 1.0.0.1"
-                    && form.saved?.dnsMode === "cloudflare";
+                    && form.saved?.dnsMode === "public_1";
             }
             savedEvents++;
         }
@@ -997,7 +1085,7 @@ ShellRoot {
                 break;
             case 5:
                 if (!service.wifiProfileActive(CLIENT_UUID)
-                        || !service.applyIpv4(CLIENT_UUID, {dnsEdited: true, dnsMode: "cloudflare"})) {
+                        || !service.applyIpv4(CLIENT_UUID, {dnsEdited: true, dnsMode: "public_1"})) {
                     console.error("applyIpv4 dns on active profile failed to start");
                     Qt.exit(1);
                     return;
@@ -1006,7 +1094,7 @@ ShellRoot {
             case 6:
                 if (observer.savedEvents !== 2 || !observer.savedDnsOk
                         || service.errorKey !== "network.ipv4_reapply_failed"
-                        || form.saved?.dnsMode !== "cloudflare") {
+                        || form.saved?.dnsMode !== "public_1") {
                     console.error("reapply failure wrong state", observer.savedEvents, observer.savedDnsOk,
                                   service.errorKey, JSON.stringify(form.saved));
                     Qt.exit(1);
@@ -1265,7 +1353,7 @@ ShellRoot {
                 Qt.exit(1);
                 return;
             }
-            if (stats.children.length !== 10) {
+            if (stats.children.length !== 8) {
                 console.error("Unexpected metric count", stats.children.length);
                 Qt.exit(1);
                 return;
@@ -1278,10 +1366,9 @@ ShellRoot {
             if (m[0].value !== "0.1 ms" || m[1].value !== "0%"
                     || !m[2].value.endsWith("/s") || !m[3].value.endsWith("/s")
                     || m[4].value !== "633.3 MiB" || m[5].value !== "3.5 MiB"
-                    || m[6].value !== "192.168.1.20" || m[7].value !== "192.168.1.1"
-                    || m[8].value !== "" || m[9].value !== "") {
+                    || m[6].value !== "192.168.1.20" || m[7].value !== "192.168.1.1") {
                 console.error("Unexpected metric values", m[0].value, m[1].value, m[2].value, m[3].value,
-                              m[4].value, m[5].value, m[6].value, m[7].value, m[8].value, m[9].value);
+                              m[4].value, m[5].value, m[6].value, m[7].value);
                 Qt.exit(1);
                 return;
             }
@@ -1292,21 +1379,218 @@ ShellRoot {
                     return;
                 }
             }
-            for (let i = 8; i < 10; ++i) {
-                if (m[i].opacity >= 1 || m[i].children[1].text !== "—") {
-                    console.error("Speed metric visual state mismatch", i, m[i].opacity, m[i].children[1].text);
+            Qt.quit();
+        }
+    }
+}
+"""
+
+HEADER_ICON_PROBE = """
+pragma ComponentBehavior: Bound
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    NetworkService {
+        id: network
+        moduleEnabled: false
+        available: true
+    }
+    readonly property var services: ({network: network})
+
+    function find(item, name) {
+        if (!item)
+            return null;
+        if (item.objectName === name)
+            return item;
+        for (let i = 0; i < item.children.length; ++i) {
+            const match = find(item.children[i], name);
+            if (match)
+                return match;
+        }
+        return null;
+    }
+
+    FloatingWindow {
+        implicitWidth: 380
+        implicitHeight: 540
+        Loader {
+            id: panelLoader
+            width: 380
+            height: 540
+            active: false
+        }
+    }
+
+    Component.onCompleted: {
+        panelLoader.setSource(PANEL_URL, {settings: {}, screen: null, services: root.services});
+        panelLoader.active = true;
+    }
+
+    Timer {
+        id: probeTimer
+        running: true
+        repeat: true
+        interval: 40
+        property int ticks: 0
+
+        onTriggered: {
+            if (++ticks > 100) {
+                console.error("Header icon test timed out", panelLoader.status);
+                Qt.exit(1);
+                return;
+            }
+            if (panelLoader.status === Loader.Error) {
+                console.error("Failed to load network Panel.qml");
+                Qt.exit(1);
+                return;
+            }
+            if (!panelLoader.item)
+                return;
+            probeTimer.stop();
+            const lead = root.find(panelLoader.item, "headerIcon");
+            if (!lead) {
+                console.error("headerIcon not found");
+                Qt.exit(1);
+                return;
+            }
+            const wifiDown = {name: "wlan0", type: "wifi", state: "disconnected", connection: "--"};
+            const wifiOff = {name: "wlan0", type: "wifi", state: "unavailable", connection: "--"};
+            const wifiUp = {name: "wlan0", type: "wifi", state: "connected", connection: "home"};
+            const ethDown = {name: "eth0", type: "ethernet", state: "disconnected", connection: "--"};
+            const ethUp = {name: "eth0", type: "ethernet", state: "connected", connection: "Wired"};
+            const cases = [
+                ["ethernet-with-wifi-on", [wifiDown, ethUp], [], true, "ethernet"],
+                ["ethernet-with-wifi-off", [wifiOff, ethUp], [], false, "ethernet"],
+                ["ethernet-and-wifi-both", [wifiUp, ethUp],
+                 [{active: true, ssid: "home", signal: 90, security: "WPA2", secured: true}], true, "ethernet"],
+                ["wifi-low", [wifiUp, ethDown],
+                 [{active: true, ssid: "home", signal: 20, security: "WPA2", secured: true}], true, "wifi-low"],
+                ["wifi-medium", [wifiUp, ethDown],
+                 [{active: true, ssid: "home", signal: 55, security: "WPA2", secured: true}], true, "wifi-medium"],
+                ["wifi-high", [wifiUp, ethDown],
+                 [{active: true, ssid: "home", signal: 85, security: "WPA2", secured: true}], true, "wifi-high"],
+                ["offline-wifi-on", [wifiDown, ethDown], [], true, "network-offline"],
+                ["offline-wifi-off", [wifiOff, ethDown], [], false, "wifi-off"],
+                ["wired-only-connected", [ethUp], [], false, "ethernet"],
+                ["wired-only-offline", [ethDown], [], false, "network-offline"],
+                ["no-devices", [], [], false, "network-offline"],
+            ];
+            for (const [label, devices, networks, wifiEnabled, expectedName] of cases) {
+                network.devices = devices;
+                network.networks = networks;
+                network.wifiEnabled = wifiEnabled;
+                const expected = Icons.glyph(expectedName);
+                if (lead.text !== expected || lead.text !== network.icon) {
+                    console.error("Header icon mismatch for", label, "got:", lead.text,
+                                  "expected:", expected, "service:", network.icon);
                     Qt.exit(1);
                     return;
                 }
             }
-            stats.downloadSpeedText = "480 Mbps";
-            stats.uploadSpeedText = "95.5 Mbps";
-            if (m[8].opacity !== 1 || m[8].children[1].text !== "480 Mbps"
-                    || m[9].opacity !== 1 || m[9].children[1].text !== "95.5 Mbps") {
-                console.error("Updated speed metric mismatch", m[8].children[1].text, m[9].children[1].text);
-                Qt.exit(1);
+            Qt.quit();
+        }
+    }
+}
+"""
+
+QR_AUTO_PROBE = """
+pragma ComponentBehavior: Bound
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    NetworkService {
+        id: network
+        moduleEnabled: false
+        available: true
+    }
+    readonly property var services: ({network: network})
+    readonly property string uuid: "bbbbbbbb-1111-2222-3333-444444444444"
+    readonly property string path: "/org/freedesktop/NetworkManager/ActiveConnection/3"
+
+    function find(item, name) {
+        if (!item)
+            return null;
+        if (item.objectName === name)
+            return item;
+        for (let i = 0; i < item.children.length; ++i) {
+            const match = find(item.children[i], name);
+            if (match)
+                return match;
+        }
+        return null;
+    }
+
+    function fail(message) {
+        console.error(message);
+        Qt.exit(1);
+    }
+
+    FloatingWindow {
+        implicitWidth: 380
+        implicitHeight: 540
+        Loader {
+            id: panelLoader
+            width: 380
+            height: 540
+            active: false
+        }
+    }
+
+    Component.onCompleted: {
+        panelLoader.setSource(PANEL_URL, {settings: {}, screen: null, services: root.services});
+        panelLoader.active = true;
+    }
+
+    Timer {
+        id: probeTimer
+        running: true
+        repeat: true
+        interval: 40
+        property int ticks: 0
+
+        onTriggered: {
+            if (++ticks > 100)
+                return root.fail("QR auto test timed out");
+            if (panelLoader.status === Loader.Error)
+                return root.fail("Failed to load network Panel.qml");
+            const panel = panelLoader.item;
+            if (!panel)
                 return;
-            }
+            probeTimer.stop();
+            if (panel.qrOpen || panel.showingQr)
+                return root.fail("QR must start closed");
+            network.hotspotCredentials = {ssid: "Example AP", password: "S3cretPass", uuid: root.uuid, path: root.path};
+            network.activeHotspot = {uuid: root.uuid, path: root.path};
+            if (!network.hotspotShareable || !panel.qrOpen || !panel.showingQr)
+                return root.fail("QR must open when the hotspot becomes shareable");
+            const card = root.find(panel, "qrCard");
+            const fallback = root.find(panel, "qrFallback");
+            if (!card || card.color !== Theme.white || card.quietZone <= 0 || card.width !== card.height)
+                return root.fail("QR card must be a white square with a quiet zone");
+            if (card.visible || fallback.visible)
+                return root.fail("Neither QR nor fallback is shown while checking");
+            network.qrSvg = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/>";
+            if (!card.visible)
+                return root.fail("QR card must show once the SVG is ready");
+            network.qrSvg = "";
+            network.qrMissing = true;
+            if (card.visible || !fallback.visible)
+                return root.fail("Fallback must show SSID and password without qrencode");
+            panel.qrOpen = false;
+            if (panel.showingQr || fallback.visible)
+                return root.fail("QR button must hide the QR");
+            panel.requestQr();
+            if (!panel.showingQr)
+                return root.fail("QR button must show the QR again");
+            network.activeHotspot = null;
+            if (panel.qrOpen || panel.showingQr)
+                return root.fail("QR must close when the hotspot stops");
             Qt.quit();
         }
     }

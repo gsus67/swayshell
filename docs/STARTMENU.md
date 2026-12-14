@@ -5,6 +5,16 @@ de forma predeterminada. Si la CLI indica que falta una dependencia, instala
 `python3`, `python3-gobject-base` y `glib2` desde los repositorios oficiales
 de Fedora.
 
+Con la configuración base de Sway incluida en swayshell, pulsa y suelta Super
+(izquierda o derecha) para abrir o cerrar el menú. Las combinaciones con Super
+siguen funcionando. Si mantienes tu propia configuración de Sway, puedes añadir
+los dos atajos a tu archivo de configuración.
+
+```sway
+bindsym --release Super_L exec --no-startup-id ~/.local/bin/swayshellctl startmenu
+bindsym --release Super_R exec --no-startup-id ~/.local/bin/swayshellctl startmenu
+```
+
 El tamaño se calcula con todas las filas del menú raíz y el buscador.
 Las páginas cortas dejan espacio vacío abajo. En las listas largas puedes
 desplazarte con la rueda o las flechas sin cambiar el tamaño del menú. La fila
@@ -18,13 +28,13 @@ del menú en todos los niveles. El primer nivel sigue el orden Aplicaciones,
 Instalar, Eliminar, Gaming, Actualizar, Apariencia, Módulos, Sistema y Energía
 en ambos idiomas. Los iconos
 usan Nerd Fonts v3 cuando hay una fuente compatible y tienen alternativa Unicode.
-Al escribir, aparecen las
-coincidencias del nivel actual y de sus submenús en una lista plana. Los
-resultados del nivel actual aparecen primero, seguidos de un divisor cuando
-también hay resultados en submenús. Cada resultado de un submenú muestra la
-ruta de su categoría. La búsqueda usa las etiquetas, los identificadores y
-los alias. También usa el nombre genérico y las palabras clave de las
-aplicaciones. El orden dentro de cada grupo da prioridad a las coincidencias
+La cabecera muestra el título del submenú hasta que empiezas a escribir.
+La búsqueda recorre todo el árbol desde cualquier submenú. Las coincidencias
+de la raíz aparecen primero y un divisor las separa de las de los submenús
+cuando hay resultados de ambos tipos. Cada resultado muestra su ruta debajo
+del nombre. La búsqueda usa las etiquetas, los identificadores y los alias.
+También usa el nombre genérico y las palabras clave de las aplicaciones.
+El orden dentro de cada grupo da prioridad a las coincidencias
 más cercanas y resuelve los empates alfabéticamente.
 
 Mueve el ratón sobre una fila o pulsa ↑ o ↓ para cambiar la selección.
@@ -34,13 +44,16 @@ coincidencia queda seleccionada al empezar a escribir. Las filas atenuadas
 también se pueden seleccionar para consultar el motivo en la línea inferior.
 Si falta un componente instalable, pulsa la fila o Intro para abrir el terminal
 flotante y responder «¿Instalar X? [S/n]». Hibernar sin swap solo muestra el motivo.
+Los terminales de mantenimiento muestran el título de la acción en el idioma del
+menú y presentan el comando antes de pedir confirmación.
 Los interruptores de Módulos se accionan desde cualquier punto de su fila.
 → abre el submenú
 seleccionado con el campo vacío. El botón Atrás del ratón sube un nivel y
 deja abierto el menú en la raíz.
 Con el campo vacío, ←, Esc y Retroceso también suben un nivel. En la raíz,
-Esc cierra el menú. Con texto, Esc limpia el campo y Retroceso borra
-caracteres. Durante una confirmación, Esc la cancela y deja el menú abierto.
+Esc cierra el menú. Si hay una búsqueda activa, Esc restaura la vista desde
+la que empezaste a buscar. Retroceso hace lo mismo al borrar el último
+carácter. Durante una confirmación, Esc la cancela y deja el menú abierto.
 También puedes cerrar el menú con un clic fuera.
 
 La lista se actualiza al abrir el menú. Busca archivos `.desktop` en
@@ -65,12 +78,27 @@ lanzamiento se muestra en el menú.
 
 ## Apariencia
 
-Tema alterna entre oscuro y claro. Acento ofrece Automático, Azul, Verde,
-Naranja, Rosa y Morado, además de un color hexadecimal. También puedes elegir
-el origen del tema (fichero de swayshell o predeterminada), el
-estilo, el fondo y los grupos de la barra. Para agrupar, separa los IDs con
-comas y los grupos con `|`. Por ejemplo, `audio,network | cpu,memory`. Usa
-**Quitar grupos** para volver a las pastillas individuales.
+- **Barra** permite elegir el estilo, el modo de transparencia y su nivel.
+  Para mover, agrupar y separar módulos con clics, abre
+  [Inicio → Módulos → Grupos de módulos](MODULOS.md#editar-grupos-con-clics).
+- **Paneles** permite elegir su modo de transparencia y su fondo claro u oscuro.
+  Cuando el modo es **Auto**, los paneles siguen el modo de la barra.
+- **Tema** permite elegir la paleta y el acento. Para usar un color propio,
+  abre **Tema → Acento**, escribe un color `#RRGGBB` y pulsa Intro sobre la
+  opción que aparece. Las opciones automáticas de estilo, color y fondo usan
+  el tema activo.
+- **Fuentes** permite elegir la familia de texto de la interfaz. Con **Auto** se
+  usa la fuente del tema. La familia predeterminada es `JetBrainsMono Nerd Font`.
+- **Posición del menú de inicio** elige entre abrirlo junto al botón (valor
+  predeterminado) o centrarlo en la pantalla desde la que se abre con el botón
+  o con la tecla Super.
+- **Fondos** configura las imágenes y los colores del escritorio y del bloqueo.
+
+En **Barra** y **Paneles**, cada deslizador ajusta su propio nivel de
+transparencia. El cristal admite 0–80 % y el modo transparente admite 0–100 %.
+El botón **Auto** restaura el nivel del modo activo, 40 % para cristal y 70 %
+para transparente. En modo sólido, el deslizador queda oculto. Las letras,
+los iconos y los bordes conservan su opacidad.
 
 Cada cambio se guarda en `config.json` y se aplica al menú, a los paneles y a
 la barra. Al cambiar la paleta, swayshell actualiza el bloque de colores
@@ -79,21 +107,34 @@ Apariencia muestra un aviso y el cambio de la barra queda guardado.
 
 ### Fondos
 
-En **Apariencia → Fondos**, elige **Destino** (Escritorio, Bloqueo o Ambos)
-y **Modo** (Rellenar, Ajustar, Centrar o Mosaico). Selecciona una opción de
-**Imagen** para aplicarla al destino elegido. La lista incluye los fondos de
-swayshell y las imágenes de `~/Pictures`, `~/Imágenes` y
-`~/.local/share/swayshell/wallpapers`. Para usar otro directorio, abre
-**Otro archivo…**, escribe la ruta en el buscador y pulsa Intro. Para un
-color, abre **Modo → Color sólido**, escribe `#RRGGBB` y pulsa Intro.
-Intro con el campo vacío aplica `#181825`.
+En **Apariencia → Fondos** verás el nombre o color del fondo del destino
+seleccionado y su modo. Elige **Destino** (Escritorio, Bloqueo o Ambos) y
+**Modo** (Rellenar, Ajustar, Centrar o Mosaico). En **Imagen** puedes recorrer
+la lista con las flechas, la rueda o el ratón. Las fotos del catálogo y el
+fondo actual tienen una miniatura en el espacio del icono. Las miniaturas se
+cargan de forma asíncrona a tamaño reducido y, si la carga falla, se ve el
+icono de fondo. El fondo activo lleva la marca **✓ ACTUAL**. El catálogo
+incluye los fondos de swayshell y las imágenes de `~/Pictures`, `~/Imágenes`
+y `~/.local/share/swayshell/wallpapers`.
+
+**Otro archivo…** abre el selector de Qt para elegir una sola imagen. Empieza
+en `~/Imagenes`, `~/Imágenes` o `~/Pictures` si existe alguna de esas carpetas,
+y en la carpeta personal en caso contrario. Filtra por PNG, JPEG, WebP y BMP.
+La vista de archivos y sus iconos los controla el selector del sistema o de Qt.
+Al elegir una imagen, se aplica la misma validación que al escribir o pegar
+su ruta y pulsar Intro. Cancelar devuelve el foco al campo de ruta sin cambiar
+el fondo. **Buscar archivo…** vuelve a abrir el selector. Para aplicar un color,
+abre **Modo → Color sólido**, escribe `#RRGGBB` y pulsa Intro. Con el campo vacío,
+Intro aplica `#181825`.
 
 El escritorio admite PNG, JPEG, WebP y GIF. El bloqueo admite PNG y JPEG.
 Las imágenes tienen un límite de 64 MiB, 16 384 píxeles por lado y 100 megapíxeles.
 swayshell copia la imagen seleccionada a su biblioteca local y usa esa copia
 para aplicar el fondo. Para el escritorio escribe en el bloque gestionado de
 Sway y aplica el cambio en vivo. Para el bloqueo actualiza las opciones de fondo
-en `~/.config/swaylock/config`. Fondos rechaza la edición si esa ruta contiene
+en `~/.config/swaylock/config`, que la pantalla de bloqueo nativa también lee
+(usando el fondo del escritorio o el color del tema si no hay imagen de bloqueo)
+y mantiene sincronizadas para el respaldo con `swaylock`. Fondos rechaza la edición si esa ruta contiene
 un enlace simbólico. Se guarda una copia privada junto a cada configuración
 existente antes de editarla.
 **Restaurar predeterminado** retira los ajustes de ambos destinos y recupera
@@ -118,16 +159,60 @@ abrirla con `swayshellctl files`,
 ## Sistema
 
 **Sistema → Administrador de tareas** abre `btop` si está disponible o
-`top` en el terminal flotante foot.
+`top` en un terminal flotante. La entrada usa un glifo de procesador con el
+color de texto del tema. También puedes abrirla con
+`swayshellctl task-manager` o **Ctrl+Mayús+Esc** si la combinación está libre.
+Al abrir `btop`, swayshell genera un perfil temporal privado que usa la paleta
+activa para bordes, selección y gráficas. El fondo toma la opacidad del tema
+del panel y el modo cristal aplica desenfoque si el compositor lo admite. El
+perfil se elimina al cerrar el monitor y la configuración habitual de `btop`
+queda intacta.
+
+**Sistema → Guardados de .exe** abre la ventana para crear y restaurar copias
+de las partidas de juegos ejecutados como `.exe`.
 
 Las acciones de mantenimiento del terminal muestran su resultado al terminar
 y se cierran automáticamente si se cancelan.
 
-**Sistema → Información del sistema** muestra fastfetch; **Sistema → Atajos**
-permite editar o restaurar los atajos de Sway y **Sistema → Predeterminadas** elige el navegador,
+El catálogo de paquetes, la ventana de copias de partidas y la prueba de
+velocidad se cierran con **×**. Pulsa **Tab** para enfocar el botón y
+**Intro** o **Espacio** para activarlo. El terminal flotante de información,
+tareas y mantenimiento muestra la **×** de la propia terminal.
+
+Sway y SwayFX no ofrecen una **×** configurable en las barras de título
+que dibuja el compositor. Las aplicaciones que dibujan su propia barra
+pueden incluirla. Para cerrar la ventana enfocada, usa **Super+Mayús+Q**
+con los atajos predeterminados de swayshell.
+
+**Sistema → Información del sistema** muestra los datos del equipo y el uso de
+CPU, memoria y disco en una ventana flotante de `foot` (120x30) con el tema
+activo: a la izquierda el logo ASCII de la distribución detectada por
+`fastfetch`, coloreado con los tonos de acento y apagado de la paleta, y a la
+derecha las secciones Hardware, Software y Tiempo con título en acento, línea
+fina de separación, claves alineadas y una barra con los colores del terminal
+al final. Funciona igual en tema claro y oscuro. **Sistema → Atajos** permite editar o restaurar los atajos
+de Sway y **Sistema → Predeterminadas** elige el navegador,
 el gestor de archivos, el terminal, el editor, el visor de imágenes y el
 reproductor de vídeo. Las preferencias se guardan en `${XDG_CONFIG_HOME:-$HOME/.config}`.
 Si el archivo está enlazado con Stow, se actualiza su destino y se conserva el enlace.
+**Sistema → Firewall** abre una ventana propia con el tema de los paneles para
+gestionar `firewalld` (`firewall-cmd`) o `ufw`. Puedes activarlo desde la
+ventana y abrir puertos, rangos TCP/UDP o servicios comunes. En `firewalld` la
+lista reúne la zona predeterminada y las activas con sus servicios, puertos,
+reglas avanzadas, interfaces y orígenes. Cuando hay varias zonas, puedes elegir
+la zona de la nueva regla. En `ufw` la lista incluye las políticas entrante,
+saliente y de reenvío, y las reglas de la salida detallada. Las entradas
+identificadas como **Sistema/Por defecto** están protegidas en la lista. Las
+reglas que la ventana puede quitar con seguridad requieren confirmación.
+Las lecturas se
+realizan sin privilegios cuando el sistema lo permite y los cambios solicitan
+autorización mediante `pkexec` dentro de una unidad transitoria de systemd de
+usuario (`systemd-run`) con listas de argumentos validadas y sin intérprete de
+shell, conservando `NoNewPrivileges=yes` en el shell. Si falta un agente de polkit
+en la sesión, puedes reintentar con autenticación en una terminal flotante. Si no se
+detecta ningún cortafuegos compatible, la ventana muestra un aviso y sugiere el
+comando para ejecutarlo manualmente en una terminal flotante sin instalar paquetes
+por su cuenta.
 Los módulos `about` y `settings` ya no existen en la
 barra: se eliminan de la lista de módulos y de las configuraciones existentes.
 
@@ -137,11 +222,26 @@ Energía ofrece Bloquear, Suspender, Hibernar, Cerrar sesión, Reiniciar y
 Apagar. El menú consulta `CanHibernate` de logind cada vez que se abre.
 Hibernar permanece visible. Si logind no lo permite, selecciona la fila
 atenuada para ver qué revisar. Cada control queda deshabilitado si falta su herramienta.
-**Bloquear** ejecuta `swaylock -f` en una unidad transitoria de systemd de
-usuario. Usa `pgrep` para detectar si ya está activo. Si falta una herramienta,
-selecciona la fila atenuada para ver el motivo. Fondos y el instalador gestionan
-el listener de swayidle que arranca con Sway y responde a las solicitudes de
-bloqueo de logind. Las demás acciones muestran Confirmar y Cancelar
+**Bloquear** activa la pantalla de bloqueo nativa de swayshell en Quickshell
+(`WlSessionLock` mediante el protocolo `ext-session-lock`): muestra en cada
+pantalla el fondo actual desenfocado y ligeramente oscurecido, con una única caja
+centrada del tema para escribir la contraseña en la pantalla activa. El shell
+conserva `NoNewPrivileges=yes`; la clave se verifica en un ayudante aparte de una
+unidad transitoria del gestor de usuario (`systemd-run` + `unix_chkpwd`, solo
+cuentas locales `pam_unix`), enviando la contraseña únicamente por `stdin` y
+aplicando una pausa de 2 segundos tras cada intento fallido. También puede
+invocarse por IPC mediante `swayshellctl lock` o
+`quickshell ipc -p …/shell/shell.qml call swayshell lock`; `swayshellctl lock`
+verifica `isLocked` tras un breve retardo y, si el shell no está disponible o Sway
+rechaza `WlSessionLock`, recurre a `swaylock -f` en una unidad transitoria de
+systemd de usuario (usando `pgrep` para detectar si ya está activo). Si el shell
+cae o se reinicia mientras la sesión está bloqueada, Sway mantiene el bloqueo y el
+nuevo shell detecta el marcador de sesión en `$XDG_RUNTIME_DIR` para volver a
+mostrarlo automáticamente (y, si el servicio está detenido, puedes ejecutar
+`swayshellctl lock` desde una TTY con `WAYLAND_DISPLAY` y `SWAYSOCK`). Si falta
+tanto el shell como la alternativa, selecciona la fila atenuada para ver el
+motivo. Fondos y el instalador gestionan el listener de `swayidle` que arranca con
+Sway e invoca `swayshellctl lock` ante las solicitudes de bloqueo de logind. Las demás acciones muestran Confirmar y Cancelar
 dentro del menú. Cancelar recibe el foco
 inicial. Con Tab o las flechas puedes seleccionar Confirmar y pulsar Intro.
 También puedes hacer clic en Confirmar. La confirmación se acepta desde los
@@ -186,6 +286,19 @@ que activan `power` explícitamente conservan el widget. El antiguo ajuste
   swayshell no puede verificar la configuración. Ambas actualizaciones incluyen
   el kernel cuando el gestor ofrece una versión nueva. Tú decides si continúas
   al confirmar en el terminal.
+- **Herramientas** actualiza en el terminal flotante, con comandos visibles y
+  confirmación, las herramientas instaladas fuera del gestor de paquetes del
+  sistema y omite las que no estén presentes: `mise` (muestra `mise ls` y
+  `mise outdated` y ejecuta `mise self-update --yes` en instalaciones
+  independientes más `mise upgrade`), aplicaciones y runtimes de Flatpak por
+  ámbito (`flatpak update --user -y` / `--system -y`, incluidas Steam, Heroic,
+  LocalSend, Sober y Mensajería), Proton-GE (`flatpak update` sobre su runtime),
+  herramientas CLI de IA instaladas con npm en `~/.local` (`codex`, `opencode`,
+  `pi`, con `--ignore-scripts`), paquetes de AUR en Arch si hay un asistente y paquetes
+  externos instalados, y módulos externos instalados desde Git mediante
+  `swayshellctl module update`. Cada paso usa argumentos fijos sin intérprete de
+  shell. Si no hay ninguna herramienta instalada, el terminal muestra un aviso sin
+  instalar nada automáticamente.
 - **Zona horaria** muestra las zonas devueltas por `timedatectl list-timezones`.
   Usa el buscador para elegir la zona, por ejemplo con `mexico city`. El
   terminal vuelve a comprobar la zona contra la lista del sistema antes de
@@ -209,7 +322,8 @@ o `s` aceptan (`y` en inglés). El fin de entrada o la ausencia de terminal
 declinan la operación. Si el comando necesita autenticarte, `sudo` pide la
 contraseña en el terminal. El terminal se mantiene abierto para que puedas
 leer el resultado. Quickshell y el terminal se ejecutan como tu usuario.
-El instalador avisa si faltan `foot`, `sudo`, `fastfetch` o `fzf`. Las
+El instalador avisa si faltan `foot`, `sudo`, `fastfetch` o `fzf`, y ofrece
+con confirmación `pciutils` (Controladores) y `fwupd` (Firmware). Las
 acciones que cambian paquetes del sistema requieren `sudo` cuando lo usa
 el gestor nativo. La vista detallada de
 información del sistema usa `foot` y `fastfetch` cuando están disponibles.
@@ -221,11 +335,18 @@ de Sway.
 
 ## Instalar y Eliminar
 
-Cada acción disponible abre el terminal flotante `foot`. Intro en el selector muestra
-la acción, el equipo, el origen y el comando exacto. Confirma con Intro
-en la pregunta `[S/n]`. En las listas de paquetes, Tab marca varios
-resultados y las flechas cambian la selección y su vista previa. Esc cancela.
+Paquetes y Flatpak abren una ventana de catálogo con buscador. Al pulsar
+**Instalar**, el terminal flotante `foot` muestra la acción, el equipo, el origen
+y el comando exacto antes de pedir confirmación. En Paquetes puedes seleccionar
+varios resultados. Los selectores de terminal de Eliminar admiten Tab para
+marcar varios paquetes, flechas para cambiar de selección y Esc para cancelar.
 Dentro del menú, Esc, Retroceso y el botón Atrás del ratón suben un nivel.
+
+**Eliminar** sigue el orden de **Instalar**. Las secciones son Paquetes, Web
+apps, Flatpak, AUR (solo en Arch), Mensajería, Gaming, Compatibilidad, AI y
+Desarrollo (que incluye LocalSend). Módulos aparece al final de Eliminar. Cada sección
+vacía muestra **Nada que eliminar**. Al elegir un elemento instalado, el
+terminal flotante muestra el comando y pide confirmación antes de ejecutarlo.
 
 - **Paquetes** usa `dnf5 list --available` en Fedora y `pacman -Slq` en Arch
   para instalar desde repositorios oficiales estables habilitados y
@@ -242,12 +363,15 @@ Dentro del menú, Esc, Retroceso y el botón Atrás del ratón suben un nivel.
   Stow o chezmoi. Admite escritura para tu grupo principal, por ejemplo con
   permisos 0775, y rechaza escritura para otros usuarios.
   Si falta un navegador compatible, el terminal ofrece instalar Chromium.
+  Al confirmar la instalación, intenta guardar el favicon HTTPS del sitio en
+  el directorio del lanzador. Si no puede obtenerlo, usa un icono genérico del
+  tema. Las aplicaciones de escritorio usan su icono local original.
   El terminal distingue un nombre no válido, una URL no válida y una URL
   que ya tiene acceso. Eliminar ofrece los accesos de swayshell con la clave
   `X-Swayshell-WebApp=true` y pide confirmación.
 - **Flatpak** usa primero el remoto Flathub del usuario y luego el del sistema.
   Si falta Flatpak o el remoto, el terminal flotante ofrece prepararlos para
-  tu usuario. Vuelve a abrir el menú para ver el catálogo, que muestra el
+  tu usuario. Pulsa **Actualizar** en la ventana para ver el catálogo, que muestra el
   nombre y un resumen de cada aplicación. Selecciona una aplicación y pulsa
   **Instalar**. El terminal muestra el identificador y el origen al pedir
   confirmación.
@@ -257,13 +381,37 @@ Dentro del menú, Esc, Retroceso y el botón Atrás del ratón suben un nivel.
   preparar `yay` si falta un asistente. Antes de confirmar, avisa de que el
   helper compila un PKGBUILD de terceros e invoca `sudo` internamente.
   El terminal distingue una consulta no válida, un fallo del helper y una
-  búsqueda sin resultados. Los paquetes
-  de AUR instalados aparecen en el inventario de Paquetes de Arch.
+  búsqueda sin resultados. **Eliminar → AUR** lista los paquetes instalados
+  ajenos a los repositorios sincronizados, incluidos los de AUR, y aplica
+  las mismas protecciones que Paquetes.
 - **Mensajería** abre un submenú con las aplicaciones disponibles.
   Telegram, Signal y Element requieren Flatpak. WhatsApp, como web app no
-  oficial, requiere Chromium, Chrome o Brave. El terminal ofrece instalar las
-  dependencias que falten y comprueba si
-  la aplicación seleccionada está instalada antes de ofrecer eliminarla.
+  oficial, requiere Chromium, Chrome o Brave. Cada entrada muestra el icono
+  oficial de la aplicación instalada (`.desktop` o caché local de Flatpak) y, si
+  aún no está instalada, obtiene una única vez su favicon HTTPS oficial desde
+  `telegram.org`, `signal.org`, `element.io` o `web.whatsapp.com` al abrir el
+  submenú por primera vez, guardándolo en la caché del usuario. El terminal
+  ofrece instalar las dependencias que falten y comprueba si la aplicación
+  seleccionada está instalada antes de ofrecer eliminarla.
+- **Instalar → Desarrollo → LocalSend** (ya no está suelto en la raíz de
+  Instalar) abre la ventana
+  Flatpak para instalar LocalSend (`org.localsend.localsend_app`) desde Flathub
+  y enviar archivos por la red local. Usa el icono de la aplicación instalada
+  (`.desktop`), el de la caché local de Flatpak o el favicon HTTPS oficial en
+  caché (`localsend.org`). Añadir
+  Flathub e instalar LocalSend requieren confirmación en el terminal flotante
+  con el comando visible. LocalSend necesita el puerto `53317` TCP/UDP en la red
+  local. La entrada, la ventana y el terminal muestran una nota sobre el puerto.
+  Puedes gestionar el puerto manualmente desde el acceso a **Sistema → Firewall**
+  en la ventana, cuando está disponible. **Eliminar → Desarrollo → LocalSend** comprueba la
+  instalación de Flatpak para tu usuario o para el sistema, muestra el comando de
+  desinstalación y pide confirmación antes de quitarla.
+- **Eliminar → AI** desinstala en el terminal flotante las herramientas CLI de
+  IA compatibles instaladas con npm en `~/.local`, mostrando el
+  comando completo (`npm uninstall -g --ignore-scripts`) y pidiendo confirmación
+  antes de quitarlas.
+- **Eliminar → Desarrollo → mise** desinstala el paquete del sistema con
+  confirmación. El comando conserva las dependencias que deja de necesitar.
 - **Eliminar → Módulos** desactiva los módulos integrados que se pueden quitar
   y archiva los módulos de usuario en un directorio privado junto a sus archivos.
   El terminal muestra la ubicación del archivo para poder recuperarlo. Los
@@ -274,14 +422,35 @@ Instalar usa los orígenes configurados y los helpers instalados.
 
 ### Aplicaciones predeterminadas
 
-En **Sistema → Aplicaciones predeterminadas** puedes elegir un editor de texto,
-un visor de imágenes o un reproductor de vídeo. El menú ofrece instalar Mousepad,
-imv o mpv si faltan y registra los tipos compatibles con `xdg-mime`. Mousepad es
-un editor GTK ligero, imv abre imágenes en Wayland y mpv reproduce vídeo.
-El instalador los ofrece como paquetes opcionales y conserva las asociaciones
-que ya estén configuradas para el usuario.
+En **Sistema → Predeterminadas** puedes elegir el navegador, el gestor de
+archivos, el terminal, el editor de texto, el visor de imágenes y el
+reproductor de vídeo. Cada fila muestra el icono fijo de su función. El submenú
+marca la aplicación predeterminada entre las opciones compatibles. Para Imágenes,
+Vídeo, Editor y Archivos se comprueban las categorías y los tipos MIME de las
+aplicaciones instaladas y se excluyen los navegadores. Imágenes requiere un
+visor gráfico compatible con PNG o JPEG. El menú ofrece instalar Mousepad, imv
+o mpv si faltan y registra los tipos compatibles con `xdg-mime`. Mousepad es un
+editor GTK ligero, imv abre imágenes
+en Wayland y mpv reproduce vídeo. El instalador los ofrece como paquetes
+opcionales y conserva las asociaciones existentes cuando corresponden a una
+aplicación compatible con la función.
 
-### Instalar → IA
+### Instalar → Desarrollo
+
+**mise** es una dependencia. Si falta, `scripts/install.sh` ofrece instalarla
+en una terminal flotante cuando hay una sesión de Sway. Si ejecutaste el
+instalador fuera de Sway, el primer inicio que lo necesite presenta la oferta.
+Puedes repetirla desde **Instalar → Desarrollo → mise**.
+
+En Arch, el gestor instala el paquete firmado del repositorio Extra.
+[Paquete oficial de Arch](https://archlinux.org/packages/extra/x86_64/mise/).
+En Fedora 43 o posterior, el terminal pide confirmación para habilitar el
+COPR del mantenedor y para instalar su paquete. El menú excluye ese COPR de
+las operaciones de actualización del sistema y de Mesa. El proyecto también
+publica `mise.run` para instalaciones manuales.
+[Guía de instalación de mise](https://mise.jdx.dev/installing-mise.html#dnf).
+
+### Instalar → AI
 
 Las entradas disponibles abren el terminal flotante y preguntan «¿Instalar
 …? [S/n]». Intro, `s`, `si`, `sí`, `y` y `yes` confirman. Cualquier otra
@@ -289,8 +458,8 @@ respuesta o el fin de la entrada cancelan la operación. El terminal muestra
 el resultado y, al completar o fallar, espera
 a que pulses Intro para cerrar.
 
-- Google (Antigravity), Claude y Grok ejecutan sus instaladores oficiales como
-  tu usuario. [Antigravity](https://antigravity.google/cli/install.sh) · [Claude Code](https://code.claude.com/docs/en/overview) · [Grok Build](https://docs.grok.com/build/overview)
+- Antigravity, Claude y Grok ejecutan sus instaladores oficiales como tu
+  usuario. [Claude Code](https://code.claude.com/docs/en/overview) · [Grok Build](https://docs.grok.com/build/overview)
 - Codex usa npm con el prefijo de usuario `~/.local`, incluye las dependencias
   opcionales de cada plataforma y omite los scripts de instalación con
   `--ignore-scripts`. [Codex CLI](https://openai.com/codex/)
@@ -302,10 +471,68 @@ a que pulses Intro para cerrar.
   disponible, pide confirmación y solicita permisos con `sudo`. La descarga se
   elimina al terminar. La opción aparece en sistemas y arquitecturas compatibles.
   [ChatGPT para Linux](https://learn.chatgpt.com/docs/linux/linux-app)
+- OpenCode usa npm con el prefijo de usuario `~/.local` (`opencode-ai`), incluye
+  las dependencias opcionales de cada plataforma y omite los scripts de
+  instalación con `--ignore-scripts`. [OpenCode](https://opencode.ai/)
+- Pi usa npm con el prefijo de usuario `~/.local`
+  (`@earendil-works/pi-coding-agent`), incluye las dependencias opcionales de
+  cada plataforma y omite los scripts de instalación con `--ignore-scripts`.
+  [Pi](https://pi.dev/)
 
 Si el comando de una entrada está en el `PATH` o en `~/.local/bin`, el menú
-indica **Instalado**. El grupo usa un icono de robot y cada herramienta usa
-una letra como identificador visual.
+indica **Instalado**. El grupo usa un icono de robot y cada entrada muestra el
+icono oficial de la aplicación instalada o, si falta, el icono empaquetado en
+`shell/icons/web/<id>.svg|png` (ver «Iconos empaquetados»). Solo si una entrada
+aún no tiene icono empaquetado se recurre al favicon en caché descrito abajo.
+
+### Iconos empaquetados
+
+Los iconos de las entradas web (IA, Mensajería, Gaming, etc.) se guardan en el
+repositorio, en `shell/icons/web/<id>.svg` o `<id>.png`, y swayshell los usa
+siempre desde local, sin red ni caché. Se prefiere SVG; un PNG debe medir al
+menos 64 px por lado (se recomienda 128 px o más, máximo 512 px). Los favicons
+de 16 o 32 px se rechazan: no se empaquetan ni se cargan. Para
+(re)generarlos con la mejor resolución disponible, ejecuta
+`python3 scripts/bundle-icons.py [id…]` con red; el script usa el `curl` del
+sistema, conserva el icono de mayor resolución y no sobrescribe uno bueno con uno
+peor. Las pruebas fallan si algún icono empaquetado es un PNG menor de 64 px.
+
+Los iconos de aplicaciones conocidas del sistema (Archivos, Mousepad, mpv, foot,
+imv, btop, Chromium y los genéricos del tema) están en `shell/icons/system/`, con
+créditos y licencias en `shell/icons/CREDITS` y `shell/icons/licenses/`.
+`shell/core/SystemIcons.js` asigna cada id o nombre de icono a su archivo, y el
+singleton `PackagedIcons` resuelve el icono en este orden: primero el empaquetado;
+después, en el orden de la lista, las fuentes `file:///` y los nombres del tema del
+sistema; y al final el genérico empaquetado (`application-x-executable`). En el
+lanzador de Aplicaciones el tema va primero, porque son apps del usuario. Sin icono empaquetado quedan fastfetch y Firefox
+(usan el tema del sistema) y los glifos de la fuente de `Icons.qml`. Las pruebas
+`tests/unit/test_packaged_icons.py` y `tests/unit/packaged_icons.test.js` fallan
+si falta un archivo, si un icono no está acreditado o si el resolver usa red o caché.
+
+### Iconos y favicons en caché
+
+Las entradas de aplicaciones y servicios del menú suelen dar prioridad al
+icono local (`.desktop`, tema de iconos o caché local de Flatpak). Para obtener
+iconos web al abrir un grupo, swayshell usa el `curl` del sistema y consulta los
+enlaces de icono y el manifiesto de la página por HTTPS y en el mismo origen.
+El límite es de 512 KiB por página o manifiesto y 256 KiB por imagen PNG, ICO o
+SVG. Los PNG admiten hasta 512 × 512 píxeles. Los iconos se guardan en
+`${XDG_CACHE_HOME:-$HOME/.cache}/swayshell/webicons`. Las aperturas posteriores
+reutilizan la caché. Si falla la descarga, se muestra el icono de respaldo.
+
+**Corsair Hub** da prioridad al icono a color del manifiesto de su propia página.
+Elige el mayor icono con propósito `any` que respete los límites. Si solo están
+disponibles los iconos de la página en blanco y negro, utiliza el que contraste
+con el tema.
+
+La caché conserva las variantes clara y oscura cuando se ofrecen y expone el tono
+en el JSON. Los favicons monocromos y los glifos, incluido **Actualizar →
+Herramientas**, usan el color de texto del tema. Los iconos a color conservan su
+paleta original. Para las entradas sin icono empaquetado, además de Gaming, AI y Mensajería, se consultan
+solo una vez por grupo: `flathub.org` y `aur.archlinux.org`
+comparten el grupo de Instalar y Eliminar. Desarrollo consulta `mise.jdx.dev`
+y `localsend.org`. Los otros grupos consultan
+`www.winehq.org` (Compatibilidad) y `www.mesa3d.org` (Controladores).
 
 ## Apariencia de Thunar
 
@@ -340,13 +567,52 @@ iniciar pueden necesitar que las vuelvas a abrir.
   confirmar en el terminal flotante para usar el script oficial de `lutris.net`
   con el instalador oficial de Blizzard. Si falta Lutris, la entrada permanece
   visible atenuada e indica cómo instalarlo.
-- **Proton-GE (Steam)** está disponible en Gaming y en Compatibilidad. El
+- **Proton-GE (Steam)** está disponible en **Instalar → Compatibilidad**. El
   terminal ofrece instalar Steam y preparar Flathub si hacen falta. El
   complemento se instala en el mismo ámbito de Flatpak que Steam. El terminal
   identifica la compilación comunitaria y pide una confirmación adicional.
-- **Instalar → Compatibilidad** agrupa dos entradas:
-  **Programa de Windows** y **Proton-GE (Steam)**. Para un programa de Windows,
-  el terminal ofrece instalar Wine y el selector si faltan. Elige un `.exe`
-  o un `.msi`, revisa el comando y confirma con Intro.
-- **Eliminar → Gaming** enumera Steam, Lutris y Proton-GE instalados por las
-  vías del menú y pide confirmación antes de quitar el elemento elegido.
+- **Corsair Hub** abre [Corsair Web Hub](https://help.corsair.com/hc/en-us/articles/41336737122961-Corsair-Web-Hub)
+  en Chromium o un navegador compatible. Solo funciona con los modelos recientes
+  de la lista de Corsair. En Linux, el terminal muestra la regla udev antes de
+  pedir confirmación y autorización mediante `pkexec`. La regla limita el
+  acceso WebHID a la sesión local activa para dispositivos HID de Corsair
+  (`1b1c`, `TAG+="uaccess"`). Al añadir el acceso, recarga las reglas y
+  reevalúa los dispositivos Corsair conectados.
+- **Xbox Cloud Gaming** y **NVIDIA GeForce NOW** crean accesos de Chromium a
+  [Xbox Cloud Gaming](https://www.xbox.com/play) y [GeForce NOW](https://play.geforcenow.com).
+  El terminal flotante muestra el comando y pide confirmación antes de crear el
+  acceso local. La entrada muestra una nota sobre la compatibilidad con
+  Linux y el navegador. Chromium usa sus cabeceras y su agente de usuario habituales.
+- **Epic Games (Heroic)** abre la ventana Flatpak para instalar Heroic Games
+  Launcher (`com.heroicgameslauncher.hgl`). Epic Games carece de cliente para
+  Linux y Heroic permite acceder a su catálogo. La ventana usa el icono local
+  de Flatpak o el favicon oficial en caché cuando está disponible.
+  Añadir Flathub e instalar Heroic requieren confirmación en el terminal flotante.
+- **Roblox (Sober)** instala `org.vinegarhq.Sober` desde Flathub. Sober es un
+  cliente no oficial de terceros para Roblox en Linux. La entrada usa el icono
+  de la aplicación instalada, de la caché local de Flathub o el favicon oficial
+  en caché cuando está disponible.
+  El terminal flotante muestra el aviso y el comando de instalación antes de
+  pedir confirmación. Si falta Flathub, configúralo desde **Instalar**.
+- **Iconos en Gaming**: los iconos de los juegos siguen la resolución descrita
+  en [Iconos y favicons en caché](#iconos-y-favicons-en-caché).
+- **Instalar → Compatibilidad → Abrir .exe o .msi** abre un terminal flotante.
+  Si faltan `umu-launcher`, el selector `fzf` o las herramientas de miniaturas,
+  el terminal muestra el comando de instalación y pide confirmación. Elige un
+  archivo, revisa el comando y confirma para ejecutarlo con `umu-run` y GE-Proton.
+- **Sistema → Predeterminadas → Abrir .exe y .msi con Proton por defecto**
+  registra el mismo lanzador para abrir estos archivos con doble clic. El terminal
+  muestra los manejadores vigentes antes de confirmar el cambio. **Quitar la
+  asociación de .exe y .msi con Proton** retira el registro y deja disponibles
+  los manejadores anteriores.
+- Ambos accesos usan por defecto el prefijo `~/.local/share/umu/default`, el
+  identificador `umu-default` y GE-Proton. Las variables `WINEPREFIX`, `GAMEID`
+  y `PROTONPATH` permiten elegir valores distintos. Los últimos 30 registros
+  privados están en `${XDG_CACHE_HOME:-$HOME/.cache}/swayshell-exe/` y `latest.log`
+  apunta al más reciente.
+- **Eliminar → Gaming** muestra los juegos, lanzadores y accesos web instalados
+  que el menú puede quitar. El terminal permite elegir el ámbito cuando hay
+  más de una instalación.
+- **Eliminar → Compatibilidad** permite quitar el complemento Proton-GE, el
+  registro local de miniaturas de `.exe` y el paquete `umu-launcher` cuando
+  están instalados. Cada acción tiene su propia confirmación.

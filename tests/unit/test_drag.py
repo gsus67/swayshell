@@ -35,9 +35,12 @@ TestCase {
         property var calls: []
         property var sourceItem: null
         property bool suppressClick: false
-        function press(id, item, point) { sourceItem = item; calls.push([id, item === source, point.x]); }
+        function press(id, item, point, wholeGroup) {
+            sourceItem = item;
+            calls.push([id, item === (wholeGroup ? pill : source), point.x, wholeGroup]);
+        }
         function move(point) { calls.push(point.x); suppressClick = true; }
-        function release() { sourceItem = null; calls.push("release"); }
+        function release(point) { sourceItem = null; calls.push(["release", point.x]); }
         function cancel(grabLost) { sourceItem = null; calls.push("cancel"); }
         function reset() { sourceItem = null; }
     }
@@ -49,6 +52,16 @@ TestCase {
         Core.DragSource { controller: dragController; moduleId: "clock" }
     }
 
+    Item {
+        id: pill
+        x: 90; width: 60; height: 40
+        Item {
+            id: handle
+            width: 8; height: pill.height
+            Core.DragSource { controller: dragController; moduleId: "audio"; groupItem: pill }
+        }
+    }
+
     function test_click_and_drag() {
         mouseClick(source, 10, 10, Qt.LeftButton);
         compare(dragController.calls, []);
@@ -58,12 +71,20 @@ TestCase {
         mousePress(source, 10, 10, Qt.LeftButton);
         mouseMove(test, 53, 10, 0, Qt.LeftButton);
         mouseMove(test, 115, 10, 0, Qt.LeftButton);
-        mouseRelease(test, 115, 10, Qt.LeftButton);
-        compare(dragController.calls[0], ["clock", true, 30]);
+        mouseRelease(test, 125, 10, Qt.LeftButton);
+        compare(dragController.calls[0], ["clock", true, 30, false]);
         verify(dragController.calls.includes(53));
         verify(dragController.calls.includes(115));
-        compare(dragController.calls[dragController.calls.length - 1], "release");
+        compare(dragController.calls[dragController.calls.length - 1], ["release", 125]);
         compare(taps, 1);
+    }
+
+    function test_pill_handle_drags_the_whole_rectangle() {
+        mousePress(handle, 4, 10, Qt.LeftButton);
+        mouseMove(test, 110, 10, 0, Qt.LeftButton);
+        mouseRelease(test, 155, 10, Qt.LeftButton);
+        compare(dragController.calls[0], ["audio", true, 94, true]);
+        compare(dragController.calls[dragController.calls.length - 1], ["release", 155]);
     }
 
     function test_disabled_handler_leaves_taps_alone() {
@@ -102,6 +123,7 @@ ShellRoot {
     component Host: Rectangle {
         property var entry
         property bool wanted: true
+        property Item dragIsland
         implicitWidth: 40
         width: implicitWidth; height: 22; color: "red"
     }
@@ -115,9 +137,12 @@ ShellRoot {
     Item {
         id: stage
         width: 600; height: 26
-        Host { id: clockHost; entry: ({id: "clock"}); x: 0 }
-        Host { id: audioHost; entry: ({id: "audio"}); x: 250 }
-        Host { id: cpuHost; entry: ({id: "cpu"}); x: 300 }
+        Item { id: leftPill; x: 0; width: 48 }
+        Item { id: firstPill; x: 246; width: 48 }
+        Item { id: secondPill; x: 296; width: 48 }
+        Host { id: clockHost; entry: ({id: "clock"}); x: 0; dragIsland: leftPill }
+        Host { id: audioHost; entry: ({id: "audio"}); x: 250; dragIsland: firstPill }
+        Host { id: cpuHost; entry: ({id: "cpu"}); x: 300; dragIsland: secondPill }
         Stub { id: leftStub; width: 40; list: [clockHost] }
         Stub { id: centerStub; x: 250; width: 90; list: [audioHost, cpuHost] }
         Stub { id: rightStub; x: stage.width }
@@ -195,12 +220,15 @@ ShellRoot {
         onTriggered: {
             const log = root.log;
             log.destroyed = [drag.phase, drag.suppressClick, root.moves.length];
-            // A real drop between audio and cpu.
+            // Hover inside a pill, then release in the gap between two pills.
+            Theme.barStyle = "gotas";
+            root.runtime = {bar: root.runtime.bar, layout: {left: [["clock"]], center: [["audio"], ["cpu"]], right: []},
+                modules: root.runtime.modules};
             drag.press("clock", clockHost, Qt.point(10, 10));
             drag.move(Qt.point(120, 10));
             drag.move(Qt.point(310, 10));
             log.dropTarget = drag.target;
-            drag.release();
+            drag.release(Qt.point(295, 10));
             log.dropMoves = root.moves;
             log.afterPhase = drag.phase;
             console.log("RESULT " + JSON.stringify(log));
@@ -256,13 +284,14 @@ class BarDragTests(unittest.TestCase):
             core = base / "shell/core"
             core.mkdir(parents=True)
             (base / "bin").mkdir()
-            for name in ("BarDrag.qml", "DragModel.js", "DragSource.qml", "I18n.qml",
+            for name in ("BarDrag.qml", "DragModel.js", "DragSource.qml", "I18n.qml", "Icons.qml",
                          "Resolved.js", "Theme.qml"):
                 shutil.copy(ROOT / "shell/core" / name, core / name)
             (base / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (base / "shell/ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
             (core / "qmldir").write_text(
                 "module qs.core\nsingleton Theme 1.0 Theme.qml\nBarDrag 1.0 BarDrag.qml\n"
-                "singleton I18n 1.0 I18n.qml\nDragSource 1.0 DragSource.qml\n")
+                "singleton I18n 1.0 I18n.qml\nsingleton Icons 1.0 Icons.qml\nDragSource 1.0 DragSource.qml\n")
             (base / "shell/shell.qml").write_text(QML, encoding="utf-8")
             recorder = base / "bin/swayshellctl"
             recorder.write_text(RECORDER, encoding="utf-8")
@@ -300,7 +329,9 @@ class BarDragTests(unittest.TestCase):
             self.assertEqual(actual["beforeDestruction"], "dragging")
             self.assertEqual(actual["destroyed"], ["idle", False, 0])
             self.assertEqual(actual["dropTarget"]["anchor"], "cpu")
-            self.assertEqual(actual["dropMoves"], [["move", "clock", "center", "--before", "cpu"]])
+            self.assertFalse(actual["dropTarget"]["newIsland"])
+            expected = ["move", "clock", "center", "--before", "cpu", "--new-island"]
+            self.assertEqual(actual["dropMoves"], [expected])
             self.assertEqual(actual["afterPhase"], "idle")
             self.assertIn("SAVE_ERROR true", output)
             self.assertIn("swayshell: move terminó con código 1", output)
@@ -308,8 +339,7 @@ class BarDragTests(unittest.TestCase):
             recorded = base / "bin/arguments.txt"
             while not recorded.exists() and time.monotonic() < deadline:
                 time.sleep(0.05)
-            self.assertEqual(recorded.read_text().split("\n")[:-1],
-                             ["move", "clock", "center", "--before", "cpu"])
+            self.assertEqual(recorded.read_text().splitlines(), expected)
 
 
 if __name__ == "__main__":

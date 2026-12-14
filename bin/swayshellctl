@@ -24,16 +24,17 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell.config import (
     APPEARANCE_KEYS, ConfigError, DEFAULT_THEME, MAX_ORDER, SECTIONS, atomic_bytes, atomic_json,
-    change_appearance, configured_language, discover_themes, identifier, load_json, load_theme,
+    canonical_theme_name, change_appearance, configured_language, discover_themes, identifier, load_json, load_theme,
     load_theme_strict, migrate_config, remove_module_references, retire_bar_modules, sync_directory,
-    validate_config, valid_theme_name, xdg_dir,
+    validate_config, validate_layout, valid_theme_name, xdg_dir,
 )
 from swayshell.i18n import LANGUAGES, argparse_messages, confirm, t, using_language
 from swayshell.manifest import (
     MODULE_SOURCE_FILE, clone_module, discover, install_module_tree, plain_text,
-    read_module_source, validate_module_source,
+    read_module_source, setting_value, validate_module_source,
 )
 from swayshell.resolve import module_layout, resolve
+from swayshell.wallpapers import WallpaperError, lock_session
 
 
 TRANSACTION_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
@@ -172,10 +173,13 @@ def valid_runtime(path, modules_dir):
             raise ConfigError(t("cli.runtime_structure"))
         if retire_bar_modules(data) is not data:
             return False
+        if not {"panels", "font"} <= data.keys():
+            return False
         bar = data["bar"]
         if not {"height", "margin", "position"} <= bar.keys():
             raise ConfigError(t("cli.runtime_fields"))
-        config = {"version": data.get("version"), "lang": data.get("lang"), "bar": bar, "layout": data["layout"]}
+        config = {"version": data.get("version"), "lang": data.get("lang"), "bar": bar,
+                  "layout": data["layout"], "panels": data["panels"], "font": data["font"]}
         theme_obj = {}
         if "themeSource" in data and data["themeSource"] != "":
             theme_obj["source"] = data["themeSource"]
@@ -306,13 +310,31 @@ def _peek_theme(raw, defaults, config_dir):
     if not valid_theme_name(name):
         return None, None
     try:
-        return load_theme_strict(name, config_dir), name
+        return load_theme_strict(name, config_dir), canonical_theme_name(name)
     except ConfigError:
         return None, None
 
 
+def parse_setting_cli_value(label, rule, raw_value):
+    kind = rule["type"]
+    if kind == "bool":
+        if raw_value == "true":
+            return True
+        if raw_value == "false":
+            return False
+        raise ConfigError(t("manifest.setting_type", label=label))
+    if kind == "int":
+        if not isinstance(raw_value, str) or not (
+            raw_value.isdigit() or (raw_value.startswith("-") and raw_value[1:].isdigit())
+        ):
+            raise ConfigError(t("manifest.setting_type", label=label))
+        return int(raw_value)
+    return raw_value
+
+
 def configuration(raw, defaults, config_dir, action, module_id=None, move=None, *,
-                  safe=False, lang=None, appearance=(), toggles=()):
+                  safe=False, lang=None, appearance=(), toggles=(), module_settings=(),
+                  layout_edit=None, list_settings=False):
     # Preserve the original defaults for settings omitted by existing files.
     defaults = {
         **defaults,
@@ -329,7 +351,7 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
     explicit_theme = None
     for key, value in appearance:
         if key == "theme":
-            explicit_theme = value
+            explicit_theme = canonical_theme_name(value)
     if explicit_theme is not None:
         theme_data = load_theme_strict(explicit_theme, config_dir)
         active_theme = explicit_theme
@@ -344,6 +366,17 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
     validated = validate_config(raw, effective_defaults, named_accents=named_accents)
     if appearance:
         changed = change_appearance(raw, appearance, named_accents=named_accents)
+    if layout_edit is not None:
+        current, _ = module_layout(validated, modules, errors, edit_groups=True)
+        expected, layout = layout_edit
+        if current != expected:
+            raise ConfigError(t("cli.bar_layout_stale"))
+        members = {key for groups in layout.values() for group in groups for key in group}
+        known = {key for groups in current.values() for group in groups for key in group}
+        if members != known:
+            raise ConfigError(t("cli.bar_layout_members"))
+        changed = persist_layout(raw, layout)
+        changed.get("bar", {}).pop("groups", None)
     if module_id is not None:
         requested_ids = [module_id] if isinstance(module_id, str) else module_id
         if action == "move":
@@ -365,6 +398,29 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
             if value not in modules:
                 raise ConfigError(f'{value}: {errors.get(value, t("resolve.unknown_module"))}')
             changed.setdefault("modules", {}).setdefault(value, {})["enabled"] = enabled
+    if module_settings:
+        if changed is None:
+            changed = deepcopy(raw)
+        changed.setdefault("version", 1)
+        for target_id, key, raw_value in module_settings:
+            identifier(target_id)
+            identifier(key)
+            if target_id not in modules:
+                raise ConfigError(f'{target_id}: {errors.get(target_id, t("resolve.unknown_module"))}')
+            rules = modules[target_id]["settings"]
+            if key not in rules:
+                raise ConfigError(t("resolve.unknown_setting", module_id=target_id))
+            rule = rules[key]
+            parsed = parse_setting_cli_value(f"{target_id}.{key}", rule, raw_value)
+            setting_value(f"{target_id}.{key}", rule, parsed)
+            module_entry = changed.setdefault("modules", {}).setdefault(target_id, {})
+            settings_map = module_entry.get("settings")
+            if settings_map is None:
+                settings_map = {}
+                module_entry["settings"] = settings_map
+            elif not isinstance(settings_map, dict):
+                raise ConfigError(t("resolve.settings_object", module_id=target_id))
+            settings_map[key] = parsed
     if changed is not None:
         validated = validate_config(changed, effective_defaults, named_accents=named_accents)
     theme_cfg = validated["theme"]
@@ -381,25 +437,52 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
     runtime, report = resolve(validated, modules, errors, theme_data, package_installed)
     runtime["themeSource"] = source
     runtime["themeName"] = active_theme
+    if list_settings:
+        runtime["barLayout"], _ = module_layout(validated, modules, errors, edit_groups=True)
     return runtime, report, changed
 
 
+def persist_layout(raw, layout):
+    changed = deepcopy(raw)
+    changed["version"] = 1
+    changed["layout"] = deepcopy(layout)
+    for section in SECTIONS:
+        changed.get("bar", {}).pop(section, None)
+    overrides = changed.get("modules", {})
+    for key, entry in list(overrides.items()):
+        entry.pop("section", None)
+        entry.pop("order", None)
+        if not entry:
+            del overrides[key]
+    if not overrides:
+        changed.pop("modules", None)
+    return changed
+
+
 def move_module(raw, validated, modules, errors, module_id, section, before=None, after=None,
-                index=None, new_island=False, defaults=None):
+                index=None, new_island=False, defaults=None, whole_group=False):
     """Return a copy of raw where module_id sits in its new place.
 
     The resolved islands are the model: the module joins the island of its
     reference (or of the module before --index) unless --new-island or no
-    placement was requested. Other islands and members keep their order. The
-    result is written as ``layout`` and the module's section/order overrides
-    are dropped, since an override would force a single-module island.
+    placement was requested. --group moves the entire source island intact.
+    Other islands and members keep their order. The result is written as
+    ``layout`` and section/order overrides are dropped, since an override
+    would force a single-module island.
     """
     if section not in SECTIONS:
         raise ConfigError(t("cli.move_section"))
     if sum(value is not None for value in (before, after, index)) > 1:
         raise ConfigError(t("cli.move_options"))
     resolved, known = module_layout(validated, modules, errors)
-    islands = {name: [[key for key in group if key != module_id] for group in resolved[name]]
+    members = [module_id]
+    if whole_group:
+        members = next((group for groups in resolved.values() for group in groups if module_id in group), [])
+        if not members:
+            raise ConfigError(t("resolve.unknown_module"))
+        new_island = True
+    moving = set(members)
+    islands = {name: [[key for key in group if key not in moving] for group in resolved[name]]
                for name in SECTIONS}
     islands = {name: [group for group in groups if group] for name, groups in islands.items()}
     target = islands[section]
@@ -414,16 +497,16 @@ def move_module(raw, validated, modules, errors, module_id, section, before=None
         group = next(number for number, members in enumerate(target) if anchor in members)
         offset = target[group].index(anchor) + (1 if after is not None else 0)
         if new_island:
-            target.insert(group + (1 if after is not None else 0), [module_id])
+            target.insert(group + (1 if after is not None else 0), members)
         else:
             target[group].insert(offset, module_id)
     elif index is not None:
         if type(index) is not int or not 0 <= index <= len(flat):
             raise ConfigError(t("cli.move_index"))
         starts, total = [], 0
-        for members in target:
+        for group_members in target:
             starts.append(total)
-            total += len(members)
+            total += len(group_members)
         if new_island:
             if index in starts:
                 group = starts.index(index)
@@ -431,7 +514,7 @@ def move_module(raw, validated, modules, errors, module_id, section, before=None
                 group = len(target)
             else:
                 raise ConfigError(t("cli.move_island"))
-            target.insert(group, [module_id])
+            target.insert(group, members)
         elif not target:
             target.append([module_id])
         elif index == 0:
@@ -441,34 +524,26 @@ def move_module(raw, validated, modules, errors, module_id, section, before=None
             group = max(number for number, start in enumerate(starts) if start < index)
             target[group].insert(index - starts[group], module_id)
     else:
-        target.append([module_id])
+        target.append(members)
 
     def candidate(layout):
-        changed = deepcopy(raw)
-        changed["layout"] = deepcopy(layout)
+        changed = persist_layout(raw, layout)
         if validated["bar"]["style"] == "gotas" and "groups" in validated["bar"]:
             # Persist the pills shown during a move, including groups for unavailable add-ons.
             groups = [[key for key in group if key not in known] for group in validated["bar"]["groups"]]
             groups = [group for group in groups if group]
             groups.extend(group for section in layout.values() for group in section if len(group) > 1)
             changed.setdefault("bar", {})["groups"] = groups
-        for key in list(changed.get("modules", {})):
-            entry = changed["modules"][key]
-            entry.pop("section", None)
-            entry.pop("order", None)
-            if not entry:
-                del changed["modules"][key]
-        if "modules" in changed and not changed["modules"]:
-            del changed["modules"]
         return changed
 
     expected = deepcopy(islands)
     changed = candidate(islands)
     # Drop modules that were never listed and still resolve to the same place by default.
-    listed = {key for group in (raw.get("layout") or {}).values() for members in group for key in members}
+    explicit = raw.get("layout", {section: raw.get("bar", {}).get(section, []) for section in SECTIONS})
+    listed = {key for group in explicit.values() for members in group for key in members}
     pinned = {key for key, entry in raw.get("modules", {}).items() if "section" in entry or "order" in entry}
     for key in sorted(known, reverse=True):
-        if key in listed or key in pinned or key == module_id:
+        if key in listed or key in pinned or key in moving:
             continue
         trial = {name: [[member for member in group if member != key] for group in groups]
                  for name, groups in islands.items()}
@@ -635,7 +710,8 @@ def module_new(raw_id):
             "defaultEnabled": False, "defaultSection": "right",
         })
         atomic_bytes(target / "Widget.qml", (
-            f'import QtQuick\nimport qs.core\n\nBarModule {{\n    text: "{module_id}"\n}}\n'
+            'import QtQuick\nimport qs.core\n\nBarModule {\n'
+            f'    icon: Icons.glyph("application")\n    tooltip: "{module_id}"\n}}\n'
         ).encode("utf-8"))
         atomic_bytes(target / "README.md", t("cli.module_new_readme", id=module_id).encode("utf-8"))
         validate_module_source(target, bundled_root=ROOT / "shell/modules")
@@ -726,6 +802,10 @@ def parse_args():
     placement.add_argument("--index", type=int)
     move.add_argument("--new-island", action="store_true",
                       help=t("cli.move_help"))
+    move.add_argument("--group", dest="whole_group", action="store_true", help=t("cli.move_group_help"))
+    bar_layout = commands.add_parser("bar-layout", help=t("cli.bar_layout_help"))
+    bar_layout.add_argument("previous")
+    bar_layout.add_argument("next_layout")
     apply = commands.add_parser("apply")
     apply.add_argument(
         "--if-missing", action="store_true",
@@ -735,15 +815,21 @@ def parse_args():
                        default=[], help=t("cli.apply_appearance_help"))
     apply.add_argument("--enable", action="append", default=[], metavar="ID")
     apply.add_argument("--disable", action="append", default=[], metavar="ID")
+    apply.add_argument("--setting", action="append", nargs=3, metavar=("ID", "KEY", "VALUE"),
+                       default=[], help=t("cli.apply_setting_help"))
     setting = commands.add_parser("set", help=t("cli.set_help"))
     setting.add_argument("key", choices=("lang",))
     setting.add_argument("value", choices=LANGUAGES)
     appearance = commands.add_parser("appearance", help=t("cli.appearance_help"))
     appearance.add_argument("key", choices=APPEARANCE_KEYS)
-    appearance.add_argument("value", nargs="?")
+    appearance.add_argument("value", nargs="?", help=t("cli.appearance_transparency_help"))
     for action in ("doctor", "restart"):
         commands.add_parser(action)
     commands.add_parser("files", help=t("cli.files_help"))
+    commands.add_parser("task-manager", help=t("cli.task_manager_help"))
+    commands.add_parser("startmenu", help=t("cli.startmenu_help"))
+    commands.add_parser("exe-saves-startup")
+    commands.add_parser("lock", help=t("cli.lock_help"))
     module = commands.add_parser("module", help=t("cli.module_help"))
     module_commands = module.add_subparsers(dest="module_action", required=True)
     install_cmd = module_commands.add_parser("install", help=t("cli.module_install_help"))
@@ -760,7 +846,7 @@ def parse_args():
     remove_cmd.add_argument("id")
     args = parser.parse_args()
     if args.action == "apply":
-        changes = args.appearance or args.enable or args.disable
+        changes = args.appearance or args.enable or args.disable or args.setting
         if (args.if_missing and changes) or set(args.enable) & set(args.disable):
             apply.error(t("cli.apply_conflict"))
     if args.action == "appearance" and args.value is None and args.key != "theme":
@@ -778,6 +864,11 @@ def main():
 
 
 def execute(args, config_dir):
+    if args.action == "exe-saves-startup":
+        script = ROOT / "shell/modules/startmenu/exe_saves.py"
+        return subprocess.run(  # noqa: S603 - fixed bundled helper, without a shell
+            [sys.executable, "-B", str(script), "startup"], check=False,
+        ).returncode
     if args.action == "module":
         if args.module_action == "validate":
             _, module = validate_module_source(Path(args.source), bundled_root=ROOT / "shell/modules")
@@ -787,19 +878,38 @@ def execute(args, config_dir):
             return module_new(args.id)
 
     executable = shutil.which("quickshell") or shutil.which("qs")
-    if args.action == "files":
-        result = shell_ipc(executable, "open", "thispc", timeout=5)
+    launch_actions = {
+        "files": ("open", "thispc"),
+        "startmenu": ("toggleStartMenu",),
+        "task-manager": ("open", "task-manager"),
+    }
+    if args.action in launch_actions:
+        result = shell_ipc(executable, *launch_actions[args.action], timeout=5)
         if result is None or result.returncode != 0:
-            raise ConfigError(t("cli.files_ipc_failed"))
+            raise ConfigError(t(f"cli.{args.action.replace('-', '_')}_ipc_failed"))
+        return 0
+    if args.action == "lock":
+        try:
+            lock_session()
+        except WallpaperError as error:
+            raise ConfigError(t(str(error))) from error
         return 0
 
-    appearance = toggles = ()
+    appearance = toggles = module_settings = ()
+    layout_edit = None
+    if args.action == "bar-layout":
+        try:
+            layouts = (json.loads(args.previous), json.loads(args.next_layout))
+        except (ValueError, RecursionError) as error:
+            raise ConfigError(t("cli.bar_layout_json")) from error
+        layout_edit = tuple(validate_layout(layout) for layout in layouts)
     list_themes = args.action == "appearance" and args.key == "theme" and args.value is None
     if args.action == "appearance" and not list_themes:
         appearance = [(args.key, args.value)]
     elif args.action == "apply":
         appearance = args.appearance
         toggles = [(value, True) for value in args.enable] + [(value, False) for value in args.disable]
+        module_settings = args.setting
     migrated = migrate_config(config_dir)
     if migrated:
         print(t("cli.config_migrated"), file=sys.stderr)
@@ -843,9 +953,12 @@ def execute(args, config_dir):
         return 0
     if args.action == "list":
         raw = read_optional(config_path, fresh)
-        runtime, report, _ = configuration(raw, defaults, config_dir, "list")
+        runtime, report, _ = configuration(raw, defaults, config_dir, "list", list_settings=args.settings)
         if args.settings:
-            print(json.dumps({"bar": runtime["bar"], "themeSource": runtime["themeSource"],
+            print(json.dumps({"bar": runtime["bar"], "barStyleChoice": raw.get("bar", {}).get("style", "auto"),
+                              "barLayout": runtime["barLayout"],
+                              "panels": runtime["panels"], "font": runtime["font"],
+                              "themeSource": runtime["themeSource"],
                               "themeName": runtime["themeName"], "themes": discover_themes(config_dir),
                               "modules": report}, ensure_ascii=True))
         elif args.json:
@@ -854,8 +967,17 @@ def execute(args, config_dir):
             status_output(report, all_modules=True)
         return 0
 
+    prepare = args.action == "apply" and args.if_missing
+    if prepare and os.environ.get("WAYLAND_DISPLAY") and Path(os.environ.get("SWAYSOCK", "")).is_socket():
+        try:
+            subprocess.run(  # noqa: S603 - fixed local Sway integration helper
+                [sys.executable, str(ROOT / "scripts/sway-autostart.py"), "--window-rules"],
+                check=True, timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError):
+            print(t("cli.sway_window_rules_failed"), file=sys.stderr)
+
     with state_lock(state_dir):
-        prepare = args.action == "apply" and args.if_missing
         state_path = state_dir / "resolved.json"
         if (prepare and not migrated and valid_runtime(state_path, config_dir / "modules")
                 and config_needs_no_retirement(config_path)):
@@ -864,10 +986,11 @@ def execute(args, config_dir):
             runtime, report, changed = configuration(
                 read_optional(config_path, fresh), defaults, config_dir, args.action,
                 getattr(args, "id", None),
-                move={key: getattr(args, key) for key in ("section", "before", "after", "index", "new_island")}
+                move={key: getattr(args, key) for key in
+                      ("section", "before", "after", "index", "new_island", "whole_group")}
                 if args.action == "move" else None,
                 lang=getattr(args, "value", None),
-                appearance=appearance, toggles=toggles,
+                appearance=appearance, toggles=toggles, module_settings=module_settings, layout_edit=layout_edit,
             )
         except ConfigError as error:
             if not prepare:

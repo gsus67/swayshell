@@ -27,11 +27,31 @@ Item {
     readonly property bool available: entries.length > 0
     readonly property int percent: available ? entries[0].percent : 0
     readonly property bool writable: !batteryMode && writerLoader.item !== null && writerLoader.item.exists
+    readonly property bool writing: writerLoader.item?.busy ?? false
+
     function adjust(direction): void {
-        if (!available || !writable) return;
-        if (Date.now() < nextWrite) { messageKey = "brightness.retry"; return; }
-        const args = Model.brightnessArgs(entries[0].name, direction);
-        if (args && !writerLoader.item.run(args)) messageKey = "brightness.start_failed";
+        writeBrightness(direction, false);
+    }
+
+    function change(percent: var): bool {
+        return percent !== service.percent && writeBrightness(percent, true);
+    }
+
+    function writeBrightness(value: var, absolute: bool): bool {
+        if (!available || !writable || writing)
+            return false;
+        const name = entries[0].name;
+        const args = absolute ? Model.brightnessSetArgs(name, value) : Model.brightnessArgs(name, value);
+        if (args === null)
+            return false;
+        if (Date.now() < nextWrite) {
+            messageKey = "brightness.retry";
+            return false;
+        }
+        if (writerLoader.item.run(args))
+            return true;
+        messageKey = "brightness.start_failed";
+        return false;
     }
     Loader {
         id: writerLoader

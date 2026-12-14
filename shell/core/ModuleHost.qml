@@ -20,6 +20,9 @@ Item {
     readonly property bool wanted: failed
                                    || (contractValid && widget.available && widget.implicitWidth > 0)
 
+    readonly property bool showsText: ["clock", "cpu", "memory", "gpu"].includes(entry.id)
+        || (entry.id === "battery" && entry.settings?.["show-percent"] !== false)
+
     visible: wanted
     implicitWidth: failed ? warning.implicitWidth : contractValid ? widget.implicitWidth : 0
     implicitHeight: failed ? warning.implicitHeight : contractValid ? widget.implicitHeight : 0
@@ -30,6 +33,7 @@ Item {
             settings: entry.settings,
             screen: host.screen,
             services: host.services,
+            showText: host.showsText,
             hasPanel: entry.panel !== ""
         });
     }
@@ -64,6 +68,13 @@ Item {
 
     Binding {
         target: loader.item
+        property: "showText"
+        value: host.showsText
+        when: host.contractValid
+    }
+
+    Binding {
+        target: loader.item
         property: "suppressClick"
         value: host.suppressClick
         when: host.contractValid
@@ -86,7 +97,7 @@ Item {
         visible: host.failed
         interactive: false
         urgent: true
-        label: "!"
+        icon: Icons.glyph("warning")
         description: I18n.t("module.load_error", {name: host.entry.name})
     }
 }

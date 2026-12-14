@@ -9,12 +9,17 @@ Slider {
     rightPadding: Theme.spacing
     opacity: enabled ? 1 : Theme.disabledControlOpacity
 
+    HoverHandler {
+        enabled: slider.enabled
+        cursorShape: Qt.PointingHandCursor
+    }
+
     background: Rectangle {
         x: slider.leftPadding
         y: (slider.height - height) / 2
         width: slider.availableWidth
         height: Theme.sliderTrackHeight
-        color: Theme.surfaceGlass
+        color: Theme.controlFill(slider)
         radius: Theme.controlRadius
 
         Rectangle {

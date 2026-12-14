@@ -18,6 +18,7 @@ message() {
             install.missing_dependencies) printf 'Faltan dependencias obligatorias: %s\n' "${2#*=}" ;;
             install.required_prompt) printf '¿Instalar las dependencias obligatorias? [S/n]\n' ;;
             install.package_command) printf 'Comando de instalación:\n' ;;
+            install.package_terminal_title) printf 'Instalar · swayshell\n' ;;
             install.package_manager_missing) printf 'Instala las dependencias desde los repositorios oficiales del sistema.\n' ;;
             install.fedora_key_missing)
                 case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
@@ -127,6 +128,7 @@ available() {
         bluez) has_command bluetoothctl ;;
         python3-gobject-base|glib2) rpm -q -- "$1" >/dev/null 2>&1 ;;
         nightlight) has_command wlsunset || has_command gammastep ;;
+        firewall-cmd) has_command firewall-cmd || has_command ufw || [[ -x /usr/sbin/ufw ]] ;;
         thunar)
             has_command thunar && { { has_command rpm && rpm -q -- gvfs papirus-icon-theme >/dev/null 2>&1; } ||
                 { has_command pacman && pacman -Qq -- gvfs papirus-icon-theme >/dev/null 2>&1; }; }
@@ -162,7 +164,14 @@ detect_package_manager() {
             [nerd-font]=cascadia-mono-nf-fonts [symbols-font]=google-noto-sans-symbols-2-fonts
             [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [nightlight]=gammastep
             [fastfetch]=fastfetch [fzf]=fzf [thunar]=Thunar [gvfs]=gvfs [papirus]=papirus-icon-theme
-            [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils)
+            [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils
+            [qrencode]=qrencode [wl-copy]=wl-clipboard [lspci]=pciutils [fwupdmgr]=fwupd
+            [firewall-cmd]=firewalld [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl
+            [pkexec]=polkit [udevadm]=systemd-udev [nmcli]=NetworkManager [curl]=curl [ping]=iputils
+            [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [swaylock]=swaylock
+            [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
+            [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
+            [gio]=glib2 [gsettings]=glib2)
         # Run the system's DNF, even if the interactive PATH has a wrapper.
         manager_command=("$sudo_bin" /usr/bin/dnf --no-plugins --repo=fedora --repo=updates
             '--exclude=kernel,kernel-*' --setopt=install_weak_deps=False -y)
@@ -184,7 +193,14 @@ detect_package_manager() {
             [nerd-font]=ttf-nerd-fonts-symbols-mono [symbols-font]=noto-fonts
             [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [nightlight]=gammastep
             [fastfetch]=fastfetch [fzf]=fzf [thunar]=thunar [gvfs]=gvfs [papirus]=papirus-icon-theme
-            [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils)
+            [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils
+            [qrencode]=qrencode [wl-copy]=wl-clipboard [lspci]=pciutils [fwupdmgr]=fwupd
+            [firewall-cmd]=firewalld [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl
+            [pkexec]=polkit [udevadm]=systemd [nmcli]=networkmanager [curl]=curl [ping]=iputils
+            [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [swaylock]=swaylock
+            [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
+            [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
+            [gio]=glib2 [gsettings]=glib2)
         manager_command=("$sudo_bin" /usr/bin/pacman -S --needed --noconfirm --)
     fi
 }
@@ -206,7 +222,7 @@ confirm_default_yes() {
 }
 
 offer_packages() {
-    local prompt=$1 dependency
+    local prompt=$1 dependency package
     shift
     if (( ${#manager_command[@]} == 0 )); then detect_package_manager; fi
     if (( ${#manager_command[@]} == 0 )); then
@@ -214,7 +230,11 @@ offer_packages() {
         return 1
     fi
     local -a command=("${manager_command[@]}")
-    for dependency in "$@"; do command+=("${packages[$dependency]}"); done
+    for dependency in "$@"; do
+        package=${packages[$dependency]}
+        case " ${command[*]} " in *" $package "*) continue ;; esac
+        command+=("$package")
+    done
     message install.package_command >&2
     printf '%q ' "${command[@]}" >&2
     printf '\n' >&2
@@ -222,7 +242,7 @@ offer_packages() {
     if $dry_run; then return 0; fi
     if [[ -S ${SWAYSOCK:-} ]] && has_command foot && has_command swaymsg &&
         swaymsg -q 'for_window [app_id="^swayshell-maintenance$"] floating enable'; then
-        foot -a swayshell-maintenance -- "${command[@]}"
+        foot -T "$(message install.package_terminal_title)" -o locked-title=yes -a swayshell-maintenance -- "${command[@]}"
     elif [[ -t 0 ]]; then
         "${command[@]}"
     elif ( : </dev/tty ) 2>/dev/null; then
@@ -280,6 +300,17 @@ from swayshell.config import configured_language
 print(configured_language(fallback=re.split(r"[_@.-]", os.environ.get("LANG", ""), maxsplit=1)[0]))
 ' "$root/lib")
     fi
+    if ! available mise; then
+        if ! $dry_run && ! $yes && { [[ -t 0 ]] || ( : </dev/tty ) 2>/dev/null; } &&
+            [[ -S ${SWAYSOCK:-} ]] && has_command foot && has_command swaymsg &&
+            swaymsg -q 'for_window [app_id="^swayshell-maintenance$"] floating enable'; then
+            foot -T "$(message startmenu.install) · mise" -o locked-title=yes -a swayshell-maintenance -- \
+                "$translator" -B "$root/shell/modules/startmenu/maintenance.py" \
+                run-floating "$seed_language" install-mise "" || message install.mise_dependency >&2
+        else
+            message install.mise_dependency >&2
+        fi
+    fi
     for dependency in fonts chromium flatpak btop bluez nightlight fastfetch fzf thunar mousepad imv mpv; do
         reason=$(message "install.optional_$dependency")
         name=$dependency
@@ -320,10 +351,52 @@ print(configured_language(fallback=re.split(r"[_@.-]", os.environ.get("LANG", ""
             message install.default_app_failed "name=$name" >&2
         fi
     done
-    for executable in wl-copy qrencode fwupdmgr lspci; do
-        if ! command -v "$executable" >/dev/null; then
-            message "install.optional_${executable//-/_}" >&2
+    # Tools the shell runs by absolute path. Each group is one confirmed transaction; nothing here
+    # enables a system service, so the reasons of the groups that ship one say so.
+    unmet=()
+    offer_feature() {
+        local feature=$1 name=$2 key reason before
+        local -a absent=()
+        shift 2
+        for key in "$@"; do
+            if ! available "$key"; then absent+=("$key"); fi
+        done
+        if (( ${#absent[@]} == 0 )); then return 0; fi
+        reason=$(message "install.optional_${feature//-/_}")
+        message install.optional_offer "name=$name" "reason=$reason" >&2
+        if ! offer_packages install.optional_prompt "${absent[@]}"; then
+            message install.optional_unavailable "name=$name" "reason=$reason" >&2
+            unmet+=("${absent[@]}")
+            return 0
         fi
+        if $dry_run; then return 0; fi
+        before=${#unmet[@]}
+        for key in "${absent[@]}"; do
+            if ! available "$key"; then unmet+=("$key"); fi
+        done
+        if (( ${#unmet[@]} > before )); then
+            message install.optional_unavailable "name=$name" "reason=$reason" >&2
+        fi
+    }
+    offer_feature hotspot "qrencode + wl-clipboard" qrencode wl-copy
+    offer_feature network "NetworkManager + curl + iputils" nmcli curl ping
+    offer_feature wireguard WireGuard wg
+    offer_feature firewall firewalld firewall-cmd
+    offer_feature drivers pciutils lspci
+    offer_feature firmware fwupd fwupdmgr
+    offer_feature power power-profiles-daemon powerprofilesctl
+    offer_feature brightness brightnessctl brightnessctl
+    offer_feature audio "PipeWire + WirePlumber" pipewire wpctl
+    offer_feature privileges "polkit + udev" pkexec udevadm
+    offer_feature lock "swaylock + swayidle + procps-ng" swaylock swayidle pgrep
+    offer_feature notifications libnotify notify-send
+    offer_feature exe-icons "bubblewrap + icoutils" bwrap icotool wrestool
+    offer_feature desktop-integration "GLib + desktop-file-utils" gio gsettings update-desktop-database
+    # Last resort: tell the user what stays disabled when a package could not be installed.
+    for executable in "${unmet[@]}"; do
+        case $executable in
+            wl-copy|qrencode|fwupdmgr|lspci) message "install.optional_${executable//-/_}" >&2 ;;
+        esac
     done
 fi
 

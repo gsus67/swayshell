@@ -61,8 +61,9 @@ Column {
                     z: -1
                     radius: Theme.controlRadius
                     color: profileRow.activeFocus || wifi.uuid === saved.modelData.uuid
-                        ? Theme.surfaceGlass : Theme.clear
+                        ? Theme.panelInsetSurface : Theme.clear
                 }
+                HoverHandler { cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: wifi.selectedUuid = saved.modelData.uuid }
             }
 
@@ -82,8 +83,7 @@ Column {
         width: parent.width
         visible: text !== ""
         text: !wifi.network.hasWifi ? I18n.t("network.no_wifi")
-            : !wifi.network.wifiEnabled ? I18n.t("network.wifi_off")
-            : !wifi.known.length ? I18n.t("network.saved_only") : ""
+            : !wifi.network.wifiEnabled ? I18n.t("network.wifi_off") : ""
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         color: Theme.muted
@@ -91,9 +91,16 @@ Column {
         font.pixelSize: Theme.labelFontSize
     }
 
+    ListRow {
+        width: parent.width
+        visible: wifi.network.hasWifi && wifi.uuid === ""
+        label: I18n.t("network.ipv4_no_profile")
+        labelColor: Theme.muted
+    }
+
     Ipv4Form {
         width: parent.width
-        visible: wifi.uuid !== ""
+        visible: wifi.network.hasWifi
         network: wifi.network
         uuid: wifi.uuid
     }

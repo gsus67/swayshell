@@ -13,6 +13,7 @@ Item {
     property int chosenTab: -1
     readonly property int tab: chosenTab >= 0 ? chosenTab : network.devicesKnown && !network.hasWifi ? 2 : 0
     property bool qrOpen: false
+    property bool qrPending: false
     readonly property bool showingQr: qrOpen && network.hotspotShareable
     property bool speedOverlayOpen: false
     property string draftDnsMode: ""
@@ -53,7 +54,35 @@ Item {
         closeSpeedOverlay();
         speedTest.reset();
     }
-    onShowingQrChanged: if (!showingQr) qrOpen = false
+    onShowingQrChanged: if (!showingQr) {
+        qrOpen = false;
+        qrPending = false;
+    }
+
+    // The QR opens by itself when the hotspot becomes shareable and closes with it.
+    function requestQr() {
+        qrOpen = true;
+        qrPending = true;
+        sendQrRequest();
+    }
+
+    function sendQrRequest() {
+        if (!qrPending || !showingQr || network.busy)
+            return;
+        qrPending = false;
+        network.showQr();
+    }
+
+    Connections {
+        target: panel.network
+        function onHotspotShareableChanged() {
+            if (panel.network.hotspotShareable)
+                panel.requestQr();
+            else
+                panel.qrOpen = false;
+        }
+        function onBusyChanged() { panel.sendQrRequest(); }
+    }
 
     SpeedTest {
         id: speedTest
@@ -176,7 +205,7 @@ Item {
         required property int index
         width: (tabs.width - 2 * tabs.spacing) / 3
         highlighted: panel.tab === index
-        color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
+        color: highlighted ? Theme.panelInsetAccent : Theme.panelInsetSurface
         Accessible.role: Accessible.PageTab
         Accessible.checkable: true
         Accessible.checked: highlighted
@@ -201,12 +230,11 @@ Item {
 
             IconGlyph {
                 id: lead
+                objectName: "headerIcon"
                 anchors.verticalCenter: parent.verticalCenter
                 slotSize: Theme.menuDetailHeight
                 inkSize: Math.round(slotSize * 0.7)
-                text: panel.activeWifi ? panel.network.wifiSignalIcon(panel.activeWifi.signal)
-                    : panel.network.hasWifi ? Icons.glyph(panel.network.wifiEnabled ? "wifi-high" : "wifi-off")
-                    : panel.network.icon
+                text: panel.network.icon
                 color: Theme.accent
             }
 
@@ -246,10 +274,13 @@ Item {
                     interactive: panel.network.hotspotShareable && (panel.qrOpen || !panel.network.busy)
                     opacity: interactive ? 1 : Theme.disabledControlOpacity
                     onClicked: {
-                        panel.qrOpen = !panel.qrOpen;
                         body.contentY = 0;
-                        if (panel.qrOpen)
-                            panel.network.showQr();
+                        if (panel.qrOpen) {
+                            panel.qrOpen = false;
+                            panel.qrPending = false;
+                        } else {
+                            panel.requestQr();
+                        }
                     }
                 }
                 IconButton {
@@ -292,8 +323,6 @@ Item {
             width: parent.width
             connection: panel.connection
             speedRunning: speedTest.running
-            downloadSpeedText: speedTest.downloadSpeedText
-            uploadSpeedText: speedTest.uploadSpeedText
         }
         Divider { width: parent.width }
 
@@ -311,14 +340,19 @@ Item {
             spacing: Theme.menuRowSpacing / 2
 
             Repeater {
-                model: ["dhcp", "cloudflare", "google", "custom"]
+                model: [
+                    {mode: "dhcp", labelKey: "network.dns_dhcp"},
+                    {mode: "public_1", labelKey: "network.dns_cloudflare"},
+                    {mode: "public_8", labelKey: "network.dns_google"},
+                    {mode: "custom", labelKey: "network.dns_custom"}
+                ]
                 IconButton {
-                    required property string modelData
+                    required property var modelData
                     width: (dnsButtons.width - 3 * dnsButtons.spacing) / 4
-                    label: I18n.t("network.dns_" + modelData)
+                    label: I18n.t(modelData.labelKey)
                     labelFontSize: Theme.labelFontSize
-                    highlighted: panel.dnsMode === modelData
-                    color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
+                    highlighted: panel.dnsMode === modelData.mode
+                    color: highlighted ? Theme.panelInsetAccent : Theme.panelInsetSurface
                     interactive: panel.network.available && !panel.network.busy
                         && (panel.network.profiles.length > 0 || panel.network.wiredProfiles.length > 0)
                     opacity: interactive || highlighted ? 1 : Theme.disabledControlOpacity
@@ -326,9 +360,9 @@ Item {
                     Accessible.checkable: true
                     Accessible.checked: highlighted
                     onClicked: {
-                        if (modelData === "custom" && panel.draftDnsMode !== "custom")
+                        if (modelData.mode === "custom" && panel.draftDnsMode !== "custom")
                             panel.draftDns = panel.savedDns?.dnsMode === "custom" ? panel.savedDns.dns : "";
-                        panel.draftDnsMode = modelData;
+                        panel.draftDnsMode = modelData.mode;
                     }
                 }
             }
@@ -405,15 +439,28 @@ Item {
                 visible: panel.showingQr
                 spacing: Theme.spacing
 
-                Image {
-                    width: Math.min(parent.width, Theme.fieldWidth)
+                // Black on white with a quiet zone, whatever the theme is.
+                Rectangle {
+                    objectName: "qrCard"
+                    readonly property int quietZone: 2 * Theme.spacing
+                    width: Math.min(parent.width, 2 * Theme.fieldWidth)
                     height: width
                     anchors.horizontalCenter: parent.horizontalCenter
                     visible: parent.visible && panel.network.qrSvg !== ""
-                    source: visible ? "data:image/svg+xml;base64," + Qt.btoa(panel.network.qrSvg) : ""
-                    fillMode: Image.PreserveAspectFit
-                    cache: false
-                    smooth: false
+                    color: Theme.white
+                    radius: Theme.menuRowSpacing
+                    Accessible.role: Accessible.Graphic
+                    Accessible.name: I18n.t("network.hotspot_qr")
+
+                    Image {
+                        anchors.fill: parent
+                        anchors.margins: parent.quietZone
+                        source: parent.visible ? "data:image/svg+xml;base64," + Qt.btoa(panel.network.qrSvg) : ""
+                        sourceSize: Qt.size(width, height)
+                        fillMode: Image.PreserveAspectFit
+                        cache: false
+                        smooth: false
+                    }
                 }
                 Text {
                     width: parent.width
@@ -421,13 +468,37 @@ Item {
                     text: I18n.t(panel.network.qrMissing ? "network.hotspot_qr_unavailable" : "network.checking")
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    color: Theme.muted
+                    color: panel.network.qrMissing ? Theme.warning : Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.labelFontSize
                 }
+                Column {
+                    objectName: "qrFallback"
+                    width: parent.width
+                    visible: parent.visible && panel.network.qrMissing && panel.network.hotspotCredentials !== null
+                    spacing: Theme.menuRowSpacing
+                    Text {
+                        width: parent.width
+                        text: I18n.t("network.hotspot_ssid") + ": " + (panel.network.hotspotCredentials?.ssid ?? "")
+                        textFormat: Text.PlainText
+                        wrapMode: Text.WrapAnywhere
+                        color: Theme.text
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.bodyFontSize
+                    }
+                    Text {
+                        width: parent.width
+                        text: I18n.t("network.hotspot_password") + ": " + (panel.network.hotspotCredentials?.password ?? "")
+                        textFormat: Text.PlainText
+                        wrapMode: Text.WrapAnywhere
+                        color: Theme.text
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.bodyFontSize
+                    }
+                }
             }
             WifiTab { visible: panel.tab === 0 && !panel.showingQr; width: contents.width; network: panel.network }
-            HotspotTab { visible: panel.tab === 1 && !panel.showingQr; width: contents.width; network: panel.network }
+            HotspotTab { visible: panel.tab === 1; width: contents.width; network: panel.network }
             WiredTab {
                 visible: panel.tab === 2 && !panel.showingQr
                 width: contents.width

@@ -1,9 +1,12 @@
 """Apply the shell palette to GTK and configure Thunar before opening a path."""
 
 import json
+import math
 import os
 from pathlib import Path
 import re
+import shlex
+import stat
 import subprocess
 import sys
 import tempfile
@@ -18,6 +21,10 @@ COLORS = ("base", "surface", "text", "accent", "accent_text")
 THUNAR = "/usr/bin/thunar"
 XFCONF = "/usr/bin/xfconf-query"
 GSETTINGS = "/usr/bin/gsettings"
+SWAYMSG = "/usr/bin/swaymsg"
+THUNAR_SWAY_CRITERIA = '[app_id="^[Tt]hunar$"]'
+THUNAR_OPACITY_STATE = "thunar-opacity"
+MIN_OPACITY = 0.1
 PAPIRUS_THEME = "Papirus-Dark"
 THUNAR_SETTINGS = {
     "/default-view": ("string", "ThunarIconView"),
@@ -49,7 +56,7 @@ window .sidebar treeview.view.cell:selected {
 toolbar entry, toolbar .path-bar {
   min-height: 22px;
   padding: 1px 6px;
-  background-color: @swayshell_base;
+  background-color: @swayshell_view_bg;
   border: 1px solid alpha(@swayshell_text, 0.18);
   border-radius: 8px;
   box-shadow: none;
@@ -76,9 +83,28 @@ statusbar label {
   color: inherit;
 }
 iconview, XfceIconView {
+  background-color: @swayshell_view_bg;
   -GtkWidget-focus-line-width: 3;
   -GtkWidget-focus-padding: 4;
   font-family: inherit;
+}
+"""
+# When Sway controls Thunar window opacity, keep Thunar's CSS backgrounds opaque
+# so translucency matches the shell opacity instead of compounding twice.
+THUNAR_SWAY_OPAQUE_RULES = """
+window.thunar, window.thunar.background,
+window.thunar treeview.view:not(:selected), window.thunar .view:not(:selected),
+window.thunar iconview:not(:selected), window.thunar XfceIconView:not(:selected),
+window.thunar notebook, window.thunar notebook > stack,
+window.thunar toolbar entry, window.thunar toolbar .path-bar {
+  background-color: @swayshell_base;
+}
+window.thunar headerbar, window.thunar toolbar, window.thunar .titlebar,
+window.thunar statusbar, window.thunar actionbar,
+window.thunar .sidebar, window.thunar placessidebar,
+window.thunar .thunar-side-pane, window.thunar .shortcuts-pane,
+window.thunar notebook > header {
+  background-color: @swayshell_surface;
 }
 """
 # Only palette variables and alpha() of them: no literal colors outside the defines.
@@ -86,12 +112,16 @@ RULES = """
 * {
   outline-color: alpha(@swayshell_accent, 0.5);
 }
-window, .background, treeview.view, .view, iconview, textview text {
-  background-color: @swayshell_base;
+window, .background {
+  background-color: @swayshell_window_bg;
+  color: @swayshell_text;
+}
+treeview.view, .view, iconview, textview, textview text {
+  background-color: @swayshell_view_bg;
   color: @swayshell_text;
 }
 headerbar, toolbar, .titlebar, statusbar, actionbar {
-  background-color: @swayshell_surface;
+  background-color: @swayshell_chrome_bg;
   color: @swayshell_text;
   border: none;
   box-shadow: none;
@@ -167,8 +197,13 @@ entry selection, textview text selection {
 placeholder, entry placeholder {
   color: alpha(@swayshell_text, 0.5);
 }
-.sidebar, placessidebar, placessidebar list, placessidebar row, .thunar-side-pane, .shortcuts-pane {
-  background-color: @swayshell_surface;
+.sidebar, placessidebar, .thunar-side-pane, .shortcuts-pane {
+  background-color: @swayshell_chrome_bg;
+  color: @swayshell_text;
+  border: none;
+}
+placessidebar list, placessidebar row {
+  background-color: transparent;
   color: @swayshell_text;
   border: none;
 }
@@ -191,7 +226,7 @@ paned > separator {
   background-image: none;
 }
 menu, .menu, .popup, popover, popover.background, .context-menu, menubar {
-  background-color: @swayshell_surface;
+  background-color: @swayshell_popup_bg;
   background-image: none;
   color: @swayshell_text;
   border: 1px solid alpha(@swayshell_text, 0.15);
@@ -233,7 +268,7 @@ scrollbar slider:active {
   background-color: @swayshell_accent;
 }
 tooltip, tooltip.background {
-  background-color: @swayshell_surface;
+  background-color: @swayshell_popup_bg;
   color: @swayshell_text;
   border: 1px solid alpha(@swayshell_text, 0.15);
   border-radius: 8px;
@@ -243,11 +278,16 @@ tooltip label {
   color: @swayshell_text;
 }
 notebook, notebook > stack {
-  background-color: @swayshell_base;
+  background-color: @swayshell_view_bg;
   color: @swayshell_text;
 }
-notebook > header, notebook > header > tabs {
-  background-color: @swayshell_surface;
+notebook > header {
+  background-color: @swayshell_chrome_bg;
+  border: none;
+  box-shadow: none;
+}
+notebook > header > tabs {
+  background-color: transparent;
   border: none;
   box-shadow: none;
 }
@@ -258,7 +298,7 @@ notebook > header > tabs > tab {
   border-radius: 8px;
 }
 notebook > header > tabs > tab:checked {
-  background-color: @swayshell_base;
+  background-color: @swayshell_window_bg;
   color: @swayshell_text;
 }
 treeview header button, treeview.view header button, iconview header button {
@@ -273,11 +313,18 @@ treeview.view:selected, iconview:selected, .view:selected, *:selected {
   background-color: @swayshell_accent;
   color: @swayshell_accent_text;
 }
+scrolledwindow, viewport {
+  background-color: @swayshell_view_bg;
+}
 scrolledwindow, viewport, frame, border {
   border-color: alpha(@swayshell_text, 0.15);
 }
-dialog, messagedialog, .dialog-vbox, .dialog-action-area {
-  background-color: @swayshell_base;
+dialog, messagedialog {
+  background-color: @swayshell_window_bg;
+  color: @swayshell_text;
+}
+.dialog-vbox, .dialog-action-area {
+  background-color: @swayshell_view_bg;
   color: @swayshell_text;
 }
 progressbar trough, scale trough {
@@ -291,13 +338,154 @@ progressbar progress, scale highlight {
 """
 
 
-def render_css(palette, *, gtk3=False):
+def validate_palette(palette):
     if (not isinstance(palette, dict) or set(palette) != set(COLORS)
             or any(not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color)
                    for color in palette.values())):
         raise ValueError("Invalid GTK palette")
-    declarations = "".join(f"@define-color swayshell_{name} {palette[name]};\n" for name in COLORS)
+
+
+def normalize_opacity(value):
+    if value is None:
+        return 1.0
+    if isinstance(value, bool):
+        raise ValueError("Invalid GTK opacity")
+    if isinstance(value, str):
+        if not re.fullmatch(r"(?:0(?:\.[0-9]{1,4})?|1(?:\.0{1,4})?)", value):
+            raise ValueError("Invalid GTK opacity")
+        numeric = float(value)
+    elif isinstance(value, (int, float)):
+        numeric = float(value)
+    else:
+        raise ValueError("Invalid GTK opacity")
+    if not math.isfinite(numeric) or not MIN_OPACITY <= numeric <= 1.0:
+        raise ValueError("Invalid GTK opacity")
+    return round(numeric, 2)
+
+
+def thunar_opacity_path():
+    return xdg_dir("XDG_STATE_HOME", ".local/state") / THUNAR_OPACITY_STATE
+
+
+def thunar_for_window_command():
+    script = str(Path(__file__).resolve())
+    if any(char in script for char in "\r\n;,"):
+        raise ValueError("Invalid GTK appearance helper path")
+    return (
+        f"for_window {THUNAR_SWAY_CRITERIA} exec --no-startup-id "
+        f"/usr/bin/python3 -B {shlex.quote(script)} apply-opacity"
+    )
+
+
+def save_thunar_opacity(level):
+    path = thunar_opacity_path()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.is_symlink():
+        raise ValueError("Refusing symlinked opacity state")
+    atomic_bytes(path, f"{level:.2f}\n".encode("ascii"))
+
+
+def read_thunar_opacity():
+    path = thunar_opacity_path()
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > 16:
+            return None
+        raw = os.read(fd, 17).decode("ascii").strip()
+    except (OSError, UnicodeError):
+        return None
+    finally:
+        os.close(fd)
+    try:
+        return normalize_opacity(raw)
+    except ValueError:
+        return None
+
+
+def sway_thunar_commands(opacity):
+    level = normalize_opacity(opacity)
+    formatted = f"{level:.2f}"
+    # Keep the for_window criteria and command identical across opacity changes so Sway deduplicates it.
+    return (
+        thunar_for_window_command(),
+        f"{THUNAR_SWAY_CRITERIA} opacity set {formatted}",
+    )
+
+
+def _sway_socket_ready():
+    socket_path = os.environ.get("SWAYSOCK", "")
+    if not socket_path.startswith("/") or not os.access(SWAYMSG, os.X_OK):
+        return False
+    try:
+        return Path(socket_path).is_socket()
+    except OSError:
+        return False
+
+
+def apply_sway_thunar_opacity(opacity):
+    level = normalize_opacity(opacity)
+    commands = sway_thunar_commands(level)
+    if not _sway_socket_ready():
+        return False
+    try:
+        save_thunar_opacity(level)
+    except (OSError, ValueError):
+        return False
+    applied = True
+    for command in commands:
+        try:
+            result = subprocess.run(  # noqa: S603 - fixed executable and validated opacity rule
+                [SWAYMSG, "-q", "--", command],
+                check=False, timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            if result.returncode != 0:
+                applied = False
+        except (OSError, subprocess.SubprocessError):
+            return False
+    return applied
+
+
+def apply_saved_thunar_opacity():
+    level = read_thunar_opacity()
+    if level is None or not _sway_socket_ready():
+        return 0
+    try:
+        result = subprocess.run(  # noqa: S603 - fixed executable and validated opacity command
+            [SWAYMSG, "-q", "--", f"{THUNAR_SWAY_CRITERIA} opacity set {level:.2f}"],
+            check=False, timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        return result.returncode
+    except (OSError, subprocess.SubprocessError):
+        return 1
+
+
+def render_css(palette, *, gtk3=False, opacity=1.0, sway_opacity=False):
+    validate_palette(palette)
+    level = normalize_opacity(opacity)
+    lines = [f"@define-color swayshell_{name} {palette[name]};\n" for name in COLORS]
+    if level < 1.0:
+        inset = round(level ** 4, 2)
+        lines.extend((
+            f"@define-color swayshell_window_bg alpha(@swayshell_base, {level:.2f});\n",
+            "@define-color swayshell_view_bg alpha(@swayshell_base, 0);\n",
+            f"@define-color swayshell_chrome_bg alpha(@swayshell_surface, {inset:.2f});\n",
+            f"@define-color swayshell_popup_bg alpha(@swayshell_surface, {level:.2f});\n",
+        ))
+    else:
+        lines.extend((
+            "@define-color swayshell_window_bg @swayshell_base;\n",
+            "@define-color swayshell_view_bg @swayshell_base;\n",
+            "@define-color swayshell_chrome_bg @swayshell_surface;\n",
+            "@define-color swayshell_popup_bg @swayshell_surface;\n",
+        ))
+    declarations = "".join(lines)
     rules = RULES + THUNAR_RULES if gtk3 else RULES
+    if gtk3 and sway_opacity and level < 1.0:
+        rules += THUNAR_SWAY_OPAQUE_RULES
     return BEGIN + b"\n" + (declarations + rules).encode("ascii") + END + b"\n"
 
 
@@ -317,26 +505,38 @@ def is_dark(palette):
     return 0.2126 * red + 0.7152 * green + 0.0722 * blue < 0.5
 
 
-def ini_settings(current, items):
+def ini_settings(current, dark, icon_theme):
     """Set keys inside [Settings], keeping every other line untouched."""
-    setting = b"".join(key + b"=" + value + b"\n" for key, value in items)
-    sections = re.split(rb"(?=^\[[^]\r\n]+\][ \t]*\r?$)", current, flags=re.MULTILINE)
-    for index, section in enumerate(sections):
-        header, _, body = section.partition(b"\n")
-        if header.rstrip() == b"[Settings]":
-            for key, _ in items:
-                body = re.sub(rb"^[ \t]*" + re.escape(key) + rb"[ \t]*=[^\r\n]*(?:\r?\n|$)",
-                              b"", body, flags=re.MULTILINE)
-            sections[index] = header + b"\n" + setting + body
-            return b"".join(sections)
-    separator = b"\n" if current and not current.endswith(b"\n") else b""
-    return current + separator + b"[Settings]\n" + setting
+    newline = b"\r\n" if b"\r\n" in current else b"\n"
+    sections = re.split(rb"(?=^[ \t]*\[[^]\r\n]+\][ \t]*\r?$)", current, flags=re.MULTILINE)
+    settings = [index for index, section in enumerate(sections)
+                if section.partition(b"\n")[0].strip() == b"[Settings]"]
+    icons = re.compile(rb"^[ \t]*gtk-icon-theme-name[ \t]*=([^\r\n]*)", re.MULTILINE)
+    generated = f"SwayShell-{PAPIRUS_THEME}-".encode("ascii")
+    sync_icons = icon_theme is not None and all(
+        name.strip() == icon_theme or name.strip().startswith(generated)
+        for index in settings for name in icons.findall(sections[index])
+    )
+    items = [(b"gtk-application-prefer-dark-theme", b"1" if dark else b"0")]
+    if sync_icons:
+        items.append((b"gtk-icon-theme-name", icon_theme))
+    setting = b"".join(key + b"=" + value + newline for key, value in items)
+    keys = b"|".join(re.escape(key) for key, _ in items)
+    managed = re.compile(rb"^[ \t]*(?:" + keys + rb")[ \t]*=[^\r\n]*(?:\r?\n|$)", re.MULTILINE)
+    if settings:
+        for index in settings:
+            header, separator, body = sections[index].partition(b"\n")
+            inserted = setting if index == settings[-1] else b""
+            sections[index] = header + (separator or newline) + inserted + managed.sub(b"", body)
+        return b"".join(sections), sync_icons
+    separator = newline if current and not current.endswith(b"\n") else b""
+    return current + separator + b"[Settings]" + newline + setting, sync_icons
 
 
 def update_file(path, transform):
     # Dotfile managers own linked files. Skip them without stopping other GTK updates.
     if path.parent.is_symlink() or path.is_symlink():
-        return
+        return False
     backup = path.with_name(path.name + ".swayshell.bak")
     if backup.is_symlink():
         raise ValueError("GTK configuration links are unsupported")
@@ -346,7 +546,7 @@ def update_file(path, transform):
     current = path.read_bytes() if exists else b""
     updated = transform(current)
     if updated == current:
-        return
+        return True
     if exists and not backup.exists():
         # Exclusive creation preserves the first copy, including concurrent launches.
         try:
@@ -355,6 +555,7 @@ def update_file(path, transform):
         except FileExistsError:
             pass
     atomic_bytes(path, updated)
+    return True
 
 
 def opener_private(path, flags):
@@ -435,27 +636,48 @@ def papirus_folder_theme(data, source, accent):
     return name
 
 
-def configure_gtk(palette):
-    blocks = {version: render_css(palette, gtk3=version == 3) for version in (3, 4)}
+def configure_gtk(palette, mode=None, opacity=None):
+    validate_palette(palette)
+    level = normalize_opacity(opacity)
+    sway_opacity = apply_sway_thunar_opacity(level) if opacity is not None else False
+    blocks = {
+        version: render_css(palette, gtk3=version == 3, opacity=level, sway_opacity=sway_opacity)
+        for version in (3, 4)
+    }
     config = xdg_dir("XDG_CONFIG_HOME", ".config").parent
     data = xdg_dir("XDG_DATA_HOME", ".local/share").parent
-    dark = is_dark(palette)
-    items = [(b"gtk-application-prefer-dark-theme", b"1" if dark else b"0")]
+    dark = is_dark(palette) if mode is None else mode == "dark"
+    set_gsettings("color-scheme", "prefer-dark" if dark else "default")
     try:
         icon_theme = papirus_icon_theme(data, palette["accent"])
     except (OSError, UnicodeError):
         icon_theme = None
-    if icon_theme:
-        items.append((b"gtk-icon-theme-name", icon_theme.encode("ascii")))
+    icon_setting = icon_theme.encode("ascii") if icon_theme else None
+    sync_icons = bool(icon_theme)
+
+    def update_settings(current):
+        nonlocal sync_icons
+        updated, owns_icons = ini_settings(current, dark, icon_setting)
+        sync_icons = sync_icons and owns_icons
+        return updated
+
+    errors = []
     for version, block in blocks.items():
         directory = config / f"gtk-{version}.0"
-        if directory.is_symlink():
-            continue
-        update_file(directory / "gtk.css", lambda current: replace_css(current, block))
-        update_file(directory / "settings.ini", lambda current: ini_settings(current, items))
-    set_gsettings("color-scheme", "prefer-dark" if dark else "prefer-light")
-    if icon_theme:
+        try:
+            settings_managed = update_file(directory / "settings.ini", update_settings)
+            sync_icons = sync_icons and settings_managed
+        except (OSError, ValueError) as error:
+            sync_icons = False
+            errors.append(error)
+        try:
+            update_file(directory / "gtk.css", lambda current: replace_css(current, block))
+        except (OSError, ValueError) as error:
+            errors.append(error)
+    if sync_icons:
         set_gsettings("icon-theme", icon_theme)
+    if errors:
+        raise errors[0]
 
 
 def set_gsettings(key, value):
@@ -489,13 +711,19 @@ def open_files(directory=None):
 def main(arguments):
     if os.geteuid() == 0:
         return 1
+    if arguments == ["apply-opacity"]:
+        return apply_saved_thunar_opacity()
     if len(arguments) in (1, 2) and arguments[0] == "files":
         directory = arguments[1] if len(arguments) == 2 else None
         if directory is not None and not os.path.isabs(directory):
             return 2
         return open_files(directory)
-    if len(arguments) == 2 and arguments[0] == "theme":
-        configure_gtk(json.loads(arguments[1]))
+    if len(arguments) in (2, 3, 4) and arguments[0] == "theme":
+        mode = arguments[2] if len(arguments) >= 3 else None
+        if mode not in (None, "dark", "light"):
+            return 2
+        opacity = arguments[3] if len(arguments) == 4 else None
+        configure_gtk(json.loads(arguments[1]), mode, opacity)
         return 0
     return 2
 

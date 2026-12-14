@@ -3,6 +3,8 @@ import Quickshell
 import Quickshell.Io
 import qs.core
 import "AboutModel.js" as About
+import "MonitorModel.js" as Monitor
+import "ThemedTerminal.js" as ThemedTerminal
 
 // Información del sistema con fastfetch y filas de respaldo locales.
 Item {
@@ -11,6 +13,7 @@ Item {
     required property string configDir
     property bool active: false
     property var screen: null
+    property var cpuService: null
     readonly property string configPath: configDir + "/fastfetch.jsonc"
     readonly property bool hasFastfetch: fastfetch.exists
     property bool configReady: false
@@ -18,8 +21,16 @@ Item {
     property string kernelName: ""
     property string cpuName: ""
     property real memory: 0
+    property var memoryUsage: null
     property real uptimeMinutes: -1
     property var details: ({})
+    readonly property var cpu: cpuService ?? localCpu.item
+    readonly property var percentages: ({
+        cpu: cpu?.available ? cpu.percent : null,
+        memory: memoryUsage,
+        disk: About.usagePercent(details.disk?.used, details.disk?.total)
+    })
+    readonly property var sections: About.systemSections(rows)
     readonly property var rows: About.fallbackRows({
         os: osName, kernel: kernelName, cpu: cpuName, memory: memory,
         host: details.host, gpu: details.gpu, shell: details.shell, wm: details.wm, packages: details.packages,
@@ -34,9 +45,19 @@ Item {
         resolution: details.resolution || (screen?.width && screen?.height ? screen.width + " × " + screen.height : "")
     })
 
+    Loader {
+        id: localCpu
+        active: info.active && !info.cpuService
+        sourceComponent: CpuService { settings: ({}) }
+    }
+
     function open(): bool {
         if (!hasFastfetch) return false;
-        const command = ["/usr/bin/foot", "-a", "swayshell-about", "--hold", "/usr/bin/fastfetch"];
+        const command = [...ThemedTerminal.systemInformation(Theme, I18n.t("about.menu.system")),
+            "--", "/usr/bin/fastfetch", "--logo", "none",
+            "--color-keys", "#" + ThemedTerminal.rgb(Theme.accent),
+            "--color-output", "#" + ThemedTerminal.rgb(Theme.text),
+            "--color-separator", "#" + ThemedTerminal.rgb(Theme.muted)];
         Quickshell.execDetached(configReady ? command.concat(["-c", configPath]) : command);
         return true;
     }
@@ -128,7 +149,19 @@ Item {
         path: "/proc/meminfo"
         preload: true
         printErrors: false
-        onLoaded: info.memory = About.memoryInfo(text())
+        onLoaded: {
+            info.memory = About.memoryInfo(text());
+            info.memoryUsage = Monitor.memory(text())?.percent ?? null;
+        }
+        onLoadFailed: info.memoryUsage = null
+    }
+
+    Timer {
+        running: info.active
+        triggeredOnStart: true
+        repeat: true
+        interval: 2000
+        onTriggered: meminfo.reload()
     }
 
     LocalRunner { id: fastfetch; executable: "/usr/bin/fastfetch" }

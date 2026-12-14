@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
+import qs.core
 
 Scope {
     id: host
@@ -11,8 +12,11 @@ Scope {
     property real centerX: 0
     property real edgeY: 0
     property bool bottom: false
-    readonly property bool isOpen: backdrop.visible
+    property string startMenuPosition: "button"
+    readonly property bool centered: entry?.id === "startmenu" && startMenuPosition === "center"
+    readonly property bool isOpen: entry !== null && panelItem !== null
     readonly property Item panelItem: content.item as Item
+    readonly property bool externalDialogOpen: panelItem?.wallpaperDialogOpen === true
 
     function toggle(module: var, screen: var, x: real, y: real, below: bool): void {
         const wasOpen = entry !== null && entry.id === module.id && targetScreen === screen;
@@ -37,6 +41,12 @@ Scope {
         dismiss.focus = true;
     }
 
+    function updateEntry(nextEntry: var): void {
+        entry = nextEntry;
+        if (panelItem !== null)
+            panelItem.settings = nextEntry.settings;
+    }
+
     Binding {
         target: content.item
         property: "services"
@@ -48,17 +58,18 @@ Scope {
         id: backdrop
 
         screen: host.targetScreen
-        visible: host.entry !== null && host.panelItem !== null
+        visible: host.isOpen && !host.externalDialogOpen
         anchors { top: true; bottom: true; left: true; right: true }
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.layer: WlrLayer.Overlay
         // Exclusive is required for text input in the validated Sway VM setup.
         // Keep it until panels can explicitly declare that they need no text input.
         WlrLayershell.keyboardFocus: visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+        surfaceFormat.opaque: false
         color: Theme.clear
 
         onVisibleChanged: {
-            if (!visible && host.entry !== null)
+            if (!visible && host.entry !== null && !host.externalDialogOpen)
                 host.close();
         }
 
@@ -77,9 +88,11 @@ Scope {
 
             readonly property int contentInset: Theme.panelRadius > 0 ? Math.ceil(Theme.panelRadius / 2) : 0
             visible: host.panelItem !== null
-            x: Math.max(0, Math.min(host.centerX - implicitWidth / 2, backdrop.width - implicitWidth))
+            x: host.centered ? Math.max(0, (backdrop.width - implicitWidth) / 2)
+                : Math.max(0, Math.min(host.centerX - implicitWidth / 2, backdrop.width - implicitWidth))
             y: Math.max(0, Math.min(
-                host.bottom ? host.edgeY - implicitHeight : host.edgeY, backdrop.height - implicitHeight
+                host.centered ? (backdrop.height - implicitHeight) / 2
+                    : host.bottom ? host.edgeY - implicitHeight : host.edgeY, backdrop.height - implicitHeight
             ))
             implicitWidth: host.panelItem ? host.panelItem.implicitWidth + 2 * contentInset : 0
             implicitHeight: host.panelItem ? host.panelItem.implicitHeight + 2 * contentInset : 0
@@ -97,6 +110,9 @@ Scope {
 
             Loader {
                 id: content
+                readonly property bool insetPanelControls: [
+                    "gpu", "cpu", "memory", "battery", "bluetooth", "network", "audio", "brightness"
+                ].includes(host.entry?.id)
 
                 anchors.fill: parent
                 anchors.margins: panel.contentInset
@@ -117,5 +133,22 @@ Scope {
                 border.color: Theme.accent
             }
         }
+    }
+
+    // The blur surface follows the panel geometry behind the input overlay.
+    PanelWindow {
+        id: panelBlur
+        screen: host.targetScreen
+        visible: backdrop.visible && Theme.panelBlur && Boolean(Quickshell.env("SWAYSOCK"))
+        anchors { top: true; left: true }
+        margins { top: Math.round(panel.y); left: Math.round(panel.x) }
+        implicitWidth: panel.width
+        implicitHeight: panel.height
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.namespace: "swayshell-panel-glass"
+        mask: Region {}
+        surfaceFormat.opaque: false
+        color: Theme.clear
     }
 }

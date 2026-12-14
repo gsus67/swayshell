@@ -149,6 +149,39 @@ class IconTests(unittest.TestCase):
             ["battery" if level == "full" else "battery-" + level, "battery-charging"] for level in levels
         ])
 
+    @unittest.skipUnless(shutil.which("node"), "node requerido")
+    def test_battery_icon_status_variants_and_profile_glyphs(self):
+        unicode = table("unicode")
+        nerd = table("nerd")
+        for key in ("profile-power-saver", "profile-balanced", "profile-performance"):
+            self.assertIn(key, unicode)
+            self.assertIn(key, nerd)
+        functions = SOURCE[SOURCE.index("    function findNerdFont"):SOURCE.rfind("}")]
+        functions = re.sub(r": (?:string|var|real|bool)", "", functions)
+        script = functions + """
+            glyph = name => name;
+            const out = {
+                charging: batteryIcon(12, false, "Charging"),
+                notCharging: batteryIcon(80, false, "Not charging"),
+                full: batteryIcon(100, false, "Full"),
+                dischargingLow: batteryIcon(12, false, "Discharging"),
+                dischargingFull: batteryIcon(95, false, "Discharging"),
+                unknownMid: batteryIcon(50, false, "Unknown")
+            };
+            console.log(JSON.stringify(out));
+        """
+        result = subprocess.run(  # noqa: S603 - resolved node, fixed local evaluator
+            [shutil.which("node"), "-e", script], text=True, capture_output=True, check=True,
+        )
+        self.assertEqual(json.loads(result.stdout), {
+            "charging": "battery-charging",
+            "notCharging": "battery-charging",
+            "full": "battery-charging",
+            "dischargingLow": "battery-low",
+            "dischargingFull": "battery",
+            "unknownMid": "battery-medium",
+        })
+
     def test_nerd_glyphs_use_nerd_fonts_v3_codepoints(self):
         # Font Awesome 4 and Material Design survive in v3; the old Material range
         # (U+F500-FD46) and other leftovers of v2 do not.
@@ -181,7 +214,7 @@ class IconTests(unittest.TestCase):
         endpoints = [tuple(int(part, 16) for part in bounds.split("-")) for bounds in ranges]
         nerd = table("nerd")
         for key in ("download", "trash", "package", "web", "flatpak", "chat", "aur", "shell-update",
-                    "appearance", "timezone", "energy"):
+                    "tools", "appearance", "timezone", "energy"):
             codepoint = ord(json.loads('"' + nerd[key] + '"'))
             with self.subTest(icon=key, codepoint=hex(codepoint)):
                 self.assertTrue(any(bounds[0] <= codepoint <= bounds[-1] for bounds in endpoints))

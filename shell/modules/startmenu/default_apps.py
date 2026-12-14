@@ -30,6 +30,12 @@ ROLES = {
     "images": ("image/png", "image/jpeg"),
     "video": ("video/mp4", "video/webm"),
 }
+ROLE_CATEGORIES = {
+    "files": {"FileManager"},
+    "editor": {"TextEditor"},
+    "images": {"Graphics", "Viewer"},
+    "video": {"Player"},
+}
 RECOMMENDED = {
     "editor": ("mousepad", "Mousepad", ("org.xfce.mousepad.desktop", "mousepad.desktop")),
     "images": ("imv", "imv", ("imv.desktop",)),
@@ -57,8 +63,24 @@ def supported_types(role, app):
 
 
 def candidates(entries, role):
+    def matches(app):
+        if role == "terminal":
+            return app["terminal"]
+        if role in ROLE_CATEGORIES:
+            categories = set(app.get("categories", ()))
+            declared = set(app["mime"])
+            if (not ROLE_CATEGORIES[role] <= categories or "WebBrowser" in categories
+                    or not declared.isdisjoint(ROLES["browser"])):
+                return False
+            # Document viewers can also advertise Graphics;Viewer and support TIFF or DjVu.
+            if role == "images" and declared.isdisjoint(ROLES[role]):
+                return False
+            if role == "editor" and "WordProcessor" in categories:
+                return False
+        return bool(supported_types(role, app))
+
     return [app for app in entries if DESKTOP_ID.fullmatch(app["id"])
-            and (app["terminal"] if role == "terminal" else supported_types(role, app))]
+            and matches(app)]
 
 
 def xdg_environment():
@@ -94,7 +116,7 @@ def current_default(role, env, apps):
     return ""
 
 
-def config_file(directory, env, name, *, terminal=False):
+def config_file(directory, env, name, *, terminal=False, follow_symlinks=True):
     desktops = [desktop.lower() for desktop in env.get("XDG_CURRENT_DESKTOP", "sway").split(":")
                 if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", desktop)]
     for desktop in desktops:
@@ -103,7 +125,7 @@ def config_file(directory, env, name, *, terminal=False):
             break
     else:
         path = directory / (f"{desktops[0]}-{name}" if terminal and desktops else name)
-    if path.is_symlink():
+    if follow_symlinks and path.is_symlink():
         try:
             return path.resolve(strict=True)
         except (OSError, RuntimeError) as error:
@@ -111,7 +133,7 @@ def config_file(directory, env, name, *, terminal=False):
     return path
 
 
-def existing_config(path):
+def existing_config(path, *, limit=-1):
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
@@ -119,7 +141,7 @@ def existing_config(path):
     with os.fdopen(fd, "rb") as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
             raise OSError("Expected a regular XDG settings file")
-        return stream.read()
+        return stream.read(limit)
 
 
 def set_default(role, app, env):
@@ -158,7 +180,25 @@ def set_recommended(role, language, *, only_missing=False):
     return 0
 
 
+def current_summary(language, env):
+    entries = discover(env, language, associations=True)
+    summary = {}
+    for role in ROLES:
+        apps = candidates(entries, role)
+        desktop_id = current_default(role, env, apps)
+        app = next((item for item in apps if item["id"] == desktop_id), None)
+        if app:
+            summary[role] = {"id": app["id"], "name": app["name"], "icon": app.get("icon", "")}
+    return summary
+
+
 def main(arguments):
+    if len(arguments) == 2 and arguments[0] == "summary":
+        try:
+            print(json.dumps(current_summary(arguments[1], xdg_environment())))
+        except (OSError, subprocess.SubprocessError):
+            return 1
+        return 0
     if (len(arguments) == 3 and arguments[0] in {"recommended", "seed"}
             and arguments[2] in RECOMMENDED and os.geteuid() != 0):
         operation, language, role = arguments

@@ -88,7 +88,7 @@ install_git() {
     fi
     if [[ -S ${SWAYSOCK:-} ]] && type -P foot >/dev/null && type -P swaymsg >/dev/null &&
         swaymsg -q 'for_window [app_id="^swayshell-maintenance$"] floating enable'; then
-        foot -a swayshell-maintenance -- "${command[@]}"
+        foot -T "$(say 'Instalar · Git' 'Install · Git')" -o locked-title=yes -a swayshell-maintenance -- "${command[@]}"
     elif [[ -t 0 ]]; then
         "${command[@]}"
     elif ( : </dev/tty ) 2>/dev/null; then

@@ -30,10 +30,11 @@ Rectangle {
     readonly property bool edited: cfg.addressEdited || cfg.dnsEdited
     implicitHeight: fields.implicitHeight + 2 * Theme.spacing
     radius: Theme.controlRadius
-    color: Theme.surfaceGlass
+    color: Theme.controlFill(form)
     border.width: Theme.rowStyle === "card" ? Theme.borderWidth : 0
     border.color: Theme.muted
-    enabled: !network || !network.pendingIpv4 || network.pendingIpv4.uuid !== uuid
+    enabled: uuid !== "" && network.pendingIpv4?.uuid !== uuid
+    opacity: uuid !== "" ? 1 : Theme.disabledControlOpacity
     onUuidChanged: resetDraft()
 
     function resetDraft() {

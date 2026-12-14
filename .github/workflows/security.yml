@@ -1,0 +1,119 @@
+name: Security checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '11 4 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - name: Scan history for secrets
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  ruff-s:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Run Ruff security rules
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ruff-venv"
+          "$RUNNER_TEMP/ruff-venv/bin/pip" install --disable-pip-version-check ruff
+          "$RUNNER_TEMP/ruff-venv/bin/ruff" check --select S --exclude tests .
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Lint shell scripts
+        run: |
+          shopt -s nullglob
+          files=(scripts/*.sh tests/smoke/*.sh)
+          if (( ${#files[@]} == 0 )); then
+            echo "ERROR: no shell scripts matched scripts/*.sh or tests/smoke/*.sh" >&2
+            exit 1
+          fi
+          shellcheck "${files[@]}"
+
+  forbidden-words:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Check forbidden terms
+        run: |
+          set -euo pipefail
+          failed=0
+
+          # Bloquear referencias prohibidas en todo el arbol salvo .git y este workflow.
+          matches=$(grep -rnIiE 'o[m]archy' --exclude-dir=.git . \
+            | grep -vE '^\./\.github/workflows/security\.yml:' || true)
+          if [[ -n "$matches" ]]; then
+            echo "ERROR: termino prohibido detectado en el repositorio:" >&2
+            printf '%s\n' "$matches" >&2
+            failed=1
+          fi
+
+          # Lista explicita y minima de archivos con usos permitidos.
+          allowlist=(
+            './.github/workflows/security.yml'
+            './.github/workflows/osv.yml'
+            './docs/INSTALACION.md'
+            './docs/MODULOS.md'
+            './docs/STARTMENU.md'
+            './i18n/en.json'
+            './i18n/es.json'
+            './scripts/install.sh'
+            './shell/icons/CREDITS'
+            './shell/icons/licenses/BSD-3-Clause-chromium.txt'
+            './shell/core/SpeedModel.js'
+            './shell/core/SwayKeys.js'
+            './shell/modules/network/Panel.qml'
+            './shell/modules/startmenu/cleanup.py'
+            './shell/modules/startmenu/maintenance.py'
+            './tests/unit/test_install.py'
+            './tests/unit/test_install_packages.py'
+            './tests/unit/test_shell_ui.py'
+            './tests/unit/test_speed_test.py'
+            './tests/unit/test_startmenu_maintenance.py'
+            './tests/unit/test_startmenu_packages.py'
+          )
+          declare -A allowed=()
+          for path in "${allowlist[@]}"; do
+            allowed["$path"]=1
+          done
+
+          unexpected=()
+          while IFS= read -r file; do
+            if [[ -z "${allowed[$file]:-}" ]]; then
+              unexpected+=("$file")
+            fi
+          done < <(grep -rlIiE 'cloudflare|google' --exclude-dir=.git . || true)
+
+          if (( ${#unexpected[@]} > 0 )); then
+            echo "ERROR: apariciones no permitidas fuera de la lista de excepciones:" >&2
+            for file in "${unexpected[@]}"; do
+              grep -niHE 'cloudflare|google' -- "$file" >&2 || true
+            done
+            failed=1
+          fi
+
+          exit "$failed"

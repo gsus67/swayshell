@@ -1,8 +1,12 @@
 pragma ComponentBehavior: Bound
+import QtCore
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import qs.core
 import qs.ui
+import "../../core/Resolved.js" as Resolved
+import "../../ui/WebIcon.js" as WebIcon
 import "Search.js" as Search
 
 FocusScope {
@@ -14,14 +18,41 @@ FocusScope {
 
     readonly property var power: services?.power
     readonly property var appearance: services?.appearance
+    readonly property bool editingBarLayout: page === "groups" && !confirming
     readonly property var wallpapers: power?.wallpapers
     property string wallpaperTarget: "desktop"
     property string wallpaperMode: "fill"
+    property bool wallpaperDialogOpen: false
     readonly property var wallpaperPages: ({
         wallpapers: "appearance", "wallpaper-image": "wallpapers", "wallpaper-target": "wallpapers",
         "wallpaper-mode": "wallpapers", "wallpaper-file": "wallpaper-image", "wallpaper-color": "wallpaper-mode"
     })
     readonly property bool wallpaperInput: page === "wallpaper-file" || page === "wallpaper-color"
+    readonly property var wallpaperImageEntries: {
+        const active = wallpaperState(wallpaperTarget);
+        const listed = (wallpapers?.images ?? []).map((image, index) =>
+            wallpaperRow("wallpaper-image-" + index, Theme.plainText(image.name, Theme.menuTextLimit), image));
+        if (active && !listed.some(entry => entry.current)) {
+            if (active.path) {
+                const extra = wallpaperRow("wallpaper-current", wallpaperBaseName(active.path), active);
+                if (extra.current)
+                    listed.push(extra);
+            } else if (active.color) {
+                const swatch = {
+                    id: "wallpaper-current-color",
+                    label: active.color,
+                    path: "",
+                    color: active.color,
+                    icon: "background-color"
+                };
+                swatch.current = isCurrentWallpaper(swatch);
+                if (swatch.current)
+                    listed.push(swatch);
+            }
+        }
+        listed.push(item("wallpaper-file", "wallpaper.other_file", "theme-source", "Other file", true));
+        return listed;
+    }
     readonly property var categories: [
         item("apps", "startmenu.apps", "apps", "Apps Applications", true, 0),
         item("install", "startmenu.install", "download", "Install Packages", true, 1),
@@ -42,10 +73,42 @@ FocusScope {
         item("poweroff", "power.poweroff", "power", "Power off Shutdown")
     ]
     readonly property var maintenanceData: maintenance.data
+    readonly property var removals: maintenanceData.removals ?? ({})
+    property var cleanupData: ({rows: [], folders: [], large: 0})
+    property string cleanupMessage: ""
+    readonly property var markedCaches: cleanupData.folders.filter(folder => folder.marked)
+    readonly property real markedCacheSize: markedCaches.reduce((size, folder) => size + folder.size, 0)
+    readonly property var smallCaches: cleanupData.folders.filter(folder => folder.size < cleanupData.large)
     readonly property var defaultRoles: ["browser", "files", "terminal", "editor", "images", "video"]
+    readonly property var defaultRoleIcons: ({
+        browser: {glyph: "web", theme: ["web-browser", "internet-web-browser"]},
+        files: {glyph: "folder", theme: ["system-file-manager", "folder"]},
+        terminal: {glyph: "terminal", theme: ["utilities-terminal"]},
+        editor: {glyph: "text-editor", theme: ["accessories-text-editor", "text-editor"]},
+        images: {glyph: "wallpaper", theme: ["image-x-generic"]},
+        video: {glyph: "video", theme: ["video-x-generic", "multimedia-video-player"]}
+    })
+    readonly property var cleanupIcons: ({
+        tmp: "trash", cache: "folder", packages: "package",
+        orphans: "remove", coredumps: "warning", journal: "text-editor"
+    })
+    readonly property var iconPageGroups: ({
+        gaming: "gaming", "install-gaming": "gaming", "remove-gaming": "gaming", ai: "ai", "remove-ai": "ai",
+        "install-messaging": "messaging", "remove-messaging": "messaging",
+        install: "install", remove: "install", "remove-flatpak": "install", "remove-aur": "install",
+        development: "development", "remove-development": "development",
+        compatibility: "compatibility", "remove-compatibility": "compatibility", drivers: "drivers"
+    })
+    readonly property var removalParents: ({
+        "remove-packages": "remove", "remove-web-apps": "remove", "remove-flatpak": "remove", "remove-aur": "remove",
+        "remove-messaging": "remove", "remove-gaming": "remove", "remove-compatibility": "remove",
+        "remove-ai": "remove", "remove-development": "remove", "remove-modules": "remove"
+    })
     property var defaultEntries: []
-    property var flatpakEntries: []
-    readonly property bool showingShortcuts: page === "shortcuts"
+    property var webIcons: ({})
+    property var fetchedIconGroups: ({})
+    property var pendingIconGroups: []
+    readonly property bool showingShortcuts: page === "shortcuts" && !filtering && !search.preeditText
     readonly property var defaultPages: defaultRoles.reduce((all, role) => {
         const target = "defaults-" + role;
         const recommended = maintenanceData.recommended_apps?.[role];
@@ -56,112 +119,232 @@ FocusScope {
             }] : []);
         return all;
     }, {})
-    readonly property var messagingApps: ["telegram", "signal", "element", "whatsapp"].map(id =>
-        item(id, "startmenu.messaging_" + id, id, id))
+    readonly property var messagingApps: [
+        messagingApp("telegram", "org.telegram.desktop", ["telegram-desktop.desktop", "telegramdesktop.desktop"], ["telegram"]),
+        messagingApp("signal", "org.signal.Signal", ["signal-desktop.desktop"], ["signal-desktop"]),
+        messagingApp("element", "im.riot.Riot", ["element-desktop.desktop"], ["element-desktop"]),
+        appItem("whatsapp", "startmenu.messaging_whatsapp", [maintenanceData.whatsapp_id],
+            ["whatsapp", webIcon("whatsapp")], "WhatsApp", "whatsapp")
+    ]
     readonly property bool nativeInstaller: Boolean(maintenanceData.native_installer)
     readonly property var installGames: [
-        item("steam", "startmenu.game_steam", "steam", "Steam"),
-        ...(nativeInstaller ? [item("lutris", "startmenu.game_lutris", "lutris", "Lutris")] : []),
-        item("battlenet", "startmenu.game_battlenet", "gamepad", "Battle.net Blizzard Lutris"),
-        item("proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE")
+        appItem("steam", "startmenu.game_steam", ["com.valvesoftware.Steam.desktop", "steam.desktop"],
+            ["com.valvesoftware.Steam", "steam", maintenanceData.steam_icon ?? "", webIcon("steam")], "Steam", "steam"),
+        ...(nativeInstaller ? [appItem("lutris", "startmenu.game_lutris", ["net.lutris.Lutris.desktop", "lutris.desktop"],
+            ["net.lutris.Lutris", "lutris", webIcon("lutris")], "Lutris", "lutris")] : []),
+        appItem("battlenet", "startmenu.game_battlenet", ["net.lutris.battlenet.desktop"],
+            ["battlenet", webIcon("battlenet")], "Battle.net Blizzard Lutris"),
+        item("proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE Flathub Steam"),
+        appItem("corsair-hub", "startmenu.game_corsair_hub", [],
+            [webIcon("corsair-hub")], "Corsair WebHID", "gamepad"),
+        cloudGame("xbox-cloud-gaming", "startmenu.game_xbox_cloud_gaming"),
+        cloudGame("geforce-now", "startmenu.game_geforce_now"),
+        appItem("heroic", "startmenu.game_heroic", maintenanceData.heroic ? [maintenanceData.heroic.id + ".desktop"] : [],
+            [maintenanceData.heroic?.id ?? "", maintenanceData.heroic?.icon ?? "", webIcon("heroic")],
+            "Epic Games Heroic Flatpak"),
+        Object.assign(appItem("roblox", "startmenu.game_roblox", maintenanceData.roblox ? [maintenanceData.roblox.id + ".desktop"] : [],
+            [maintenanceData.roblox?.id ?? "", maintenanceData.roblox?.icon ?? "", webIcon("roblox")], "Roblox Sober Flatpak"),
+            {description: I18n.t("startmenu.roblox_warning")})
     ]
     readonly property var themeOptions: {
         const list = configuration.data && Array.isArray(configuration.data.themes) ? configuration.data.themes : [];
-        return list.length > 0 ? list : [Theme.themeName || "catppuccin-mocha"];
+        return list.length > 0 ? list : [Theme.selectedThemeName || "retro-terminal"];
     }
+    readonly property var appearanceParents: ({
+        "appearance-bar": "appearance", "appearance-panels": "appearance", "appearance-theme": "appearance",
+        "appearance-fonts": "appearance", style: "appearance-bar", bgmode: "appearance-bar",
+        "panel-bgmode": "appearance-panels", "panel-mode": "appearance-panels",
+        themes: "appearance-theme", accents: "appearance-theme",
+        "shell-font": "appearance-fonts", "menu-position": "appearance"
+    })
+    readonly property var fontFamilies: Icons.families.filter(family => family !== "auto" && Resolved.fontName(family))
+    readonly property var backgroundModes: ["auto", "transparent", "glass", "solid"]
     readonly property var choices: ({
         themes: {key: "theme", icon: "appearance", options: themeOptions},
         accents: {key: "accent", icon: "palette", options: Theme.accentOptions},
-        source: {key: "theme.source", icon: "theme-source", options: ["swayshell", "builtin"]},
-        style: {key: "style", icon: "bar-style", options: ["plano", "gotas"]},
-        bgmode: {key: "background.mode", icon: "background-mode", options: ["transparent", "glass", "solid"]},
-        bgcolor: {key: "background.color", icon: "background-color", options: ["auto", "black"]}
+        style: {key: "style", icon: "bar-style", options: ["auto", "plano", "gotas"]},
+        bgmode: {key: "background.mode", icon: "background-mode", options: backgroundModes},
+        "panel-bgmode": {key: "panels.background.mode", icon: "background-mode", options: backgroundModes},
+        "panel-mode": {key: "panelMode", icon: "nightlight", options: ["auto", "dark", "light"]},
+        "shell-font": {key: "font", icon: "font", options: fontOptions(Theme.configuredFont, fontFamilies)},
+        "menu-position": {key: "panels.startMenuPosition", icon: "apps", options: ["button", "center"]}
     })
     readonly property var optionPages: Object.keys(choices).reduce((all, id) => {
         all[id] = choices[id].options.map(value => ({
-            id: value, label: optionLabel(value), icon: choices[id].icon, aliases: [I18n.fallback[optionKey(value)] ?? ""]
+            id: value, label: optionLabel(value), icon: choices[id].icon, aliases: [I18n.fallback[optionKey(value)] ?? ""],
+            description: id === "panel-bgmode" ? I18n.t("startmenu.panel_background_" + value) : ""
         }));
         return all;
-    }, ({groups: [item("clear", "startmenu.clear_groups", "clear-groups", "Clear groups")]}))
+    }, {})
     readonly property string typed: search.text.trim()
-    readonly property var customEntries: typed !== "" && (page === "groups"
-            || ((page === "accents" || page === "bgcolor") && /^#[0-9a-fA-F]{6}$/.test(typed)))
+    readonly property var customEntries: page === "accents" && /^#[0-9a-fA-F]{6}$/.test(typed)
         ? [{id: "custom", page, label: I18n.t("startmenu.use_value", {value: typed}),
-            icon: choices[page]?.icon ?? "groups", aliases: []}]
+            icon: choices[page].icon, aliases: []}]
         : []
     readonly property var pages: Object.assign({
         root: categories,
         install: [
             ...(nativeInstaller ? [item("install-packages", "startmenu.packages", "package", "Official Packages")] : []),
             item("install-web-apps", "startmenu.web_apps", "web", "Web apps"),
-            item("install-flatpak", "startmenu.flatpak", "flatpak", "Flatpak", true),
+            appItem("install-flatpak", "startmenu.flatpak", [],
+                ["flatpak", webIcon("install-flatpak")], "Flatpak", "flatpak"),
             ...(maintenanceData.flatpak && !maintenanceData.flathub
-                ? [item("add-flathub", "startmenu.add_flathub", "flatpak", "Add Flathub")] : []),
-            ...(maintenanceData.aur_supported ? [item("install-aur", "startmenu.aur", "aur", "AUR")] : []),
+                ? [appItem("add-flathub", "startmenu.add_flathub", [],
+                    ["flatpak", webIcon("add-flathub")], "Add Flathub", "flatpak")] : []),
+            ...(maintenanceData.aur_supported ? [appItem("install-aur", "startmenu.aur", [],
+                [webIcon("install-aur")], "AUR", "aur")] : []),
             item("install-messaging", "startmenu.messaging", "chat", "Messaging", true),
             item("install-gaming", "startmenu.gaming", "gamepad", "Gaming Games", true),
             item("compatibility", "startmenu.compatibility", "run-exe", "Compatibility", true),
-            item("ai", "startmenu.ai", "robot", "AI", true)
+            item("ai", "startmenu.ai", "robot", "AI", true),
+            item("development", "startmenu.development", "setup", "Development", true)
         ],
-        "install-flatpak": flatpakEntries,
+        development: [
+            appItem("install-mise", "startmenu.mise", [], [webIcon("install-mise")], "mise", "package"),
+            Object.assign(localsendEntry("localsend"), {description: I18n.t("startmenu.localsend_menu_note")})
+        ],
         "install-gaming": installGames,
         ai: Object.keys(maintenanceData.ai ?? {}).filter(id => maintenanceData.ai[id] !== "startmenu.ai_installer_required"
-            && maintenanceData.ai[id] !== "startmenu.ai_arch_unsupported").map(id =>
-                Object.assign(item(id, "startmenu.ai_" + id, "", ""), {
-                    glyph: ({antigravity: "A", claude: "C", grok: "G", codex: "X", hermes: "H", chatgpt: "O"})[id],
-                    detail: maintenanceData.ai[id] === "installed" ? I18n.t("startmenu.ai_installed") : ""
-                })),
+            && maintenanceData.ai[id] !== "startmenu.ai_arch_unsupported").map(aiEntry),
         compatibility: [
-            ...(nativeInstaller || maintenanceData.wine ? [Object.assign(
-                item("run-exe", "startmenu.game_run_exe", "run-exe", "Run Windows exe msi"),
+            ...(nativeInstaller || maintenanceData.umu ? [Object.assign(
+                appItem("run-exe", "startmenu.game_run_exe", [],
+                    ["application-x-executable"], "exe msi GE-Proton", "run-exe"),
                 {description: I18n.t("startmenu.game_run_exe_description")})] : []),
             item("proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE Flathub Steam")
         ],
         remove: [
             item("remove-packages", "startmenu.packages", "package", "paquetes packages", true),
-            item("remove-web-apps", "startmenu.web_apps", "web", "Web apps"),
-            item("remove-flatpak", "startmenu.flatpak", "flatpak", "Flatpak"),
+            item("remove-web-apps", "startmenu.web_apps", "web", "Web apps", true),
+            Object.assign(appItem("remove-flatpak", "startmenu.flatpak", [],
+                ["flatpak", webIcon("install-flatpak")], "Flatpak", "flatpak"), {submenu: true}),
+            ...(maintenanceData.aur_supported ? [Object.assign(appItem("remove-aur", "startmenu.aur", [],
+                [webIcon("install-aur")], "AUR", "aur"), {submenu: true})] : []),
             item("remove-messaging", "startmenu.messaging", "chat", "Messaging", true),
-            item("remove-gaming", "startmenu.gaming", "gamepad", "Gaming Games"),
-            item("remove-modules", "settings.modules", "module-toggle", "Modules")
+            item("remove-gaming", "startmenu.gaming", "gamepad", "Gaming Games", true),
+            item("remove-compatibility", "startmenu.compatibility", "run-exe", "Compatibility", true),
+            item("remove-ai", "startmenu.ai", "robot", "AI", true),
+            item("remove-development", "startmenu.development", "setup", "Development", true),
+            item("remove-modules", "settings.modules", "module-toggle", "Modules", true)
         ],
         "install-messaging": messagingApps,
-        "remove-messaging": messagingApps,
-        "remove-packages": [
-            item("remove-user-packages", "startmenu.user_packages", "user-packages", "User installed packages"),
-            item("remove-all-packages", "startmenu.all_packages", "all-packages", "All installed packages")
-        ],
+        "remove-packages": removalEntries([
+            ...(removals.user_packages ? [
+                item("remove-user-packages", "startmenu.user_packages", "user-packages", "User installed packages")
+            ] : []),
+            ...(removals.packages ? [
+                item("remove-all-packages", "startmenu.all_packages", "all-packages", "All installed packages")
+            ] : [])
+        ]),
+        "remove-web-apps": removalPicker("remove-web-apps", removals.web_apps, "web"),
+        "remove-flatpak": removalPicker("remove-flatpak", removals.flatpak, "flatpak", webIcon("install-flatpak")),
+        "remove-aur": removalPicker("remove-aur", removals.aur, "aur", webIcon("install-aur")),
+        "remove-messaging": removalEntries(messagingApps.filter(entry => removals.messaging?.includes(entry.id))),
+        "remove-gaming": removalEntries(installGames.filter(entry => removals.gaming?.includes(entry.id))
+            .map(entry => Object.assign({}, entry, {description: ""}))),
+        "remove-compatibility": removalEntries([
+            ...(removals.proton_ge ? [
+                item("remove-proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE")
+            ] : []),
+            ...(removals.wine ? [
+                appItem("remove-wine", "startmenu.remove_wine", ["wine.desktop"],
+                    ["wine"], "package", "package")
+            ] : []),
+            ...(removals.run_exe ? [
+                appItem("remove-run-exe", "startmenu.remove_run_exe", [],
+                    ["application-x-executable"], "EXE thumbnails", "run-exe")
+            ] : []),
+            ...(removals.umu_launcher ? [
+                item("remove-umu-launcher", "startmenu.game_umu_launcher", "umu-launcher", "umu-launcher")
+            ] : [])
+        ]),
+        "remove-ai": removalEntries((removals.ai ?? []).map(aiEntry)),
+        "remove-development": removalEntries([
+            ...(removals.mise ? [
+                appItem("remove-mise", "startmenu.mise", [], [webIcon("install-mise")], "mise", "package")
+            ] : []),
+            ...(removals.localsend ? [
+                Object.assign(localsendEntry("remove-localsend"), {removalAction: "remove-localsend"})
+            ] : [])
+        ]),
+        "remove-modules": removalPicker("remove-modules", removals.modules, "module-toggle"),
         apps: [
-            item("thispc", "startmenu.this_pc", "folder", "Files This PC Este equipo"),
+            appItem("thispc", "startmenu.this_pc", ["thunar.desktop", "org.xfce.thunar.desktop"],
+                ["org.xfce.thunar", "thunar", "system-file-manager"], "Files This PC Este equipo", "folder"),
             ...apps.entries.map(entry => ({
                 id: entry.id, label: entry.name, path: entry.path, aliases: [entry.generic, ...entry.keywords],
-                icon: "application", iconName: entry.icon
+                icon: "application", iconName: entry.icon, appIcon: true, themeFirst: true
             }))
         ],
-        modules: (configuration.data?.modules ?? []).map(entry => ({
-            id: entry.id, label: Theme.plainText(entry.name ?? entry.id, Theme.menuTextLimit),
-            module: entry,
-            reason: ["missing", "error"].includes(entry.status)
-                ? Theme.plainText(entry.reason, Theme.menuTextLimit) : ""
-        })),
+        modules: [item("groups", "startmenu.groups", "groups", "Module groups", true),
+            ...(configuration.data?.modules ?? []).map(entry => ({
+                id: entry.id, label: Theme.plainText(entry.name ?? entry.id, Theme.menuTextLimit),
+                module: entry, glyph: Icons.moduleGlyph(entry.id),
+                reason: ["missing", "error"].includes(entry.status)
+                    ? Theme.plainText(entry.reason, Theme.menuTextLimit) : ""
+            }))],
         system: [
-            item("task-manager", "startmenu.task_manager", "cpu", "Task Manager btop"),
+            item("task-manager", "startmenu.task_manager", "cpu", "Task Manager"),
             item("system-information", "startmenu.information", "about", "System Information Fastfetch"),
-            item("shortcuts", "startmenu.shortcuts", "setup", "Keyboard Shortcuts", true),
-            item("defaults", "startmenu.defaults", "apps", "Default Applications", true)
+            item("cleanup", "startmenu.cleanup", "remove", "Cleanup", true),
+            item("shortcuts", "startmenu.shortcuts", "keyboard", "Keyboard Shortcuts", true),
+            item("defaults", "startmenu.defaults", "apps", "Default Applications", true),
+            item("firewall", "startmenu.firewall", "firewall", "Firewall Cortafuegos ufw firewalld"),
+            item("exe-saves", "startmenu.game_exe_saves", "package", "EXE saves Proton")
         ],
-        defaults: defaultRoles.map(role => item("defaults-" + role, "startmenu.default_" + role, "apps", role, true)),
+        cleanup: cleanupData.rows.map(row => {
+            const title = row.title ?? row.id;
+            return Object.assign(item(row.id === "cache" ? "cleanup-cache" : "cleanup-" + row.id,
+                "cleanup." + title, cleanupIcons[row.id] ?? "remove", "", row.id === "cache"), {
+                cleanupAction: row.id,
+                description: I18n.t("cleanup.about_" + title),
+                detail: row.id === "cache" ? cleanupSize(markedCacheSize) + "  >"
+                    : I18n.t("cleanup.clean_size", {size: cleanupSize(row.size)})
+            });
+        }),
+        "cleanup-cache": [
+            item("cleanup-choose", "cleanup.choose", "setup", "Choose", true),
+            Object.assign(item("cleanup-clean-cache", "cleanup.clean", "remove", "Clean"),
+                {cleanupAction: "cache", detail: cleanupSize(markedCacheSize)})
+        ],
+        "cleanup-choose": cleanupData.folders.filter(folder => folder.size >= cleanupData.large)
+            .map(cleanupCacheEntry).concat(smallCaches.length ? [Object.assign(
+                item("cleanup-others", "cleanup.others", "apps", "Others", true), {
+                    description: I18n.t("cleanup.about_others"),
+                    detail: cleanupSize(smallCaches.reduce((size, folder) => size + folder.size, 0)) + "  >"
+                })] : []),
+        "cleanup-others": smallCaches.map(cleanupCacheEntry),
+        defaults: defaultRoles.map(role =>
+            item("defaults-" + role, "startmenu.default_" + role, defaultRoleIcons[role].glyph, role, true)
+        ).concat(
+            nativeInstaller || maintenanceData.umu
+                ? [item("register-run-exe", "startmenu.register_run_exe", "run-exe", "exe msi GE-Proton")] : [],
+            maintenanceData.exe_handler
+                ? [item("unregister-run-exe", "startmenu.unregister_run_exe", "discard", "exe msi GE-Proton")] : []
+        ),
         energy: powerActions,
         appearance: [
-            item("mode", "startmenu.panel_mode", "nightlight", "Theme Mode Light Dark Claro Oscuro"),
-            item("accents", "startmenu.accent", "palette", "Accent", true),
-            item("source", "startmenu.theme_source", "theme-source", "Theme source swayshell default builtin", true),
+            item("appearance-bar", "startmenu.appearance_bar", "bar-style", "Bar", true),
+            item("appearance-panels", "startmenu.appearance_panels", "background-mode", "Panels", true),
+            item("appearance-theme", "startmenu.theme", "appearance", "Theme", true),
+            item("appearance-fonts", "startmenu.appearance_fonts", "font", "Fonts", true),
+            item("menu-position", "startmenu.menu_position", "apps", "Start menu position", true),
+            item("wallpapers", "wallpaper.title", "wallpaper", "Wallpapers Backgrounds", true)
+        ],
+        "appearance-bar": [
             item("style", "startmenu.bar_style", "bar-style", "Bar style flat pills", true),
-            item("bgmode", "startmenu.background_mode", "background-mode", "Bar and panel background transparent glass solid", true),
-            item("bgcolor", "startmenu.background_color", "background-color", "Background color", true),
-            item("themes", "startmenu.theme", "appearance", "Theme Palette Preset Tema Paleta", true),
-            item("wallpapers", "wallpaper.title", "wallpaper", "Wallpapers Backgrounds", true),
-            item("groups", "startmenu.groups", "groups", "Module groups", true)
+            item("bgmode", "startmenu.background_mode", "background-mode", "Bar transparency glass solid", true)
+        ],
+        "appearance-panels": [
+            item("panel-bgmode", "startmenu.panel_background_mode", "background-mode", "Panel transparency glass solid", true),
+            item("panel-mode", "startmenu.panel_mode", "nightlight", "Panel background Light Dark Claro Oscuro", true)
+        ],
+        "appearance-theme": [
+            item("themes", "startmenu.theme_palette", "appearance", "Theme Palette Preset Tema Paleta", true),
+            item("accents", "startmenu.accent", "palette", "Accent", true)
+        ],
+        "appearance-fonts": [
+            item("shell-font", "startmenu.shell_font", "font", "Interface font", true)
         ],
         wallpapers: [
             item("wallpaper-image", "wallpaper.image", "wallpaper", "Image", true),
@@ -169,10 +352,7 @@ FocusScope {
             item("wallpaper-mode", "wallpaper.mode", "background-mode", "Scaling mode", true),
             item("wallpaper-restore", "wallpaper.restore", "discard", "Restore default")
         ],
-        "wallpaper-image": (wallpapers?.images ?? []).map((image, index) => ({
-            id: "wallpaper-image-" + index, label: Theme.plainText(image.name, Theme.menuTextLimit),
-            path: image.path, icon: "wallpaper"
-        })).concat([item("wallpaper-file", "wallpaper.other_file", "theme-source", "Other file", true)]),
+        "wallpaper-image": wallpaperImageEntries,
         "wallpaper-target": [
             item("desktop", "wallpaper.desktop", "system", "Desktop"),
             item("lock", "wallpaper.lock_screen", "locked", "Lock screen"),
@@ -188,6 +368,7 @@ FocusScope {
         update: [
             item("shell-update", "startmenu.update_shell", "shell-update", "Update swayshell Git"),
             item("system-upgrade", "startmenu.update_system", "system-update", "System actualizar upgrade"),
+            item("update-mise", "startmenu.update_mise", "tools", "Tools mise Flatpak Proton-GE"),
             item("timezone", "startmenu.timezone", "timezone", "Time zone timezone", true),
             item("drivers", "startmenu.drivers", "gpu", "Drivers GPU", true),
             item("firmware", "startmenu.firmware", "firmware", "fwupd fwupdmgr")
@@ -198,24 +379,39 @@ FocusScope {
         })),
         drivers: (maintenanceData.gpus ?? []).map((gpu, index) => ({
             id: "gpu-" + index, label: Theme.plainText(gpu, Theme.menuTextLimit), icon: "gpu", displayOnly: true
-        })).concat([item("mesa", "startmenu.mesa", "mesa", "Install Update Mesa drivers AMD Intel")])
+        })).concat([appItem("mesa", "startmenu.mesa", [], [webIcon("mesa")],
+            "Install Update Mesa drivers AMD Intel", "mesa")])
     }, optionPages, defaultPages)
     readonly property var searchIndex: Search.indexMenu(pages)
+    readonly property string pageTitle: searchIndex.find(item => item.entry.submenu && item.entry.id === page)
+        ?.entry.label ?? ""
     readonly property bool filtering: Search.searchKey(search.text) !== ""
-    readonly property var menuEntries: (pages[page] ?? []).map(entry => Object.assign({page}, entry))
-    readonly property var matches: filtering
-        ? Search.search(searchIndex, page, search.text, () => true, I18n.selectedLanguage) : []
-    readonly property var visibleEntries: page === "install-flatpak" ? menuEntries.filter(entry => !filtering
-        || Search.searchKey(entry.label + " " + entry.description).includes(Search.searchKey(search.text))) : wallpaperInput
-        ? (page === "wallpaper-color" || search.text ? [Object.assign({page},
-            item("wallpaper-apply", "settings.apply", "apply", "Apply"))] : []) : filtering
-        ? (page === "groups" ? customEntries : matches.concat(customEntries)) : menuEntries
+    readonly property var menuEntries: wallpaperInput
+        ? [
+            ...(page === "wallpaper-color" || search.text ? [Object.assign({page},
+                item("wallpaper-apply", "settings.apply", "apply", "Apply"))] : []),
+            ...(page === "wallpaper-file" ? [Object.assign({page},
+                item("wallpaper-browse", "wallpaper.browse", "folder", "Browse files"))] : [])
+        ]
+        : (pages[page] ?? []).map(entry => Object.assign({page}, entry))
+    readonly property var matches: filtering && !wallpaperInput
+        ? Search.search(searchIndex, "root", search.text, entry => entry.id !== "nothing-to-remove", I18n.selectedLanguage)
+            .map(entry => entry.parentLabel ? entry : Object.assign(entry, {
+                parentLabel: I18n.t("startmenu.search_root_path")
+            })) : []
+    readonly property var visibleEntries: !filtering || wallpaperInput ? menuEntries : customEntries.concat(matches)
     readonly property string armedAction: power?.armedAction ?? ""
     readonly property bool confirming: armedAction !== ""
     readonly property string armedLabel: powerActions.find(action => action.id === armedAction)?.label ?? ""
     readonly property string statusMessage: {
         if (localMessage)
             return I18n.t(localMessage);
+        if (page.startsWith("cleanup")) {
+            if (cleanupRunner.running) return I18n.t("cleanup.scanning");
+            if (cleanupMarks.running) return I18n.t("settings.working");
+            if (cleanupMessage) return I18n.t(cleanupMessage);
+            if (page === "cleanup" && cleanupData.rows.length === 0) return I18n.t("cleanup.empty");
+        }
         const selected = visibleEntries[menuList.currentIndex];
         if (selected && !selected.displayOnly && unavailableReason(selected))
             return reasonText(selected);
@@ -224,15 +420,13 @@ FocusScope {
         if (page in wallpaperPages) {
             if (wallpapers?.running) return I18n.t("settings.working");
             if (wallpapers?.messageKey) return I18n.t(wallpapers.messageKey);
-            if (page === "wallpaper-image" && wallpapers?.loading) return I18n.t("startmenu.loading");
-            if (page === "wallpaper-file") return I18n.t("wallpaper.path_hint");
-            if (page === "wallpaper-color") return I18n.t("wallpaper.color_hint");
+            if (page === "wallpaper-image" && wallpapers?.loading) return I18n.t("wallpaper.loading");
+            if (wallpaperInput) return "";
         }
         if (page === "modules" && configuration.moduleMessage)
             return I18n.t(configuration.moduleMessage);
-        if (page === "appearance" || page in choices || page === "groups")
-            return I18n.t(appearance?.messageKey || (configuration.failed ? "settings.load_failed"
-                : ({accents: "startmenu.hex_hint", bgcolor: "startmenu.hex_hint", groups: "startmenu.groups_hint"})[page] ?? ""));
+        if (page === "appearance" || page in appearanceParents)
+            return I18n.t(appearance?.messageKey || (configuration.failed ? "settings.load_failed" : ""));
         if (page === "apps") {
             if (apps.loading) return I18n.t("startmenu.loading");
             if (apps.failed) return I18n.t("startmenu.load_failed");
@@ -248,8 +442,6 @@ FocusScope {
         }
         if (page in defaultPages && defaultsRunner.running)
             return I18n.t("settings.working");
-        if (page === "install-flatpak" && flatpakReader.running)
-            return I18n.t("startmenu.loading");
         return visibleEntries.length === 0 ? I18n.t("startmenu.no_results") : "";
     }
     property string page: "root"
@@ -274,13 +466,201 @@ FocusScope {
         search.forceActiveFocus();
     }
     onConfirmingChanged: if (!confirming) search.forceActiveFocus()
+    onShowingShortcutsChanged: if (showingShortcuts) shortcutPanel.item?.forceActiveFocus()
     Component.onDestruction: if (confirming && power?.armedAction) power.cancel()
 
-    function item(id: string, key: string, icon: string, english: string, submenu = false, order = 0): var {
+    function webIcon(id: string): var {
+        return WebIcon.select(webIcons[id] || maintenanceData.web_icons?.[id], Theme.light);
+    }
+
+    function requestIconGroup(group: string): void {
+        if (!group || fetchedIconGroups[group])
+            return;
+        fetchedIconGroups = Object.assign({}, fetchedIconGroups, {[group]: true});
+        if (!webIconsRunner.running) {
+            webIconsRunner.arguments = ["web-icons", group];
+            webIconsRunner.running = true;
+        } else if (!pendingIconGroups.includes(group)) {
+            pendingIconGroups = pendingIconGroups.concat([group]);
+        }
+    }
+
+    function item(id, key, icon, english, submenu = false, order = 0) {
         return {id, label: I18n.t(key), icon, aliases: [english, I18n.fallback[key] ?? ""], submenu, order};
     }
 
+    function appItem(id, key, ids, iconNames, english = id, fallbackGlyph = "application") {
+        // A packaged or cached web icon goes first and no installed desktop entry is consulted: theme names such as
+        // "steam" or "signal-desktop" would otherwise resolve to system icons and skip the per-theme recolouring.
+        const web = iconNames.find(candidate => candidate?.source);
+        const names = iconNames.map(candidate => typeof candidate === "string" ? candidate : candidate?.source ?? "");
+        return Object.assign(item(id, key, fallbackGlyph, english), {
+            appIcon: true, desktopIds: web ? [] : ids,
+            iconNames: web ? [web.source, ...names.filter(name => name !== web.source)] : names,
+            webIcon: web
+        });
+    }
+
+    function localsendEntry(id: string): var {
+        return appItem(id, "startmenu.localsend",
+            maintenanceData.localsend ? [maintenanceData.localsend.id + ".desktop"] : [],
+            [maintenanceData.localsend?.id ?? "", maintenanceData.localsend?.icon ?? "", webIcon("localsend")],
+            "LocalSend Share Transfer LAN Flatpak");
+    }
+
+    function removalEntries(entries: var): var {
+        return entries.length ? entries : [{
+            id: "nothing-to-remove",
+            label: I18n.t(maintenance.loading ? "startmenu.maintenance_loading" : "startmenu.nothing_to_remove"),
+            icon: "about",
+            displayOnly: true
+        }];
+    }
+
+    function removalPicker(action, installed, icon, officialIcon = "") {
+        return removalEntries(installed ? [Object.assign(appItem("select-" + action, "startmenu.remove_select", [],
+            [officialIcon], "Choose what to remove", icon), {removalAction: action})] : []);
+    }
+
+    function aiEntry(id: string): var {
+        // The packaged icon goes first and no installed desktop entry is consulted: generic theme names such as
+        // "pi" or "hermes" would otherwise resolve to unrelated system icons and skip the per-theme recolouring.
+        return Object.assign(appItem(id, "startmenu.ai_" + id, [],
+            [webIcon(id), id, "com.openai." + id, "com.anthropic." + id]), {
+            detail: maintenanceData.ai?.[id] === "installed" ? I18n.t("startmenu.ai_installed") : ""
+        });
+    }
+
+    function messagingApp(id, appId, extraDesktopIds = [], extraIconNames = []) {
+        return appItem(id, "startmenu.messaging_" + id, [appId + ".desktop", ...extraDesktopIds],
+            [appId, ...extraIconNames, maintenanceData.messaging_icons?.[id] ?? "", webIcon(id)], id, id);
+    }
+
+    function cloudGame(id: string, key: string): var {
+        return Object.assign(appItem(id, key, [maintenanceData.gaming_web_ids?.[id]], [webIcon(id)]),
+            {description: I18n.t("startmenu.cloud_gaming_compatibility")});
+    }
+
+    function wallpaperHasContent(state: var): bool {
+        return Boolean(state && (state.path || Resolved.rgbColor(state.color ?? "")));
+    }
+
+    function wallpaperRow(id, label, image) {
+        const entry = {id, label, path: image.path ?? "", color: image.color ?? "", icon: "wallpaper"};
+        if (Resolved.localQml(image.url))
+            Object.assign(entry, {appIcon: true, iconNames: [image.url], thumbnail: true});
+        entry.current = isCurrentWallpaper(entry);
+        return entry;
+    }
+
+    function openWallpaperPicker(): void {
+        if (wallpaperDialogOpen)
+            return;
+        const home = StandardPaths.HomeLocation;
+        let folder = StandardPaths.writableLocation(home);
+        for (const name of ["Imagenes", "Imágenes", "Pictures"]) {
+            const candidate = StandardPaths.locate(home, name, StandardPaths.LocateDirectory);
+            if (String(candidate)) {
+                folder = candidate;
+                break;
+            }
+        }
+        wallpaperFileDialog.currentFolder = folder;
+        wallpaperDialogOpen = true;
+        wallpaperFileDialog.open();
+    }
+
+    function finishWallpaperPicker(file = "") {
+        if (!wallpaperDialogOpen)
+            return;
+        wallpaperFileDialog.close();
+        wallpaperDialogOpen = false;
+        panel.Window.window?.requestActivate();
+        search.forceActiveFocus();
+        if (page !== "wallpaper-file" || !file)
+            return;
+        const url = String(file);
+        let path;
+        try {
+            if (Resolved.localQml(url))
+                path = decodeURIComponent(url.slice("file://".length));
+        } catch (error) {
+            // A path with invalid URL encoding cannot be used as a local file.
+        }
+        if (path)
+            activate({id: "wallpaper-apply", page: "wallpaper-file", path});
+        else
+            localMessage = "wallpaper.invalid_path";
+    }
+
+    function wallpaperState(target: string): var {
+        const current = wallpapers?.current;
+        if (!current)
+            return null;
+        if (target === "lock")
+            return current.lock ?? null;
+        if (target === "both")
+            return wallpaperHasContent(current.desktop) ? current.desktop : (current.lock ?? null);
+        return current.desktop ?? null;
+    }
+
+    function sameWallpaperColor(a: string, b: string): bool {
+        return !!a && !!b && a.toLowerCase() === b.toLowerCase();
+    }
+
+    function wallpaperEntryMatchesState(entry: var, state: var): bool {
+        if (!entry || !state)
+            return false;
+        if (entry.path)
+            return !!state.path && entry.path === state.path;
+        if (entry.color)
+            return !state.path && sameWallpaperColor(entry.color, state.color);
+        return false;
+    }
+
+    function isCurrentWallpaper(entry: var): bool {
+        const current = wallpapers?.current;
+        if (!current)
+            return false;
+        if (wallpaperTarget === "lock")
+            return wallpaperEntryMatchesState(entry, current.lock);
+        if (wallpaperTarget === "both") {
+            const desktop = current.desktop;
+            const lock = current.lock;
+            if (!desktop && !lock)
+                return false;
+            if (lock && (lock.path || lock.color) && desktop && (desktop.path || desktop.color))
+                return wallpaperEntryMatchesState(entry, desktop) && wallpaperEntryMatchesState(entry, lock);
+            return wallpaperEntryMatchesState(entry, desktop || lock);
+        }
+        return wallpaperEntryMatchesState(entry, current.desktop);
+    }
+
+    function wallpaperBaseName(path: string): string {
+        if (!path)
+            return "";
+        const parts = path.split("/");
+        return Theme.plainText(parts[parts.length - 1] || path, Theme.menuTextLimit);
+    }
+
+    function wallpaperModeText(mode: string): string {
+        const key = ({
+            fill: "wallpaper.fill", fit: "wallpaper.fit", center: "wallpaper.center",
+            tile: "wallpaper.tile", solid: "wallpaper.solid"
+        })[mode] ?? "";
+        return key ? I18n.t(key) : mode;
+    }
+
+    function wallpaperTargetText(target: string): string {
+        const key = ({
+            desktop: "wallpaper.desktop", lock: "wallpaper.lock_screen", both: "wallpaper.both"
+        })[target] ?? "";
+        return key ? I18n.t(key) : target;
+    }
+
     function optionKey(value: string): string {
+        if (value === "dark" || value === "light")
+            return "startmenu." + value;
         return ["startmenu.opt_" + value, "startmenu.accent_" + value].find(key => I18n.fallback[key]) ?? "";
     }
 
@@ -293,17 +673,22 @@ FocusScope {
         if (level === "accents")
             return Theme.accentChoice;
         if (level === "themes")
-            return (configuration.data && configuration.data.themeName) || Theme.themeName;
-        const bar = configuration.data ? configuration.data.bar : null;
-        return ({source: configuration.data ? configuration.data.themeSource : "",
-            style: bar ? bar.style : "",
-            bgmode: bar && bar.background ? bar.background.mode : "",
-            bgcolor: bar && bar.background ? bar.background.color : ""})[level] ?? "";
+            return configuration.data?.themeName || Theme.selectedThemeName;
+        const bar = configuration.data?.bar;
+        return ({style: configuration.data?.barStyleChoice ?? bar?.style ?? "auto", bgmode: bar?.background?.mode ?? "auto",
+            "panel-mode": Theme.panelMode, "panel-bgmode": Theme.panelBackgroundMode,
+            "shell-font": Theme.configuredFont || "auto",
+            "menu-position": configuration.data?.panels?.startMenuPosition ?? "button"})[level] ?? "";
+    }
+
+    function fontOptions(configured: string, families: var): var {
+        return ["auto", ...(configured && !families.includes(configured) ? [configured] : []), ...families];
     }
 
     function saveChoice(level: string, entry: var): void {
         const custom = entry.id === "custom";
-        appearance.save(choices[level]?.key ?? "groups", custom ? typed : entry.id === "clear" ? "" : entry.id);
+        const emptyValue = entry.id === "auto" && level === "shell-font";
+        appearance.save(choices[level].key, custom ? typed : emptyValue ? "" : entry.id);
         if (custom)
             search.clear();
     }
@@ -319,31 +704,53 @@ FocusScope {
         panel.Window.window?.close();
     }
 
-    function setPage(target: string, selection = 0): void {
+    function cleanupSize(value: real): string {
+        const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+        let unit = 0;
+        while (value >= 1024 && unit < units.length - 1) {
+            value /= 1024;
+            unit++;
+        }
+        return value.toFixed(unit ? 1 : 0) + " " + units[unit];
+    }
+
+    function cleanupCacheEntry(folder: var): var {
+        return {
+            id: "cleanup-folder-" + folder.name,
+            label: Theme.plainText(folder.name, Theme.menuTextLimit),
+            description: I18n.t("cleanup.cost_" + folder.cost),
+            detail: cleanupSize(folder.size),
+            cacheFolder: folder
+        };
+    }
+
+    function setPage(target, selection = 0) {
         search.clear();
         page = target;
         localMessage = "";
         if (target === "ai")
             maintenance.refresh();
+        if (target in iconPageGroups)
+            requestIconGroup(iconPageGroups[target]);
+        if (target === "cleanup" && !cleanupRunner.running) {
+            cleanupMessage = "";
+            cleanupRunner.running = true;
+        }
         if (target in defaultPages) {
             defaultEntries = [];
             loadDefaults(target, "");
         }
-        if (target === "install-flatpak" && !flatpakReader.running) {
-            flatpakEntries = [];
-            flatpakReader.arguments = ["flatpak-apps"];
-            flatpakReader.running = true;
-        }
-        if (target === "appearance" || target in choices)
+        if (target === "appearance" || target in appearanceParents)
             configuration.reload();
         if (target in wallpaperPages && wallpapers) {
             wallpapers.messageKey = "";
             if (target === "wallpapers" || target === "wallpaper-image")
                 wallpapers.refresh();
         }
-        menuList.currentIndex = Math.min(selection, visibleEntries.length - 1);
+        const selectedIndex = Math.min(selection, visibleEntries.length - 1);
+        menuList.currentIndex = selectedIndex;
         menuList.positionViewAtIndex(Math.max(0, menuList.currentIndex), ListView.Contain);
-        if (!showingShortcuts)
+        if (!showingShortcuts && !editingBarLayout)
             search.forceActiveFocus();
     }
 
@@ -361,18 +768,21 @@ FocusScope {
             return;
         if (page === "root")
             return;
-        const parent = page in defaultPages ? "defaults"
-            : page in choices || page === "groups" ? "appearance" : wallpaperPages[page]
-            ?? ({timezone: "update", drivers: "update", "remove-packages": "remove",
-                "install-messaging": "install", "install-flatpak": "install", "install-gaming": "install",
-                "remove-messaging": "remove", compatibility: "install", ai: "install",
-                shortcuts: "system", defaults: "system"})[page] ?? "root";
+        const parent = page === "groups" ? "modules" : page in defaultPages ? "defaults"
+            : appearanceParents[page] ?? wallpaperPages[page] ?? removalParents[page]
+            ?? ({timezone: "update", drivers: "update",
+                "install-messaging": "install", "install-gaming": "install",
+                compatibility: "install", ai: "install",
+                development: "install",
+                shortcuts: "system", defaults: "system", cleanup: "system", "cleanup-cache": "cleanup",
+                "cleanup-choose": "cleanup-cache", "cleanup-others": "cleanup-choose"})[page] ?? "root";
         setPage(parent, pages[parent].findIndex(entry => entry.id === page));
     }
 
     function interactive(entry: var): bool {
         const reason = unavailableReason(entry);
-        return !entry.displayOnly && (!reason || !!installableComponent(reason));
+        return !entry.displayOnly && (!reason
+            || !((entry.page ?? page) in removalParents) && !!installableComponent(reason));
     }
 
     function installableComponent(reason: string): string {
@@ -397,18 +807,43 @@ FocusScope {
             "startmenu.fastfetch_missing": "fastfetch", "startmenu.fzf_missing": "fzf",
             "startmenu.web_browser_missing": "Chromium", "startmenu.firmware_missing": "fwupd"
         })[reason];
-        return entry.reason || (name ? I18n.t(installableComponent(reason) ? "startmenu.missing_install"
+        return entry.reason || (name ? I18n.t(!((entry.page ?? page) in removalParents) && installableComponent(reason)
+            ? "startmenu.missing_install"
             : "startmenu.missing", {name}) : reason ? I18n.t(reason) : "");
     }
 
     function unavailableReason(entry: var): string {
         const level = entry.page ?? page;
+        if (level in removalParents) {
+            if (entry.displayOnly)
+                return "";
+            if (maintenance.loading) return "startmenu.maintenance_loading";
+            if (maintenance.launching) return "settings.working";
+            if (!maintenanceData.foot) return "startmenu.foot_missing";
+            if (level === "remove-packages" || level === "remove-aur") {
+                if (!maintenanceData.terminal) return "startmenu.terminal_missing";
+                if (!maintenanceData.fzf) return "startmenu.fzf_missing";
+            }
+            return "";
+        }
+        if ((entry.cacheFolder || entry.cleanupAction) && (cleanupRunner.running || cleanupMarks.running))
+            return "settings.working";
+        if (entry.id === "cleanup-clean-cache" && markedCaches.length === 0)
+            return "cleanup.mark_first";
         if (entry.id === "battlenet" && (level === "gaming" || level === "install-gaming")) {
             if (maintenance.loading) return "startmenu.maintenance_loading";
             if (!maintenanceData.lutris) return "startmenu.lutris_missing";
             return maintenanceData.foot ? "" : "startmenu.foot_missing";
         }
-        if (["install", "install-flatpak", "install-gaming", "install-messaging", "ai", "compatibility", "gaming"].includes(level))
+        if (["xbox-cloud-gaming", "geforce-now", "heroic", "roblox", "localsend",
+            "register-run-exe", "unregister-run-exe"].includes(entry.id)) {
+            if (maintenance.loading) return "startmenu.maintenance_loading";
+            if (maintenance.launching) return "settings.working";
+            return maintenanceData.foot ? "" : "startmenu.foot_missing";
+        }
+        if (entry.id === "install-mise")
+            return maintenanceReason(entry, level);
+        if (["install", "install-gaming", "install-messaging", "ai", "compatibility", "gaming"].includes(level))
             return "";
         if (entry.id === "thispc" || entry.id === "task-manager") {
             if (maintenance.loading) return "startmenu.maintenance_loading";
@@ -425,23 +860,22 @@ FocusScope {
         if (level in wallpaperPages || entry.id === "wallpapers") {
             if (!wallpapers) return "startmenu.appearance_unavailable";
             if (wallpapers.running) return "settings.working";
-            if (wallpaperMode === "solid" && (level === "wallpaper-image" || level === "wallpaper-file"))
+            if (wallpaperMode === "solid" && ((level === "wallpaper-image" && !entry.color) || level === "wallpaper-file"))
                 return "wallpaper.image_mode_required";
             return "";
         }
-        if (level === "modules") {
+        if (level === "modules" && entry.module) {
             if (configuration.canToggle(entry.module))
                 return "";
             if (configuration.busy || configuration.failed)
                 return configuration.moduleMessage;
             return "startmenu.module_unavailable";
         }
-        if (level in choices || level === "groups" || entry.id === "mode")
+        if (level in choices)
             return !appearance ? "startmenu.appearance_unavailable" : appearance.running ? "settings.working" : "";
         if (level in defaultPages)
             return defaultsRunner.running ? "settings.working" : "";
-        if (level === "remove-messaging" || level === "remove" || level === "remove-packages"
-                || level === "update" || level === "timezone" || level === "drivers"
+        if (level === "update" || level === "timezone" || level === "drivers"
                 || entry.id === "system-information")
             return maintenanceReason(entry, level);
         return "";
@@ -453,11 +887,6 @@ FocusScope {
             return maintenanceData.shell_update ? "" : "startmenu.shell_update_no_git";
         case "system-information":
             return maintenanceData.fastfetch ? "" : "startmenu.fastfetch_missing";
-        case "telegram":
-        case "signal":
-        case "element":
-        case "remove-flatpak":
-            return maintenanceData.flatpak ? "" : "startmenu.flatpak_missing";
         default:
             return "";
         }
@@ -476,21 +905,17 @@ FocusScope {
                 return "startmenu.gpus_unavailable";
             return "";
         }
-        if (entry.id === "system-information" || entry.id === "shell-update")
+        if (["system-information", "shell-update", "install-mise", "update-mise"].includes(entry.id))
             return maintenanceData.foot ? "" : "startmenu.foot_missing";
-        if (level === "install-messaging" || level === "remove-messaging")
-            return maintenanceData.foot ? "" : "startmenu.foot_missing";
-        if (level === "install" || level === "remove" || level === "remove-packages") {
+        if (level === "install") {
             if (!maintenanceData.foot)
                 return "startmenu.foot_missing";
-            if (level === "remove-packages" || entry.id === "install-packages") {
+            if (entry.id === "install-packages") {
                 if (!maintenanceData.native_packages)
                     return "startmenu.manager_missing";
                 if (!maintenanceData.terminal)
                     return "startmenu.terminal_missing";
             }
-            if (entry.id === "remove-modules" || entry.id === "remove-gaming")
-                return "";
             return maintenanceData.fzf ? "" : "startmenu.fzf_missing";
         }
         if (entry.id === "system-upgrade") {
@@ -513,8 +938,7 @@ FocusScope {
             return;
         const level = entry.page ?? page;
         localMessage = "";
-        const installAction = entry.id === "install-default" || level === "install-flatpak"
-            || entry.id === "install-flatpak" && !maintenanceData.flathub
+        const installAction = entry.id === "install-default"
             || !entry.submenu && ["install", "install-gaming", "gaming", "compatibility", "ai", "install-messaging"].includes(level);
         if (installAction && !maintenanceData.foot) {
             localMessage = "startmenu.foot_missing";
@@ -523,13 +947,42 @@ FocusScope {
         const component = installableComponent(unavailableReason(entry));
         if (component) {
             maintenance.run("install-component", component);
-        } else if (entry.id === "install-flatpak" && !maintenanceData.flathub) {
-            maintenance.run("add-flathub", "");
+        } else if (level in removalParents) {
+            if (level === "remove-ai" || level === "remove-messaging")
+                maintenance.run(level, entry.id);
+            else if (level === "remove-gaming")
+                maintenance.run("remove-game", entry.id);
+            else
+                maintenance.run(entry.removalAction ?? entry.id, "");
+        } else if (entry.id === "exe-saves") {
+            const controller = services?.exeSaves;
+            if (controller) {
+                controller.openOn(screen);
+                close();
+            }
+        } else if (entry.id === "install-flatpak" || entry.id === "install-packages"
+                || entry.id === "heroic" || entry.id === "localsend") {
+            const catalog = services?.packages;
+            if (catalog) {
+                catalog.openCatalog(entry.id !== "install-packages", screen, maintenanceData,
+                    entry.id === "heroic" || entry.id === "localsend" ? entry.id : "");
+                close();
+            }
         } else if (entry.submenu) {
             if (entry.id === "wallpaper-color")
                 wallpaperMode = "solid";
             const options = choices[entry.id]?.options;
-            setPage(entry.id, options ? Math.max(0, options.indexOf(currentChoice(entry.id))) : 0);
+            const wallpaperSelection = entry.id === "wallpaper-image"
+                ? Math.max(0, pages["wallpaper-image"].findIndex(row => row.current)) : 0;
+            setPage(entry.id, options ? Math.max(0, options.indexOf(currentChoice(entry.id))) : wallpaperSelection);
+            if (entry.id === "wallpaper-file")
+                openWallpaperPicker();
+        } else if (entry.cacheFolder) {
+            cleanupMessage = "";
+            cleanupMarks.arguments = ["mark", entry.cacheFolder.name, entry.cacheFolder.marked ? "off" : "on"];
+            cleanupMarks.running = true;
+        } else if (entry.cleanupAction) {
+            maintenance.runCleanup(entry.cleanupAction);
         } else if (level === "apps") {
             if (entry.id === "thispc")
                 maintenance.openComputer();
@@ -537,6 +990,13 @@ FocusScope {
                 apps.launch(entry);
         } else if (entry.id === "task-manager") {
             maintenance.openTaskManager();
+        } else if (entry.id === "firewall") {
+            const controller = services?.firewall;
+            const targetScreen = panel.screen;
+            if (controller) {
+                panel.close();
+                controller.openOn(targetScreen);
+            }
         } else if (entry.id === "system-information") {
             maintenance.run(entry.id, JSON.stringify({
                 accent: "#" + String(Theme.accent).slice(-6),
@@ -545,6 +1005,8 @@ FocusScope {
             }));
         } else if (entry.id === "install-default") {
             maintenance.run(entry.id, entry.role);
+        } else if (entry.id === "register-run-exe" || entry.id === "unregister-run-exe") {
+            maintenance.run(entry.id, "");
         } else if (level in defaultPages) {
             loadDefaults(level, entry.desktopId);
         } else if (level === "energy") {
@@ -556,7 +1018,7 @@ FocusScope {
             if (page !== level)
                 setPage(level, pages[level].findIndex(row => row.id === entry.id));
             configuration.toggle(entry.module);
-        } else if (level in choices || level === "groups") {
+        } else if (level in choices) {
             saveChoice(level, entry);
         } else if (level in wallpaperPages) {
             if (page !== level)
@@ -570,20 +1032,20 @@ FocusScope {
                 wallpapers.run("restore", [wallpaperTarget, wallpaperMode, ""]);
             else if (level === "wallpaper-color")
                 wallpapers.run("apply", [wallpaperTarget, "solid", typed]);
+            else if (entry.id === "wallpaper-browse")
+                openWallpaperPicker();
+            else if (entry.color && !entry.path)
+                wallpapers.run("apply", [wallpaperTarget, "solid", entry.color]);
             else
                 wallpapers.run("apply", [wallpaperTarget, wallpaperMode, entry.path ?? search.text]);
-        } else if (entry.id === "mode") {
-            appearance.save("panelMode", Theme.light ? "dark" : "light");
         } else if (level === "gaming" || level === "install-gaming" || level === "compatibility") {
             maintenance.run(entry.id, "");
-        } else if (level === "install-flatpak") {
-            maintenance.run("install-flatpak-app", entry.ref);
         } else if (level === "ai") {
             maintenance.run("install-ai", entry.id);
-        } else if (level === "install-messaging" || level === "remove-messaging") {
+        } else if (level === "install-messaging") {
             maintenance.run(level, entry.id);
         } else if (level === "update" || level === "timezone" || level === "drivers"
-                   || level === "install" || level === "remove" || level === "remove-packages") {
+                   || level === "install" || level === "development") {
             maintenance.run(level === "timezone" ? "timezone" : entry.id, level === "timezone" ? entry.id : "");
         }
     }
@@ -642,9 +1104,35 @@ FocusScope {
     }
 
     // PanelHost forwards keys from the compositor's keyboard-grabbing backdrop.
-    Keys.forwardTo: showingShortcuts ? (shortcutPanel.item ? [shortcutPanel.item] : [])
-        : confirming ? [confirmation.focusedButton] : [search]
+    Keys.forwardTo: editingBarLayout ? (barLayoutEditor.item ? [barLayoutEditor.item] : [])
+        : showingShortcuts ? (shortcutPanel.item ? [shortcutPanel.item] : [])
+        : confirming ? [confirmation.focusedButton]
+        : transparencySlider.visible && transparencySlider.focus ? [transparencySlider]
+        : autoTransparency.visible && autoTransparency.focus ? [autoTransparency] : [search]
     Keys.onPressed: event => { if (confirming) event.accepted = handleKey(event); }
+
+    Window {
+        id: wallpaperPickerWindow
+        // Give Qt's picker a regular window while the layer-shell overlay yields focus.
+        transientParent: null
+        flags: Qt.Dialog | Qt.WindowStaysOnTopHint
+        visible: panel.wallpaperDialogOpen
+        width: 680
+        height: 480
+        title: I18n.t("wallpaper.other_file")
+        onClosing: panel.finishWallpaperPicker()
+
+        FileDialog {
+            id: wallpaperFileDialog
+            parentWindow: wallpaperPickerWindow
+            title: wallpaperPickerWindow.title
+            modality: Qt.WindowModal
+            fileMode: FileDialog.OpenFile
+            nameFilters: [I18n.t("startmenu.default_images") + " (*.png *.jpg *.jpeg *.webp *.bmp)"]
+            onAccepted: panel.finishWallpaperPicker(selectedFile)
+            onRejected: panel.finishWallpaperPicker()
+        }
+    }
 
     ApplicationService {
         id: apps
@@ -667,8 +1155,10 @@ FocusScope {
     Connections {
         target: panel.appearance
         function onRunningChanged(): void {
-            if (!panel.appearance.running)
+            if (!panel.appearance.running) {
                 configuration.reload();
+                transparencySlider.value = Qt.binding(() => transparency.currentPercentage);
+            }
         }
     }
 
@@ -683,20 +1173,61 @@ FocusScope {
     }
 
     ScriptProcess {
-        id: flatpakReader
-        script: "modules/startmenu/maintenance.py"
+        id: cleanupRunner
+        script: "modules/startmenu/cleanup.py"
+        arguments: ["list"]
         onExited: code => {
-            if (panel.page !== "install-flatpak") return;
             if (code === 0) {
                 try {
-                    panel.flatpakEntries = JSON.parse(flatpakReader.text).map((app, index) => ({
-                        id: "flatpak-app-" + index, label: Theme.plainText(app.name, 80),
-                        description: Theme.plainText(app.summary, 140), ref: app.ref, aliases: [app.summary]
-                    }));
+                    panel.cleanupData = JSON.parse(text);
+                    if (panel.page === "cleanup" && menuList.currentIndex < 0 && panel.visibleEntries.length)
+                        menuList.currentIndex = 0;
                     return;
+                } catch (error) {
+                    panel.cleanupMessage = "cleanup.failed";
+                }
+            }
+            panel.cleanupMessage = "cleanup.failed";
+        }
+    }
+
+    ScriptProcess {
+        id: cleanupMarks
+        script: "modules/startmenu/cleanup.py"
+        onExited: code => {
+            if (code === 0) {
+                try {
+                    const names = JSON.parse(text);
+                    panel.cleanupData = Object.assign({}, panel.cleanupData, {
+                        folders: panel.cleanupData.folders.map(folder => Object.assign({}, folder,
+                            {marked: names.includes(folder.name)}))
+                    });
+                    return;
+                } catch (error) {
+                    panel.cleanupMessage = "cleanup.failed";
+                }
+            }
+            panel.cleanupMessage = "cleanup.failed";
+        }
+    }
+
+    ScriptProcess {
+        id: webIconsRunner
+        script: "modules/startmenu/maintenance.py"
+        onExited: code => {
+            if (code === 0) {
+                try {
+                    const parsed = JSON.parse(webIconsRunner.text);
+                    if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+                        panel.webIcons = Object.assign({}, panel.webIcons, parsed);
                 } catch (error) {}
             }
-            panel.localMessage = "startmenu.flathub_query_failed";
+            if (panel.pendingIconGroups.length > 0) {
+                const nextGroup = panel.pendingIconGroups[0];
+                panel.pendingIconGroups = panel.pendingIconGroups.slice(1);
+                webIconsRunner.arguments = ["web-icons", nextGroup];
+                webIconsRunner.running = true;
+            }
         }
     }
 
@@ -712,9 +1243,14 @@ FocusScope {
             }
             if (code === 0) {
                 try {
-                    panel.defaultEntries = JSON.parse(defaultsRunner.text).map(app => ({
-                        id: "default-app-" + app.id, desktopId: app.id, label: app.name, iconName: app.icon,
-                        current: app.current, description: app.current ? I18n.t("startmenu.default_current") : ""
+                    const role = target.slice("defaults-".length);
+                    const roleIcon = panel.defaultRoleIcons[role] ?? {glyph: "application", theme: []};
+                    const items = JSON.parse(defaultsRunner.text);
+                    panel.defaultEntries = items.map(app => ({
+                        id: "default-app-" + app.id, desktopId: app.id, desktopIds: [app.id],
+                        label: app.name, icon: roleIcon.glyph, iconName: app.icon, iconNames: roleIcon.theme,
+                        appIcon: true, current: app.current,
+                        description: app.current ? I18n.t("startmenu.default_current") : ""
                     }));
                     return;
                 } catch (error) {
@@ -728,7 +1264,8 @@ FocusScope {
     Loader {
         id: shortcutPanel
         anchors.fill: parent
-        active: panel.showingShortcuts
+        active: panel.page === "shortcuts"
+        visible: panel.showingShortcuts
         onLoaded: item.forceActiveFocus()
         onActiveChanged: if (active) setSource(Qt.resolvedUrl("../about/Panel.qml"), {
             settings: panel.settings, screen: panel.screen, services: panel.services,
@@ -739,6 +1276,12 @@ FocusScope {
     Connections {
         target: shortcutPanel.item
         function onBackRequested(): void { panel.back(); }
+        function onMenuSearchRequested(text): void {
+            if (!Search.searchKey(text))
+                return;
+            search.text = text;
+            search.forceActiveFocus();
+        }
     }
 
     Item {
@@ -759,12 +1302,14 @@ FocusScope {
             Text {
                 anchors.fill: search
                 verticalAlignment: Text.AlignVCenter
-                visible: !search.text && !search.preeditText
-                text: search.Accessible.name
+                visible: !(panel.wallpaperInput ? search.text : panel.filtering) && !search.preeditText
+                text: panel.page === "wallpaper-color" ? "#RRGGBB"
+                    : panel.wallpaperInput ? search.Accessible.name : panel.pageTitle || search.Accessible.name
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
                 color: Theme.muted
                 font: search.font
+                Accessible.role: panel.pageTitle && !panel.wallpaperInput ? Accessible.Heading : Accessible.StaticText
             }
 
             TextInput {
@@ -775,32 +1320,156 @@ FocusScope {
                 anchors.rightMargin: Theme.menuRowInset
                 verticalAlignment: TextInput.AlignVCenter
                 clip: true
+                enabled: !panel.editingBarLayout
                 focus: true
+                cursorVisible: activeFocus && (panel.page === "root" || panel.wallpaperInput || panel.filtering || !!preeditText)
                 selectByMouse: true
                 color: Theme.text
                 selectionColor: Theme.accent
                 selectedTextColor: Theme.accentText
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.bodyFontSize
-                Accessible.name: panel.page === "timezone" ? I18n.t("startmenu.search_zones")
-                    : panel.page === "wallpaper-file" ? I18n.t("wallpaper.path")
+                Accessible.name: panel.page === "wallpaper-file" ? I18n.t("wallpaper.path")
                     : panel.page === "wallpaper-color" ? I18n.t("wallpaper.color") : I18n.t("startmenu.search")
                 onTextChanged: {
                     menuList.currentIndex = panel.visibleEntries.length > 0 ? 0 : -1;
                     menuList.positionViewAtBeginning();
                     panel.localMessage = "";
                 }
-                Keys.onPressed: event => { event.accepted = panel.handleKey(event); }
+                Keys.onPressed: event => {
+                    if (event.key === Qt.Key_Tab && transparencySlider.visible && transparencySlider.enabled) {
+                        transparencySlider.forceActiveFocus();
+                        event.accepted = true;
+                    } else {
+                        event.accepted = panel.handleKey(event);
+                    }
+                }
+            }
+        }
+
+        Column {
+            id: transparency
+            readonly property bool forBar: panel.page === "appearance-bar"
+            readonly property string mode: forBar ? Theme.effectiveBarBackgroundMode : Theme.effectivePanelBackgroundMode
+            readonly property var savedLevel: forBar ? Theme.background?.transparency : Theme.panelTransparency
+            readonly property bool automatic: savedLevel === "auto"
+                || savedLevel === undefined && (forBar || Theme.panelOpacity === 1)
+            readonly property int currentPercentage: Math.round(
+                Theme.transparencyPercent(mode, savedLevel, forBar ? 1 : Theme.panelOpacity, !forBar))
+            readonly property string key: forBar ? "background.transparency" : "panels.background.transparency"
+
+            anchors { top: header.bottom; left: parent.left; right: parent.right }
+            anchors.topMargin: visible ? Theme.menuSectionSpacing : 0
+            visible: !panel.confirming && !panel.filtering
+                && (forBar || panel.page === "appearance-panels") && mode !== "solid"
+            height: visible ? implicitHeight : 0
+            enabled: Boolean(panel.appearance) && !panel.appearance.running
+
+            function save(value: string): void {
+                if (visible && enabled && value !== String(savedLevel))
+                    panel.appearance.save(key, value);
+            }
+
+            Item {
+                width: parent.width
+                height: Theme.rowHeight
+
+                Text {
+                    anchors { left: parent.left; right: autoTransparency.left; verticalCenter: parent.verticalCenter }
+                    anchors.leftMargin: Theme.menuRowInset
+                    text: I18n.t("startmenu.transparency_level", {
+                        percent: Math.round(transparencySlider.position * transparencySlider.to)
+                    })
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: Theme.text
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                }
+
+                IconButton {
+                    id: autoTransparency
+                    objectName: "autoTransparency"
+                    anchors.right: parent.right
+                    height: parent.height
+                    label: I18n.t("startmenu.accent_auto")
+                    description: I18n.t("startmenu.transparency_auto")
+                    highlighted: transparency.automatic
+                    onClicked: transparency.save("auto")
+                    KeyNavigation.backtab: transparencySlider
+                    KeyNavigation.tab: search
+                    Keys.onEscapePressed: event => { event.accepted = panel.handleKey(event); }
+                }
+            }
+
+            ThemedSlider {
+                id: transparencySlider
+                objectName: "transparencySlider"
+                width: parent.width
+                to: Theme.transparencyLimit(transparency.mode, !transparency.forBar)
+                stepSize: 1
+                value: transparency.currentPercentage
+                live: false
+                Accessible.name: I18n.t("startmenu.transparency")
+                onPressedChanged: if (!pressed) transparency.save(String(value))
+                onMoved: if (!pressed) transparency.save(String(value))
+                KeyNavigation.backtab: search
+                KeyNavigation.tab: autoTransparency
+                Keys.onEscapePressed: event => { event.accepted = panel.handleKey(event); }
+            }
+        }
+
+        Item {
+            id: wallpaperSummary
+            objectName: "wallpaperSummary"
+            readonly property var currentState: panel.wallpaperState(panel.wallpaperTarget)
+            readonly property string currentColor: Resolved.rgbColor(currentState?.color ?? "") ? currentState.color : ""
+            readonly property bool hasWallpaper: Boolean(currentState && (currentState.path || currentColor))
+
+            anchors { top: transparency.bottom; left: parent.left; right: parent.right }
+            anchors.topMargin: visible ? Theme.menuSectionSpacing : 0
+            visible: panel.page === "wallpapers" && !panel.confirming && !panel.filtering
+            height: visible ? Theme.rowHeight : 0
+
+            Text {
+                id: currentWallpaperName
+                objectName: "currentWallpaperName"
+                anchors { left: parent.left; right: currentWallpaperMode.left; verticalCenter: parent.verticalCenter }
+                anchors.leftMargin: Theme.menuRowInset
+                anchors.rightMargin: currentWallpaperMode.visible ? Theme.menuRowSpacing : 0
+                text: !wallpaperSummary.hasWallpaper ? I18n.t("wallpaper.none")
+                    : wallpaperSummary.currentState.path
+                        ? panel.wallpaperBaseName(wallpaperSummary.currentState.path)
+                        : wallpaperSummary.currentColor
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                color: Theme.text
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.bodyFontSize
+            }
+
+            Text {
+                id: currentWallpaperMode
+                objectName: "currentWallpaperMode"
+                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                anchors.rightMargin: Theme.menuRowInset
+                visible: text !== ""
+                text: wallpaperSummary.currentState?.mode
+                    ? panel.wallpaperModeText(wallpaperSummary.currentState.mode) : ""
+                textFormat: Text.PlainText
+                color: Theme.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.labelFontSize
             }
         }
 
         ListView {
             id: menuList
             objectName: "menuList"
-            anchors { top: header.bottom; left: parent.left; right: parent.right; bottom: flatpakInstall.top }
+            anchors { top: wallpaperSummary.bottom; left: parent.left; right: parent.right; bottom: status.top }
             anchors.topMargin: Theme.menuSectionSpacing
             anchors.bottomMargin: status.height > 0 && count > 0 ? panel.rowSpacing : 0
-            visible: !panel.confirming
+            visible: !panel.confirming && !panel.editingBarLayout
             clip: true
             spacing: panel.rowSpacing
             boundsBehavior: Flickable.StopAtBounds
@@ -867,43 +1536,51 @@ FocusScope {
                     height: cell.height - (entry.divider ? panel.dividerHeight : 0)
                     menuStyle: true
                     label: entry.label
-                    contextLabel: entry.mode || (entry.current ? "" : entry.description && !entry.displayOnly
-                        ? entry.description : "") || entry.parentLabel || ""
+                    contextLabel: entry.parentLabel || entry.mode
+                        || (!entry.current && !entry.displayOnly ? entry.description ?? "" : "")
                     unavailable: !entry.displayOnly && !!reason && reason !== "startmenu.ai_installed"
-                    switchVisible: typeof entry.module?.enabled === "boolean"
-                        || (entry.id === "mode" && entry.page === "appearance")
-                    switchChecked: entry.module ? configuration.checked(entry.module) : Theme.light
+                    switchVisible: !!entry.cacheFolder || typeof entry.module?.enabled === "boolean"
+                    switchChecked: entry.cacheFolder?.marked ?? (entry.module ? configuration.checked(entry.module) : false)
                     icon: entry.glyph ?? Icons.glyph(entry.icon ?? "")
-                    iconSource: apps.iconSource(entry.iconName ?? "")
+                    iconSource: entry.appIcon || entry.iconName
+                        ? apps.appIcon(entry.desktopIds ?? [], [entry.iconName ?? "", ...(entry.iconNames ?? [])],
+                            entry.icon === "application" ? "application-x-executable" : "", entry.themeFirst === true) : ""
+                    iconTone: String(iconSource) === entry.webIcon?.source ? entry.webIcon.tone : ""
+                    iconThumbnail: !!entry.thumbnail
                     plainDetail: !!entry.displayOnly
                     detail: {
                         if (entry.detail) return entry.detail;
-                        if (entry.current) return "✓";
+                        if (entry.current)
+                            return entry.page === "wallpaper-image"
+                                ? "✓ " + I18n.t("wallpaper.current") : "✓";
                         if (reason === "startmenu.ai_installed") return I18n.t(reason);
                         if (unavailable)
                             return "";
-                        if (switchVisible && !entry.module)
-                            return Theme.light ? I18n.t("startmenu.light") : I18n.t("startmenu.dark");
                         if ((entry.page === "wallpaper-target" && entry.id === panel.wallpaperTarget)
                                 || (entry.page === "wallpaper-mode" && (entry.id === panel.wallpaperMode
                                     || (entry.id === "wallpaper-color" && panel.wallpaperMode === "solid"))))
                             return entry.submenu ? "✓  >" : "✓";
+                        if (entry.submenu && entry.id === "wallpaper-target")
+                            return panel.wallpaperTargetText(panel.wallpaperTarget) + "  >";
+                        if (entry.submenu && entry.id === "wallpaper-mode")
+                            return panel.wallpaperModeText(panel.wallpaperMode) + "  >";
                         if (entry.submenu && entry.id in panel.choices)
                             return panel.optionLabel(panel.currentChoice(entry.id)) + "  >";
                         if (entry.submenu) return ">";
                         return entry.page in panel.choices && entry.id === panel.currentChoice(entry.page) ? "✓" : "";
                     }
-                    Accessible.role: panel.page === "install-flatpak" ? Accessible.ListItem : switchVisible ? Accessible.CheckBox
+                    Accessible.role: switchVisible ? Accessible.CheckBox
                         : interactive ? Accessible.Button : Accessible.StaticText
                     Accessible.name: label
-                    Accessible.description: panel.reasonText(entry) || entry.description || contextLabel
+                    Accessible.description: panel.reasonText(entry) || entry.parentLabel || entry.description
+                        || contextLabel || (entry.current ? I18n.t("wallpaper.current") : "")
                     Accessible.onPressAction: activate()
 
                     function activate(): void {
                         if (!entry.displayOnly) {
                             menuList.currentIndex = cell.index;
                             panel.localMessage = "";
-                            if (interactive && panel.page !== "install-flatpak")
+                            if (interactive)
                                 panel.activate(entry);
                         }
                     }
@@ -927,20 +1604,24 @@ FocusScope {
             }
         }
 
-        IconButton {
-            id: flatpakInstall
-            objectName: "flatpakInstall"
-            anchors { right: parent.right; bottom: status.top }
-            visible: panel.page === "install-flatpak" && menuList.currentIndex >= 0 && !panel.confirming
-            height: visible ? Theme.menuRowHeight : 0
-            label: I18n.t("startmenu.install")
-            onClicked: panel.activate(panel.visibleEntries[menuList.currentIndex])
+        Loader {
+            id: barLayoutEditor
+            anchors { top: header.bottom; left: parent.left; right: parent.right; bottom: parent.bottom }
+            anchors.topMargin: Theme.menuSectionSpacing
+            active: panel.page === "groups"
+            visible: panel.editingBarLayout
+            onLoaded: item.forceActiveFocus()
+            sourceComponent: BarLayoutEditor {
+                snapshot: configuration
+                appearance: panel.appearance
+                onBackRequested: panel.back()
+            }
         }
 
         Item {
             id: status
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-            height: !panel.confirming && statusText.text ? Math.min(Math.max(0,
+            height: !panel.confirming && !panel.editingBarLayout && statusText.text ? Math.min(Math.max(0,
                 parent.height - header.height - Theme.menuSectionSpacing - panel.rowSpacing
                     - Theme.menuRowHeight * panel.rowScale),
                 Math.max(Theme.menuRowHeight, statusText.implicitHeight)) : 0
@@ -1000,8 +1681,9 @@ FocusScope {
             const previous = lastPosition;
             lastPosition = point.scenePosition;
             // Delegate movement and hover on open can deliver stationary events.
-            if (!previous || (previous.x === lastPosition.x && previous.y === lastPosition.y)
-                    || !menuList.visible)
+            if (!previous || (previous.x === lastPosition.x && previous.y === lastPosition.y))
+                return;
+            if (!menuList.visible)
                 return;
             const position = menuList.mapFromItem(null, lastPosition);
             if (!menuList.contains(position))

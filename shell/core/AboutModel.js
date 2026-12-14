@@ -44,6 +44,27 @@ function fallbackRows(info) {
     ].filter(row => row.value !== "");
 }
 
+function systemSections(rows) {
+    const sections = {
+        system: {system: "system", kernel: "firmware", host: "home", uptime: "timezone",
+            shell: "tools", wm: "apps", packages: "package"},
+        hardware: {cpu: "cpu", gpu: "gpu", memory: "memory", disk: "drive", resolution: "brightness"}
+    };
+    const values = new Map(rows.map(row => [row.key, row.value]));
+    return Object.entries(sections).map(([section, icons]) => ({
+        title: "about.section." + section,
+        rows: Object.entries(icons).map(([id, icon]) => {
+            const key = "about.row." + id;
+            return {id, key, icon, value: values.get(key)};
+        }).filter(row => row.value)
+    })).filter(section => section.rows.length > 0);
+}
+
+function usagePercent(used, total) {
+    return Number.isFinite(total) && Number.isFinite(used) && total > 0 && used >= 0 && used <= total
+        ? Math.round(100 * used / total) : null;
+}
+
 // Convierte #rrggbb (o #aarrggbb) en secuencia SGR de color verdadero.
 function sgrColor(hex) {
     const text = String(hex).replace(/^#/, "").slice(-6);

@@ -13,7 +13,10 @@ Item {
     property int retryDelay: 30000
     property bool requested: false
     property bool restartPending: false
-    readonly property int targetTemperature: Model.temperature(settings.temperature)
+    readonly property int configuredTemperature: Model.temperature(settings.temperature)
+    property int temperatureOverride: 0
+    readonly property int targetTemperature: temperatureOverride || configuredTemperature
+    onConfiguredTemperatureChanged: temperatureOverride = 0
     onTargetTemperatureChanged: {
         if (child.running && requested) {
             stop(); restartPending = true;
@@ -21,6 +24,9 @@ Item {
     }
     property int remaining: 16384
     onModuleEnabledChanged: if (!moduleEnabled) stop()
+    function setTemperature(kelvin: int): void {
+        temperatureOverride = Model.temperature(kelvin);
+    }
     function stop(): void {
         restartPending = false; requested = false;
         if (child.running) {

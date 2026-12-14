@@ -218,8 +218,9 @@ class PublishTests(unittest.TestCase):
             path = state_root / "swayshell/resolved.json"
             runtime = load_json(path)
             self.assertEqual(runtime["layout"]["left"], [["startmenu"], ["workspaces"]])
-            self.assertEqual(runtime["layout"]["center"], [["clock"]])
-            self.assertEqual(runtime["layout"]["right"], [["bluetooth"], ["network"], ["audio"], ["battery"]])
+            self.assertEqual(runtime["layout"]["center"], [["brightness"], ["nightlight"], ["clock"]])
+            self.assertEqual(runtime["layout"]["right"],
+                             [["cpu"], ["memory"], ["bluetooth"], ["network"], ["audio"], ["battery"]])
             self.assertFalse((self.root / "config/swayshell/config.json").exists())
             first = path.read_bytes()
             self.assertEqual(CLI["main"](), 0)

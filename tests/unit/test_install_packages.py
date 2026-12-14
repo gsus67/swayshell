@@ -82,7 +82,15 @@ class InstallerPackagesTests(unittest.TestCase):
                   '[[ $1 == /usr/bin/dnf ]] || exit 90\n'
                   'shift\nexec "$STUB_BIN/dnf" "$@"\n')
         self.stub("systemctl", '[[ $2 != is-active ]]\n')
+        self.stub("mise")
         self.stub("swaybg")
+        # Present by default, so these tests only see the prompts they are about; the optional feature
+        # groups that offer them are covered in test_install.
+        for name in ("qrencode", "wl-copy", "nmcli", "curl", "ping", "wg", "firewall-cmd", "lspci", "fwupdmgr",
+                     "powerprofilesctl", "brightnessctl", "pipewire", "wpctl", "pkexec", "udevadm", "swaylock",
+                     "swayidle", "pgrep", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
+                     "update-desktop-database"):
+            self.stub(name)
 
     def stub(self, name, body="exit 0\n"):
         path = self.bin / name
@@ -95,6 +103,8 @@ class InstallerPackagesTests(unittest.TestCase):
 
     def foot(self):
         self.stub("foot", 'printf "foot <%s>\\n" "$@" >> "$LOG"\n'
+                  '[[ $1 == -T && -n $2 && $3 == -o && $4 == locked-title=yes ]] || exit 90\n'
+                  'shift 4\n'
                   '[[ $1 == -a && $2 == swayshell-maintenance && $3 == -- ]] || exit 90\n'
                   'shift 3\nexec "$@"\n')
 
@@ -340,6 +350,22 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertIn("dnf <--exclude=kernel,kernel-*>", log)
         self.assertIn("dnf <cascadia-mono-nf-fonts>\ndnf <google-noto-sans-symbols-2-fonts>", log)
 
+    def test_missing_mise_is_deferred_without_an_interactive_terminal_or_with_yes(self):
+        (self.bin / "mise").unlink()
+        self.floating_terminal()
+        self.stub("foot", 'printf "foot <%s>\\n" "$@" >> "$LOG"\n')
+        self.stub_fonts("Cascadia Mono NF", "Noto Sans Symbols 2")
+        for name in ("quickshell", "sway", "git", "chromium", "flatpak", "btop",
+                     "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar",
+                     "mousepad", "imv", "mpv", "xdg-mime"):
+            self.stub(name)
+        for args in ((), ("--yes",)):
+            with self.subTest(args=args):
+                result = self.install(*args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("mise es una dependencia", result.stderr)
+                self.assertFalse(self.log.exists())
+
     def test_optional_fonts_declines_no_and_eof_from_tty_and_continues(self):
         self.floating_terminal()
         for name in ("quickshell", "sway", "git", "chromium", "flatpak", "btop",
@@ -464,6 +490,7 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertIn("dnf <mpv>", log)
         self.assertTrue(log.startswith(
             'swaymsg <-q>\nswaymsg <for_window [app_id="^swayshell-maintenance$"] floating enable>\n'
+            'foot <-T>\nfoot <Instalar · swayshell>\nfoot <-o>\nfoot <locked-title=yes>\n'
             'foot <-a>\nfoot <swayshell-maintenance>\nfoot <-->\n'
         ))
         self.assertNotIn("Chromium", result.stderr)
