@@ -164,6 +164,32 @@ class ProportionTests(unittest.TestCase):
         self.assertNotIn('update: "development"', panel_source)
         self.assertEqual(icons_source.count('"tools":'), 2)
 
+    def test_ssh_server_entry_shows_the_state_and_needs_sudo(self):
+        panel_source = (MODULE / "Panel.qml").read_text(encoding="utf-8")
+        self.assertIn('item("ssh-server", "startmenu.ssh_server", "locked",', panel_source)
+        self.assertIn('description: I18n.t("startmenu.ssh_menu_note")', panel_source)
+        self.assertIn('maintenance.run("ssh-server", "")', panel_source)
+        self.assertIn("Requirements.actionReason(entry.id", panel_source)
+        self.assertIn("terminal: maintenanceData.terminal", panel_source)
+        for key in ("startmenu.ssh_active", "startmenu.ssh_inactive", "startmenu.ssh_missing"):
+            self.assertIn(f'I18n.t("{key}")', panel_source)
+        for language, label, default in (("es", "Servidor SSH", "22 por defecto"),
+                                         ("en", "SSH server", "22 by default")):
+            messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            with self.subTest(language=language):
+                self.assertEqual(messages["startmenu.ssh_server"], label)
+                self.assertTrue(messages["startmenu.ssh_active"])
+                self.assertTrue(messages["startmenu.ssh_inactive"])
+                # The notice reports the port read from the configuration and the row keeps
+                # it to one short line without claiming a default port.
+                self.assertIn("{port}", messages["startmenu.ssh_warning"])
+                self.assertNotIn(default, messages["startmenu.ssh_warning"])
+                self.assertNotIn(default, messages["startmenu.ssh_warning_unknown"])
+                self.assertNotIn("\n", messages["startmenu.ssh_menu_note"])
+                self.assertNotIn(default, messages["startmenu.ssh_menu_note"])
+                self.assertLess(len(messages["startmenu.ssh_menu_note"]),
+                                len(messages["startmenu.ssh_warning"]))
+
 
 class LaunchTests(unittest.TestCase):
     launcher = runpy.run_path(str(MODULE / "launch.py"))
@@ -964,7 +990,7 @@ ShellRoot {
                 root.require(panel.categories.map(entry => entry.id).join(",") ===
                     "apps,install,remove,gaming,update,appearance,modules,system,energy", "wrong Spanish root order");
                 root.require(panel.pages.system.map(entry => entry.id).join(",") ===
-                    "task-manager,system-information,cleanup,shortcuts,defaults,firewall,exe-saves",
+                    "task-manager,system-information,cleanup,shortcuts,defaults,firewall,ssh-server,exe-saves",
                     "wrong Spanish System order");
                 root.require(panel.pages.system.find(entry => entry.id === "cleanup")?.label === "Limpieza"
                     && panel.pages.system.find(entry => entry.id === "exe-saves")?.label === "Guardados de .exe",
@@ -975,7 +1001,7 @@ ShellRoot {
                 for (const [entry, icon] of Object.entries({install: "download", remove: "trash",
                     "install-packages": "package", "install-web-apps": "web", "install-flatpak": "flatpak",
                     "install-messaging": "chat", "task-manager": "cpu", "firewall": "firewall", "exe-saves": "package",
-                    "update-mise": "tools"})) {
+                    "ssh-server": "locked", "update-mise": "tools"})) {
                     root.require(entries.find(row => row.id === entry)?.icon === icon && Icons.nerd[icon] && Icons.unicode[icon],
                         entry + " lacks its dedicated icon");
                 }
