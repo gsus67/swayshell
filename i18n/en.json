@@ -1197,5 +1197,14 @@
   "firewall.confirm_remove": "Remove rule “{rule}”?",
   "lock.password": "Password",
   "lock.failed": "Incorrect password",
-  "lock.auth_unavailable": "Could not start password verification"
+  "lock.auth_unavailable": "Could not start password verification",
+  "startmenu.pinned": "Pinned",
+  "startmenu.all_apps": "All apps",
+  "startmenu.recommended": "Recommended",
+  "startmenu.categories": "Categories",
+  "startmenu.pin": "Pin to Start",
+  "startmenu.unpin": "Unpin from Start",
+  "startmenu.pin_hint": "Right-click an application to pin it here.",
+  "startmenu.recommended_hint": "Applications you open will appear here.",
+  "startmenu.preferences_failed": "Could not save Start preferences."
 }

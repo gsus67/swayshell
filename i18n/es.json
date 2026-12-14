@@ -1197,5 +1197,14 @@
   "firewall.confirm_remove": "¿Eliminar la regla «{rule}»?",
   "lock.password": "Contraseña",
   "lock.failed": "Contraseña incorrecta",
-  "lock.auth_unavailable": "No se pudo iniciar la verificación de contraseña"
+  "lock.auth_unavailable": "No se pudo iniciar la verificación de contraseña",
+  "startmenu.pinned": "Anclados",
+  "startmenu.all_apps": "Todas las aplicaciones",
+  "startmenu.recommended": "Recomendaciones",
+  "startmenu.categories": "Categorías",
+  "startmenu.pin": "Anclar a Inicio",
+  "startmenu.unpin": "Desanclar de Inicio",
+  "startmenu.pin_hint": "Haz clic derecho en una aplicación para anclarla aquí.",
+  "startmenu.recommended_hint": "Las aplicaciones que abras aparecerán aquí.",
+  "startmenu.preferences_failed": "No se pudieron guardar las preferencias de Inicio."
 }

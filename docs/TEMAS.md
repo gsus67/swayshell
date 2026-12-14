@@ -16,7 +16,7 @@ Temas incluidos:
 
 - `retro-terminal` (Retro terminal, predeterminado)
 - `cielo` (tema claro-oscuro de superficies planas con acento azul, interruptores redondeados y tarjetas)
-- `eleven` (Eleven, tema claro de superficies planas con acento azul, interruptores redondeados y tarjetas)
+- `eleven` (Eleven, tema claro de superficies planas con acento azul, interruptores redondeados y tarjetas; activa también el diseño Eleven de Inicio)
 
 Si el tema configurado en `config.json` no existe, es un enlace simbólico (se
 rechaza con `O_NOFOLLOW`), supera los 64 KiB, tiene un nombre inválido o falla
@@ -69,6 +69,18 @@ swayshellctl apply
   `"light"`. Con `"auto"` usa la preferencia `panelMode` del tema.
 - `panels.background.mode` controla la transparencia del menú y los paneles.
   Con `"auto"` o cuando falta la opción, sigue el modo de la barra.
+
+## Diseño Eleven de Inicio
+
+El nombre activo `theme.name: "eleven"` selecciona el diseño Eleven del menú.
+La selección responde al cambio de tema en caliente; todos los demás nombres
+conservan la presentación habitual, sin añadir campos al esquema del tema.
+La paleta y el acento siguen sus reglas de prioridad habituales.
+
+Inicio muestra búsqueda redondeada, aplicaciones ancladas, recomendaciones en
+dos columnas, categorías y un pie con avatar de inicial y menú de energía.
+El botón de la barra usa el acento y reserva al menos 44 px de ancho para el clic
+(en barras verticales esa dimensión sigue el eje de la barra).
 
 ## Esquema completo
 

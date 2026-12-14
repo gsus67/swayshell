@@ -126,6 +126,21 @@ a su sección predeterminada.
 
 Cada submenú de [Inicio](STARTMENU.md) muestra su título y, al escribir, la búsqueda recorre todo el árbol y muestra la ruta de cada resultado.
 
+Con el tema `eleven`, Inicio activa el **diseño Eleven**: búsqueda con lupa,
+anclados, recomendaciones en dos columnas, categorías y pie con avatar y
+energía. Reutiliza el mismo catálogo, buscador, lanzador, submenús y confirmaciones.
+Las categorías conservan Actualizar y Sistema, incluido el acceso a las acciones
+de seguridad. Suspender e Hibernar solo aparecen en el desplegable si el servicio
+las permite. Un clic derecho en una aplicación (también en búsqueda o Todas las
+aplicaciones) permite anclarla o desanclarla. Las recomendaciones priorizan las
+aplicaciones abiertas recientemente y completan el espacio con el catálogo.
+Escape conserva su función de cancelar, borrar, volver o cerrar; Tab recorre
+controles y las flechas y Enter permiten seleccionarlos y activarlos. El avatar
+abre Sistema. Los anclados y recientes se guardan como identificadores del catálogo
+en `${XDG_STATE_HOME:-~/.local/state}/swayshell/startmenu/applications.json`, con
+archivo privado y escritura atómica. Cambiar de tema restaura la vista habitual
+sin reiniciar ni perder los anclados.
+
 El orden es ascendente. Se permiten órdenes iguales: se desempata por el
 índice original de la sección y luego por ID, sin depender del orden de
 descubrimiento. Un ajuste de posición extrae el módulo a su propia isla;
