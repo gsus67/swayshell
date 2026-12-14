@@ -35,11 +35,35 @@ class ResolvedTests(unittest.TestCase):
                 "layout": {"left": [["clock"]], "center-left": [], "center": [],
                            "center-right": [], "right": []},
                 "modules": {"clock": {"id": "clock", "name": "Reloj", "settings": {},
+                                      "external": False, "trusted": True,
                                       "widget": "file:///clock/Widget.qml", "panel": ""}}}
 
     def test_valid_runtime_survives(self):
         value = self.candidate()
         self.assertEqual(self.sanitize(value), value)
+
+    def test_legacy_module_defaults_to_non_external_and_untrusted(self):
+        value = self.candidate()
+        del value["modules"]["clock"]["external"], value["modules"]["clock"]["trusted"]
+        expected = self.candidate()
+        expected["modules"]["clock"]["trusted"] = False
+        self.assertEqual(self.sanitize(value), expected)
+
+    def test_module_trust_flags_survive_and_require_literal_true(self):
+        for external in (False, True):
+            for trusted in (False, True):
+                with self.subTest(external=external, trusted=trusted):
+                    value = self.candidate()
+                    value["modules"]["clock"].update(external=external, trusted=trusted)
+                    self.assertEqual(self.sanitize(value), value)
+        for key in ("external", "trusted"):
+            for invalid in (None, 0, 1, "true", "false", [], {}):
+                with self.subTest(key=key, invalid=invalid):
+                    value = self.candidate()
+                    value["modules"]["clock"][key] = invalid
+                    expected = self.candidate()
+                    expected["modules"]["clock"][key] = False
+                    self.assertEqual(self.sanitize(value), expected)
 
     def test_live_theme_and_background_are_validated(self):
         value = self.candidate()
