@@ -8,6 +8,7 @@ import qs.ui
 import "../../core/Resolved.js" as Resolved
 import "../../ui/WebIcon.js" as WebIcon
 import "Search.js" as Search
+import "Requirements.js" as Requirements
 
 FocusScope {
     id: panel
@@ -291,6 +292,13 @@ FocusScope {
             item("shortcuts", "startmenu.shortcuts", "keyboard", "Keyboard Shortcuts", true),
             item("defaults", "startmenu.defaults", "apps", "Default Applications", true),
             item("firewall", "startmenu.firewall", "firewall", "Firewall Cortafuegos ufw firewalld"),
+            Object.assign(item("ssh-server", "startmenu.ssh_server", "locked",
+                "SSH Server sshd openssh remote shell"), {
+                description: I18n.t("startmenu.ssh_menu_note"),
+                detail: maintenance.loading ? ""
+                    : !maintenanceData.ssh?.installed ? I18n.t("startmenu.ssh_missing")
+                    : maintenanceData.ssh.active ? I18n.t("startmenu.ssh_active") : I18n.t("startmenu.ssh_inactive")
+            }),
             item("exe-saves", "startmenu.game_exe_saves", "package", "EXE saves Proton")
         ],
         cleanup: cleanupData.rows.map(row => {
@@ -838,12 +846,11 @@ FocusScope {
             if (!maintenanceData.lutris) return "startmenu.lutris_missing";
             return maintenanceData.foot ? "" : "startmenu.foot_missing";
         }
-        if (["xbox-cloud-gaming", "geforce-now", "heroic", "roblox", "localsend",
-            "register-run-exe", "unregister-run-exe"].includes(entry.id)) {
-            if (maintenance.loading) return "startmenu.maintenance_loading";
-            if (maintenance.launching) return "settings.working";
-            return maintenanceData.foot ? "" : "startmenu.foot_missing";
-        }
+        const actionReason = Requirements.actionReason(entry.id,
+            {loading: maintenance.loading, launching: maintenance.launching,
+                foot: maintenanceData.foot, terminal: maintenanceData.terminal});
+        if (actionReason !== null)
+            return actionReason;
         if (entry.id === "install-mise")
             return maintenanceReason(entry, level);
         if (["install", "install-gaming", "install-messaging", "ai", "compatibility", "gaming"].includes(level))
@@ -1010,6 +1017,8 @@ FocusScope {
             maintenance.run(entry.id, entry.role);
         } else if (entry.id === "register-run-exe" || entry.id === "unregister-run-exe") {
             maintenance.run(entry.id, "");
+        } else if (entry.id === "ssh-server") {
+            maintenance.run("ssh-server", "");
         } else if (level in defaultPages) {
             loadDefaults(level, entry.desktopId);
         } else if (level === "energy") {

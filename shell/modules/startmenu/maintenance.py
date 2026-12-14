@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import configparser
 import fcntl
+import glob
 import grp
 import hashlib
 import ipaddress
@@ -41,6 +42,10 @@ SUDO = "/usr/bin/sudo"
 TIMEDATECTL = "/usr/bin/timedatectl"
 FWUPDMGR = "/usr/bin/fwupdmgr"
 SYSTEMCTL = "/usr/bin/systemctl"
+SSH_SERVER = "/usr/sbin/sshd"
+SSH_CONFIG = "/etc/ssh/sshd_config"
+SSH_SOCKET = "ssh.socket"
+SSH_UNITS = {"fedora": "sshd.service", "arch": "sshd.service", "debian": "ssh.service", "ubuntu": "ssh.service"}
 NOTIFY = "/usr/bin/notify-send"
 DNF = "/usr/bin/dnf"
 DNF5 = "/usr/bin/dnf5"
@@ -285,6 +290,7 @@ ACTIONS = {
     "firmware": "startmenu.firmware",
     "task-manager": "startmenu.task_manager",
     "system-information": "startmenu.information",
+    "ssh-server": "startmenu.ssh_server",
     **{name: f"startmenu.game_{name.replace('-', '_')}" for name in GAMING_ACTIONS},
     **{action: f"startmenu.{action.split('-')[0]}" for action in PACKAGE_ACTIONS | CATALOG_ACTIONS},
     "remove-aur": "startmenu.aur",
@@ -413,6 +419,89 @@ def distribution():
     return ""
 
 
+def ssh_system():
+    os_info = os_release()
+    names = (os_info.get("ID", ""), *os_info.get("ID_LIKE", "").split())
+    return next((name for name in names if name in SSH_UNITS), "")
+
+
+def ssh_unit(system):
+    return SSH_UNITS.get(system, "sshd.service")
+
+
+def ssh_package(system):
+    return "openssh" if system == "arch" else "openssh-server"
+
+
+def ssh_state(output):
+    """True/False for a known systemd state, None when the probe failed or timed out."""
+    state = output.strip()
+    return None if not state else state == "active"
+
+
+def ssh_socket_present(output):
+    """ssh.socket exists when systemd reports a unit file state other than "not-found"."""
+    state = output.strip()
+    return bool(state) and state != "not-found"
+
+
+def ssh_server_status(system):
+    """Return (socket, active) for the server; active is None when no probe knows the state."""
+    # is-active exits 3 for an inactive unit and 4 when it is not loaded; is-enabled exits
+    # 1 for a disabled unit. Their stdout is the state, so accept those codes too.
+    socket = ssh_socket_present(probe(SYSTEMCTL, "is-enabled", SSH_SOCKET, accepted_exit_codes=(0, 1)))
+    units = (ssh_unit(system), SSH_SOCKET) if socket else (ssh_unit(system),)
+    states = [ssh_state(probe(SYSTEMCTL, "is-active", unit, accepted_exit_codes=(0, 3, 4))) for unit in units]
+    return socket, True if True in states else (False if False in states else None)
+
+
+def ssh_ports(config=SSH_CONFIG):
+    """Ports from sshd_config and its Includes; None when the configuration cannot be read.
+
+    Relative Include patterns resolve against the configuration directory, like the
+    daemon does for /etc/ssh/sshd_config. A readable configuration without any Port
+    line listens on the default port.
+    """
+    root = Path(config)
+    try:
+        text = root.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    ports, seen = [], {root.absolute()}
+
+    def walk(body, depth):
+        for line in body.splitlines():
+            fields = line.split("#", 1)[0].split()
+            if not fields:
+                continue
+            keyword, arguments = fields[0].lower(), fields[1:]
+            if keyword == "port" and arguments:
+                if arguments[0].isdigit() and 0 < int(arguments[0]) < 65536 and arguments[0] not in ports:
+                    ports.append(arguments[0])
+            elif keyword == "include" and depth < 3:
+                for pattern in arguments:
+                    for match in sorted(glob.glob(str(root.parent / pattern))):
+                        path = Path(match)
+                        if path in seen or not path.is_file():
+                            continue
+                        seen.add(path)
+                        try:
+                            included = path.read_text(encoding="utf-8", errors="replace")
+                        except OSError:
+                            continue
+                        walk(included, depth + 1)
+
+    walk(text, 0)
+    return tuple(ports) if ports else ("22",)
+
+
+def ssh_toggle_command(system, enable, socket=False):
+    """One argv: enable the unit that serves the port, or disable it and its socket."""
+    unit = ssh_unit(system)
+    targets = [SSH_SOCKET] if enable and socket else [unit, SSH_SOCKET] if socket else [unit]
+    return [SUDO, "--", SYSTEMCTL, "enable" if enable else "disable", "--now", *targets]
+
+
 def manager():
     system = distribution()
     if system == "fedora" and available(DNF):
@@ -438,6 +527,10 @@ def capabilities(*, include_removals=False):
     mesa = package_manager in {"fedora", "arch"} and any(vendor in {"1002", "8086"} for vendor, _ in gpus)
     foot = all(map(available, (FOOT, SYSTEMD_RUN)))
     flathub = flathub_scope()
+    ssh_system_name = ssh_system()
+    sshd = available(SSH_SERVER)
+    ssh_up = ssh_server_status(ssh_system_name)[1] if sshd else False
+    ssh = {"unit": ssh_unit(ssh_system_name), "installed": sshd, "active": sshd and ssh_up is True}
     data = {
         "distribution": system,
         "native_installer": system in {"arch", "fedora"},
@@ -453,6 +546,7 @@ def capabilities(*, include_removals=False):
         "zones": parse_zones(probe(TIMEDATECTL, "--no-pager", "list-timezones", timeout=8)),
         "foot": foot,
         "terminal": foot and available(SUDO),
+        "ssh": ssh,
         "btop": bool(task_manager_binary()),
         "fastfetch": available(FASTFETCH),
         "shell_update": shell_update.available(installed_checkout()),
@@ -2000,16 +2094,16 @@ def refresh_timezone(zone):
             print(t(error))
 
 
-def confirm_command(args, label, source, recheck, *, warning="", extra_confirm=False, on_success=None,
-                    install=False, source_args=None):
+def confirm_command(args, label, source, recheck, *, warning="", warning_args=None, extra_confirm=False,
+                    on_success=None, install=False, source_args=None):
     return confirm_commands([args] if args else [], label, source,
                             lambda: [current] if (current := recheck()) else [],
-                            warning=warning, extra_confirm=extra_confirm, on_success=on_success,
-                            install=install, source_args=source_args)
+                            warning=warning, warning_args=warning_args, extra_confirm=extra_confirm,
+                            on_success=on_success, install=install, source_args=source_args)
 
 
-def confirm_commands(commands, label, source, recheck, *, warning="", extra_confirm=False, on_success=None,
-                     install=False, source_args=None, can_execute=None):
+def confirm_commands(commands, label, source, recheck, *, warning="", warning_args=None, extra_confirm=False,
+                     on_success=None, install=False, source_args=None, can_execute=None):
     if not commands:
         print(t("startmenu.maintenance_unavailable"))
         return 1
@@ -2020,7 +2114,7 @@ def confirm_commands(commands, label, source, recheck, *, warning="", extra_conf
         print(t("startmenu.terminal_command", command=shlex.join(args)))
     try:
         if warning:
-            print(t(warning))
+            print(t(warning, **(warning_args or {})))
         if extra_confirm and not confirm("startmenu.proton_confirm"):
             return None
         prompt = "startmenu.component_install_prompt" if install else "startmenu.terminal_confirm"
@@ -2382,6 +2476,50 @@ def execute_mise(action):
     return 0
 
 
+def execute_ssh_server(value):
+    if value:
+        return 2
+    system = ssh_system()
+    if not system:
+        # Without a known unit the toggle would guess one: say so instead of running it.
+        print(t("startmenu.ssh_system_unknown"))
+        return 1
+    installed = available(SSH_SERVER)
+    if not installed:
+        if not package_context(False):
+            # No supported package manager here: the user installs it themselves.
+            print(t("startmenu.ssh_install_unsupported", package=ssh_package(system)))
+            return 1
+        status = execute_packages("install-packages", [ssh_package(system)])
+        if status != 0:
+            # None is a declined installation: stop instead of toggling an absent server.
+            return status
+    socket, active = ssh_server_status(system)
+    if active is None:
+        # A failed or timed out probe never becomes "Activar": read the state again before deciding.
+        socket, active = ssh_server_status(system)
+        if active is None:
+            print(t("startmenu.maintenance_unavailable"))
+            return 1
+    enable = not active
+    ports = ssh_ports()
+    warning = "startmenu.ssh_warning" if ports else "startmenu.ssh_warning_unknown"
+    warning_args = {"port": ", ".join(ports)} if ports else {}
+    if not installed and not enable:
+        # The package already started the server: only report the port it listens on.
+        print(t(warning, **warning_args))
+        return 0
+    args = ssh_toggle_command(system, enable, socket)
+
+    def recheck():
+        # Refuse when the server reached the requested state while the prompt waited.
+        return args if ssh_server_status(system)[1] != enable else None
+
+    return confirm_command(args, t("startmenu.ssh_enable" if enable else "startmenu.ssh_disable"),
+                           "startmenu.source_local", recheck,
+                           warning=warning if enable else "", warning_args=warning_args)
+
+
 def removal_inventory():
     context = package_context(False)
     installed = package_names(context, False, report_omitted=False) if context else set()
@@ -2426,6 +2564,8 @@ def execute(action, value):
         return show_system_information(FASTFETCH, value, distribution())
     if action == "shell-update":
         return 2 if value else shell_update.update(installed_checkout())
+    if action == "ssh-server":
+        return execute_ssh_server(value)
     if action in {"install-component", "install-default", "remove-modules", "remove-gaming", "add-flathub", "task-manager",
                   *FLOATING_LOCALSEND, *FLOATING_REMOVALS, *EXE_HANDLER_ACTIONS,
                   *PACKAGE_ACTIONS, *CATALOG_ACTIONS, *GAMING_ACTIONS}:
