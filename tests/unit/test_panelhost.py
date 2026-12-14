@@ -61,11 +61,12 @@ class PanelHostTests(unittest.TestCase):
             (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
             menu = shell / "modules/startmenu"
             shutil.copytree(ROOT / "shell/modules/startmenu", menu,
-                            ignore=shutil.ignore_patterns("__pycache__"))
+                            ignore=shutil.ignore_patterns("__pycache__", "maintenance.py"))
             (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
             (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
 
             host = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
+            host = host.replace('import "BarGeometry.js"', 'import "core/BarGeometry.js"')
             host = host.replace("import Quickshell.Wayland", "import QtTest\nimport qs.core")
             host = host[:host.index("    // The blur surface")] + "}\n"
             host = host.replace("PanelWindow {", "FloatingWindow {")
@@ -100,7 +101,8 @@ Item {
     required property var screen
     required property var services
     property real dynamicHeight: 120
-    implicitWidth: 240
+    property real dynamicWidth: 240
+    implicitWidth: dynamicWidth
     implicitHeight: dynamicHeight
 }
 """, encoding="utf-8")
@@ -138,7 +140,7 @@ ShellRoot {{
                 panel: {json.dumps((menu / "Panel.qml").as_uri())}}})
             services: ({{}})
             screen: Quickshell.screens[0]
-            onPanelRequested: host.toggle(entry, screen, width / 2, height, false)
+            onPanelRequested: host.toggle(entry, screen, width / 2, height, "top")
         }}
     }}
 
@@ -172,7 +174,7 @@ ShellRoot {{
                 if (phase === 0) {{
                     root.require(!host.isOpen && !host.panelContainer.visible, "panel must start hidden");
                     host.toggle({{id: "test", panel: {json.dumps(panel_qml.as_uri())}, settings: {{}}}},
-                                Quickshell.screens[0], 400, 30, false);
+                                Quickshell.screens[0], 400, 30, "top");
                     phase = 1;
                 }} else if (phase === 1 && host.isOpen && host.backdropArea.width === 800) {{
                     root.require(host.panelContainer.visible, "panel item must be visible when open");
@@ -190,9 +192,30 @@ ShellRoot {{
                 }} else if (phase === 2 && !host.isOpen) {{
                     root.require(!host.panelContainer.visible && host.panelItem === null,
                                  "closing did not hide and unload panel");
+                    for (const [position, along, edge, x, y] of [
+                        ["left", 585, 36, 36, 480],
+                        ["right", 15, 764, 524, 0],
+                        ["bottom", 15, 564, 0, 444],
+                    ]) {{
+                        host.toggle({{id: "test", panel: {json.dumps(panel_qml.as_uri())}, settings: {{}}}},
+                                    Quickshell.screens[0], along, edge, position);
+                        root.require(host.panelContainer.x === x && host.panelContainer.y === y,
+                                     "incorrect geometry on " + position + ": "
+                                     + host.panelContainer.x + "," + host.panelContainer.y);
+                        host.panelItem.dynamicWidth = 900;
+                        host.panelItem.dynamicHeight = 700;
+                        const bounds = host.panelContainer;
+                        root.require(bounds.x >= 0 && bounds.y >= 0
+                            && bounds.x + bounds.width <= 800 && bounds.y + bounds.height <= 600,
+                            "oversize panel extends offscreen on " + position);
+                        root.require(position === "left" ? bounds.x === edge
+                            : position === "right" ? bounds.x + bounds.width === edge
+                            : bounds.y + bounds.height === edge, "oversize panel covered the bar on " + position);
+                        host.close();
+                    }}
                     host.startMenuPosition = "center";
                     host.toggle({{id: "startmenu", panel: {json.dumps(panel_qml.as_uri())}, settings: {{}}}},
-                                Quickshell.screens[0], 40, 30, false);
+                                Quickshell.screens[0], 40, 30, "left");
                     phase = 3;
                 }} else if (phase === 3 && host.isOpen) {{
                     root.require(host.panelContainer.x === 280 && host.panelContainer.y === 240,

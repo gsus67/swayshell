@@ -133,6 +133,7 @@ formato. El español (`es`) es el idioma principal y predeterminado de la
 interfaz y de la CLI. Puedes cambiar a inglés (`en`) con
 `swayshellctl set lang en` y volver con `swayshellctl set lang es`.
 
+- `bar.position` permite colocar la barra arriba (`top`), a la derecha (`right`), abajo (`bottom`) o a la izquierda (`left`).
 - `swayshellctl list` muestra el estado, la posición y las dependencias de los
   módulos.
 - `swayshellctl enable <id>` y `swayshellctl disable <id>` cambian la activación

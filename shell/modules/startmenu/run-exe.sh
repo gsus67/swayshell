@@ -76,13 +76,17 @@ export WINEPREFIX=${WINEPREFIX:-$HOME/.local/share/umu/default}
 export GAMEID=${GAMEID:-umu-default}
 export PROTONPATH=${PROTONPATH:-GE-Proton}
 
-if ! command -v umu-run >/dev/null; then
-    printf '%s\n' 'umu-run is missing.' >&"$log_fd"
-    notify_failure "umu-run is missing. Log: $log"
-    exit 127
+umu='umu-run'
+if ! command -v "$umu" >/dev/null; then
+    umu=/usr/local/bin/umu-run
+    if [[ ! -f $umu || ! -x $umu ]]; then
+        printf '%s\n' 'umu-run is missing.' >&"$log_fd"
+        notify_failure "umu-run is missing. Log: $log"
+        exit 127
+    fi
 fi
 
-(cd -- "${file%/*}/" && umu-run "${args[@]}") >&"$log_fd" 2>&1
+(cd -- "${file%/*}/" && "$umu" "${args[@]}") >&"$log_fd" 2>&1
 result=$?
 if ((result != 0)); then
     notify_failure "Could not open $file (exit $result). Log: $log"

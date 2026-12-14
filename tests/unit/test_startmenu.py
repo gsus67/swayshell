@@ -356,7 +356,7 @@ class DesktopEntryTests(unittest.TestCase):
         (self.root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
         (self.root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
         menu = session / "modules/startmenu"
-        shutil.copytree(MODULE, menu, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(MODULE, menu, ignore=shutil.ignore_patterns("__pycache__", "maintenance.py"))
         (menu.parent / "about").symlink_to(MODULE.parent / "about", target_is_directory=True)
         core = session / "core"
         shutil.copytree(ROOT / "shell/core", core)
@@ -434,7 +434,7 @@ class DesktopEntryTests(unittest.TestCase):
             "layout = json.loads(saved_layout.read_text()) if saved_layout.exists() else {\n"
             "    'left': [['workspaces']], 'center-left': [], 'center': [['clock']], 'center-right': [], 'right': []}\n"
             "if sys.argv[1:] == ['list', '--settings']:\n"
-            "    print(json.dumps({'barLayout': layout, 'modules': [\n"
+            "    print(json.dumps({'bar': {'position': 'left'}, 'barLayout': layout, 'modules': [\n"
             "        {'id': 'clock', 'name': 'Reloj', 'enabled': not saved.exists()},\n"
             "        {'id': 'workspaces', 'name': 'Espacios de trabajo', 'enabled': True, 'status': 'active'}]}))\n"
             "elif len(sys.argv) == 4 and sys.argv[1] == 'bar-layout':\n"
@@ -490,6 +490,7 @@ class DesktopEntryTests(unittest.TestCase):
         # Offscreen Qt lacks layer shell. Replace just the backdrop window and
         # keep the real panel geometry, forwarding, loader and dismissal logic.
         host = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
+        host = host.replace('import "BarGeometry.js"', 'import "core/BarGeometry.js"')
         host = host[:host.rindex("    PanelWindow {")] + "}\n"
         host = host.replace("import Quickshell.Wayland", "import QtTest\nimport qs.core")
         host = host.replace("PanelWindow {", "FloatingWindow {")
@@ -895,7 +896,7 @@ ShellRoot {
             })
             screen: Quickshell.screens[0]
             services: ({})
-            onPanelRequested: host.toggle(entry, screen, 220, 30, false)
+            onPanelRequested: host.toggle(entry, screen, 220, 30, "top")
         }
     }
     QtObject {
@@ -1219,7 +1220,8 @@ ShellRoot {
                     widget.widget.togglePanel();
                     phase++;
                 }
-            } else if (phase === 5 && host.isOpen && panel.pages.apps.length === 4) {
+            } else if (phase === 5 && host.isOpen && panel.pages.apps.length === 4
+                       && panel.currentChoice("bar-position") === "left") {
                 root.require(panel.page === "root", "reopening did not reset navigation");
                 root.require(panel.categories.map(entry => entry.id).join(",") ===
                     "apps,install,remove,gaming,update,appearance,modules,system,energy", "wrong English root order");
@@ -1228,15 +1230,32 @@ ShellRoot {
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance"));
                 root.require(panel.page === "appearance" && panel.height === menuHeight && panel.width === menuWidth
                     && root.findButton(panel, "menuSearch", "objectName").visible, "Appearance changed menu geometry");
-                root.require(panel.menuEntries.map(entry => entry.label).join(",") === "Bar,Panels,Theme,Fonts,Start menu position,Wallpapers",
-                    "Appearance sections are out of order");
+                root.require(panel.menuEntries.map(entry => entry.label).join(",") ===
+                    "Bar,Panels,Theme,Fonts,Wallpapers", "Appearance sections are out of order");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "appearance-bar"));
+                root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
+                    "style,bgmode,bar-position,menu-position",
+                    "Unexpected Bar entries: " + panel.menuEntries.map(entry => entry.id).join(","));
+                root.require(panel.menuEntries.find(entry => entry.id === "bar-position")?.label === "Bar position"
+                    && panel.menuEntries.find(entry => entry.id === "menu-position")?.label === "Menu position",
+                    "Bar must show the short position labels");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "bar-position"));
+                root.require(panel.menuEntries.map(entry => entry.label).join(",") === "Top,Right,Bottom,Left",
+                    "Bar position must list all four edges");
+                const left = root.findButton(panel, "Left");
+                root.require(left?.selected && left.detail === "✓", "The saved bar edge must be selected");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "right"));
+                root.require(appearance.writes[0] === "position:right", "The selected bar edge must be saved");
+                panel.back();
                 panel.activate(panel.menuEntries.find(entry => entry.id === "menu-position"));
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") === "button,center"
+                    && panel.menuEntries.map(entry => entry.label).join(",") === "Next to button,Centered"
                     && panel.menuEntries.every(entry => !entry.description), "Expected only the position labels");
                 host.startMenuPosition = "center";
                 root.require(host.centered, "the start menu did not use centered placement");
                 host.startMenuPosition = "button";
                 root.require(!host.centered, "the default did not use button placement");
+                panel.back();
                 panel.back();
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance-panels"));
                 const transparency = root.findButton(panel, "transparencySlider", "objectName");
@@ -1274,7 +1293,7 @@ ShellRoot {
                 host.press(Qt.Key_Down);
                 host.press(Qt.Key_Return);
                 root.require(Theme.accentChoice === "blue" && appearance.writes.join(",") ===
-                    "panels.background.mode:glass,panels.background.transparency:21,"
+                    "position:right,panels.background.mode:glass,panels.background.transparency:21,"
                     + "panels.background.transparency:auto,panelMode:light,accent:blue", "appearance arguments changed");
                 const blue = root.findButton(panel, panel.menuEntries[1].label);
                 root.require(blue?.selected && blue.detail === "✓", "appearance update changed the selection");
@@ -1288,8 +1307,6 @@ ShellRoot {
                 panel.back();
                 panel.back();
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance-bar"));
-                root.require(panel.menuEntries.map(entry => entry.id).join(",") === "style,bgmode",
-                    "Bar must only offer style and background mode");
                 root.require(panel.pages.modules.some(entry => entry.id === "groups")
                     && !panel.pages.appearance.some(entry => entry.id === "modules" || entry.id === "groups"),
                     "Group editor must be reached from Modules");

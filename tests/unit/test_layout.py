@@ -439,7 +439,7 @@ class LayoutTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("quickshell") or shutil.which("qs"), "quickshell requerido")
     def test_five_section_geometry_with_multiple_modules(self):
         source = (ROOT / "shell/shell.qml").read_text()
-        section = source[source.index("    component Section: Row {"):].rsplit("\n}", 1)[0]
+        section = source[source.index("    component Section: Item {"):].rsplit("\n}", 1)[0]
         section = section.replace("Theme.", "Core.Theme.")
         sections = source[source.index("            Section {"):source.index("            BarDrag {")]
         sections = sections.replace("Theme.", "Core.Theme.")
@@ -477,32 +477,43 @@ ShellRoot {
         property var screen
         property var services
         property bool suppressClick
+        property bool vertical
         property bool wanted: true
         signal panelRequested()
         function openPanel() {}
         implicitWidth: 50
+        implicitHeight: 50
     }
     component DragSource: Item {
         property var controller
         property string moduleId
         property Item groupItem
     }
-    Loader {
+    Window {
+        visible: true
+        width: 1000
+        height: 1000
+        Loader {
         id: stage
         active: false
         sourceComponent: Item {
             id: bar
-            width: %WIDTH%; height: 26
+            property bool vertical: false
+            readonly property real length: vertical ? height : width
+            width: vertical ? 26 : %WIDTH%
+            height: vertical ? %WIDTH% : 26
             property var modelData: ({name: "test"})
             property var barDrag: null
             property alias center: centerSection
             property var sections: [leftSection, centerLeftSection, centerSection, centerRightSection, rightSection]
             %SECTIONS%
         }
+        }
     }
     Timer {
-        interval: 100; running: true
+        interval: 100; running: true; repeat: true
         onTriggered: {
+            const bar = stage.item;
             const centerSection = stage.item.center;
             const hosts = [], islands = [];
             const walk = item => {
@@ -513,19 +524,25 @@ ShellRoot {
                 }
             };
             walk(centerSection);
-            console.log("RESULT " + JSON.stringify({width: centerSection.width, x: centerSection.x,
-                wanted: centerSection.wanted, max: centerSection.maxWidth,
-                hosts: hosts.length, islands: islands.length,
-                bounds: stage.item.sections.map(item => [item.x, item.width, item.maxWidth])}));
-            Qt.quit();
+            const positions = hosts.map(host => host.mapToItem(centerSection, 0, 0));
+            console.log("RESULT " + JSON.stringify({length: centerSection.length, start: centerSection.start,
+                cross: bar.vertical ? centerSection.width : centerSection.height,
+                wanted: centerSection.wanted, max: centerSection.maxLength,
+                hosts: hosts.length, islands: islands.length, ids: hosts.map(host => host.entry.id),
+                positions: positions.map(point => bar.vertical ? point.y : point.x),
+                bounds: bar.sections.map(item => [item.start, item.length, item.maxLength])}));
+            if (bar.vertical)
+                Qt.quit();
+            else
+                bar.vertical = true;
         }
     }
 '''+section+'\n}\n'
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": temporary,
                    "XDG_CACHE_HOME": temporary, "XDG_CONFIG_HOME": temporary}
-            # (look, flat, width, layout) -> (maxWidth, visible modules, visible islands, width).
-            # Modules are 50px; the side sections fix maxWidth.
+            # (Look, flat, length, layout) -> (limit, visible modules, visible islands, used length).
+            # Modules are 50px along either axis.
             # A centre that cannot hold even its first module hides it: never overlap the sides.
             three = '[["clock"], ["workspaces"], ["extra"]]'
             single = '[["clock", "workspaces", "extra"]]'
@@ -556,12 +573,16 @@ ShellRoot {
                     self.assertEqual(result.returncode, 0, output)
                     for error in ("ReferenceError", "TypeError", "Binding loop"):
                         self.assertNotIn(error, output)
-                    actual = json.loads(next(line.split("RESULT ", 1)[1] for line in output.splitlines()
-                                             if "RESULT " in line))
+                    horizontal, actual = [json.loads(line.split("RESULT ", 1)[1]) for line in output.splitlines()
+                                          if "RESULT " in line]
+                    self.assertEqual(actual, horizontal)
+                    self.assertEqual(actual["cross"], 26)
+                    self.assertEqual(actual["ids"], ["clock", "workspaces", "extra"][:hosts])
+                    self.assertEqual(actual["positions"], sorted(set(actual["positions"])))
                     self.assertTrue(actual["wanted"])
-                    self.assertEqual((actual["max"], actual["hosts"], actual["islands"], actual["width"]),
+                    self.assertEqual((actual["max"], actual["hosts"], actual["islands"], actual["length"]),
                                      (maximum, hosts, islands, centre))
-                    self.assertEqual(actual["x"], (width - actual["width"]) / 2)
+                    self.assertEqual(actual["start"], (width - actual["length"]) / 2)
                     last_end = 0
                     for start, visible, maximum in actual["bounds"]:
                         self.assertLessEqual(visible, maximum)

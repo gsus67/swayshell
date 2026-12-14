@@ -316,7 +316,7 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
         || own(themeAccents, accent) || own(namedAccents, accent) || rgbColor(accent));
     if (!modeValid) warn("config.panel_mode_fallback");
     if (!accentValid) warn("config.accent_fallback");
-    if ((bar.position !== "top" && bar.position !== "bottom")
+    if (!barPositions().includes(bar.position)
         || typeof look !== "string"
         || (iconSet !== "unicode" && iconSet !== "nerd" && iconSet !== "auto")
         || !fontName(iconFont)
@@ -399,6 +399,10 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
         },
         layout: layout, modules: modules
     };
+}
+
+function barPositions() {
+    return ["top", "right", "bottom", "left"];
 }
 
 function layoutState(candidate) {
