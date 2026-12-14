@@ -25,7 +25,30 @@ cualquiera de `Noto Sans Symbols 2`, `Symbola` o `DejaVu Sans` cubre el requisit
 También ofrece Chromium (si falta un
 navegador compatible), Flatpak, btop, BlueZ, luz nocturna (`gammastep` si faltan
 `wlsunset` y `gammastep`), fastfetch, fzf, el grupo Thunar, GVfs y Papirus-Dark,
-y las aplicaciones predeterminadas Mousepad, imv y mpv. Puedes rechazar
+y las aplicaciones predeterminadas Mousepad, imv y mpv.
+
+También ofrece, en grupos con su propia confirmación, las herramientas que
+el shell ejecuta para que cada función esté disponible (los nombres de paquete
+son los de Fedora y Arch):
+
+| Grupo | Paquetes | Función |
+|---|---|---|
+| Punto de acceso | `qrencode`, `wl-clipboard` | QR y copia de los datos del hotspot |
+| Red | `NetworkManager`/`networkmanager`, `curl`, `iputils` | Wi-Fi, test de velocidad y latencia |
+| VPN | `wireguard-tools` | WireGuard |
+| Cortafuegos | `firewalld` | Panel del cortafuegos (también vale `ufw`) |
+| Controladores y firmware | `pciutils`, `fwupd` | Entradas del menú de inicio |
+| Energía y brillo | `power-profiles-daemon`, `brightnessctl` | Perfiles de energía y brillo |
+| Audio | `pipewire`, `wireplumber` | Volumen y dispositivos |
+| Privilegios | `polkit`, `systemd-udev` (Fedora) o `systemd` (Arch) | `pkexec` y regla udev del dispositivo Corsair |
+| Bloqueo | `swaylock`, `swayidle`, `procps-ng` | Pantalla de bloqueo |
+| Escritorio | `libnotify`, `glib2`, `desktop-file-utils`, `bubblewrap`, `icoutils` | Notificaciones, lanzamiento y iconos de programas de Windows |
+
+El instalador no activa ni inicia servicios del sistema (NetworkManager,
+firewalld, fwupd, power-profiles-daemon): solo instala los paquetes. Si un
+paquete no se instala, las funciones que lo necesitan quedan deshabilitadas y
+el instalador avisa de `qrencode`, `wl-copy`, `fwupdmgr` y `lspci` como último
+recurso. Un agente de polkit no se instala: usa el de tu sesión. Puedes rechazar
 cualquiera y continuar. Intro acepta cada propuesta de instalación (`[S/n]`). El
 fin de entrada o la ausencia de terminal interactiva cancela la propuesta.
 El instalador muestra el comando antes de
@@ -33,9 +56,13 @@ ejecutarlo y usa los repositorios verificados del sistema. Para registrar
 las aplicaciones predeterminadas usa el idioma configurado en swayshell,
 luego `LANG` y, si ese idioma no está disponible, español.
 
+**mise** es una dependencia. Si falta, la instalación se ofrece en una
+terminal flotante durante la instalación en Sway o al iniciar swayshell por
+primera vez. La terminal muestra los comandos y espera confirmación.
+
 Las entradas de **Instalar** ofrecen las dependencias que falten. Si hace
-falta preparar Flatpak o Flathub, vuelve a abrir el menú después para ver el
-catálogo. **Actualizar swayshell** requiere una copia Git del repositorio
+falta preparar Flatpak o Flathub, pulsa **Actualizar** en su ventana para ver
+el catálogo. **Actualizar swayshell** requiere una copia Git del repositorio
 oficial.
 
 Para automatizar la instalación, pasa `--yes`. Para previsualizar el bootstrap
@@ -64,6 +91,8 @@ El autoarranque usa un bloque marcado en `~/.config/sway/config` (o en
 `~/.sway/config`, el instalador usa ese archivo. Si falta la configuración
 de Sway, crea una con una base propia que define `Mod4`, foot y atajos para
 abrir la terminal, gestionar ventanas, cambiar de espacio, recargar y salir.
+El bloque gestionado añade **Super+E** para Archivos y **Ctrl+Mayús+Esc** para
+el administrador de tareas cuando cada combinación está libre.
 El fondo inicial es la imagen predeterminada de swayshell
 (`assets/wallpapers/swayshell-maple-1.png`, en modo rellenar). Si usas una
 configuración propia con un fondo ya definido, se respeta. Si inicias Sway con una

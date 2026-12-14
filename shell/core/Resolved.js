@@ -19,6 +19,20 @@ function validThemeName(value) {
     return typeof value === "string" && /^[a-z0-9-]{1,40}$/.test(value);
 }
 
+function canonicalThemeName(value) {
+    return value === "catppuccin-mocha" ? "retro-terminal" : value;
+}
+
+function backgroundMode(value) {
+    return ["solid", "glass", "transparent"].includes(value);
+}
+
+function validBackgroundTransparency(background) {
+    const value = background.transparency;
+    return !own(background, "transparency") || value === "auto"
+        || (Number.isInteger(value) && value >= 0 && value <= 100);
+}
+
 function localQml(value) {
     return typeof value === "string" && value.startsWith("file:///");
 }
@@ -201,6 +215,16 @@ function parseTheme(text) {
             return null;
         result.barStyle = data.barStyle;
     }
+    if (own(data, "barBackgroundMode")) {
+        if (!backgroundMode(data.barBackgroundMode))
+            return null;
+        result.barBackgroundMode = data.barBackgroundMode;
+    }
+    if (own(data, "panelMode")) {
+        if (!["dark", "light"].includes(data.panelMode))
+            return null;
+        result.panelMode = data.panelMode;
+    }
     if (own(data, "barHeight")) {
         if (!Number.isInteger(data.barHeight) || data.barHeight < 24 || data.barHeight > 96)
             return null;
@@ -271,12 +295,21 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
     const hasThemeSource = own(candidate, "themeSource");
     const source = hasThemeSource ? candidate.themeSource : "swayshell";
     const hasThemeName = own(candidate, "themeName");
-    const themeName = hasThemeName ? candidate.themeName : "catppuccin-mocha";
+    const themeName = hasThemeName ? canonicalThemeName(candidate.themeName) : "retro-terminal";
     const background = bar.background;
-    const validBackground = object(background) && ["transparent", "glass", "solid"].includes(background.mode)
+    const validBackground = object(background) && (background.mode === "auto" || backgroundMode(background.mode))
         && (["auto", "black"].includes(background.color) || rgbColor(background.color))
-        && Object.keys(background).every(key => key === "mode" || key === "color");
-    const modeValid = ["dark", "light"].includes(panelMode);
+        && Object.keys(background).every(key => ["mode", "color", "transparency"].includes(key))
+        && validBackgroundTransparency(background);
+    const panels = candidate.panels;
+    const panelBackground = panels?.background;
+    const validPanels = object(panels) && Object.keys(panels).every(key => ["background", "startMenuPosition"].includes(key))
+        && (!own(panels, "startMenuPosition") || ["button", "center"].includes(panels.startMenuPosition))
+        && object(panelBackground) && Object.keys(panelBackground).every(key => key === "mode" || key === "transparency")
+        && (panelBackground.mode === "auto" || backgroundMode(panelBackground.mode))
+        && validBackgroundTransparency(panelBackground);
+    const font = own(candidate, "font") ? candidate.font : "";
+    const modeValid = ["auto", "dark", "light"].includes(panelMode);
     const themeAccents = object(candidate.theme) && object(candidate.theme.namedAccents)
         ? candidate.theme.namedAccents : {};
     const accentValid = typeof accent === "string" && (accent === "auto"
@@ -287,10 +320,12 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
         || typeof look !== "string"
         || (iconSet !== "unicode" && iconSet !== "nerd" && iconSet !== "auto")
         || !fontName(iconFont)
+        || !fontName(font)
         || !["plano", "gotas", "islands", "flat"].includes(style)
         || typeof source !== "string"
         || typeof themeName !== "string"
         || (own(bar, "background") && !validBackground)
+        || (own(candidate, "panels") && !validPanels)
         || (own(bar, "groups") && !validGroups(bar.groups))
         || !Number.isInteger(bar.height) || bar.height < 24 || bar.height > 96
         || !Number.isInteger(bar.margin) || bar.margin < 0 || bar.margin > 48)
@@ -346,7 +381,8 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
     return {
         version: 1, revision: candidate.revision, theme: candidate.theme, lang: language(candidate.lang),
         themeSource: hasThemeSource ? (source === "builtin" ? source : "swayshell") : undefined,
-        themeName: hasThemeName ? (validThemeName(themeName) ? themeName : "catppuccin-mocha") : undefined,
+        themeName: hasThemeName ? (validThemeName(themeName) ? themeName : "cielo") : undefined,
+        panels: validPanels ? panels : {background: {mode: "auto"}}, font: font,
         bar: {
             position: bar.position, height: bar.height, margin: bar.margin,
             look: look === "catppuccin" ? look : "swayshell", style: style, iconSet: iconSet,

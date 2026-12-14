@@ -15,6 +15,11 @@ ScrollBar {
     active: overflowing
     visible: overflowing
 
+    HoverHandler {
+        enabled: scrollBar.enabled && scrollBar.interactive
+        cursorShape: Qt.PointingHandCursor
+    }
+
     background: Rectangle {
         color: Theme.muted
         opacity: 0.22

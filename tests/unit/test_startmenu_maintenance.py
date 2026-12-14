@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import stat
@@ -50,9 +51,9 @@ class MaintenanceTests(unittest.TestCase):
         expected = ["/usr/bin/sudo", "--", "/usr/bin/dnf", "--no-plugins"]
         self.assertEqual(command("system-upgrade", "", {"manager": "fedora"}), [*expected, "upgrade"])
         self.assertEqual(command("mesa", "", {"manager": "fedora", "mesa": True}),
-                         [*expected, "install", "mesa-dri-drivers"])
+                         [*expected, "-y", "install", "mesa-dri-drivers"])
         self.assertEqual(command("mesa", "", {"manager": "fedora", "mesa": True, "mesa_installed": True}),
-                         [*expected, "upgrade", "mesa-dri-drivers"])
+                         [*expected, "-y", "upgrade", "mesa-dri-drivers"])
         self.assertEqual(command("system-upgrade", "", {"manager": "arch"}), [
             "/usr/bin/sudo", "--", "/usr/bin/pacman", "-Syu",
         ])
@@ -72,6 +73,28 @@ class MaintenanceTests(unittest.TestCase):
             ("unknown", "", {"manager": "fedora"}),
         ):
             self.assertIsNone(command(action, value, caps))
+
+    def test_arch_mesa_warns_about_system_upgrade_and_omits_noconfirm(self):
+        run = self.helper["execute"]
+        for lang, notice in (("es", "todo el sistema"), ("en", "entire system")):
+            with (
+                self.subTest(language=lang),
+                self.helper["using_language"](lang),
+                patch.dict(run.__globals__, {"capabilities": lambda: {"manager": "arch", "mesa": True}}),
+                patch("sys.stdout", new_callable=io.StringIO) as out,
+                patch("builtins.input", side_effect=["n", "y"]),
+                patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as process,
+            ):
+                self.assertIsNone(run("mesa", ""))
+                process.assert_not_called()
+                text = out.getvalue()
+                self.assertIn(notice, text)
+                self.assertIn("/usr/bin/pacman -Syu extra/mesa", text)
+                self.assertNotIn("--noconfirm", text)
+                self.assertEqual(run("mesa", ""), 0)
+                process.assert_called_once_with(
+                    ["/usr/bin/sudo", "--", "/usr/bin/pacman", "-Syu", "extra/mesa"], check=False,
+                )
 
     def test_detects_gpu_class_and_vendor_separately_from_display_text(self):
         scan = (
@@ -215,8 +238,67 @@ class MaintenanceTests(unittest.TestCase):
         qml = (MODULE.parents[1] / "core/MaintenanceService.qml").read_text(encoding="utf-8")
         self.assertRegex(qml, r'terminal\.command = \["/usr/bin/systemd-run", "--user", "--collect", '
                               r'"--expand-environment=no",\s*"-p", "Type=exec", \.\.\.session, "--", \.\.\.args\]')
-        self.assertRegex(qml, r'launch\(\["/usr/bin/foot", "-a", "swayshell-maintenance",\s*'
+        self.assertIn('const command = ThemedTerminal.maintenance(action, Theme, I18n);', qml)
+        self.assertRegex(qml, r'launch\(\[\.\.\.command, "--",\s*'
                               r'"/usr/bin/python3", "-B", helper, entrypoint, I18n\.selectedLanguage, action, value\]')
+        self.assertIn('maintenance.run("offer-mise", "")', qml)
+
+    def test_window_close_buttons_have_localized_names_and_keyboard_activation(self):
+        ui = (ROOT / "shell/ui/IconButton.qml").read_text(encoding="utf-8")
+        for binding in ("activeFocusOnTab: interactive", "Accessible.name:", "Accessible.onPressAction:",
+                        "Keys.onSpacePressed:", "Keys.onReturnPressed:", "Theme.controlFill(button)"):
+            self.assertIn(binding, ui)
+
+        for name, handler in (
+            ("PackageWindow", "window.visible = false"),
+            ("ExeSavesWindow", "window.close()"),
+            ("SpeedTestView", "view.closeRequested()"),
+        ):
+            with self.subTest(window=name):
+                source = (ROOT / f"shell/core/{name}.qml").read_text(encoding="utf-8")
+                self.assertRegex(source, r'IconButton \{\s+label: "×"\s+'
+                                 r'description: (?:Core\.)?I18n\.t\("common\.close_window"\)\s+'
+                                 + r'onClicked: ' + re.escape(handler))
+
+        for lang, label in (("es", "Cerrar ventana"), ("en", "Close window")):
+            with self.subTest(language=lang):
+                translations = json.loads((ROOT / f"i18n/{lang}.json").read_text(encoding="utf-8"))
+                self.assertEqual(translations["common.close_window"], label)
+
+    def test_terminal_titles_cover_maintenance_actions_in_both_languages(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node requerido")
+        source = ROOT / "shell/core/ThemedTerminal.js"
+        actions = sorted(self.helper["ACTIONS"].keys() - {"system-information", "task-manager"})
+        script = r"""
+const fs = require('node:fs');
+const vm = require('node:vm');
+const terminal = vm.createContext({});
+vm.runInContext(fs.readFileSync(process.argv[1], 'utf8').replace(/^\.pragma library/, ''), terminal);
+const actions = JSON.parse(process.argv[2]);
+const messages = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+const i18n = {t(key) {
+    if (!Object.hasOwn(messages, key)) throw new Error(`Missing translation: ${key}`);
+    return messages[key];
+}};
+const theme = {fontFamily: 'DejaVu Sans Mono', bodyFontSize: 14};
+console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, theme, i18n).slice(0, 5))));
+"""
+        for lang, install, update in (("es", "Instalar", "Actualizar"), ("en", "Install", "Update")):
+            with self.subTest(language=lang):
+                result = subprocess.run(  # noqa: S603 - resolved Node and fixed local test script
+                    [node, "-e", script, str(source), json.dumps(actions), str(ROOT / f"i18n/{lang}.json")],
+                    capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                for action, argv in zip(actions, json.loads(result.stdout), strict=True):
+                    self.assertEqual(argv[:4], ["/usr/bin/foot", "-a", f"swayshell-maintenance-{action}", "-T"])
+                    self.assertTrue(argv[4])
+                    if action in {"install-mise", "offer-mise"}:
+                        self.assertEqual(argv[4], f"{install} · mise")
+                    elif action == "update-mise":
+                        self.assertEqual(argv[4], f"{update} · {'Herramientas' if lang == 'es' else 'Tools'}")
 
     def test_probe_cli_outputs_json_even_when_optional_tools_fail(self):
         result = subprocess.run(  # noqa: S603 - local Python and fixed probe
@@ -229,20 +311,24 @@ class MaintenanceTests(unittest.TestCase):
         self.assertIsInstance(capabilities["terminal"], bool)
         self.assertIsInstance(capabilities["native_installer"], bool)
         self.assertIsInstance(capabilities["aur_supported"], bool)
-        self.assertEqual(list(capabilities["ai"]), ["antigravity", "claude", "grok", "codex", "hermes", "chatgpt"])
+        self.assertEqual(list(capabilities["ai"]),
+                         ["antigravity", "claude", "grok", "codex", "hermes", "chatgpt", "opencode", "pi"])
 
     def test_recommended_apps_register_only_supported_types_and_seed_preserves_defaults(self):
         seed = self.helper["set_recommended"]
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         existing = directory / "mimeapps.list"
         existing.write_text("[Default Applications]\ninode/directory=existing.desktop;\n")
-        for role, desktop_id, declared, expected in (
-            ("editor", "org.xfce.mousepad.desktop", ["text/plain", "text/html", "text/markdown", "application/json"],
+        for role, desktop_id, categories, declared, expected in (
+            ("editor", "org.xfce.mousepad.desktop", ["TextEditor"],
+             ["text/plain", "text/html", "text/markdown", "application/json"],
              ["text/plain", "application/json", "text/markdown"]),
-            ("images", "imv.desktop", ["image/png", "image/jpeg", "image/*", "text/plain"], ["image/jpeg", "image/png"]),
-            ("video", "mpv.desktop", ["video/mp4", "video/x-matroska", "audio/mpeg"], ["video/mp4", "video/x-matroska"]),
+            ("images", "imv.desktop", ["Graphics", "Viewer"],
+             ["image/png", "image/jpeg", "image/*", "text/plain"], ["image/jpeg", "image/png"]),
+            ("video", "mpv.desktop", ["Player"],
+             ["video/mp4", "video/x-matroska", "audio/mpeg"], ["video/mp4", "video/x-matroska"]),
         ):
-            app = {"id": desktop_id, "mime": declared}
+            app = {"id": desktop_id, "categories": categories, "mime": declared}
 
             def register(args, env, *, required):
                 self.assertTrue(required)
@@ -265,6 +351,56 @@ class MaintenanceTests(unittest.TestCase):
                 for mime in expected:
                     self.assertIn(f"{mime}={desktop_id};", existing.read_text())
         self.assertIn("inode/directory=existing.desktop;", existing.read_text())
+
+    def test_umu_install_uses_only_the_confirmed_floating_terminal(self):
+        main = self.helper["main"]
+        expected = ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", "--repo=fedora,updates",
+                    "--exclude=kernel,kernel-*", "--assumeyes", "install", "--", "umu-launcher"]
+        for entrypoint, foot, answer, should_run in (
+            ("run", True, "yes", False), ("run-floating", False, "yes", False),
+            ("run-floating", True, "no", False), ("run-floating", True, "yes", True),
+        ):
+            with (
+                self.subTest(entrypoint=entrypoint, foot=foot, answer=answer),
+                patch.dict(main.__globals__, {
+                    "available": lambda path: path == "/usr/bin/sudo",
+                    "component_available": Mock(side_effect=[False, False, False, True]),
+                    "package_context": lambda _: ("/usr/bin/dnf5", ("fedora", "updates")),
+                    "has_foot_parent": lambda: foot,
+                }),
+                patch("os.geteuid", return_value=1000),
+                patch("sys.stdout", new_callable=io.StringIO) as output,
+                patch("builtins.input", side_effect=[answer, ""]) as prompt,
+                patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run,
+            ):
+                self.assertEqual(main([entrypoint, "en", "install-component", "umu"]),
+                                 0 if entrypoint == "run-floating" and foot else 2)
+                if entrypoint == "run-floating" and foot:
+                    self.assertIn("install -- umu-launcher", output.getvalue())
+                    self.assertIn("umu-launcher", prompt.call_args_list[0].args[0])
+                if should_run:
+                    run.assert_called_once_with(expected, check=False)
+                else:
+                    run.assert_not_called()
+
+    def test_replacing_exe_defaults_requires_confirmation(self):
+        configure = self.helper["configure_exe_handler"]
+        handler = self.helper["exe_handler"]
+        defaults = {handler.MIME_TYPES[0]: "another-handler.desktop"}
+        with (
+            patch.dict(configure.__globals__, {"ensure_component": Mock(return_value=0)}),
+            patch.object(handler, "current_defaults", return_value=defaults),
+            patch.object(handler, "configure") as mutate,
+            self.helper["using_language"]("en"),
+            patch("builtins.input", side_effect=["n", "yes"]) as prompt,
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+        ):
+            self.assertIsNone(configure(True))
+            mutate.assert_not_called()
+            self.assertEqual(configure(True), 0)
+            prompt.assert_called_with("Use Run with Proton instead of the default handlers listed above? [Y/n] ")
+            self.assertIn("another-handler.desktop", output.getvalue())
+            mutate.assert_called_once()
 
     def test_ai_install_requires_foot_and_confirmed_tty_input(self):
         main = self.helper["main"]
@@ -308,36 +444,133 @@ class MaintenanceTests(unittest.TestCase):
                     check=False,
                 )
 
-    def test_ai_runs_official_scripts_in_a_pipeline_and_prints_the_hermes_command(self):
+    def test_opencode_uses_floating_npm_install_with_visible_command_and_confirmation(self):
+        self.assertEqual(self.helper["AI_TOOLS"]["opencode"], ("opencode", "npm", "opencode-ai"))
+        self.assertEqual(self.helper["AI_URLS"]["opencode"], "https://opencode.ai/")
+        status = self.helper["ai_status"]
+        with patch("shutil.which", side_effect=lambda key: "/usr/bin/opencode" if key == "opencode" else None):
+            self.assertEqual(status("opencode"), "installed")
+        with patch("shutil.which", return_value=None), patch.dict(status.__globals__, {"available": lambda _p: False}):
+            self.assertEqual(status("opencode"), "startmenu.ai_npm_missing")
+        with patch("shutil.which", side_effect=lambda key: "/usr/bin/npm" if key == "npm" else None), \
+                patch.dict(status.__globals__, {"available": lambda _p: False}):
+            self.assertEqual(status("opencode"), "")
+
+        main = self.helper["main"]
+        argv = ["run-floating", "es", "install-ai", "opencode"]
+        expected = ["/usr/bin/npm", "install", "-g", "--ignore-scripts", "--include=optional", "--prefix",
+                    str(Path.home() / ".local"), "opencode-ai"]
+        with (
+            patch.dict(main.__globals__, {"available": Mock(return_value=True),
+                                          "has_foot_parent": Mock(return_value=True),
+                                          "ai_status": Mock(return_value="")}),
+            patch("os.geteuid", return_value=1000),
+            patch("shutil.which", return_value="/usr/bin/npm"),
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+            patch("builtins.input") as prompt,
+            patch("subprocess.run") as process,
+        ):
+            prompt.side_effect = ["n"]
+            self.assertEqual(main(argv), 0)
+            process.assert_not_called()
+            self.assertIn("opencode-ai", output.getvalue())
+            self.assertIn("Cancelado.", output.getvalue())
+
+            process.return_value.returncode = 0
+            prompt.reset_mock()
+            prompt.side_effect = ["", ""]
+            self.assertEqual(main(argv), 0)
+            self.assertEqual([call.args for call in prompt.call_args_list], [("¿Instalar OpenCode? [S/n] ",), ()])
+            process.assert_called_once_with(expected, check=False)
+
+        for lang in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{lang}.json").read_text(encoding="utf-8"))
+            self.assertEqual(catalog["startmenu.ai_opencode"], "OpenCode")
+
+    def test_ai_downloads_official_scripts_to_private_file_and_runs_after_confirmation(self):
         execute = self.helper["execute_ai"]
+        urls = {
+            "antigravity": "https://antigravity.google/cli/install.sh",
+            "claude": "https://claude.ai/install.sh",
+            "grok": "https://x.ai/cli/install.sh",
+            "hermes": "https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh",
+        }
+        payload = b"#!/usr/bin/env bash\necho ok\n"
+        digest = hashlib.sha256(payload).hexdigest()
         with (
             patch.dict(execute.__globals__, {"available": Mock(return_value=True),
                                             "ai_status": Mock(return_value="")}),
             self.helper["using_language"]("es"),
             patch("sys.stdout", new_callable=io.StringIO) as output,
-            patch("builtins.input", return_value=""),
+            patch("builtins.input") as prompt,
             patch("subprocess.run") as process,
         ):
-            urls = {
-                "antigravity": "https://antigravity.google/cli/install.sh",
-                "claude": "https://claude.ai/install.sh",
-                "grok": "https://x.ai/cli/install.sh",
-                "hermes": "https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh",
-            }
             for name, url in urls.items():
-                with self.subTest(name=name):
-                    process.return_value.returncode = 22
-                    self.assertEqual(execute(name), 22)
-                    command = process.call_args.args[0]
-                    self.assertEqual(command[:4], ["/usr/bin/bash", "-o", "pipefail", "-c"])
-                    self.assertIn('"$@" | "$bash_path"', command[4])
-                    self.assertEqual(command[-1], url)
+                for answer, run_code, replace in (("n", 0, False), ("", 22, False), ("", 0, True)):
+                    with self.subTest(name=name, answer=answer, run_code=run_code, replace=replace):
+                        process.reset_mock()
+                        prompt.reset_mock()
+                        output.seek(0)
+                        output.truncate()
+                        downloaded = None
+
+                        def confirm_script(_):
+                            text = output.getvalue()
+                            self.assertIn(str(downloaded), text)
+                            self.assertIn(f"SHA-256: {digest}", text)
+                            self.assertIn(f"/usr/bin/bash {downloaded}", text)
+                            if replace:
+                                downloaded.unlink()
+                                downloaded.write_bytes(b"#!/bin/sh\necho tampered\n")
+                            return answer
+
+                        def run(args, *, check, **kwargs):
+                            nonlocal downloaded
+                            self.assertFalse(check)
+                            if args[0] == "/usr/bin/curl":
+                                stream = kwargs["stdout"]
+                                downloaded = Path(os.readlink(f"/proc/self/fd/{stream.fileno()}"))
+                                self.assertEqual(stat.S_IMODE(downloaded.parent.stat().st_mode), 0o700)
+                                self.assertEqual(stat.S_IMODE(downloaded.stat().st_mode), 0o600)
+                                self.assertEqual(args[args.index("--proto") + 1], "=https")
+                                self.assertEqual(args[args.index("--proto-redir") + 1], "=https")
+                                self.assertGreater(int(args[args.index("--max-filesize") + 1]), 0)
+                                self.assertEqual(args[-2:], ["--", url])
+                                stream.write(payload)
+                                stream.flush()
+                                return Mock(returncode=0)
+                            self.assertEqual(args, ["/usr/bin/bash", str(downloaded)])
+                            return Mock(returncode=run_code)
+
+                        prompt.side_effect = confirm_script
+                        process.side_effect = run
+                        expected = None if answer == "n" else (1 if replace else run_code)
+                        self.assertEqual(execute(name), expected)
+                        self.assertEqual(process.call_count, 1 if (answer == "n" or replace) else 2)
+                        self.assertFalse(downloaded.exists())
+                        self.assertFalse(downloaded.parent.exists())
             self.assertNotIn("Ejecuta: hermes desktop", output.getvalue())
+
+            downloaded = None
+
+            def run_hermes(args, *, check, **kwargs):
+                nonlocal downloaded
+                if args[0] == "/usr/bin/curl":
+                    stream = kwargs["stdout"]
+                    downloaded = Path(os.readlink(f"/proc/self/fd/{stream.fileno()}"))
+                    stream.write(payload)
+                    stream.flush()
+                    return Mock(returncode=0)
+                self.assertEqual(args, ["/usr/bin/bash", str(downloaded)])
+                return Mock(returncode=0)
+
             process.reset_mock()
-            process.return_value.returncode = 0
+            prompt.side_effect = lambda _: ""
+            process.side_effect = run_hermes
             self.assertEqual(execute("hermes"), 0)
-            process.assert_called_once()
+            self.assertEqual(process.call_count, 2)
             self.assertIn("Ejecuta: hermes desktop", output.getvalue())
+            self.assertFalse(downloaded.parent.exists())
 
     def test_ai_detects_installed_binaries_and_checks_the_rpm_adapter_and_architecture(self):
         status = self.helper["ai_status"]
@@ -382,6 +615,7 @@ class MaintenanceTests(unittest.TestCase):
                     def confirm_rpm(_):
                         self.assertIn(hashlib.sha256(b"mock rpm").hexdigest(), output.getvalue())
                         self.assertIn("Name : ChatGPT?", output.getvalue())
+                        self.assertIn("digests SIGNATURES NOT OK", output.getvalue())
                         self.assertIn(execute.__globals__["t"]("startmenu.ai_package_install"), output.getvalue())
                         if replace:
                             rpm.unlink()
@@ -408,9 +642,12 @@ class MaintenanceTests(unittest.TestCase):
                         self.assertEqual(stat.S_IMODE(rpm.stat().st_mode), 0o400)
                         if args[0] == "/usr/bin/rpm":
                             fd, = kwargs["pass_fds"]
-                            self.assertEqual(args[1:], ["-qip", f"/proc/self/fd/{fd}"])
+                            self.assertIn(args[1], ("-qip", "-K"))
+                            self.assertEqual(args[2], f"/proc/self/fd/{fd}")
                             self.assertTrue(Path(args[-1]).samefile(rpm))
-                            return Mock(returncode=0, stdout="Name : ChatGPT\x1b\n")
+                            if args[1] == "-qip":
+                                return Mock(returncode=0, stdout="Name : ChatGPT\x1b\n")
+                            return Mock(returncode=1, stdout=f"/proc/self/fd/{fd}: digests SIGNATURES NOT OK\n", stderr="")
                         self.assertEqual(args[:-1], ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "install"])
                         self.assertEqual(Path(args[-1]), rpm)
                         return Mock(returncode=install_code)
@@ -418,7 +655,7 @@ class MaintenanceTests(unittest.TestCase):
                     prompt.side_effect = confirm_rpm
                     process.side_effect = run
                     self.assertEqual(execute("chatgpt"), download_code or install_code or int(replace))
-                    self.assertEqual(process.call_count, 1 if download_code else 2 if replace else 3)
+                    self.assertEqual(process.call_count, 1 if download_code else 3 if replace else 4)
                     self.assertEqual(prompt.call_count, int(not download_code))
                     self.assertFalse(rpm.parent.exists())
 
@@ -435,17 +672,20 @@ class MaintenanceTests(unittest.TestCase):
                 package.flush()
                 return Mock(returncode=0)
             self.assertEqual(args[0], "/usr/bin/rpm")
-            package_path.unlink()
-            package_path.write_bytes(b"replacement")
+            if args[1] == "-qip":
+                package_path.unlink()
+                package_path.write_bytes(b"replacement")
             fd, = kwargs["pass_fds"]
             self.assertEqual(args[-1], f"/proc/self/fd/{fd}")
             self.assertEqual(os.pread(fd, 100, 0), b"original metadata")
+            if args[1] == "-K":
+                return Mock(returncode=0, stdout="digests OK\n", stderr="")
             return Mock(returncode=0, stdout="Name : Example\n")
 
         with patch.dict(install.__globals__, {"available": lambda _: True, "confirm_ai_install": Mock(return_value=True)}), \
                 patch("subprocess.run", side_effect=run) as process, patch("sys.stdout", new=io.StringIO()):
             self.assertEqual(install(["download"], "https://example.invalid/test.rpm"), 1)
-            self.assertEqual(process.call_count, 2)
+            self.assertEqual(process.call_count, 3)
         self.assertFalse(package_path.parent.exists())
 
     def test_terminal_requires_confirmation_and_rechecks_the_timezone(self):
@@ -495,3 +735,548 @@ class MaintenanceTests(unittest.TestCase):
         subprocess.run(  # noqa: S603 - local Node and fixed test file
             [shutil.which("node"), str(ROOT / "tests/unit/startmenu.test.js")], check=True, timeout=10,
         )
+
+    def test_mise_actions_require_a_floating_terminal_and_an_empty_value(self):
+        main = self.helper["main"]
+        for action in ("install-mise", "update-mise", "offer-mise", "corsair-hub",
+                       "xbox-cloud-gaming", "geforce-now", "heroic", "roblox",
+                       "localsend", "remove-localsend"):
+            for entrypoint, parent, tty, value in (
+                ("run", True, True, ""),
+                ("run-floating", False, True, ""),
+                ("run-floating", True, False, ""),
+                ("run-floating", True, True, "unrecognized"),
+            ):
+                with (
+                    self.subTest(action=action, entrypoint=entrypoint, parent=parent, tty=tty, value=value),
+                    patch.dict(main.__globals__, {"has_foot_parent": lambda: parent}),
+                    patch("sys.stdin.isatty", return_value=tty),
+                    patch("os.geteuid", return_value=1000),
+                    patch("subprocess.run") as process,
+                ):
+                    self.assertEqual(main([entrypoint, "es", action, value]), 2)
+                    process.assert_not_called()
+
+    def test_missing_mise_enables_copr_and_installs_only_after_each_confirmation(self):
+        main = self.helper["main"]
+        repo = "copr:copr.fedorainfracloud.org:jdxcode:mise"
+        for answers, command_count in ((["n"], 0), (["y", "n"], 1), (["y", "y"], 2)):
+            with (
+                self.subTest(answers=answers),
+                patch.dict(main.__globals__, {
+                    "has_foot_parent": lambda: True, "mise_binary": lambda: None,
+                    "package_context": lambda _: ("/usr/bin/dnf5", ("fedora", "updates")),
+                    "fedora_repositories": lambda _: {repo: {"enabled": "1" if run.called else "0"}},
+                    "available": lambda path: path == "/usr/bin/sudo",
+                }),
+                patch("os.geteuid", return_value=1000),
+                patch("sys.stdin.isatty", return_value=True),
+                patch("sys.stdout", new_callable=io.StringIO) as output,
+                patch("builtins.input", side_effect=[*answers, ""]),
+                patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run,
+            ):
+                self.assertEqual(main(["run-floating", "en", "install-mise", ""]), 0)
+                self.assertEqual(run.call_count, command_count)
+                self.assertIn("dnf5 -y copr enable jdxcode/mise", output.getvalue())
+                self.assertNotIn("This action is unavailable", output.getvalue())
+                if command_count:
+                    self.assertEqual(run.call_args_list[0].args[0],
+                                     ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "-y", "copr", "enable", "jdxcode/mise"])
+                if command_count == 2:
+                    self.assertEqual(run.call_args.args[0], [
+                        "/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", f"--repo=fedora,updates,{repo}",
+                        f"--setopt={repo}.pkg_gpgcheck=True", f"--setopt={repo}.sslverify=True",
+                        "--exclude=kernel,kernel-*", "-y", "install", "--", "mise",
+                    ])
+
+    def test_arch_mise_install_accepts_only_after_the_visible_confirmation(self):
+        install = self.helper["install_mise"]
+        with (
+            patch.dict(install.__globals__, {
+                "package_context": lambda _: ("/usr/bin/pacman", ("core", "extra")),
+                "probe": lambda *args, **kwargs: "mise\n", "available": lambda _: True,
+            }),
+            patch("builtins.input", side_effect=["n", "y"]),
+            patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run,
+        ):
+            self.assertIsNone(install())
+            run.assert_not_called()
+            self.assertEqual(install(), 0)
+            run.assert_called_once_with(
+                ["/usr/bin/sudo", "--", "/usr/bin/pacman", "-S", "--noconfirm", "--", "mise"], check=False,
+            )
+
+    def test_terminal_prompt_prefills_a_known_suggestion_and_only_runs_it_on_enter(self):
+        helper = ROOT / "shell/core/terminal_prompt.py"
+        self.assertTrue(helper.is_file())
+        launch = runpy.run_path(helper)["main"]
+        suggestion = "sudo dnf install firewalld && sudo systemctl enable --now firewalld"
+        for line in (suggestion, suggestion + " && id", "", None):
+            with (
+                self.subTest(line=line),
+                patch("os.geteuid", return_value=1000),
+                patch("os.path.samefile", return_value=True),
+                patch("sys.stdin.isatty", return_value=True),
+                patch("readline.insert_text") as prefill,
+                patch("readline.set_startup_hook") as startup_hook,
+                patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run,
+                patch("sys.stdout", new_callable=io.StringIO),
+            ):
+                def read_prompt(_prompt):
+                    run.assert_not_called()
+                    startup_hook.call_args.args[0]()
+                    if line is None:
+                        raise EOFError
+                    return line
+
+                with patch("builtins.input", side_effect=read_prompt):
+                    self.assertEqual(launch(["en", suggestion]), 0)
+                prefill.assert_called_once_with(suggestion)
+                self.assertEqual([call.args[0] for call in run.call_args_list], [
+                    ["/usr/bin/sudo", "--", "/usr/bin/dnf", "install", "firewalld"],
+                    ["/usr/bin/sudo", "--", "/usr/bin/systemctl", "enable", "--now", "firewalld"],
+                ] if line == suggestion else [])
+
+    def test_first_start_offers_mise_only_once(self):
+        main = self.helper["main"]
+        with (
+            tempfile.TemporaryDirectory() as state,
+            patch.dict(os.environ, {"XDG_STATE_HOME": state}),
+            patch.dict(main.__globals__, {
+                "has_foot_parent": lambda: True, "mise_binary": lambda: None, "install_mise": Mock(return_value=None),
+            }),
+            patch("os.geteuid", return_value=1000),
+            patch("sys.stdin.isatty", return_value=True),
+            patch("sys.stdout", new_callable=io.StringIO),
+        ):
+            self.assertEqual(main(["mise-pending"]), 0)
+            self.assertEqual(main(["run-floating", "en", "offer-mise", ""]), 0)
+            self.assertEqual(main(["mise-pending"]), 1)
+            self.assertEqual(main(["run-floating", "en", "offer-mise", ""]), 0)
+            main.__globals__["install_mise"].assert_called_once()
+            self.assertEqual(stat.S_IMODE((Path(state) / "swayshell/mise-offered").stat().st_mode), 0o600)
+
+    def test_mise_update_previews_commands_then_runs_both_updates_if_confirmed(self):
+        main = self.helper["main"]
+        real_run = subprocess.run
+        with (
+            tempfile.TemporaryDirectory() as home,
+            patch.dict(os.environ, {"HOME": home, "PATH": home, "XDG_CONFIG_HOME": home}),
+            patch.dict(main.__globals__, {
+                "has_foot_parent": lambda: True,
+                "probe": lambda *_args, **_kwargs: "",
+                "aur_helper": lambda: None,
+            }),
+            patch("os.geteuid", return_value=1000),
+            patch("sys.stdout", new_callable=io.StringIO),
+        ):
+            binary = Path(home) / ".local/bin/mise"
+            binary.parent.mkdir(parents=True)
+            binary.touch(mode=0o700)
+            commands = []
+
+            def run(args, **kwargs):
+                if args[0] == str(binary):
+                    commands.append(args[1])
+                    return SimpleNamespace(returncode=7 if args[1] == "self-update" else 0)
+                self.assertNotEqual(args[0], "/usr/bin/curl")
+                return real_run(args, **kwargs)
+
+            with patch("subprocess.run", side_effect=run), patch("builtins.input") as prompt:
+                self.assertEqual(main(["run-floating", "en", "install-mise", ""]), 0)
+                self.assertEqual(commands, [])
+                prompt.side_effect = ["n"]
+                self.assertEqual(main(["run-floating", "en", "update-mise", ""]), 0)
+                self.assertEqual(commands, ["ls", "outdated"])
+                commands.clear()
+                prompt.side_effect = ["y", ""]
+                self.assertEqual(main(["run-floating", "en", "update-mise", ""]), 7)
+                self.assertEqual(commands, ["ls", "outdated", "self-update", "upgrade"])
+
+    def test_tools_update_label_in_spanish_and_english(self):
+        es = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
+        en = json.loads((ROOT / "i18n/en.json").read_text(encoding="utf-8"))
+        self.assertEqual(es["startmenu.update_mise"], "Herramientas")
+        self.assertEqual(en["startmenu.update_mise"], "Tools")
+        for key in ("startmenu.tools_step", "startmenu.tools_none_installed", "startmenu.tools_git_modules"):
+            self.assertIn(key, es)
+            self.assertIn(key, en)
+            self.assertCountEqual(re.findall(r"\{\w+\}", es[key]), re.findall(r"\{\w+\}", en[key]))
+
+    def test_tool_update_steps_include_and_omit_each_tool(self):
+        steps_fn = self.helper["tool_update_steps"]
+        proton_ref = self.helper["GAMING_FLATPAKS"]["proton-ge"]
+        with tempfile.TemporaryDirectory() as home_str:
+            home = Path(home_str)
+            available_paths = set()
+            probes = {}
+            distro = [""]
+
+            def fake_available(path):
+                return str(path) in available_paths
+
+            def fake_which(name):
+                candidate = f"/usr/bin/{name}"
+                return candidate if candidate in available_paths else None
+
+            def fake_probe(*args, **_kwargs):
+                return probes.get(args, "")
+
+            with (
+                patch.dict(os.environ, {"HOME": home_str, "PATH": home_str, "XDG_CONFIG_HOME": home_str}),
+                patch.dict(steps_fn.__globals__, {
+                    "available": fake_available,
+                    "probe": fake_probe,
+                    "distribution": lambda: distro[0],
+                }),
+                patch("shutil.which", side_effect=fake_which),
+                self.helper["using_language"]("es"),
+            ):
+                # Nothing installed -> empty list.
+                self.assertEqual(steps_fn(), [])
+
+                # Standalone mise -> self-update + upgrade.
+                local_mise = str(home / ".local/bin/mise")
+                available_paths.add(local_mise)
+                self.assertEqual(steps_fn(), [
+                    ("mise", [local_mise, "self-update", "--yes"]),
+                    ("mise", [local_mise, "upgrade"]),
+                ])
+
+                # System mise -> upgrade only.
+                available_paths.remove(local_mise)
+                available_paths.add("/usr/bin/mise")
+                self.assertEqual(steps_fn(), [("mise", ["/usr/bin/mise", "upgrade"])])
+                available_paths.clear()
+
+                # Flatpak without apps -> omitted.
+                available_paths.add("/usr/bin/flatpak")
+                self.assertEqual(steps_fn(), [])
+
+                # Flatpak user apps (e.g., Heroic/LocalSend/Sober) -> user update only.
+                user_list = ("/usr/bin/flatpak", "list", "--user", "--app", "--columns=ref")
+                system_list = ("/usr/bin/flatpak", "list", "--system", "--app", "--columns=ref")
+                probes[user_list] = "app/com.heroicgameslauncher.hgl/x86_64/stable\n"
+                self.assertEqual(steps_fn(), [
+                    ("Flatpak (Usuario)", ["/usr/bin/flatpak", "update", "--user", "-y"]),
+                ])
+
+                # Flatpak system apps too -> both scopes.
+                probes[system_list] = "app/org.localsend.localsend_app/x86_64/stable\n"
+                self.assertEqual(steps_fn(), [
+                    ("Flatpak (Usuario)", ["/usr/bin/flatpak", "update", "--user", "-y"]),
+                    ("Flatpak (Sistema)", ["/usr/bin/flatpak", "update", "--system", "-y"]),
+                ])
+
+                # Proton-GE present in user scope -> explicit Proton-GE step.
+                proton_user = ("/usr/bin/flatpak", "info", "--user", "--show-ref", "--", proton_ref)
+                probes[proton_user] = f"{proton_ref}\n"
+                self.assertEqual(steps_fn(), [
+                    ("Flatpak (Usuario)", ["/usr/bin/flatpak", "update", "--user", "-y"]),
+                    ("Flatpak (Sistema)", ["/usr/bin/flatpak", "update", "--system", "-y"]),
+                    ("Proton-GE (Usuario)", ["/usr/bin/flatpak", "update", "--user", "-y", "--", proton_ref]),
+                ])
+                probes.clear()
+                available_paths.clear()
+
+                # npm AI tools (codex, opencode): omitted without npm, included with npm.
+                codex_bin = str(home / ".local/bin/codex")
+                opencode_bin = str(home / ".local/bin/opencode")
+                available_paths.update({codex_bin, opencode_bin})
+                self.assertEqual(steps_fn(), [])
+                available_paths.add("/usr/bin/npm")
+                prefix = str(home / ".local")
+                self.assertEqual(steps_fn(), [
+                    ("Codex", ["/usr/bin/npm", "install", "-g", "--ignore-scripts", "--include=optional",
+                               "--prefix", prefix, "@openai/codex@latest"]),
+                    ("OpenCode", ["/usr/bin/npm", "install", "-g", "--ignore-scripts", "--include=optional",
+                                  "--prefix", prefix, "opencode-ai@latest"]),
+                ])
+                available_paths.clear()
+
+                # AUR helper on Arch: omitted without foreign packages, included when foreign packages exist.
+                distro[0] = "arch"
+                available_paths.update({"/usr/bin/yay", "/usr/bin/pacman"})
+                self.assertEqual(steps_fn(), [])
+                probes[("/usr/bin/pacman", "-Qmq")] = "example-aur\n"
+                self.assertEqual(steps_fn(), [("AUR", ["/usr/bin/yay", "-Sua"])])
+                probes.clear()
+                available_paths.clear()
+                distro[0] = ""
+
+                # External Git modules: included only when a non-symlink module has MODULE_SOURCE_FILE.
+                module_dir = home / "swayshell/modules/custom"
+                module_dir.mkdir(parents=True)
+                self.assertEqual(steps_fn(), [])
+                source_meta = module_dir / self.helper["MODULE_SOURCE_FILE"]
+                source_meta.write_text('{"url": "https://example.invalid/mod.git"}\n', encoding="utf-8")
+                self.assertEqual(steps_fn(), [
+                    ("Módulos externos", [sys.executable, "-B", str(ROOT / "bin/swayshellctl"), "module", "update"]),
+                ])
+                source_meta.unlink()
+                self.assertEqual(steps_fn(), [])
+
+    def test_execute_tools_update_prints_visible_steps_confirms_and_rechecks(self):
+        main = self.helper["main"]
+        proton_ref = self.helper["GAMING_FLATPAKS"]["proton-ge"]
+        with tempfile.TemporaryDirectory() as home_str:
+            home = Path(home_str)
+            local_mise = str(home / ".local/bin/mise")
+            codex_bin = str(home / ".local/bin/codex")
+            available_paths = set()
+            probes = {}
+
+            def fake_available(path):
+                return str(path) in available_paths
+
+            def fake_which(name):
+                candidate = f"/usr/bin/{name}"
+                return candidate if candidate in available_paths else None
+
+            def fake_probe(*args, **_kwargs):
+                return probes.get(args, "")
+
+            with (
+                patch.dict(os.environ, {"HOME": home_str, "PATH": home_str, "XDG_CONFIG_HOME": home_str}),
+                patch.dict(main.__globals__, {
+                    "has_foot_parent": lambda: True,
+                    "available": fake_available,
+                    "probe": fake_probe,
+                    "aur_helper": lambda: None,
+                }),
+                patch("os.geteuid", return_value=1000),
+                patch("shutil.which", side_effect=fake_which),
+                patch("sys.stdout", new_callable=io.StringIO) as output,
+                patch("builtins.input") as prompt,
+                patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run,
+            ):
+                # No tools installed -> prints notice and exits 0 without running commands.
+                prompt.side_effect = [""]
+                self.assertEqual(main(["run-floating", "es", "update-mise", ""]), 0)
+                self.assertIn("No hay herramientas instaladas para actualizar.", output.getvalue())
+                run.assert_not_called()
+
+                # Populate mise, Flatpak, Proton-GE, Codex, and an external Git module.
+                available_paths.update({local_mise, "/usr/bin/flatpak", "/usr/bin/npm", codex_bin})
+                probes[("/usr/bin/flatpak", "list", "--user", "--app", "--columns=ref")] = (
+                    "app/org.vinegarhq.Sober/x86_64/stable\n"
+                )
+                probes[("/usr/bin/flatpak", "info", "--user", "--show-ref", "--", proton_ref)] = f"{proton_ref}\n"
+                module_dir = home / "swayshell/modules/custom"
+                module_dir.mkdir(parents=True)
+                (module_dir / self.helper["MODULE_SOURCE_FILE"]).write_text("{}\n", encoding="utf-8")
+
+                # Declined -> lists every present tool and runs only mise preview.
+                output.seek(0)
+                output.truncate()
+                prompt.side_effect = ["n"]
+                self.assertEqual(main(["run-floating", "es", "update-mise", ""]), 0)
+                text = output.getvalue()
+                self.assertIn("Acción · Herramientas", text)
+                for expected in ("[mise]", "[Flatpak (Usuario)]", "[Proton-GE (Usuario)]",
+                                 "[Codex]", "[Módulos externos]", "flatpak update --user -y",
+                                 proton_ref, "@openai/codex@latest", "module update"):
+                    self.assertIn(expected, text)
+                self.assertEqual([call.args[0] for call in run.call_args_list], [
+                    [local_mise, "ls"],
+                    [local_mise, "outdated"],
+                ])
+
+                # Confirmed -> runs every step with fixed argv and no shell.
+                run.reset_mock()
+                prompt.side_effect = ["s", ""]
+                self.assertEqual(main(["run-floating", "es", "update-mise", ""]), 0)
+                for call in run.call_args_list:
+                    self.assertFalse(call.kwargs.get("shell", False))
+                self.assertEqual([call.args[0] for call in run.call_args_list], [
+                    [local_mise, "ls"],
+                    [local_mise, "outdated"],
+                    [local_mise, "self-update", "--yes"],
+                    [local_mise, "upgrade"],
+                    ["/usr/bin/flatpak", "update", "--user", "-y"],
+                    ["/usr/bin/flatpak", "update", "--user", "-y", "--", proton_ref],
+                    ["/usr/bin/npm", "install", "-g", "--ignore-scripts", "--include=optional",
+                     "--prefix", str(home / ".local"), "@openai/codex@latest"],
+                    [sys.executable, "-B", str(ROOT / "bin/swayshellctl"), "module", "update"],
+                ])
+
+                # State changes before confirmation completes -> aborts without running updates.
+                run.reset_mock()
+                mutated = [False]
+
+                def mutate_on_confirm(_prompt=""):
+                    if not mutated[0]:
+                        mutated[0] = True
+                        available_paths.remove(codex_bin)
+                        return "s"
+                    return ""
+
+                prompt.side_effect = mutate_on_confirm
+                self.assertEqual(main(["run-floating", "es", "update-mise", ""]), 1)
+                self.assertEqual([call.args[0] for call in run.call_args_list], [
+                    [local_mise, "ls"],
+                    [local_mise, "outdated"],
+                ])
+
+class ExeHandlerTests(unittest.TestCase):
+    def setUp(self):
+        self.handler = runpy.run_path(str(MODULE / "maintenance.py"))["exe_handler"]
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(Path, "home", return_value=self.home))
+        self.script, self.desktop = self.handler.paths()
+        self.env = {"XDG_CONFIG_HOME": str(self.home / ".config"), "XDG_CURRENT_DESKTOP": "sway"}
+
+    def test_register_and_remove_exe_defaults_preserving_other_handlers(self):
+        types = (
+            "application/x-ms-dos-executable", "application/vnd.microsoft.portable-executable",
+            "application/x-msdownload", "application/x-msi", "application/x-ms-installer",
+        )
+        self.assertEqual(self.handler.MIME_TYPES, types)
+        config = Path(self.env["XDG_CONFIG_HOME"]) / "sway-mimeapps.list"
+        config.parent.mkdir()
+        previous = (
+            "[Default Applications]\napplication/x-msi=other.desktop;fallback.desktop;\n"
+            "text/plain=editor.desktop;\n[Added Associations]\napplication/x-msi=other.desktop;\n"
+        )
+        config.write_text(previous)
+        other_desktop = self.desktop.with_name("other.desktop")
+        other_desktop.parent.mkdir(parents=True)
+        other_desktop.write_text("[Desktop Entry]\nName=Other Handler\n")
+        defaults = dict.fromkeys(types, "other.desktop")
+
+        def xdg(args, env, *, required):
+            self.assertTrue(required)
+            if args[0] == "/usr/bin/update-desktop-database":
+                self.assertEqual(args[1:], [str(self.desktop.parent)])
+                return ""
+            self.assertEqual(args, ["/usr/bin/xdg-mime", "default", "swayshell-run-exe.desktop", *types])
+            staging = Path(env["XDG_CONFIG_HOME"])
+            self.assertNotEqual(staging, config.parent)
+            (staging / "mimeapps.list").write_text("[Default Applications]\n" + "".join(
+                f"{mime}=swayshell-run-exe.desktop\n" for mime in types
+            ))
+            return ""
+
+        with patch.object(self.handler, "current_defaults", return_value=defaults), \
+                patch.object(self.handler, "xdg", side_effect=xdg) as call:
+            self.handler.configure(True, self.env, expected=defaults)
+            self.assertTrue(self.handler.registered())
+            entry = self.desktop.read_text()
+            self.assertIn(f'Exec="{self.script}" %f\n', entry)
+            self.assertIn(f'MimeType={";".join(types)};\n', entry)
+            self.assertIn("NoDisplay=true\n", entry)
+            self.assertIn("Name=Ejecutar con Proton\n", entry)
+            self.assertEqual(stat.S_IMODE(self.script.stat().st_mode), 0o755)
+            self.assertEqual(self.script.read_bytes(), (MODULE / "run-exe.sh").read_bytes())
+            self.assertIn("application/x-msi=swayshell-run-exe.desktop;other.desktop;fallback.desktop;",
+                          config.read_text())
+            self.handler.configure(False, self.env)
+            self.assertFalse(self.handler.registered())
+            self.assertFalse(self.desktop.exists())
+            self.assertFalse(self.script.exists())
+            self.assertEqual(config.read_text(), previous)
+            self.assertEqual(other_desktop.read_text(), "[Desktop Entry]\nName=Other Handler\n")
+            self.assertEqual(call.call_count, 3)
+
+    def test_registration_rejects_foreign_files_and_links_with_reserved_names(self):
+        foreign = self.home / "foreign"
+        foreign.write_text("user contents\n")
+        for path in (self.script, self.desktop):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            for symlink in (False, True):
+                with self.subTest(path=path.name, symlink=symlink), patch.object(self.handler, "xdg") as xdg:
+                    if symlink:
+                        path.symlink_to(foreign)
+                    else:
+                        path.write_text(foreign.read_text())
+                    try:
+                        for enable in (True, False):
+                            with self.assertRaises(OSError):
+                                self.handler.configure(enable, self.env)
+                        xdg.assert_not_called()
+                        self.assertEqual(path.read_text(), "user contents\n")
+                        self.assertEqual(path.is_symlink(), symlink)
+                    finally:
+                        path.unlink()
+        self.assertEqual(foreign.read_text(), "user contents\n")
+
+
+class ExeLauncherTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.bin = self.home / "bin"
+        self.bin.mkdir()
+        self.launcher = MODULE / "run-exe.sh"
+        self.cache = self.home / "cache" / "swayshell-exe"
+        self.argv = self.home / "argv"
+        self.notification = self.home / "notification"
+        self.env = {"HOME": str(self.home), "XDG_CACHE_HOME": str(self.cache.parent),
+                    "PATH": f"{self.bin}:/usr/bin", "EXE_ARGV": str(self.argv), "EXE_NOTIFY": str(self.notification)}
+        self.stub("umu-run", 'printf "%s\\0" "$PWD" "$WINEPREFIX" "$GAMEID" "$PROTONPATH" "$@" > "$EXE_ARGV"\n'
+                  'exit "${EXE_STATUS:-0}"\n')
+        self.stub("notify-send", 'printf "%s\\0" "$@" > "$EXE_NOTIFY"\n')
+
+    def stub(self, command, body):
+        path = self.bin / command
+        path.write_text(f"#!/usr/bin/bash\n{body}")
+        path.chmod(0o700)
+
+    def launch(self, target):
+        return subprocess.run(  # noqa: S603 - repository script with a temporary program path and commands
+            [str(self.launcher), str(target)], env=self.env, check=False, timeout=10,
+        ).returncode
+
+    def test_launches_exe_and_msi_with_their_own_directory_and_argv(self):
+        for name, prefix, gameid, protonpath in (
+            ("game & test.ExE", str(self.home / ".local/share/umu/default"), "umu-default", "GE-Proton"),
+            ("setup & test.MsI", str(self.home / "custom prefix"), "custom", "/custom proton"),
+        ):
+            with self.subTest(name=name):
+                target = self.home / name
+                target.touch()
+                start = ["msiexec", "/i"] if target.suffix.casefold() == ".msi" else []
+                if start:
+                    self.env.update(WINEPREFIX=prefix, GAMEID=gameid, PROTONPATH=protonpath)
+                self.assertEqual(self.launch(target), 0)
+                self.assertEqual(os.fsdecode(self.argv.read_bytes()).split("\0")[:-1],
+                                 [str(self.home), prefix, gameid, protonpath, *start, str(target)])
+                latest = self.cache / "latest.log"
+                self.assertTrue(latest.is_symlink())
+                self.assertEqual(stat.S_IMODE(latest.stat().st_mode), 0o600)
+                self.assertEqual(latest.read_bytes().splitlines()[0], b"swayshell exe log")
+
+    def test_failure_notification_escapes_filename_markup(self):
+        target = self.home / "a\\&<b>.exe"
+        target.touch()
+        self.env["EXE_STATUS"] = "23"
+        self.assertEqual(self.launch(target), 23)
+        argv = os.fsdecode(self.notification.read_bytes()).split("\0")[:-1]
+        self.assertEqual(argv[0], "--")
+        self.assertIn(r"a\\&amp;&lt;b&gt;.exe (exit 23)", argv[2])
+
+    def test_missing_umu_notifies_and_preserves_unowned_logs_during_pruning(self):
+        (self.bin / "umu-run").unlink()
+        for tool in ("realpath", "mkdir", "chmod", "flock", "date", "mktemp", "ln", "rm"):
+            (self.bin / tool).symlink_to(Path("/usr/bin") / tool)
+        self.env["PATH"] = str(self.bin)
+        self.cache.mkdir(parents=True)
+        for index in range(32):
+            (self.cache / f"launch-2000-{index:02d}.log").write_text("swayshell exe log\n")
+        foreign = self.cache / "launch-1900-foreign.log"
+        foreign.write_text("unrelated\n")
+        linked = self.cache / "launch-1900-link.log"
+        linked.symlink_to(self.cache / "launch-2000-31.log")
+        target = self.home / "test.exe"
+        target.touch()
+        self.assertEqual(self.launch(target), 127)
+        self.assertEqual(foreign.read_text(), "unrelated\n")
+        self.assertTrue(linked.is_symlink())
+        self.assertEqual(len(list(self.cache.glob("launch-*.log"))), 32)
+        self.assertIn(b"umu-run is missing.", self.notification.read_bytes())
+
+    @unittest.skipUnless(shutil.which("shellcheck"), "ShellCheck is unavailable")
+    def test_launcher_passes_shellcheck(self):
+        result = subprocess.run(  # noqa: S603 - local linter and a fixed repository script
+            [shutil.which("shellcheck"), str(self.launcher)], capture_output=True, text=True, check=False, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

@@ -71,13 +71,25 @@ def _resolve(config, modules, errors, theme, installed, lang):
             if visible:
                 layout[section].append(visible)
 
+    section_rank = {section: rank for rank, section in enumerate(SECTIONS)}
+    ordered_report = sorted(
+        report.values(),
+        key=lambda entry: (
+            0 if entry.get("section") in section_rank and "index" in entry else 1,
+            section_rank.get(entry.get("section"), len(SECTIONS)),
+            entry.get("index", 0),
+            entry["id"],
+        ),
+    )
+
     return {
         "version": 1, "lang": lang, "theme": theme, "bar": config["bar"],
+        "panels": config["panels"], "font": config["font"],
         "layout": layout, "modules": active,
-    }, [report[module_id] for module_id in sorted(report)]
+    }, ordered_report
 
 
-def module_layout(config, modules, errors=None):
+def module_layout(config, modules, errors=None, *, edit_groups=False):
     """Resolve positions for known modules, including disabled and configured broken ones.
 
     Preserve existing islands where their members remain adjacent. Explicit
@@ -144,7 +156,7 @@ def module_layout(config, modules, errors=None):
             else:
                 layout[section].append([module_id])
             previous = group
-    if config["bar"]["style"] == "gotas" and "groups" in config["bar"]:
+    if (edit_groups or config["bar"]["style"] == "gotas") and "groups" in config["bar"]:
         # Place each pill at its first member's slot, keeping the section and member order.
         memberships = {key: index for index, members in enumerate(config["bar"]["groups"]) for key in members}
         for section, islands in layout.items():

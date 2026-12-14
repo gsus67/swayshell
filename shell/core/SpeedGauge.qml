@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import qs.core as Core
 import "SpeedModel.js" as SpeedModel
 
 Rectangle {
@@ -21,23 +22,23 @@ Rectangle {
     }
 
     implicitWidth: 280
-    implicitHeight: layout.implicitHeight + 2 * Theme.spacing
-    radius: Theme.controlRadius
-    color: Theme.surface
-    border.width: Theme.borderWidth
-    border.color: active ? Theme.accent : Qt.rgba(Theme.muted.r, Theme.muted.g, Theme.muted.b, 0.35)
+    implicitHeight: layout.implicitHeight + 2 * Core.Theme.spacing
+    radius: Core.Theme.controlRadius
+    color: Core.Theme.surfaceGlass
+    border.width: Core.Theme.borderWidth
+    border.color: active ? Core.Theme.accent : Core.Theme.muted
 
     onValueMbpsChanged: dial.requestPaint()
     onScaleMaxChanged: dial.requestPaint()
     onActiveChanged: dial.requestPaint()
 
     Connections {
-        target: Theme
+        target: Core.Theme
         function onAccentChanged() { dial.requestPaint(); }
         function onTextChanged() { dial.requestPaint(); }
         function onMutedChanged() { dial.requestPaint(); }
-        function onSurfaceChanged() { dial.requestPaint(); }
         function onFontFamilyChanged() { dial.requestPaint(); }
+        function onLabelFontSizeChanged() { dial.requestPaint(); }
     }
 
     Column {
@@ -45,8 +46,8 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.margins: Theme.spacing
-        spacing: Theme.menuRowSpacing
+        anchors.margins: Core.Theme.spacing
+        spacing: Core.Theme.menuRowSpacing
 
         Item {
             width: parent.width
@@ -56,14 +57,14 @@ Rectangle {
                 id: titleText
                 anchors.left: parent.left
                 anchors.right: modeText.left
-                anchors.rightMargin: Theme.menuRowSpacing
+                anchors.rightMargin: Core.Theme.menuRowSpacing
                 anchors.verticalCenter: parent.verticalCenter
-                text: Theme.plainText(gauge.title, 48)
+                text: Core.Theme.plainText(gauge.title, 48)
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
-                color: gauge.active ? Theme.accent : Theme.muted
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.labelFontSize
+                color: gauge.active ? Core.Theme.accent : Core.Theme.muted
+                font.family: Core.Theme.fontFamily
+                font.pixelSize: Core.Theme.labelFontSize
                 font.bold: true
                 font.capitalization: Font.AllUppercase
             }
@@ -72,12 +73,12 @@ Rectangle {
                 id: modeText
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                text: Theme.plainText(gauge.modeLabel, 24)
+                text: Core.Theme.plainText(gauge.modeLabel, 24)
                 textFormat: Text.PlainText
                 visible: text !== ""
-                color: gauge.active ? Theme.accent : Theme.muted
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.labelFontSize
+                color: gauge.active ? Core.Theme.accent : Core.Theme.muted
+                font.family: Core.Theme.fontFamily
+                font.pixelSize: Core.Theme.labelFontSize
             }
         }
 
@@ -106,7 +107,7 @@ Rectangle {
                 ctx.arc(cx, cy, radius, Math.PI, 2 * Math.PI, false);
                 ctx.lineWidth = trackWidth;
                 ctx.lineCap = "round";
-                ctx.strokeStyle = gauge.rgba(Theme.muted, 0.25);
+                ctx.strokeStyle = gauge.rgba(Core.Theme.muted, 0.25);
                 ctx.stroke();
 
                 // Value arc.
@@ -116,15 +117,15 @@ Rectangle {
                     ctx.arc(cx, cy, radius, Math.PI, Math.PI + frac * Math.PI, false);
                     ctx.lineWidth = trackWidth;
                     ctx.lineCap = "round";
-                    ctx.strokeStyle = gauge.rgba(Theme.accent, 1);
+                    ctx.strokeStyle = gauge.rgba(Core.Theme.accent);
                     ctx.stroke();
                 }
 
                 // Scale ticks and labels.
                 const ticks = SpeedModel.dialTicks(gauge.scaleMax);
-                ctx.font = Theme.labelFontSize + "px " + Theme.fontFamily;
-                ctx.fillStyle = gauge.rgba(Theme.muted, 1);
-                ctx.strokeStyle = gauge.rgba(Theme.muted, 0.6);
+                ctx.font = Core.Theme.labelFontSize + "px " + JSON.stringify(Core.Theme.fontFamily);
+                ctx.fillStyle = gauge.rgba(Core.Theme.muted, 1);
+                ctx.strokeStyle = gauge.rgba(Core.Theme.muted, 0.6);
                 ctx.lineWidth = 1.5;
                 ctx.textAlign = "center";
                 ctx.textBaseline = "middle";
@@ -156,32 +157,32 @@ Rectangle {
                 ctx.lineWidth = 2.5;
                 ctx.lineCap = "round";
                 ctx.strokeStyle = gauge.hasValue
-                    ? gauge.rgba(gauge.active ? Theme.accent : Theme.text, 1)
-                    : gauge.rgba(Theme.muted, 0.55);
+                    ? gauge.rgba(gauge.active ? Core.Theme.accent : Core.Theme.text, 1)
+                    : gauge.rgba(Core.Theme.muted, 0.55);
                 ctx.stroke();
 
                 // Center pivot.
                 ctx.beginPath();
                 ctx.arc(cx, cy, 4.5, 0, 2 * Math.PI, false);
                 ctx.fillStyle = gauge.hasValue
-                    ? gauge.rgba(gauge.active ? Theme.accent : Theme.text, 1)
-                    : gauge.rgba(Theme.muted, 0.55);
+                    ? gauge.rgba(gauge.active ? Core.Theme.accent : Core.Theme.text)
+                    : gauge.rgba(Core.Theme.muted, 0.55);
                 ctx.fill();
             }
         }
 
         Row {
             anchors.horizontalCenter: parent.horizontalCenter
-            spacing: Theme.menuRowSpacing
+            spacing: Core.Theme.menuRowSpacing
 
             Text {
                 anchors.baseline: unitLabel.baseline
                 text: gauge.hasValue ? SpeedModel.formatMbpsValue(gauge.valueMbps) : "—"
                 textFormat: Text.PlainText
-                color: gauge.hasValue ? Theme.text : Theme.muted
-                opacity: gauge.hasValue ? 1 : Theme.disabledControlOpacity
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.bodyFontSize * 2 + 4
+                color: gauge.hasValue ? Core.Theme.text : Core.Theme.muted
+                opacity: gauge.hasValue ? 1 : Core.Theme.disabledControlOpacity
+                font.family: Core.Theme.fontFamily
+                font.pixelSize: Core.Theme.bodyFontSize * 2 + 4
                 font.bold: true
             }
 
@@ -189,10 +190,10 @@ Rectangle {
                 id: unitLabel
                 text: "Mbps"
                 textFormat: Text.PlainText
-                color: Theme.muted
-                opacity: gauge.hasValue ? 1 : Theme.disabledControlOpacity
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.bodyFontSize
+                color: Core.Theme.muted
+                opacity: gauge.hasValue ? 1 : Core.Theme.disabledControlOpacity
+                font.family: Core.Theme.fontFamily
+                font.pixelSize: Core.Theme.bodyFontSize
             }
         }
     }

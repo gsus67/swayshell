@@ -267,15 +267,15 @@ ShellRoot {
                     const search = findByName(panel, "shortcutSearch");
                     const row = findByName(panel, "shortcutRow");
                     if (!expect(search && row && search.width === row.width && search.x === row.x
-                                && row.comboLabel === "Super + X" && row.actionLabel === "exec selected",
+                                && row.comboLabel === "Super + X" && row.actionLabel === "",
                                 "Shortcut search and row layout mismatch")) return;
                     const scroll = findByName(panel, "shortcutScrollBar");
                     const command = findByName(panel, "shortcutCommand", true);
                     if (!expect(scroll && scroll.visible && scroll.policy === Controls.ScrollBar.AlwaysOn
                                 && scroll.contentItem.opacity === 1 && search.width < fullWidth,
                                 "Shortcut scrollbar is not persistent")) return;
-                    if (!expect(command && command.text === "focus left" && command.textFormat === Text.PlainText
-                                && !findByName(row, "shortcutCommand", true), "Shortcut command visibility mismatch")) return;
+                    if (!expect(command && command.text === "exec selected" && command.textFormat === Text.PlainText,
+                                "Shortcut command visibility mismatch")) return;
                     panel.height = 800;
                     keys.beginEdit(0);
                     events.keyPress(Qt.Key_Meta, 0, 0);

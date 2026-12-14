@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Layouts
 import qs.core
 import qs.ui
 import "../../core/SwayKeys.js" as Sway
@@ -13,21 +14,28 @@ FocusScope {
     required property var services
     property bool embedded: false
     signal backRequested()
+    signal menuSearchRequested(string text)
 
     property string view: "menu"
     property Item selectedItem: null
     property string searchQuery: ""
     readonly property var buttons: contents.visibleChildren.filter(child => child.interactive && typeof child.clicked === "function")
     readonly property var currentItem: buttons.includes(selectedItem) ? selectedItem : buttons[0]
-    readonly property var shortcutRows: keys.bindings.map((binding, index) => {
-        const command = Sway.bindingTitle(binding, keys.variables);
-        const action = Sway.shortcutAction(command);
-        return {binding, index, label: Sway.displayCombo(binding.combo), command,
-            description: action ? I18n.t("startmenu.shortcut_" + action) : command};
-    })
+    readonly property var shortcutRows: Sway.shortcutRows(keys.bindings, keys.superPair, keys.variables).map(row => ({
+        binding: row.binding,
+        index: row.index,
+        members: row.members,
+        label: row.superAlone ? I18n.t("about.keys.super_alone")
+            : row.members.map(member => Sway.displayCombo(member.combo)).join(" / "),
+        action: row.action ? I18n.t("startmenu.shortcut_" + row.action) : "",
+        detail: row.grouped ? I18n.t(row.superAlone ? "about.keys.super_release" : "about.keys.release_combo")
+            : row.action ? "" : row.binding.command
+    }))
     readonly property var filteredShortcuts: shortcutRows.filter(row => {
         const query = panel.searchQuery.trim().toLowerCase();
-        return !query || [row.label, row.binding.combo, row.binding.mode, row.binding.command, row.command, row.description]
+        return !query || [row.label, row.binding.mode, row.action, row.detail,
+            ...row.members.map(member => member.combo), ...row.members.map(member => member.command),
+            ...row.members.map(member => Sway.bindingTitle(member, keys.variables))]
             .some(value => value.toLowerCase().includes(query));
     })
 
@@ -46,6 +54,7 @@ FocusScope {
         configDir: keys.configDir
         active: panel.view === "system"
         screen: panel.screen
+        cpuService: panel.services?.cpu ?? null
     }
 
     onViewChanged: {
@@ -98,7 +107,7 @@ FocusScope {
         }
         if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
             const direction = event.key === Qt.Key_Up ? -1 : 1;
-            if (buttons.length) {
+            if (view !== "system" && buttons.length) {
                 selectedItem = buttons[Math.max(0, Math.min(index + direction, buttons.length - 1))];
                 viewport.contentY = Math.min(selectedItem.y, Math.max(viewport.contentY,
                     selectedItem.y + selectedItem.height - viewport.height));
@@ -128,6 +137,11 @@ FocusScope {
             return;
         if (keys.editIndex < 0) {
             event.accepted = panel.navigate(event);
+            if (!event.accepted && panel.embedded && !shortcutSearch.inputActiveFocus
+                    && /[^\x00-\x1f\x7f-\x9f]/.test(event.text)) {
+                panel.menuSearchRequested(event.text);
+                event.accepted = true;
+            }
             return;
         }
         event.accepted = true;
@@ -157,9 +171,9 @@ FocusScope {
         id: header
         objectName: "informationHeader"
         anchors { top: parent.top; left: parent.left; right: parent.right; margins: Theme.menuPadding }
-        height: Theme.menuHeaderHeight
+        height: Math.max(Theme.menuHeaderHeight, headerTitle.implicitHeight + Theme.spacing)
         radius: Theme.controlRadius
-        color: Theme.clear
+        color: Theme.panelInsetSurface
         border.color: Theme.accent
         border.width: Theme.borderWidth
 
@@ -174,15 +188,17 @@ FocusScope {
         }
 
         Text {
+            id: headerTitle
             anchors { top: parent.top; bottom: parent.bottom; left: backButton.right; right: parent.right }
             anchors.leftMargin: backButton.visible ? 0 : Theme.menuRowInset
             anchors.rightMargin: Theme.menuRowInset
             verticalAlignment: Text.AlignVCenter
             text: I18n.t(panel.view === "system" ? "about.menu.system"
-                : panel.view === "shortcuts" ? "about.menu.keys" : "startmenu.information")
+                : panel.view === "shortcuts" ? (panel.embedded ? "startmenu.shortcuts" : "about.menu.keys")
+                : "startmenu.information")
             textFormat: Text.PlainText
-            elide: Text.ElideRight
-            color: Theme.text
+            wrapMode: Text.Wrap
+            color: panel.embedded ? Theme.muted : Theme.text
             font.family: Theme.fontFamily
             font.pixelSize: Theme.bodyFontSize
             Accessible.role: Accessible.Heading
@@ -234,27 +250,95 @@ FocusScope {
             }
 
             // Información del sistema
+            Rectangle {
+                visible: panel.view === "system"
+                width: contents.width
+                implicitHeight: identity.implicitHeight + 2 * Theme.spacing
+                color: Theme.panelInsetSurface
+                radius: Theme.controlRadius
+
+                RowLayout {
+                    id: identity
+                    anchors.fill: parent
+                    anchors.margins: Theme.spacing
+                    spacing: Theme.spacing
+
+                    Rectangle {
+                        Layout.preferredWidth: Theme.rowHeight + Theme.spacing
+                        Layout.preferredHeight: Theme.rowHeight + Theme.spacing
+                        color: Theme.panelInsetAccent
+                        radius: Theme.controlRadius
+
+                        IconGlyph {
+                            anchors.fill: parent
+                            text: Icons.glyph("system")
+                            inkSize: Theme.rowHeight - Theme.spacing
+                            color: Theme.accent
+                        }
+                    }
+
+                    Notice {
+                        Layout.fillWidth: true
+                        text: Theme.plainText(info.osName, info.osName.length) || I18n.t("about.row.system")
+                        color: Theme.text
+                        font.pixelSize: Theme.bodyFontSize + Theme.menuRowSpacing
+                        font.bold: true
+                        Accessible.role: Accessible.Heading
+                    }
+                }
+            }
+
             IconButton {
                 id: fastfetchButton
                 visible: panel.view === "system" && info.hasFastfetch
                 width: contents.width
-                icon: Icons.glyph("about")
+                icon: Icons.glyph("next")
                 label: I18n.t("about.system.open")
                 highlighted: panel.currentItem === fastfetchButton
                 onClicked: info.open()
             }
 
             Repeater {
-                model: panel.view === "system" ? info.rows : []
+                model: panel.view === "system" ? info.sections : []
 
-                ListRow {
+                Column {
+                    id: section
                     required property var modelData
 
                     width: contents.width
-                    height: Theme.menuDetailHeight
-                    menuStyle: true
-                    label: I18n.t(modelData.key)
-                    contextLabel: Theme.plainText(modelData.value, 256)
+                    spacing: Theme.menuRowSpacing
+
+                    RowLayout {
+                        width: section.width
+                        spacing: Theme.spacing
+
+                        Notice {
+                            Layout.maximumWidth: section.width
+                            text: I18n.t(section.modelData.title)
+                            font.capitalization: Font.AllUppercase
+                            font.pixelSize: Theme.labelFontSize
+                            font.bold: true
+                            Accessible.role: Accessible.Heading
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: Theme.borderWidth
+                            color: Theme.panelInsetAccent
+                        }
+                    }
+
+                    Repeater {
+                        model: section.modelData.rows
+                        DetailRow {
+                            required property var modelData
+                            width: section.width
+                            label: I18n.t(modelData.key)
+                            value: Theme.plainText(modelData.value, modelData.value.length)
+                            icon: Icons.glyph(modelData.icon)
+                            percent: info.percentages[modelData.id] ?? -1
+                        }
+                    }
                 }
             }
 
@@ -262,7 +346,7 @@ FocusScope {
                 visible: panel.view === "shortcuts"
                 width: contents.width
                 text: keys.editIndex >= 0
-                    ? I18n.t("about.keys.edit", {combo: Sway.displayCombo(keys.bindings[keys.editIndex].combo)})
+                    ? I18n.t("about.keys.edit", {combo: panel.shortcutRows.find(row => row.index === keys.editIndex)?.label ?? ""})
                     : I18n.t("about.keys.hint")
             }
 
@@ -413,9 +497,9 @@ FocusScope {
                     objectName: "shortcutRow"
                     width: contents.width
                     comboLabel: modelData.label
-                    actionLabel: modelData.description
+                    actionLabel: modelData.action
                     modeLabel: modelData.binding.mode === "default" ? "" : modelData.binding.mode
-                    commandText: modelData.binding.command
+                    detailText: modelData.detail
                     interactive: !modelData.binding.code && Sway.validMode(modelData.binding.mode)
                         && keys.editable && keys.editIndex < 0 && keys.pending === null
                     editing: modelData.index === keys.editIndex
@@ -443,13 +527,82 @@ FocusScope {
         font.pixelSize: Theme.bodyFontSize
     }
 
+    component DetailRow: Rectangle {
+        id: detail
+        required property string label
+        required property string value
+        required property string icon
+        required property int percent
+
+        implicitHeight: detailsLayout.implicitHeight + 2 * Theme.menuRowSpacing
+        radius: Theme.controlRadius
+        color: Theme.panelInsetSurface
+
+        RowLayout {
+            id: detailsLayout
+            anchors.fill: parent
+            anchors.margins: Theme.menuRowSpacing
+            spacing: Theme.menuRowSpacing
+
+            IconGlyph {
+                Layout.alignment: Qt.AlignTop
+                text: detail.icon
+                slotSize: Theme.bodyFontSize + Theme.menuRowSpacing
+                inkSize: Theme.bodyFontSize
+                color: Theme.accent
+            }
+
+            Notice {
+                Layout.alignment: Qt.AlignTop
+                Layout.preferredWidth: Math.floor(detail.width * 0.35)
+                text: detail.label
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: Theme.menuDetailGap
+
+                Notice {
+                    Layout.fillWidth: true
+                    text: detail.value
+                    color: Theme.text
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: detail.percent >= 0
+                    spacing: Theme.menuRowSpacing
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: Theme.sliderTrackHeight
+                        radius: Theme.controlRadius
+                        color: Theme.panelInsetAccent
+
+                        Rectangle {
+                            width: parent.width * Math.max(0, detail.percent) / 100
+                            height: parent.height
+                            radius: parent.radius
+                            color: Theme.accent
+                        }
+                    }
+
+                    Notice {
+                        text: detail.percent + "%"
+                        font.pixelSize: Theme.labelFontSize
+                    }
+                }
+            }
+        }
+    }
+
     component ShortcutRow: Item {
         id: row
 
         required property string comboLabel
         required property string actionLabel
         property string modeLabel: ""
-        property string commandText: ""
+        property string detailText: ""
         property bool interactive: true
         property bool highlighted: false
         property bool editing: false
@@ -464,8 +617,8 @@ FocusScope {
         opacity: interactive || editing ? 1 : Theme.disabledControlOpacity
         activeFocusOnTab: interactive
         Accessible.role: interactive ? Accessible.Button : Accessible.StaticText
-        Accessible.name: Theme.plainText(comboLabel + " — " + actionLabel, 128)
-        Accessible.description: Theme.plainText(commandText + (modeLabel ? " (" + modeLabel + ")" : ""), 160)
+        Accessible.name: Theme.plainText(actionLabel ? comboLabel + " — " + actionLabel : comboLabel, 128)
+        Accessible.description: Theme.plainText(detailText + (modeLabel ? " (" + modeLabel + ")" : ""), 160)
         Accessible.onPressAction: if (interactive) clicked()
 
         Rectangle {
@@ -520,6 +673,7 @@ FocusScope {
 
             Text {
                 width: parent.width
+                visible: text !== ""
                 text: Theme.plainText(row.actionLabel, 80)
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
@@ -532,9 +686,10 @@ FocusScope {
             Text {
                 objectName: "shortcutCommand"
                 width: parent.width
-                visible: text !== "" && text !== row.actionLabel && implicitWidth <= width
-                text: Theme.plainText(row.commandText, Theme.menuTextLimit)
+                visible: text !== ""
+                text: Theme.plainText(row.detailText, Theme.menuTextLimit)
                 textFormat: Text.PlainText
+                elide: Text.ElideRight
                 color: Theme.muted
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.labelFontSize

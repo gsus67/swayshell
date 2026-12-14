@@ -1,0 +1,293 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.core
+import "ThemedTerminal.js" as ThemedTerminal
+
+Scope {
+    id: service
+
+    readonly property string helper: Quickshell.shellPath("core/firewall_cli.py")
+    signal portAdded(string port, string protocol)
+
+    property string backend: ""
+    property bool available: false
+    property bool active: false
+    property string zone: ""
+    property var zones: []
+    property var ruleZones: []
+    property string ruleZone: ""
+    property string incoming: ""
+    property string outgoing: ""
+    property var rules: []
+    property bool rulesLoaded: false
+    property bool needsAuth: false
+    property bool canMutate: false
+    property var commonServices: []
+    property string installHint: ""
+    property bool canOpenTerminal: false
+    property bool loading: false
+    property bool busy: false
+    property string messageKey: ""
+    property bool messageIsError: false
+    property string detail: ""
+
+    property var pendingRequest: []
+    property var authRetry: []
+    property bool starting: false
+    property bool timedOut: false
+
+    Component.onDestruction: stopProcess()
+
+    function stopProcess(): void {
+        deadline.stop();
+        if (process.running) {
+            if (Number(process.processId) > 0)
+                process.signal(9);
+            else
+                process.running = false;
+        }
+        busy = false;
+        loading = false;
+        starting = false;
+    }
+
+    function validPortInput(value: string): bool {
+        if (typeof value !== "string")
+            return false;
+        const trimmed = value.trim();
+        const match = /^([1-9][0-9]{0,4})(?:[-:]([1-9][0-9]{0,4}))?$/.exec(trimmed);
+        if (!match)
+            return false;
+        const start = parseInt(match[1], 10);
+        if (start < 1 || start > 65535)
+            return false;
+        if (match[2] !== undefined) {
+            const end = parseInt(match[2], 10);
+            if (end < 1 || end > 65535 || start >= end)
+                return false;
+        }
+        return true;
+    }
+
+    function run(args: var, privileged: bool): bool {
+        if (busy || process.running)
+            return false;
+        busy = true;
+        loading = args[0] === "status" || args[0] === "status-auth";
+        messageKey = "";
+        messageIsError = false;
+        detail = "";
+        timedOut = false;
+        pendingRequest = args;
+        authRetry = [];
+        starting = true;
+        deadline.interval = privileged ? 75000 : 30000;
+        deadline.restart();
+        process.command = ["/usr/bin/python3", "-B", helper, ...args];
+        process.running = true;
+        return true;
+    }
+
+    function refresh(): void {
+        run(["status"], false);
+    }
+
+    function refreshPrivileged(): void {
+        run(["status-auth"], true);
+    }
+
+    function setEnabled(enabled: bool): void {
+        run(["set-enabled", enabled ? "on" : "off"], true);
+    }
+
+    function setZone(newZone: string): void {
+        if (backend === "firewalld" && newZone && newZone !== zone)
+            run(["set-zone", newZone], true);
+    }
+
+    function setPolicy(direction: string, policy: string): void {
+        if (backend === "ufw" && direction && policy)
+            run(["set-policy", direction, policy], true);
+    }
+
+    function addPort(portValue: string, protocol: string): bool {
+        if (!active || !canMutate)
+            return false;
+        const trimmed = (portValue || "").trim();
+        if (!validPortInput(trimmed)) {
+            messageKey = "firewall.port_invalid";
+            messageIsError = true;
+            return false;
+        }
+        const args = ["add-port", trimmed, protocol];
+        if (backend === "firewalld" && (ruleZone || zone))
+            args.push(ruleZone || zone);
+        return run(args, true);
+    }
+
+    function addService(serviceId: string): bool {
+        if (!active || !canMutate || !commonServices.some(item => item.id === serviceId))
+            return false;
+        const args = ["add-service", serviceId];
+        if (backend === "firewalld" && (ruleZone || zone))
+            args.push(ruleZone || zone);
+        return run(args, true);
+    }
+
+    function removeRule(rule: var): bool {
+        if (!active || !canMutate || !rule || !rule.removable || rule.system)
+            return false;
+        if (backend === "firewalld") {
+            if (["service", "port"].includes(rule.kind) && rule.zone)
+                return run(["remove-" + rule.kind, rule.target, rule.zone], true);
+            return false;
+        }
+        if (backend === "ufw") {
+            return run(["remove-rule", rule.action, rule.direction, rule.target], true);
+        }
+        return false;
+    }
+
+    function savePermanent(): void {
+        if (backend === "firewalld" && active)
+            run(["save-permanent"], true);
+    }
+
+    function launchTerminal(arguments_: var): void {
+        if (!canOpenTerminal || terminal.running)
+            return;
+        const session = ["WAYLAND_DISPLAY", "SWAYSOCK", "DISPLAY", "XAUTHORITY",
+            "XDG_CURRENT_DESKTOP", "XDG_CONFIG_HOME", "XDG_DATA_HOME"]
+            .map(name => [name, Quickshell.env(name)])
+            .filter(pair => pair[1])
+            .map(pair => "--setenv=" + pair.join("="));
+        terminal.command = ["/usr/bin/systemd-run", "--user", "--wait", "--collect", "--expand-environment=no",
+            "-p", "Type=exec", ...session, "--",
+            ...ThemedTerminal.command("swayshell-maintenance-firewall", I18n.t("firewall.title"), Theme),
+            "--hold", "--", "/usr/bin/python3", "-B", ...arguments_];
+        terminal.running = true;
+    }
+
+    function openTerminal(): void {
+        launchTerminal([Quickshell.shellPath("core/terminal_prompt.py"), I18n.selectedLanguage, installHint]);
+    }
+
+    function retryInTerminal(): void {
+        if (authRetry.length)
+            launchTerminal([helper, "--terminal", I18n.selectedLanguage, ...authRetry]);
+    }
+
+    function applyResponse(data: var): void {
+        if (typeof data.backend === "string")
+            backend = data.backend;
+        if (typeof data.available === "boolean")
+            available = data.available;
+        if (typeof data.active === "boolean")
+            active = data.active;
+        if (typeof data.zone === "string")
+            zone = data.zone;
+        if (Array.isArray(data.zones))
+            zones = data.zones;
+        if (Array.isArray(data.ruleZones)) {
+            ruleZones = data.ruleZones;
+            if (!ruleZones.includes(ruleZone))
+                ruleZone = ruleZones[0] || "";
+        }
+        if (typeof data.incoming === "string")
+            incoming = data.incoming;
+        if (typeof data.outgoing === "string")
+            outgoing = data.outgoing;
+        if (typeof data.canMutate === "boolean")
+            canMutate = data.canMutate;
+        if (Array.isArray(data.commonServices))
+            commonServices = data.commonServices;
+        if (typeof data.installHint === "string")
+            installHint = data.installHint;
+        if (typeof data.canOpenTerminal === "boolean")
+            canOpenTerminal = data.canOpenTerminal;
+
+        if (Array.isArray(data.rules))
+            rules = data.rules;
+        if (typeof data.rulesLoaded === "boolean")
+            rulesLoaded = data.rulesLoaded;
+        if (typeof data.needsAuth === "boolean")
+            needsAuth = data.needsAuth;
+
+        messageKey = typeof data.messageKey === "string" ? data.messageKey : "";
+        messageIsError = data.ok === false;
+        detail = typeof data.detail === "string" ? data.detail : "";
+        if (messageKey === "firewall.polkit_agent_missing")
+            authRetry = pendingRequest;
+        if (data.ok && messageKey === "firewall.rule_added" && pendingRequest[0] === "add-port")
+            portAdded(pendingRequest[1], pendingRequest[2]);
+    }
+
+    Timer {
+        id: deadline
+        interval: 30000
+        repeat: false
+        onTriggered: {
+            service.timedOut = true;
+            if (process.running) {
+                if (Number(process.processId) > 0)
+                    process.signal(9);
+                else
+                    process.running = false;
+            }
+            service.busy = false;
+            service.loading = false;
+            service.starting = false;
+            service.messageKey = "firewall.timeout";
+            service.messageIsError = true;
+        }
+    }
+
+    Process {
+        id: process
+        stdinEnabled: false
+        stdout: StdioCollector { id: output }
+        onStarted: service.starting = false
+        onRunningChanged: {
+            if (!running && service.starting) {
+                deadline.stop();
+                service.starting = false;
+                service.busy = false;
+                service.loading = false;
+                service.pendingRequest = [];
+                service.messageKey = "firewall.action_failed";
+                service.messageIsError = true;
+            }
+        }
+        onExited: (code, status) => {
+            deadline.stop();
+            service.starting = false;
+            service.busy = false;
+            service.loading = false;
+            if (service.timedOut) {
+                service.pendingRequest = [];
+                return;
+            }
+            if (code === 0 && status === 0) {
+                try {
+                    const parsed = JSON.parse(output.text);
+                    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                        service.applyResponse(parsed);
+                        service.pendingRequest = [];
+                        return;
+                    }
+                } catch (error) {}
+            }
+            service.pendingRequest = [];
+            service.messageKey = "firewall.action_failed";
+            service.messageIsError = true;
+        }
+    }
+
+    Process {
+        id: terminal
+        stdinEnabled: false
+        onExited: service.refresh()
+    }
+}

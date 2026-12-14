@@ -31,13 +31,13 @@ class SpeedModelTests(unittest.TestCase):
         )
         return json.loads(result.stdout)
 
-    def test_ramp_tables_match_cloudflare_method(self):
+    def test_ramp_tables_use_expected_sizes_and_counts(self):
         self.assertEqual(self.call("downloadRamp"), [
             {"bytes": 100000, "count": 10, "warmup": 1},
             {"bytes": 1000000, "count": 8, "warmup": 0},
             {"bytes": 10000000, "count": 6, "warmup": 0},
             {"bytes": 25000000, "count": 4, "warmup": 0},
-            {"bytes": 100000000, "count": 3, "warmup": 0},
+            {"bytes": 50000000, "count": 3, "warmup": 0},
         ])
         self.assertEqual(self.call("uploadRamp"), [
             {"bytes": 100000, "count": 8, "warmup": 0},
@@ -150,14 +150,14 @@ class SpeedModelTests(unittest.TestCase):
             "clientIp": "198.51.100.7", "httpProtocol": "2",
         })
 
-    def test_server_headers_accept_cloudflare_response(self):
+    def test_server_headers_accept_prefixed_and_unprefixed_fields(self):
         raw = (
             "HTTP/2 200\r\ncf-meta-ip: 198.51.100.7\r\ncf-meta-colo: STL\r\n"
-            "colo: STL\r\ncity: Beardstown\r\ncountry: US\r\nasn: 10971\r\n\r\n"
+            "colo: STL\r\ncity: Beardstown\r\ncountry: US\r\nasn: 64496\r\n\r\n"
             "speed-timing 200 0 0 0 1 0 2\n"
         )
         self.assertEqual(self.call("parseServerHeaders", raw), {
-            "colo": "STL", "city": "Beardstown", "country": "US", "asn": "10971",
+            "colo": "STL", "city": "Beardstown", "country": "US", "asn": "64496",
             "clientIp": "198.51.100.7", "httpProtocol": "2",
         })
 
@@ -243,6 +243,8 @@ class SpeedModelTests(unittest.TestCase):
             self.assertIn(flag, rest)
         self.assertEqual(down.count("https://speed.cloudflare.com/__down?bytes=100000"), 10)
         self.assertEqual(down.count("/dev/null"), 10)
+        final_down = self.call("downloadArgs", "wlan0", 50000000)
+        self.assertEqual(final_down.count("https://speed.cloudflare.com/__down?bytes=50000000"), 3)
         self.assertIn("Content-Length: 1000000", up)
         self.assertIn("--data-binary", up)
         self.assertIn("@-", up)
@@ -254,7 +256,7 @@ class SpeedModelTests(unittest.TestCase):
                 self.assertEqual(self.call("uploadArgs", bad_if, 100000), [])
 
         # Reject non-ramp sizes and out-of-range counts/timeouts.
-        for bad_bytes in [0, -1, 12345, 50000000, 250000000, "100000", None]:
+        for bad_bytes in [0, -1, 12345, 100000000, 250000000, "100000", None]:
             with self.subTest(bad_download_bytes=bad_bytes):
                 self.assertEqual(self.call("downloadArgs", "wlan0", bad_bytes), [])
         for bad_bytes in [0, -1, 12345, 100000000, "100000", None]:
@@ -274,21 +276,41 @@ class SpeedTestStructureTests(unittest.TestCase):
             self.assertIn(f"{name} 1.0 {name}.qml", qmldir)
 
         window = (ROOT / "shell/core/SpeedTestWindow.qml").read_text(encoding="utf-8")
+        self.assertIn("import qs.core as Core", window)
         self.assertIn("PanelWindow {", window)
         self.assertIn("WlrLayer.Overlay", window)
         self.assertIn("ExclusionMode.Ignore", window)
         self.assertIn("WlrKeyboardFocus.Exclusive", window)
         self.assertIn("anchors { top: true; bottom: true; left: true; right: true }", window)
         self.assertIn("Keys.onEscapePressed", window)
-        self.assertIn("Theme.panelRadius", window)
-        self.assertIn("Theme.borderWidth", window)
+        self.assertIn("Core.Theme.panelRadius", window)
+        self.assertIn("Core.Theme.borderWidth", window)
+        self.assertIn("border.color: Core.Theme.accent", window)
+        self.assertRegex(window, r"surfaceFormat\.opaque: false\s+color: Core\.Theme\.clear\b")
+        self.assertIn("color: Core.Theme.panelBackground", window)
+        self.assertIn("Core.SpeedTestView {", window)
 
         gauge = (ROOT / "shell/core/SpeedGauge.qml").read_text(encoding="utf-8")
+        self.assertIn("import qs.core as Core", gauge)
         self.assertIn("Canvas {", gauge)
-        self.assertIn("Theme.controlRadius", gauge)
+        self.assertIn("Core.Theme.controlRadius", gauge)
+        self.assertIn("Core.Theme.borderWidth", gauge)
+        self.assertIn("color: Core.Theme.surfaceGlass", gauge)
+        self.assertIn("ctx.strokeStyle = gauge.rgba(Core.Theme.accent)", gauge)
+        self.assertIn("ctx.strokeStyle = gauge.rgba(Core.Theme.muted, 0.25)", gauge)
+        self.assertIn("target: Core.Theme", gauge)
+        self.assertNotIn("accentGlass", gauge)
         self.assertNotRegex(gauge, r"\b(?:NumberAnimation|SequentialAnimation|PropertyAnimation|Timer)\b")
 
         view = (ROOT / "shell/core/SpeedTestView.qml").read_text(encoding="utf-8")
+        self.assertIn("import qs.core as Core", view)
+        self.assertIn("color: Core.Theme.surfaceGlass", view)
+        self.assertIn("color: highlighted ? Core.Theme.accentGlass : Core.Theme.surfaceGlass", view)
+        self.assertIn("Core.Theme.rowStyle", view)
+        self.assertIn("Core.Theme.controlRadius", view)
+        self.assertIn("Core.Theme.borderWidth", view)
+        self.assertIn("Core.Theme.fontFamily", view)
+        self.assertIn("Core.SpeedGauge {", view)
         self.assertNotIn("stat_loss", view)
         self.assertNotIn("packet_loss", view)
         self.assertNotIn("network.speed_source_note", view, "The server card should omit the measurement footer")
@@ -298,11 +320,22 @@ class SpeedTestStructureTests(unittest.TestCase):
         self.assertIn("network.speed_by_size", view)
         self.assertIn("network.speed_server", view)
 
-        # No hardcoded hex colors in any of the new UI QML files.
+        # No hardcoded color literals (except transparent), unqualified Theme/I18n, or forbidden terms.
         for filename in ("SpeedGauge.qml", "SpeedTestView.qml", "SpeedTestWindow.qml"):
             source = (ROOT / "shell/core" / filename).read_text(encoding="utf-8")
+            stripped = re.sub(r"//.*", "", source)
             with self.subTest(filename=filename):
-                self.assertIsNone(re.search(r'"#[0-9a-fA-F]{3,8}"', source))
+                self.assertIn("import qs.core as Core", stripped)
+                self.assertIn("Core.Theme.", stripped)
+                self.assertIsNone(re.search(r"(?<!Core\.)\b(?:Theme|I18n)\.", stripped))
+                self.assertIsNone(re.search(r'["\']#[0-9a-fA-F]{3,8}["\']', stripped))
+                self.assertIsNone(re.search(r"\bQt\.(?:rgba|hsla|hsva|color)\s*\(", stripped))
+                self.assertIsNone(re.search(r'["\'](?:rgba?|hsla?)\s*\(\s*\d', stripped))
+                for match in re.finditer(
+                    r'\b(?:border\.color|color|fillStyle|strokeStyle)\s*[:=]\s*["\']([^"\']+)["\']',
+                    stripped,
+                ):
+                    self.assertEqual(match.group(1), "transparent")
 
         # Network panel loads SpeedTestWindow lazily so offscreen tests without
         # a PanelWindow backend can compile Panel.qml.
@@ -318,7 +351,7 @@ class SpeedTestStructureTests(unittest.TestCase):
 
 @unittest.skipUnless(QS, "Quickshell requerido para probar SpeedTest.qml y SpeedTestView.qml")
 class SpeedTestRuntimeTests(unittest.TestCase):
-    def test_speed_test_engine_runs_cloudflare_method_with_fake_curl(self):
+    def test_speed_test_engine_runs_measurements_with_fake_curl(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
@@ -354,24 +387,26 @@ class SpeedTestRuntimeTests(unittest.TestCase):
             self.assertEqual(data["beforeStartCalls"], False)
             self.assertEqual(data["done"]["state"], "done")
             self.assertEqual(data["done"]["server"], {
-                "colo": "STL", "city": "Beardstown", "country": "US", "asn": "10971",
+                "colo": "STL", "city": "Beardstown", "country": "US", "asn": "64496",
                 "clientIp": "198.51.100.10", "httpProtocol": "2",
             })
             self.assertEqual(data["done"]["unloadedCount"], 4)
             self.assertAlmostEqual(data["done"]["unloadedMedian"], 13.0)
             self.assertAlmostEqual(data["done"]["unloadedJitter"], 10.0 / 3.0, places=3)
-            self.assertEqual(data["done"]["downloadTableLen"], 2)
+            self.assertEqual(data["done"]["downloadTableLen"], 3)
             self.assertEqual(data["done"]["downloadTier0"], {
                 "bytes": 100000, "label": "100 kB", "count": 9, "total": 9, "points": [], "p90": None,
             })
             self.assertEqual(data["done"]["downloadTier1Count"], 2)
+            self.assertEqual(data["done"]["downloadTier2"]["label"], "50 MB")
+            self.assertEqual(data["done"]["downloadTier2"]["count"], 3)
             self.assertEqual(data["done"]["uploadTableLen"], 1)
             self.assertEqual(data["done"]["uploadTier0"]["count"], 2)
             self.assertEqual(data["done"]["uploadTier0"]["total"], 3)
             self.assertAlmostEqual(data["done"]["uploadTier0"]["p90"], 20.0)
-            self.assertEqual(data["done"]["uploadSpeedText"], "20.0 Mbps")
-            self.assertEqual(data["done"]["downloadSpeedText"], "76.0 Mbps")
-            self.assertEqual(data["afterDownloadNote"], "blocked")
+            self.assertAlmostEqual(data["done"]["uploadMbps"], 20.0)
+            self.assertAlmostEqual(data["done"]["downloadMbps"], 400.0)
+            self.assertEqual(data["afterDownloadNote"], "")
             self.assertEqual(data["done"]["rampNote"], "limit")
             self.assertGreaterEqual(data["done"]["loadedDownCount"], 1)
             self.assertGreaterEqual(data["done"]["loadedUpCount"], 1)
@@ -384,7 +419,7 @@ class SpeedTestRuntimeTests(unittest.TestCase):
             self.assertIn("lat:5", calls)
             self.assertIn("down:100000:10", calls)
             self.assertIn("down:1000000:2", calls)
-            self.assertIn("down:100000000:3", calls)
+            self.assertIn("down:50000000:3", calls)
             self.assertNotIn("down:25000000:2", calls)
             self.assertEqual(calls.count("up:100000"), 3)
             self.assertEqual(calls.count("up:1000000"), 2)
@@ -425,6 +460,84 @@ class SpeedTestRuntimeTests(unittest.TestCase):
             self.assertLess(actual["desktopHeight"], 760)
             self.assertGreater(actual["compactHeight"], actual["desktopHeight"])
 
+    @staticmethod
+    def _filter_offscreen_font_warn(output: str) -> str:
+        ignored = "WARN: Context2D: The font families specified are invalid: DejaVu Sans"
+        fatal_tokens = (
+            "ERROR", "ReferenceError", "TypeError", "is not defined", "Binding loop", "Unable to assign",
+        )
+        return "\n".join(
+            line for line in output.splitlines()
+            if not (ignored in line and not any(token in line for token in fatal_tokens))
+        )
+
+    def test_offscreen_font_warn_filter_ignores_only_dejavu_sans_context2d_warn(self):
+        benign = "  WARN: Context2D: The font families specified are invalid: DejaVu Sans\nINFO: ok"
+        filtered = self._filter_offscreen_font_warn(benign)
+        for error in ("ERROR", "ReferenceError", "TypeError", "is not defined",
+                      "Binding loop", "Unable to assign", "WARN"):
+            self.assertNotIn(error, filtered)
+
+        for fatal_line, token in (
+            ("  ERROR: failed to load component", "ERROR"),
+            ("  TypeError: Cannot read property of null", "TypeError"),
+            ("  ReferenceError: Theme is not defined", "ReferenceError"),
+            ("  qml: foo is not defined", "is not defined"),
+            ("  WARN: Context2D: The font families specified are invalid: OtherFont", "WARN"),
+        ):
+            combined = f"{benign}\n{fatal_line}"
+            self.assertIn(token, self._filter_offscreen_font_warn(combined))
+
+    def test_speed_test_view_follows_theme_changes_even_when_loaded_by_url(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "shell"
+            root.mkdir()
+            (root.parent / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (root.parent / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            for name in ("core", "ui"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            (root / "shell.qml").write_text(SPEED_THEME_PROBE, encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local theme probe
+                [QS, "-p", str(root / "shell.qml"), "--no-color"],
+                env=env, capture_output=True, text=True, timeout=15,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            filtered_output = self._filter_offscreen_font_warn(output)
+            for error in ("ERROR", "ReferenceError", "TypeError", "is not defined",
+                          "Binding loop", "Unable to assign", "WARN"):
+                self.assertNotIn(error, filtered_output)
+            payload = next(line.split("THEME_RESULT ", 1)[1] for line in output.splitlines() if "THEME_RESULT " in line)
+            actual = json.loads(payload)
+            retro = actual["retro"]
+            cielo = actual["cielo"]
+
+            for snapshot in (retro, cielo):
+                self.assertEqual(snapshot["gaugeCount"], 2)
+                self.assertEqual(snapshot["gaugeColor"], snapshot["themeSurface"])
+                self.assertEqual(snapshot["gaugeRadius"], snapshot["themeControlRadius"])
+                self.assertEqual(snapshot["gaugeBorderWidth"], snapshot["themeBorderWidth"])
+                self.assertEqual(snapshot["gaugeBorderColor"], snapshot["themeAccent"])
+                self.assertEqual(snapshot["inactiveGaugeBorderColor"], snapshot["themeMuted"])
+                self.assertEqual(snapshot["cardColor"], snapshot["themeSurface"])
+                self.assertEqual(snapshot["cardRadius"], snapshot["themeControlRadius"])
+                self.assertEqual(snapshot["cardBorderWidth"], snapshot["themeBorderWidth"])
+                self.assertEqual(snapshot["titleColor"], snapshot["themeText"])
+                self.assertEqual(snapshot["titleFont"], snapshot["themeFont"])
+
+            self.assertEqual(retro["infoRowBorderWidth"], 0)
+            self.assertEqual(cielo["infoRowBorderWidth"], cielo["themeBorderWidth"])
+            self.assertEqual(cielo["infoRowColor"], cielo["themePanelBackground"])
+            self.assertEqual(cielo["titleFont"], "DejaVu Sans")
+            for key in ("gaugeColor", "gaugeBorderColor", "inactiveGaugeBorderColor", "gaugeRadius",
+                        "cardColor", "infoRowBorderWidth", "titleColor", "titleFont"):
+                with self.subTest(changed_token=key):
+                    self.assertNotEqual(retro[key], cielo[key])
+
 
 FAKE_CURL_PROCESS = r"""
 from pathlib import Path
@@ -459,7 +572,7 @@ if urls[0] == "https://speed.cloudflare.com/__down?bytes=0":
     else:
         assert args[args.index("-D") + 1] == "-", args
         print("HTTP/2 200\r\ncf-meta-ip: 198.51.100.10\r\ncf-meta-colo: STL\r\n"
-              "colo: STL\r\ncity: Beardstown\r\ncountry: US\r\nasn: 10971\r\n\r")
+              "colo: STL\r\ncity: Beardstown\r\ncountry: US\r\nasn: 64496\r\n\r")
         timing("200 0.050 0.051 0.500 0.501 0 2")
         timing("200 0.000 0.001 0.010 0.011 0")
         timing("200 0.000 0.001 0.014 0.015 0")
@@ -477,11 +590,9 @@ elif urls[0].startswith("https://speed.cloudflare.com/__down?bytes="):
     elif size == 1000000:
         timing("200 0.000 0.001 0.010 0.110 0")
         timing("200 0.000 0.001 0.010 0.210 0")
-    elif size == 100000000:
-        timing("403 0.000 0.001 0.010 0.110 22")
-        timing("503 0.000 0.001 0.010 0.110 22")
-        timing("200 0.000 0.001 0.010 0.110 18")
-        sys.exit(18)
+    elif size == 50000000:
+        for _ in range(3):
+            timing("200 0.000 0.001 0.010 1.010 0")
 elif urls == ["https://speed.cloudflare.com/__up"]:
     cl_header = next(arg for arg in args if arg.startswith("Content-Length: "))
     expected_len = int(cl_header.split(": ", 1)[1])
@@ -531,7 +642,7 @@ ShellRoot {
         downloadRamp: [
             {bytes: 100000, count: 10, warmup: 1},
             {bytes: 1000000, count: 2, warmup: 0},
-            {bytes: 100000000, count: 3, warmup: 0},
+            {bytes: 50000000, count: 3, warmup: 0},
             {bytes: 25000000, count: 2, warmup: 0}
         ]
         uploadRamp: [
@@ -576,10 +687,11 @@ ShellRoot {
                     downloadTableLen: speed.downloadTable.length,
                     downloadTier0: speed.downloadTable[0],
                     downloadTier1Count: speed.downloadTable[1]?.count ?? -1,
+                    downloadTier2: speed.downloadTable[2],
                     uploadTableLen: speed.uploadTable.length,
                     uploadTier0: speed.uploadTable[0],
-                    downloadSpeedText: speed.downloadSpeedText,
-                    uploadSpeedText: speed.uploadSpeedText,
+                    downloadMbps: speed.downloadMbps,
+                    uploadMbps: speed.uploadMbps,
                     rampNote: speed.rampNote,
                     loadedDownCount: speed.downloadLatency.length,
                     loadedUpCount: speed.uploadLatency.length
@@ -716,7 +828,7 @@ ShellRoot {
                 ];
                 mockSpeed.server = {
                     colo: "STL", city: "Beardstown", country: "US",
-                    asn: "10971", clientIp: "198.51.100.10", httpProtocol: "2"
+                    asn: "64496", clientIp: "198.51.100.10", httpProtocol: "2"
                 };
                 phase = 1;
             } else if (phase === 1) {
@@ -725,7 +837,7 @@ ShellRoot {
                 populatedHasSpeed = popTexts.some(t => t.text === "480") && popTexts.some(t => t.text === "95.5");
                 const location = popTexts.find(t => t.text === I18n.t("network.speed_location"));
                 populatedHasServer = !!location && allTexts(location.parent).some(t => t.text === "STL")
-                    && ["AS10971", "198.51.100.10", "HTTP/2"].every(value => popTexts.some(t => t.text === value));
+                    && ["AS64496", "198.51.100.10", "HTTP/2"].every(value => popTexts.some(t => t.text === value));
                 const shortTier = popTexts.find(t => t.text === "9/9");
                 emptyRowP90 = !!shortTier && allTexts(shortTier.parent).some(t => t.text === "—");
                 const blockedNote = popTexts.find(t => t.visible && t.text === I18n.t("network.speed_ramp_blocked"));
@@ -748,6 +860,148 @@ ShellRoot {
                     emptyHasRampNote, blockedNoteBelowTable, limitNoteVisible,
                     desktopHeight, compactHeight
                 }));
+                Qt.quit();
+            }
+        }
+    }
+}
+"""
+
+SPEED_THEME_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    QtObject {
+        id: mockSpeed
+        property string state: "download"
+        property string errorKey: ""
+        property string rampNote: ""
+        property bool running: true
+        property bool canStart: true
+        property var displayedDownloadMbps: 120
+        property var displayedUploadMbps: null
+        property var downloadMbps: null
+        property var uploadMbps: null
+        property int downloadScaleMax: 250
+        property int uploadScaleMax: 100
+        property var unloadedMedianMs: 12.4
+        property var unloadedJitterMs: 1.8
+        property var downloadLatencyMedianMs: null
+        property var downloadLatencyJitterMs: null
+        property var uploadLatencyMedianMs: null
+        property var uploadLatencyJitterMs: null
+        property var downloadTable: []
+        property var uploadTable: []
+        property var server: ({
+            colo: "MAD", city: "Madrid", country: "ES",
+            asn: "64500", clientIp: "198.51.100.7", httpProtocol: "2"
+        })
+        function start() {}
+        function cancel() {}
+    }
+
+    Window {
+        visible: true
+        width: 1280
+        height: 800
+
+        Loader {
+            id: urlLoader
+            width: 880
+            height: 760
+            Component.onCompleted: setSource(Qt.resolvedUrl("core/SpeedTestView.qml"), {
+                speedTest: mockSpeed,
+                title: "Mi Red",
+                ifname: "wlan0"
+            })
+        }
+    }
+
+    function allItems(item) {
+        if (!item)
+            return [];
+        let out = [item];
+        for (const child of item.children || [])
+            out = out.concat(allItems(child));
+        return out;
+    }
+
+    function snapshot() {
+        const view = urlLoader.item;
+        const items = allItems(view);
+        const texts = items.filter(it => it.text !== undefined && it.textFormat !== undefined);
+        const gauges = items.filter(it => it.scaleMax !== undefined);
+        const titleText = texts.find(t => t.text === I18n.t("network.speed_title"));
+        const locationLabel = texts.find(t => t.text === I18n.t("network.speed_location"));
+        const infoRow = locationLabel ? locationLabel.parent : null;
+        const serverCard = infoRow && infoRow.parent ? infoRow.parent.parent : null;
+        return {
+            themeSurface: Theme.surfaceGlass.toString(),
+            themePanelBackground: Theme.panelBackground.toString(),
+            themeAccent: Theme.accent.toString(),
+            themeMuted: Theme.muted.toString(),
+            themeText: Theme.text.toString(),
+            themeControlRadius: Theme.controlRadius,
+            themeBorderWidth: Theme.borderWidth,
+            themeRowStyle: Theme.rowStyle,
+            themeFont: Theme.fontFamily,
+            gaugeCount: gauges.length,
+            gaugeColor: gauges[0] ? gauges[0].color.toString() : "",
+            gaugeRadius: gauges[0] ? gauges[0].radius : -1,
+            gaugeBorderWidth: gauges[0] ? gauges[0].border.width : -1,
+            gaugeBorderColor: gauges[0] ? gauges[0].border.color.toString() : "",
+            inactiveGaugeBorderColor: gauges[1] ? gauges[1].border.color.toString() : "",
+            cardColor: serverCard ? serverCard.color.toString() : "",
+            cardRadius: serverCard ? serverCard.radius : -1,
+            cardBorderWidth: serverCard ? serverCard.border.width : -1,
+            infoRowColor: infoRow ? infoRow.color.toString() : "",
+            infoRowBorderWidth: infoRow ? infoRow.border.width : -1,
+            titleColor: titleText ? titleText.color.toString() : "",
+            titleFont: titleText ? titleText.font.family : ""
+        };
+    }
+
+    Timer {
+        interval: 50
+        repeat: true
+        running: true
+        property int phase: 0
+        property int ticks: 0
+        property var retro: null
+
+        onTriggered: {
+            if (++ticks > 80) {
+                console.error("Speed theme probe timed out at phase", phase, urlLoader.status, Theme.themeName);
+                Qt.exit(1);
+                return;
+            }
+            if (phase === 0) {
+                if (urlLoader.status !== Loader.Ready || !urlLoader.item)
+                    return;
+                Theme.themeName = "retro-terminal";
+                Theme.panelMode = "dark";
+                Theme.panelBackgroundMode = "solid";
+                Theme.configuredFont = "";
+                phase = 1;
+            } else if (phase === 1) {
+                if (Theme.controlRadius !== 0 || Theme.rowStyle !== "flat" || Theme.light)
+                    return;
+                retro = snapshot();
+                Theme.themeName = "cielo";
+                Theme.panelMode = "light";
+                Theme.panelBackgroundMode = "glass";
+                Theme.configuredFont = "DejaVu Sans";
+                phase = 2;
+            } else if (phase === 2) {
+                if (Theme.controlRadius !== 4 || Theme.rowStyle !== "card" || !Theme.light
+                        || Theme.fontFamily !== "DejaVu Sans")
+                    return;
+                phase = 3;
+            } else {
+                const cielo = snapshot();
+                console.log("THEME_RESULT " + JSON.stringify({retro: retro, cielo: cielo}));
                 Qt.quit();
             }
         }

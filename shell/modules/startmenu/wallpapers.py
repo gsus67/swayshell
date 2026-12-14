@@ -12,7 +12,8 @@ sys.path.insert(0, str(ROOT / "lib"))
 from swayshell.config import xdg_dir
 from swayshell.sway_config import config_lock
 from swayshell.wallpapers import (
-    WallpaperError, catalog, change, lock_dependencies, lock_session, session_command,
+    WallpaperError, catalog, change, current_wallpapers, has_active_lock_state, lock_dependencies,
+    lock_session, lock_session_fallback, session_command, write_lock_state,
 )
 
 
@@ -20,24 +21,40 @@ def execute(action, arguments):
     if action == "lock" and not arguments:
         lock_session()
         return {"message": ""}
+    if action == "lock-fallback" and not arguments:
+        lock_session_fallback(ipc_attempted=True)
+        return {"message": ""}
+    if action == "lock-state" and len(arguments) == 1:
+        if arguments[0] == "check":
+            return {"locked": has_active_lock_state()}
+        if arguments[0] in ("set", "clear"):
+            return {"ok": write_lock_state(arguments[0] == "set")}
     if action == "probe":
         return {"reason": lock_dependencies()}
 
     home = Path.home().resolve()
     assets = ROOT / "assets/wallpapers"
     library = xdg_dir("XDG_DATA_HOME", ".local/share") / "wallpapers"
-    if action == "catalog":
-        return {"images": catalog(home, assets, library)}
-
     config_home = xdg_dir("XDG_CONFIG_HOME", ".config").parent
     legacy = home / ".sway/config"
     sway_config = legacy if os.path.lexists(legacy) else config_home / "sway/config"
     lock_config = config_home / "swaylock/config"
+    if action == "current" and not arguments:
+        return {"current": current_wallpapers(sway_config, lock_config, home=home)}
+    if action == "catalog":
+        return {
+            "images": catalog(home, assets, library),
+            "current": current_wallpapers(sway_config, lock_config, home=home),
+        }
+
     with config_lock():
         if action in ("apply", "restore") and len(arguments) == 3:
             message = change(action, *arguments, home=home, assets=assets, library=library,
                              sway_config=sway_config, lock_config=lock_config)
-            return {"message": message}
+            return {
+                "message": message,
+                "current": current_wallpapers(sway_config, lock_config, home=home),
+            }
     raise WallpaperError("wallpaper.invalid_option")
 
 

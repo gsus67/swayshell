@@ -12,8 +12,10 @@ Scope {
     readonly property bool launchPending: launchDeadline.running
     signal launchFinished(bool success)
 
-    function iconSource(name: string): string {
-        return name ? Quickshell.iconPath(name, true) : "";
+    // Packaged icons come first for known entries; user applications pass themeFirst so their theme icon wins.
+    function appIcon(ids: var, candidates: var, generic: string, themeFirst = false): string {
+        const installed = entries.find(entry => ids.includes(entry.id) && entry.icon);
+        return PackagedIcons.resolve([installed?.icon, ...candidates], {themeFirst: themeFirst, generic: generic});
     }
 
     function launch(entry: var): void {

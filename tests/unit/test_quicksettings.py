@@ -182,18 +182,55 @@ ShellRoot {
             property string description: "Dummy Output"
             property bool ready: true
         }
+        readonly property QtObject dummyInput: QtObject {
+            property string name: "auto_null"
+            property string description: "Dummy Input"
+            property bool ready: true
+        }
         readonly property QtObject device: QtObject {
             property string name: "usb"
             property string description: "<b>USB</b>\u0001"
             property bool ready: true
+            property var audio: ({volume: 0.42, muted: false})
+        }
+        readonly property QtObject mic: QtObject {
+            property string name: "usb_mic"
+            property string description: "Mic USB"
+            property bool ready: true
+            property var audio: ({volume: 0.55, muted: false})
+        }
+        readonly property QtObject appStream: QtObject {
+            property string name: "firefox"
+            property bool ready: true
+            property bool isStream: true
+            property var properties: ({"application.name": "Firefox"})
+            property var audio: ({volume: 0.8, muted: false})
         }
         readonly property var outputs: root.hardware ? [device, dummy] : [dummy]
+        readonly property var inputs: root.hardware ? [mic, dummyInput] : [dummyInput]
+        readonly property var streams: root.hardware ? [appStream] : []
         readonly property var sink: root.hardware ? device : dummy
+        readonly property var source: root.hardware ? mic : dummyInput
+        property real streamMaxVolume: 1.5
         property bool sinkReady: true
+        property bool sourceReady: true
         property int percentage: 42
+        property int inputPercentage: 55
         property string icon: ""
-        function setVolume(node, value) { if (node === device) root.record("volume:" + value); }
-        function select(node, input) { if (node === device && !input) root.record("output"); }
+        property string inputIcon: ""
+        function setVolume(node, value) {
+            if (node === device) root.record("volume:" + value);
+            else if (node === mic) root.record("input_volume:" + value);
+            else if (node === appStream) root.record("stream_volume:" + value);
+        }
+        function toggleMute(node) { root.record("mute:" + node.name); }
+        function select(node, input) {
+            if (node === device && !input) root.record("output");
+            else if (node === mic && input) root.record("input");
+        }
+        function nodeLabel(node) { return node.description || node.name; }
+        function streamLabel(node) { return node.properties["application.name"] || node.name; }
+        function streamIcon(node) { return ""; }
     }
     QtObject {
         id: battery
@@ -277,11 +314,12 @@ ShellRoot {
             require(settings === second.item.widget.quickSettings, "servicios compartidos entre widgets");
             widget.togglePanel();
             require(opens === 1 && panel.item, "apertura por ModuleHost");
-            for (const name of ["wifi", "bluetooth", "nightlight", "volume", "battery"])
+            for (const name of ["wifi", "bluetooth", "nightlight", "volume", "inputVolume", "battery"])
                 require(!find(panel.item, name).visible, "control ausente visible: " + name);
             for (const name of ["lock", "logout", "poweroff"])
                 require(!find(panel.item, name), "acción de energía presente: " + name);
-            require(!find(panel.item, "output"), "se ofreció la salida de audio ficticia");
+            require(!find(panel.item, "output") && !find(panel.item, "input") && !find(panel.item, "stream"),
+                "se ofreció una fuente o dispositivo ficticio");
             require(find(panel.item, "brightness").visible, "debe mostrar brillo válido");
             hardware = true;
             phase++;
@@ -289,7 +327,7 @@ ShellRoot {
             require(!find(panel.item, "wifi").visible, "Wi-Fi sin adaptador");
             wifiHardware = true;
             for (const name of ["wifi", "bluetooth", "nightlight", "volume", "output",
-                                "brightness", "battery"])
+                                "inputVolume", "input", "stream", "brightness", "battery"])
                 require(find(panel.item, name).visible, "control disponible oculto: " + name);
             for (const name of ["wifi", "bluetooth", "nightlight"]) {
                 const toggle = find(panel.item, name);
@@ -305,6 +343,17 @@ ShellRoot {
             const volume = find(panel.item, "volume");
             volume.value = 64;
             volume.moved();
+            const micDevice = find(panel.item, "input");
+            require(micDevice.text === "Mic USB", "nombre de micrófono");
+            micDevice.clicked();
+            const inVolume = find(panel.item, "inputVolume");
+            inVolume.value = 50;
+            inVolume.moved();
+            const streamVol = find(panel.item, "streamVolume");
+            require(streamVol.to === 150, "volumen de fuente hasta 150 %");
+            streamVol.value = 150;
+            streamVol.moved();
+            find(panel.item, "streamMute").clicked();
             phase++;
         } else if (phase === 2 && settings.brightness.busy) {
             const brightness = find(panel.item, "brightness");
@@ -339,7 +388,7 @@ ShellRoot {
         } else if (phase === 8 && !settings.brightness.dragging && settings.brightness.busy) {
             require(nightlight.active && settings.running, "cerrar mantiene la luz nocturna");
             require(JSON.stringify(calls) === JSON.stringify(["wifi:true", "bluetooth", "nightlight",
-                "output", "volume:0.64"]),
+                "output", "volume:0.64", "input", "input_volume:0.5", "stream_volume:1.5", "mute:firefox"]),
                 "acciones: " + calls);
             second.active = false;
             require(settings.widgets === 1 && settings.running, "quitar una pantalla conserva servicios");

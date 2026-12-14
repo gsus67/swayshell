@@ -49,7 +49,7 @@ Column {
             anchors.verticalCenter: parent.verticalCenter
             width: badge.implicitWidth + 2 * Theme.spacing
             height: badge.implicitHeight + Theme.menuRowSpacing
-            color: hotspot.active ? Theme.accentGlass : Theme.surfaceGlass
+            color: hotspot.active ? Theme.panelInsetAccent : Theme.panelInsetSurface
             radius: Theme.switchShape === "pill" ? height / 2 : 0
 
             Text {
@@ -57,7 +57,7 @@ Column {
                 anchors.centerIn: parent
                 text: I18n.t(hotspot.active ? "network.hotspot_on" : "network.hotspot_off")
                 textFormat: Text.PlainText
-                color: hotspot.active ? Theme.accentText : Theme.muted
+                color: hotspot.active ? Theme.panelInsetAccentText : Theme.muted
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.labelFontSize
             }
@@ -180,7 +180,7 @@ Column {
         width: parent.width
         label: I18n.t(hotspot.editing ? "network.hotspot_done" : "network.hotspot_edit")
         highlighted: hotspot.editing
-        color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
+        color: highlighted ? Theme.panelInsetAccent : Theme.panelInsetSurface
         onClicked: {
             hotspot.revealed = false;
             hotspot.editing = !hotspot.editing;

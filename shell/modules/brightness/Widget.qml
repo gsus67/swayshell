@@ -5,9 +5,8 @@ BarModule {
     id: widget
     readonly property var monitor: services.brightness
     available: monitor !== null && monitor !== undefined && monitor.available
-    icon: Icons.glyph("brightness")
-    text: available ? (monitor.percent + "%") : ""
-    tooltip: I18n.t("brightness.open")
+    icon: available ? Icons.brightnessIcon(monitor.percent) : ""
+    tooltip: I18n.t("brightness.open", {percent: monitor?.percent ?? 0})
     MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.NoButton

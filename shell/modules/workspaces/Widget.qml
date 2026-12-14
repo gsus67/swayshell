@@ -39,16 +39,20 @@ BarModule {
                 required property var modelData
 
                 readonly property var workspace: modelData.workspace
+                readonly property bool inUse: highlighted || workspace?.occupied === true
 
                 compact: true
                 workspaceIndicator: true
+                workspaceOccupied: inUse
                 height: buttons.height
                 radius: Theme.controlRadius
                 label: Theme.plainText(modelData.label, 16)
                 description: workspace ? Theme.plainText(workspace.name, 128) : label
                 highlighted: workspace !== null && workspace.active
                 urgent: workspace !== null && workspace.urgent
-                opacity: workspace !== null ? 1 : Theme.workspaceAbsentOpacity
+                border.width: highlighted && urgent && flatControl ? Theme.borderWidth : 0
+                contentColor: inUse ? Theme.barForeground : Theme.muted
+                opacity: inUse || urgent ? 1 : Theme.workspaceAbsentOpacity
                 onClicked: if (!widget.suppressClick)
                     widget.services?.workspaces?.activate(modelData, widget.screen.name)
             }

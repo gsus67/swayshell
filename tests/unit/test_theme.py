@@ -22,22 +22,27 @@ from swayshell.config import (
 class ThemeTests(unittest.TestCase):
     def test_theme_source_and_bar_background_validation(self):
         defaults = validate_config(load_json(ROOT / "config/config.default.json"))
-        self.assertEqual(validate_config({}, defaults)["theme"], {"source": "swayshell", "name": "catppuccin-mocha"})
+        self.assertEqual(validate_config({}, defaults)["theme"], {"source": "swayshell", "name": "retro-terminal"})
         for source in ("swayshell", "builtin"):
             self.assertEqual(validate_config({"theme": {"source": source}})["theme"]["source"], source)
-        self.assertEqual(validate_config({"theme": "catppuccin-mocha"})["theme"],
-                         {"source": "swayshell", "name": "catppuccin-mocha"})
-        for mode in ("transparent", "glass", "solid"):
+        self.assertEqual(validate_config({"theme": "retro-terminal"})["theme"],
+                         {"source": "swayshell", "name": "retro-terminal"})
+        for mode in ("auto", "transparent", "glass", "solid"):
             for color in ("auto", "black", "#aBc012"):
                 background = {"mode": mode, "color": color}
                 config = validate_config({"bar": {"background": background}}, defaults)
                 self.assertEqual(config["bar"]["background"], background)
+                self.assertEqual(config["panels"], {"background": {"mode": "auto"}, "startMenuPosition": "button"})
+            panels = {"background": {"mode": mode}}
+            self.assertEqual(validate_config({"panels": panels}, defaults)["panels"],
+                             {**panels, "startMenuPosition": "button"})
         for raw in ({"theme": {"source": None}}, {"bar": {"background": None}},
                     {"bar": {"background": {"mode": "blur"}}},
                     {"bar": {"background": {"color": "#aabbcc\nexec id"}}},
                     {"bar": {"background": {"color": "#aabbccff"}}},
                     {"bar": {"background": {"color": True}}},
-                    {"bar": {"groups": [["clock"], ["clock"]]}}, {"bar": {"groups": [[]]}}):
+                    {"bar": {"groups": [["clock"], ["clock"]]}}, {"bar": {"groups": [[]]}},
+                    {"panels": None}, {"panels": {"background": {"mode": "blur"}}}):
             with self.subTest(raw=raw), self.assertRaises(ConfigError):
                 validate_config(raw, defaults)
 
@@ -51,6 +56,93 @@ class ThemeTests(unittest.TestCase):
                 with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                     commands({**palette, key: value})
 
+    def test_sway_refresh_adds_utility_and_panel_appearance_rules(self):
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        rule = b'for_window [app_id="^swayshell-(task-manager|system-information)$"] floating enable'
+        border = b'for_window [app_id="^swayshell-(maintenance-[a-z-]+|task-manager|system-information)$"] border csd'
+        legacy_border = b'for_window [app_id="^swayshell-(task-manager|system-information)$"] border pixel'
+        legacy_maintenance = b'for_window [app_id="^swayshell-maintenance$"] floating enable'
+        before = b"\n".join((legacy_border, autostart["BEGIN"], legacy_maintenance, legacy_border, autostart["END"], b""))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config"
+            path.write_bytes(before)
+            refresh = autostart["update_client_colors"]
+            colors = [b"client.focused #abcdef #abcdef #abcdef #abcdef #abcdef"]
+            fresh = autostart["with_block"](b"", Path("keys"), colors, [], bindings=[])
+            self.assertIn(rule + b"\n" + border + b"\n", fresh)
+            self.assertIn(autostart["PANEL_BLUR"] + b"\n", fresh)
+            refresh(path, colors)
+            refresh(path, colors)
+            expected = b"\n".join((legacy_border, autostart["BEGIN"], autostart["FLOAT_ABOUT"], autostart["FLOAT_MAINTENANCE"],
+                                  autostart["END"], b""))
+            self.assertEqual(path.read_bytes(), expected.replace(autostart["END"], b"\n".join((
+                rule, border, autostart["PANEL_BLUR"], *colors, autostart["END"],
+            ))))
+
+    def test_sway_sets_the_blur_radius_only_if_layer_effects_is_supported(self):
+        blur = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))["PANEL_BLUR"].decode()
+        prefix = "exec_always --no-startup-id "
+        self.assertTrue(blur.startswith(prefix))
+        with tempfile.TemporaryDirectory() as directory:
+            swaymsg = Path(directory) / "swaymsg"
+            swaymsg.write_text('#!/bin/sh\nprintf "%s\\n" "$2"\n'
+                               'test "$2" = "blur_radius 8" || test "$HAS_LAYER_EFFECTS" = 1\n')
+            swaymsg.chmod(0o700)
+            for supported in (False, True):
+                with self.subTest(supported=supported):
+                    result = subprocess.run(  # noqa: S603 - fixed shell and project-owned Sway rule
+                        ["/bin/sh", "-c", blur.removeprefix(prefix)], check=False, capture_output=True, text=True,
+                        env={**os.environ, "PATH": directory, "HAS_LAYER_EFFECTS": str(int(supported))},
+                    )
+                    expected = ["layer_effects swayshell-panel-glass blur enable"]
+                    if supported:
+                        expected.append("blur_radius 8")
+                    self.assertEqual(result.stdout.splitlines(), expected)
+                    self.assertEqual(result.returncode, 0 if supported else 1)
+
+    def test_terminal_overrides_use_theme_and_valid_foot_options(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node requerido")
+        source = ROOT / "shell/core/ThemedTerminal.js"
+        script = """
+const fs = require('node:fs');
+const vm = require('node:vm');
+const terminal = vm.createContext({});
+vm.runInContext(fs.readFileSync(process.argv[1], 'utf8').replace(/^\\.pragma library/, ''), terminal);
+const theme = {base: '#101820', surface: '#202830', text: '#f4f2ed', muted: '#aaaaaa', accent: '#efcc40',
+    accentText: '#121212', warning: '#fdbe40', critical: '#fc6060', panelAlpha: 0.8,
+    spacing: 7, rowHeight: 28, fontFamily: 'DejaVu Sans Mono', bodyFontSize: 14};
+console.log(JSON.stringify({
+    information: terminal.systemInformation(theme, 'System information'),
+    tasks: terminal.command('swayshell-task-manager', 'Task Manager', {...theme, panelAlpha: 0.72}),
+    maintenance: terminal.command('swayshell-maintenance-install', 'Install', theme),
+}));
+"""
+        result = subprocess.run(  # noqa: S603 - resolved Node and fixed local test script
+            [node, "-e", script, str(source)], capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        commands = json.loads(result.stdout)
+        program, *args = commands["information"]
+        self.assertIn("colors-dark.alpha=0.72", commands["tasks"])
+        self.assertFalse(any(option.startswith("colors-dark.alpha=") for option in commands["maintenance"]))
+        self.assertEqual(program, "/usr/bin/foot")
+        self.assertEqual(args[:6], ["-a", "swayshell-system-information", "-T", "System information",
+                                    "-f", "DejaVu Sans Mono:pixelsize=14"])
+        overrides = {value for flag, value in zip(args, args[1:]) if flag == "-o"}
+        self.assertTrue({"locked-title=yes", "csd.preferred=client", "csd.size=28", "csd.button-width=28",
+                         "csd.hide-when-maximized=no", "csd.color=ff202830", "csd.button-color=fff4f2ed",
+                         "csd.button-close-color=ff101820", "pad=7x7",
+                         "colors-dark.cursor=121212 efcc40", "colors-dark.selection-foreground=121212",
+                         "colors-dark.selection-background=efcc40", "colors-dark.alpha=0.8"}.issubset(overrides), overrides)
+        foot = shutil.which("foot")
+        if foot:
+            checked = subprocess.run(  # noqa: S603 - resolved foot, validating the generated argv only
+                [foot, "--check-config", "--config=/dev/null", *args], capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(checked.returncode, 0, checked.stderr)
+
     def test_sway_palette_uses_custom_theme_named_accents(self):
         autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
         bundled = load_json(ROOT / "themes" / f"{DEFAULT_THEME}.json")
@@ -62,10 +154,11 @@ class ThemeTests(unittest.TestCase):
             custom = {
                 "base": "#101010", "surface": "#1c1c1c", "text": "#f0f0f0", "muted": "#999999",
                 "accent": "#22aa88", "warning": "#ffbb00", "critical": "#ee3344",
+                "panelMode": "light",
                 "namedAccents": {"coral": ["#ff5533", "#cc2200"]},
             }
             (user_themes / "mi-tema.json").write_text(json.dumps(custom), encoding="utf-8")
-            for mode, expected in (("dark", "#ff5533"), ("light", "#cc2200")):
+            for mode, expected in (("dark", "#ff5533"), ("light", "#cc2200"), ("auto", "#cc2200")):
                 with self.subTest(mode=mode):
                     (config_dir / "config.json").write_text(json.dumps({
                         "version": 1,
@@ -160,13 +253,14 @@ ShellRoot {
                     if f"{label} " in line:
                         outputs[label] = line.split(f"{label} ", 1)[1]
             self.assertEqual(set(outputs), {"GLASS", "SOLID", "CLEAR", "FALLBACK", "INVALID", "LOCAL", "BUILTIN"}, output)
-            self.assertEqual(json.loads(outputs["GLASS"]), ["#80234567", False, 13, "DejaVu Sans", "#aabbcc"])
+            self.assertEqual(json.loads(outputs["GLASS"]), ["#99234567", False, 13, "DejaVu Sans", "#aabbcc"])
             self.assertEqual(json.loads(outputs["SOLID"]), ["#000000", True, 0])
-            self.assertEqual((outputs["CLEAR"], outputs["FALLBACK"], outputs["LOCAL"]), ("0", "#a6e3a1", "#765432"))
+            self.assertAlmostEqual(float(outputs["CLEAR"]), 0.3, places=3)
+            self.assertEqual((outputs["FALLBACK"], outputs["LOCAL"]), ("#a6e3a1", "#765432"))
             self.assertEqual(outputs["INVALID"], outputs["BUILTIN"])
 
     def test_named_accents_keep_colors_in_theme(self):
-        palette = json.loads((ROOT / "themes/catppuccin-mocha.json").read_text())
+        palette = json.loads((ROOT / "themes/retro-terminal.json").read_text())
         resolved = (ROOT / "shell/core/Resolved.js").read_text()
         self.assertEqual(list(palette["namedAccents"]), ["blue", "green", "orange", "pink", "purple"])
         for colors in palette["namedAccents"].values():
@@ -224,137 +318,61 @@ ShellRoot {
             self.assertEqual(result.returncode, 1)
             self.assertEqual((config.read_bytes(), runtime.read_bytes()), before)
 
-    @unittest.skipUnless(shutil.which("node"), "node requerido para evaluar el color del panel")
-    def test_panel_background_is_opaque_by_default_and_configurable(self):
+    @unittest.skipUnless(shutil.which("node"), "node requerido para evaluar el alfa de los fondos")
+    def test_panel_background_and_control_fills_use_the_effective_level(self):
         theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
-        alpha_expression = re.search(r"property real panelAlpha:\s*([^\n]+)", theme)
-        expression = re.search(r"property color panelBackground:\s*(Qt\.rgba\([^)]*\))", theme)
-        self.assertIsNotNone(alpha_expression)
-        self.assertIsNotNone(expression)
-        palette = json.loads((ROOT / "themes/catppuccin-mocha.json").read_text(encoding="utf-8"))
-        # QML colors encode alpha first: #AARRGGBB.
-        base = dict(zip(("a", "r", "g", "b"),
-                        (int(palette["base"][i:i + 2], 16) / 255 for i in (1, 3, 5, 7))))
+        limit = re.search(r"function transparencyLimit\(mode: string, panel: bool\): int (\{[^}]+\})", theme)
+        percent = re.search(r"(function transparencyPercent\([^}]+\})", theme)
+        alpha = re.search(r"property real panelAlpha:\s*(1 - transparencyPercent\([^)]*\) / 100)", theme)
+        expressions = {
+            key: re.search(rf"property color {key}:\s*(Qt\.rgba\([^)]*\))", theme)[1]
+            for key in ("panelBackground", "surfaceGlass", "accentGlass")
+        }
+        self.assertIsNotNone(limit)
+        self.assertIsNotNone(percent)
+        self.assertIsNotNone(alpha)
         cases = [
-            {"light": False, "background": None, "panelOpacity": opacity, "expected": opacity}
-            for opacity in (0, 0.5, 1)
-        ] + [
-            {"light": False, "background": {"mode": mode, "color": "auto"},
-             "panelOpacity": opacity, "expected": factor * opacity}
-            for mode, factor in (("solid", 1.0), ("glass", 0.6), ("transparent", 0.3))
-            for opacity in (0, 0.5, 1)
-        ] + [
-            {"light": True, "background": background, "panelOpacity": opacity, "expected": 1.0}
-            for background in (None, {"mode": "solid", "color": "auto"},
-                               {"mode": "glass", "color": "auto"},
-                               {"mode": "transparent", "color": "auto"})
-            for opacity in (0, 0.5, 1)
+            {"mode": "solid", "level": 100, "legacy": 0, "alpha": 1},
+            {"mode": "glass", "level": "auto", "legacy": 0, "alpha": 0.8},
+            {"mode": "transparent", "level": "auto", "legacy": 0, "alpha": 0.72},
+            {"mode": "glass", "level": 0, "legacy": 0, "alpha": 1},
+            {"mode": "glass", "level": 100, "legacy": 1, "alpha": 0.75},
+            {"mode": "transparent", "level": 100, "legacy": 1, "alpha": 0.68},
+            {"mode": "transparent", "level": 25, "legacy": 1, "alpha": 0.75},
+            {"mode": "glass", "legacy": 0, "alpha": 0.75},
+            {"mode": "transparent", "legacy": 0.5, "alpha": 0.68},
         ]
+        colors = {name: dict(zip(("r", "g", "b"), values))
+                  for name, values in (("base", (0.1, 0.2, 0.3)), ("surface", (0.2, 0.3, 0.4)),
+                                       ("accent", (0.3, 0.4, 0.5)))}
         result = subprocess.run(  # noqa: S603 - resolved node, fixed local expression evaluator
             [shutil.which("node"), "-e", """
                 const fs = require('fs');
                 const vm = require('vm');
-                const {alphaExpression, expression, base, cases} = JSON.parse(fs.readFileSync(0, 'utf8'));
+                const {functions, expressions, alpha, colors, cases} = JSON.parse(fs.readFileSync(0, 'utf8'));
                 const Qt = {rgba: (r, g, b, a) => ({r, g, b, a})};
-                console.log(JSON.stringify(cases.map(({light, background, panelOpacity}) => {
-                    const panelAlpha = vm.runInNewContext(alphaExpression, {light, background, panelOpacity});
-                    return {
-                        panelAlpha,
-                        color: vm.runInNewContext(expression, {Qt, base, panelOpacity, panelAlpha}),
-                    };
-                })));
+                const results = cases.map(({mode, level, legacy}) => {
+                    const ctx = vm.createContext({Qt, ...colors, effectivePanelBackgroundMode: mode,
+                                                  panelTransparency: level, panelOpacity: legacy});
+                    vm.runInContext(functions, ctx);
+                    ctx.panelAlpha = vm.runInContext(alpha, ctx);
+                    return Object.values(expressions).map(expression => vm.runInContext(expression, ctx));
+                });
+                console.log(JSON.stringify(results));
             """],
-            input=json.dumps({
-                "alphaExpression": alpha_expression[1].strip(),
-                "expression": expression[1],
-                "base": base,
-                "cases": cases,
-            }),
+            input=json.dumps({"functions": f"function transparencyLimit(mode, panel) {limit[1]}\n{percent[1]}",
+                              "expressions": expressions, "alpha": alpha[1], "colors": colors, "cases": cases}),
             text=True, capture_output=True, check=True,
         )
-        for case, actual in zip(cases, json.loads(result.stdout)):
-            with self.subTest(light=case["light"], background=case["background"],
-                              opacity=case["panelOpacity"]):
-                self.assertAlmostEqual(actual["panelAlpha"], case["expected"])
-                self.assertEqual([actual["color"][key] for key in ("r", "g", "b")],
-                                 [base[key] for key in ("r", "g", "b")])
-                self.assertAlmostEqual(actual["color"]["a"], case["expected"])
-
-    @unittest.skipUnless(shutil.which("node"), "node requerido para evaluar surfaceGlass y accentGlass")
-    def test_surface_and_accent_glass_follow_panel_alpha_and_light(self):
-        theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
-        alpha_expression = re.search(r"property real panelAlpha:\s*([^\n]+)", theme)
-        surface_expression = re.search(r"property color surfaceGlass:\s*(Qt\.rgba\([^)]*\))", theme)
-        accent_expression = re.search(r"property color accentGlass:\s*(Qt\.rgba\([^)]*\))", theme)
-        self.assertIsNotNone(alpha_expression)
-        self.assertIsNotNone(surface_expression)
-        self.assertIsNotNone(accent_expression)
-        palette = json.loads((ROOT / "themes/catppuccin-mocha.json").read_text(encoding="utf-8"))
-        surface = dict(zip(("r", "g", "b"),
-                           (int(palette["surface"][i:i + 2], 16) / 255 for i in (1, 3, 5))))
-        accent = dict(zip(("r", "g", "b"),
-                          (int(palette["accent"][i:i + 2], 16) / 255 for i in (1, 3, 5))))
-
-        def expected_accent_alpha(panel_alpha):
-            if panel_alpha >= 1:
-                return 1.0
-            if panel_alpha <= 0:
-                return 0.0
-            return 0.35 + panel_alpha / 3
-
-        cases = [
-            {"light": False, "background": None, "panelOpacity": opacity, "panel": opacity}
-            for opacity in (0, 0.5, 1)
-        ] + [
-            {"light": False, "background": {"mode": mode, "color": "auto"},
-             "panelOpacity": opacity, "panel": factor * opacity}
-            for mode, factor in (("solid", 1.0), ("glass", 0.6), ("transparent", 0.3))
-            for opacity in (0, 0.5, 1)
-        ] + [
-            {"light": True, "background": background, "panelOpacity": opacity, "panel": 1.0}
-            for background in (None, {"mode": "solid", "color": "auto"},
-                               {"mode": "glass", "color": "auto"},
-                               {"mode": "transparent", "color": "auto"})
-            for opacity in (0, 0.5, 1)
-        ]
-        result = subprocess.run(  # noqa: S603 - resolved node, fixed local expression evaluator
-            [shutil.which("node"), "-e", """
-                const fs = require('fs');
-                const vm = require('vm');
-                const {
-                    alphaExpression, surfaceExpression, accentExpression, surface, accent, cases,
-                } = JSON.parse(fs.readFileSync(0, 'utf8'));
-                const Qt = {rgba: (r, g, b, a) => ({r, g, b, a})};
-                console.log(JSON.stringify(cases.map(({light, background, panelOpacity}) => {
-                    const panelAlpha = vm.runInNewContext(alphaExpression, {light, background, panelOpacity});
-                    return {
-                        surfaceGlass: vm.runInNewContext(surfaceExpression, {Qt, surface, panelAlpha}),
-                        accentGlass: vm.runInNewContext(accentExpression, {Qt, accent, panelAlpha}),
-                    };
-                })));
-            """],
-            input=json.dumps({
-                "alphaExpression": alpha_expression[1].strip(),
-                "surfaceExpression": surface_expression[1],
-                "accentExpression": accent_expression[1],
-                "surface": surface,
-                "accent": accent,
-                "cases": cases,
-            }),
-            text=True, capture_output=True, check=True,
-        )
-        for case, actual in zip(cases, json.loads(result.stdout)):
-            with self.subTest(light=case["light"], background=case["background"],
-                              opacity=case["panelOpacity"]):
-                self.assertEqual([actual["surfaceGlass"][k] for k in ("r", "g", "b")],
-                                 [surface[k] for k in ("r", "g", "b")])
-                self.assertAlmostEqual(actual["surfaceGlass"]["a"], case["panel"])
-                self.assertEqual([actual["accentGlass"][k] for k in ("r", "g", "b")],
-                                 [accent[k] for k in ("r", "g", "b")])
-                self.assertAlmostEqual(actual["accentGlass"]["a"], expected_accent_alpha(case["panel"]))
+        for case, fills in zip(cases, json.loads(result.stdout)):
+            with self.subTest(case=case):
+                for color, fill in zip(colors.values(), fills):
+                    self.assertEqual({key: fill[key] for key in color}, color)
+                    self.assertAlmostEqual(fill["a"], case["alpha"])
 
     def test_network_and_quick_settings_sizes_use_theme(self):
         expected = {
+            "modules/audio/Panel.qml": ("audioPanelWidth", "audioPanelMaxHeight", "audioMarkerSize"),
             "modules/network/Panel.qml": ("networkPanelWidth", "networkPanelMaxHeight"),
             "modules/quicksettings/Panel.qml": ("quickSettingsWidth", "quickSettingsMaxHeight", "audioMarkerSize"),
             "ui/ThemedSlider.qml": ("sliderHeight", "sliderTrackHeight", "sliderHandleSize", "disabledControlOpacity"),
@@ -481,14 +499,14 @@ ShellRoot {
             for state in states[1:4]:
                 self.assertIs(state["stripVisible"], False)
             self.assertEqual(states[1]["islandColor"], "#224466")
-            self.assertEqual(states[2]["islandColor"], "#80224466")
-            self.assertEqual(states[3]["islandAlpha"], 0)
+            self.assertEqual(states[2]["islandColor"], "#99224466")
+            self.assertAlmostEqual(states[3]["islandAlpha"], 0.3, places=3)
             # plano + glass / transparent black
             self.assertIs(states[4]["stripVisible"], True)
-            self.assertEqual(states[4]["stripColor"], "#80000000")
+            self.assertEqual(states[4]["stripColor"], "#99000000")
             self.assertEqual(states[4]["islandAlpha"], 0)
             self.assertIs(states[5]["stripVisible"], True)
-            self.assertEqual(states[5]["stripAlpha"], 0)
+            self.assertAlmostEqual(states[5]["stripAlpha"], 0.3, places=3)
             self.assertEqual(states[5]["islandAlpha"], 0)
 
     @unittest.skipUnless(QS, "quickshell requerido para probar el fondo translúcido de los paneles")
@@ -523,6 +541,9 @@ ShellRoot {
     function snapshot() {
         return {
             panelAlpha: Theme.panelAlpha,
+            blur: Theme.panelBlur,
+            barAlpha: Theme.barBackground.a,
+            ink: String(Theme.text),
             r: panelSurface.color.r,
             g: panelSurface.color.g,
             b: panelSurface.color.b,
@@ -537,7 +558,8 @@ ShellRoot {
         interval: 50
         running: true
         onTriggered: {
-            Theme.palette = {base: "#224466", light: {base: "#f3f3f3"}};
+            Theme.palette = {base: "#224466", barBackgroundMode: "glass", panelMode: "light",
+                light: {base: "#f3f3f3", text: "#1b1b1b"}};
             const states = [];
             for (const step of [
                 ["dark", null, 1.0],
@@ -551,11 +573,17 @@ ShellRoot {
                 ["light", null, 0.5],
                 ["light", {mode: "solid", color: "auto"}, 0.5],
                 ["light", {mode: "glass", color: "auto"}, 0.5],
-                ["light", {mode: "transparent", color: "auto"}, 0.5]
+                ["light", {mode: "transparent", color: "auto"}, 0.5],
+                ["dark", {mode: "transparent", color: "auto"}, 1.0, "solid"],
+                ["dark", {mode: "solid", color: "auto"}, 1.0, "transparent"],
+                ["dark", {mode: "auto", color: "auto"}, 1.0],
+                ["light", {mode: "solid", color: "auto"}, 1.0, "glass"],
+                ["auto", {mode: "solid", color: "auto"}, 1.0, "transparent"]
             ]) {
                 Theme.panelMode = step[0];
                 Theme.background = step[1];
                 Theme.panelOpacity = step[2];
+                Theme.panelBackgroundMode = step[3] ?? "auto";
                 states.push(snapshot());
             }
             console.log("PANEL_STATES " + JSON.stringify(states));
@@ -578,15 +606,21 @@ ShellRoot {
                 self.assertNotIn(error, output)
             states = json.loads(next(line.split("PANEL_STATES ", 1)[1]
                                      for line in output.splitlines() if "PANEL_STATES " in line))
-            expected = (1.0, 0.5, 1.0, 0.5, 0.6, 0.3, 0.3, 0.15, 1.0, 1.0, 1.0, 1.0)
+            expected = (1, 1, 1, 1, 0.8, 0.75, 0.72, 0.68, 1, 1, 0.75, 0.68,
+                        1, 0.72, 0.8, 0.8, 0.72)
             self.assertEqual(len(states), len(expected))
             for index, (state, alpha) in enumerate(zip(states, expected)):
                 with self.subTest(index=index, alpha=alpha):
                     self.assertAlmostEqual(state["panelAlpha"], alpha, places=6)
+                    self.assertEqual(state["blur"], index in (4, 5, 10, 14, 15))
                     self.assertAlmostEqual(state["a"], alpha, places=3)
                     self.assertAlmostEqual(state["r"], state["baseR"], places=3)
                     self.assertAlmostEqual(state["g"], state["baseG"], places=3)
                     self.assertAlmostEqual(state["b"], state["baseB"], places=3)
+            for state, bar_alpha in zip(states[12:15], (0.3, 1, 0.6)):
+                self.assertAlmostEqual(state["barAlpha"], bar_alpha, places=3)
+            for state in states[15:]:
+                self.assertEqual(state["ink"], "#1b1b1b")
 
     @unittest.skipUnless(QS, "quickshell requerido para probar surfaceGlass y accentGlass en controles de panel")
     def test_quickshell_glass_surfaces_and_selected_controls(self):
@@ -614,9 +648,29 @@ ShellRoot {
 
         Column {
             ThemedField { id: field; width: 200 }
-            IconButton { id: panelSelected; label: "Cableado"; highlighted: true }
-            IconButton { id: barSelected; label: "1"; compact: true; highlighted: true }
+            ListRow { id: card; width: 200; label: "Tarjeta"; switchVisible: true; switchChecked: true }
+            IconButton { id: panelSelected; label: "Cableado"; icon: "E"; highlighted: true }
+            IconButton { id: barSelected; label: "1"; icon: "E"; compact: true; highlighted: true }
         }
+    }
+
+    function findByName(item, name) {
+        if (item.objectName === name)
+            return item;
+        const list = item.children || [];
+        for (let i = 0; i < list.length; i++) {
+            const found = findByName(list[i], name);
+            if (found)
+                return found;
+        }
+        return null;
+    }
+
+    function foreground(button) {
+        const glyph = findByName(button, "glyph");
+        const caption = findByName(button, "caption");
+        return [button.opacity, button.border.color.a, glyph.opacity, glyph.color.a,
+            caption.opacity, caption.color.a];
     }
 
     function snapshot() {
@@ -637,7 +691,15 @@ ShellRoot {
             rawAccentB: Theme.accent.b,
             fieldA: field.color.a,
             panelBtnA: panelSelected.color.a,
-            barBtnA: barSelected.color.a
+            barBtnA: barSelected.color.a,
+            barA: Theme.barBackground.a,
+            panelA: Theme.panelBackground.a,
+            barForeground: foreground(barSelected),
+            panelForeground: foreground(panelSelected),
+            fieldBorderAlpha: field.border.color.a,
+            cardFill: findByName(card, "rowBackground").color.a,
+            cardBorder: findByName(card, "rowBackground").border.color.a,
+            switchFill: findByName(card, "switchTrack").color.a
         };
     }
 
@@ -645,28 +707,40 @@ ShellRoot {
         interval: 50
         running: true
         onTriggered: {
-            Theme.barLook = "catppuccin";
-            Theme.palette = {
-                base: "#224466", surface: "#112233", accent: "#4488cc",
-                light: {base: "#f3f3f3", surface: "#ffffff", accent: "#0067c0"}
-            };
-            const states = [];
-            for (const step of [
-                ["dark", null, 1.0],
-                ["dark", {mode: "solid", color: "auto"}, 1.0],
-                ["dark", {mode: "glass", color: "auto"}, 1.0],
-                ["dark", {mode: "transparent", color: "auto"}, 1.0],
-                ["light", {mode: "solid", color: "auto"}, 0.5],
-                ["light", {mode: "glass", color: "auto"}, 0.5],
-                ["light", {mode: "transparent", color: "auto"}, 0.5]
-            ]) {
-                Theme.panelMode = step[0];
-                Theme.background = step[1];
-                Theme.panelOpacity = step[2];
-                states.push(snapshot());
+            try {
+                Theme.barLook = "catppuccin";
+                Theme.palette = {
+                    base: "#224466", surface: "#112233", accent: "#4488cc",
+                    shape: {rowStyle: "card"},
+                    light: {base: "#f3f3f3", surface: "#ffffff", accent: "#0067c0"}
+                };
+                const states = [];
+                for (const step of [
+                    ["dark", null, 1.0],
+                    ["dark", {mode: "solid", color: "auto"}, 1.0],
+                    ["dark", {mode: "glass", color: "auto"}, 1.0],
+                    ["dark", {mode: "transparent", color: "auto"}, 1.0],
+                    ["light", {mode: "solid", color: "auto"}, 1.0],
+                    ["light", {mode: "glass", color: "auto"}, 1.0],
+                    ["light", {mode: "transparent", color: "auto"}, 1.0]
+                ]) {
+                    Theme.panelMode = step[0];
+                    Theme.background = step[1];
+                    Theme.panelOpacity = step[2];
+                    states.push(snapshot());
+                }
+                console.log("GLASS_STATES " + JSON.stringify(states));
+                Theme.background = {mode: "transparent", color: "black", transparency: 100};
+                Theme.panelBackgroundMode = "glass";
+                Theme.panelTransparency = 100;
+                const clearBar = snapshot();
+                Theme.background = {mode: "glass", color: "black", transparency: 0};
+                Theme.panelBackgroundMode = "transparent";
+                const clearPanels = snapshot();
+                console.log("INDEPENDENT " + JSON.stringify([clearBar, clearPanels]));
+            } finally {
+                Qt.quit();
             }
-            console.log("GLASS_STATES " + JSON.stringify(states));
-            Qt.quit();
         }
     }
 }
@@ -683,31 +757,37 @@ ShellRoot {
             self.assertEqual(result.returncode, 0, output)
             for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign"):
                 self.assertNotIn(error, output)
+            clear_bar, clear_panels = json.loads(next(line.split("INDEPENDENT ", 1)[1]
+                                                       for line in output.splitlines() if "INDEPENDENT " in line))
+            for state in (clear_bar, clear_panels):
+                self.assertEqual(state["barForeground"], [1] * 6)
+                self.assertEqual(state["panelForeground"], [1] * 6)
+                self.assertEqual(state["fieldBorderAlpha"], 1)
+                self.assertEqual(state["cardBorder"], 1)
+            self.assertEqual((clear_bar["barA"], clear_bar["barBtnA"]), (0, 0))
+            self.assertAlmostEqual(clear_bar["panelA"], 0.75, places=3)
+            for fill in ("fieldA", "panelBtnA", "cardFill", "switchFill"):
+                self.assertAlmostEqual(clear_bar[fill], 0.75, places=3)
+            self.assertEqual((clear_panels["barA"], clear_panels["barBtnA"]), (1, 1))
+            for fill in ("panelA", "fieldA", "panelBtnA", "cardFill", "switchFill"):
+                self.assertAlmostEqual(clear_panels[fill], 0.68, places=3)
             states = json.loads(next(line.split("GLASS_STATES ", 1)[1]
                                      for line in output.splitlines() if "GLASS_STATES " in line))
-            expected = (
-                (1.0, 1.0),
-                (1.0, 1.0),
-                (0.6, 0.55),
-                (0.3, 0.45),
-                (1.0, 1.0),
-                (1.0, 1.0),
-                (1.0, 1.0),
-            )
+            expected = (1, 1, 0.8, 0.72, 1, 0.8, 0.72)
             self.assertEqual(len(states), len(expected))
-            for index, (state, (surface_alpha, accent_alpha)) in enumerate(zip(states, expected)):
-                with self.subTest(index=index, surface_alpha=surface_alpha, accent_alpha=accent_alpha):
-                    self.assertAlmostEqual(state["surfaceA"], surface_alpha, places=3)
-                    self.assertAlmostEqual(state["fieldA"], surface_alpha, places=3)
+            for index, (state, alpha) in enumerate(zip(states, expected)):
+                with self.subTest(index=index, alpha=alpha):
+                    self.assertAlmostEqual(state["surfaceA"], alpha, places=3)
+                    self.assertAlmostEqual(state["fieldA"], alpha, places=3)
                     self.assertAlmostEqual(state["surfaceR"], state["rawSurfaceR"], places=3)
                     self.assertAlmostEqual(state["surfaceG"], state["rawSurfaceG"], places=3)
                     self.assertAlmostEqual(state["surfaceB"], state["rawSurfaceB"], places=3)
-                    self.assertAlmostEqual(state["accentA"], accent_alpha, places=3)
-                    self.assertAlmostEqual(state["panelBtnA"], accent_alpha, places=3)
+                    self.assertAlmostEqual(state["accentA"], alpha, places=3)
+                    self.assertAlmostEqual(state["panelBtnA"], alpha, places=3)
                     self.assertAlmostEqual(state["accentR"], state["rawAccentR"], places=3)
                     self.assertAlmostEqual(state["accentG"], state["rawAccentG"], places=3)
                     self.assertAlmostEqual(state["accentB"], state["rawAccentB"], places=3)
-                    self.assertAlmostEqual(state["barBtnA"], 1.0, places=3)
+                    self.assertAlmostEqual(state["barBtnA"], (1, 1, 0.6, 0.3, 1, 0.6, 0.3)[index], places=3)
 
     def test_all_shell_theme_members_exist(self):
         theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
@@ -721,7 +801,9 @@ ShellRoot {
                 self.assertEqual(used - declared, set(), "Undefined Theme members")
 
     def test_default_theme_sets_square_switch_shape(self):
-        palette = json.loads((ROOT / "themes/catppuccin-mocha.json").read_text(encoding="utf-8"))
+        palette = json.loads((ROOT / "themes/retro-terminal.json").read_text(encoding="utf-8"))
+        self.assertEqual(palette["name"], "retro-terminal")
+        self.assertEqual(palette["font"], "JetBrainsMono Nerd Font")
         self.assertEqual(palette.get("shape"), {"switch": "square"})
 
     @unittest.skipUnless(shutil.which("node"), "node requerido para validar tokens shape de Resolved.js")
@@ -989,7 +1071,7 @@ ShellRoot {
         self.assertEqual(cielo["warning"], "#ffb900")
         self.assertEqual(cielo["critical"], "#e81123")
         self.assertEqual((cielo["radius"], cielo["spacing"]), (8, 8))
-        self.assertEqual((cielo["font"], cielo["iconFont"]), ("Noto Sans", ""))
+        self.assertEqual((cielo["font"], cielo["iconFont"]), ("JetBrainsMono Nerd Font", ""))
         self.assertEqual(cielo["shape"], {
             "switch": "pill", "controlRadius": 4, "panelRadius": 8, "borderWidth": 1, "rowStyle": "card",
         })
@@ -1019,9 +1101,9 @@ ShellRoot {
             (user_themes / "Bad_Name.json").write_text(json.dumps(base_theme), encoding="utf-8")
 
             found = discover_themes(config_dir)
-            self.assertEqual(found, ["catppuccin-mocha", "cielo", "mi-tema"])
+            self.assertEqual(found, ["cielo", "mi-tema", "retro-terminal"])
             self.assertEqual(find_theme_path("cielo", config_dir), user_themes / "cielo.json")
-            self.assertEqual(find_theme_path("catppuccin-mocha", config_dir), ROOT / "themes/catppuccin-mocha.json")
+            self.assertEqual(find_theme_path("retro-terminal", config_dir), ROOT / "themes/retro-terminal.json")
 
             loaded, active = load_theme("cielo", config_dir)
             self.assertEqual(active, "cielo")
@@ -1031,7 +1113,7 @@ ShellRoot {
             self.assertNotIn("extraLight", loaded["light"])
 
     def test_theme_name_validation_and_config_compatibility(self):
-        for good in ("a", "cielo", "catppuccin-mocha", "tema-2", "a" * 40):
+        for good in ("a", "cielo", "retro-terminal", "tema-2", "a" * 40):
             with self.subTest(good=good):
                 self.assertTrue(valid_theme_name(good))
                 self.assertEqual(validate_config({"theme": {"name": good}})["theme"]["name"], good)
@@ -1040,14 +1122,21 @@ ShellRoot {
                 self.assertFalse(valid_theme_name(bad))
                 with self.assertLogs("swayshell.config", level="WARNING"):
                     cfg = validate_config({"theme": {"name": bad}, "bar": {"height": 30}})
-                self.assertEqual(cfg["theme"], {"source": "swayshell", "name": DEFAULT_THEME})
+                self.assertEqual(cfg["theme"], {"source": "swayshell", "name": "cielo"})
                 self.assertEqual(cfg["bar"]["height"], 30)
         for non_string in (None, True, 1, [], {}):
             with self.subTest(non_string=non_string), self.assertRaises(ConfigError):
                 validate_config({"theme": {"name": non_string}})
-        # Configs without theme.name preserve existing theme.source and default to catppuccin-mocha.
+        # Configs without theme.name preserve existing theme.source and default to retro-terminal.
         self.assertEqual(validate_config({"theme": {"source": "builtin"}})["theme"],
                          {"source": "builtin", "name": DEFAULT_THEME})
+        self.assertEqual(validate_config({"theme": "catppuccin-mocha"})["theme"],
+                         {"source": "swayshell", "name": "retro-terminal"})
+        self.assertEqual(validate_config({"theme": {"name": "catppuccin-mocha", "source": "builtin"}})["theme"],
+                         {"source": "builtin", "name": "retro-terminal"})
+        self.assertEqual(load_theme("catppuccin-mocha")[1], "retro-terminal")
+        with self.assertLogs("swayshell.config", level="WARNING"):
+            self.assertEqual(load_theme("windows")[1], "cielo")
 
     def test_oversized_symlink_and_invalid_themes_fall_back_with_warning(self):
         valid = {
@@ -1059,15 +1148,15 @@ ShellRoot {
             user_themes = config_dir / "themes"
             user_themes.mkdir(parents=True)
 
-            # File >= 64 KiB rejected and falls back to default with warning.
+            # A file >= 64 KiB is rejected and Cielo is used with a warning.
             oversized = {**valid, "padding": "x" * THEME_MAX_BYTES}
             (user_themes / "huge.json").write_text(json.dumps(oversized), encoding="utf-8")
             with self.assertRaises(ConfigError):
                 load_theme_strict("huge", config_dir)
             with self.assertLogs("swayshell.config", level="WARNING"):
                 data, active = load_theme("huge", config_dir)
-            self.assertEqual(active, DEFAULT_THEME)
-            self.assertEqual(data["base"], "#e6000000")
+            self.assertEqual(active, "cielo")
+            self.assertEqual(data["base"], "#202020")
             self.assertNotIn("huge", discover_themes(config_dir))
 
             # Symlinked theme file is rejected.
@@ -1078,21 +1167,21 @@ ShellRoot {
                 load_theme_strict("linked", config_dir)
             with self.assertLogs("swayshell.config", level="WARNING"):
                 _, active = load_theme("linked", config_dir)
-            self.assertEqual(active, DEFAULT_THEME)
+            self.assertEqual(active, "cielo")
             self.assertNotIn("linked", discover_themes(config_dir))
 
             # Malformed JSON and strict field validation failures.
             (user_themes / "broken.json").write_text("{broken", encoding="utf-8")
             with self.assertLogs("swayshell.config", level="WARNING"):
                 _, active = load_theme("broken", config_dir)
-            self.assertEqual(active, DEFAULT_THEME)
+            self.assertEqual(active, "cielo")
 
-            # Corrupt user override of default theme falls back to bundled default.
-            (user_themes / f"{DEFAULT_THEME}.json").write_text('{"base": "bad"}', encoding="utf-8")
+            # A corrupt Cielo override falls back to the bundled Cielo file.
+            (user_themes / "cielo.json").write_text('{"base": "bad"}', encoding="utf-8")
             with self.assertLogs("swayshell.config", level="WARNING"):
-                data, active = load_theme(DEFAULT_THEME, config_dir)
-            self.assertEqual(active, DEFAULT_THEME)
-            self.assertEqual(data["base"], "#e6000000")
+                data, active = load_theme("cielo", config_dir)
+            self.assertEqual(active, "cielo")
+            self.assertEqual(data["base"], "#202020")
 
         invalid_payloads = (
             [],
@@ -1107,6 +1196,8 @@ ShellRoot {
             {**valid, "barHeight": 23},
             {**valid, "barHeight": 97},
             {**valid, "barStyle": "rounded"},
+            {**valid, "barBackgroundMode": "auto"},
+            {**valid, "panelMode": "auto"},
             {**valid, "panelOpacity": -0.1},
             {**valid, "panelOpacity": 1.1},
             {**valid, "panelOpacity": True},
@@ -1157,7 +1248,7 @@ ShellRoot {
             listed = run("appearance", "theme")
             self.assertEqual(listed.returncode, 0, listed.stderr)
             self.assertEqual(listed.stdout.splitlines(), [
-                "* catppuccin-mocha", "  cielo", "  mi-tema",
+                "  cielo", "  mi-tema", "* retro-terminal",
             ])
 
             # Activate cielo theme.
@@ -1173,7 +1264,7 @@ ShellRoot {
             listed = run("appearance", "theme")
             self.assertEqual(listed.returncode, 0, listed.stderr)
             self.assertEqual(listed.stdout.splitlines(), [
-                "  catppuccin-mocha", "* cielo", "  mi-tema",
+                "* cielo", "  mi-tema", "  retro-terminal",
             ])
 
             # Changing theme.source preserves theme.name.
@@ -1203,14 +1294,14 @@ ShellRoot {
             missing_val = run("appearance", "accent")
             self.assertEqual(missing_val.returncode, 2)
 
-            # Applying a config with a missing theme falls back to default with warning.
+            # Applying a config with a missing theme falls back to Cielo with a warning.
             config.write_text(json.dumps({"version": 1, "theme": {"name": "desaparecido"}}), encoding="utf-8")
             applied = run("apply")
             self.assertEqual(applied.returncode, 0, applied.stderr)
             self.assertIn("desaparecido", applied.stderr)
             fallback_state = json.loads(runtime.read_text())
-            self.assertEqual(fallback_state["themeName"], DEFAULT_THEME)
-            self.assertEqual(fallback_state["theme"]["base"], "#e6000000")
+            self.assertEqual(fallback_state["themeName"], "cielo")
+            self.assertEqual(fallback_state["theme"]["base"], "#202020")
 
     @unittest.skipUnless(shutil.which("node"), "node requerido para validar parseTheme en Resolved.js")
     def test_resolved_js_parses_themes_and_sanitizes_theme_name(self):
@@ -1226,7 +1317,7 @@ ShellRoot {
             const cielo = clean(context.parseTheme(fs.readFileSync(cieloPath, 'utf8')));
             assert.equal(cielo.base, '#202020');
             assert.equal(cielo.accent, '#0078d4');
-            assert.equal(cielo.font, 'Noto Sans');
+            assert.equal(cielo.font, 'JetBrainsMono Nerd Font');
             assert.equal(cielo.iconFont, '');
             assert.deepEqual(cielo.shape, {switch: 'pill', controlRadius: 4, panelRadius: 8, borderWidth: 1, rowStyle: 'card'});
             assert.equal(cielo.light.base, '#f3f3f3');
@@ -1253,14 +1344,15 @@ ShellRoot {
                 modules: {}
             };
             assert.equal(context.sanitize(baseRuntime).themeName, 'cielo');
-            assert.equal(context.sanitize({...baseRuntime, themeName: '../bad'}).themeName, 'catppuccin-mocha');
+            assert.equal(context.sanitize({...baseRuntime, themeName: '../bad'}).themeName, 'cielo');
+            assert.equal(context.sanitize({...baseRuntime, themeName: 'catppuccin-mocha'}).themeName, 'retro-terminal');
             assert.equal(context.sanitize({...baseRuntime, themeName: 123}), null);
         """
         result = subprocess.run(  # noqa: S603 - resolved node, local Resolved.js validation
             [shutil.which("node"), "-e", script,
              str(ROOT / "shell/core/Resolved.js"),
              str(ROOT / "themes/cielo.json"),
-             str(ROOT / "themes/catppuccin-mocha.json")],
+             str(ROOT / "themes/retro-terminal.json")],
             text=True, capture_output=True, timeout=10,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -1328,7 +1420,7 @@ ShellRoot {
             data = json.loads(next(line.split("CIELO ", 1)[1]
                                    for line in output.splitlines() if "CIELO " in line))
             self.assertEqual(data["dark"], {
-                "base": "#202020", "surface": "#2d2d2d", "accent": "#0078d4", "font": "Noto Sans",
+                "base": "#202020", "surface": "#2d2d2d", "accent": "#0078d4", "font": "JetBrainsMono Nerd Font",
                 "switchShape": "pill", "controlRadius": 4, "panelRadius": 8, "rowStyle": "card",
             })
             self.assertEqual(data["light"], {"base": "#f3f3f3", "accent": "#0067c0"})

@@ -22,7 +22,9 @@ RETIRED_MODULES = {"about", "settings"}
 ID_PATTERN = re.compile(r"[a-z][a-z0-9-]{0,63}")
 COLOR_PATTERN = re.compile(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?")
 RGB_PATTERN = re.compile(r"#[0-9a-fA-F]{6}")
-DEFAULT_THEME = "catppuccin-mocha"
+DEFAULT_THEME = "retro-terminal"
+FALLBACK_THEME = "cielo"
+LEGACY_THEME = "catppuccin-mocha"
 THEME_NAME_PATTERN = re.compile(r"[a-z0-9-]{1,40}")
 THEME_MAX_BYTES = 65536
 THEME_SOURCES = ("swayshell", "builtin")
@@ -32,8 +34,12 @@ THEME_ROW_STYLES = ("flat", "card")
 ACCENT_NAME_PATTERN = re.compile(r"[a-z][a-z0-9-]{0,31}")
 BUNDLED_THEMES_DIR = Path(__file__).resolve().parents[2] / "themes"
 PALETTE_COLOR_KEYS = ("base", "surface", "text", "muted", "accent", "warning", "critical")
-APPEARANCE_KEYS = ("panelMode", "accent", "theme", "theme.source", "style", "background.mode", "background.color", "groups")
+APPEARANCE_KEYS = ("panelMode", "accent", "theme", "theme.source", "style", "background.mode",
+                   "background.color", "background.transparency", "panels.background.mode",
+                   "panels.background.transparency", "panels.startMenuPosition", "groups", "iconFont", "font")
 PANEL_MODES = ("dark", "light")
+BACKGROUND_MODES = ("solid", "glass", "transparent")
+BACKGROUND_CHOICES = ("auto", *BACKGROUND_MODES)
 ICON_SETS = ("auto", "unicode", "nerd")
 ICON_FONT_PATTERN = re.compile(r"[A-Za-z0-9 -]{0,64}")
 MAX_ORDER = 2147483647
@@ -201,6 +207,10 @@ def valid_theme_name(value):
     return isinstance(value, str) and THEME_NAME_PATTERN.fullmatch(value) is not None
 
 
+def canonical_theme_name(name):
+    return DEFAULT_THEME if name == LEGACY_THEME else name
+
+
 def theme_dirs(config_dir=None, *, bundled_dir=None):
     """Return (user_dir, bundled_dir) in lookup priority order."""
     if config_dir is None:
@@ -308,10 +318,12 @@ def validate_theme(data):
             if type(value) is not int or not minimum <= value <= maximum:
                 raise ConfigError(t("config.theme_invalid_field", field=key))
             result[key] = value
-    if "barStyle" in data:
-        if not isinstance(data["barStyle"], str) or data["barStyle"] not in THEME_BAR_STYLES:
-            raise ConfigError(t("config.theme_invalid_field", field="barStyle"))
-        result["barStyle"] = data["barStyle"]
+    for key, choices in (("barStyle", THEME_BAR_STYLES), ("barBackgroundMode", BACKGROUND_MODES),
+                         ("panelMode", PANEL_MODES)):
+        if key in data:
+            if data[key] not in choices:
+                raise ConfigError(t("config.theme_invalid_field", field=key))
+            result[key] = data[key]
     if "panelOpacity" in data:
         value = data["panelOpacity"]
         if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1:
@@ -326,7 +338,7 @@ def find_theme_path(name, config_dir=None, *, bundled_dir=None):
         return None
     user_dir, pkg_dir = theme_dirs(config_dir, bundled_dir=bundled_dir)
     for directory in (user_dir, pkg_dir):
-        candidate = directory / f"{name}.json"
+        candidate = directory / f"{canonical_theme_name(name)}.json"
         if os.path.lexists(candidate):
             return candidate
     return None
@@ -343,21 +355,21 @@ def load_theme_strict(name, config_dir=None, *, bundled_dir=None):
 
 
 def load_theme(name, config_dir=None, *, bundled_dir=None, lang=None):
-    """Load and validate a theme by name; warn and fall back to DEFAULT_THEME on error."""
-    target = name if isinstance(name, str) else ""
+    """Load and validate a theme by name, using Cielo when the request fails."""
+    target = canonical_theme_name(name) if isinstance(name, str) else ""
     try:
         return load_theme_strict(target, config_dir, bundled_dir=bundled_dir), target
     except ConfigError as error:
         with using_language(lang or DEFAULT_LANGUAGE):
             LOG.warning(t("config.theme_fallback", name=target, error=error))
-        if target != DEFAULT_THEME:
+        if target != FALLBACK_THEME:
             try:
-                return load_theme_strict(DEFAULT_THEME, config_dir, bundled_dir=bundled_dir), DEFAULT_THEME
-            except ConfigError as default_error:
+                return load_theme_strict(FALLBACK_THEME, config_dir, bundled_dir=bundled_dir), FALLBACK_THEME
+            except ConfigError as fallback_error:
                 with using_language(lang or DEFAULT_LANGUAGE):
-                    LOG.warning(t("config.theme_fallback", name=DEFAULT_THEME, error=default_error))
+                    LOG.warning(t("config.theme_fallback", name=FALLBACK_THEME, error=fallback_error))
         _, pkg_dir = theme_dirs(config_dir, bundled_dir=bundled_dir)
-        return validate_theme(_read_theme_json(pkg_dir / f"{DEFAULT_THEME}.json")), DEFAULT_THEME
+        return validate_theme(_read_theme_json(pkg_dir / f"{FALLBACK_THEME}.json")), FALLBACK_THEME
 
 
 def discover_themes(config_dir=None, *, bundled_dir=None):
@@ -371,7 +383,7 @@ def discover_themes(config_dir=None, *, bundled_dir=None):
             if entry.suffix != ".json":
                 continue
             name = entry.stem
-            if valid_theme_name(name):
+            if valid_theme_name(name) and name != LEGACY_THEME:
                 candidates[name] = entry
     valid = []
     for name in sorted(candidates):
@@ -405,24 +417,61 @@ def bar_groups(value):
     return value
 
 
+def validate_layout(value, defaults=None):
+    requested = object_fields(value, set(SECTIONS), "layout")
+    layout = {}
+    placed = set()
+    for section in SECTIONS:
+        islands = requested.get(section, (defaults or {}).get(section, []))
+        if not isinstance(islands, list):
+            raise ConfigError(t("config.layout_list", section=section))
+        for island in islands:
+            if not isinstance(island, list) or not island:
+                raise ConfigError(t("config.layout_island", section=section))
+            for member in island:
+                module_id = identifier(member)
+                if module_id in placed:
+                    raise ConfigError(t("config.duplicate_position", module_id=module_id))
+                placed.add(module_id)
+        layout[section] = islands
+    return layout
+
+
+def background_transparency(value, key):
+    if value == "auto" or (type(value) is int and 0 <= value <= 100):
+        return value
+    raise ConfigError(t("config.background_transparency", key=key))
+
+
 def change_appearance(raw, fields, *, named_accents=None):
     changed = deepcopy(raw)
     bar = changed.setdefault("bar", {})
     seen = set()
     for key, value in fields:
         if (key in seen or key not in APPEARANCE_KEYS
-                or (key == "panelMode" and value not in PANEL_MODES)
+                or (key == "panelMode" and value not in ("auto", *PANEL_MODES))
+                or (key == "panels.startMenuPosition" and value not in ("button", "center"))
                 or (key == "accent" and not valid_accent(value, named_accents))
                 or (key == "theme" and not valid_theme_name(value))
-                or (key == "style" and value not in ("plano", "gotas"))):
+                or (key == "style" and value not in ("auto", *THEME_BAR_STYLES))):
             raise ConfigError(t("cli.invalid_appearance", key=key))
         seen.add(key)
+        if key.endswith(".transparency"):
+            if isinstance(value, str) and re.fullmatch(r"[0-9]{1,3}", value):
+                value = int(value)
+            value = background_transparency(value, key)
         if key == "theme.source":
             existing = changed.get("theme")
             changed["theme"] = {**(existing if isinstance(existing, dict) else {}), "source": value}
         elif key == "theme":
             existing = changed.get("theme")
-            changed["theme"] = {**(existing if isinstance(existing, dict) else {}), "name": value}
+            changed["theme"] = {**(existing if isinstance(existing, dict) else {}), "name": canonical_theme_name(value)}
+        elif key.startswith("panels.background."):
+            changed.setdefault("panels", {}).setdefault("background", {})[key.rsplit(".", 1)[1]] = value
+        elif key == "panels.startMenuPosition":
+            changed.setdefault("panels", {})["startMenuPosition"] = value
+        elif key == "font":
+            changed[key] = value
         elif key.startswith("background."):
             bar["background"] = {**bar.get("background", {}), key.split(".")[1]: value}
         elif key == "groups":
@@ -448,7 +497,7 @@ def remove_module_references(data, module_ids):
         result = []
         for group in groups:
             if isinstance(group, list):
-                kept = [item for item in group if item not in targets]
+                kept = [item for item in group if not isinstance(item, str) or item not in targets]
                 if group and not kept:
                     continue
                 result.append(kept)
@@ -461,8 +510,9 @@ def remove_module_references(data, module_ids):
         cleaned["modules"] = {key: value for key, value in data["modules"].items() if key not in targets}
     if isinstance(data.get("layout"), dict):
         cleaned["layout"] = {key: clean_groups(value) for key, value in data["layout"].items()}
-    if isinstance(data.get("bar"), dict) and "groups" in data["bar"]:
-        cleaned["bar"] = {**data["bar"], "groups": clean_groups(data["bar"]["groups"])}
+    if isinstance(data.get("bar"), dict):
+        cleaned["bar"] = {key: clean_groups(value) if key in (*SECTIONS, "groups") else value
+                          for key, value in data["bar"].items()}
     return data if cleaned == data else cleaned
 
 
@@ -473,7 +523,7 @@ def retire_bar_modules(data):
 
 def validate_config(data, defaults=None, *, named_accents=None):
     data = retire_bar_modules(data)
-    data = object_fields(data, {"version", "lang", "theme", "bar", "layout", "modules"}, "config")
+    data = object_fields(data, {"version", "lang", "theme", "bar", "panels", "font", "layout", "modules"}, "config")
     if type(data.get("version", 1)) is not int or data.get("version", 1) != 1:
         raise ConfigError(t("config.version"))
     defaults = defaults or {}
@@ -486,7 +536,7 @@ def validate_config(data, defaults=None, *, named_accents=None):
         default_source = "swayshell"
         default_name = DEFAULT_THEME
     theme = data.get("theme", default_theme)
-    if theme == DEFAULT_THEME:
+    if theme in (DEFAULT_THEME, LEGACY_THEME):
         theme = {"source": "swayshell", "name": DEFAULT_THEME}
     if isinstance(theme, dict):
         theme = object_fields(theme, {"source", "name"}, "theme")
@@ -495,13 +545,13 @@ def validate_config(data, defaults=None, *, named_accents=None):
             raise ConfigError(t("config.theme_source"))
         if source not in THEME_SOURCES:
             source = "swayshell"
-        name = theme.get("name", default_name)
+        name = canonical_theme_name(theme.get("name", default_name))
         if not isinstance(name, str):
             raise ConfigError(t("config.theme_name"))
         if not valid_theme_name(name):
             with using_language(lang):
                 LOG.warning(t("config.theme_name_fallback", name=name))
-            name = DEFAULT_THEME
+            name = FALLBACK_THEME
         theme = {"source": source, "name": name}
     else:
         theme = identifier(theme)
@@ -513,7 +563,11 @@ def validate_config(data, defaults=None, *, named_accents=None):
                                       or default_bar.get("style") in ("islands", "flat")):
         bar["look"] = "catppuccin"
     bar.update(default_bar)
-    requested_bar = object_fields(data.get("bar", {}), bar.keys() | {"color", "background", "groups"}, "bar")
+    requested_bar = object_fields(data.get("bar", {}), bar.keys() | {"color", "background", "groups", *SECTIONS}, "bar")
+    section_layout = {key: requested_bar[key] for key in SECTIONS if key in requested_bar}
+    if section_layout and "layout" in data:
+        raise ConfigError(t("config.layout_sources"))
+    requested_bar = {key: value for key, value in requested_bar.items() if key not in SECTIONS}
     legacy_style = requested_bar.get("style") in ("islands", "flat")
     legacy_background = {"color", "opacity"} & requested_bar.keys()
     if "look" not in requested_bar and (legacy_style or legacy_background):
@@ -522,7 +576,7 @@ def validate_config(data, defaults=None, *, named_accents=None):
         bar.pop("background", None)
         if "style" not in requested_bar:
             bar["style"] = "islands"
-    if "layout" in data and "groups" not in requested_bar:
+    if ("layout" in data or section_layout) and "groups" not in requested_bar:
         bar.pop("groups", None)
     bar.update(requested_bar)
     if bar["position"] not in ("top", "bottom"):
@@ -531,19 +585,40 @@ def validate_config(data, defaults=None, *, named_accents=None):
         raise ConfigError(t("config.bar_look"))
     if bar["look"] not in ("swayshell", "catppuccin"):
         bar["look"] = "swayshell"
+    if bar["style"] == "auto":
+        default_style = default_bar.get("style")
+        bar["style"] = default_style if default_style in THEME_BAR_STYLES else "plano"
     if bar["style"] not in ("plano", "gotas", "islands", "flat"):
         raise ConfigError(t("config.bar_style"))
     if "background" in bar:
         base_background = {"mode": "transparent", "color": "auto", **default_bar.get("background", {})}
-        background = {**base_background, **object_fields(bar["background"], {"mode", "color"}, "bar.background")}
-        if background["mode"] not in ("transparent", "glass", "solid"):
+        background = {**base_background, **object_fields(
+            bar["background"], {"mode", "color", "transparency"}, "bar.background")}
+        if background["mode"] not in BACKGROUND_CHOICES:
             raise ConfigError(t("config.bar_background_mode"))
         color = background["color"]
         if not isinstance(color, str) or (color not in ("auto", "black") and not RGB_PATTERN.fullmatch(color)):
             raise ConfigError(t("config.bar_background_color"))
+        if "transparency" in background:
+            background_transparency(background["transparency"], "bar.background.transparency")
         bar["background"] = background
+    panels = object_fields(data.get("panels", {}), {"background", "startMenuPosition"}, "panels")
+    start_menu_position = panels.get("startMenuPosition", defaults.get("panels", {}).get("startMenuPosition", "button"))
+    if start_menu_position not in ("button", "center"):
+        raise ConfigError(t("config.start_menu_position"))
+    panel_background = {"mode": "auto", **defaults.get("panels", {}).get("background", {}),
+                        **object_fields(panels.get("background", {}), {"mode", "transparency"}, "panels.background")}
+    if panel_background["mode"] not in BACKGROUND_CHOICES:
+        raise ConfigError(t("config.panels_background_mode"))
+    if "transparency" in panel_background:
+        background_transparency(panel_background["transparency"], "panels.background.transparency")
+    font = data.get("font", defaults.get("font", ""))
+    if not isinstance(font, str) or not ICON_FONT_PATTERN.fullmatch(font):
+        raise ConfigError(t("config.font"))
     if "groups" in bar:
         bar["groups"] = bar_groups(bar["groups"])
+        if section_layout:
+            bar.pop("groups")
     if not isinstance(bar["iconSet"], str) or bar["iconSet"] not in ICON_SETS:
         raise ConfigError(t("config.icon_set"))
     if not isinstance(bar["iconFont"], str) or not ICON_FONT_PATTERN.fullmatch(bar["iconFont"]):
@@ -561,30 +636,15 @@ def validate_config(data, defaults=None, *, named_accents=None):
     ):
         raise ConfigError(t("config.bar_color"))
     with using_language(lang):
-        if bar["panelMode"] not in PANEL_MODES:
+        if bar["panelMode"] not in ("auto", *PANEL_MODES):
             LOG.warning(t("config.panel_mode_fallback"))
             bar["panelMode"] = "dark"
         if not valid_accent(bar["accent"], named_accents):
             LOG.warning(t("config.accent_fallback"))
             bar["accent"] = "auto"
 
-    requested = object_fields(data.get("layout", {}), set(SECTIONS), "layout")
-    layout = {}
-    placed = set()
-    inherited_layout = {} if "layout" in data else defaults.get("layout", {})
-    for section in SECTIONS:
-        islands = requested.get(section, inherited_layout.get(section, []))
-        if not isinstance(islands, list):
-            raise ConfigError(t("config.layout_list", section=section))
-        for island in islands:
-            if not isinstance(island, list) or not island:
-                raise ConfigError(t("config.layout_island", section=section))
-            for value in island:
-                module_id = identifier(value)
-                if module_id in placed:
-                    raise ConfigError(t("config.duplicate_position", module_id=module_id))
-                placed.add(module_id)
-        layout[section] = islands
+    inherited_layout = {} if "layout" in data or section_layout else defaults.get("layout", {})
+    layout = validate_layout(data.get("layout", section_layout), inherited_layout)
 
     modules = {}
     overrides = data.get("modules", {})
@@ -603,7 +663,9 @@ def validate_config(data, defaults=None, *, named_accents=None):
             raise ConfigError(t("config.module_order", module_id=module_id, MAX_ORDER=MAX_ORDER))
         # Settings are checked during resolution so a bad module stays isolated.
         modules[module_id] = dict(entry)
-    return {"version": 1, "lang": lang, "theme": theme, "bar": bar, "layout": layout, "modules": modules}
+    return {"version": 1, "lang": lang, "theme": theme, "bar": bar,
+            "panels": {"background": panel_background, "startMenuPosition": start_menu_position}, "font": font,
+            "layout": layout, "modules": modules}
 
 
 def atomic_json(path, data):

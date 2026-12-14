@@ -24,7 +24,7 @@ class MonitorContractTests(unittest.TestCase):
         self.assertEqual(errors, {})
         defaults = json.loads((ROOT / "config/config.default.json").read_text())
         for name in MODULES:
-            self.assertFalse(defaults["modules"][name]["enabled"])
+            self.assertEqual(defaults["modules"][name]["enabled"], name in {"cpu", "memory"})
             self.assertFalse(modules[name]["defaultEnabled"])
             for interval in (None, 1, 10, 0, 11, True, "2", 1.5):
                 settings = {} if interval is None else {"interval": interval}
@@ -61,6 +61,7 @@ ShellRoot {
     id: root
     property bool enabled: true
     property var services: ({cpu: cpu.item, memory: memory.item, gpu: gpu.item, temperature: temperature.item})
+    property var widgetServices: Object.assign({}, services, {gpu: {available: true, percent: 35}})
     Loader { id: cpu; active: root.enabled; sourceComponent: CpuService { settings: ({interval: 1}) } }
     Loader { id: memory; active: root.enabled; sourceComponent: MemoryService { settings: ({interval: 1}) } }
     Loader { id: gpu; active: root.enabled; sourceComponent: GpuService { settings: ({interval: 1}) } }
@@ -71,11 +72,13 @@ ShellRoot {
             model: ["cpu", "memory", "gpu", "temperature"]
             Item {
                 required property string modelData
-                property alias widget: widgetLoader.item
-                Loader {
-                    id: widgetLoader
-                    Component.onCompleted: setSource("modules/" + parent.modelData + "/Widget.qml",
-                        {services: Qt.binding(() => root.services), settings: {interval: 1}, screen: null})
+                property alias widget: host.widget
+                ModuleHost {
+                    id: host
+                    entry: ({id: parent.modelData, name: parent.modelData, settings: {interval: 1},
+                        widget: Qt.resolvedUrl("modules/" + parent.modelData + "/Widget.qml"), panel: ""})
+                    services: root.widgetServices
+                    screen: null
                 }
                 Loader {
                     Component.onCompleted: setSource("modules/" + parent.modelData + "/Panel.qml",
@@ -96,7 +99,9 @@ ShellRoot {
         onTriggered: {
             console.log("RESULT " + JSON.stringify({cpu: cpu.item.available, memory: memory.item.available,
                 gpu: gpu.item.available, temperature: temperature.item.available,
-                memoryText: widgets.itemAt(1).widget.text, memoryIcon: widgets.itemAt(1).widget.icon}));
+                labels: [0, 1, 2, 3].map(index => widgets.itemAt(index).widget.children[0].label),
+                icons: [0, 1, 2, 3].map(index => widgets.itemAt(index).widget.icon),
+                percentages: [cpu.item.percent, memory.item.snapshot?.percent, 35]}));
             root.enabled = false;
             finish.start();
         }
@@ -127,8 +132,9 @@ ShellRoot {
             actual = json.loads(payload)
             self.assertTrue(actual["cpu"], output)
             self.assertTrue(actual["memory"], output)
-            self.assertRegex(actual["memoryText"], r"^\d+%$")
-            self.assertTrue(actual["memoryIcon"], output)
+            expected = [f"{value}%" for value in actual["percentages"]] + [""]
+            self.assertEqual(actual["labels"], expected)
+            self.assertTrue(all(actual["icons"]), output)
             self.assertIn("UNLOADED true", output)
 
     @unittest.skipUnless(QS, "quickshell requerido")

@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import runpy
 import shutil
 import signal
@@ -13,6 +14,27 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# Executables of the base system the installer already requires (systemd, coreutils, util-linux,
+# PAM, bash), so they need no package of their own.
+BASE_SYSTEM = {
+    "bash", "busctl", "env", "find", "flock", "id", "install", "journalctl", "stat", "systemctl",
+    "swayshellctl", "systemd-run", "test", "timedatectl", "top", "unix_chkpwd", "uptime",
+}
+# Executables owned by the start menu catalogs (distribution package manager, mise, npm), by the
+# user's own choice, or by drivers. swayshell detects them and hides what needs them when absent.
+CATALOG_MANAGED = {
+    "apt", "apt-get", "dnf", "dnf5", "lutris", "makepkg", "mise", "npm", "nvidia-smi", "pacman",
+    "pacman-conf", "paccache", "paru", "rpm", "sudo", "ufw", "umu-run", "xdg-terminal-exec", "yay",
+    "xfconf-query", "google-chrome", "google-chrome-stable", "google-chrome-beta",
+    "google-chrome-unstable", "brave", "brave-browser", "brave-browser-stable",
+    "brave-browser-beta", "brave-browser-nightly", "chromium-browser", "python3", "qs",
+}
+# Executable name -> key of the installer package maps when they differ.
+PACKAGE_KEY = {
+    "bluetoothctl": "bluez", "wlsunset": "nightlight", "gammastep": "nightlight", "swaymsg": "sway",
+    "xdg-settings": "xdg-mime",
+}
 
 
 class InstallTests(unittest.TestCase):
@@ -91,12 +113,63 @@ class InstallTests(unittest.TestCase):
     def cli(self, *args):
         return self.run_command(ROOT / "bin/swayshellctl", *args)
 
+    def test_service_prepare_registers_and_persists_window_rules_on_existing_install(self):
+        result = self.cli("apply", "--if-missing")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.sway_config.parent.mkdir(parents=True)
+        self.sway_config.write_text(
+            '# BEGIN swayshell (scripts/install.sh)\nfor_window [app_id="^swayshell-maintenance$"] floating enable\n'
+            'for_window [app_id="^swayshell-(task-manager|system-information)$"] border pixel\n'
+            '# END swayshell (scripts/install.sh)\n',
+        )
+        socket_path = self.home / "sway.sock"
+        os.mknod(socket_path, stat.S_IFSOCK | 0o600)
+        self.env.update(SWAYSOCK=str(socket_path), WAYLAND_DISPLAY="wayland-test", SWAY_CONFIG=str(self.sway_config))
+        self.executable("swaymsg", 'if [ "$*" = "-r -t get_version" ]; then\n'
+                        'printf \'{"loaded_config_file_name":"%s"}\\n\' "$SWAY_CONFIG"\n'
+                        'else printf "%s\\n" "$*" >> "$HOME/swaymsg.log"; fi\n')
+        expected = [
+            'for_window [app_id="^swayshell-about$"] floating enable',
+            'for_window [app_id="^swayshell-maintenance(-[a-z-]+)?$"] floating enable',
+            'for_window [app_id="^swayshell-(task-manager|system-information)$"] floating enable',
+            'for_window [app_id="^swayshell-(maintenance-[a-z-]+|task-manager|system-information)$"] border csd',
+        ]
+        for _ in range(2):
+            result = self.cli("apply", "--if-missing")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            rules = self.sway_config.read_text().splitlines()
+            self.assertEqual(rules, ["# BEGIN swayshell (scripts/install.sh)", *expected,
+                                     "# END swayshell (scripts/install.sh)"])
+        self.assertEqual((self.home / "swaymsg.log").read_text().splitlines(), ["-q " + "; ".join(expected)] * 2)
+
     def test_files_sends_open_thispc_to_the_active_shell(self):
         self.executable("quickshell", 'printf "%s\\n" "$@" > "$HOME/qs.args"\n')
         result = self.cli("files")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.home / "qs.args").read_text().splitlines(), [
             "ipc", "-p", str(ROOT / "shell/shell.qml"), "call", "swayshell", "open", "thispc",
+        ])
+        self.assertFalse(self.state_path.exists())
+
+    def test_task_manager_sends_open_to_the_active_shell(self):
+        self.executable("quickshell", 'printf "%s\\n" "$@" > "$HOME/qs.args"\n')
+        result = self.cli("task-manager")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.home / "qs.args").read_text().splitlines(), [
+            "ipc", "-p", str(ROOT / "shell/shell.qml"), "call", "swayshell", "open", "task-manager",
+        ])
+        self.assertFalse(self.state_path.exists())
+
+    def test_super_release_bindings_send_startmenu_toggle_ipc(self):
+        config = (ROOT / "config/sway-base.conf").read_text().splitlines()
+        for key in ("Super_L", "Super_R"):
+            self.assertIn(f"bindsym --release {key} exec --no-startup-id ~/.local/bin/swayshellctl startmenu", config)
+        self.assertIn("bindsym $mod+Return exec $term", config)
+        self.executable("quickshell", 'printf "%s\\n" "$@" > "$HOME/qs.args"\n')
+        result = self.cli("startmenu")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.home / "qs.args").read_text().splitlines(), [
+            "ipc", "-p", str(ROOT / "shell/shell.qml"), "call", "swayshell", "toggleStartMenu",
         ])
         self.assertFalse(self.state_path.exists())
 
@@ -307,13 +380,17 @@ class InstallTests(unittest.TestCase):
                 installed = sway_config.read_bytes()
                 self.assertLess(installed.index(original), installed.index(b"# BEGIN swayshell"))
                 self.assertLess(installed.index(b"# BEGIN swayshell"), installed.index(include))
-                rule = b'for_window [app_id="^swayshell-maintenance$"] floating enable'
+                rule = b'for_window [app_id="^swayshell-maintenance(-[a-z-]+)?$"] floating enable'
                 self.assertEqual(installed.count(rule), 1)
                 self.assertLess(installed.index(b"# BEGIN swayshell"), installed.index(rule))
                 self.assertLess(installed.index(rule), installed.index(b"# END swayshell"))
                 files = b"bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshellctl files"
                 self.assertEqual(installed.count(files), 1)
                 self.assertLess(installed.index(files), installed.index(include))
+                task_manager = b"bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager"
+                self.assertEqual(installed.count(task_manager), 1)
+                self.assertLess(installed.index(files), installed.index(task_manager))
+                self.assertLess(installed.index(task_manager), installed.index(include))
                 self.assertLess(installed.index(include), installed.index(b"# END swayshell"))
                 keybindings.write_bytes(b"bindsym Mod4+y exec foot\n")
                 result = self.install()
@@ -352,6 +429,32 @@ class InstallTests(unittest.TestCase):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(generated, self.sway_config.read_bytes())
+
+    def test_autostart_preserves_the_users_task_manager_combination(self):
+        generated = b"bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager"
+        shortcut_file = self.sway_config.parent / "shortcuts"
+        shortcut_file.parent.mkdir(parents=True)
+        binding = b'bindsym --no-repeat "Shift+$control+Escape" exec custom-monitor\n'
+        shortcut_file.write_bytes(binding)
+        keybindings = self.config_home / "swayshell/keybindings.conf"
+        keybindings.parent.mkdir(parents=True)
+        for user_config, overrides in (
+            (b"bindsym Shift+Control+Escape exec custom-monitor\n", b""),
+            (b"set $control Ctrl\ninclude shortcuts\n", b""),
+            (b"# bindsym Control+Shift+Escape exec example\n", b"bindsym Ctrl+Shift+Escape exec custom-monitor\n"),
+        ):
+            with self.subTest(user_config=user_config):
+                self.sway_config.write_bytes(user_config)
+                keybindings.write_bytes(overrides)
+                for _ in range(2):
+                    result = self.install()
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    installed = self.sway_config.read_bytes()
+                    self.assertTrue(installed.startswith(user_config))
+                    self.assertNotIn(generated, installed)
+                    self.assertIn(b"swayshellctl files\n", installed)
+                self.assertEqual(keybindings.read_bytes(), overrides)
+        self.assertEqual(shortcut_file.read_bytes(), binding)
 
     def test_autostart_defaults_to_xdg_and_rejects_sway_command_separators(self):
         sway_config = self.config_home / "sway" / "config"
@@ -797,6 +900,45 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.sway_config.read_bytes(), original)
         self.assertTrue(palette.is_file())
 
+    def test_panel_blur_preserves_user_blur_radius(self):
+        blur_only = b"exec_always --no-startup-id swaymsg -q 'layer_effects swayshell-panel-glass blur enable'"
+        blur_with_radius = blur_only + b" && swaymsg -q 'blur_radius 8'"
+        included = self.sway_config.parent / "fx.conf"
+        included.parent.mkdir(parents=True, exist_ok=True)
+        included.write_bytes(b"blur_radius 6\n")
+        for user_config, expects_radius in (
+            (b"set $mod Mod4\n", True),
+            (b"# blur_radius 4\n", True),
+            (b"blur_radius 4\n", False),
+            (b"include fx.conf\n", False),
+            (b"exec_always swaymsg -q 'blur_radius 5'\n", False),
+        ):
+            with self.subTest(user_config=user_config):
+                self.sway_config.write_bytes(user_config)
+                result = self.install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                managed = self.sway_config.read_bytes().split(b"# BEGIN swayshell", 1)[1]
+                self.assertIn(blur_only, managed)
+                if expects_radius:
+                    self.assertIn(blur_with_radius, managed)
+                else:
+                    self.assertNotIn(b"blur_radius 8", managed)
+                result = self.cli("apply")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                managed_after = self.sway_config.read_bytes().split(b"# BEGIN swayshell", 1)[1]
+                self.assertEqual(blur_with_radius in managed_after, expects_radius)
+                self.assertIn(blur_only, managed_after)
+
+        # Adding blur_radius after installation makes apply drop the managed default.
+        self.sway_config.write_bytes(b"set $mod Mod4\n")
+        self.assertEqual(self.install().returncode, 0)
+        self.assertIn(blur_with_radius, self.sway_config.read_bytes())
+        self.sway_config.write_bytes(b"blur_radius 3\n" + self.sway_config.read_bytes())
+        self.assertEqual(self.cli("apply").returncode, 0)
+        managed = self.sway_config.read_bytes().split(b"# BEGIN swayshell", 1)[1]
+        self.assertIn(blur_only, managed)
+        self.assertNotIn(b"blur_radius 8", managed)
+
     def test_warns_about_direct_bar_execs_and_leaves_them_intact(self):
         original = (b'exec --no-startup-id "/usr/bin/waybar" -l error\n'
                     b'exec_always TEST_MODE=1 /usr/bin/swaybar&\n'
@@ -828,9 +970,18 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             if "--dry-run" not in flags:
                 self.assertIn("Waybar sigue en ejecución", result.stderr)
-            if flags:
+            if flags == ("--dry-run",):
                 self.assertFalse(swaymsg_log.exists())
-        self.assertEqual(swaymsg_log.read_text().splitlines(), ["reload"])
+            elif flags == ("--no-reload",):
+                calls = swaymsg_log.read_text().splitlines() if swaymsg_log.exists() else []
+                self.assertNotIn("reload", calls)
+        calls = swaymsg_log.read_text().splitlines()
+        self.assertEqual([line for line in calls if line == "reload"], ["reload"])
+        for line in calls:
+            self.assertTrue(
+                line == "reload" or line.startswith("-q for_window ") or line == "-r -t get_version",
+                line,
+            )
         self.assertFalse((self.home / "pkill-called").exists())
 
     def test_incomplete_sway_block_aborts_before_writing(self):
@@ -875,10 +1026,13 @@ class InstallTests(unittest.TestCase):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
         prefix = "exec --no-startup-id "
-        command, = (line.removeprefix(prefix) for line in self.sway_config.read_text().splitlines()
-                    if line.startswith(prefix))
+        commands = [line.removeprefix(prefix) for line in self.sway_config.read_text().splitlines()
+                    if line.startswith(prefix)]
+        self.assertEqual(len(commands), 2)
+        self.assertTrue(commands[0].startswith("systemctl --user import-environment"))
+        self.assertEqual(commands[1], "~/.local/bin/swayshellctl exe-saves-startup")
         script = self.home / "autostart"
-        script.write_text("#!/bin/sh\n" + command + "\n", encoding="utf-8")
+        script.write_text("#!/bin/sh\n" + "\n".join(commands) + "\n", encoding="utf-8")
         script.chmod(0o700)
         (self.home / "reset-fails").touch()
         self.env.update(WAYLAND_DISPLAY="wayland-test", SWAYSOCK="/fake/sway.sock")
@@ -886,6 +1040,7 @@ class InstallTests(unittest.TestCase):
 
         result = self.run_command(script)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.state_home / "swayshell/exe-saves").exists())
         self.assertEqual(self.log.read_text().splitlines(), [
             "--user import-environment WAYLAND_DISPLAY SWAYSOCK",
             "--user reset-failed swayshell.service",
@@ -1027,3 +1182,57 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(config.read_bytes(), b"{}\n")
         self.assertEqual(self.state_path.read_bytes(), b'{"revision": "old"}\n')
         self.assertIs(signal.getsignal(signal.SIGINT), old_handler)
+
+    @staticmethod
+    def package_maps():
+        text = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        bodies = [body for body in re.findall(r"packages=\((.*?)\)\n", text, re.S) if body]
+        return [dict(re.findall(r"\[([\w-]+)\]=([\w+.-]+)", body)) for body in bodies]
+
+    # Maintainer tools that never run on the user's session, so they need no package on the installer maps.
+    DEVELOPMENT_ONLY = frozenset(("scripts/bundle-icons.py",))
+
+    @classmethod
+    def used_executables(cls):
+        found = set()
+        absolute = re.compile(r"[\"'](?:/usr)?/s?bin/([A-Za-z0-9_.+-]+)[\"']")
+        named = re.compile(r"\b(?:which|executable)\(\"([a-z][a-z0-9_.+-]+)\"")
+        for directory in ("shell", "lib", "bin", "scripts"):
+            for path in (ROOT / directory).rglob("*"):
+                if not path.is_file() or path.suffix in {".pyc", ".svg", ".png", ".json"}:
+                    continue
+                if path.relative_to(ROOT).as_posix() in cls.DEVELOPMENT_ONLY:
+                    continue
+                try:
+                    text = path.read_text(encoding="utf-8")
+                except UnicodeDecodeError:
+                    continue
+                found.update(absolute.findall(text))
+                found.update(named.findall(text))
+        return found
+
+    def test_every_executable_used_by_the_shell_has_a_package_on_both_distributions(self):
+        maps = self.package_maps()
+        self.assertEqual(len(maps), 2)
+        used = self.used_executables()
+        self.assertIn("qrencode", used)
+        self.assertIn("wl-copy", used)
+        for name in sorted(used - BASE_SYSTEM - CATALOG_MANAGED):
+            key = PACKAGE_KEY.get(name, name)
+            for package_map in maps:
+                with self.subTest(executable=name):
+                    self.assertIn(key, package_map, "no package for " + name)
+
+    def test_missing_shell_tools_are_offered_with_a_visible_command_and_never_installed_silently(self):
+        for name in ("bash", "python3", "dirname"):
+            (self.tools / name).symlink_to(shutil.which(name))
+        self.env["PATH"] = str(self.tools)
+        self.executable("git", "exit 0\n")
+        self.write_sway_config(b"set $mod Mod4\n")
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name in ("qrencode + wl-clipboard", "NetworkManager + curl + iputils", "pciutils",
+                     "fwupd", "power-profiles-daemon", "brightnessctl", "polkit + udev"):
+            self.assertIn(name + " (opcional)", result.stderr)
+        self.assertFalse(self.log.exists())
+        self.assertFalse(self.cli_link.exists())

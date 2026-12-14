@@ -50,8 +50,87 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("power", runtime["modules"])
         self.assertEqual(runtime["layout"]["left"][0], ["power"])
 
+    @unittest.skipUnless(QS, "Quickshell requerido")
+    def test_ipc_toggles_startmenu_using_the_existing_panel_request(self):
+        source = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
+        handler = source[source.index("    IpcHandler {"):source.index("    PanelHost {")]
+        handler = handler.replace("    IpcHandler {", "    IpcHandler {\n        id: ipc", 1)
+        probe = """
+import QtQuick
+import Quickshell
+import Quickshell.Io
+
+ShellRoot {
+    id: root
+    property string loadedRevision: ""
+    signal panelRequested(string moduleId, string output)
+    onPanelRequested: (moduleId, output) => {
+        if (output !== Quickshell.screens[0].name)
+            throw new Error("Wrong output: " + output);
+        panelHost.entry = {id: moduleId};
+    }
+    QtObject { id: workspaceService; property string focusedOutput: "" }
+    QtObject { id: sessionLockScreen; property bool locked: false }
+    QtObject {
+        id: panelHost
+        property var entry: ({id: "clock"})
+        readonly property bool isOpen: entry !== null
+        function close() { entry = null; }
+    }
+    HANDLER
+    Timer {
+        interval: 0; running: true
+        onTriggered: {
+            ipc.toggleStartMenu();
+            const opened = panelHost.entry?.id === "startmenu";
+            ipc.toggleStartMenu();
+            const closed = !panelHost.isOpen;
+            sessionLockScreen.locked = true;
+            ipc.toggleStartMenu();
+            console.log("STARTMENU_TOGGLE", opened, closed, panelHost.isOpen);
+            Qt.quit();
+        }
+    }
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "shell.qml"
+            config.write_text(probe.replace("HANDLER", handler), encoding="utf-8")
+            env = {**os.environ, "XDG_RUNTIME_DIR": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic"}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved Quickshell and local, fixed QML fixture
+                [QS, "-p", str(config), "--no-color"], capture_output=True, text=True, timeout=10,
+                env=env,
+            )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("STARTMENU_TOGGLE true true false", result.stdout + result.stderr)
+
 
 class ProportionTests(unittest.TestCase):
+    def test_wallpaper_thumbnails_use_only_backend_file_urls(self):
+        source = (MODULE / "Panel.qml").read_text(encoding="utf-8")
+        self.assertIn('wallpaperRow("wallpaper-image-" + index,', source)
+        self.assertIn('wallpaperRow("wallpaper-current",', source)
+        self.assertIn("Resolved.localQml(image.url)", source)
+        self.assertIn("iconNames: [image.url]", source)
+        self.assertIn("iconThumbnail: !!entry.thumbnail", source)
+        self.assertIn('"✓ " + I18n.t("wallpaper.current")', source)
+
+    def test_wallpaper_file_picker_and_text_share_the_apply_path(self):
+        source = (MODULE / "Panel.qml").read_text(encoding="utf-8")
+        self.assertIn("import QtQuick.Dialogs", source)
+        self.assertIn("fileMode: FileDialog.OpenFile", source)
+        self.assertIn("*.png *.jpg *.jpeg *.webp *.bmp", source)
+        self.assertIn("StandardPaths.LocateDirectory", source)
+        self.assertIn("StandardPaths.HomeLocation", source)
+        self.assertIn("decodeURIComponent", source)
+        self.assertIn('activate({id: "wallpaper-apply", page: "wallpaper-file", path})', source)
+        self.assertIn("entry.path ?? search.text", source)
+        self.assertIn("onRejected: panel.finishWallpaperPicker()", source)
+        host = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
+        self.assertIn("visible: host.isOpen && !host.externalDialogOpen", host)
+
     def test_menu_sizes_come_from_named_theme_proportions(self):
         sources = "".join((ROOT / path).read_text(encoding="utf-8") for path in (
             "shell/modules/startmenu/Panel.qml", "shell/ui/ListRow.qml", "shell/ui/ConfirmationButtons.qml"))
@@ -63,8 +142,27 @@ class ProportionTests(unittest.TestCase):
             with self.subTest(member=member):
                 self.assertIn(f"Theme.{member}", sources)
                 self.assertRegex(theme, rf"readonly property \w+ {member}:")
+        panel_source = (ROOT / "shell/modules/startmenu/Panel.qml").read_text(encoding="utf-8")
+        self.assertNotRegex(panel_source, r"\bImage\s*\{")
+        for removed in ("wallpaperGridColumns", "wallpaperPreviewHeight", "wallpaperTilePreviewHeight",
+                        "wallpaperTileHeight"):
+            with self.subTest(removed=removed):
+                self.assertNotIn(removed, panel_source)
+                self.assertNotIn(removed, theme)
         # Other panels keep the shared 28 px row; the menu rows must not change it.
         self.assertRegex(theme, r"readonly property int rowHeight: 28\b")
+
+    def test_update_tools_entry_uses_dedicated_tools_glyph(self):
+        panel_source = (MODULE / "Panel.qml").read_text(encoding="utf-8")
+        icons_source = (ROOT / "shell/core/Icons.qml").read_text(encoding="utf-8")
+        self.assertIn('item("update-mise", "startmenu.update_mise", "tools",', panel_source)
+        self.assertNotIn('webIcon("update-mise")', panel_source)
+        icons_source = (ROOT / "shell/core/Icons.qml").read_text(encoding="utf-8")
+        self.assertIn(r'"tools": "⚒\uFE0E"', icons_source)
+        self.assertIn('item("task-manager", "startmenu.task_manager", "cpu",', panel_source)
+        self.assertNotIn('"btop.desktop"', panel_source)
+        self.assertNotIn('update: "development"', panel_source)
+        self.assertEqual(icons_source.count('"tools":'), 2)
 
 
 class LaunchTests(unittest.TestCase):
@@ -302,10 +400,9 @@ class DesktopEntryTests(unittest.TestCase):
             "from pathlib import Path\n"
             "name = sys.argv[-2]\n"
             "if name == 'install-component': name = sys.argv[-1]\n"
+            "if sys.argv[-3] == 'terminal': name = 'cleanup'\n"
             "args = sys.argv[sys.argv.index('--') + 1:]\n"
             "if args[0] == '/usr/bin/thunar': name = 'files'\n"
-            "elif args[:5] == ['/usr/bin/foot', '-a', 'swayshell-maintenance', '--', '/bin/sh']:\n"
-            "    name = 'task-manager'\n"
             f"(Path({str(self.root)!r}) / (name + '.args.json')).write_text(json.dumps(sys.argv[1:]))\n",
             encoding="utf-8",
         )
@@ -333,8 +430,16 @@ class DesktopEntryTests(unittest.TestCase):
             "import json, sys, time\n"
             "from pathlib import Path\n"
             "saved = Path(__file__).with_name('saved.json')\n"
+            "saved_layout = Path(__file__).with_name('bar-layout.json')\n"
+            "layout = json.loads(saved_layout.read_text()) if saved_layout.exists() else {\n"
+            "    'left': [['workspaces']], 'center-left': [], 'center': [['clock']], 'center-right': [], 'right': []}\n"
             "if sys.argv[1:] == ['list', '--settings']:\n"
-            "    print(json.dumps({'modules': [{'id': 'clock', 'name': 'Reloj', 'enabled': not saved.exists()}]}))\n"
+            "    print(json.dumps({'barLayout': layout, 'modules': [\n"
+            "        {'id': 'clock', 'name': 'Reloj', 'enabled': not saved.exists()},\n"
+            "        {'id': 'workspaces', 'name': 'Espacios de trabajo', 'enabled': True, 'status': 'active'}]}))\n"
+            "elif len(sys.argv) == 4 and sys.argv[1] == 'bar-layout':\n"
+            "    assert json.loads(sys.argv[2]) == layout\n"
+            "    saved_layout.write_text(sys.argv[3])\n"
             "elif sys.argv[1:] == ['apply', '--disable', 'clock']:\n"
             "    time.sleep(0.2)\n"
             "    saved.write_text(json.dumps(sys.argv[1:]))\n",
@@ -354,19 +459,38 @@ class DesktopEntryTests(unittest.TestCase):
             "native_packages": True, "native_installer": True, "aur_supported": False,
             "flatpak": False, "web_browser": False, "btop": False, "distribution": "fedora",
             "aur": False, "flathub": False, "lutris": False, "thunar": True, "files_launch": True,
+            "heroic": {"id": "com.heroicgameslauncher.hgl", "icon": ""},
+            "localsend": {"id": "org.localsend.localsend_app", "icon": ""},
+            "roblox": {"id": "org.vinegarhq.Sober", "icon": ""},
             "ai": {"antigravity": "", "claude": "installed", "grok": "", "codex": "", "hermes": "",
-                   "chatgpt": ""},
+                   "chatgpt": "", "opencode": "", "pi": ""},
+            "removals": {"packages": True, "user_packages": True, "messaging": ["telegram", "whatsapp"],
+                         "ai": ["pi"]},
             "gpus": ["AMD Radeon"], "zones": ["America/Mexico_City", "Europe/Madrid", "UTC"],
         })
         flatpak_apps = json.dumps([{"ref": "app/org.example.Viewer/x86_64/stable",
                                    "name": "Example Viewer", "summary": "Open example files"}])
+        native_apps = json.dumps([{"ref": "example", "name": "example"}])
         (menu / "maintenance.py").write_text(
-            f"import sys\nprint({flatpak_apps!r} if sys.argv[1:] == ['flatpak-apps'] else {capabilities!r})\n",
+            f"import sys\nprint(dict(zip(('flatpak-apps', 'native-packages'), ({flatpak_apps!r}, {native_apps!r})))"
+            f".get(sys.argv[1], {capabilities!r}))\n",
+            encoding="utf-8",
+        )
+        cleanup_listing = json.dumps({"rows": [{"id": "tmp", "size": 4096}, {"id": "cache", "size": 0}],
+                                      "folders": [{"name": "large", "size": 104857600, "marked": False, "cost": "rebuild"},
+                                                  {"name": "small", "size": 4096, "marked": False, "cost": "thumbnails"}],
+                                      "large": 104857600})
+        (menu / "cleanup.py").write_text(
+            "import json, sys\n"
+            f"if sys.argv[1:] == ['list']: print({cleanup_listing!r})\n"
+            "elif sys.argv[1:] == ['mark', 'small', 'on']: print(json.dumps(['small']))\n"
+            "else: raise SystemExit(1)\n",
             encoding="utf-8",
         )
         # Offscreen Qt lacks layer shell. Replace just the backdrop window and
         # keep the real panel geometry, forwarding, loader and dismissal logic.
         host = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
+        host = host[:host.rindex("    PanelWindow {")] + "}\n"
         host = host.replace("import Quickshell.Wayland", "import QtTest\nimport qs.core")
         host = host.replace("PanelWindow {", "FloatingWindow {")
         start = host.index("        anchors { top:")
@@ -387,12 +511,24 @@ class DesktopEntryTests(unittest.TestCase):
         panel.write_text(panel.read_text(encoding="utf-8").replace(
             'objectName: "menuSearch"', 'objectName: "menuSearch"\n                property string preeditText: ""',
         ).replace(
-            "    id: panel", "    id: panel\n    property alias testMaintenance: maintenance",
+            "    id: panel", "    id: panel\n    property alias testMaintenance: maintenance\n"
+            "    property alias testWallpaperDialog: wallpaperFileDialog",
             1,
         ), encoding="utf-8")
+        images_dir = self.root / "images"
+        images_dir.mkdir()
+        maple_image = images_dir / "Maple.png"
+        ocean_image = images_dir / "Ocean.png"
+        picked_image = images_dir / "Paisaje ñ #1%.png"
+        for image in (maple_image, ocean_image, picked_image):
+            shutil.copyfile(ROOT / "assets/wallpapers/swayshell-maple-1.png", image)
         (session / "shell.qml").write_text(
             QML_PROBE.replace("WIDGET_URL", json.dumps((menu / "Widget.qml").as_uri()))
-            .replace("PANEL_URL", json.dumps((menu / "Panel.qml").as_uri())),
+            .replace("PANEL_URL", json.dumps((menu / "Panel.qml").as_uri()))
+            .replace("MAPLE_PATH", json.dumps(str(maple_image)))
+            .replace("OCEAN_PATH", json.dumps(str(ocean_image)))
+            .replace("PICKED_URL", json.dumps(picked_image.as_uri()))
+            .replace("PICKED_PATH", json.dumps(str(picked_image))),
             encoding="utf-8",
         )
         environment = {
@@ -406,14 +542,21 @@ class DesktopEntryTests(unittest.TestCase):
         try:
             result = subprocess.run(  # noqa: S603 - resolved Quickshell and local, fixed QML fixture
                 [QS, "-p", str(session / "shell.qml"), "--no-color"],
-                env=environment, text=True, capture_output=True, timeout=12,
+                env=environment, text=True, capture_output=True, timeout=15,
             )
         except subprocess.TimeoutExpired as error:
             self.fail(f"Start menu probe timed out\n{error.stdout!r}\n{error.stderr!r}")
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
         self.assertIn("STARTMENU_PASSED lock,suspend,hibernate,logout,reboot,poweroff true", output)
+        cleanup = json.loads((self.root / "cleanup.args.json").read_text(encoding="utf-8"))
+        self.assertIn("swayshell-maintenance-cleanup", cleanup)
+        self.assertIn("--expand-environment=no", cleanup)
+        self.assertEqual(cleanup[-3:], ["terminal", "en", "cache"])
         self.assertEqual(json.loads(cli.with_name("saved.json").read_text()), ["apply", "--disable", "clock"])
+        self.assertEqual(json.loads(cli.with_name("bar-layout.json").read_text()), {
+            "left": [["workspaces"]], "center-left": [], "center": [["clock"]], "center-right": [], "right": [],
+        })
         self.assertIn("No se pudo abrir la aplicación.", output)
         for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
             self.assertNotIn(error, output)
@@ -425,37 +568,67 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertFalse(marker.exists())
         for action in ("install-web-apps", "install-flatpak", "install-messaging", "remove-flatpak", "remove-messaging"):
             self.assertFalse((self.root / f"{action}.args.json").exists(), action)
-        for action, value in (("timezone", "America/Mexico_City"), ("install-packages", ""), ("remove-user-packages", ""),
-                              ("steam", ""), ("shell-update", ""), ("add-flathub", ""),
-                              ("install-flatpak-app", "app/org.example.Viewer/x86_64/stable")):
+        for action, value, title, entrypoint in (
+            ("timezone", "America/Mexico_City", "Time zone", "run"),
+            ("install-package", "example", "Install · Packages", "run"),
+            ("remove-user-packages", "", "Remove · Installed by you", "run"),
+            ("steam", "", "Steam", "run"),
+            ("shell-update", "", "Update swayshell", "run"),
+            ("add-flathub", "", "Add Flathub", "run"),
+            ("install-flatpak-app", "app/org.example.Viewer/x86_64/stable", "Install · Flatpak", "run"),
+            ("heroic", "", "Install · Flatpak", "run-floating"),
+            ("localsend", "", "Install · LocalSend", "run-floating"),
+            ("remove-localsend", "", "Remove · LocalSend", "run-floating"),
+            ("remove-game", "heroic", "Remove · Gaming", "run-floating"),
+            ("xbox-cloud-gaming", "", "Xbox Cloud Gaming", "run-floating"),
+            ("roblox", "", "Roblox (Sober)", "run-floating"),
+            ("install-ai", "antigravity", "Install · AI", "run-floating"),
+            ("remove-ai", "pi", "Remove · AI", "run-floating"),
+            ("install-mise", "", "Install · mise", "run-floating"),
+            ("update-mise", "", "Update · Tools", "run-floating"),
+        ):
             arguments = json.loads((self.root / f"{action}.args.json").read_text(encoding="utf-8"))
             self.assertIn("--expand-environment=no", arguments)
             self.assertIn(f"--setenv=XDG_CONFIG_HOME={self.root}", arguments)
             self.assertIn(f"--setenv=XDG_DATA_HOME={data_home}", arguments)
-            self.assertEqual(arguments[arguments.index("--") + 1:], [
-                "/usr/bin/foot", "-a", "swayshell-maintenance", "/usr/bin/python3", "-B",
-                str(menu / "maintenance.py"), "run", "en", action, value,
+            command = arguments[arguments.index("--") + 1:]
+            self.assertEqual(command[:5], ["/usr/bin/foot", "-a", f"swayshell-maintenance-{action}", "-T", title])
+            self.assertIn("locked-title=yes", command)
+            self.assertEqual(command[command.index("--") + 1:], [
+                "/usr/bin/python3", "-B", str(menu / "maintenance.py"), entrypoint, "en", action, value,
             ])
-        arguments = json.loads((self.root / "install-ai.args.json").read_text())
-        self.assertEqual(arguments[arguments.index("--") + 1:], [
-            "/usr/bin/foot", "-a", "swayshell-maintenance", "/usr/bin/python3", "-B",
-            str(menu / "maintenance.py"), "run-floating", "en", "install-ai", "antigravity",
-        ])
         arguments = json.loads((self.root / "system-information.args.json").read_text())
+        information = arguments[arguments.index("--") + 1:]
+        self.assertEqual(information[:5], [
+            "/usr/bin/foot", "-a", "swayshell-system-information", "-T", "System information",
+        ])
+        self.assertIn("locked-title=yes", information)
+        self.assertIn("120x30", information)
+        self.assertIn("--hold", information)
         self.assertEqual(arguments[-4:-1], ["run", "en", "system-information"])
         palette = json.loads(arguments[-1])
         self.assertEqual(set(palette), {"accent", "text", "muted"})
         for color in palette.values():
             self.assertRegex(color, r"^#[0-9a-fA-F]{6}$")
         self.assertEqual(palette["muted"], "#000000")
+        self.assertIn(f"colors-dark.foreground={palette['text'][1:]}", information)
+        self.assertIn("colors-dark.background=f8fafc", information)
+        self.assertIn(f"colors-dark.bright0={palette['muted'][1:]}", information)
         arguments = json.loads((self.root / "files.args.json").read_text())
         self.assertEqual(arguments[arguments.index("--") + 1:], ["/usr/bin/thunar", "computer:///"])
         arguments = json.loads((self.root / "task-manager.args.json").read_text())
         command = arguments[arguments.index("--") + 1:]
-        self.assertEqual(command[:-1],
-                         ["/usr/bin/foot", "-a", "swayshell-maintenance", "--", "/bin/sh", "-c"])
-        self.assertIn("exec btop", command[-1])
-        self.assertTrue(command[-1].endswith("exec top"))
+        self.assertEqual(command[:5], ["/usr/bin/foot", "-a", "swayshell-task-manager", "-T", "Task Manager"])
+        self.assertEqual(command[command.index("--") + 1:-1], [
+            "/usr/bin/python3", "-B", str(menu / "maintenance.py"), "run", "en", "task-manager",
+        ])
+        task_palette = json.loads(command[-1])
+        self.assertEqual(task_palette["base"], "#f8fafc")
+        for key, option in (("text", "foreground"), ("muted", "bright0"), ("accent", "selection-background")):
+            self.assertIn(f"colors-dark.{option}={task_palette[key][1:]}", command)
+        self.assertTrue(any(option.startswith("colors-dark.alpha=") for option in command))
+        self.assertIn("locked-title=yes", command)
+        self.assertIn("JetBrainsMono Nerd Font:pixelsize=13", command)
 
 
 QML_PROBE = """
@@ -481,6 +654,100 @@ ShellRoot {
         const search = findButton(panel, "menuSearch", "objectName");
         const pos = search.mapToItem(panel, 0, 0);
         return [pos.x, pos.y, search.width, search.height].join(",");
+    }
+
+    function checkSubmenuSearch(panel) {
+        const search = findButton(panel, "menuSearch", "objectName");
+        const list = findButton(panel, "menuList", "objectName");
+        const geometry = searchGeometry(panel);
+        const height = panel.height;
+        panel.setPage("development");
+        require(panel.fetchedIconGroups.development,
+            "Opening Development directly must request the favicon group for mise");
+        host.press(Qt.Key_Backspace);
+        require(panel.page === "install" && panel.visibleEntries[list.currentIndex]?.id === "development",
+            "Backspace in Development must return to Install with Development selected");
+        panel.setPage("install");
+        const installTitle = findButton(panel, "Instalar", "text");
+        require(installTitle?.visible && installTitle.color === Theme.muted && !search.cursorVisible,
+            "Install must show its themed title in the idle header");
+        panel.setPage("remove-messaging");
+        const title = findButton(panel, "Mensajería", "text");
+        require(title?.visible && searchGeometry(panel) === geometry && panel.height === height,
+            "The nested submenu must show its own title in the same header");
+        host.press(Qt.Key_Space);
+        require(!panel.filtering && title.visible && panel.visibleEntries.some(entry => entry.id === "telegram"),
+            "Whitespace must keep the submenu entries visible");
+        search.clear();
+
+        host.press(Qt.Key_T);
+        require(search.text === "t" && search.cursorVisible && !title.visible && panel.filtering,
+            "The first printable key must switch the header to search");
+        for (const key of [Qt.Key_E, Qt.Key_L, Qt.Key_E, Qt.Key_G, Qt.Key_R, Qt.Key_A, Qt.Key_M])
+            host.press(key);
+        const installMatch = panel.visibleEntries.findIndex(entry => entry.page === "install-messaging");
+        const removeMatch = panel.visibleEntries.findIndex(entry => entry.page === "remove-messaging");
+        require(installMatch >= 0 && removeMatch >= 0, "Search must find Telegram in both branches");
+        list.forceLayout();
+        const row = findButton(list.itemAtIndex(installMatch), "telegram", "objectName");
+        const label = findButton(row, "Telegram", "text");
+        const path = findButton(row, "Instalar › Mensajería", "text");
+        require(path?.visible && path.font.pixelSize < label.font.pixelSize && path.y >= label.y + label.height,
+            "The result must show its original path below its label");
+        host.press(Qt.Key_Down);
+        require(list.currentIndex === 1, "Down must select the next global result");
+        host.press(Qt.Key_Up);
+        require(list.currentIndex === 0, "Up must select the previous global result");
+        host.press(Qt.Key_Escape);
+        require(panel.page === "remove-messaging" && title.visible && !search.text && !search.cursorVisible,
+            "Escape must restore the nested submenu and its title");
+
+        host.press(Qt.Key_T);
+        host.press(Qt.Key_E);
+        host.press(Qt.Key_Backspace);
+        require(search.text === "t" && panel.filtering, "Backspace must keep a nonempty search active");
+        host.press(Qt.Key_Backspace);
+        require(panel.page === "remove-messaging" && title.visible && !panel.filtering,
+            "Deleting the last character must restore the nested submenu");
+        host.press(Qt.Key_Backspace);
+        require(panel.page === "remove", "Backspace in the restored submenu must go to its parent");
+
+        panel.setPage("shortcuts");
+        require(findButton(panel, "Atajos", "text")?.visible, "Shortcuts must show its title");
+        host.press(Qt.Key_Space);
+        require(panel.showingShortcuts && !search.text, "Pressing space in shortcuts must keep their focus");
+        search.text = " ";
+        require(panel.showingShortcuts && !panel.filtering, "Whitespace must keep the shortcuts visible");
+        search.clear();
+        for (const key of [Qt.Key_E, Qt.Key_N, Qt.Key_E, Qt.Key_R, Qt.Key_G])
+            host.press(key);
+        list.forceLayout();
+        require(search.text === "energ" && panel.visibleEntries[0]?.id === "energy"
+            && findButton(list.currentItem, "Menú principal", "text")?.visible,
+            "Typing in Shortcuts must search the menu and show the path of a top-level result");
+        host.press(Qt.Key_Escape);
+        require(panel.page === "shortcuts" && findButton(panel, "Atajos", "text")?.visible,
+            "Escape must return to the Shortcuts submenu");
+        for (const key of [Qt.Key_E, Qt.Key_N, Qt.Key_E, Qt.Key_R, Qt.Key_G])
+            host.press(key);
+        host.press(Qt.Key_Return);
+        require(panel.page === "energy" && !search.text, "Enter must open the selected global result");
+
+        panel.setPage("groups");
+        require(!search.enabled && !list.visible && findButton(panel, "newGroup-center", "objectName")?.visible,
+            "Groups must open the click editor instead of accepting text");
+
+        for (const [page, placeholder] of [["wallpaper-file", "Ruta de la imagen"], ["wallpaper-color", "#RRGGBB"]]) {
+            panel.setPage(page);
+            require(findButton(panel, placeholder, "text")?.visible && search.cursorVisible,
+                "Wallpaper input must show its own placeholder and cursor: " + page);
+            require(!panel.statusMessage, "Wallpaper input must open without a footer: " + page);
+            search.text = "telegram";
+            const actions = page === "wallpaper-file" ? "wallpaper-apply,wallpaper-browse" : "wallpaper-apply";
+            require(panel.visibleEntries.map(entry => entry.id).join(",") === actions,
+                "Wallpaper input must show its apply action and allow reopening the file picker: " + page);
+        }
+        panel.setPage("root");
     }
 
     function selectedVisible(list) {
@@ -550,7 +817,14 @@ ShellRoot {
         function save(key, value) {
             writes.push(key + ":" + value);
             if (key === "panelMode") Theme.panelMode = value;
-            else Theme.accentChoice = value;
+            else if (key === "accent") Theme.accentChoice = value;
+            else if (key === "panels.background.mode") Theme.panelBackgroundMode = value;
+            else if (key === "panels.background.transparency")
+                Theme.panelTransparency = value === "auto" ? value : Number(value);
+            else if (key === "background.transparency")
+                Theme.background = Object.assign({}, Theme.background, {
+                    transparency: value === "auto" ? value : Number(value)
+                });
         }
     }
 
@@ -565,14 +839,37 @@ ShellRoot {
         property string lockReason: ""
         property var executions: []
         property QtObject wallpapers: QtObject {
+            id: wallpaperFixture
             property bool running: false
             property bool loading: false
             property string messageKey: ""
-            property var images: [{name: "Maple.png", path: "/images/Maple.png"}]
+            property var images: [
+                {name: "Maple.png", path: MAPLE_PATH, url: "file://" + MAPLE_PATH, aliases: [MAPLE_PATH + ".copy"]},
+                {name: "Ocean.png", path: OCEAN_PATH, url: "file://" + OCEAN_PATH}
+            ]
+            readonly property var current: catalogWallpapers.current
+            property WallpaperService catalogSource: WallpaperService {
+                id: catalogWallpapers
+                images: wallpaperFixture.images
+                configuredCurrent: wallpaperFixture.configuredCurrent
+            }
+            property var configuredCurrent: ({
+                desktop: {mode: "fill", path: MAPLE_PATH + ".copy", color: ""},
+                lock: {mode: "solid", path: "", color: "#335577"}
+            })
             property var calls: []
             function refresh() {}
             function run(action, args) {
                 calls.push([action, ...args]);
+                if (action === "apply") {
+                    const state = args[1] === "solid"
+                        ? {mode: "solid", path: "", color: args[2] || "#181825"}
+                        : {mode: args[1], path: args[2], color: ""};
+                    configuredCurrent = {
+                        desktop: args[0] === "lock" ? current.desktop : state,
+                        lock: args[0] === "desktop" ? current.lock : state
+                    };
+                }
                 messageKey = action === "restore" ? "wallpaper.restored" : "wallpaper.saved";
             }
         }
@@ -601,12 +898,28 @@ ShellRoot {
             onPanelRequested: host.toggle(entry, screen, 220, 30, false)
         }
     }
+    QtObject {
+        id: firewall
+        property int opened: 0
+        property var lastScreen: null
+        function openOn(targetScreen) {
+            opened++;
+            lastScreen = targetScreen;
+        }
+    }
+    QtObject {
+        id: exeSaves
+        property var lastScreen: null
+        function openOn(targetScreen) { lastScreen = targetScreen; }
+    }
     ConfigurationWriterService { id: settingsWriter }
     ConfigurationWriterService { id: appearanceProbe }
+    PackageWindow { id: catalog; firewall: firewall }
     TextMetrics { id: fallbackGlyph; font.family: Icons.iconFont; font.pixelSize: 24 }
     ProbeHost {
         id: host
-        services: ({power: power, appearance: appearance, settingsWriter: settingsWriter})
+        services: ({power: power, appearance: appearance, settingsWriter: settingsWriter, firewall: firewall,
+            packages: catalog, exeSaves: exeSaves})
     }
 
     Timer {
@@ -640,32 +953,38 @@ ShellRoot {
 
         function verify() {
             const panel = host.panelItem;
-            if (++ticks > 230)
-                throw new Error("timed out");
+            if (++ticks > 285)
+                throw new Error("timed out, menu " + host.isOpen + ", catalog " + catalog.visible
+                    + " (" + catalog.catalog + ", " + catalog.entries.length + " entries, " + catalog.message + ")");
             if (phase === 0 && widget.contractValid && widget.widget.tooltip === "Menú de inicio") {
                 widget.widget.togglePanel();
                 phase++;
             } else if (phase === 1 && host.isOpen && panel.pages.apps.length === 4 && panel.pages.modules.length) {
                 root.require(panel.categories.map(entry => entry.id).join(",") ===
                     "apps,install,remove,gaming,update,appearance,modules,system,energy", "wrong Spanish root order");
-                root.require(panel.pages.system.map(entry => entry.id).join(",") === "task-manager,system-information,shortcuts,defaults",
-                    "System must contain Task Manager, Information, Shortcuts and Default Applications");
+                root.require(panel.pages.system.map(entry => entry.id).join(",") ===
+                    "task-manager,system-information,cleanup,shortcuts,defaults,firewall,exe-saves",
+                    "wrong Spanish System order");
+                root.require(panel.pages.system.find(entry => entry.id === "cleanup")?.label === "Limpieza"
+                    && panel.pages.system.find(entry => entry.id === "exe-saves")?.label === "Guardados de .exe",
+                    "System must include the localized labels for Cleanup and EXE saves");
                 root.require(panel.categories.find(entry => entry.id === "gaming").icon === "gamepad"
                     && Icons.glyph("gamepad"), "Gaming lacks its gamepad icon");
-                const entries = panel.categories.concat(panel.pages.install, panel.pages.system);
+                const entries = panel.categories.concat(panel.pages.install, panel.pages.system, panel.pages.update);
                 for (const [entry, icon] of Object.entries({install: "download", remove: "trash",
                     "install-packages": "package", "install-web-apps": "web", "install-flatpak": "flatpak",
-                    "install-messaging": "chat", "task-manager": "cpu"})) {
+                    "install-messaging": "chat", "task-manager": "cpu", "firewall": "firewall", "exe-saves": "package",
+                    "update-mise": "tools"})) {
                     root.require(entries.find(row => row.id === entry)?.icon === icon && Icons.nerd[icon] && Icons.unicode[icon],
                         entry + " lacks its dedicated icon");
                 }
                 for (const family of [Icons.nerd, Icons.unicode]) {
-                    const set = ["download", "trash", "package", "web", "flatpak", "chat", "aur", "shell-update"];
+                    const set = ["download", "trash", "package", "web", "flatpak", "chat", "aur", "shell-update", "tools"];
                     root.require(new Set(set.map(id => family[id]).filter(Boolean)).size === set.length,
                         "maintenance glyphs are missing or shared");
                 }
                 Theme.iconSet = "unicode";
-                for (const icon of ["download", "trash", "package", "web", "flatpak", "chat", "aur", "shell-update"]) {
+                for (const icon of ["download", "trash", "package", "web", "flatpak", "chat", "aur", "shell-update", "tools"]) {
                     fallbackGlyph.text = Icons.glyph(icon);
                     root.require(fallbackGlyph.tightBoundingRect.width > 0, "Unicode glyph has no painted bounds: " + icon);
                 }
@@ -680,6 +999,15 @@ ShellRoot {
                 const searchGeometry = root.searchGeometry(panel);
                 root.require(normalHeight <= panel.screen.height * Theme.menuMaxHeightRatio, "root menu is too tall");
                 const list = root.findButton(panel, "menuList", "objectName");
+                panel.setPage("defaults");
+                list.forceLayout();
+                for (const [role, glyph] of Object.entries({browser: "web", files: "folder", terminal: "terminal",
+                    editor: "text-editor", images: "wallpaper", video: "video"})) {
+                    const row = root.findButton(panel, "defaults-" + role, "objectName");
+                    root.require(row?.icon === Icons.glyph(glyph) && !row.entry.appIcon && String(row.iconSource) === "",
+                        "Default role must use its own glyph: " + role);
+                }
+                panel.setPage("root");
                 list.forceLayout();
                 root.require(list.contentHeight <= list.height + 1, "root rows do not all fit");
                 const system = root.findButton(panel, "system", "objectName");
@@ -719,6 +1047,7 @@ ShellRoot {
                 host.press(Qt.Key_Backspace);
                 host.click(panel, panel.width / 2, Theme.menuPadding, Qt.BackButton);
                 root.require(host.isOpen && panel.page === "root", "back gesture dismissed the root");
+                root.checkSubmenuSearch(panel);
                 panel.setPage("timezone");
                 root.require(root.searchGeometry(panel) === searchGeometry && panel.implicitHeight === normalHeight,
                     "timezone changed menu geometry");
@@ -798,29 +1127,66 @@ ShellRoot {
                     "module search result did not open Modules");
                 root.require(panel.height === menuHeight && panel.width === menuWidth
                     && root.findButton(panel, "menuSearch", "objectName").visible, "Modules changed menu geometry");
-                const clock = panel.menuEntries[0];
+                const clock = panel.menuEntries.find(entry => entry.id === "clock");
                 root.require(clock.module.enabled, "module snapshot not loaded");
-                root.require(panel.menuEntries.length === 1
-                    && !panel.interactive(clock) && panel.statusMessage === I18n.t("settings.working"),
+                root.require(!panel.interactive(clock) && panel.statusMessage === I18n.t("settings.working"),
                     "module toggle did not immediately lock the write");
                 panel.activate(clock); // A rapid second activation must not enqueue another write.
                 phase = 21;
-            } else if (phase === 21 && panel?.pages.modules[0]?.module.enabled === false
-                && panel.interactive(panel.menuEntries[0])) {
-                root.require(panel.menuEntries.length === 1 && panel.statusMessage === I18n.t("settings.saved"),
+            } else if (phase === 21 && panel?.pages.modules.find(entry => entry.id === "clock")?.module.enabled === false
+                && panel.interactive(panel.menuEntries.find(entry => entry.id === "clock"))) {
+                root.require(panel.statusMessage === I18n.t("settings.saved"),
                     "module save did not refresh the snapshot");
-                panel.activate(panel.menuEntries[0]); // The fixture rejects enabling clock.
+                panel.activate(panel.menuEntries.find(entry => entry.id === "clock"));
                 phase = 30;
             } else if (phase === 30 && settingsWriter.messageKey === "settings.apply_failed"
-                && panel.interactive(panel.menuEntries[0])) {
+                && panel.interactive(panel.menuEntries.find(entry => entry.id === "clock"))) {
                 const clock = root.findButton(panel, "clock", "objectName");
                 root.require(!clock.Accessible.checked && panel.statusMessage === I18n.t("settings.apply_failed"),
                     "failed module save did not restore the toggle and expose the error");
+                host.click(root.findButton(panel, "groups", "objectName"));
+                phase = 70;
+            } else if (phase === 70 && root.findButton(panel, "barChip-workspaces", "objectName")?.interactive) {
+                const chip = root.findButton(panel, "barChip-workspaces", "objectName");
+                root.require(chip.icon, "each chip needs an icon");
+                host.click(chip);
+                phase = 71;
+            } else if (phase === 71) {
+                const actions = root.findButton(panel, "barLayoutActions", "objectName");
+                actions.forceLayout();
+                const join = root.findButton(actions.contentItem, "Unir a Centro · Reloj");
+                root.require(join?.visible, "the chip menu must offer the existing center group");
+                host.click(join);
+                phase = 72;
+            } else if (phase === 72 && root.findButton(panel, "restoreBarLayout", "objectName")?.interactive) {
+                const chip = root.findButton(panel, "barChip-workspaces", "objectName");
+                const clock = root.findButton(panel, "barChip-clock", "objectName");
+                root.require(chip.parent === clock.parent, "the new snapshot must show both chips in one group");
+                host.click(root.findButton(panel, "newGroup-left", "objectName"));
+                phase = 73;
+            } else if (phase === 73) {
+                const actions = root.findButton(panel, "barLayoutActions", "objectName");
+                actions.forceLayout();
+                const clock = root.findButton(actions.contentItem, "Reloj");
+                root.require(clock?.visible, "New group must offer a first module");
+                host.click(clock);
+                phase = 74;
+            } else if (phase === 74 && root.findButton(panel, "restoreBarLayout", "objectName")?.interactive) {
+                const chip = root.findButton(panel, "barChip-workspaces", "objectName");
+                const clock = root.findButton(panel, "barChip-clock", "objectName");
+                root.require(chip.parent !== clock.parent, "New group must split the selected module");
+                host.click(root.findButton(panel, "restoreBarLayout", "objectName"));
+                phase = 75;
+            } else if (phase === 75 && root.findButton(panel, "barChip-clock", "objectName")?.interactive) {
+                root.require(!root.findButton(panel, "restoreBarLayout", "objectName").interactive,
+                    "Restore must recover the initial arrangement");
+                host.click(root.findButton(panel, "barLayoutBack", "objectName"));
+                root.require(panel.page === "modules", "Back must return to the Modules entry point");
                 settingsWriter.testLauncher += "-missing";
-                panel.activate(panel.menuEntries[0]);
+                panel.activate(panel.menuEntries.find(entry => entry.id === "clock"));
                 phase = 32;
             } else if (phase === 32 && !settingsWriter.running && settingsWriter.messageKey === "settings.apply_failed"
-                && panel.interactive(panel.menuEntries[0])) {
+                && panel.interactive(panel.menuEntries.find(entry => entry.id === "clock"))) {
                 root.require(panel.statusMessage === I18n.t("settings.apply_failed"),
                     "failure to start the writer did not release the toggle and expose the error");
                 appearanceProbe.save("accent", "#aabbcc");
@@ -834,10 +1200,12 @@ ShellRoot {
                 for (const key of [Qt.Key_T, Qt.Key_E, Qt.Key_X, Qt.Key_T, Qt.Key_O])
                     host.press(key);
                 phase = 2;
-            } else if (phase === 2 && panel?.matches.length === 2) {
-                host.press(Qt.Key_Down);
-                host.press(Qt.Key_Up);
-                host.press(Qt.Key_Down);
+            } else if (phase === 2) {
+                const target = panel.matches.findIndex(entry => entry.label === "Visor" && entry.page === "apps");
+                root.require(target >= 0 && panel.matches.some(entry => entry.page === "defaults"),
+                    "Search from Apps must include the desktop launcher and the matching Defaults submenu");
+                for (let i = 0; i < target; i++)
+                    host.press(Qt.Key_Down);
                 host.press(Qt.Key_Return);
                 phase++;
             } else if (phase === 3 && host.isOpen && panel.localMessage === "startmenu.launch_failed") {
@@ -860,35 +1228,164 @@ ShellRoot {
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance"));
                 root.require(panel.page === "appearance" && panel.height === menuHeight && panel.width === menuWidth
                     && root.findButton(panel, "menuSearch", "objectName").visible, "Appearance changed menu geometry");
-                host.press(Qt.Key_Return);
+                root.require(panel.menuEntries.map(entry => entry.label).join(",") === "Bar,Panels,Theme,Fonts,Start menu position,Wallpapers",
+                    "Appearance sections are out of order");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "menu-position"));
+                root.require(panel.menuEntries.map(entry => entry.id).join(",") === "button,center"
+                    && panel.menuEntries.every(entry => !entry.description), "Expected only the position labels");
+                host.startMenuPosition = "center";
+                root.require(host.centered, "the start menu did not use centered placement");
+                host.startMenuPosition = "button";
+                root.require(!host.centered, "the default did not use button placement");
+                panel.back();
+                panel.activate(panel.menuEntries.find(entry => entry.id === "appearance-panels"));
+                const transparency = root.findButton(panel, "transparencySlider", "objectName");
+                const autoTransparency = root.findButton(panel, "autoTransparency", "objectName");
+                root.require(!transparency.visible, "Solid panels show a transparency slider");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "panel-bgmode"));
+                root.require(panel.menuEntries.map(entry => entry.id).join(",") === "auto,transparent,glass,solid",
+                    "Panel transparency is missing a mode");
+                root.require(panel.menuEntries.find(entry => entry.id === "transparent")?.description
+                    === I18n.t("startmenu.panel_background_transparent")
+                    && panel.menuEntries.find(entry => entry.id === "glass")?.description
+                    === I18n.t("startmenu.panel_background_glass"), "Missing panel mode descriptions");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "glass"));
+                panel.back();
+                root.require(transparency.visible && transparency.to === 25 && transparency.value === 20,
+                    "Glass panels need a 25% limit and a 20% default");
+                host.press(Qt.Key_Tab);
+                host.press(Qt.Key_Right);
+                root.require(Theme.panelTransparency === 21, "The panel slider did not save a keyboard change");
+                host.click(autoTransparency, autoTransparency.width / 2, autoTransparency.height / 2);
+                root.require(Theme.panelTransparency === "auto" && transparency.value === 20,
+                    "Auto did not restore the default glass transparency");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "panel-mode"));
+                panel.activate(panel.menuEntries.find(entry => entry.id === "light"));
                 root.require(Theme.light, "Theme did not toggle on the open panel");
-                host.press(Qt.Key_Down);
-                host.press(Qt.Key_Return);
+                panel.back();
+                panel.back();
+                panel.activate(panel.menuEntries.find(entry => entry.id === "appearance-theme"));
+                root.require(panel.page === "appearance-theme"
+                    && panel.menuEntries.map(entry => entry.id).join(",") === "themes,accents",
+                    "Theme submenu must only list palette and accent");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "accents"));
                 root.require(panel.page === "accents" && panel.menuEntries.length === 6, "accent list missing");
+                root.require(!panel.statusMessage, "Accent must open without a footer");
                 host.press(Qt.Key_Down);
                 host.press(Qt.Key_Return);
                 root.require(Theme.accentChoice === "blue" && appearance.writes.join(",") ===
-                    "panelMode:light,accent:blue", "appearance arguments changed");
+                    "panels.background.mode:glass,panels.background.transparency:21,"
+                    + "panels.background.transparency:auto,panelMode:light,accent:blue", "appearance arguments changed");
                 const blue = root.findButton(panel, panel.menuEntries[1].label);
                 root.require(blue?.selected && blue.detail === "✓", "appearance update changed the selection");
-                host.press(Qt.Key_Left);
-                host.press(Qt.Key_Down);
-                host.press(Qt.Key_Down);
+                const accentInput = root.findButton(panel, "menuSearch", "objectName");
+                accentInput.text = "#aabbcg";
+                root.require(!panel.customEntries.length, "Accent accepted an invalid hex value");
+                accentInput.text = "#AaBbCc";
+                root.require(panel.visibleEntries[0]?.id === "custom", "Accent did not offer the typed hex value");
                 host.press(Qt.Key_Return);
-                root.require(panel.page === "style" && panel.menuEntries.length === 2, "style list missing");
-                host.press(Qt.Key_Down);
-                host.press(Qt.Key_Return);
-                root.require(appearance.writes.join(",") === "panelMode:light,accent:blue,style:gotas",
+                root.require(Theme.accentChoice === "#AaBbCc" && !accentInput.text, "Custom accent was not saved");
+                panel.back();
+                panel.back();
+                panel.activate(panel.menuEntries.find(entry => entry.id === "appearance-bar"));
+                root.require(panel.menuEntries.map(entry => entry.id).join(",") === "style,bgmode",
+                    "Bar must only offer style and background mode");
+                root.require(panel.pages.modules.some(entry => entry.id === "groups")
+                    && !panel.pages.appearance.some(entry => entry.id === "modules" || entry.id === "groups"),
+                    "Group editor must be reached from Modules");
+                Theme.background = {mode: "transparent", color: "auto"};
+                root.require(transparency.visible && transparency.to === 100 && transparency.value === 70,
+                    "Transparent bar needs a 100% limit and a 70% default");
+                host.click(transparency, transparency.width - 1, transparency.height / 2);
+                root.require(Theme.background.transparency === 100 && Theme.panelTransparency === "auto",
+                    "The bar slider must save independently and reach 100%");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "style"));
+                root.require(panel.menuEntries.map(entry => entry.id).join(",") === "auto,plano,gotas", "style list missing");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "gotas"));
+                root.require(appearance.writes[appearance.writes.length - 1] === "style:gotas",
                     "style arguments changed");
-                host.press(Qt.Key_Left);
-                host.press(Qt.Key_Down);
-                host.press(Qt.Key_Down);
-                host.press(Qt.Key_Return);
-                root.require(panel.page === "bgcolor", "background color page missing");
-                root.require(panel.customEntries.length === 0, "custom entry without a value");
-                host.press(Qt.Key_Left);
+                panel.back();
+                panel.back();
+                panel.activate(panel.menuEntries.find(entry => entry.id === "appearance-fonts"));
+                panel.activate(panel.menuEntries.find(entry => entry.id === "shell-font"));
+                panel.activate(panel.menuEntries.find(entry => entry.id === "auto"));
+                root.require(appearance.writes[appearance.writes.length - 1] === "font:",
+                    "Interface font Auto must save an empty value");
+                panel.back();
+                panel.back();
                 panel.activate(panel.menuEntries.find(entry => entry.id === "wallpapers"));
                 root.require(panel.page === "wallpapers" && panel.height === menuHeight, "Wallpapers changed menu geometry");
+                const wpSummary = root.findButton(panel, "wallpaperSummary", "objectName");
+                const wpName = root.findButton(wpSummary, "currentWallpaperName", "objectName");
+                const wpMode = root.findButton(wpSummary, "currentWallpaperMode", "objectName");
+                const wpList = root.findButton(panel, "menuList", "objectName");
+                root.require(wpSummary?.visible && wpName?.text === "Maple.png" && wpMode?.text === "Fill"
+                    && wpList.y >= wpSummary.y + wpSummary.height
+                    && !root.findButton(panel, "wallpaperPreview", "objectName")
+                    && !root.findButton(panel, "currentWallpaperImage", "objectName"),
+                    "Wallpapers page must show a text summary row with the current wallpaper name and mode without preview images");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "wallpaper-target"));
+                panel.activate(panel.menuEntries.find(entry => entry.id === "lock"));
+                panel.back();
+                root.require(wpSummary.visible && wpName.text === "#335577" && wpMode.text === "Solid color",
+                    "Lock solid color wallpaper must show its color and mode in the text summary row");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "wallpaper-image"));
+                wpList.forceLayout();
+                root.require(wpList.visible && !wpSummary.visible && wpSummary.height === 0
+                    && !root.findButton(panel, "wallpaperGrid", "objectName")
+                    && !root.findButton(panel, "wallpaperThumbnail", "objectName")
+                    && !root.findButton(panel, "wallpaperSwatch", "objectName"),
+                    "Wallpaper image picker must use the row list without thumbnail grid or preview boxes");
+                const colorRow = root.findButton(wpList, "wallpaper-current-color", "objectName");
+                root.require(colorRow?.label === "#335577" && colorRow.detail === "✓ Current"
+                    && String(colorRow.iconSource) === "",
+                    "Solid color active wallpaper must appear in the list marked with a check");
+                panel.back();
+                panel.activate(panel.menuEntries.find(entry => entry.id === "wallpaper-target"));
+                panel.activate(panel.menuEntries.find(entry => entry.id === "desktop"));
+                panel.back();
+                panel.activate(panel.menuEntries.find(entry => entry.id === "wallpaper-image"));
+                wpList.forceLayout();
+                const mapleRow = root.findButton(wpList, "wallpaper-image-0", "objectName");
+                const oceanRow = root.findButton(wpList, "wallpaper-image-1", "objectName");
+                const otherRow = root.findButton(wpList, "wallpaper-file", "objectName");
+                root.require(mapleRow?.label === "Maple.png" && mapleRow.detail === "✓ Current"
+                    && String(mapleRow.iconSource) === "file://" + MAPLE_PATH && mapleRow.iconThumbnail
+                    && oceanRow?.label === "Ocean.png" && oceanRow.detail === ""
+                    && String(oceanRow.iconSource) === "file://" + OCEAN_PATH && oceanRow.iconThumbnail
+                    && otherRow?.label === "Other file…" && otherRow.detail === ">",
+                    "Wallpaper list must show filenames, mark the current wallpaper with a check, and keep Other file");
+                root.require(wpList.currentIndex === 0, "Wallpaper list did not select the current wallpaper");
+                host.press(Qt.Key_Down);
+                root.require(wpList.currentIndex === 1, "Down arrow did not move to the next wallpaper row");
+                host.press(Qt.Key_Down);
+                root.require(wpList.currentIndex === 2, "Down arrow did not reach Other file");
+                host.press(Qt.Key_Right);
+                root.require(panel.page === "wallpaper-file" && panel.wallpaperDialogOpen,
+                    "Right arrow did not open the file picker");
+                phase = 170;
+            } else if (phase === 170) {
+                root.require(panel.testWallpaperDialog.visible && host.externalDialogOpen && host.isOpen,
+                    "Qt file picker must be visible while the menu yields the overlay");
+                panel.testWallpaperDialog.reject();
+                root.require(power.wallpapers.calls.length === 0, "Cancelling changed the wallpaper");
+                phase = 171;
+            } else if (phase === 171 && root.findButton(panel, "menuSearch", "objectName")?.activeFocus) {
+                const wpList = root.findButton(panel, "menuList", "objectName");
+                host.press(Qt.Key_Left);
+                root.require(panel.page === "wallpaper-image" && wpList.currentIndex === 2,
+                    "Left arrow did not return from Other file to the wallpaper list: "
+                    + panel.page + ", " + wpList.currentIndex);
+                host.press(Qt.Key_Up);
+                host.press(Qt.Key_Up);
+                root.require(wpList.currentIndex === 0, "Up arrow did not return to the first wallpaper row");
+                host.press(Qt.Key_M);
+                root.require(panel.filtering && wpList.visible, "Typing in the wallpaper list must switch to search results");
+                host.press(Qt.Key_Escape);
+                root.require(!panel.filtering && panel.page === "wallpaper-image" && wpList.visible,
+                    "Escape must restore the wallpaper list");
+                host.press(Qt.Key_Left);
+                root.require(panel.page === "wallpapers", "Left arrow did not return from wallpaper list to Wallpapers");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "wallpaper-target"));
                 panel.activate(panel.menuEntries.find(entry => entry.id === "both"));
                 panel.back();
@@ -899,13 +1396,25 @@ ShellRoot {
                 panel.activate(panel.menuEntries[0]);
                 root.require(panel.statusMessage === "Wallpaper saved.", "Wallpaper result did not reach the footer");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "wallpaper-file"));
+                phase = 172;
+            } else if (phase === 172) {
+                panel.testWallpaperDialog.selectedFile = Qt.resolvedUrl(PICKED_URL);
+                panel.testWallpaperDialog.accepted();
+                const calls = power.wallpapers.calls;
+                root.require(calls[calls.length - 1][3] === PICKED_PATH,
+                    "Picking a file must decode its local path: " + JSON.stringify(power.wallpapers.calls));
+                panel.activate(panel.menuEntries.find(entry => entry.id === "wallpaper-browse"));
+                panel.testWallpaperDialog.reject();
+                phase = 173;
+            } else if (phase === 173 && root.findButton(panel, "menuSearch", "objectName")?.activeFocus) {
                 root.findButton(panel, "menuSearch", "objectName").text = "~/Pictures/-fall colors.png";
                 host.press(Qt.Key_Return);
                 panel.back();
                 panel.back();
                 panel.activate(panel.menuEntries.find(entry => entry.id === "wallpaper-restore"));
                 root.require(JSON.stringify(power.wallpapers.calls) === JSON.stringify([
-                    ["apply", "both", "fit", "/images/Maple.png"],
+                    ["apply", "both", "fit", MAPLE_PATH],
+                    ["apply", "both", "fit", PICKED_PATH],
                     ["apply", "both", "fit", "~/Pictures/-fall colors.png"],
                     ["restore", "both", "fit", ""]
                 ]), "Wallpaper selections did not reach the service");
@@ -914,13 +1423,13 @@ ShellRoot {
                 panel.activate(panel.menuEntries.find(entry => entry.id === "energy"));
                 power.lockReason = "wallpaper.lock_tools_missing";
                 root.require(!panel.interactive(panel.menuEntries[0])
-                    && panel.statusMessage === "Locking the session requires swaylock and pgrep.",
+                    && panel.statusMessage === I18n.t("wallpaper.lock_tools_missing"),
                     "Missing lock tools did not disable Lock and show its reason");
                 power.lockReason = "";
                 const lock = root.findButton(panel, "Lock");
                 host.click(lock, lock.width / 2, lock.height / 2);
                 root.require(power.executions.join(",") === "lock" && !power.armedAction, "Lock is not single-click");
-                phase++;
+                phase = 6;
             } else if (phase === 6 && Date.now() >= nextAt) {
                 root.checkConfirmation(panel.powerActions[actionIndex]);
                 nextAt = Date.now() + 425;
@@ -962,7 +1471,7 @@ ShellRoot {
                     "root search missed Drivers or the driver view missed the GPU");
                 host.press(Qt.Key_Left);
                 root.require(panel.page === "update" && panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "shell-update,system-upgrade,timezone,drivers,firmware", "wrong Update entries");
+                    "shell-update,system-upgrade,update-mise,timezone,drivers,firmware", "wrong Update entries");
                 host.press(Qt.Key_Up);
                 host.press(Qt.Key_Return);
                 root.require(panel.page === "timezone" && panel.menuEntries.length === 3, "missing time zone picker");
@@ -1012,7 +1521,7 @@ ShellRoot {
                     "a stationary pointer stole the selection on reopen");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "install"));
                 root.require(panel.page === "install" && panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai",
+                    "install-packages,install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,development",
                     "wrong Install subentries");
                 for (const [index, label] of [[1, "Web apps"], [2, "Flatpak"], [3, "Messaging"]]) {
                     const row = root.findButton(panel, label);
@@ -1044,24 +1553,24 @@ ShellRoot {
                 const windowsProgram = panel.menuEntries.find(entry => entry.id === "run-exe");
                 root.require(windowsProgram && panel.interactive(windowsProgram)
                     && root.findButton(panel, "run-exe", "objectName")?.opacity === 1,
-                    "Windows programs must be available before installing Wine");
+                    "The .exe and .msi entry must be available before installing umu-launcher");
                 panel.back();
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
                     {distribution: "arch", manager: "arch", native_installer: true, aur_supported: true,
                         flatpak: true, flathub: true, aur: true, web_browser: true});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai",
+                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,development",
                     "Arch with an AUR helper must keep Flatpak");
                 root.require(panel.interactive(panel.menuEntries[2]) && panel.interactive(panel.menuEntries[3]),
                     "Flatpak and AUR must both be usable on Arch when available");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {aur: false});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai"
+                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,development"
                     && panel.interactive(panel.menuEntries[3]), "AUR must offer setup when its helper is missing");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
                     {native_installer: false, aur_supported: false});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai",
+                    "install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,development",
                     "systems without a native installer must hide native package and AUR entries");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {native_installer: true});
                 host.press(Qt.Key_Escape);
@@ -1069,26 +1578,44 @@ ShellRoot {
                 panel.activate(panel.menuEntries.find(entry => entry.id === "install"));
                 host.press(Qt.Key_Return);
                 phase = 15;
-            } else if (phase === 15 && !host.isOpen) {
+            } else if (phase === 15 && !host.isOpen && catalog.entries.length === 1) {
+                root.require(catalog.visible && catalog.title === "Packages" && !catalog.flatpak,
+                    "Packages must open the shared catalog window");
+                catalog.toggle("example");
+                catalog.install();
+                catalog.visible = false;
                 widget.widget.togglePanel();
                 phase = 16;
             } else if (phase === 16 && host.isOpen && panel.maintenanceData.terminal) {
                 panel.activate(panel.menuEntries.find(entry => entry.id === "remove"));
-                root.require(panel.page === "remove" && panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "remove-packages,remove-web-apps,remove-flatpak,remove-messaging,remove-gaming,remove-modules",
-                    "wrong Remove subentries");
-                for (const [index, label] of [[2, "Flatpak"]]) {
-                    panel.setPage("remove", index);
-                    const row = root.findButton(panel, label);
-                    root.require(!panel.interactive(panel.menuEntries[index])
-                        && row?.opacity < 1 && row.detail === "", label + " removal must be unavailable");
-                    host.press(Qt.Key_Return);
-                    root.require(!panel.testMaintenance.launching, label + " removal launched a terminal");
+                const originalMaintenance = panel.maintenanceData;
+                for (const arch of [false, true]) {
+                    panel.testMaintenance.data = Object.assign({}, originalMaintenance, {aur_supported: arch});
+                    const install = panel.pages.install.filter(entry => entry.id !== "add-flathub");
+                    const remove = panel.pages.remove;
+                    root.require(remove.map(entry => entry.id).join(",") === install
+                        .map(entry => "remove-" + entry.id.replace(/^install-/, "")).concat("remove-modules").join(","),
+                        "Remove ids and order must match Install plus Modules");
+                    root.require(remove.slice(0, -1).map(entry => entry.label).join(",") ===
+                        install.map(entry => entry.label).join(","), "Remove section labels must match Install");
                 }
-                panel.activate(panel.menuEntries[3]);
+                panel.testMaintenance.data = Object.assign({}, originalMaintenance, {aur_supported: true, removals: {}});
+                for (const section of panel.pages.remove) {
+                    panel.activate(section);
+                    const [empty] = panel.menuEntries;
+                    root.require(panel.page === section.id && panel.menuEntries.length === 1
+                        && empty.label === "Nothing to remove" && empty.displayOnly && !panel.interactive(empty),
+                        section.id + " must stay visible with a non-interactive empty state");
+                    panel.activate(empty);
+                    root.require(!panel.testMaintenance.launching, "Empty state launched a terminal");
+                    panel.back();
+                    root.require(panel.page === "remove", section.id + " must return to Remove");
+                }
+                panel.testMaintenance.data = originalMaintenance;
+                panel.activate(panel.menuEntries.find(entry => entry.id === "remove-messaging"));
                 root.require(panel.page === "remove-messaging"
-                    && panel.interactive(panel.menuEntries.find(entry => entry.id === "whatsapp")),
-                    "WhatsApp removal requires an installed browser");
+                    && panel.menuEntries.map(entry => entry.id).join(",") === "telegram,whatsapp"
+                    && panel.menuEntries.every(entry => panel.interactive(entry)), "Only installed messaging entries may be removed");
                 panel.setPage("remove");
                 host.press(Qt.Key_Return);
                 root.require(panel.page === "remove-packages" && panel.menuEntries.map(entry => entry.id).join(",") ===
@@ -1111,7 +1638,19 @@ ShellRoot {
                 phase = 19;
             } else if (phase === 19 && host.isOpen && panel.interactive(panel.menuEntries[0])) {
                 root.require(panel.page === "gaming" && panel.menuEntries.map(entry => entry.id).join(",")
-                    === "steam,lutris,battlenet,proton-ge", "Gaming must list Steam, Lutris, Battle.net and Proton-GE");
+                    === "steam,lutris,battlenet,proton-ge,corsair-hub,xbox-cloud-gaming,geforce-now,heroic,roblox",
+                    "wrong Gaming subentries");
+                const cloudGames = panel.menuEntries.filter(entry => ["xbox-cloud-gaming", "geforce-now"].includes(entry.id));
+                root.require(cloudGames.map(entry => entry.label).join("|") === "Xbox Cloud Gaming|NVIDIA GeForce NOW"
+                    && cloudGames.every(entry => entry.description === I18n.t("startmenu.cloud_gaming_compatibility")),
+                    "Cloud games must show the compatibility note");
+                for (const name of ["gaming", "install-gaming"]) {
+                    const roblox = panel.pages[name].find(entry => entry.id === "roblox");
+                    root.require(roblox?.label === "Roblox (Sober)"
+                        && roblox.description === I18n.t("startmenu.roblox_warning")
+                        && roblox.desktopIds[0] === "org.vinegarhq.Sober.desktop"
+                        && roblox.iconNames[0] === "org.vinegarhq.Sober", "Roblox must show its warning and app icon");
+                }
                 const list = root.findButton(panel, "menuList", "objectName");
                 panel.setPage("gaming", 2);
                 list.forceLayout();
@@ -1136,7 +1675,8 @@ ShellRoot {
             } else if (phase === 23 && host.isOpen && panel.maintenanceData.foot) {
                 panel.setPage("system");
                 const task = root.findButton(panel, "task-manager", "objectName");
-                root.require(task && panel.interactive(panel.menuEntries[0]) && !panel.maintenanceData.btop,
+                root.require(task && panel.interactive(panel.menuEntries[0]) && !panel.maintenanceData.btop
+                    && task.icon === Icons.glyph("cpu") && String(task.iconSource) === "",
                     "Task Manager must be available without btop");
                 host.press(Qt.Key_Return);
                 phase = 24;
@@ -1160,12 +1700,13 @@ ShellRoot {
             } else if (phase === 28 && !host.isOpen) {
                 widget.widget.togglePanel();
                 phase = 29;
-            } else if (phase === 29 && host.isOpen) {
+            } else if (phase === 29 && host.isOpen && !panel.testMaintenance.loading) {
                 panel.setPage("system");
                 const information = panel.menuEntries.find(entry => entry.id === "system-information");
                 root.require(information?.label === "Information",
                     "Information is missing from System");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {fastfetch: true, foot: true});
+                root.require(panel.interactive(information), "System information must be available with Foot and Fastfetch");
                 panel.activate(information);
                 phase = 49;
             } else if (phase === 49 && !host.isOpen) {
@@ -1175,15 +1716,16 @@ ShellRoot {
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {flatpak: true, flathub: true});
                 panel.setPage("install");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "install-flatpak"));
-                phase = 59;
-            } else if (phase === 59 && panel.menuEntries.length === 1) {
-                const row = root.findButton(panel, "Example Viewer");
-                const install = root.findButton(panel, "flatpakInstall", "objectName");
-                root.require(panel.page === "install-flatpak" && row?.contextLabel === "Open example files"
-                    && install?.visible && install.label === "Install", "Flatpak must show readable metadata and one Install button");
-                host.click(row);
-                root.require(!panel.testMaintenance.launching, "selecting a Flatpak row must not install it");
-                host.click(install);
+                phase = 51;
+            } else if (phase === 51 && catalog.entries.length === 1) {
+                const app = catalog.entries[0];
+                root.require(!host.isOpen && catalog.visible && catalog.title === "Flatpak" && catalog.flatpak
+                    && app.name === "Example Viewer" && app.summary === "Open example files",
+                    "Flatpak must open the shared window and preserve its app metadata");
+                catalog.toggle(app.ref);
+                root.require(catalog.selectedRefs[0] === app.ref, "selecting Flatpak should retain the exact ref");
+                catalog.install();
+                catalog.visible = false;
                 phase = 31;
             } else if (phase === 31 && !host.isOpen) {
                 widget.widget.togglePanel();
@@ -1197,6 +1739,9 @@ ShellRoot {
                 host.click(row);
                 phase = 41;
             } else if (phase === 41 && !host.isOpen) {
+                root.require(catalog.visible && catalog.needsFlathub, "Flatpak setup must be offered from its window");
+                catalog.install();
+                catalog.visible = false;
                 widget.widget.togglePanel();
                 phase = 42;
             } else if (phase === 42 && host.isOpen && panel.maintenanceData.terminal) {
@@ -1205,7 +1750,7 @@ ShellRoot {
                 root.require(ai.icon === "robot", "AI must use the robot icon");
                 panel.activate(ai);
                 root.require(panel.page === "ai" && panel.menuEntries.map(entry => entry.label).join(",") ===
-                    "Google (Antigravity),Claude,Grok,Codex,Hermes,ChatGPT", "wrong AI entries");
+                    "Antigravity,Claude,Grok,Codex,Hermes,ChatGPT,OpenCode,Pi", "wrong AI entries");
                 panel.setPage("ai", 5);
                 phase = 55;
             } else if (phase === 55 && !panel.testMaintenance.loading) {
@@ -1244,6 +1789,199 @@ ShellRoot {
                 host.press(Qt.Key_Return);
                 phase = 43;
             } else if (phase === 43 && !host.isOpen) {
+                widget.widget.togglePanel();
+                phase = 59;
+            } else if (phase === 59 && host.isOpen && !panel.testMaintenance.loading) {
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {terminal: false});
+                panel.setPage("install");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "development"));
+                const mise = panel.menuEntries[0];
+                root.require(panel.page === "development" && mise?.label === "mise" && panel.interactive(mise),
+                    "Install → Development must offer mise in foot");
+                panel.activate(mise);
+                phase = 60;
+            } else if (phase === 60 && !host.isOpen) {
+                widget.widget.togglePanel();
+                phase = 61;
+            } else if (phase === 61 && host.isOpen && !panel.testMaintenance.loading) {
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {terminal: false});
+                panel.setPage("update");
+                root.findButton(panel, "menuList", "objectName").forceLayout();
+                const tools = panel.menuEntries.find(entry => entry.id === "update-mise");
+                const toolsRow = root.findButton(panel, "update-mise", "objectName");
+                root.require(tools?.label === "Tools" && tools.icon === "tools" && !tools.appIcon
+                    && String(toolsRow?.iconSource ?? "") === "" && toolsRow?.icon === Icons.glyph("tools")
+                    && panel.interactive(tools),
+                    "Update must offer Tools with its dedicated tools icon in foot");
+                panel.activate(tools);
+                phase = 62;
+            } else if (phase === 62 && !host.isOpen) {
+                widget.widget.togglePanel();
+                phase = 63;
+            } else if (phase === 63 && host.isOpen) {
+                panel.setPage("system");
+                const cleanup = panel.menuEntries.find(entry => entry.id === "cleanup");
+                root.require(cleanup?.label === "Cleanup" && !panel.cleanupData.rows.length,
+                    "Cleanup measured disk usage before opening");
+                panel.activate(cleanup);
+                phase = 65;
+            } else if (phase === 65 && panel.cleanupData.rows.length) {
+                root.require(panel.page === "cleanup" && panel.menuEntries.map(entry => entry.id).join(",") ===
+                    "cleanup-tmp,cleanup-cache", "Cleanup showed empty categories or omitted available ones");
+                panel.activate(panel.menuEntries[1]);
+                root.require(!panel.interactive(panel.menuEntries[1]), "Unmarked caches can be cleaned");
+                panel.activate(panel.menuEntries[0]);
+                root.require(panel.page === "cleanup-choose" && panel.menuEntries[0].cacheFolder.name === "large"
+                    && panel.menuEntries[1].label === "Others", "Cleanup did not group cache choices by size");
+                panel.activate(panel.menuEntries[1]);
+                const small = panel.menuEntries[0];
+                root.require(!small.cacheFolder.marked && small.description.includes("previews"),
+                    "Cleanup cache choice omitted its cost or began marked");
+                panel.activate(small);
+                phase = 66;
+            } else if (phase === 66 && panel?.menuEntries[0]?.cacheFolder?.marked) {
+                panel.back();
+                panel.back();
+                root.require(panel.page === "cleanup-cache" && panel.interactive(panel.menuEntries[1]),
+                    "Marked cache did not enable cleaning");
+                panel.activate(panel.menuEntries[1]);
+                phase = 67;
+            } else if (phase === 67 && !host.isOpen) {
+                widget.widget.togglePanel();
+                phase = 68;
+            } else if (phase === 68 && host.isOpen) {
+                panel.setPage("system");
+                const fw = panel.menuEntries.find(entry => entry.id === "firewall");
+                root.require(fw?.label === "Firewall" && panel.interactive(fw),
+                    "System must offer Firewall");
+                panel.activate(fw);
+                phase = 64;
+            } else if (phase === 64 && !host.isOpen) {
+                root.require(firewall.opened === 1 && firewall.lastScreen !== null,
+                    "Firewall must open its own window on the active screen");
+                widget.widget.togglePanel();
+                phase = 93;
+            } else if (phase === 93 && host.isOpen) {
+                panel.activate(panel.menuEntries.find(entry => entry.id === "system"));
+                const saves = panel.menuEntries.find(entry => entry.id === "exe-saves");
+                root.require(panel.page === "system" && saves?.label === "EXE saves" && panel.interactive(saves),
+                    "System must offer EXE saves");
+                panel.activate(saves);
+                phase = 94;
+            } else if (phase === 94 && !host.isOpen) {
+                root.require(exeSaves.lastScreen === Quickshell.screens[0],
+                    "EXE saves must open its own window on the active screen");
+                widget.widget.togglePanel();
+                phase = 80;
+            } else if (phase === 80 && host.isOpen && !panel.testMaintenance.loading) {
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {flatpak: true, flathub: true});
+                panel.setPage("gaming");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "heroic"));
+                phase = 81;
+            } else if (phase === 81 && !host.isOpen) {
+                root.require(catalog.visible && catalog.flatpak && !catalog.loading && catalog.entries.length === 1
+                    && catalog.entries[0].name === "Epic Games (Heroic)"
+                    && catalog.selectedRefs[0] === "com.heroicgameslauncher.hgl",
+                    "Heroic must open the Flatpak window with its local entry selected");
+                catalog.install();
+                catalog.visible = false;
+                widget.widget.togglePanel();
+                phase = 82;
+            } else if (phase === 82 && host.isOpen && !panel.testMaintenance.loading) {
+                panel.setPage("gaming");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "xbox-cloud-gaming"));
+                phase = 83;
+            } else if (phase === 83 && !host.isOpen) {
+                widget.widget.togglePanel();
+                phase = 84;
+            } else if (phase === 84 && host.isOpen && !panel.testMaintenance.loading) {
+                panel.setPage("install-gaming");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "roblox"));
+                phase = 85;
+            } else if (phase === 85 && !host.isOpen) {
+                widget.widget.togglePanel();
+                phase = 86;
+            } else if (phase === 86 && host.isOpen && !panel.testMaintenance.loading) {
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {flatpak: true, flathub: true});
+                panel.setPage("install");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "development"));
+                root.require(panel.page === "development" && panel.menuEntries.map(entry => entry.id).join(",")
+                    === "install-mise,localsend", "Development must offer mise and LocalSend");
+                root.require(!panel.pages.install.some(entry => entry.id === "localsend"),
+                    "LocalSend must not appear loose in the Install root");
+                const localsend = panel.menuEntries.find(entry => entry.id === "localsend");
+                root.require(localsend?.label === "LocalSend"
+                    && localsend.description === I18n.t("startmenu.localsend_menu_note")
+                    && localsend.desktopIds[0] === "org.localsend.localsend_app.desktop"
+                    && localsend.iconNames[0] === "org.localsend.localsend_app",
+                    "LocalSend must show its firewall note and app icon in Install → Development");
+                panel.activate(localsend);
+                phase = 87;
+            } else if (phase === 87 && !host.isOpen) {
+                const note = root.findButton(catalog.contentItem, "localsendFirewallNote", "objectName");
+                const fwBtn = root.findButton(catalog.contentItem, "localsendOpenFirewall", "objectName");
+                root.require(catalog.visible && catalog.flatpak && catalog.localsend && !catalog.loading
+                    && catalog.entries.length === 1 && catalog.entries[0].name === "LocalSend"
+                    && catalog.selectedRefs[0] === "org.localsend.localsend_app"
+                    && note?.visible && note.text.includes("53317") && fwBtn?.visible,
+                    "LocalSend must open the Flatpak window with its entry, firewall note and Firewall link");
+                catalog.install();
+                catalog.openFirewall();
+                root.require(!catalog.visible && firewall.opened === 2,
+                    "LocalSend Firewall link must close the catalog and open Firewall");
+                widget.widget.togglePanel();
+                phase = 88;
+            } else if (phase === 88 && host.isOpen && !panel.testMaintenance.loading) {
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {
+                    flatpak: true, flathub: true, removals: Object.assign({}, panel.removals, {localsend: true})
+                });
+                panel.setPage("remove");
+                root.require(!panel.menuEntries.some(entry => entry.id === "remove-localsend"),
+                    "LocalSend must not appear loose in the Remove root");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "remove-development"));
+                const removeLocalsend = panel.menuEntries.find(entry => entry.id === "remove-localsend");
+                root.require(panel.page === "remove-development" && removeLocalsend?.label === "LocalSend"
+                    && removeLocalsend.removalAction === "remove-localsend" && panel.interactive(removeLocalsend),
+                    "Remove → Development must offer LocalSend");
+                panel.back();
+                root.require(panel.page === "remove"
+                    && panel.visibleEntries[root.findButton(panel, "menuList", "objectName").currentIndex]?.id
+                        === "remove-development",
+                    "Back from Remove → Development must return to Remove with Development selected");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "remove-development"));
+                panel.activate(panel.menuEntries.find(entry => entry.id === "remove-localsend"));
+                phase = 90;
+            } else if (phase === 90 && !host.isOpen) {
+                widget.widget.togglePanel();
+                phase = 91;
+            } else if (phase === 91 && host.isOpen && !panel.testMaintenance.loading) {
+                panel.setPage("remove");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "remove-ai"));
+                root.require(panel.page === "remove-ai" && panel.menuEntries.map(entry => entry.id).join(",") ===
+                    "pi", "Remove AI must list only installed tools with an uninstaller");
+                phase = 92;
+            } else if (phase === 92 && !panel.testMaintenance.loading) {
+                const pi = panel.menuEntries.find(entry => entry.id === "pi");
+                root.require(pi && panel.interactive(pi), "Pi must be interactive in Remove AI");
+                panel.activate(pi);
+                phase = 95;
+            } else if (phase === 95 && !host.isOpen) {
+                widget.widget.togglePanel();
+                phase = 96;
+            } else if (phase === 96 && host.isOpen && !panel.testMaintenance.loading) {
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {
+                    removals: Object.assign({}, panel.removals, {gaming: ["heroic"]})
+                });
+                panel.setPage("remove-gaming");
+                const [game] = panel.menuEntries;
+                root.require(panel.menuEntries.length === 1 && game.id === "heroic"
+                    && game.iconNames.join(",") === panel.installGames.find(entry => entry.id === game.id).iconNames.join(","),
+                    "Remove Gaming must show the installed launcher with its Install icon");
+                panel.activate(game);
+                root.require(!catalog.visible, "Removing an installed launcher must use the terminal");
+                nextAt = Date.now() + 150;
+                phase = 89;
+            } else if (phase === 89 && !host.isOpen && Date.now() >= nextAt) {
                 console.log("STARTMENU_PASSED", power.executions.join(","), power.armedAction === "");
                 Qt.quit();
             }
