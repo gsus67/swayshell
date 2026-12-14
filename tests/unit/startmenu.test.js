@@ -46,3 +46,21 @@ const labels = Search.indexMenu({root: [
 ]});
 assert.deepEqual(ids(Search.search(labels, "root", "beta")), ["b", "d", "a", "c", "e"]);
 assert.equal(Search.search(index, "root", "system.desktop")[0].divider, false);
+
+// Every bundled theme except Eleven keeps the original presentation.
+const fs = require("node:fs");
+const path = require("node:path");
+const Layout = require("../../shell/modules/startmenu/Layout.js");
+for (const filename of fs.readdirSync(path.join(__dirname, "../../themes")).filter(name => name.endsWith(".json"))) {
+    const name = filename.slice(0, -5);
+    assert.equal(Layout.isEleven(name), name === "eleven", name);
+}
+for (const name of [undefined, null, "", "Eleven", "eleven-copy", "custom"]) assert.equal(Layout.isEleven(name), false);
+assert.equal(Layout.isEleven("eleven"), true);
+const panel = fs.readFileSync(path.join(__dirname, "../../shell/modules/startmenu/Panel.qml"), "utf8");
+for (const id of ["apps", "install", "remove", "update", "system", "energy", "firewall", "ssh-server", "suspend", "hibernate"]) {
+    assert.ok(panel.includes('item("' + id + '"'), id);
+}
+const eleven = fs.readFileSync(path.join(__dirname, "../../shell/modules/startmenu/ElevenLayout.qml"), "utf8");
+for (const model of ["elevenPinned", "elevenRecommended", "categories", "powerActions"]) assert.ok(eleven.includes("controller." + model));
+assert.ok(eleven.includes('controller.power?.can(entry.id)'));

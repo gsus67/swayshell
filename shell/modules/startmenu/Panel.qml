@@ -9,6 +9,7 @@ import "../../core/Resolved.js" as Resolved
 import "../../ui/WebIcon.js" as WebIcon
 import "Search.js" as Search
 import "Requirements.js" as Requirements
+import "Layout.js" as Layout
 
 FocusScope {
     id: panel
@@ -16,6 +17,18 @@ FocusScope {
     required property var settings
     required property var screen
     required property var services
+
+    readonly property bool elevenLayout: Layout.isEleven(Theme.selectedThemeName)
+    readonly property bool elevenHome: elevenLayout && page === "root" && !filtering && !confirming
+    readonly property alias applications: apps
+    readonly property alias searchField: search
+    readonly property var elevenApps: pages.apps.filter(entry => entry.id !== "thispc")
+        .map(entry => Object.assign({page: "apps"}, entry))
+    readonly property var elevenPinned: apps.pinnedIds.map(id => elevenApps.find(entry => entry.id === id)).filter(Boolean)
+    readonly property var elevenRecommended: apps.recentIds.map(id => elevenApps.find(entry => entry.id === id))
+        .filter(entry => entry && !apps.pinnedIds.includes(entry.id)).concat(
+            elevenApps.filter(entry => !apps.recentIds.includes(entry.id) && !apps.pinnedIds.includes(entry.id))).slice(0, 6)
+    onElevenLayoutChanged: Qt.callLater(() => search.forceActiveFocus())
 
     readonly property var power: services?.power
     readonly property var appearance: services?.appearance
@@ -466,8 +479,8 @@ FocusScope {
     readonly property real rowSpacing: Theme.menuRowSpacing * rowScale
     readonly property real dividerHeight: Theme.menuDividerHeight * rowScale
 
-    implicitWidth: Math.min(Theme.menuWidth, screen?.width ?? Theme.menuWidth)
-    implicitHeight: Math.min(maxHeight, Math.max(Theme.menuMinHeight, Theme.menuHeight))
+    implicitWidth: Math.min(elevenLayout ? 640 : Theme.menuWidth, screen?.width ?? Theme.menuWidth)
+    implicitHeight: Math.min(maxHeight, elevenLayout ? 720 : Math.max(Theme.menuMinHeight, Theme.menuHeight))
 
     Component.onCompleted: {
         power?.refreshHibernate();
@@ -1071,6 +1084,18 @@ FocusScope {
     }
 
     function handleKey(event: var): bool {
+        if (elevenHome) {
+            if (event.key === Qt.Key_Up || event.key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier)) {
+                elevenView.item?.focusLast();
+                return true;
+            }
+            if (event.key === Qt.Key_Down || event.key === Qt.Key_Tab) {
+                elevenView.item?.focusFirst();
+                return true;
+            }
+            if (event.key === Qt.Key_Left || event.key === Qt.Key_Right)
+                return false;
+        }
         switch (event.key) {
         case Qt.Key_Escape:
             if (!confirming && search.preeditText)
@@ -1120,7 +1145,8 @@ FocusScope {
         : showingShortcuts ? (shortcutPanel.item ? [shortcutPanel.item] : [])
         : confirming ? [confirmation.focusedButton]
         : transparencySlider.visible && transparencySlider.focus ? [transparencySlider]
-        : autoTransparency.visible && autoTransparency.focus ? [autoTransparency] : [search]
+        : autoTransparency.visible && autoTransparency.focus ? [autoTransparency]
+        : elevenHome && elevenView.item?.activeFocus ? [elevenView.item] : [search]
     Keys.onPressed: event => { if (confirming) event.accepted = handleKey(event); }
 
     Window {
@@ -1148,6 +1174,7 @@ FocusScope {
 
     ApplicationService {
         id: apps
+        preferencesEnabled: panel.elevenLayout
         onLaunchFinished: success => {
             if (success)
                 panel.close();
@@ -1307,7 +1334,7 @@ FocusScope {
             height: Theme.menuHeaderHeight
             visible: !panel.confirming
             color: Theme.clear
-            radius: Theme.controlRadius
+            radius: panel.elevenLayout ? height / 2 : Theme.controlRadius
             border.color: Theme.accent
             border.width: Theme.borderWidth
 
@@ -1324,11 +1351,19 @@ FocusScope {
                 Accessible.role: panel.pageTitle && !panel.wallpaperInput ? Accessible.Heading : Accessible.StaticText
             }
 
+            IconGlyph {
+                visible: panel.elevenLayout
+                anchors { left: parent.left; leftMargin: Theme.menuRowInset; verticalCenter: parent.verticalCenter }
+                text: "⌕"
+                color: Theme.muted
+                slotSize: 20
+            }
+
             TextInput {
                 id: search
                 objectName: "menuSearch"
                 anchors.fill: parent
-                anchors.leftMargin: Theme.menuRowInset
+                anchors.leftMargin: Theme.menuRowInset + (panel.elevenLayout ? 28 : 0)
                 anchors.rightMargin: Theme.menuRowInset
                 verticalAlignment: TextInput.AlignVCenter
                 clip: true
@@ -1481,7 +1516,7 @@ FocusScope {
             anchors { top: wallpaperSummary.bottom; left: parent.left; right: parent.right; bottom: status.top }
             anchors.topMargin: Theme.menuSectionSpacing
             anchors.bottomMargin: status.height > 0 && count > 0 ? panel.rowSpacing : 0
-            visible: !panel.confirming && !panel.editingBarLayout
+            visible: !panel.confirming && !panel.editingBarLayout && !panel.elevenHome
             clip: true
             spacing: panel.rowSpacing
             boundsBehavior: Flickable.StopAtBounds
@@ -1603,6 +1638,18 @@ FocusScope {
                         radius: Theme.controlRadius
                         color: row.selected ? Theme.surfaceGlass : Theme.clear
                     }
+                    Menu {
+                        id: applicationMenu
+                        MenuItem {
+                            text: apps.pinnedIds.includes(row.entry.id) ? I18n.t("startmenu.unpin") : I18n.t("startmenu.pin")
+                            onTriggered: apps.togglePinned(row.entry)
+                        }
+                    }
+                    TapHandler {
+                        enabled: panel.elevenLayout && row.entry.page === "apps" && row.entry.id !== "thispc"
+                        acceptedButtons: Qt.RightButton
+                        onTapped: applicationMenu.popup()
+                    }
                     HoverHandler {
                         enabled: !row.entry.displayOnly
                         cursorShape: row.interactive ? Qt.PointingHandCursor : Qt.ArrowCursor
@@ -1614,6 +1661,16 @@ FocusScope {
                     }
                 }
             }
+        }
+
+        Loader {
+            id: elevenView
+            objectName: "elevenView"
+            anchors { top: header.bottom; left: parent.left; right: parent.right; bottom: parent.bottom }
+            anchors.topMargin: Theme.menuSectionSpacing
+            active: panel.elevenLayout
+            visible: panel.elevenHome
+            sourceComponent: ElevenLayout { controller: panel }
         }
 
         Loader {
