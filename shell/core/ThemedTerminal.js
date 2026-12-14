@@ -34,6 +34,7 @@ const maintenanceTitles = {
     "add-flathub": ["startmenu.add_flathub"],
     "shell-update": ["startmenu.update_shell"],
     "system-upgrade": ["startmenu.update_system"],
+    "ssh-server": ["startmenu.ssh_server"],
     "update-mise": ["startmenu.update", "startmenu.update_mise"],
     "firmware": ["startmenu.update", "startmenu.firmware"],
     "mesa": ["startmenu.mesa"],
