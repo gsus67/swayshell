@@ -285,6 +285,12 @@ class DesktopEntryTests(unittest.TestCase):
             "path": str(editor), "id": "nested-editor.desktop",
         }])
 
+    def test_catalog_exposes_startup_class_for_window_matching(self):
+        self.desktop(self.user, "editor.desktop",
+                     "Name=Editor\nExec=/usr/bin/true\nStartupWMClass=LegacyEditor\n")
+        entries = self.apps["discover"](self.environment)
+        self.assertEqual(entries[0]["startupClass"], "LegacyEditor")
+
     def test_original_name_is_shown_and_localized_name_is_only_a_keyword(self):
         self.desktop(self.user, "chromium.desktop",
                      "Name=Chromium\nName[es]=Navegador web Chromium\nKeywords=web;\nKeywords[es]=internet;\n"
@@ -1260,7 +1266,7 @@ ShellRoot {
                     "Bar,Panels,Theme,Fonts,Wallpapers", "Appearance sections are out of order");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance-bar"));
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "style,bgmode,bar-position,menu-position",
+                    "tasks,style,bgmode,bar-position,menu-position",
                     "Unexpected Bar entries: " + panel.menuEntries.map(entry => entry.id).join(","));
                 root.require(panel.menuEntries.find(entry => entry.id === "bar-position")?.label === "Bar position"
                     && panel.menuEntries.find(entry => entry.id === "menu-position")?.label === "Menu position",

@@ -1,4 +1,7 @@
 {
+  "module.tasks.name": "Taskbar",
+  "taskbar.pin_hint": "Middle click: close · Right click: pin",
+  "taskbar.unpin_hint": "Middle click: close · Right click: unpin",
   "module.settings.name": "Settings",
   "module.about.name": "About",
   "about.open": "About · click to open",
