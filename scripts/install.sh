@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+if (( EUID == 0 )); then
+    printf 'Ejecuta el instalador con tu usuario.\n' >&2
+    exit 1
+fi
+
 set -euo pipefail
 umask 077
 
@@ -34,7 +39,6 @@ message() {
                         printf 'La instalación de paquetes requiere una terminal interactiva o una sesión de Sway con foot.\n' ;;
                 esac
                 ;;
-            install.as_root) printf 'Ejecuta el instalador con tu usuario.\n' ;;
             install.required_unavailable|install.python_required)
                 printf 'Se necesita Python 3.11 o posterior. Consulta docs/INSTALACION.md.\n' ;;
             install.unknown_option) printf 'Opción desconocida: %s\n' "${2#*=}" ;;
@@ -61,8 +65,6 @@ fail() {
     message "$@" >&2
     exit 1
 }
-
-if (( EUID == 0 )); then fail install.as_root; fi
 
 uninstall=false
 dry_run=false

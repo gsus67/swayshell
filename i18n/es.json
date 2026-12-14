@@ -357,7 +357,6 @@
   "install.optional_mpv": "Añade un reproductor de vídeo ligero.",
   "install.default_app_failed": "No se pudo registrar {name} como aplicación predeterminada.",
   "install.package_terminal_missing": "La instalación de paquetes requiere una terminal interactiva o una sesión de Sway con foot.",
-  "install.as_root": "Ejecuta el instalador con tu usuario.",
   "install.optional_bluez": "Habilita los controles de Bluetooth.",
   "install.optional_nightlight": "Habilita la luz nocturna con wlsunset o gammastep.",
   "install.optional_fastfetch": "Muestra los detalles del equipo en Información del sistema.",
