@@ -282,6 +282,136 @@ class FirewallArgvTests(unittest.TestCase):
                             )
 
 
+class FirewallOptionalZoneTests(unittest.TestCase):
+    bins = {
+        "firewall_cmd": "/usr/bin/firewall-cmd",
+        "ufw": "/usr/bin/ufw",
+        "pkexec": "/usr/bin/pkexec",
+        "systemctl": "/usr/bin/systemctl",
+        "systemd_run": "/usr/bin/systemd-run",
+        "foot": "/usr/bin/foot",
+    }
+
+    def test_firewalld_argv_omits_zone_flag_when_zone_is_empty(self):
+        self.assertEqual(
+            fw.argv_add_port("firewalld", "8080", "tcp", zone="", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--add-port=8080/tcp"],
+        )
+        self.assertEqual(
+            fw.argv_remove_port("firewalld", "8080/tcp", zone="", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--remove-port=8080/tcp"],
+        )
+        self.assertEqual(
+            fw.argv_add_service("firewalld", "ssh", zone="", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--add-service=ssh"],
+        )
+        self.assertEqual(
+            fw.argv_remove_service("ssh", zone="", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--remove-service=ssh"],
+        )
+        # The default parameter must behave the same way.
+        for argv in (
+            fw.argv_add_port("firewalld", "8080", "tcp", binaries=self.bins),
+            fw.argv_remove_port("firewalld", "8080/tcp", binaries=self.bins),
+            fw.argv_add_service("firewalld", "ssh", binaries=self.bins),
+            fw.argv_remove_service("ssh", binaries=self.bins),
+        ):
+            self.assertFalse(any(arg.startswith("--zone=") for arg in argv), argv)
+
+    def test_invalid_zone_is_rejected_for_every_firewalld_action(self):
+        checks = (
+            lambda z: fw.argv_add_port("firewalld", "8080", "tcp", zone=z, binaries=self.bins),
+            lambda z: fw.argv_remove_port("firewalld", "8080/tcp", zone=z, binaries=self.bins),
+            lambda z: fw.argv_add_service("firewalld", "ssh", zone=z, binaries=self.bins),
+            lambda z: fw.argv_remove_service("ssh", zone=z, binaries=self.bins),
+        )
+        for bad_zone in ("bad zone", "a;id", "--evil", "up/../down", "x" * 65, None, 7):
+            for check in checks:
+                with self.assertRaises(fw.FirewallError) as caught:
+                    check(bad_zone)
+                self.assertEqual(str(caught.exception), "firewall.zone_invalid")
+
+    def test_valid_zone_keeps_the_zone_flag(self):
+        self.assertEqual(
+            fw.argv_add_port("firewalld", "8080", "tcp", zone="work", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--zone=work", "--add-port=8080/tcp"],
+        )
+        self.assertEqual(
+            fw.argv_remove_port("firewalld", "8080/tcp", zone="work", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--zone=work", "--remove-port=8080/tcp"],
+        )
+        self.assertEqual(
+            fw.argv_add_service("firewalld", "ssh", zone="work", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--zone=work", "--add-service=ssh"],
+        )
+        self.assertEqual(
+            fw.argv_remove_service("ssh", zone="work", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--zone=work", "--remove-service=ssh"],
+        )
+
+    def _runner_with_calls(self, calls):
+        list_all_zones = (
+            "work (default, active)\n"
+            "  target: default\n"
+            "  services: ssh\n"
+            "  ports: 8080/tcp\n"
+            "\n"
+            "public\n"
+            "  target: default\n"
+            "  services: ssh\n"
+        )
+
+        def runner(argv, timeout=15):
+            calls.append(list(argv))
+            if argv == ["/usr/bin/firewall-cmd", "--state"]:
+                return fw.CommandResult(0, "running\n")
+            if argv == ["/usr/bin/firewall-cmd", "--get-default-zone"]:
+                return fw.CommandResult(0, "work\n")
+            if argv == ["/usr/bin/firewall-cmd", "--get-zones"]:
+                return fw.CommandResult(0, "work public\n")
+            if argv == ["/usr/bin/firewall-cmd", "--list-all-zones"]:
+                return fw.CommandResult(0, list_all_zones)
+            if argv[0] == "/usr/bin/pkexec":
+                return fw.CommandResult(0, "success\n")
+            return fw.CommandResult(1, "", "unexpected")
+
+        return runner
+
+    def test_perform_action_accepts_firewalld_actions_without_zone(self):
+        bins = {
+            "firewall_cmd": "/usr/bin/firewall-cmd", "ufw": "", "pkexec": "/usr/bin/pkexec",
+            "systemctl": "/usr/bin/systemctl", "systemd_run": "", "foot": "/usr/bin/foot",
+        }
+        calls = []
+        runner = self._runner_with_calls(calls)
+
+        res = fw.perform_action(
+            "add-service", ["ssh"], binaries=bins, runner=runner, no_new_privs=False,
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["messageKey"], "firewall.rule_added")
+        self.assertIn(["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--add-service=ssh"], calls)
+        privileged = [argv for argv in calls if argv[0] == "/usr/bin/pkexec"]
+        self.assertTrue(privileged)
+        for argv in privileged:
+            self.assertFalse(any(arg.startswith("--zone=") for arg in argv), argv)
+
+    def test_perform_action_still_rejects_invalid_zone(self):
+        bins = {
+            "firewall_cmd": "/usr/bin/firewall-cmd", "ufw": "", "pkexec": "/usr/bin/pkexec",
+            "systemctl": "/usr/bin/systemctl", "systemd_run": "", "foot": "/usr/bin/foot",
+        }
+        calls = []
+        runner = self._runner_with_calls(calls)
+
+        res = fw.perform_action(
+            "add-port", ["8080", "tcp", "bad zone"], binaries=bins, runner=runner, no_new_privs=False,
+        )
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["messageKey"], "firewall.zone_invalid")
+        self.assertFalse(any(argv[0] == "/usr/bin/pkexec" for argv in calls))
+
+
 class FirewallParsingTests(unittest.TestCase):
     def test_parse_firewalld_list_all_filters_malformed_tokens_and_extracts_rules(self):
         parsed = fw.parse_firewalld_list_all(FIREWALLD_LIST_ALL_SAMPLE)
