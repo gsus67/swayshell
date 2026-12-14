@@ -19,6 +19,11 @@ Sin ninguna de esas opciones, se omite la instalación de paquetes incluso
 con `--yes`.
 swayshell requiere Python 3.11 o posterior y un gestor de usuario de systemd.
 
+El instalador incluye siempre `bubblewrap` (`bwrap`) e `icoutils` (`icotool` y
+`wrestool`) en la confirmación general de dependencias. Se usan para extraer
+los iconos de programas de Windows en un entorno aislado. Si falta algún
+paquete en los repositorios, el instalador avisa y continúa.
+
 El instalador ofrece por separado las fuentes de iconos (`cascadia-mono-nf-fonts`
 y `google-noto-sans-symbols-2-fonts` en Fedora). Para los símbolos Unicode,
 cualquiera de `Noto Sans Symbols 2`, `Symbola` o `DejaVu Sans` cubre el requisito.
@@ -42,7 +47,7 @@ son los de Fedora y Arch):
 | Audio | `pipewire`, `wireplumber` | Volumen y dispositivos |
 | Privilegios | `polkit`, `systemd-udev` (Fedora) o `systemd` (Arch) | `pkexec` y regla udev del dispositivo Corsair |
 | Bloqueo | `swaylock`, `swayidle`, `procps-ng` | Pantalla de bloqueo |
-| Escritorio | `libnotify`, `glib2`, `desktop-file-utils`, `bubblewrap`, `icoutils` | Notificaciones, lanzamiento y iconos de programas de Windows |
+| Escritorio | `libnotify`, `glib2`, `desktop-file-utils` | Notificaciones y lanzamiento de aplicaciones |
 
 El instalador no activa ni inicia servicios del sistema (NetworkManager,
 firewalld, fwupd, power-profiles-daemon): solo instala los paquetes. Si un
@@ -63,7 +68,21 @@ primera vez. La terminal muestra los comandos y espera confirmación.
 Las entradas de **Instalar** ofrecen las dependencias que falten. Si hace
 falta preparar Flatpak o Flathub, pulsa **Actualizar** en su ventana para ver
 el catálogo. **Actualizar swayshell** requiere una copia Git del repositorio
-oficial.
+oficial. Primero consulta el repositorio y muestra, en el idioma configurado,
+la lista de arreglos y cambios nuevos (viñetas breves, sin hashes ni
+estadísticas de Git). Si no hay cambios, avisa con «Ya estás al día» y termina.
+Si los hay, pregunta «¿Actualizar ahora? [S/n]» antes de tocar nada: solo
+«s», «sí», «y», «yes» o Intro aceptan; cualquier otra respuesta o el fin de
+entrada cancelan sin modificar la copia. Al aceptar, muestra los comandos,
+actualiza y se reinicia. Un fallo al listar los cambios no impide actualizar:
+se avisa y se pregunta igualmente. Si la actualización termina correctamente o
+swayshell ya está al día, la misma terminal ofrece instalar las herramientas
+de iconos que falten.
+
+Para scripts o tareas programadas que no deban esperar confirmación, ejecuta
+desde la raíz de la copia `PYTHONPATH=lib python3 -m swayshell.shell_update --yes`.
+También puedes indicar la ruta de otra copia como argumento. `--yes` aplica la actualización sin preguntar, mostrando igualmente
+la lista de cambios. Un fallo o una cancelación devuelve un código distinto de cero.
 
 Para automatizar la instalación, pasa `--yes`. Para previsualizar el bootstrap
 sin actualizar ni descargar la copia, pasa `--dry-run`. Con la tubería, los
