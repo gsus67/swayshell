@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   schedule:
     - cron: '17 4 * * 1'
 
@@ -16,6 +17,9 @@ concurrency:
 
 jobs:
   osv-scan:
+    # Los PR etiquetados como parche omiten los analisis lentos; push a main
+    # y el calendario siempre los ejecutan (github.event.pull_request vacio).
+    if: ${{ !contains(github.event.pull_request.labels.*.name, 'patch') }}
     permissions:
       actions: read
       contents: read
