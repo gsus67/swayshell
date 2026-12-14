@@ -394,6 +394,8 @@ FocusScope {
         ],
         update: [
             item("shell-update", "startmenu.update_shell", "shell-update", "Update swayshell Git"),
+            item("shell-update-main", "startmenu.shell_update_main", "shell-update", "Development main"),
+            item("shell-rollback", "startmenu.shell_update_rollback", "shell-update", "Rollback"),
             item("system-upgrade", "startmenu.update_system", "system-update", "System actualizar upgrade"),
             item("update-mise", "startmenu.update_mise", "tools", "Tools mise Flatpak Proton-GE"),
             item("timezone", "startmenu.timezone", "timezone", "Time zone timezone", true),
@@ -911,6 +913,8 @@ FocusScope {
     function catalogDependency(action: string): string {
         switch (action) {
         case "shell-update":
+        case "shell-update-main":
+        case "shell-rollback":
             return maintenanceData.shell_update ? "" : "startmenu.shell_update_no_git";
         case "system-information":
             return maintenanceData.fastfetch ? "" : "startmenu.fastfetch_missing";
@@ -932,7 +936,7 @@ FocusScope {
                 return "startmenu.gpus_unavailable";
             return "";
         }
-        if (["system-information", "shell-update", "install-mise", "update-mise"].includes(entry.id))
+        if (["system-information", "shell-update", "shell-update-main", "shell-rollback", "install-mise", "update-mise"].includes(entry.id))
             return maintenanceData.foot ? "" : "startmenu.foot_missing";
         if (level === "install") {
             if (!maintenanceData.foot)

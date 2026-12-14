@@ -567,11 +567,14 @@ def retire_bar_modules(data):
 
 def validate_config(data, defaults=None, *, named_accents=None):
     data = retire_bar_modules(data)
-    data = object_fields(data, {"version", "lang", "theme", "bar", "panels", "font", "layout", "modules", "idle"},
+    data = object_fields(data, {"version", "lang", "theme", "bar", "panels", "font", "layout", "modules", "idle", "updateChannel"},
                          "config")
     if type(data.get("version", 1)) is not int or data.get("version", 1) != 1:
         raise ConfigError(t("config.version"))
     defaults = defaults or {}
+    update_channel = data.get("updateChannel", defaults.get("updateChannel", "stable"))
+    if update_channel not in ("stable", "main"):
+        raise ConfigError(t("startmenu.shell_update_channel_invalid"))
     lang = normalize_language(data.get("lang", defaults.get("lang", DEFAULT_LANGUAGE)))
     default_theme = defaults.get("theme", {"source": "swayshell", "name": DEFAULT_THEME})
     if isinstance(default_theme, dict):
@@ -714,7 +717,7 @@ def validate_config(data, defaults=None, *, named_accents=None):
             raise ConfigError(t("config.module_order", module_id=module_id, MAX_ORDER=MAX_ORDER))
         # Settings are checked during resolution so a bad module stays isolated.
         modules[module_id] = dict(entry)
-    return {"version": 1, "lang": lang, "theme": theme, "bar": bar,
+    return {"version": 1, "lang": lang, "theme": theme, "bar": bar, "updateChannel": update_channel,
             "panels": {"background": panel_background, "startMenuPosition": start_menu_position}, "font": font,
             "layout": layout, "modules": modules, "idle": {"screenOff": screen_off}}
 
