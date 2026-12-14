@@ -9,6 +9,8 @@ WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 FAST = {"security.yml": ["gitleaks", "ruff-s", "shellcheck", "forbidden-words"]}
 SLOW = {"codeql.yml": "analyze", "osv.yml": "osv-scan", "unit.yml": "unit"}
 
+RELEASE = {"release.yml": ["release"]}
+
 PULL_REQUEST_TYPES = "types: [opened, synchronize, reopened, labeled, unlabeled]"
 
 JOBS = re.compile(r"^jobs:\n(.*?)(?=^\S|\Z)", re.M | re.S)
@@ -36,11 +38,24 @@ def job_level_ifs(block: str) -> list[str]:
 class CiPolicyTest(unittest.TestCase):
     def test_every_workflow_and_job_is_classified(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):
-            self.assertIn(path.name, {**FAST, **SLOW}, f"{path.name} sin clasificar")
-            listed = set(FAST.get(path.name, ()))
+            self.assertIn(path.name, {**FAST, **SLOW, **RELEASE}, f"{path.name} sin clasificar")
+            listed = set(FAST.get(path.name, RELEASE.get(path.name, ())))
             if path.name in SLOW:
                 listed.add(SLOW[path.name])
             self.assertEqual(set(jobs(path.read_text(encoding="utf-8"))), listed, path.name)
+
+    def test_release_is_tag_only_and_actions_are_pinned(self):
+        text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("tags: ['v*']", text)
+        self.assertNotIn("pull_request", text)
+        self.assertIn("permissions:\n  contents: read", text)
+        self.assertIn("permissions:\n      contents: write", jobs(text)["release"])
+        actions = re.findall(r"uses:\s*(\S+)", text)
+        self.assertTrue(actions)
+        for action in actions:
+            self.assertRegex(action, r"@[a-f0-9]{40}$")
+        self.assertIn('sha256sum "$archive" > SHA256SUMS', text)
+        self.assertIn('"$work/$archive" "$work/SHA256SUMS"', text)
 
     def test_pull_request_types_react_to_labels(self):
         for name in list(FAST) + list(SLOW):

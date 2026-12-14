@@ -52,6 +52,7 @@ class InstallTests(unittest.TestCase):
             "HOME": str(self.home),
             "XDG_CONFIG_HOME": str(self.config_home),
             "XDG_STATE_HOME": str(self.state_home),
+            "XDG_CACHE_HOME": str(self.home / "cache"),
         }
         for key in ("SWAYSOCK", "WAYLAND_DISPLAY", "DISPLAY", "ZDOTDIR"):
             self.env.pop(key, None)
@@ -115,6 +116,55 @@ class InstallTests(unittest.TestCase):
 
     def cli(self, *args):
         return self.run_command(ROOT / "bin/swayshellctl", *args)
+
+    def test_parent_links_outside_home_are_rejected_before_writes(self):
+        with tempfile.TemporaryDirectory() as outside:
+            external = Path(outside)
+            sentinel = external / "sentinel"
+            sentinel.write_bytes(b"unchanged")
+            for relative in ("config", ".local", "state", "config/systemd", "config/swayshell"):
+                with self.subTest(parent=relative):
+                    link = self.home / relative
+                    link.parent.mkdir(parents=True, exist_ok=True)
+                    link.symlink_to(external, target_is_directory=True)
+                    for arguments in (("--yes",), ("--dry-run",), ("--uninstall",)):
+                        result = self.install(*arguments)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("fuera de HOME", result.stderr)
+                        self.assertEqual(list(external.iterdir()), [sentinel])
+                        self.assertEqual(sentinel.read_bytes(), b"unchanged")
+                        self.assertFalse(self.log.exists())
+                    link.unlink()
+
+    def test_destination_errors_use_configured_language(self):
+        with tempfile.TemporaryDirectory() as outside:
+            self.config_home.mkdir()
+            settings = self.config_home / "swayshell/config.json"
+            settings.parent.mkdir()
+            link = self.config_home / "sway"
+            link.symlink_to(outside, target_is_directory=True)
+            for language, message in (("es", "Destino fuera de HOME"),
+                                      ("en", "Destination outside HOME")):
+                settings.write_text(f'{{"lang": "{language}"}}')
+                result = self.install("--dry-run")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(list(Path(outside).iterdir()), [])
+
+    def test_internal_parent_link_stays_supported_and_dry_run_does_not_write(self):
+        actual = self.home / "dotfiles"
+        actual.mkdir()
+        self.config_home.symlink_to(actual, target_is_directory=True)
+        before = set(actual.rglob("*"))
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(str(actual), result.stdout)
+        self.assertEqual(set(actual.rglob("*")), before)
+        for _ in range(2):
+            result = self.install("--yes")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.cli_link.is_symlink())
+        self.assertTrue((actual / "swayshell/app").is_symlink())
 
     def test_service_prepare_registers_and_persists_window_rules_on_existing_install(self):
         result = self.cli("apply", "--if-missing")
@@ -908,7 +958,8 @@ class InstallTests(unittest.TestCase):
         result = self.install()
 
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("la ruta apunta a /etc", result.stderr)
+        self.assertIn("fuera de HOME", result.stderr)
+        self.assertIn("-> /etc", result.stderr)
         self.assertEqual(self.sway_config.readlink(), Path("/etc"))
         self.assertFalse(self.log.exists())
 
