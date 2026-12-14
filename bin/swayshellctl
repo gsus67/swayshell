@@ -24,9 +24,9 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell.config import (
     APPEARANCE_KEYS, ConfigError, DEFAULT_THEME, MAX_ORDER, SECTIONS, atomic_bytes, atomic_json,
-    canonical_theme_name, change_appearance, configured_language, discover_themes, identifier, load_json, load_theme,
-    load_theme_strict, migrate_config, remove_module_references, retire_bar_modules, sync_directory,
-    validate_config, validate_layout, valid_theme_name, xdg_dir,
+    canonical_theme_name, change_appearance, change_screen_off, configured_language, discover_themes, identifier,
+    load_json, load_theme, load_theme_strict, migrate_config, remove_module_references, retire_bar_modules,
+    sync_directory, validate_config, validate_layout, valid_theme_name, xdg_dir,
 )
 from swayshell.i18n import LANGUAGES, argparse_messages, confirm, t, using_language
 from swayshell.manifest import (
@@ -34,7 +34,7 @@ from swayshell.manifest import (
     read_module_source, setting_value, validate_module_source,
 )
 from swayshell.resolve import module_layout, resolve
-from swayshell.wallpapers import WallpaperError, lock_session
+from swayshell.wallpapers import WallpaperError, lock_session, refresh_listener, turn_screen_off
 
 
 TRANSACTION_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
@@ -334,7 +334,7 @@ def parse_setting_cli_value(label, rule, raw_value):
 
 def configuration(raw, defaults, config_dir, action, module_id=None, move=None, *,
                   safe=False, lang=None, appearance=(), toggles=(), module_settings=(),
-                  layout_edit=None, list_settings=False):
+                  layout_edit=None, list_settings=False, screen_off=None):
     # Preserve the original defaults for settings omitted by existing files.
     defaults = {
         **defaults,
@@ -388,7 +388,9 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
         else:
             toggles = [(value, action == "enable") for value in requested_ids]
     elif action == "set":
-        changed = {**raw, "lang": lang}
+        changed = {**raw, "lang": lang} if lang is not None else deepcopy(raw)
+        if screen_off is not None:
+            changed = change_screen_off(changed, screen_off)
     if toggles:
         if changed is None:
             changed = deepcopy(raw)
@@ -818,8 +820,9 @@ def parse_args():
     apply.add_argument("--setting", action="append", nargs=3, metavar=("ID", "KEY", "VALUE"),
                        default=[], help=t("cli.apply_setting_help"))
     setting = commands.add_parser("set", help=t("cli.set_help"))
-    setting.add_argument("key", choices=("lang",))
-    setting.add_argument("value", choices=LANGUAGES)
+    setting_commands = setting.add_subparsers(dest="key", required=True)
+    setting_commands.add_parser("lang").add_argument("value", choices=LANGUAGES)
+    setting_commands.add_parser("screen-off", help=t("cli.screen_off_set_help")).add_argument("value")
     appearance = commands.add_parser("appearance", help=t("cli.appearance_help"))
     appearance.add_argument("key", choices=APPEARANCE_KEYS)
     appearance.add_argument("value", nargs="?", help=t("cli.appearance_transparency_help"))
@@ -830,6 +833,7 @@ def parse_args():
     commands.add_parser("startmenu", help=t("cli.startmenu_help"))
     commands.add_parser("exe-saves-startup")
     commands.add_parser("lock", help=t("cli.lock_help"))
+    commands.add_parser("screen-off", help=t("cli.screen_off_help"))
     module = commands.add_parser("module", help=t("cli.module_help"))
     module_commands = module.add_subparsers(dest="module_action", required=True)
     install_cmd = module_commands.add_parser("install", help=t("cli.module_install_help"))
@@ -859,7 +863,7 @@ def main():
     lang = configured_language(config_dir)
     with using_language(lang), argparse_messages():
         args = parse_args()
-    with using_language(args.value if args.action == "set" else lang):
+    with using_language(args.value if args.action == "set" and args.key == "lang" else lang):
         return execute(args, config_dir)
 
 
@@ -894,8 +898,16 @@ def execute(args, config_dir):
         except WallpaperError as error:
             raise ConfigError(t(str(error))) from error
         return 0
+    if args.action == "screen-off":
+        try:
+            turn_screen_off()
+        except WallpaperError as error:
+            raise ConfigError(t(str(error))) from error
+        return 0
 
     appearance = toggles = module_settings = ()
+    lang_value = args.value if args.action == "set" and args.key == "lang" else None
+    screen_off_value = args.value if args.action == "set" and args.key == "screen-off" else None
     layout_edit = None
     if args.action == "bar-layout":
         try:
@@ -958,6 +970,7 @@ def execute(args, config_dir):
             print(json.dumps({"bar": runtime["bar"], "barStyleChoice": raw.get("bar", {}).get("style", "auto"),
                               "barLayout": runtime["barLayout"],
                               "panels": runtime["panels"], "font": runtime["font"],
+                              "idle": runtime["idle"],
                               "themeSource": runtime["themeSource"],
                               "themeName": runtime["themeName"], "themes": discover_themes(config_dir),
                               "modules": report}, ensure_ascii=True))
@@ -989,7 +1002,7 @@ def execute(args, config_dir):
                 move={key: getattr(args, key) for key in
                       ("section", "before", "after", "index", "new_island", "whole_group")}
                 if args.action == "move" else None,
-                lang=getattr(args, "value", None),
+                lang=lang_value, screen_off=screen_off_value,
                 appearance=appearance, toggles=toggles, module_settings=module_settings, layout_edit=layout_edit,
             )
         except ConfigError as error:
@@ -1012,6 +1025,11 @@ def execute(args, config_dir):
                 failed = True
             if failed:
                 print(t("cli.sway_colors_failed"), file=sys.stderr)
+    if screen_off_value is not None:
+        try:
+            refresh_listener(screen_off_value)
+        except (OSError, WallpaperError):
+            print(t("cli.screen_listener_failed"), file=sys.stderr)
     status_output(report)
     print(t("cli.config_applied"))
     return 0

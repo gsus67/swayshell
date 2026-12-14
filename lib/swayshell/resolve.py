@@ -85,6 +85,7 @@ def _resolve(config, modules, errors, theme, installed, lang):
     return {
         "version": 1, "lang": lang, "theme": theme, "bar": config["bar"],
         "panels": config["panels"], "font": config["font"],
+        "idle": config["idle"],
         "layout": layout, "modules": active,
     }, ordered_report
 
