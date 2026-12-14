@@ -24,7 +24,8 @@ def _resolve(config, modules, errors, theme, installed, lang):
         report[module_id].update(positions[module_id], index=slots[module_id])
     for module_id, module in modules.items():
         overrides = config["modules"].get(module_id, {})
-        enabled = overrides.get("enabled", module["defaultEnabled"])
+        authorized = not module.get("external") or module.get("trusted") is True
+        enabled = authorized and overrides.get("enabled", module["defaultEnabled"])
         name = t(module["nameKey"], default=module["name"]) if "nameKey" in module else module["name"]
         requested = overrides.get("settings", {})
         rules = module["settings"]
@@ -49,7 +50,8 @@ def _resolve(config, modules, errors, theme, installed, lang):
                     if enabled and installed is not None and not installed(package)]
         entry = {
             "id": module_id, "name": name, "network": module["network"], "enabled": enabled,
-            "status": "disabled", "reason": t("resolve.disabled"),
+            "status": "disabled", "reason": t("resolve.disabled") if authorized else t("cli.module_trust_required", id=module_id),
+            "external": module.get("external", False), "trusted": authorized,
             "missing": missing, "optional": optional,
         }
         entry.update(positions[module_id], index=slots[module_id])
@@ -63,6 +65,7 @@ def _resolve(config, modules, errors, theme, installed, lang):
         active[module_id] = {
             "id": module_id, "name": name, "widget": module["widget"],
             "panel": module["panel"], "settings": settings, **positions[module_id],
+            "external": module.get("external", False), "trusted": authorized,
         }
 
     for section, islands in requested_layout.items():

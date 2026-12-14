@@ -18,7 +18,7 @@ QS = shutil.which("quickshell") or shutil.which("qs")
 
 class TaskbarTests(unittest.TestCase):
     def test_optional_module_preserves_default_layout(self):
-        modules, errors = discover(ROOT / "shell/modules")
+        modules, errors = discover(ROOT / "shell/modules", official_roots=(ROOT / "shell/modules",))
         self.assertEqual(errors, {})
         config = validate_config(json.loads((ROOT / "config/config.default.json").read_text()))
         runtime, _ = resolve(config, modules, {}, {})

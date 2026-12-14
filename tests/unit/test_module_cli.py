@@ -20,7 +20,9 @@ CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
 GLOBALS = CLI["main"].__globals__
 from swayshell.config import ConfigError, load_json
 from swayshell.i18n import using_language
-from swayshell.manifest import discover, install_module_tree, validate_module_source
+from swayshell.manifest import (
+    authorize_module, discover, install_module_tree, module_fingerprint, validate_module_source,
+)
 
 
 def make_module(directory, manifest, *, widget="import QtQuick\nimport qs.core\nBarModule {}\n", extra=None):
@@ -114,13 +116,15 @@ class ModuleCliTests(unittest.TestCase):
             self.assertFalse(installed.exists())
             self.assertEqual(list(self.root.glob("swayshell-module-*")), [])
 
-            code, stdout = self.run_cli("module", "install", url, "--enable", "--yes", isatty=False)
+            code, stdout = self.run_cli("module", "install", url, "--yes", isatty=False)
             self.assertEqual(code, 0)
             for detail in (url, first[:7], "demo", "red=no"):
                 self.assertIn(detail, stdout)
             self.assertFalse((installed / ".git").exists())
             self.assertEqual(load_json(installed / ".source.json"), {"url": url, "commit": first})
             self.assertEqual(stat.S_IMODE((installed / ".source.json").stat().st_mode), 0o600)
+            self.assertEqual(self.run_cli("module", "trust", "demo", answer="demo")[0], 0)
+            self.assertEqual(self.run_cli("enable", "demo")[0], 0)
             self.assertIn("demo", load_json(self.state_dir / "resolved.json")["modules"])
             self.assertEqual(list(self.root.glob("swayshell-module-*")), [])
 
@@ -157,7 +161,9 @@ class ModuleCliTests(unittest.TestCase):
             self.assertEqual((installed / "Widget.qml").read_text(encoding="utf-8"), qml)
             self.assertEqual(load_json(installed / ".source.json"), {"url": url, "commit": second})
             self.assertFalse((installed / ".git").exists())
-            self.assertTrue(load_json(self.config_dir / "config.json")["modules"]["demo"]["enabled"])
+            self.assertFalse(load_json(self.config_dir / "config.json")["modules"]["demo"]["enabled"])
+            self.assertNotIn("demo", load_json(self.state_dir / "resolved.json")["modules"])
+            self.assertFalse((self.state_dir / "module-trust/demo.json").exists())
             self.assertEqual(self.run_cli("module", "update", "demo", isatty=False)[0], 0)
 
             (repo / "module.json").write_text(json.dumps(self.base_manifest(id="renamed")), encoding="utf-8")
@@ -167,6 +173,268 @@ class ModuleCliTests(unittest.TestCase):
             self.assertEqual(load_json(installed / ".source.json")["commit"], second)
             self.assertFalse((self.modules_dir / "renamed").exists())
             self.assertEqual(list(self.root.glob("swayshell-module-*")), [])
+
+    def test_metadata_only_git_update_preserves_authorization_and_activation(self):
+        repo = make_module(self.root / "repo", self.base_manifest())
+        self.git(repo, "init")
+        first = self.git_revision(repo)
+        with patch("swayshell.manifest.MODULE_GIT_PROTOCOLS", ("https", "file")):
+            self.run_cli("module", "install", repo.as_uri(), "--yes")
+            self.run_cli("module", "trust", "demo", answer="demo")
+            self.run_cli("enable", "demo")
+            record = self.state_dir / "module-trust/demo.json"
+            original = record.read_bytes()
+            second = self.git_revision(repo, first)
+            self.assertNotEqual(first, second)
+            self.assertEqual(self.run_cli("module", "update", "demo", "--yes")[0], 0)
+            self.assertEqual(load_json(self.modules_dir / "demo/.source.json")["commit"], second)
+            self.assertEqual(record.read_bytes(), original)
+            self.assertTrue(load_json(self.config_dir / "config.json")["modules"]["demo"]["enabled"])
+            self.assertEqual(self.run_cli("apply")[0], 0)
+            self.assertIn("demo", load_json(self.state_dir / "resolved.json")["modules"])
+
+    def test_official_checkout_classification_is_explicit(self):
+        root = self.root / "checkout/shell/modules"
+        make_module(root / "demo", self.base_manifest(defaultEnabled=True))
+        external, errors = discover(root)
+        self.assertFalse(errors)
+        self.assertTrue(external["demo"]["external"])
+        official, errors = discover(root, official_roots=(root,))
+        self.assertFalse(errors)
+        self.assertTrue(official["demo"]["defaultEnabled"])
+        self.assertNotIn("external", official["demo"])
+
+    def test_update_health_check_preserves_official_modules(self):
+        from swayshell.shell_update import HEALTH_CHECK
+        checkout = self.root / "checkout"
+        checkout.mkdir()
+        (checkout / "lib").symlink_to(ROOT / "lib", target_is_directory=True)
+        (checkout / "config").symlink_to(ROOT / "config", target_is_directory=True)
+        make_module(checkout / "shell/modules/demo", self.base_manifest(defaultEnabled=True))
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", HEALTH_CHECK +
+             '\nassert modules["demo"]["defaultEnabled"]\nassert not modules["demo"].get("external")',
+             str(checkout)], capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_authorization_repairs_corrupt_snapshot(self):
+        target = make_module(self.modules_dir / "demo", self.base_manifest())
+        trust = self.state_dir / "module-trust"
+        expected = module_fingerprint(target)
+        authorize_module(target, trust, expected)
+        snapshot = trust / "code/demo" / expected["sha256"]
+        for corrupt in ("content", "missing-manifest"):
+            with self.subTest(corrupt=corrupt):
+                if corrupt == "content":
+                    (snapshot / "Widget.qml").write_text("corrupt")
+                else:
+                    (snapshot / "module.json").unlink()
+                authorize_module(target, trust, expected)
+                self.assertEqual(module_fingerprint(snapshot), expected)
+                modules, errors = discover(self.modules_dir, trust_dir=trust)
+                self.assertFalse(errors)
+                self.assertTrue(modules["demo"]["trusted"])
+
+    def test_metadata_does_not_affect_authorization_or_migration(self):
+        target = make_module(self.modules_dir / "demo", self.base_manifest(defaultEnabled=True))
+        expected = module_fingerprint(target)
+        (target / ".git").mkdir()
+        (target / ".git/link").symlink_to(self.root / "missing")
+        (target / ".source.json").write_text('{"commit": "metadata only"}')
+        self.assertEqual(module_fingerprint(target), expected)
+        for lang, message in (("es", "Desactivado hasta autorización: ejecuta"),
+                              ("en", "Disabled until authorization: run")):
+            self.config_dir.mkdir(parents=True, exist_ok=True)
+            (self.config_dir / "config.json").write_text(json.dumps({"lang": lang}))
+            with using_language(lang):
+                self.assertIn(message, self.run_cli("list")[1])
+        self.assertEqual(self.run_cli("module", "trust", "demo", answer="demo")[0], 0)
+        (target / ".source.json").write_text('{"commit": "new metadata"}')
+        modules, errors = discover(self.modules_dir, trust_dir=self.state_dir / "module-trust")
+        self.assertFalse(errors)
+        self.assertTrue(modules["demo"]["trusted"])
+
+    def test_readonly_discovery_and_list_never_revoke_trust(self):
+        target = make_module(self.modules_dir / "demo", self.base_manifest())
+        self.run_cli("module", "trust", "demo", answer="demo")
+        record = self.state_dir / "module-trust/demo.json"
+        original = record.read_bytes()
+        (target / "Widget.qml").write_text("changed")
+        modules, errors = discover(self.modules_dir, trust_dir=record.parent)
+        self.assertFalse(errors)
+        self.assertFalse(modules["demo"]["trusted"])
+        self.run_cli("list")
+        self.assertEqual(record.read_bytes(), original)
+        (target / "module.json").write_text("invalid JSON")
+        self.run_cli("list")
+        self.assertEqual(record.read_bytes(), original)
+
+    def test_transient_io_errors_preserve_trust_even_during_apply(self):
+        target = make_module(self.modules_dir / "demo", self.base_manifest())
+        self.run_cli("module", "trust", "demo", answer="demo")
+        record = self.state_dir / "module-trust/demo.json"
+        original = record.read_bytes()
+        for function in ("module_fingerprint", "read_trust", "validate_manifest"):
+            with self.subTest(function=function), patch(
+                    "swayshell.manifest." + function, side_effect=PermissionError("transient")):
+                modules, errors = discover(self.modules_dir, trust_dir=record.parent,
+                                           revoke_changed=True)
+                self.assertIn("demo", errors)
+                self.assertNotIn("demo", modules)
+                self.assertEqual(record.read_bytes(), original)
+
+    def test_trust_record_read_error_does_not_revoke(self):
+        make_module(self.modules_dir / "demo", self.base_manifest())
+        self.run_cli("module", "trust", "demo", answer="demo")
+        record = self.state_dir / "module-trust/demo.json"
+        original = record.read_bytes()
+
+        def read(path):
+            if path == record:
+                raise PermissionError("transient trust record read error")
+            return load_json(path)
+
+        with patch("swayshell.manifest.load_json", side_effect=read):
+            self.assertEqual(self.run_cli("apply")[0], 0)
+        self.assertEqual(record.read_bytes(), original)
+        self.assertNotIn("demo", load_json(self.state_dir / "resolved.json")["modules"])
+
+    def test_noninteractive_trust_and_enable_explain_failure(self):
+        target = make_module(self.modules_dir / "demo", self.base_manifest())
+        for lang, message in (("es", "terminal interactiva"), ("en", "interactive terminal")):
+            self.config_dir.mkdir(parents=True, exist_ok=True)
+            (self.config_dir / "config.json").write_text(json.dumps({"lang": lang}))
+            with using_language(lang):
+                code, output = self.run_cli("module", "trust", "demo", isatty=False)
+                self.assertEqual(code, 1)
+                self.assertIn(message, output)
+                self.assertIn("--yes", output)
+                code, output = self.run_cli("module", "install", str(target), "--enable", "--yes",
+                                            isatty=False)
+                self.assertEqual(code, 1)
+                self.assertIn(message, output)
+
+    def test_install_enable_without_tty_keeps_module_installed(self):
+        source = make_module(self.root / "source", self.base_manifest())
+        self.config_dir.mkdir(parents=True)
+        (self.config_dir / "config.json").write_text(json.dumps({"lang": "en"}), encoding="utf-8")
+        with using_language("en"):
+            code, output = self.run_cli("module", "install", str(source), "--enable", "--yes",
+                                        isatty=False)
+        self.assertEqual(code, 1)
+        self.assertIn("interactive terminal", output)
+        self.assertEqual((self.modules_dir / "demo/module.json").read_bytes(),
+                         (source / "module.json").read_bytes())
+        self.assertTrue((self.modules_dir / "demo/Widget.qml").is_file())
+
+    def test_external_activation_requires_exact_explicit_authorization(self):
+        source = make_module(self.root / "src", self.base_manifest(defaultEnabled=True,
+                             permissions=["credentials", "auth", "firewall", "admin"]))
+        self.assertEqual(self.run_cli("module", "install", str(source), "--enable", "--yes",
+                                      isatty=False)[0], 1)
+        with self.assertRaises(ConfigError):
+            self.run_cli("enable", "demo")
+        for answer in ("", "yes", "s", "n"):
+            self.assertEqual(self.run_cli("module", "trust", "demo", answer=answer)[0], 1)
+        self.assertEqual(self.run_cli("module", "trust", "demo", isatty=False)[0], 1)
+        code, summary = self.run_cli("module", "trust", "demo", answer="demo")
+        self.assertEqual(code, 0)
+        for declared in ("credentials", "auth", "firewall", "admin", "SHA-256", "sandbox"):
+            self.assertIn(declared, summary)
+        record = self.state_dir / "module-trust/demo.json"
+        self.assertEqual(stat.S_IMODE(record.stat().st_mode), 0o600)
+        self.assertEqual(load_json(record), module_fingerprint(self.modules_dir / "demo"))
+        self.assertEqual(self.run_cli("enable", "demo")[0], 0)
+        entry = load_json(self.state_dir / "resolved.json")["modules"]["demo"]
+        self.assertTrue(entry["external"] and entry["trusted"])
+        self.assertIn("module-trust/code/demo/", entry["widget"])
+        self.assertIn("[externo]", self.run_cli("list")[1])
+
+    def test_content_or_permissions_change_revokes_trust_and_cached_startup(self):
+        for change in ("qml", "permissions", "asset", "symlink", "traversal"):
+            with self.subTest(change=change):
+                target = make_module(self.modules_dir / "demo", self.base_manifest())
+                asset = target / "Helper.js"
+                asset.unlink(missing_ok=True)
+                self.assertEqual(self.run_cli("module", "trust", "demo", answer="demo")[0], 0)
+                self.assertEqual(self.run_cli("enable", "demo")[0], 0)
+                record = self.state_dir / "module-trust/demo.json"
+                if change == "qml":
+                    (target / "Widget.qml").write_text("BarModule { text: 'new' }")
+                elif change == "permissions":
+                    (target / "module.json").write_text(json.dumps(self.base_manifest(permissions=["admin"])))
+                elif change == "asset":
+                    asset.write_text("function changed() {}")
+                elif change == "symlink":
+                    asset.symlink_to(source := self.root / "outside")
+                    source.write_text("external code")
+                else:
+                    (target / "module.json").write_text(json.dumps(self.base_manifest(widget="../Widget.qml")))
+                self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0)
+                self.assertNotIn("demo", load_json(self.state_dir / "resolved.json")["modules"])
+                self.assertFalse(record.exists())
+                with self.assertRaises(ConfigError):
+                    self.run_cli("enable", "demo")
+                # Restoring old bytes must not restore the user's withdrawn authorization.
+                make_module(target, self.base_manifest())
+                asset.unlink(missing_ok=True)
+                with self.assertRaises(ConfigError):
+                    self.run_cli("enable", "demo")
+
+    def test_verified_copy_or_private_record_tampering_disables_loading(self):
+        for change in ("copy", "record-mode", "record-symlink"):
+            with self.subTest(change=change):
+                target = make_module(self.modules_dir / "demo", self.base_manifest())
+                # Different content gives this subtest its own immutable code copy.
+                (target / "Widget.qml").write_text("BarModule {} // " + change)
+                self.assertEqual(self.run_cli("module", "trust", "demo", answer="demo")[0], 0)
+                self.assertEqual(self.run_cli("enable", "demo")[0], 0)
+                record = self.state_dir / "module-trust/demo.json"
+                entry = load_json(self.state_dir / "resolved.json")["modules"]["demo"]
+                if change == "copy":
+                    snapshot = Path(entry["widget"].removeprefix("file://"))
+                    snapshot.write_text("BarModule { text: 'unreviewed' }")
+                elif change == "record-mode":
+                    record.chmod(0o644)
+                else:
+                    outside = self.root / "record.json"
+                    outside.write_bytes(record.read_bytes())
+                    record.unlink()
+                    record.symlink_to(outside)
+                self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0)
+                self.assertNotIn("demo", load_json(self.state_dir / "resolved.json")["modules"])
+                self.assertFalse(record.exists())
+
+    def test_authorization_rejects_content_changed_during_confirmation(self):
+        target = make_module(self.modules_dir / "demo", self.base_manifest())
+        def change(_prompt):
+            (target / "Widget.qml").write_text("BarModule { text: 'changed' }")
+            return "demo"
+        with self.assertRaises(ConfigError):
+            self.run_cli("module", "trust", "demo", input_side_effect=change)
+        self.assertFalse((self.state_dir / "module-trust/demo.json").exists())
+
+    def test_external_load_limits_and_strict_capabilities(self):
+        for permissions in (["unknown"], ["admin", "admin"], "admin", [1]):
+            target = make_module(self.modules_dir / "demo", self.base_manifest(permissions=permissions))
+            with self.assertRaises(ConfigError):
+                validate_module_source(target)
+        target = make_module(self.modules_dir / "demo", self.base_manifest())
+        with (target / "large").open("wb") as stream:
+            stream.truncate(6 * 1024 * 1024)
+        modules, errors = discover(ROOT / "shell/modules", self.modules_dir,
+                                   trust_dir=self.state_dir / "module-trust")
+        self.assertNotIn("demo", modules)
+        self.assertIn("demo", errors)
+
+        (target / "large").unlink()
+        for index in range(499):
+            (target / f"asset-{index}").touch()
+        modules, errors = discover(ROOT / "shell/modules", self.modules_dir,
+                                   trust_dir=self.state_dir / "module-trust")
+        self.assertNotIn("demo", modules)
+        self.assertIn("demo", errors)
 
     def test_install_rejects_unsupported_git_urls_without_network(self):
         for url in (
@@ -251,19 +519,17 @@ class ModuleCliTests(unittest.TestCase):
         self.assertEqual((installed / "Widget.qml").read_text(encoding="utf-8"), updated_qml)
         self.assertEqual([entry.name for entry in self.modules_dir.iterdir()], ["demo"])
 
-    def test_install_notice_reports_manifest_default_and_activates_on_startup(self):
+    def test_install_default_never_authorizes_execution_on_startup(self):
         self.config_dir.mkdir(parents=True)
         config_path = self.config_dir / "config.json"
         state_path = self.state_dir / "resolved.json"
-        for lang, enabled, disabled in (
-            ("es", "Se activará por defecto en el próximo `swayshellctl apply` o al reiniciar.",
-             "Quedará desactivado por defecto."),
-            ("en", "It will be enabled by default on the next `swayshellctl apply` or restart.",
-             "It will be disabled by default."),
+        for lang, expected in (
+            ("es", "Quedará desactivado hasta autorización explícita y activación."),
+            ("en", "It remains disabled until explicit authorization and activation."),
         ):
             config_path.write_text(json.dumps({"lang": lang}), encoding="utf-8")
             self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0)
-            for default_enabled, expected in ((True, enabled), (False, disabled)):
+            for default_enabled in (True, False):
                 with self.subTest(lang=lang, default_enabled=default_enabled):
                     module_id = f"demo-{lang}-{int(default_enabled)}"
                     source = make_module(self.root / module_id, self.base_manifest(
@@ -276,7 +542,7 @@ class ModuleCliTests(unittest.TestCase):
                     self.assertIn(expected, stdout)
                     self.assertEqual(state_path.read_bytes(), previous)
                     self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0)
-                    self.assertEqual(module_id in load_json(state_path)["modules"], default_enabled)
+                    self.assertNotIn(module_id, load_json(state_path)["modules"])
 
     def test_install_rejects_oversized_trees_in_validation_and_copy(self):
         self.modules_dir.mkdir(parents=True)
@@ -456,13 +722,17 @@ class ModuleCliTests(unittest.TestCase):
         self.assertEqual(self.run_cli("module", "install", str(alpha), answer="")[0], 0)
         self.assertEqual(self.run_cli("module", "install", str(beta), answer="")[0], 0)
 
+        self.assertEqual(self.run_cli("module", "trust", "alpha", answer="alpha")[0], 0)
         self.assertEqual(self.run_cli("enable", "alpha")[0], 0)
         self.assertIn("alpha", load_json(self.state_dir / "resolved.json")["modules"])
         self.assertTrue(load_json(self.config_dir / "config.json")["modules"]["alpha"]["enabled"])
+        self.assertTrue((self.state_dir / "module-trust/code/alpha").is_dir())
 
         code, _ = self.run_cli("module", "remove", "alpha", answer="")
         self.assertEqual(code, 0)
         self.assertFalse((self.modules_dir / "alpha").exists())
+        self.assertFalse((self.state_dir / "module-trust/alpha.json").exists())
+        self.assertFalse((self.state_dir / "module-trust/code/alpha").exists())
         self.assertTrue((self.modules_dir / "beta/module.json").is_file())
         self.assertNotIn("alpha", load_json(self.config_dir / "config.json").get("modules", {}))
         self.assertNotIn("alpha", load_json(self.state_dir / "resolved.json")["modules"])
@@ -475,6 +745,27 @@ class ModuleCliTests(unittest.TestCase):
 
         with self.assertRaises(ConfigError):
             self.run_cli("module", "remove", "alpha", answer="s")
+
+    def test_remove_rejects_trust_symlinks_before_deleting_module(self):
+        target = make_module(self.modules_dir / "demo", self.base_manifest())
+        trust_dir = self.state_dir / "module-trust"
+        external = self.root / "external"
+        external.mkdir()
+        sentinel = external / "sentinel"
+        sentinel.write_text("preserved", encoding="utf-8")
+        for linked_path in (trust_dir, trust_dir / "code"):
+            with self.subTest(path=linked_path):
+                linked_path.parent.mkdir(parents=True, exist_ok=True)
+                linked_path.symlink_to(external, target_is_directory=True)
+                try:
+                    with self.assertRaises(ConfigError):
+                        self.run_cli("module", "remove", "demo", answer="s")
+                    self.assertTrue((target / "module.json").is_file())
+                    self.assertTrue((target / "Widget.qml").is_file())
+                    self.assertTrue(linked_path.is_symlink())
+                    self.assertEqual(sentinel.read_text(encoding="utf-8"), "preserved")
+                finally:
+                    linked_path.unlink()
 
     def test_taskbar_example_validates_installs_enables_and_removes(self):
         example = ROOT / "examples/modules/taskbar"
@@ -494,6 +785,7 @@ class ModuleCliTests(unittest.TestCase):
 
         self.assertEqual(self.run_cli("module", "install", str(example), answer="")[0], 0)
         self.assertTrue((self.modules_dir / "taskbar/Widget.qml").is_file())
+        self.assertEqual(self.run_cli("module", "trust", "taskbar", answer="taskbar")[0], 0)
         self.assertEqual(self.run_cli("enable", "taskbar")[0], 0)
         runtime = load_json(self.state_dir / "resolved.json")
         self.assertIn("taskbar", runtime["modules"])

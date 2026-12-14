@@ -75,7 +75,7 @@ for module in pkgutil.iter_modules(swayshell.__path__, 'swayshell.'):
 from swayshell.config import load_json, validate_config
 from swayshell.manifest import discover
 validate_config(load_json(root / 'config/config.default.json'))
-modules, errors = discover(root / 'shell/modules')
+modules, errors = discover(root / 'shell/modules', official_roots=(root / 'shell/modules',))
 if not modules or errors:
     raise SystemExit(1)
 """
