@@ -387,19 +387,396 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
 
     def test_executable_picker_skips_hidden_and_internal_directories(self):
         select = self.helper["select_executable"]
-        home = Path.home()
-        selected = "Downloads/Example Installer.MSI"
-        with (
-            patch.dict(select.__globals__, {"available": lambda _path: True}),
-            patch("subprocess.run", return_value=SimpleNamespace(returncode=0, stdout=selected + "\0")) as run,
-        ):
-            self.assertEqual(select(), home / selected)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            kept = root / "Downloads/Example Installer.MSI"
+            kept.parent.mkdir(parents=True)
+            kept.write_bytes(b"")
+            blocked = []
+            for directory in (root / ".cache/game", root / ".local/share/tool",
+                              root / "node_modules/pkg", root / "snap/app"):
+                directory.mkdir(parents=True)
+                blocked.append(directory / "fake.EXE")
+            for exe in blocked:
+                exe.write_bytes(b"")
+            with (
+                patch.dict(select.__globals__, {"available": lambda _path: True,
+                                                "search_roots": lambda **_: [root]}),
+                patch("subprocess.run", return_value=SimpleNamespace(
+                    returncode=0, stdout=os.fsencode(str(kept)) + b"\0")) as run,
+            ):
+                self.assertEqual(select(home=root), kept)
 
-        run.assert_called_once()
-        argv = run.call_args.args[0]
-        self.assertEqual([arg for arg in argv if arg.startswith("--walker=")], ["--walker=file"])
-        self.assertIn("--walker-skip=.git,node_modules,.var,.cache,.local,.config,.steam,.wine,snap,proc", argv)
-        self.assertEqual(run.call_args.kwargs["cwd"], home)
+            run.assert_called_once()
+            argv = run.call_args.args[0]
+            self.assertFalse(any(arg.startswith("--walker") for arg in argv))
+            self.assertIn("--read0", argv)
+            self.assertIn("--print0", argv)
+            self.assertNotIn("shell", run.call_args.kwargs)
+            self.assertEqual(run.call_args.kwargs["cwd"], Path.home())
+            records = set(run.call_args.kwargs["input"].split(b"\0"))
+            self.assertIn(os.fsencode(str(kept)), records)
+            for exe in blocked:
+                self.assertNotIn(os.fsencode(str(exe)), records)
+
+    def test_search_roots_cover_mounted_disks_and_the_game_library(self):
+        search = self.helper["search_roots"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            home = base / "home"
+            library = home / ".local/share/Steam/steamapps/common"
+            library.mkdir(parents=True)
+            disks = [base / "run/media/tester/hdd", base / "run/media/tester/usb",
+                     base / "media/tester/sd", base / "mnt/disk-one", base / "mnt/disk-two"]
+            for disk in disks:
+                disk.mkdir(parents=True)
+            (base / "mnt/notes.txt").write_text("", encoding="utf-8")
+            self.assertEqual(search(home=home, base=base, user="tester"), [*disks, library, home])
+            self.assertEqual(search(home=base / "empty", base=base / "missing", user="tester"),
+                             [base / "empty"])
+
+    def test_search_roots_falls_back_to_the_environment_user(self):
+        search = self.helper["search_roots"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            home = base / "home"
+            disk = base / "run/media/fallback/usb"
+            disk.mkdir(parents=True)
+            with patch("pwd.getpwuid", side_effect=KeyError), \
+                    patch.dict(os.environ, {"USER": "fallback"}):
+                self.assertEqual(search(home=home, base=base), [disk, home])
+
+    def test_executable_picker_walks_every_root_and_returns_the_absolute_path(self):
+        select = self.helper["select_executable"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            roots = [base / "home", base / "mnt/disk", base / "run/media/tester/sd"]
+            picks = [roots[0] / "Setup.exe", roots[1] / "Example Installer.MSI", roots[2] / "game.exe"]
+            for root, pick in zip(roots, picks, strict=True):
+                pick.parent.mkdir(parents=True)
+                pick.write_bytes(b"")
+            chosen = picks[1]
+            with (
+                patch.dict(select.__globals__, {"available": lambda _path: True,
+                                                "search_roots": lambda **_: roots}),
+                patch("subprocess.run", return_value=SimpleNamespace(
+                    returncode=0, stdout=os.fsencode(str(chosen)) + b"\0")) as run,
+            ):
+                self.assertEqual(select(), chosen)
+
+            argv = run.call_args.args[0]
+            self.assertFalse(any(arg.startswith("--walker") for arg in argv))
+            self.assertIn("--read0", argv)
+            self.assertIn("--print0", argv)
+            records = set(run.call_args.kwargs["input"].split(b"\0"))
+            for pick in picks:
+                self.assertIn(os.fsencode(str(pick)), records)
+
+    def test_executable_picker_finds_the_game_library_and_the_fake_mnt_disk(self):
+        select = self.helper["select_executable"]
+        search = self.helper["search_roots"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            home = base / "home"
+            library = home / ".local/share/Steam/steamapps/common"
+            library.mkdir(parents=True)
+            game = base / "mnt/disk/Games/adventure.exe"
+            game.parent.mkdir(parents=True)
+            game.write_bytes(b"")
+            editor = library / "editor.exe"
+            editor.write_bytes(b"")
+            hidden = home / ".cache/old/hidden.exe"
+            hidden.parent.mkdir(parents=True)
+            hidden.write_bytes(b"")
+            with (
+                patch.dict(select.__globals__, {
+                    "available": lambda _path: True,
+                    "search_roots": lambda **_: search(home=home, base=base, user="tester"),
+                }),
+                patch("subprocess.run", return_value=SimpleNamespace(
+                    returncode=0, stdout=os.fsencode(str(game)) + b"\0")) as run,
+            ):
+                self.assertEqual(select(home=home), game)
+
+            records = set(run.call_args.kwargs["input"].split(b"\0"))
+            self.assertIn(os.fsencode(str(game)), records)
+            self.assertIn(os.fsencode(str(editor)), records)
+            self.assertNotIn(os.fsencode(str(hidden)), records)
+        self.assertEqual(run.call_args.kwargs["cwd"], Path.home())
+
+    def test_executable_search_honors_the_depth_limit(self):
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            top = root / "top.exe"
+            middle = root / "one/mid.MSI"
+            deep = root / "one/two/deep.exe"
+            deep.parent.mkdir(parents=True)
+            middle.write_bytes(b"")
+            top.write_bytes(b"")
+            deep.write_bytes(b"")
+            self.assertEqual(candidates([root], max_depth=2), [str(top), str(middle)])
+            self.assertEqual(candidates([root], max_depth=1), [str(top)])
+            self.assertEqual(set(candidates([root], max_depth=8)), {str(top), str(middle), str(deep)})
+
+    def test_executable_search_gives_each_root_its_own_limit(self):
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            first, second = base / "home", base / "mnt/disk"
+            for index in range(4):
+                (first / f"packed{index}.exe").parent.mkdir(parents=True, exist_ok=True)
+                (first / f"packed{index}.exe").write_bytes(b"")
+            for name in ("alpha.exe", "beta.exe", "gamma.exe"):
+                (second / name).parent.mkdir(parents=True, exist_ok=True)
+                (second / name).write_bytes(b"")
+            with patch("sys.stderr", new_callable=io.StringIO):
+                found = candidates([first, second], limit=2)
+            picked_first = [path for path in found if path.startswith(str(first))]
+            picked_second = [path for path in found if path.startswith(str(second))]
+            self.assertEqual(len(picked_first), 2)
+            self.assertEqual(len(picked_second), 2)
+            self.assertEqual(found, picked_first + picked_second)
+
+    def test_executable_search_cuts_a_slow_root_without_starving_the_home(self):
+        candidates = self.helper["executable_candidates"]
+        state = {"now": 0.0}
+
+        def clock():
+            state["now"] += 2.0
+            return state["now"]
+
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            slow, home = base / "mnt/slow", base / "home"
+            for index in range(12):
+                pick = slow / f"folder{index:02d}" / f"game{index:02d}.exe"
+                pick.parent.mkdir(parents=True)
+                pick.write_bytes(b"")
+            for index in range(3):
+                pick = home / f"sub{index}" / f"home{index}.exe"
+                pick.parent.mkdir(parents=True)
+                pick.write_bytes(b"")
+            with patch("sys.stderr", new_callable=io.StringIO) as err, self.helper["using_language"]("en"):
+                found = candidates([slow, home], timeout=15.0, clock=clock, home=home)
+            slow_found = [path for path in found if path.startswith(str(slow))]
+            home_found = [path for path in found if path.startswith(str(home))]
+            self.assertGreater(len(slow_found), 0)
+            self.assertLess(len(slow_found), 12)
+            self.assertEqual(home_found, [str(home / f"sub{index}" / f"home{index}.exe") for index in range(3)])
+            self.assertIn(str(slow), err.getvalue())
+            self.assertIn("15", err.getvalue())
+
+    def test_executable_search_does_not_follow_symlinked_directories(self):
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            root, outside = base / "root", base / "outside"
+            root.mkdir()
+            outside.mkdir()
+            (root / "real.exe").write_bytes(b"")
+            (outside / "victim.exe").write_bytes(b"")
+            (root / "link").symlink_to(outside, target_is_directory=True)
+            self.assertEqual(candidates([root]), [str(root / "real.exe")])
+
+    def test_executable_search_deduplicates_roots_by_real_path(self):
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            real = base / "real"
+            real.mkdir()
+            (real / "game.exe").write_bytes(b"")
+            link = base / "link"
+            link.symlink_to(real, target_is_directory=True)
+            self.assertEqual(candidates([real, link, real]), [str(real / "game.exe")])
+
+    def test_the_game_library_skips_tooling_and_bundled_redists(self):
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            library = home / self.helper["STEAM_LIBRARY"]
+            tool, ported = self.helper["STEAM_NOISE"]
+            kept = library / "game/launcher.exe"
+            kept.parent.mkdir(parents=True)
+            kept.write_bytes(b"")
+            noise = [library / f"{tool} - experimental" / "loader.exe",
+                     library / f"{ported}9-27" / "loader.exe",
+                     library / "game/_commonredist" / "helper.exe"]
+            for exe in noise:
+                exe.parent.mkdir(parents=True, exist_ok=True)
+                exe.write_bytes(b"")
+            self.assertEqual(candidates([library], home=home), [str(kept)])
+            elsewhere = home / "elsewhere" / f"{tool} notes"
+            kept_elsewhere = elsewhere / "keep.exe"
+            elsewhere.mkdir(parents=True)
+            kept_elsewhere.write_bytes(b"")
+            self.assertEqual(candidates([home / "elsewhere"], home=home), [str(kept_elsewhere)])
+
+    def test_executable_search_keeps_paths_with_line_breaks(self):
+        select = self.helper["select_executable"]
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            weird = root / "odd\nname.exe"
+            weird.write_bytes(b"")
+            self.assertEqual(candidates([root]), [str(weird)])
+            with (
+                patch.dict(select.__globals__, {"available": lambda _path: True,
+                                                "search_roots": lambda **_: [root]}),
+                patch("subprocess.run", return_value=SimpleNamespace(
+                    returncode=0, stdout=os.fsencode(str(weird)) + b"\0")) as run,
+            ):
+                self.assertEqual(select(), weird)
+            self.assertIn(os.fsencode(str(weird)), run.call_args.kwargs["input"].split(b"\0"))
+
+    def test_executable_picker_reports_when_nothing_is_found(self):
+        select = self.helper["select_executable"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "notes.txt").write_text("", encoding="utf-8")
+            with (
+                patch.dict(select.__globals__, {"available": lambda _path: True,
+                                                "search_roots": lambda **_: [root]}),
+                patch("subprocess.run") as run,
+                patch("sys.stdout", new_callable=io.StringIO) as out,
+                patch("builtins.input") as prompt,
+                self.helper["using_language"]("en"),
+            ):
+                self.assertIsNone(select(home=root))
+            run.assert_not_called()
+            prompt.assert_not_called()
+            self.assertEqual(out.getvalue().strip(), "No .exe or .msi programs were found.")
+
+    def test_executable_picker_pauses_before_closing_when_nothing_is_found(self):
+        select = self.helper["select_executable"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "notes.txt").write_text("", encoding="utf-8")
+            screen = io.StringIO()
+            screen.isatty = lambda: True
+            with (
+                patch.dict(select.__globals__, {"available": lambda _path: True,
+                                                "search_roots": lambda **_: [root]}),
+                patch("subprocess.run") as run,
+                patch("sys.stdout", screen),
+                patch("builtins.input", return_value="") as prompt,
+                self.helper["using_language"]("en"),
+            ):
+                self.assertIsNone(select(home=root))
+            run.assert_not_called()
+            prompt.assert_called_once()
+            self.assertIn("No .exe or .msi programs were found.", screen.getvalue())
+
+    def test_search_roots_adds_the_flatpak_game_library(self):
+        search = self.helper["search_roots"]
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            home = base / "home"
+            flatpak = home / self.helper["FLATPAK_STEAM_LIBRARY"]
+            kept = flatpak / "game/launcher.exe"
+            kept.parent.mkdir(parents=True)
+            kept.write_bytes(b"")
+            tool, _ported = self.helper["STEAM_NOISE"]
+            noise = flatpak / f"{tool}-9" / "loader.exe"
+            noise.parent.mkdir()
+            noise.write_bytes(b"")
+            self.assertEqual(search(home=home, base=base, user="tester"), [flatpak, home])
+            self.assertEqual(candidates([flatpak], home=home), [str(kept)])
+
+    def test_search_roots_survives_an_unreadable_mount_point(self):
+        search = self.helper["search_roots"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            home, blocked = base / "home", base / "media/tester"
+            first, second = base / "run/media/tester/usb", base / "mnt/disk"
+            home.mkdir()
+            blocked.mkdir(parents=True)
+            first.mkdir(parents=True)
+            second.mkdir(parents=True)
+            original = Path.iterdir
+
+            def guarded(instance):
+                if instance == blocked:
+                    raise PermissionError("denied")
+                return original(instance)
+
+            with patch.object(Path, "iterdir", guarded):
+                roots = search(home=home, base=base, user="tester")
+            self.assertEqual(roots, [first, second, home])
+
+    def test_external_disks_scan_hidden_and_internal_folders(self):
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            home = base / "home"
+            home.mkdir()
+            disk = base / "mnt/usb"
+            kept = []
+            for directory in (disk / ".hidden/game", disk / "node_modules/pkg", disk / "snap/app"):
+                directory.mkdir(parents=True)
+                kept.append(directory / "tool.exe")
+            for exe in kept:
+                exe.write_bytes(b"")
+            found = candidates([disk], home=home)
+            self.assertEqual(sorted(found), sorted(str(exe) for exe in kept))
+
+    def test_external_disk_game_libraries_skip_tooling_and_bundled_redists(self):
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            home = base / "home"
+            home.mkdir()
+            library = base / "mnt/usb/Games/steamapps/common"
+            kept = library / "game/launcher.exe"
+            kept.parent.mkdir(parents=True)
+            kept.write_bytes(b"")
+            tool, ported = self.helper["STEAM_NOISE"]
+            noise = [library / f"{tool} - experimental" / "loader.exe",
+                     library / f"{ported}9-27" / "loader.exe",
+                     library / "game/_commonredist" / "helper.exe"]
+            for exe in noise:
+                exe.parent.mkdir(parents=True, exist_ok=True)
+                exe.write_bytes(b"")
+            self.assertEqual(candidates([base / "mnt/usb"], home=home), [str(kept)])
+
+    def test_executable_search_ignores_broken_symlinks_and_deduplicates_by_real_path(self):
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            real = root / "real.exe"
+            real.write_bytes(b"")
+            (root / "copy.exe").symlink_to(real)
+            (root / "broken.exe").symlink_to(root / "missing.exe")
+            found = candidates([root])
+            self.assertEqual(len(found), 1)
+            self.assertEqual(os.path.realpath(found[0]), os.path.realpath(real))
+
+    def test_executable_search_limit_is_deterministic(self):
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "sub").mkdir()
+            (root / "sub/extra.exe").write_bytes(b"")
+            for name in ("charlie.exe", "alpha.exe", "bravo.exe", "delta.exe", "echo.exe"):
+                (root / name).write_bytes(b"")
+            with patch("sys.stderr", new_callable=io.StringIO):
+                first = candidates([root], limit=3)
+                second = candidates([root], limit=3)
+            self.assertEqual(first, second)
+            self.assertEqual(first, [str(root / name) for name in ("alpha.exe", "bravo.exe", "charlie.exe")])
+
+    def test_executable_search_reports_when_the_limit_is_reached(self):
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for index in range(5):
+                (root / f"program{index}.exe").write_bytes(b"")
+            with patch("sys.stderr", new_callable=io.StringIO) as err, self.helper["using_language"]("en"):
+                found = candidates([root], limit=2)
+            self.assertEqual(found, [str(root / "program0.exe"), str(root / "program1.exe")])
+            self.assertIn(str(root), err.getvalue())
+            self.assertIn("2", err.getvalue())
 
     def test_replacing_exe_defaults_requires_confirmation(self):
         configure = self.helper["configure_exe_handler"]
