@@ -1,5 +1,6 @@
 """Preview and apply fast-forward updates from the official swayshell repository."""
 
+import argparse
 from dataclasses import dataclass
 import json
 import os
@@ -39,6 +40,18 @@ CONFIG_KEYS = {
 }
 BRANCH_KEY = re.compile(r"branch\..+\.(remote|merge|rebase)")
 OID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+ANSI_ESCAPE = re.compile(
+    # Strip string controls before their introducers, including unterminated strings.
+    r"(?:\x1b\]|\x9d).*?(?:\x07|\x1b\\|\x9c|$)"
+    r"|(?:\x1b[P_X^]|[\x90\x98\x9e\x9f]).*?(?:\x1b\\|\x9c|$)"
+    r"|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"
+    r"|\x1b[ -/]*[0-~]|[\x80-\x9f]",
+    re.DOTALL,
+)
+TECHNICAL_PREFIX = re.compile(
+    r"(?:build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(?:\([^()]*\))?!?:\s*", re.IGNORECASE)
+MERGE_SUBJECT = re.compile(r"merge\s+pull\s+request\b", re.IGNORECASE)
+SUBJECT_LIMIT = 15
 
 
 class UpdateError(Exception):
@@ -72,13 +85,16 @@ def run_git(args, *, error="startmenu.shell_update_git_failed", accepted=(0,), a
         env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = json.dumps(str(alternates), ensure_ascii=False)
     try:
         result = subprocess.run(  # noqa: S603 - absolute Git, isolated configuration and validated arguments
-            args, cwd="/", env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-            errors="replace", check=False, timeout=120,
+            args, cwd="/", env=env, stdin=subprocess.DEVNULL, capture_output=True,
+            check=False, timeout=120,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise UpdateError(error) from exc
     if result.returncode not in accepted:
         raise UpdateError(error)
+    # Decode explicitly: text mode translates embedded CR into record separators.
+    result.stdout = result.stdout.decode("utf-8", errors="replace")
+    result.stderr = result.stderr.decode("utf-8", errors="replace")
     return result
 
 
@@ -151,14 +167,45 @@ def commit(repo_args, name):
 
 
 def printable(value):
-    return "".join(char for char in value if char.isprintable())
+    return "".join(char for char in ANSI_ESCAPE.sub("", value) if char.isprintable())
+
+
+def subjects(stdout):
+    # Commit subjects are untrusted data: keep them plain, short and free of technical noise.
+    lines = []
+    for line in stdout.split("\n"):
+        text = printable(line).strip()
+        if not text or MERGE_SUBJECT.match(text):
+            continue
+        if prefix := TECHNICAL_PREFIX.match(text):
+            text = text[prefix.end():].strip()
+        if text:
+            lines.append(text)
+    return lines
+
+
+def incoming_subjects(repo_args, current, latest, alternates):
+    """Return the incoming commit subjects, or None when Git cannot list them."""
+    try:
+        result = run_git(git_args(*repo_args, "log", "--no-merges", "--format=%s", f"{current}..{latest}", "--"),
+                         alternates=alternates, accepted=range(256))
+    except UpdateError:
+        print(t("startmenu.shell_update_log_failed"))
+        return None
+    if result.returncode:
+        print(t("startmenu.shell_update_log_failed"))
+        for line in (result.stdout + result.stderr).splitlines():
+            if text := printable(line):
+                print(text)
+        return None
+    return subjects(result.stdout)
 
 
 def show_command(args):
     print(t("startmenu.terminal_command", command=printable(shlex.join(args))))
 
 
-def update_checkout(path):
+def update_checkout(path, *, assume_yes=False):
     repo = locate(path)
     state = checkout_state(repo)
     _, upstream, current = state
@@ -187,14 +234,16 @@ def update_checkout(path):
                            accepted=(0, 1), alternates=alternates)
         if ancestry.returncode:
             raise UpdateError("startmenu.shell_update_diverged")
-        log = run_git(git_args(*repo.args, "log", "--oneline", "--no-color", "--no-decorate",
-                               f"{current}..{latest}", "--"), alternates=alternates).stdout
-        stat = run_git(git_args(*repo.args, "diff", "--stat=80,40,10", "--no-color", "--no-ext-diff",
-                                "--no-textconv", current, latest, "--"), alternates=alternates).stdout
-        print(t("startmenu.shell_update_versions", current=current, latest=latest))
-        for line in (log + stat).split("\n"):
-            if line := printable(line):
-                print(line)
+        changes = incoming_subjects(repo.args, current, latest, alternates)
+        if changes:
+            print(t("startmenu.shell_update_changes"))
+            for subject in changes[:SUBJECT_LIMIT]:
+                print(f"  • {subject}")
+            if len(changes) > SUBJECT_LIMIT:
+                print(t("startmenu.shell_update_more", count=len(changes) - SUBJECT_LIMIT))
+        if not assume_yes and not confirm("startmenu.shell_update_confirm"):
+            print(t("startmenu.shell_update_cancelled"))
+            return 1
 
     fetch = git_args(*repo.args, *FETCH, "--no-write-fetch-head", "--", ORIGIN, latest)
     merge = git_args(*repo.args, "merge", "--ff-only", "--no-overwrite-ignore", "--", latest)
@@ -203,8 +252,6 @@ def update_checkout(path):
     restart = [str(cli), "restart"]
     for command in (fetch, merge, apply, restart):
         show_command(command)
-    if not confirm("startmenu.terminal_confirm"):
-        return 0
     if locate(path) != repo or checkout_state(repo) != state:
         raise UpdateError("startmenu.shell_update_changed")
     run_git(fetch, error="startmenu.shell_update_fetch_failed")
@@ -228,9 +275,12 @@ def run_cli(cli, command, error):
         raise UpdateError(error)
 
 
-def update(path):
+def update(path, *, on_success=None, assume_yes=False):
     try:
-        return update_checkout(path)
+        result = update_checkout(path, assume_yes=assume_yes)
+        if result == 0 and on_success is not None:
+            on_success()
+        return result
     except UpdateError as error:
         print(t(str(error)))
     except (EOFError, KeyboardInterrupt):
@@ -238,3 +288,16 @@ def update(path):
     except OSError:
         print(t("startmenu.maintenance_exec_failed"))
     return 1
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("path", nargs="?", type=Path, default=Path(__file__).resolve().parents[2],
+                        help="Git checkout to update (default: installed checkout)")
+    parser.add_argument("--yes", action="store_true", help="Update without asking for confirmation")
+    args = parser.parse_args(argv)
+    return update(args.path, assume_yes=args.yes)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

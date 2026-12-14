@@ -236,7 +236,7 @@ confirm_default_yes() {
 }
 
 offer_packages() (
-    local kind=$1 dependency package status
+    local kind=$1 dependency package status required_count=0
     shift
     if (( ${#manager_command[@]} == 0 )); then detect_package_manager || return 1; fi
     if (( ${#manager_command[@]} == 0 )); then
@@ -246,6 +246,10 @@ offer_packages() (
     local -a targets=() terminal=()
     local -A selected=()
     for dependency in "$@"; do
+        if [[ $dependency == -- ]]; then
+            required_count=${#targets[@]}
+            continue
+        fi
         package=${packages[$dependency]}
         if [[ ${selected[$package]:-} ]]; then continue; fi
         selected[$package]=1
@@ -272,14 +276,23 @@ offer_packages() (
     else
         status=$?
     fi
-    if [[ $kind == required ]] || (( ${#targets[@]} == 1 )); then return "$status"; fi
-
-    message install.optional_batch_retry "status=$status" >&2
-    for package in "${targets[@]}"; do
+    if (( required_count == ${#targets[@]} || ${#targets[@]} == 1 )); then return "$status"; fi
+    if [[ $kind == required ]]; then
+        # A missing icon package must not block the required packages.
+        if (( required_count )); then
+            "${terminal[@]}" "${manager_command[@]}" "${targets[@]:0:required_count}" || return "$?"
+        fi
+    else
+        message install.optional_batch_retry "status=$status" >&2
+    fi
+    for package in "${targets[@]:required_count}"; do
         if "${terminal[@]}" "${manager_command[@]}" "$package"; then
             continue
         else
-            message install.optional_package_failed "package=$package" "status=$?" >&2
+            status=$?
+            if [[ $kind == optional ]]; then
+                message install.optional_package_failed "package=$package" "status=$status" >&2
+            fi
         fi
     done
     return 0
@@ -329,7 +342,6 @@ collect_optionals() {
     collect_optional privileges pkexec:polkit udevadm:udev
     collect_optional lock swaylock swayidle pgrep:procps-ng
     collect_optional notifications notify-send:libnotify
-    collect_optional exe_icons bwrap:bubblewrap 'icotool:icotool (icoutils)' 'wrestool:wrestool (icoutils)'
     collect_optional desktop_integration xdg-mime 'gio:gio (GLib)' 'gsettings:gsettings (GLib)' \
         update-desktop-database:desktop-file-utils
 }
@@ -362,9 +374,16 @@ else
     for dependency in "${required[@]}"; do
         if ! available "$dependency"; then missing+=("$dependency"); fi
     done
+    missing_icon_tools=()
+    for dependency in bwrap icotool wrestool; do
+        if ! available "$dependency"; then missing_icon_tools+=("$dependency"); fi
+    done
     if (( ${#missing[@]} )); then
         message install.missing_dependencies "dependencies=${missing[*]}" >&2
-        if ! offer_packages required "${missing[@]}" && ! $dry_run; then
+    fi
+    if (( ${#missing[@]} || ${#missing_icon_tools[@]} )); then
+        if ! offer_packages required "${missing[@]}" -- "${missing_icon_tools[@]}" &&
+            ! $dry_run && (( ${#missing[@]} )); then
             fail install.required_unavailable
         fi
         if ! $dry_run; then
@@ -372,6 +391,13 @@ else
             for dependency in "${missing[@]}"; do
                 if ! available "$dependency"; then fail install.missing_dependencies "dependencies=$dependency"; fi
             done
+            unavailable_icon_tools=()
+            for dependency in "${missing_icon_tools[@]}"; do
+                if ! available "$dependency"; then unavailable_icon_tools+=("$dependency"); fi
+            done
+            if (( ${#unavailable_icon_tools[@]} )); then
+                message install.icon_tools_unavailable "dependencies=${unavailable_icon_tools[*]}" >&2
+            fi
         fi
     fi
     if [[ -z $translator ]]; then exit 0; fi
