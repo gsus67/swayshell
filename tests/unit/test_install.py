@@ -1372,6 +1372,24 @@ class InstallTests(unittest.TestCase):
         self.assertTrue(self.cli_link.is_symlink())
         self.assertFalse(self.log.exists())
 
+    def test_key_helper_is_installed_removed_and_preserves_foreign_files(self):
+        keys = self.home / ".local/bin/swayshell-keys"
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(keys.is_symlink())
+        self.assertEqual(keys.resolve(), ROOT / "scripts/sway-keys.sh")
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(keys.is_symlink())
+        keys.write_text("user helper\n")
+        result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(str(keys), result.stderr)
+        self.assertEqual(keys.read_text(), "user helper\n")
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(keys.read_text(), "user helper\n")
+
     def test_missing_dependencies_abort_before_writing(self):
         (self.tools / "sway").unlink()
         (self.tools / "quickshell").unlink()

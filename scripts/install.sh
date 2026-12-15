@@ -248,7 +248,7 @@ detect_package_manager() {
             [firewall-cmd]=firewalld [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl
             [systemd-run]=systemd [pkexec]=polkit [udevadm]=systemd-udev [nmcli]=NetworkManager [curl]=curl [ping]=iputils
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [swaylock]=swaylock
-            [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
+            [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
             [gio]=glib2 [gsettings]=glib2 [gdbus]=glib2 [bash]=bash)
         # Run the system's DNF, even if the interactive PATH has a wrapper.
@@ -282,7 +282,7 @@ detect_package_manager() {
             [firewall-cmd]=firewalld [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl
             [systemd-run]=systemd [pkexec]=polkit [udevadm]=systemd [nmcli]=networkmanager [curl]=curl [ping]=iputils
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [swaylock]=swaylock
-            [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
+            [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
             [gio]=glib2 [gsettings]=glib2 [gdbus]=glib2 [bash]=bash)
         manager_command=("$sudo_bin" /usr/bin/pacman -S --needed --noconfirm --)
@@ -419,6 +419,7 @@ collect_optionals() {
     collect_optional audio pipewire:PipeWire wpctl:WirePlumber
     collect_optional privileges pkexec:polkit udevadm:udev
     collect_optional lock swaylock swayidle pgrep:procps-ng
+    collect_optional screenshots grim slurp
     collect_optional disks lsblk:util-linux findmnt:util-linux mount:util-linux udisksctl:udisks2 xdg-open:xdg-utils
     collect_optional notifications notify-send:libnotify
     collect_optional desktop_integration xdg-mime 'gio:gio (GLib)' 'gsettings:gsettings (GLib)' \
@@ -540,6 +541,7 @@ esac
 config_dir=$config_home/swayshell
 app=$config_dir/app
 cli=$HOME/.local/bin/swayshellctl
+keys=$HOME/.local/bin/swayshell-keys
 unit_dir=$config_home/systemd/user
 legacy_unit=sway-bar.service
 unit=swayshell.service
@@ -723,6 +725,7 @@ if $uninstall; then
         systemctl --user daemon-reload
     fi
     if owns_link "$cli" "$root/bin/swayshellctl"; then rm -- "$cli"; fi
+    if owns_link "$keys" "$root/scripts/sway-keys.sh"; then rm -- "$keys"; fi
     if owns_link "$app" "$root"; then rm -- "$app"; fi
     foot_removed=false
     if owns_foot_theme; then
@@ -754,9 +757,10 @@ fi
 if exists "$legacy_sway_config"; then
     sway_config=$legacy_sway_config
 fi
-for link in "$app" "$cli"; do
+for link in "$app" "$cli" "$keys"; do
     destination=$root
     if [[ $link == "$cli" ]]; then destination=$root/bin/swayshellctl; fi
+    if [[ $link == "$keys" ]]; then destination=$root/scripts/sway-keys.sh; fi
     if exists "$link" && ! owns_link "$link" "$destination"; then
         fail install.unmanaged_path "path=$link"
     fi
@@ -822,6 +826,7 @@ if ! "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" install; t
 fi
 if ! exists "$app"; then ln -sT -- "$root" "$app"; fi
 if ! exists "$cli"; then ln -sT -- "$root/bin/swayshellctl" "$cli"; fi
+if ! exists "$keys"; then ln -sT -- "$root/scripts/sway-keys.sh" "$keys"; fi
 
 edit_sway "$sway_config" "${sway_options[@]}"
 

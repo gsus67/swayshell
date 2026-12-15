@@ -1,0 +1,162 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+HELPER = ROOT / "scripts/sway-keys.sh"
+
+
+class SwayKeysTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name) / "home with spaces;$(false)"
+        self.home.mkdir()
+        self.bin = Path(temporary.name) / "bin"
+        self.bin.mkdir()
+        self.log = Path(temporary.name) / "calls"
+        self.env = {**os.environ, "HOME": str(self.home), "LOG": str(self.log),
+                    "XDG_CONFIG_HOME": str(self.home / ".config"),
+                    "PATH": f"{self.bin}:/usr/bin:/bin"}
+        self.stub("grim", 'printf "grim <%s>\\n" "$@" >> "$LOG"\n'
+                  '[ "${FAIL_GRIM:-0}" = 0 ] || exit 1\n')
+        self.stub("notify-send", 'printf "notify <%s>\\n" "$@" >> "$LOG"\n')
+        self.stub("slurp", '[ "${CANCEL:-0}" = 0 ] || exit 1\n'
+                  'printf "%s\\n" "10,20 300x200"\n')
+
+    def stub(self, name, body):
+        path = self.bin / name
+        path.write_text("#!/bin/sh\n" + body)
+        path.chmod(0o700)
+
+    def run_helper(self, action):
+        return subprocess.run([str(HELPER), action], env=self.env, capture_output=True,
+                              text=True, check=False)
+
+    def captures(self):
+        return list((self.home / "Pictures/Screenshots").glob("swayshell-*.png"))
+
+    def test_full_capture_notifies_exact_path_and_uses_private_unique_files(self):
+        for _ in range(2):
+            result = self.run_helper("full")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        files = self.captures()
+        self.assertEqual(len(files), 2)
+        log = self.log.read_text()
+        for file in files:
+            self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+            self.assertIn(f"grim <{file}>\n", log)
+            self.assertIn(f"notify <{file}>\n", log)
+        self.assertEqual(files[0].parent.stat().st_mode & 0o777, 0o700)
+
+    def test_region_passes_geometry_as_one_argument(self):
+        result = self.run_helper("region")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("grim <-g>\ngrim <10,20 300x200>\n", self.log.read_text())
+
+    def test_notification_uses_configured_language_before_locale(self):
+        config = self.home / ".config/swayshell/config.json"
+        config.parent.mkdir(parents=True)
+        for language, locale, title in (("en", "es_ES.UTF-8", "Screenshot saved"),
+                                        ("es", "en_US.UTF-8", "Captura guardada")):
+            with self.subTest(language=language):
+                config.write_text(json.dumps({"lang": language}))
+                self.env.update(LC_MESSAGES=locale, LANG=locale)
+                self.log.unlink(missing_ok=True)
+                result = self.run_helper("full")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"notify <{title}>\n", self.log.read_text())
+
+    def test_notification_falls_back_to_message_locale_then_lang(self):
+        for messages, lang, title in (("es_ES.UTF-8", "en_US.UTF-8", "Captura guardada"),
+                                      ("en_US.UTF-8", "es_ES.UTF-8", "Screenshot saved"),
+                                      ("", "es_ES.UTF-8", "Captura guardada"),
+                                      ("", "fr_FR.UTF-8", "Screenshot saved"),
+                                      ("", "", "Screenshot saved")):
+            with self.subTest(messages=messages, lang=lang):
+                self.env.update(LC_MESSAGES=messages, LANG=lang)
+                self.log.unlink(missing_ok=True)
+                result = self.run_helper("full")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"notify <{title}>\n", self.log.read_text())
+
+    def test_cancel_creates_no_file_and_sends_no_notification(self):
+        self.env["CANCEL"] = "1"
+        self.assertEqual(self.run_helper("region").returncode, 0)
+        self.assertEqual(self.captures(), [])
+        self.assertFalse(self.log.exists())
+
+    def test_missing_capture_dependencies_exit_quietly(self):
+        self.env["PATH"] = str(self.bin)
+        (self.bin / "grim").unlink()
+        result = self.run_helper("full")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.stub("grim", "exit 99\n")
+        (self.bin / "slurp").unlink()
+        result = self.run_helper("region")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(self.captures(), [])
+        self.assertFalse(self.log.exists())
+
+    def test_capture_failure_removes_partial_file_and_sends_no_notification(self):
+        self.env["FAIL_GRIM"] = "1"
+        self.assertNotEqual(self.run_helper("full").returncode, 0)
+        self.assertEqual(self.captures(), [])
+        self.assertNotIn("notify", self.log.read_text())
+
+    def test_media_calls_first_mpris_player_with_fixed_methods(self):
+        self.stub("busctl", 'case "$*" in\n'
+                  '  *list) printf "%s\\n" "org.example.Other 123" '
+                  '"org.mpris.MediaPlayer2.test 123" "org.mpris.MediaPlayer2.other 456" ;;\n'
+                  '  *) printf "busctl <%s>\\n" "$@" >> "$LOG" ;;\nesac\n')
+        for action, method in (("play", "PlayPause"), ("pause", "Pause"),
+                               ("next", "Next"), ("previous", "Previous")):
+            with self.subTest(action=action):
+                self.log.unlink(missing_ok=True)
+                self.assertEqual(self.run_helper(action).returncode, 0)
+                log = self.log.read_text()
+                self.assertIn("busctl <org.mpris.MediaPlayer2.test>\n", log)
+                self.assertIn(f"busctl <{method}>\n", log)
+                self.assertNotIn("org.mpris.MediaPlayer2.other", log)
+
+    def test_media_without_players_and_invalid_actions_are_harmless(self):
+        self.stub("busctl", "exit 0\n")
+        self.assertEqual(self.run_helper("play").returncode, 0)
+        self.assertEqual(self.run_helper("invalid").returncode, 2)
+        self.assertFalse(self.log.exists())
+
+    def test_bindings_keep_media_locked_and_screenshots_unlocked(self):
+        config = (ROOT / "config/sway-base.conf").read_text()
+        for key in ("XF86AudioRaiseVolume", "XF86AudioLowerVolume",
+                    "XF86MonBrightnessUp", "XF86MonBrightnessDown"):
+            self.assertRegex(config, rf"(?m)^bindsym --locked {key} exec ")
+        for key in ("XF86AudioMute", "XF86AudioMicMute", "XF86AudioPlay",
+                    "XF86AudioPause", "XF86AudioNext", "XF86AudioPrev"):
+            self.assertIn(f"bindsym --locked --no-repeat {key} exec ", config)
+        for key, action in (("Print", "full"), ("Shift+Print", "region")):
+            self.assertIn(f"bindsym --no-repeat {key} exec ~/.local/bin/swayshell-keys {action}", config)
+        self.assertNotIn("--repeat", config)
+        self.assertIn("wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+", config)
+        self.assertIn("wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%-", config)
+        for step in ("5%+", "5%-"):
+            self.assertIn(f"command -v brightnessctl >/dev/null 2>&1 && brightnessctl set {step}", config)
+
+    def test_installer_maps_and_deploys_optional_helper(self):
+        installer = (ROOT / "scripts/install.sh").read_text()
+        for name in ("grim", "slurp"):
+            self.assertEqual(installer.count(f"[{name}]={name}"), 2)
+        self.assertIn("collect_optional screenshots grim slurp", installer)
+        self.assertIn('ln -sT -- "$root/scripts/sway-keys.sh" "$keys"', installer)
+        self.assertIn('owns_link "$keys" "$root/scripts/sway-keys.sh"', installer)
+        self.assertIn('for link in "$app" "$cli" "$keys"', installer)
+        for lang in ("en", "es"):
+            strings = json.loads((ROOT / f"i18n/{lang}.json").read_text())
+            self.assertTrue(strings["install.optional_screenshots"])
+
+
+if __name__ == "__main__":
+    unittest.main()
