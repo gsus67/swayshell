@@ -32,6 +32,8 @@ const maintenanceTitles = {
     "remove-web-apps": ["startmenu.remove", "startmenu.web_apps"],
     "remove-wine": ["startmenu.remove", "startmenu.remove_wine"],
     "add-flathub": ["startmenu.add_flathub"],
+    "mount-at-boot": ["startmenu.disks", "startmenu.disks_enable"],
+    "unmount-at-boot": ["startmenu.disks", "startmenu.disks_disable"],
     "shell-update": ["startmenu.update_shell"],
     "shell-update-main": ["startmenu.shell_update_main"],
     "shell-rollback": ["startmenu.shell_update_rollback"],

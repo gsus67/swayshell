@@ -6,6 +6,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- Inicio permite abrir y montar discos con autorización de la sesión y desmontarlos,
+  mostrando los errores. «Montar al arrancar» verifica el fstab preparado antes
+  de reemplazarlo y conserva copia y restauración si falla el montaje.
+- Seguridad, en Inicio y Ajustes, permite optar por el inicio automático de SDDM,
+  desactivado por defecto, con advertencia y confirmación explícita. Solo gestiona
+  su archivo propio. Véase [Discos y seguridad](docs/DISCOS-SEGURIDAD.md).
+
 - Los anclajes y recientes de Inicio y la barra de tareas se guardan en
   `${XDG_CONFIG_HOME:-~/.config}/swayshell/startmenu/applications.json`.
   Se conserva la lectura de la ruta anterior bajo `${XDG_STATE_HOME:-~/.local/state}`;

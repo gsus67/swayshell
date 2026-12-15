@@ -36,12 +36,19 @@ Item {
 
             Tab { key: "modules"; label: I18n.t("settings.modules") }
             Tab { key: "screen"; label: I18n.t("settings.screen") }
+            Tab { key: "security"; label: I18n.t("security.title") }
             Tab { key: "timezone"; label: I18n.t("startmenu.timezone") }
         }
 
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
+
+            Loader {
+                anchors.fill: parent
+                active: panel.page === "security"
+                sourceComponent: SecurityPage {}
+            }
 
             ListView {
                 anchors.fill: parent
