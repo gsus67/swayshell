@@ -43,6 +43,8 @@ Item {
     readonly property bool canConfirmPending: {
         if (!confirming || !canMutateNow)
             return false;
+        if (pendingConfirmation.kind === "save-permanent")
+            return Boolean(firewall && firewall.backend === "firewalld" && firewall.active);
         if (pendingConfirmation.kind === "disable")
             return Boolean(firewall && firewall.active);
         if (pendingConfirmation.kind === "policy")
@@ -56,6 +58,8 @@ Item {
     readonly property string confirmationText: {
         if (!pendingConfirmation)
             return "";
+        if (pendingConfirmation.kind === "save-permanent")
+            return I18n.t("firewall.confirm_save_permanent");
         if (pendingConfirmation.kind === "zone")
             return I18n.t("firewall.confirm_zone", {zone: pendingConfirmation.zone});
         if (pendingConfirmation.kind === "toggle" && !pendingConfirmation.allowed)
@@ -179,7 +183,9 @@ Item {
             return;
         const action = pendingConfirmation;
         pendingConfirmation = null;
-        if (action.kind === "disable")
+        if (action.kind === "save-permanent")
+            firewall.savePermanent();
+        else if (action.kind === "disable")
             firewall.setEnabled(false);
         else if (action.kind === "policy")
             firewall.setPolicy(action.direction, action.policy);
@@ -1015,7 +1021,7 @@ Item {
                     interactive: view.readyToMutate
                     color: Theme.surfaceGlass
                     opacity: interactive ? 1 : Theme.disabledControlOpacity
-                    onClicked: view.firewall.savePermanent()
+                    onClicked: view.armConfirmation({kind: "save-permanent"})
                 }
                 Repeater {
                     model: view.firewall ? view.firewall.serviceRules || [] : []
