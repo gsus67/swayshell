@@ -1213,6 +1213,7 @@
   "firewall.dir_out": "Saliente",
   "firewall.dir_fwd": "Enrutado",
   "firewall.save_permanent": "Guardar permanente",
+  "firewall.confirm_save_permanent": "¿Guardar permanentemente toda la configuración activa del cortafuegos, incluidas todas las zonas?",
   "firewall.reload": "Recargar",
   "firewall.close": "Cerrar",
   "firewall.none_title": "No se detectó ningún cortafuegos compatible",
