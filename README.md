@@ -231,6 +231,15 @@ mediante un tema de usuario que hereda Papirus-Dark. [Papirus Folders](https://g
 - [Temas, esquema JSON e instalación de temas propios](docs/TEMAS.md)
 - [Diseño y arquitectura de swayshell](docs/DISENO.md)
 - [Integración continua y PR de parche](docs/CI.md)
+- [Política de seguridad, reportes y versiones soportadas](SECURITY.md)
+- [Historial de v0.1.8 a v0.1.14](CHANGELOG.md)
+- [Cómo contribuir y ejecutar comprobaciones](CONTRIBUTING.md)
+- [Arquitectura y flujo de datos](docs/ARQUITECTURA.md)
+- [Modelo de amenazas y límites de los controles](docs/MODELO-AMENAZAS.md)
+- [Recuperación, rollback y reinstalación](docs/RECUPERACION.md)
+- [Canales de actualización y checkpoint](docs/ACTUALIZACIONES.md)
+- [Confianza explícita para módulos externos](docs/MODULOS-EXTERNOS.md)
+- [Auditoría histórica de seguridad](docs/AUDITORIA.md)
 
 ## Pruebas
 
