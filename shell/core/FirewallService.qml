@@ -21,6 +21,11 @@ Scope {
     property string incoming: ""
     property string outgoing: ""
     property var rules: []
+    property var connections: []
+    property var logs: []
+    property bool connectionsTruncated: false
+    property string connectionsMessageKey: ""
+    property string logsMessageKey: ""
     property bool rulesLoaded: false
     property bool needsAuth: false
     property bool canMutate: false
@@ -105,6 +110,7 @@ Scope {
         detail = "";
         timedOut = false;
         pendingRequest = args;
+        resetActivity("");
         authRetry = [];
         starting = true;
         deadline.interval = privileged ? 75000 : 30000;
@@ -116,6 +122,11 @@ Scope {
 
     function refresh(): void {
         run(["status"], false);
+    }
+
+    function refreshActivity(tab: int): void {
+        if (tab === 2 || tab === 3)
+            run([tab === 2 ? "connections" : "logs"], false);
     }
 
     function refreshPrivileged(): void {
@@ -203,7 +214,34 @@ Scope {
             launchTerminal([helper, "--terminal", I18n.selectedLanguage, ...authRetry]);
     }
 
+    function resetActivity(errorKey: string): void {
+        const kind = pendingRequest[0];
+        if (kind === "connections") {
+            connections = [];
+            connectionsTruncated = false;
+            connectionsMessageKey = errorKey;
+        } else if (kind === "logs") {
+            logs = [];
+            logsMessageKey = errorKey;
+        }
+    }
+
+    function failRequest(errorKey: string): void {
+        resetActivity(errorKey);
+        messageKey = errorKey;
+        messageIsError = true;
+    }
+
     function applyResponse(data: var): void {
+        if (Array.isArray(data.connections)) {
+            connections = data.connections;
+            connectionsMessageKey = data.connectionsMessageKey || "";
+            connectionsTruncated = data.connectionsTruncated === true;
+        }
+        if (Array.isArray(data.logs)) {
+            logs = data.logs;
+            logsMessageKey = data.logsMessageKey || "";
+        }
         if (typeof data.backend === "string")
             backend = data.backend;
         if (typeof data.available === "boolean")
@@ -241,11 +279,36 @@ Scope {
 
         messageKey = typeof data.messageKey === "string" ? data.messageKey : "";
         messageIsError = data.ok === false;
+        if (messageIsError)
+            failRequest(messageKey || "firewall.action_failed");
         detail = typeof data.detail === "string" ? data.detail : "";
         if (messageKey === "firewall.polkit_agent_missing")
             authRetry = pendingRequest;
         if (data.ok && messageKey === "firewall.rule_added" && pendingRequest[0] === "add-port")
             portAdded(pendingRequest[1], pendingRequest[2]);
+    }
+
+    function completeRequest(code: int, status: int, response: string): void {
+        deadline.stop();
+        starting = false;
+        busy = false;
+        loading = false;
+        if (timedOut) {
+            pendingRequest = [];
+            return;
+        }
+        if (code === 0 && status === 0) {
+            try {
+                const parsed = JSON.parse(response);
+                if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.ok === "boolean") {
+                    applyResponse(parsed);
+                    pendingRequest = [];
+                    return;
+                }
+            } catch (error) {}
+        }
+        failRequest("firewall.action_failed");
+        pendingRequest = [];
     }
 
     Timer {
@@ -263,8 +326,7 @@ Scope {
             service.busy = false;
             service.loading = false;
             service.starting = false;
-            service.messageKey = "firewall.timeout";
-            service.messageIsError = true;
+            service.failRequest("firewall.timeout");
         }
     }
 
@@ -279,34 +341,11 @@ Scope {
                 service.starting = false;
                 service.busy = false;
                 service.loading = false;
+                service.failRequest("firewall.action_failed");
                 service.pendingRequest = [];
-                service.messageKey = "firewall.action_failed";
-                service.messageIsError = true;
             }
         }
-        onExited: (code, status) => {
-            deadline.stop();
-            service.starting = false;
-            service.busy = false;
-            service.loading = false;
-            if (service.timedOut) {
-                service.pendingRequest = [];
-                return;
-            }
-            if (code === 0 && status === 0) {
-                try {
-                    const parsed = JSON.parse(output.text);
-                    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-                        service.applyResponse(parsed);
-                        service.pendingRequest = [];
-                        return;
-                    }
-                } catch (error) {}
-            }
-            service.pendingRequest = [];
-            service.messageKey = "firewall.action_failed";
-            service.messageIsError = true;
-        }
+        onExited: (code, status) => service.completeRequest(code, status, output.text)
     }
 
     Process {
