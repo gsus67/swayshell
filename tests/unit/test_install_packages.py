@@ -1034,6 +1034,25 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertIn("fastfetch — No disponible", output)
         self.assertNotIn("btop — No disponible", output)
 
+    def test_missing_optional_portal_does_not_block_other_packages_or_installation(self):
+        self.leave_only_required_foot_missing()
+        self.floating_terminal()
+        self.stub("rpm", 'if [[ $* == "-E %fedora" ]]; then printf "45\\n"; '
+                  'elif [[ $* == "-q -- xdg-desktop-portal-wlr" || '
+                  '$* == "-q -- gnome-keyring" ]]; then exit 1; fi\n')
+        (self.bin / "dnf").rename(self.bin / "dnf.ok")
+        self.stub("dnf", 'printf "%s\\n" "${!#}" >> "$HOME/attempts"\n'
+                  'case " $* " in *" xdg-desktop-portal-wlr "*) exit 42 ;; esac\n'
+                  'exec "$STUB_BIN/dnf.ok" "$@"\n')
+        status, output = self.run_in_terminal(self.install_script, b"yes\n")
+        self.assertEqual(status, 0, output)
+        self.assertEqual((self.home / "attempts").read_text().splitlines(),
+                         ["gnome-keyring", "xdg-desktop-portal-wlr", "gnome-keyring"])
+        self.assertIn("No se pudo instalar el paquete opcional xdg-desktop-portal-wlr", output)
+        log = self.log.read_text()
+        self.assertIn("foot <--", log)
+        self.assertIn("dnf <gnome-keyring>", log)
+
     def test_install_yes_skips_packages_without_a_terminal_or_sway(self):
         for name in ("quickshell", "sway", "git"):
             self.stub(name)
