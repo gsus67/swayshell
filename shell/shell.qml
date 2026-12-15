@@ -329,6 +329,12 @@ ShellRoot {
         id: firewallWindow
     }
 
+    PolkitAgentService {
+        id: polkitAgent
+        focusedOutput: workspaceService.focusedOutput
+        blocked: sessionLockScreen.locked || sessionLockScreen.lockPending
+    }
+
     LockScreen {
         id: sessionLockScreen
         focusedOutput: workspaceService.focusedOutput
@@ -336,6 +342,7 @@ ShellRoot {
         onLockRequested: {
             panelHost.close();
             firewallWindow.close();
+            polkitAgent.dismiss();
         }
     }
 
