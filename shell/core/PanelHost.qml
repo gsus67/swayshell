@@ -115,7 +115,7 @@ Scope {
             Loader {
                 id: content
                 readonly property bool insetPanelControls: [
-                    "gpu", "cpu", "memory", "battery", "bluetooth", "network", "audio", "brightness"
+                    "gpu", "cpu", "memory", "battery", "bluetooth", "network", "audio", "brightness", "display"
                 ].includes(host.entry?.id)
 
                 anchors.fill: parent
