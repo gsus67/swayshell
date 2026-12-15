@@ -278,16 +278,35 @@ ShellRoot {
                                 "Shortcut command visibility mismatch")) return;
                     panel.height = 800;
                     keys.beginEdit(0);
-                    events.keyPress(Qt.Key_Meta, 0, 0);
+                    events.keyPress(Qt.Key_Super_L, 0, 0);
                     if (!expect(keys.draft === "", "Modifier selected before release")) return;
-                    events.keyRelease(Qt.Key_Meta, 0, 0);
-                    events.keyClick(Qt.Key_Shift, 0, 0);
-                    events.keyClick(Qt.Key_T, Qt.ControlModifier, 0);
-                    if (!expect(keys.draft === "Super + Shift", "Held modifiers were not ignored")) return;
-                    events.keyClick(Qt.Key_T, 0, 0);
-                    if (!expect(keys.draft === "Super + Shift + T", "Unexpected shortcut draft")) return;
+                    events.keyRelease(Qt.Key_Super_L, 0, 0);
+                    if (!expect(keys.draft === "Super", "Releasing Super did not show the modifier")) return;
+                    events.keyClick(Qt.Key_Q, 0, 0);
+                    if (!expect(keys.draftCombo === "Mod4+q", "Tapped Super was lost")) return;
+                    events.keyClick(Qt.Key_W, 0, 0);
+                    if (!expect(keys.draft === "Super + W", "Changing the key cleared Super")) return;
                     events.keyClick(Qt.Key_Escape, 0, 0);
                     if (!expect(keys.editIndex < 0 && keys.draft === "", "Escape did not cancel the draft")) return;
+
+                    keys.beginEdit(0);
+                    events.keyClick(Qt.Key_Q, Qt.MetaModifier, 0);
+                    if (!expect(keys.draftCombo === "Mod4+q", "Super from Qt's flags was lost")) return;
+                    events.keyClick(Qt.Key_Escape, 0, 0);
+
+                    keys.beginEdit(0);
+                    events.keyPress(Qt.Key_Super_R, 0, 0);
+                    events.keyClick(Qt.Key_Q, 0, 0);
+                    events.keyRelease(Qt.Key_Super_R, 0, 0);
+                    if (!expect(keys.draftCombo === "Mod4+q", "Held Super without flags was lost")) return;
+                    events.keyClick(Qt.Key_Escape, 0, 0);
+
+                    keys.beginEdit(0);
+                    events.keyClick(Qt.Key_Meta, 0, 0);
+                    events.keyClick(Qt.Key_Shift, 0, 0);
+                    events.keyClick(Qt.Key_T, Qt.ControlModifier, 0);
+                    if (!expect(keys.draftCombo === "Mod4+Control+Shift+t", "Held and tapped modifiers were not combined")) return;
+                    events.keyClick(Qt.Key_Escape, 0, 0);
 
                     keys.beginEdit(0);
                     events.keyClick(Qt.Key_Meta, 0, 0);
