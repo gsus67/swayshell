@@ -8,7 +8,7 @@ case ${1:-} in
     pause) method=Pause ;;
     next) method=Next ;;
     previous) method=Previous ;;
-    full|region) method= ;;
+    full|region|clip) method= ;;
     *) exit 2 ;;
 esac
 
@@ -38,6 +38,12 @@ if [ -n "$method" ]; then
 fi
 
 command -v grim >/dev/null 2>&1 || exit 0
+if [ "$1" = clip ]; then
+    # Full screen straight to the clipboard; nothing is written to disk.
+    command -v wl-copy >/dev/null 2>&1 || exit 0
+    grim - | wl-copy --type image/png
+    exit
+fi
 geometry=
 if [ "$1" = region ]; then
     command -v slurp >/dev/null 2>&1 || exit 0
