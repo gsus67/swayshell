@@ -25,6 +25,12 @@ message() {
             install.package_command) printf 'Comando de instalación:\n' ;;
             install.package_terminal_title) printf 'Instalar · swayshell\n' ;;
             install.package_manager_missing) printf 'Instala las dependencias desde los repositorios oficiales del sistema.\n' ;;
+            install.invalid_home)
+                case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
+                    en|en[_-]*|en.*) printf 'HOME must be an absolute path other than /.\n' ;;
+                    *) printf 'HOME debe ser una ruta absoluta distinta de /.\n' ;;
+                esac
+                ;;
             install.fedora_key_missing)
                 case ${LC_ALL:-${LC_MESSAGES:-${LANG:-es}}} in
                     en|en[_-]*|en.*) printf 'The Fedora package signature key was not found. Check the fedora-gpg-keys package.\n' ;;
@@ -89,6 +95,53 @@ for argument in "$@"; do
     esac
 done
 
+# Resolve existing parents as well as missing tails before any user-file writes.
+# Internal configuration links remain supported; managed app/CLI links are checked separately.
+check_destinations() {
+    if [[ ${HOME:-} != /* || ${HOME:-} =~ ^/+$ ]]; then fail install.invalid_home; fi
+    [[ -n $translator ]] || return 0
+    "$translator" -I -B - "$root/lib" <<'DESTINATIONS'
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from swayshell.config import configured_language
+from swayshell.i18n import t, using_language
+
+def translated(key, **fields):
+    with using_language(configured_language()):
+        return t(key, **fields)
+home = Path(os.environ.get("HOME", ""))
+if not home.is_absolute() or home.resolve() == Path("/"):
+    raise SystemExit(translated("install.invalid_home"))
+home = home.resolve()
+def xdg(name, fallback):
+    value = Path(os.environ.get(name) or str(home / fallback))
+    return value if value.is_absolute() else home / fallback
+
+config = xdg("XDG_CONFIG_HOME", ".config")
+state = xdg("XDG_STATE_HOME", ".local/state")
+cache = xdg("XDG_CACHE_HOME", ".cache")
+paths = [config, config / "swayshell", config / "swayshell/modules",
+         config / "systemd/user", config / "sway/config", config / "foot/foot.ini",
+         config / "foot/swayshell-theme.ini", config / "sway-bar", home / ".local/bin",
+         state / "swayshell", cache / "swayshell", home / ".sway/config"]
+paths += [home / name for name in (".bash_profile", ".bash_login", ".profile", ".zprofile")]
+paths.append(Path(os.environ.get("ZDOTDIR") or str(home)) / ".zprofile")
+for path in paths:
+    try:
+        resolved = path.resolve()
+    except (OSError, RuntimeError) as error:
+        raise SystemExit(translated("install.invalid_destination", path=path)) from error
+    if not resolved.is_relative_to(home):
+        raise SystemExit(translated("install.destination_outside_home", path=path, resolved=resolved))
+    if path != resolved:
+        print(translated("install.destination_resolved", path=path, resolved=resolved))
+DESTINATIONS
+}
+check_destinations
+
 has_command() {
     type -P "$1" >/dev/null
 }
@@ -140,7 +193,7 @@ available() {
         python3-gobject-base|glib2) rpm -q -- "$1" >/dev/null 2>&1 ;;
         nightlight) has_command wlsunset || has_command gammastep ;;
         firewall-cmd) has_command firewall-cmd || has_command ufw || [[ -x /usr/sbin/ufw ]] ;;
-        gvfs|papirus)
+        gvfs|papirus|tumbler|thunar-archive-plugin|gvfs-smb)
             local package=$1
             if [[ $package == papirus ]]; then package=papirus-icon-theme; fi
             { has_command rpm && rpm -q -- "$package" >/dev/null 2>&1; } ||
@@ -180,14 +233,18 @@ detect_package_manager() {
             [nerd-font]=cascadia-mono-nf-fonts [symbols-font]=google-noto-sans-symbols-2-fonts
             [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [nightlight]=gammastep
             [fastfetch]=fastfetch [fzf]=fzf [thunar]=Thunar [gvfs]=gvfs [papirus]=papirus-icon-theme
+            [tumbler]=tumbler [thunar-archive-plugin]=thunar-archive-plugin [gvfs-smb]=gvfs-smb
             [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils
+            [cp]=coreutils [mkdir]=coreutils [mv]=coreutils [rmdir]=coreutils
+            [findmnt]=util-linux [lsblk]=util-linux [mount]=util-linux
+            [udisksctl]=udisks2 [xdg-open]=xdg-utils
             [qrencode]=qrencode [wl-copy]=wl-clipboard [lspci]=pciutils [fwupdmgr]=fwupd
             [firewall-cmd]=firewalld [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl
-            [pkexec]=polkit [udevadm]=systemd-udev [nmcli]=NetworkManager [curl]=curl [ping]=iputils
+            [systemd-run]=systemd [pkexec]=polkit [udevadm]=systemd-udev [nmcli]=NetworkManager [curl]=curl [ping]=iputils
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [swaylock]=swaylock
             [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
-            [gio]=glib2 [gsettings]=glib2)
+            [gio]=glib2 [gsettings]=glib2 [bash]=bash)
         # Run the system's DNF, even if the interactive PATH has a wrapper.
         manager_command=("$sudo_bin" /usr/bin/dnf --no-plugins --repo=fedora --repo=updates
             '--exclude=kernel,kernel-*' --setopt=install_weak_deps=False -y)
@@ -209,14 +266,18 @@ detect_package_manager() {
             [nerd-font]=ttf-nerd-fonts-symbols-mono [symbols-font]=noto-fonts
             [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [nightlight]=gammastep
             [fastfetch]=fastfetch [fzf]=fzf [thunar]=thunar [gvfs]=gvfs [papirus]=papirus-icon-theme
+            [tumbler]=tumbler [thunar-archive-plugin]=thunar-archive-plugin [gvfs-smb]=gvfs-smb
             [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils
+            [cp]=coreutils [mkdir]=coreutils [mv]=coreutils [rmdir]=coreutils
+            [findmnt]=util-linux [lsblk]=util-linux [mount]=util-linux
+            [udisksctl]=udisks2 [xdg-open]=xdg-utils
             [qrencode]=qrencode [wl-copy]=wl-clipboard [lspci]=pciutils [fwupdmgr]=fwupd
             [firewall-cmd]=firewalld [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl
-            [pkexec]=polkit [udevadm]=systemd [nmcli]=networkmanager [curl]=curl [ping]=iputils
+            [systemd-run]=systemd [pkexec]=polkit [udevadm]=systemd [nmcli]=networkmanager [curl]=curl [ping]=iputils
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [swaylock]=swaylock
             [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
-            [gio]=glib2 [gsettings]=glib2)
+            [gio]=glib2 [gsettings]=glib2 [bash]=bash)
         manager_command=("$sudo_bin" /usr/bin/pacman -S --needed --noconfirm --)
     fi
 }
@@ -328,7 +389,8 @@ collect_optionals() {
     collect_optional nightlight nightlight:wlsunset/gammastep
     collect_optional fastfetch fastfetch
     collect_optional fzf fzf
-    collect_optional thunar thunar:Thunar gvfs:GVfs papirus:Papirus-Dark
+    collect_optional thunar thunar:Thunar gvfs:GVfs papirus:Papirus-Dark \
+        tumbler:tumbler thunar-archive-plugin:thunar-archive-plugin gvfs-smb:gvfs-smb
     collect_optional mousepad mousepad:Mousepad
     collect_optional imv imv
     collect_optional mpv mpv
@@ -343,6 +405,7 @@ collect_optionals() {
     collect_optional audio pipewire:PipeWire wpctl:WirePlumber
     collect_optional privileges pkexec:polkit udevadm:udev
     collect_optional lock swaylock swayidle pgrep:procps-ng
+    collect_optional disks lsblk:util-linux findmnt:util-linux mount:util-linux udisksctl:udisks2 xdg-open:xdg-utils
     collect_optional notifications notify-send:libnotify
     collect_optional desktop_integration xdg-mime 'gio:gio (GLib)' 'gsettings:gsettings (GLib)' \
         update-desktop-database:desktop-file-utils
@@ -368,7 +431,8 @@ if ! has_command systemctl; then fail install.missing_dependencies dependencies=
 if $uninstall; then
     if [[ -z $translator ]]; then fail install.python_required; fi
 else
-    required=(quickshell sway swaybg foot git python3)
+    required=(quickshell sway swaybg foot python3)
+    if [[ -e $root/.git ]]; then required+=(git); fi
     if has_command rpm && [[ $(rpm -E %fedora 2>/dev/null) =~ ^[0-9]+$ ]]; then
         required+=(python3-gobject-base glib2)
     fi
@@ -403,6 +467,8 @@ else
         fi
     fi
     if [[ -z $translator ]]; then exit 0; fi
+
+    check_destinations
 
     # Keep the dry-run summary of tools used by the terminal and its pickers.
     if $dry_run; then
@@ -464,6 +530,8 @@ unit_dir=$config_home/systemd/user
 legacy_unit=sway-bar.service
 unit=swayshell.service
 unit_path=$unit_dir/$unit
+polkit_unit=swayshell-polkit.service
+polkit_unit_path=$unit_dir/$polkit_unit
 sway_config=$config_home/sway/config
 legacy_sway_config=$HOME/.sway/config
 foot_theme=$config_home/foot/swayshell-theme.ini
@@ -493,6 +561,25 @@ owns_foot_stub() {
     cmp -s -- "$foot_stub" <(stub_body)
 }
 
+owns_foot_theme() {
+    [[ -f $foot_theme && ! -L $foot_theme ]] || return 1
+    "$translator" -I -B -c '
+import runpy
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1] + "/lib")
+from swayshell.foot_theme import theme_ini
+
+try:
+    palette = runpy.run_path(sys.argv[1] + "/scripts/sway-autostart.py")["sway_palette"](Path(sys.argv[2]))
+    expected = theme_ini(palette).encode()
+    sys.exit(Path(sys.argv[3]).read_bytes() != expected)
+except (OSError, ValueError, KeyError):
+    sys.exit(1)
+' "$root" "$config_dir" "$foot_theme"
+}
+
 foot_include_present() {
     [[ -f $foot_stub && ! -L $foot_stub ]] || return 1
     grep -aFxq -- "include=$foot_theme" "$foot_stub"
@@ -519,21 +606,24 @@ drop_foot_include() {
 }
 
 owns_unit() {
+    local unit_path=${1:-$unit_path}
     [[ -f $unit_path && ! -L $unit_path ]] &&
         { cmp -s -- "$root/systemd/$unit" "$unit_path" ||
-            matches_previous_unit; }
+            matches_previous_unit "$unit_path"; }
 }
 
 matches_previous_unit() {
+    local candidate=$1
     # Identify copies left by older installers while preserving unrelated units.
-    grep -Fxq 'WorkingDirectory=%E/swayshell/app' "$unit_path" &&
+    grep -Fxq 'WorkingDirectory=%E/swayshell/app' "$candidate" &&
         grep -Fxq \
             -e 'ExecStart=quickshell --no-color -p %E/swayshell/app/shell/shell.qml' \
             -e "ExecStart=/usr/bin/env \"I3SOCK=\${SWAYSOCK}\" /usr/bin/quickshell --no-color -p %E/swayshell/app/shell/shell.qml" \
-            "$unit_path"
+            "$candidate"
 }
 
 ensure_directory() {
+    check_destinations
     if [[ ! -d $1 ]]; then
         ensure_directory "$(dirname -- "$1")"
         install -d -m 700 -- "$1"
@@ -593,10 +683,16 @@ if $uninstall; then
             message install.dry_uninstall_sway "path=$path"
         done
         message install.dry_uninstall_files "unit=$unit_path" "app=$app" "cli=$cli"
-        if [[ -f $foot_theme && ! -L $foot_theme ]] || owns_foot_stub || foot_include_present; then
+        if owns_foot_theme || owns_foot_stub || foot_include_present; then
             message install.dry_uninstall_foot "path=$config_home/foot"
         fi
         exit 0
+    fi
+    if [[ -f $polkit_unit_path && ! -L $polkit_unit_path ]] &&
+        cmp -s -- "$root/systemd/$polkit_unit" "$polkit_unit_path"; then
+        systemctl --user disable --now "$polkit_unit"
+        rm -- "$polkit_unit_path"
+        systemctl --user daemon-reload
     fi
     if owns_unit; then
         systemctl --user disable --now "$unit"
@@ -614,9 +710,11 @@ if $uninstall; then
     if owns_link "$cli" "$root/bin/swayshellctl"; then rm -- "$cli"; fi
     if owns_link "$app" "$root"; then rm -- "$app"; fi
     foot_removed=false
-    if [[ -f $foot_theme && ! -L $foot_theme ]]; then
+    if owns_foot_theme; then
         rm -- "$foot_theme"
         foot_removed=true
+    elif exists "$foot_theme"; then
+        message install.foot_theme_kept "path=$foot_theme" >&2
     fi
     if owns_foot_stub; then
         rm -- "$foot_stub"
@@ -651,6 +749,10 @@ done
 if exists "$unit_path" && ! owns_unit; then
     fail install.unmanaged_unit "unit=$unit_path"
 fi
+if exists "$polkit_unit_path" && { [[ -L $polkit_unit_path ]] ||
+    ! cmp -s -- "$root/systemd/$polkit_unit" "$polkit_unit_path"; }; then
+    fail install.unmanaged_unit "unit=$polkit_unit_path"
+fi
 preview=--check
 if $dry_run; then preview=--dry-run; fi
 edit_sway "$sway_config" "$preview" "${sway_options[@]}"
@@ -678,7 +780,6 @@ fi
 
 # Check the manager before making changes, even when installing outside Sway.
 systemctl --user show-environment >/dev/null
-installed_units=$(systemctl --user list-unit-files --no-legend --no-pager)
 running=false
 if systemctl --user is-active --quiet "$unit"; then
     running=true
@@ -691,6 +792,9 @@ ensure_directory "$config_dir"
 ensure_directory "$config_dir/modules"
 ensure_directory "${cli%/*}"
 ensure_directory "$unit_dir"
+if ! "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" install; then
+    message install.default_app_failed "name=Proton" >&2
+fi
 if ! exists "$app"; then ln -sT -- "$root" "$app"; fi
 if ! exists "$cli"; then ln -sT -- "$root/bin/swayshellctl" "$cli"; fi
 
@@ -700,10 +804,11 @@ old_path=$unit_dir/$legacy_unit
 # A dangling wants/requires link may be invisible in list-unit-files.
 legacy_links=()
 for link in "$unit_dir"/*.wants/"$legacy_unit" "$unit_dir"/*.requires/"$legacy_unit"; do
-    if [[ -L $link ]]; then legacy_links+=("$link"); fi
+    if [[ -L $link && $(readlink -m -- "$link") == "$(readlink -m -- "$old_path")" ]]; then
+        legacy_links+=("$link")
+    fi
 done
-if exists "$old_path" || (( ${#legacy_links[@]} )) ||
-    [[ $installed_units =~ (^|$'\n')"$legacy_unit"[[:blank:]] ]]; then
+if owns_unit "$old_path" || [[ -L $old_path && ! -e $old_path ]]; then
     broken=false
     for link in "$old_path" "${legacy_links[@]}"; do
         if [[ -L $link && ! -e $link ]]; then broken=true; fi
@@ -717,7 +822,12 @@ if exists "$old_path" || (( ${#legacy_links[@]} )) ||
     fi
     rm -f -- "$old_path"
     message install.legacy_removed "unit=$legacy_unit" >&2
+elif exists "$old_path"; then
+    message install.legacy_kept "unit=$legacy_unit" >&2
 fi
+for link in "${legacy_links[@]}"; do
+    if [[ -L $link && ! -e $link ]]; then rm -f -- "$link"; fi
+done
 
 if ! cmp -s -- "$root/systemd/$unit" "$unit_path"; then
     temporary=$(mktemp -- "$unit_dir/.swayshell.service.XXXXXXXX")
@@ -726,6 +836,15 @@ if ! cmp -s -- "$root/systemd/$unit" "$unit_path"; then
     mv -fT -- "$temporary" "$unit_path"
     trap - EXIT
 fi
+if ! cmp -s -- "$root/systemd/$polkit_unit" "$polkit_unit_path"; then
+    temporary=$(mktemp -- "$unit_dir/.swayshell-polkit.service.XXXXXXXX")
+    trap 'rm -f -- "$temporary"' EXIT
+    install -m 644 -- "$root/systemd/$polkit_unit" "$temporary"
+    mv -fT -- "$temporary" "$polkit_unit_path"
+    trap - EXIT
+fi
+systemctl --user daemon-reload
+systemctl --user enable "$polkit_unit"
 systemctl --user enable "$unit"
 if [[ -n $profile ]]; then edit_login "$profile"; fi
 
@@ -733,6 +852,7 @@ if in_sway; then
     systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK
     # A newly installed unit may not have been loaded yet.
     systemctl --user reset-failed "$unit" 2>/dev/null || true
+    systemctl --user restart "$polkit_unit"
     if $running; then
         systemctl --user restart "$unit"
     else

@@ -20,6 +20,9 @@ FirewallView 1.0 FirewallView.qml
 FirewallWindow 1.0 FirewallWindow.qml
 LockBox 1.0 LockBox.qml
 LockScreen 1.0 LockScreen.qml
+PolkitPrompt 1.0 PolkitPrompt.qml
+PolkitPromptWindow 1.0 PolkitPromptWindow.qml
+PolkitAgentService 1.0 PolkitAgentService.qml
 CpuService 1.0 CpuService.qml
 MemoryService 1.0 MemoryService.qml
 GpuService 1.0 GpuService.qml
@@ -43,3 +46,6 @@ KeybindingsService 1.0 KeybindingsService.qml
 SystemInfoService 1.0 SystemInfoService.qml
 WorkspaceService 1.0 WorkspaceService.qml
 WindowService 1.0 WindowService.qml
+TaskbarService 1.0 TaskbarService.qml
+
+PolkitAgentController 1.0 PolkitAgentController.qml

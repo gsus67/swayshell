@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "tasks",
+  "name": "Barra de tareas",
+  "nameKey": "module.tasks.name",
+  "widget": "Widget.qml",
+  "network": false,
+  "defaultEnabled": false,
+  "defaultSection": "left",
+  "settings": {
+    "max-items": {"type": "int", "default": 8, "min": 1, "max": 20}
+  }
+}

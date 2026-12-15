@@ -129,7 +129,7 @@ class VpnTests(unittest.TestCase):
             self.assertEqual(result["dependency"], "vpn.tools_missing")
 
     def test_manifest_lists_vpn_disabled_and_can_activate_it(self):
-        modules, errors = discover(ROOT / "shell/modules")
+        modules, errors = discover(ROOT / "shell/modules", official_roots=(ROOT / "shell/modules",))
         self.assertNotIn("vpn", errors)
         self.assertFalse(modules["vpn"]["defaultEnabled"])
         self.assertTrue(modules["vpn"]["network"])

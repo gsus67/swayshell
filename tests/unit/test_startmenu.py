@@ -22,7 +22,7 @@ from swayshell.resolve import resolve
 
 class ManifestTests(unittest.TestCase):
     def test_enabled_menu_uses_the_module_hosts(self):
-        manifests, errors = discover(MODULE.parent)
+        manifests, errors = discover(MODULE.parent, official_roots=(MODULE.parent,))
         self.assertEqual(errors, {})
         for settings in ({}, {"show-power": False}, {"show-power": True}):
             with self.subTest(settings=settings):
@@ -34,7 +34,7 @@ class ManifestTests(unittest.TestCase):
                 self.assertEqual(runtime["modules"]["startmenu"]["panel"], (MODULE / "Panel.qml").as_uri())
 
     def test_explicit_power_widget_config_survives_the_disabled_default(self):
-        manifests, errors = discover(MODULE.parent)
+        manifests, errors = discover(MODULE.parent, official_roots=(MODULE.parent,))
         defaults = json.loads((ROOT / "config/config.default.json").read_text())
         for config in (validate_config(defaults), validate_config({})):
             runtime, report = resolve(config, manifests, errors, {})
@@ -190,6 +190,38 @@ class ProportionTests(unittest.TestCase):
                 self.assertLess(len(messages["startmenu.ssh_menu_note"]),
                                 len(messages["startmenu.ssh_warning"]))
 
+    def test_security_is_a_system_subcategory_that_houses_its_entries(self):
+        panel_source = (MODULE / "Panel.qml").read_text(encoding="utf-8")
+        categories = panel_source[panel_source.index("readonly property var categories:"):
+                                 panel_source.index("readonly property var powerActions:")]
+        self.assertNotIn('item("security"', categories)
+        self.assertNotIn("autologinParent", panel_source)
+        system = panel_source[panel_source.index("        system: ["):
+                              panel_source.index("        cleanup: cleanupData")]
+        security = panel_source[panel_source.index("        security: ["):
+                                panel_source.index("        system: [")]
+        self.assertIn('item("security", "security.title", "locked"', system)
+        for entry in ('item("firewall"', 'item("disks"', 'item("autologin"', 'item("automount"'):
+            with self.subTest(entry=entry):
+                self.assertNotIn(entry, system)
+                self.assertIn(entry, security)
+                self.assertEqual(panel_source.count(entry), 1,
+                                 f"{entry} must be declared once, only inside Security")
+        self.assertGreaterEqual(security.count("Security Seguridad"), 4,
+                                "Security entries must keep the bilingual search keywords")
+        self.assertIn('{targetPage: "disks"}', security)
+        for parent in ('security: "system"', 'firewall: "security"', 'disks: "security"',
+                       'autologin: "security"', 'automount: "security"'):
+            with self.subTest(parent=parent):
+                self.assertIn(parent, panel_source)
+        self.assertIn('active: panel.page === "autologin"', panel_source)
+        self.assertIn("sourceComponent: SecurityPage {}", panel_source)
+        settings_source = (ROOT / "shell/modules/settings/Panel.qml").read_text(encoding="utf-8")
+        for duplicate in ('key: "security"', 'SecurityPage', '"startmenu.firewall"',
+                          '"startmenu.disks"', '"startmenu.autologin"', '"startmenu.automount"'):
+            with self.subTest(settings_entry=duplicate):
+                self.assertNotIn(duplicate, settings_source)
+
 
 class LaunchTests(unittest.TestCase):
     launcher = runpy.run_path(str(MODULE / "launch.py"))
@@ -284,6 +316,12 @@ class DesktopEntryTests(unittest.TestCase):
             "name": "Editor", "generic": "Editor de texto", "keywords": ["texto", "notas;listas", "Edición"],
             "path": str(editor), "id": "nested-editor.desktop",
         }])
+
+    def test_catalog_exposes_startup_class_for_window_matching(self):
+        self.desktop(self.user, "editor.desktop",
+                     "Name=Editor\nExec=/usr/bin/true\nStartupWMClass=LegacyEditor\n")
+        entries = self.apps["discover"](self.environment)
+        self.assertEqual(entries[0]["startupClass"], "LegacyEditor")
 
     def test_original_name_is_shown_and_localized_name_is_only_a_keyword(self):
         self.desktop(self.user, "chromium.desktop",
@@ -487,6 +525,7 @@ class DesktopEntryTests(unittest.TestCase):
             "aur": False, "flathub": False, "lutris": False, "thunar": True, "files_launch": True,
             "heroic": {"id": "com.heroicgameslauncher.hgl", "icon": ""},
             "localsend": {"id": "org.localsend.localsend_app", "icon": ""},
+            "bitwarden": {"id": "com.bitwarden.desktop", "icon": ""},
             "roblox": {"id": "org.vinegarhq.Sober", "icon": ""},
             "ai": {"antigravity": "", "claude": "installed", "grok": "", "codex": "", "hermes": "",
                    "chatgpt": "", "opencode": "", "pi": ""},
@@ -606,6 +645,8 @@ class DesktopEntryTests(unittest.TestCase):
             ("heroic", "", "Install · Flatpak", "run-floating"),
             ("localsend", "", "Install · LocalSend", "run-floating"),
             ("remove-localsend", "", "Remove · LocalSend", "run-floating"),
+            ("bitwarden", "", "Install · Bitwarden", "run-floating"),
+            ("remove-bitwarden", "", "Remove · Bitwarden", "run-floating"),
             ("remove-game", "heroic", "Remove · Gaming", "run-floating"),
             ("xbox-cloud-gaming", "", "Xbox Cloud Gaming", "run-floating"),
             ("roblox", "", "Roblox (Sober)", "run-floating"),
@@ -989,15 +1030,101 @@ ShellRoot {
             } else if (phase === 1 && host.isOpen && panel.pages.apps.length === 4 && panel.pages.modules.length) {
                 root.require(panel.categories.map(entry => entry.id).join(",") ===
                     "apps,install,remove,gaming,update,appearance,modules,system,energy", "wrong Spanish root order");
+                root.require(!panel.categories.some(entry => entry.id === "security"),
+                    "Security must not be a first-level category");
+                const securityIds = ["firewall", "disks", "autologin", "automount"];
+                root.require(panel.pages.security.map(entry => entry.id).join(",") === securityIds.join(","),
+                    "Security must contain Firewall, Disks, automatic login and automatic mounting in order");
+                for (const id of securityIds) {
+                    const owners = Object.keys(panel.pages).filter(page => panel.pages[page].some(entry => entry.id === id));
+                    root.require(owners.join(",") === "security", "Security entry duplicated or moved: " + id);
+                }
+                panel.setPage("system");
+                const security = panel.menuEntries.find(entry => entry.id === "security");
+                root.require(security?.icon === "locked" && security.submenu, "System must offer Security");
+                panel.activate(security);
+                root.require(panel.page === "security", "Security must open inside System");
+                for (const id of ["autologin", "disks", "automount"]) {
+                    panel.activate(panel.menuEntries.find(entry => entry.id === id));
+                    root.require(panel.page === (id === "autologin" ? "autologin" : "disks"),
+                        "Security must reuse the existing page for " + id);
+                    panel.back();
+                    root.require(panel.page === "security"
+                        && panel.visibleEntries[root.findButton(panel, "menuList", "objectName").currentIndex]?.id === id,
+                        "Security action returned to the wrong parent or row: " + id);
+                }
+                panel.back();
+                root.require(panel.page === "system"
+                    && panel.visibleEntries[root.findButton(panel, "menuList", "objectName").currentIndex]?.id === "security",
+                    "Security must return to its row inside System");
+                for (const language of ["es", "en"]) {
+                    I18n.language = language;
+                    for (const [query, id] of [
+                        ["inicio sesión automático", "autologin"],
+                        ["automatic login", "autologin"],
+                        ["montaje automático", "automount"],
+                        ["automatic disk mount", "automount"],
+                        ["cortafuegos", "firewall"],
+                        ["firewall", "firewall"],
+                        ["discos", "disks"],
+                        ["disks", "disks"]
+                    ]) {
+                        panel.setPage("root");
+                        panel.searchField.text = query;
+                        const results = panel.matches.filter(entry => entry.id === id);
+                        root.require(results.length === 1 && results[0].page === "security",
+                            "Global search must find each Security action once: " + language + " " + query);
+                        if (id !== "firewall") {
+                            panel.activate(results[0]);
+                            root.require(panel.page === (id === "autologin" ? "autologin" : "disks"),
+                                "Search opened the wrong Security page: " + id);
+                            panel.back();
+                            root.require(panel.page === "security"
+                                && panel.visibleEntries[root.findButton(panel, "menuList", "objectName").currentIndex]?.id === id,
+                                "Search result returned to the wrong Security row: " + id);
+                            panel.back();
+                            root.require(panel.page === "system", "Search result lost the System parent");
+                        }
+                    }
+                    for (const query of ["Security", "Seguridad"]) {
+                        panel.setPage("root");
+                        panel.searchField.text = query;
+                        for (const id of securityIds)
+                            root.require(panel.matches.filter(entry => entry.id === id).length === 1,
+                                "Security keyword must find each action once: " + query + " " + id);
+                    }
+                }
+                I18n.language = "es";
+                panel.setPage("root");
+                const originalDiskData = panel.maintenanceData;
+                panel.testMaintenance.data = Object.assign({}, originalDiskData, {disks: [{
+                    name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "/mnt/data",
+                    status: "startmenu.disks_at_boot", enabled: true, actionable: true, system: false
+                }]});
+                root.require(panel.pages.disks.map(entry => entry.diskAction).join(",") === "open,unmount,boot",
+                    "Disk actions missing");
+                root.require(panel.pages.disks[2].label.includes(I18n.t("startmenu.disks_disable")),
+                    "Boot mount action does not reflect enabled state");
+                panel.page = "disks";
+                panel.diskMessage = "startmenu.disks_mount_failed";
+                panel.page = "root";
+                root.require(panel.statusMessage === I18n.t("startmenu.disks_mount_failed"),
+                    "Disk errors from search are hidden outside the disk page");
+                panel.page = "disks";
+                root.require(panel.statusMessage === I18n.t("startmenu.disks_mount_failed"),
+                    "Disk error disappeared during navigation or list refresh");
+                panel.diskMessage = "";
+                panel.page = "root";
+                panel.testMaintenance.data = originalDiskData;
                 root.require(panel.pages.system.map(entry => entry.id).join(",") ===
-                    "task-manager,system-information,cleanup,shortcuts,defaults,firewall,ssh-server,exe-saves",
+                    "task-manager,system-information,cleanup,shortcuts,defaults,ssh-server,exe-saves,security",
                     "wrong Spanish System order");
                 root.require(panel.pages.system.find(entry => entry.id === "cleanup")?.label === "Limpieza"
                     && panel.pages.system.find(entry => entry.id === "exe-saves")?.label === "Guardados de .exe",
                     "System must include the localized labels for Cleanup and EXE saves");
                 root.require(panel.categories.find(entry => entry.id === "gaming").icon === "gamepad"
                     && Icons.glyph("gamepad"), "Gaming lacks its gamepad icon");
-                const entries = panel.categories.concat(panel.pages.install, panel.pages.system, panel.pages.update);
+                const entries = panel.categories.concat(panel.pages.install, panel.pages.system, panel.pages.security, panel.pages.update);
                 for (const [entry, icon] of Object.entries({install: "download", remove: "trash",
                     "install-packages": "package", "install-web-apps": "web", "install-flatpak": "flatpak",
                     "install-messaging": "chat", "task-manager": "cpu", "firewall": "firewall", "exe-saves": "package",
@@ -1260,7 +1387,7 @@ ShellRoot {
                     "Bar,Panels,Theme,Fonts,Wallpapers", "Appearance sections are out of order");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance-bar"));
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "style,bgmode,bar-position,menu-position",
+                    "tasks,taskbar-grouping,style,bgmode,bar-position,menu-position",
                     "Unexpected Bar entries: " + panel.menuEntries.map(entry => entry.id).join(","));
                 root.require(panel.menuEntries.find(entry => entry.id === "bar-position")?.label === "Bar position"
                     && panel.menuEntries.find(entry => entry.id === "menu-position")?.label === "Menu position",
@@ -1514,7 +1641,7 @@ ShellRoot {
                     "root search missed Drivers or the driver view missed the GPU");
                 host.press(Qt.Key_Left);
                 root.require(panel.page === "update" && panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "shell-update,system-upgrade,update-mise,timezone,drivers,firmware", "wrong Update entries");
+                    "shell-update,shell-update-main,shell-rollback,system-upgrade,update-mise,timezone,drivers,firmware", "wrong Update entries");
                 host.press(Qt.Key_Up);
                 host.press(Qt.Key_Return);
                 root.require(panel.page === "timezone" && panel.menuEntries.length === 3, "missing time zone picker");
@@ -1564,7 +1691,7 @@ ShellRoot {
                     "a stationary pointer stole the selection on reopen");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "install"));
                 root.require(panel.page === "install" && panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,development",
+                    "install-packages,install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,tools,development",
                     "wrong Install subentries");
                 for (const [index, label] of [[1, "Web apps"], [2, "Flatpak"], [3, "Messaging"]]) {
                     const row = root.findButton(panel, label);
@@ -1602,18 +1729,18 @@ ShellRoot {
                     {distribution: "arch", manager: "arch", native_installer: true, aur_supported: true,
                         flatpak: true, flathub: true, aur: true, web_browser: true});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,development",
+                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,tools,development",
                     "Arch with an AUR helper must keep Flatpak");
                 root.require(panel.interactive(panel.menuEntries[2]) && panel.interactive(panel.menuEntries[3]),
                     "Flatpak and AUR must both be usable on Arch when available");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {aur: false});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,development"
+                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,tools,development"
                     && panel.interactive(panel.menuEntries[3]), "AUR must offer setup when its helper is missing");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
                     {native_installer: false, aur_supported: false});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,development",
+                    "install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,tools,development",
                     "systems without a native installer must hide native package and AUR entries");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {native_installer: true});
                 host.press(Qt.Key_Escape);
@@ -1634,13 +1761,24 @@ ShellRoot {
                 const originalMaintenance = panel.maintenanceData;
                 for (const arch of [false, true]) {
                     panel.testMaintenance.data = Object.assign({}, originalMaintenance, {aur_supported: arch});
-                    const install = panel.pages.install.filter(entry => entry.id !== "add-flathub");
+                    const install = panel.pages.install.filter(entry => entry.id !== "add-flathub"
+                        && (entry.id !== "development" || panel.removals.mise)
+                        && (entry.id !== "tools" || panel.removals.localsend || panel.removals.bitwarden));
                     const remove = panel.pages.remove;
                     root.require(remove.map(entry => entry.id).join(",") === install
                         .map(entry => "remove-" + entry.id.replace(/^install-/, "")).concat("remove-modules").join(","),
                         "Remove ids and order must match Install plus Modules");
                     root.require(remove.slice(0, -1).map(entry => entry.label).join(",") ===
                         install.map(entry => entry.label).join(","), "Remove section labels must match Install");
+                }
+                for (const localsend of [false, true]) {
+                    for (const bitwarden of [false, true]) {
+                        panel.testMaintenance.data = Object.assign({}, originalMaintenance,
+                            {removals: {localsend, bitwarden}});
+                        root.require(panel.pages.remove.some(entry => entry.id === "remove-tools")
+                            === (localsend || bitwarden),
+                            "Remove Tools must be visible only when LocalSend or Bitwarden is installed");
+                    }
                 }
                 panel.testMaintenance.data = Object.assign({}, originalMaintenance, {aur_supported: true, removals: {}});
                 for (const section of panel.pages.remove) {
@@ -1894,9 +2032,10 @@ ShellRoot {
                 phase = 68;
             } else if (phase === 68 && host.isOpen) {
                 panel.setPage("system");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "security"));
                 const fw = panel.menuEntries.find(entry => entry.id === "firewall");
                 root.require(fw?.label === "Firewall" && panel.interactive(fw),
-                    "System must offer Firewall");
+                    "System > Security must offer Firewall");
                 panel.activate(fw);
                 phase = 64;
             } else if (phase === 64 && !host.isOpen) {
@@ -1947,17 +2086,28 @@ ShellRoot {
             } else if (phase === 86 && host.isOpen && !panel.testMaintenance.loading) {
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {flatpak: true, flathub: true});
                 panel.setPage("install");
-                panel.activate(panel.menuEntries.find(entry => entry.id === "development"));
-                root.require(panel.page === "development" && panel.menuEntries.map(entry => entry.id).join(",")
-                    === "install-mise,localsend", "Development must offer mise and LocalSend");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "tools"));
+                root.require(panel.page === "tools" && panel.menuEntries.map(entry => entry.id).join(",")
+                    === "localsend,bitwarden", "Tools must offer LocalSend and Bitwarden");
                 root.require(!panel.pages.install.some(entry => entry.id === "localsend"),
                     "LocalSend must not appear loose in the Install root");
+                root.require(panel.pages.development.map(entry => entry.id).join(",") === "install-mise",
+                    "Development must keep mise without LocalSend");
+                panel.back();
+                root.require(panel.page === "install" && panel.visibleEntries[root.findButton(panel, "menuList", "objectName").currentIndex]?.id === "tools",
+                    "Back from Tools must select Tools in Install");
+                panel.setPage("tools");
+                const bitwarden = panel.menuEntries.find(entry => entry.id === "bitwarden");
+                root.require(bitwarden?.label === "Bitwarden" && bitwarden.desktopIds[0] === "com.bitwarden.desktop.desktop"
+                    && bitwarden.iconNames[0] === "com.bitwarden.desktop"
+                    && bitwarden.aliases.includes("Bitwarden Passwords Password Manager Contraseñas"),
+                    "Bitwarden must expose its app icon and search keywords");
                 const localsend = panel.menuEntries.find(entry => entry.id === "localsend");
                 root.require(localsend?.label === "LocalSend"
                     && localsend.description === I18n.t("startmenu.localsend_menu_note")
                     && localsend.desktopIds[0] === "org.localsend.localsend_app.desktop"
                     && localsend.iconNames[0] === "org.localsend.localsend_app",
-                    "LocalSend must show its firewall note and app icon in Install → Development");
+                    "LocalSend must show its firewall note and app icon in Install → Tools");
                 panel.activate(localsend);
                 phase = 87;
             } else if (phase === 87 && !host.isOpen) {
@@ -1973,28 +2123,56 @@ ShellRoot {
                 root.require(!catalog.visible && firewall.opened === 2,
                     "LocalSend Firewall link must close the catalog and open Firewall");
                 widget.widget.togglePanel();
+                phase = 880;
+            } else if (phase === 880 && host.isOpen && !panel.testMaintenance.loading) {
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {flatpak: true, flathub: true});
+                panel.setPage("tools");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "bitwarden"));
+                phase = 881;
+            } else if (phase === 881 && !host.isOpen) {
+                root.require(catalog.visible && catalog.flatpak && !catalog.localsend && !catalog.loading
+                    && catalog.entries.length === 1 && catalog.entries[0].name === "Bitwarden"
+                    && catalog.selectedRefs[0] === "com.bitwarden.desktop",
+                    "Bitwarden must open its fixed Flatpak catalog");
+                catalog.install();
+                catalog.visible = false;
+                widget.widget.togglePanel();
                 phase = 88;
             } else if (phase === 88 && host.isOpen && !panel.testMaintenance.loading) {
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {
-                    flatpak: true, flathub: true, removals: Object.assign({}, panel.removals, {localsend: true})
+                    flatpak: true, flathub: true, removals: Object.assign({}, panel.removals, {localsend: true, bitwarden: true, mise: false})
                 });
                 panel.setPage("remove");
+                root.require(!panel.menuEntries.some(entry => entry.id === "remove-development"),
+                    "Remove must hide Development when mise is absent");
                 root.require(!panel.menuEntries.some(entry => entry.id === "remove-localsend"),
                     "LocalSend must not appear loose in the Remove root");
-                panel.activate(panel.menuEntries.find(entry => entry.id === "remove-development"));
+                panel.activate(panel.menuEntries.find(entry => entry.id === "remove-tools"));
+                root.require(panel.pages["remove-tools"].some(entry => entry.id === "remove-bitwarden"
+                    && entry.removalAction === "remove-bitwarden"), "Tools must offer Bitwarden removal");
                 const removeLocalsend = panel.menuEntries.find(entry => entry.id === "remove-localsend");
-                root.require(panel.page === "remove-development" && removeLocalsend?.label === "LocalSend"
+                root.require(panel.page === "remove-tools" && removeLocalsend?.label === "LocalSend"
                     && removeLocalsend.removalAction === "remove-localsend" && panel.interactive(removeLocalsend),
-                    "Remove → Development must offer LocalSend");
+                    "Remove → Tools must offer LocalSend");
                 panel.back();
                 root.require(panel.page === "remove"
                     && panel.visibleEntries[root.findButton(panel, "menuList", "objectName").currentIndex]?.id
-                        === "remove-development",
-                    "Back from Remove → Development must return to Remove with Development selected");
-                panel.activate(panel.menuEntries.find(entry => entry.id === "remove-development"));
+                        === "remove-tools",
+                    "Back from Remove → Tools must return to Remove with Tools selected");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "remove-tools"));
                 panel.activate(panel.menuEntries.find(entry => entry.id === "remove-localsend"));
                 phase = 90;
             } else if (phase === 90 && !host.isOpen) {
+                widget.widget.togglePanel();
+                phase = 900;
+            } else if (phase === 900 && host.isOpen && !panel.testMaintenance.loading) {
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {
+                    removals: Object.assign({}, panel.removals, {bitwarden: true})
+                });
+                panel.setPage("remove-tools");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "remove-bitwarden"));
+                phase = 901;
+            } else if (phase === 901 && !host.isOpen) {
                 widget.widget.togglePanel();
                 phase = 91;
             } else if (phase === 91 && host.isOpen && !panel.testMaintenance.loading) {

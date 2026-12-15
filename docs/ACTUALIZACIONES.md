@@ -1,0 +1,85 @@
+# Política de actualizaciones y rollback
+
+El canal predeterminado es **stable**. El actualizador consulta los tags publicados
+por el origen oficial y selecciona el mayor `vX.Y.Z`, comparando sus tres números
+como enteros. Ignora etiquetas con sufijos, números con ceros iniciales o formato
+incorrecto. Verifica que el tag elegido resuelva a un commit real y fija ese commit
+para la aplicación: un cambio posterior del tag no cambia la revisión autorizada.
+Se admiten tags ligeros y anotados. **Los tags no se verifican por firma**:
+quien tenga permiso de push al repositorio controla qué se instala. Cuando exista
+una clave de publicación publicada y un procedimiento para confiar en ella, el
+plan es exigir tags anotados firmados y ejecutar `git verify-tag` antes de aceptar
+el commit, rechazando firmas ausentes, inválidas o de claves no autorizadas.
+Si no hay tags válidos, se cancela sin recurrir a desarrollo.
+La actualización exige un avance rápido, origen oficial, rama con seguimiento
+y checkout limpio; si ya tienes cambios posteriores al último tag, no se degrada
+la instalación automáticamente: informa de que ya estás por delante del último
+release estable, recomienda `--channel main` para seguir el desarrollo y termina
+con salida 0 sin modificar el checkout.
+
+## Elegir canal
+
+En `~/.config/swayshell/config.json` (o bajo `XDG_CONFIG_HOME`), conserva los demás
+ajustes y añade `"updateChannel": "stable"`. Solo `stable` y `main` son válidos.
+Elegir `main` habilita expresamente desarrollo. También puedes elegir un canal
+para una sola ejecución:
+
+```sh
+swayshellctl update
+swayshellctl update --channel stable
+swayshellctl update --channel main
+```
+
+**Actualizar → Actualizar swayshell** respeta el ajuste. La entrada
+**Actualizar desarrollo (main)** elige expresamente desarrollo para esa ejecución.
+Antes de confirmar se muestra el canal, la versión estable cuando corresponda y
+los cambios. La consulta usa un repositorio temporal y no ejecuta el código
+descargado. Rechazar deja intacto el checkout; `--yes` conserva la autorización
+sin pregunta para automatizaciones.
+
+## Estado, salud y recuperación
+
+Un `flock` exclusivo en `$XDG_STATE_HOME/swayshell/update.lock` impide ejecutar
+simultáneamente actualizaciones y restauraciones del mismo usuario. Sin esa
+variable se usa `~/.local/state/swayshell`. El bloqueo se libera al terminar,
+incluso ante un error. También en directorios existentes se comprueba que el
+propietario sea el usuario actual y se fijan y comprueban permisos `0700`;
+se rechazan enlaces simbólicos y directorios de otro propietario.
+
+Después de confirmar, antes de modificar el checkout, se guarda el commit actual
+como última versión funcional en `last-working.json`, junto con el estado generado
+`resolved.json` anterior. La escritura es atómica, con permisos `0600`; el
+directorio tiene permisos `0700`. No se reemplaza la copia por cancelar,
+consultar una instalación actualizada o ejecutar rollback.
+
+Tras avanzar se ejecutan `swayshellctl apply`, una comprobación de salud con límite
+de tiempo y `swayshellctl restart`. La comprobación importa los módulos Python de
+`lib/swayshell` en un intérprete nuevo y aislado, valida la configuración
+predeterminada y los manifests de `shell/modules` (incluidos sus archivos QML).
+No escribe bytecode ni modifica el sistema. Un fallo
+restaura automáticamente el commit previo mediante `git reset --keep` y el estado
+generado anterior. Se repite la comprobación de salud, se comprueba la CLI
+recuperada con `--help` y se intenta reiniciarla. Se informa de la restauración y
+la actualización devuelve error. Si la recuperación falla, se indica claramente
+que debe revisarse el checkout y el archivo de estado.
+
+Para volver manualmente a la última versión funcional, sin acceso a red:
+
+```sh
+swayshellctl update --rollback
+swayshellctl update --rollback --yes
+```
+
+El menú ofrece **Restaurar última versión funcional**. La restauración requiere
+el mismo checkout y confirma antes de actuar. No ejecuta una limpieza de archivos
+ni borra las configuraciones personales; `reset --keep` rechaza sobrescribir
+ediciones concurrentes de archivos controlados. El estado generado se recupera,
+pero no se revierten efectos externos que el código autorizado pudiera haber
+producido. Solo se admite un checkpoint cuyo commit exista en el repositorio local;
+no se descarga código durante la recuperación. Antes de desplazar commits posteriores
+o de otra línea de historia se crea una rama local `swayshell-backup-<fecha>` y se
+informa de su nombre. Si no se puede crear, no se ejecuta el reset. Durante toda la
+restauración, incluidos salud y reinicio, handlers temporales ignoran SIGTERM,
+SIGHUP y SIGINT; se restauran los handlers previos al terminar, incluso ante error.
+La salud comprueba código, configuración y manifests, no una sesión gráfica completa.
+La copia conserva una sola versión anterior y está vinculada a la ruta del checkout.

@@ -1,16 +1,25 @@
-"""Preview and apply fast-forward updates from the official swayshell repository."""
+"""Preview stable releases or explicit development updates, with recovery."""
 
 import argparse
+import base64
+from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
+import fcntl
 import json
 import os
 from pathlib import Path
 import re
 import shlex
+import signal
 import socket
+import stat
 import subprocess
+import sys
 import tempfile
+import threading
 
+from swayshell.config import ConfigError, atomic_bytes, atomic_json, xdg_dir
 from swayshell.i18n import confirm, t
 
 
@@ -39,6 +48,7 @@ CONFIG_KEYS = {
     "pull.ff", "pull.rebase",
 }
 BRANCH_KEY = re.compile(r"branch\..+\.(remote|merge|rebase)")
+SEMVER = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 OID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 ANSI_ESCAPE = re.compile(
     # Strip string controls before their introducers, including unterminated strings.
@@ -52,6 +62,23 @@ TECHNICAL_PREFIX = re.compile(
     r"(?:build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(?:\([^()]*\))?!?:\s*", re.IGNORECASE)
 MERGE_SUBJECT = re.compile(r"merge\s+pull\s+request\b", re.IGNORECASE)
 SUBJECT_LIMIT = 15
+HEALTH_CHECK = """
+import importlib
+from pathlib import Path
+import pkgutil
+import sys
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root / 'lib'))
+import swayshell
+for module in pkgutil.iter_modules(swayshell.__path__, 'swayshell.'):
+    importlib.import_module(module.name)
+from swayshell.config import load_json, validate_config
+from swayshell.manifest import discover
+validate_config(load_json(root / 'config/config.default.json'))
+modules, errors = discover(root / 'shell/modules', official_roots=(root / 'shell/modules',))
+if not modules or errors:
+    raise SystemExit(1)
+"""
 
 
 class UpdateError(Exception):
@@ -205,13 +232,158 @@ def show_command(args):
     print(t("startmenu.terminal_command", command=printable(shlex.join(args))))
 
 
-def update_checkout(path, *, assume_yes=False):
+def configured_channel():
+    path = xdg_dir("XDG_CONFIG_HOME", ".config") / "config.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        channel = data.get("updateChannel", "stable")
+    except (OSError, ValueError, AttributeError) as exc:
+        raise UpdateError("startmenu.shell_update_channel_invalid") from exc
+    if channel not in ("stable", "main"):
+        raise UpdateError("startmenu.shell_update_channel_invalid")
+    return channel
+
+
+@contextmanager
+def update_lock():
+    directory = xdg_dir("XDG_STATE_HOME", ".local/state")
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if os.fstat(directory_fd).st_uid != os.getuid():
+            raise UpdateError("startmenu.shell_update_state_unsafe")
+        os.fchmod(directory_fd, 0o700)
+        if stat.S_IMODE(os.fstat(directory_fd).st_mode) != 0o700:
+            raise UpdateError("startmenu.shell_update_state_unsafe")
+        descriptor = os.open("update.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600,
+                             dir_fd=directory_fd)
+    finally:
+        os.close(directory_fd)
+    try:
+        os.fchmod(descriptor, 0o600)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise UpdateError("startmenu.shell_update_locked") from exc
+        yield directory
+    finally:
+        os.close(descriptor)
+
+
+def save_checkpoint(repo, current, directory):
+    runtime = directory / "resolved.json"
+    data = {"worktree": str(repo.worktree), "commit": current,
+            "runtime": base64.b64encode(runtime.read_bytes()).decode("ascii") if runtime.exists() else None}
+    target = directory / "last-working.json"
+    if target.is_symlink():
+        raise UpdateError("startmenu.shell_update_recovery_failed")
+    atomic_json(target, data)
+    return data
+
+
+@contextmanager
+def update_signal_guard():
+    """Turn termination into an interruption so the checkpoint is restored."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def interrupt(signum, frame):
+        raise KeyboardInterrupt
+
+    previous = {}
+    try:
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            previous[signum] = signal.signal(signum, interrupt)
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
+@contextmanager
+def recovery_guard():
+    """Ignore termination requests until checkout, runtime and restart agree."""
+    previous = {}
+    try:
+        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            # SIG_IGN survives exec, protecting Git and the restarted CLI too.
+            previous[signum] = signal.signal(signum, signal.SIG_IGN)
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
+def restore_checkpoint(repo, data, directory):
+    with recovery_guard():
+        _restore_checkpoint(repo, data, directory)
+
+
+def _restore_checkpoint(repo, data, directory):
+    if (not isinstance(data, dict) or data.get("worktree") != str(repo.worktree)
+            or not isinstance(data.get("commit"), str) or not OID.fullmatch(data["commit"])):
+        raise UpdateError("startmenu.shell_update_no_checkpoint")
+    # Resolve exclusively in the installed repository: no fetch or preview objects.
+    try:
+        target = commit(repo.args, data["commit"])
+    except UpdateError as exc:
+        raise UpdateError("startmenu.shell_update_no_checkpoint") from exc
+    try:
+        runtime = base64.b64decode(data["runtime"], validate=True) if data.get("runtime") is not None else None
+    except (ValueError, TypeError) as exc:
+        raise UpdateError("startmenu.shell_update_no_checkpoint") from exc
+    current = commit(repo.args, "HEAD")
+    ancestry = run_git(git_args(*repo.args, "merge-base", "--is-ancestor", current, target), accepted=(0, 1))
+    if ancestry.returncode:
+        backup = "swayshell-backup-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        run_git(git_args(*repo.args, "branch", "--", backup, current),
+                error="startmenu.shell_update_recovery_failed")
+        print(t("startmenu.shell_update_backup", branch=backup))
+    # --keep refuses to overwrite concurrent tracked edits; never clean user files.
+    run_git(git_args(*repo.args, "reset", "--keep", target), error="startmenu.shell_update_recovery_failed")
+    runtime_path = directory / "resolved.json"
+    if runtime is None:
+        runtime_path.unlink(missing_ok=True)
+    else:
+        atomic_bytes(runtime_path, runtime)
+
+
+def rollback_checkout(path, directory, *, assume_yes=False):
     repo = locate(path)
     state = checkout_state(repo)
-    _, upstream, current = state
+    try:
+        data = json.loads((directory / "last-working.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise UpdateError("startmenu.shell_update_no_checkpoint") from exc
+    if not assume_yes and not confirm("startmenu.shell_update_rollback_confirm"):
+        print(t("startmenu.shell_update_cancelled"))
+        return 1
+    if checkout_state(repo) != state:
+        raise UpdateError("startmenu.shell_update_changed")
+    with recovery_guard():
+        restore_checkpoint(repo, data, directory)
+        cli = repo.worktree / "bin/swayshellctl"
+        health_check(repo)
+        run_cli(cli, [str(cli), "--help"], "startmenu.shell_update_health_failed")
+        run_cli(cli, [str(cli), "restart"], "startmenu.shell_update_restart_failed")
+    print(t("startmenu.shell_update_restored"))
+    return 0
+
+
+def update_checkout(path, *, directory, assume_yes=False, channel=None):
+    channel = configured_channel() if channel is None else channel
+    if channel not in ("stable", "main"):
+        raise UpdateError("startmenu.shell_update_channel_invalid")
+    repo = locate(path)
+    state = checkout_state(repo)
+    _, _, current = state
+    upstream = "refs/heads/main" if channel == "main" else "refs/tags/*:refs/tags/*"
     host = printable(socket.gethostname())
     print(t("startmenu.terminal_action", action=t("startmenu.update_shell")))
     print(t("startmenu.terminal_source", host=host, source=ORIGIN))
+
+    print(t("startmenu.shell_update_channel", channel=channel))
 
     # Preview in a disposable repository so a decline or divergence leaves
     # the installed repository (including FETCH_HEAD and its objects) intact.
@@ -225,7 +397,18 @@ def update_checkout(path, *, assume_yes=False):
         fetch = git_args(*preview_args, *FETCH, "--", ORIGIN, upstream)
         show_command(fetch)
         run_git(fetch, error="startmenu.shell_update_fetch_failed")
-        latest = commit(preview_args, "FETCH_HEAD")
+        if channel == "stable":
+            tags = run_git(git_args(*preview_args, "tag", "--list")).stdout.splitlines()
+            releases = [(tuple(map(int, match.groups())), tag) for tag in tags
+                        if (match := SEMVER.fullmatch(tag))]
+            if not releases:
+                raise UpdateError("startmenu.shell_update_no_release")
+            _, tag = max(releases)
+            # Peel the exact published tag to a commit; reject trees and blobs.
+            latest = commit(preview_args, f"refs/tags/{tag}")
+            print(t("startmenu.shell_update_release", version=tag))
+        else:
+            latest = commit(preview_args, "FETCH_HEAD")
         if latest == current:
             print(t("startmenu.shell_update_current"))
             return 0
@@ -233,6 +416,11 @@ def update_checkout(path, *, assume_yes=False):
         ancestry = run_git(git_args(*repo.args, "merge-base", "--is-ancestor", current, latest),
                            accepted=(0, 1), alternates=alternates)
         if ancestry.returncode:
+            if channel == "stable" and not run_git(
+                    git_args(*repo.args, "merge-base", "--is-ancestor", latest, current),
+                    accepted=(0, 1), alternates=alternates).returncode:
+                print(t("startmenu.shell_update_ahead_stable"))
+                return 0
             raise UpdateError("startmenu.shell_update_diverged")
         changes = incoming_subjects(repo.args, current, latest, alternates)
         if changes:
@@ -257,27 +445,60 @@ def update_checkout(path, *, assume_yes=False):
     run_git(fetch, error="startmenu.shell_update_fetch_failed")
     if locate(path) != repo or checkout_state(repo) != state:
         raise UpdateError("startmenu.shell_update_changed")
-    run_git(merge, error="startmenu.shell_update_merge_failed")
-    run_cli(cli, apply, "startmenu.shell_update_apply_failed")
-    run_cli(cli, restart, "startmenu.shell_update_restart_failed")
+    checkpoint = save_checkpoint(repo, current, directory)
+    try:
+        with update_signal_guard():
+            run_git(merge, error="startmenu.shell_update_merge_failed")
+            run_cli(cli, apply, "startmenu.shell_update_apply_failed")
+            health_check(repo)
+            handler = repo.worktree / "shell/modules/startmenu/exe_handler.py"
+            try:
+                run_cli(cli, ["/usr/bin/python3", "-IB", str(handler), "install"],
+                        "install.default_app_failed")
+            except (UpdateError, OSError, ConfigError):
+                print(t("install.default_app_failed", name="Proton"), file=sys.stderr)
+            run_cli(cli, restart, "startmenu.shell_update_restart_failed")
+    except (UpdateError, OSError, ConfigError, KeyboardInterrupt):
+        try:
+            with recovery_guard():
+                restore_checkpoint(repo, checkpoint, directory)
+                health_check(repo)
+                run_cli(cli, [str(cli), "--help"], "startmenu.shell_update_health_failed")
+                run_cli(cli, restart, "startmenu.shell_update_restart_failed")
+        except (UpdateError, OSError, ConfigError) as exc:
+            raise UpdateError("startmenu.shell_update_recovery_failed") from exc
+        print(t("startmenu.shell_update_restored"))
+        raise
     print(t("startmenu.shell_update_done"))
     return 0
+
+
+def health_check(repo):
+    # A fresh interpreter avoids already-imported modules from the previous checkout.
+    # -I isolates user Python paths; -B leaves the checkout untouched.
+    run_cli(repo.worktree / "bin/swayshellctl",
+            [sys.executable, "-I", "-B", "-c", HEALTH_CHECK, str(repo.worktree)],
+            "startmenu.shell_update_health_failed")
 
 
 def run_cli(cli, command, error):
     try:
         if cli.resolve(strict=True) != cli or not cli.is_file() or not os.access(cli, os.X_OK):
             raise UpdateError(error)
-        result = subprocess.run(command, check=False)  # noqa: S603 - validated absolute checkout CLI, fixed action
-    except (OSError, RuntimeError) as exc:
+        result = subprocess.run(command, check=False, timeout=120)  # noqa: S603 - validated absolute checkout CLI, fixed action
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         raise UpdateError(error) from exc
     if result.returncode:
         raise UpdateError(error)
 
 
-def update(path, *, on_success=None, assume_yes=False):
+def update(path, *, on_success=None, assume_yes=False, channel=None, rollback=False):
     try:
-        result = update_checkout(path, assume_yes=assume_yes)
+        with update_lock() as directory:
+            if rollback:
+                result = rollback_checkout(path, directory, assume_yes=assume_yes)
+            else:
+                result = update_checkout(path, directory=directory, assume_yes=assume_yes, channel=channel)
         if result == 0 and on_success is not None:
             on_success()
         return result
@@ -285,7 +506,7 @@ def update(path, *, on_success=None, assume_yes=False):
         print(t(str(error)))
     except (EOFError, KeyboardInterrupt):
         print(t("startmenu.maintenance_interrupted"))
-    except OSError:
+    except (OSError, ConfigError):
         print(t("startmenu.maintenance_exec_failed"))
     return 1
 
@@ -295,8 +516,11 @@ def main(argv=None):
     parser.add_argument("path", nargs="?", type=Path, default=Path(__file__).resolve().parents[2],
                         help="Git checkout to update (default: installed checkout)")
     parser.add_argument("--yes", action="store_true", help="Update without asking for confirmation")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--channel", choices=("stable", "main"), help=t("startmenu.shell_update_channel_help"))
+    mode.add_argument("--rollback", action="store_true", help=t("startmenu.shell_update_rollback"))
     args = parser.parse_args(argv)
-    return update(args.path, assume_yes=args.yes)
+    return update(args.path, assume_yes=args.yes, channel=args.channel, rollback=args.rollback)
 
 
 if __name__ == "__main__":
