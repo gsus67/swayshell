@@ -227,6 +227,35 @@ class InstallTests(unittest.TestCase):
         ])
         self.assertFalse(self.state_path.exists())
 
+    def test_emergency_launcher_runs_without_shell_and_is_safe_when_missing(self):
+        lines = (ROOT / "config/sway-base.conf").read_text().splitlines()
+        binding, = [line for line in lines if line.startswith("bindsym $mod+d exec ")]
+        command = binding.removeprefix("bindsym $mod+d exec ")
+        # An isolated PATH has neither swayshell nor quickshell, as in a stopped session.
+        (self.tools / "quickshell").unlink()
+        environment = {**self.env, "PATH": str(self.tools)}
+        self.executable("fuzzel", 'printf launched > "$HOME/fuzzel.log"\n')
+        result = subprocess.run(
+            ["/bin/sh", "-c", command], env=environment, capture_output=True,
+            text=True, check=False, timeout=5,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.home / "fuzzel.log").read_text(), "launched")
+        (self.tools / "fuzzel").unlink()
+        (self.home / "fuzzel.log").unlink()
+        result = subprocess.run(
+            ["/bin/sh", "-c", command], env=environment, capture_output=True,
+            text=True, check=False, timeout=5,
+        )
+        self.assertEqual(result.stderr, "")
+        self.assertFalse((self.home / "fuzzel.log").exists())
+
+    def test_fuzzel_package_is_mapped_on_both_distributions(self):
+        maps = self.package_maps()
+        self.assertEqual(len(maps), 2)
+        for package_map in maps:
+            self.assertEqual(package_map.get("fuzzel"), "fuzzel")
+
     def write_sway_config(self, content):
         self.sway_config.parent.mkdir(parents=True, exist_ok=True)
         self.sway_config.write_bytes(content)

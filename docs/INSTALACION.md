@@ -101,6 +101,8 @@ También ofrece Chromium (si falta un
 navegador compatible), Flatpak, btop, BlueZ, luz nocturna (`gammastep` si faltan
 `wlsunset` y `gammastep`), fastfetch, fzf, el grupo Thunar, GVfs y Papirus-Dark,
 y las aplicaciones predeterminadas Mousepad, imv y mpv.
+También ofrece `fuzzel` como lanzador de emergencia opcional (paquete `fuzzel`
+en Fedora y Arch).
 
 El grupo de Thunar ofrece además tres complementos opcionales con la misma
 confirmación: `tumbler` (miniaturas de las carpetas), `thunar-archive-plugin`
@@ -211,6 +213,15 @@ El autoarranque usa un bloque marcado en `~/.config/sway/config` (o en
 `~/.sway/config`, el instalador usa ese archivo. Si falta la configuración
 de Sway, crea una con una base propia que define `Mod4`, foot y atajos para
 abrir la terminal, gestionar ventanas, cambiar de espacio, recargar y salir.
+Esta base incluye **Super+D** (`$mod+d`) para ejecutar fuzzel directamente,
+incluso con swayshell parado. Si fuzzel no está instalado, el atajo no hace
+nada y Sway sigue funcionando. Quien usa su propia configuración de Sway no
+recibe este atajo; puede añadirlo manualmente:
+
+```sway
+bindsym $mod+d exec command -v fuzzel >/dev/null 2>&1 && exec fuzzel
+```
+
 El bloque gestionado añade **Super+E** para Archivos y **Ctrl+Mayús+Esc** para
 el administrador de tareas cuando cada combinación está libre.
 El fondo inicial es la imagen predeterminada de swayshell
