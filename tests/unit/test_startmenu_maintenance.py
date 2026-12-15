@@ -1479,7 +1479,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         main = self.helper["main"]
         for action in ("install-mise", "update-mise", "offer-mise", "corsair-hub",
                        "xbox-cloud-gaming", "geforce-now", "heroic", "roblox",
-                       "localsend", "remove-localsend"):
+                       "localsend", "remove-localsend", "bitwarden", "remove-bitwarden"):
             for entrypoint, parent, tty, value in (
                 ("run", True, True, ""),
                 ("run-floating", False, True, ""),
