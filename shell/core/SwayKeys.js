@@ -349,14 +349,85 @@ function parseOverrides(text) {
     return valid ? data : [];
 }
 
+// Qt::KeyboardModifier flags that map to Sway modifiers (Qt::MetaModifier is Super).
+var QT_MODIFIER_BITS = {Mod4: 0x10000000, Control: 0x04000000, Mod1: 0x08000000, Shift: 0x02000000};
+// Qt::GroupSwitchModifier marks AltGr (Qt::Key_AltGr = 0x01001103), the level-3
+// shift: it is not Mod1, so the Alt flag that travels with it is not a modifier.
+var QT_GROUP_SWITCH = 0x40000000;
+// Qt::Key values of the modifier keys themselves. Super arrives as Key_Meta or
+// Key_Super_L/R. Qt::Key_TouchpadToggle (0x01000110) and AltGr are not modifiers.
+var QT_MODIFIER_KEYS = {0x01000020: "Shift", 0x01000021: "Control", 0x01000022: "Mod4",
+    0x01000023: "Mod1", 0x01000053: "Mod4", 0x01000054: "Mod4"};
+
 function modifierFromQt(key) {
-    // Qt::Key_Shift through Qt::Key_Alt.
-    return ["Shift", "Control", "Mod4", "Mod1"][key - 0x01000020] || null;
+    return Object.prototype.hasOwnProperty.call(QT_MODIFIER_KEYS, key) ? QT_MODIFIER_KEYS[key] : null;
+}
+
+// Sway modifiers held in a Qt key event, in editor order. AltGr is not a modifier:
+// with Qt::GroupSwitchModifier set, its Alt flag does not mean Mod1.
+function modifiersFromQt(mask) {
+    const flags = Number(mask);
+    return SWAY_EDITOR_MODS.filter(mod => (flags & QT_MODIFIER_BITS[mod]) !== 0
+        && !(mod === "Mod1" && (flags & QT_GROUP_SWITCH) !== 0));
+}
+
+// Union of modifier lists without duplicates and keeping the original order:
+// modifiers already captured are never dropped when a new key arrives.
+function mergeModifiers(...lists) {
+    const merged = [];
+    lists.forEach(list => (list || []).forEach(mod => {
+        if (SWAY_EDITOR_MODS.includes(mod) && !merged.includes(mod)) merged.push(mod);
+    }));
+    return merged;
 }
 
 function toggleModifier(modifiers, value) {
     if (!SWAY_EDITOR_MODS.includes(value)) return modifiers;
     return modifiers.includes(value) ? modifiers.filter(mod => mod !== value) : modifiers.concat([value]);
+}
+
+// --- Estado de la captura de modificadores del editor ---
+// pressed: claves Qt físicas de modificador aún pulsadas (Super_L y Super_R por
+// separado), held: modificadores que alguna tecla mantiene, consumed: los que ya
+// se unieron al borrador desde una tecla. Las autorrepeticiones no cambian nada.
+
+// Pulsar un modificador lo deja registrado hasta soltar la última tecla física
+// que lo mantiene. Volver a pulsarlo con otra tecla del mismo modificador todavía
+// pulsada es el mismo gesto: no lo devuelve a pendiente de alternar.
+function pressModifier(pressed, held, consumed, key, autoRepeat) {
+    const mod = modifierFromQt(key);
+    if (autoRepeat || mod === null) return {pressed: pressed, held: held, consumed: consumed};
+    return {
+        pressed: pressed.includes(key) ? pressed : pressed.concat([key]),
+        held: mergeModifiers(held, [mod]),
+        consumed: held.includes(mod) ? consumed : consumed.filter(item => item !== mod),
+    };
+}
+
+// Soltarlo alterna el modificador solo si era la última tecla física que lo
+// mantenía pulsado y ninguna tecla lo había consumido: Super_L y Super_R juntos
+// alternan una sola vez, en cualquier orden de soltado.
+function releaseModifier(pressed, held, consumed, key, autoRepeat) {
+    const mod = modifierFromQt(key);
+    if (autoRepeat || mod === null)
+        return {pressed: pressed, held: held, consumed: consumed, toggle: null};
+    const rest = pressed.filter(item => item !== key);
+    if (rest.some(item => modifierFromQt(item) === mod))
+        return {pressed: rest, held: held, consumed: consumed, toggle: null};
+    return {
+        pressed: rest,
+        held: held.filter(item => item !== mod),
+        consumed: consumed.filter(item => item !== mod),
+        toggle: held.includes(mod) && !consumed.includes(mod) ? mod : null,
+    };
+}
+
+// Una tecla no modificadora solo se acepta si puede fijar la tecla del borrador.
+// Aceptada, consume los modificadores pulsados; rechazada o repetida, no consume
+// ni pierde nada y los modificadores siguen disponibles para la siguiente tecla.
+function pressKey(held, consumed, key, autoRepeat) {
+    if (autoRepeat || keyFromQt(key) === null) return {accepted: false, consumed: consumed};
+    return {accepted: true, consumed: mergeModifiers(consumed, held)};
 }
 
 function editedCombo(modifiers, key) {

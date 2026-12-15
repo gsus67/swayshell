@@ -291,6 +291,36 @@ assert.equal(keys.modifierFromQt(0x01000022), 'Mod4');
 assert.equal(keys.modifierFromQt(0x01000020), 'Shift');
 assert.equal(keys.modifierFromQt(0x01000021), 'Control');
 assert.equal(keys.modifierFromQt(0x01000023), 'Mod1');
+
+// --- Captura robusta: Super suelto→q y Super+q mantenidos dan Mod4+q ---
+assert.equal(keys.modifierFromQt(0x01000053), 'Mod4', 'Qt.Key_Super_L is Super');
+assert.equal(keys.modifierFromQt(0x01000054), 'Mod4', 'Qt.Key_Super_R is Super');
+assert.equal(keys.modifierFromQt(0x01000110), 'Mod1', 'Qt.Key_AltGr is Alt');
+assert.equal(keys.modifierFromQt(0x51), null, 'a letter is not a modifier');
+assert.deepEqual(plain(keys.modifiersFromQt(0x10000000)), ['Mod4'], 'Qt.MetaModifier is Super');
+assert.deepEqual(plain(keys.modifiersFromQt(0x04000000 | 0x02000000)), ['Control', 'Shift'], 'flags keep editor order');
+assert.deepEqual(plain(keys.modifiersFromQt(0)), [], 'no flags, no modifiers');
+
+// Super suelto: se alterna al soltarlo y la siguiente tecla lo conserva.
+const tapSuper = keys.mergeModifiers([], [keys.modifierFromQt(0x01000053)]);
+assert.deepEqual(plain(tapSuper), ['Mod4'], 'releasing Super adds it');
+assert.equal(keys.editedCombo(keys.mergeModifiers(tapSuper, keys.modifiersFromQt(0)), keys.keyFromQt(0x51)),
+    'Mod4+q', 'Super tapped before q was lost');
+
+// Super+q mantenidos a la vez: Super_R sigue pulsado cuando llega q, sin flags.
+const heldSuper = keys.mergeModifiers([], [keys.modifierFromQt(0x01000054)], keys.modifiersFromQt(0));
+assert.equal(keys.editedCombo(heldSuper, keys.keyFromQt(0x51)), 'Mod4+q', 'held Super was lost');
+
+// Con flags de Qt el resultado es el mismo y los modificadores previos no se borran.
+assert.equal(keys.editedCombo(keys.mergeModifiers([], keys.modifiersFromQt(0x10000000)), keys.keyFromQt(0x51)),
+    'Mod4+q', 'Super from Qt flags was lost');
+assert.deepEqual(plain(keys.mergeModifiers(tapSuper, keys.modifiersFromQt(0x10000000), ['Mod4'])), ['Mod4'],
+    'the union never drops or duplicates captured modifiers');
+const combined = keys.mergeModifiers(tapSuper, ['Shift'], keys.modifiersFromQt(0x04000000));
+assert.equal(keys.editedCombo(combined, keys.keyFromQt(0x57)), 'Mod4+Control+Shift+w',
+    'changing the key keeps the previous modifiers');
+assert.equal(keys.editedCombo(combined, keys.keyFromQt(0x54)), 'Mod4+Control+Shift+t',
+    'a second key replaces only the key');
 assert.equal(keys.keyFromQt(0x01000004), null, 'Return confirms and never replaces the draft key');
 assert.equal(keys.keyFromQt(0x01000000), null, 'Escape cancels');
 assert.equal(keys.keyFromQt(0x01000002), null, 'Shift+Tab is a chord');

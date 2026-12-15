@@ -108,6 +108,17 @@ Item {
         }
     }
 
+    // Una tecla no modificadora fija la tecla del borrador y añade los
+    // modificadores del evento a los ya alternados: nunca los borra. Devuelve si
+    // la captura aceptó la tecla; una rechazada no cambia el borrador.
+    function captureKey(key: int, extraModifiers: var): bool {
+        if (editIndex < 0 || Sway.keyFromQt(key) === null) return false;
+        typedText = "";
+        draftModifiers = Sway.mergeModifiers(draftModifiers, extraModifiers);
+        selectKey(key);
+        return true;
+    }
+
     function removeLast(): void {
         if (typedText)
             typedText = "";
