@@ -1433,6 +1433,15 @@ class InstallTests(unittest.TestCase):
                 with self.subTest(executable=name):
                     self.assertIn(key, package_map, "no package for " + name)
 
+    def test_file_operation_tools_have_correct_packages_on_both_distributions(self):
+        maps = self.package_maps()
+        self.assertEqual(len(maps), 2)
+        expected = {"rm": "coreutils", "install": "coreutils", "sudo": "sudo"}
+        for distribution, package_map in zip(("Fedora", "Arch"), maps):
+            for tool, package in expected.items():
+                with self.subTest(distribution=distribution, tool=tool):
+                    self.assertEqual(package_map.get(tool), package)
+
     def test_disk_tools_have_correct_packages_on_both_distributions(self):
         expected = {"cp": "coreutils", "mkdir": "coreutils", "mv": "coreutils", "rmdir": "coreutils",
                     "findmnt": "util-linux", "lsblk": "util-linux", "mount": "util-linux",
