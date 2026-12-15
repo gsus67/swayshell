@@ -6,6 +6,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- Sistema incluye accesos al inicio de sesión automático y al montaje automático
+  de discos, reutilizando la confirmación de Seguridad y la lista de Discos.
+  Cortafuegos está disponible tanto en Sistema como en Seguridad.
+
 - Inicio permite abrir y montar discos con autorización de la sesión y desmontarlos,
   mostrando los errores. «Montar al arrancar» verifica el fstab preparado antes
   de reemplazarlo y conserva copia y restauración si falla el montaje.

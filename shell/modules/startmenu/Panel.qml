@@ -301,12 +301,22 @@ FocusScope {
                 reason: ["missing", "error"].includes(entry.status)
                     ? Theme.plainText(entry.reason, Theme.menuTextLimit) : ""
             }))],
-        security: [],
+        security: [
+            item("autologin", "startmenu.autologin", "locked",
+                "Automatic login autologin Inicio de sesión automático SDDM", true),
+            item("firewall", "startmenu.firewall", "firewall", "Firewall Cortafuegos ufw firewalld")
+        ],
+        autologin: [],
         system: [
             item("task-manager", "startmenu.task_manager", "cpu", "Task Manager"),
             item("system-information", "startmenu.information", "about", "System Information Fastfetch"),
             item("cleanup", "startmenu.cleanup", "remove", "Cleanup", true),
             item("disks", "startmenu.disks", "drive", "Disks Particiones Discos Montar particiones unidades", true),
+            item("autologin", "startmenu.autologin", "locked",
+                "Automatic login autologin Inicio de sesión automático SDDM", true),
+            Object.assign(item("automount", "startmenu.automount", "drive",
+                "Automatic disk mount automount boot startup Montaje automático discos montar al arrancar", true),
+                {targetPage: "disks"}),
             item("shortcuts", "startmenu.shortcuts", "keyboard", "Keyboard Shortcuts", true),
             item("defaults", "startmenu.defaults", "apps", "Default Applications", true),
             item("firewall", "startmenu.firewall", "firewall", "Firewall Cortafuegos ufw firewalld"),
@@ -496,7 +506,7 @@ FocusScope {
                 return maintenanceData.gpus?.length ? I18n.t("startmenu.drivers_unavailable")
                     : I18n.t("startmenu.gpus_unavailable");
         }
-        if (page === "security") return "";
+        if (page === "autologin") return "";
         if (page === "disks") {
             if (maintenance.loading) return I18n.t("startmenu.maintenance_loading");
             if (visibleEntries.length === 0) return I18n.t("startmenu.disks_empty");
@@ -506,6 +516,8 @@ FocusScope {
         return visibleEntries.length === 0 ? I18n.t("startmenu.no_results") : "";
     }
     property string page: "root"
+    property string autologinParent: "security"
+    property string disksEntry: "disks"
     property string localMessage: ""
     property bool closing: false
 
@@ -838,9 +850,10 @@ FocusScope {
                 compatibility: "install", ai: "install",
                 development: "install",
                 shortcuts: "system", defaults: "system", cleanup: "system", "cleanup-cache": "cleanup",
-                disks: "system",
+                disks: "system", autologin: autologinParent,
                 "cleanup-choose": "cleanup-cache", "cleanup-others": "cleanup-choose"})[page] ?? "root";
-        setPage(parent, pages[parent].findIndex(entry => entry.id === page));
+        const origin = page === "disks" ? disksEntry : page;
+        setPage(parent, pages[parent].findIndex(entry => entry.id === origin));
     }
 
     function interactive(entry: var): bool {
@@ -1044,12 +1057,16 @@ FocusScope {
                 close();
             }
         } else if (entry.submenu) {
+            if (entry.id === "autologin")
+                autologinParent = level;
+            if (entry.id === "disks" || entry.id === "automount")
+                disksEntry = entry.id;
             if (entry.id === "wallpaper-color")
                 wallpaperMode = "solid";
             const options = choices[entry.id]?.options;
             const wallpaperSelection = entry.id === "wallpaper-image"
                 ? Math.max(0, pages["wallpaper-image"].findIndex(row => row.current)) : 0;
-            setPage(entry.id, options ? Math.max(0, options.indexOf(currentChoice(entry.id))) : wallpaperSelection);
+            setPage(entry.targetPage ?? entry.id, options ? Math.max(0, options.indexOf(currentChoice(entry.id))) : wallpaperSelection);
             if (entry.id === "wallpaper-file")
                 openWallpaperPicker();
         } else if (entry.cacheFolder) {
@@ -1591,7 +1608,7 @@ FocusScope {
 
         Loader {
             anchors { top: wallpaperSummary.bottom; left: parent.left; right: parent.right; bottom: status.top }
-            active: panel.page === "security"
+            active: panel.page === "autologin"
             visible: active
             sourceComponent: SecurityPage {}
         }
@@ -1602,7 +1619,7 @@ FocusScope {
             anchors { top: wallpaperSummary.bottom; left: parent.left; right: parent.right; bottom: status.top }
             anchors.topMargin: Theme.menuSectionSpacing
             anchors.bottomMargin: status.height > 0 && count > 0 ? panel.rowSpacing : 0
-            visible: !panel.confirming && !panel.editingBarLayout && !panel.elevenHome && panel.page !== "security"
+            visible: !panel.confirming && !panel.editingBarLayout && !panel.elevenHome && panel.page !== "autologin"
             clip: true
             spacing: panel.rowSpacing
             boundsBehavior: Flickable.StopAtBounds
