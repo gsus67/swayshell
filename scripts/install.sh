@@ -244,7 +244,7 @@ detect_package_manager() {
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [swaylock]=swaylock
             [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
-            [gio]=glib2 [gsettings]=glib2)
+            [gio]=glib2 [gsettings]=glib2 [bash]=bash)
         # Run the system's DNF, even if the interactive PATH has a wrapper.
         manager_command=("$sudo_bin" /usr/bin/dnf --no-plugins --repo=fedora --repo=updates
             '--exclude=kernel,kernel-*' --setopt=install_weak_deps=False -y)
@@ -277,7 +277,7 @@ detect_package_manager() {
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [swaylock]=swaylock
             [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
-            [gio]=glib2 [gsettings]=glib2)
+            [gio]=glib2 [gsettings]=glib2 [bash]=bash)
         manager_command=("$sudo_bin" /usr/bin/pacman -S --needed --noconfirm --)
     fi
 }
@@ -792,6 +792,9 @@ ensure_directory "$config_dir"
 ensure_directory "$config_dir/modules"
 ensure_directory "${cli%/*}"
 ensure_directory "$unit_dir"
+if ! "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" install; then
+    message install.default_app_failed "name=Proton" >&2
+fi
 if ! exists "$app"; then ln -sT -- "$root" "$app"; fi
 if ! exists "$cli"; then ln -sT -- "$root/bin/swayshellctl" "$cli"; fi
 

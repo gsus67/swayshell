@@ -1416,7 +1416,8 @@ class PackageMenuTests(unittest.TestCase):
             self.assertEqual(fedora["battlenet"], (
                 ["/usr/bin/lutris", "lutris:battlenet"], "startmenu.source_lutris_battlenet",
             ))
-            self.assertEqual(fedora["run-exe"], ([str(HELPER.with_name("run-exe.sh"))], "startmenu.source_umu"))
+            self.assertEqual(fedora["run-exe"], (
+                ["/usr/bin/python3", "-IB", str(HELPER.with_name("exe_handler.py")), "open"], "startmenu.source_umu"))
             self.assertTrue(fedora["proton-ge"][0][-1].endswith(".Proton-GE//stable"))
             context.return_value = ARCH
             with patch.dict(self.functions, {"available": lambda path: not str(path).endswith("/umu-run")}):
@@ -1617,7 +1618,8 @@ class PackageMenuTests(unittest.TestCase):
                 patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
             self.assertEqual(self.helper["execute"]("run-exe", ""), 0)
             self.assertEqual([call.args for call in prepare.call_args_list], [("umu",), ("icoutils",), ("fzf",)])
-            run.assert_called_once_with([str(HELPER.with_name("run-exe.sh")), str(installer)], check=False)
+            run.assert_called_once_with(
+                ["/usr/bin/python3", "-IB", str(HELPER.with_name("exe_handler.py")), "open", str(installer)], check=False)
             select.reset_mock()
             prepare.return_value = None
             self.assertIsNone(self.helper["execute"]("run-exe", ""))

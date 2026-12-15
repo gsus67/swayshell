@@ -1,0 +1,136 @@
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+MODULE = Path(__file__).resolve().parents[2] / "shell/modules/startmenu"
+sys.path.insert(0, str(MODULE))
+import exe_handler
+import exe_thumbnail
+from apps import discover
+
+
+class ExeHandlerTests(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(os.umask, os.umask(0o077))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.env = {"HOME": str(self.root), "XDG_CONFIG_HOME": str(self.root / "config"),
+                    "XDG_DATA_HOME": str(self.root / "data"), "XDG_CACHE_HOME": str(self.root / "cache"),
+                    "XDG_DATA_DIRS": str(self.root / "system data"), "XDG_CURRENT_DESKTOP": "sway"}
+        self.enterContext(patch.dict(os.environ, self.env, clear=True))
+        self.enterContext(patch.object(Path, "home", return_value=self.root))
+        self.notify = self.enterContext(patch.object(exe_handler, "notify_failure"))
+
+    def test_mime_open_is_direct_uses_user_service_and_keeps_filename_as_one_argument(self):
+        target = self.root / 'game $(touch nope) % & "test".EXE'
+        target.touch()
+        with patch.object(exe_handler.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run, \
+                patch("builtins.input", side_effect=AssertionError("A double click must not prompt")):
+            with patch.dict(os.environ, {"PROTONPATH": "/custom proton", "DISPLAY": ":99"}):
+                self.assertEqual(exe_handler.main(["open", str(target)]), 0)
+        args = run.call_args.args[0]
+        self.assertEqual(args[0], "/usr/bin/systemd-run")
+        self.assertIn("--user", args)
+        self.assertIn("--expand-environment=no", args)
+        self.assertIn("--setenv=PROTONPATH=/custom proton", args)
+        self.assertIn("--setenv=DISPLAY=:99", args)
+        self.assertEqual(args[args.index("--") + 1:],
+                         ["/usr/bin/python3", "-IB", str(MODULE / "exe_handler.py"), "launch", str(target)])
+        self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
+        self.assertEqual(run.call_args.kwargs["stderr"], subprocess.DEVNULL)
+        self.assertNotIn("shell", run.call_args.kwargs)
+        self.notify.assert_not_called()
+
+    def test_invalid_files_and_links_never_launch_or_extract(self):
+        target = self.root / "real.exe"
+        target.touch()
+        linked = self.root / "link.exe"
+        linked.symlink_to(target)
+        folder = self.root / "linked folder"
+        folder.symlink_to(self.root, target_is_directory=True)
+        directory = self.root / "directory.exe"
+        directory.mkdir()
+        pipe = self.root / "pipe.exe"
+        os.mkfifo(pipe)
+        for path in (linked, folder / target.name, directory, pipe, self.root / "missing.exe",
+                     self.root / "wrong.txt", Path("relative.exe"), self.root / ".." / self.root.name / target.name):
+            for action in ("open", "launch"):
+                with self.subTest(path=path, action=action), patch.object(exe_handler.subprocess, "run") as run:
+                    self.assertEqual(exe_handler.main([action, str(path)]), 1)
+                    run.assert_not_called()
+
+    def test_service_failure_notifies_without_terminal_or_fallback(self):
+        target = self.root / "setup.msi"
+        target.touch()
+        with patch.object(exe_handler.subprocess, "run", return_value=subprocess.CompletedProcess([], 7)) as run:
+            self.assertEqual(exe_handler.main(["open", str(target)]), 7)
+        run.assert_called_once()
+        self.notify.assert_called_once()
+
+    def test_launch_reuses_runner_even_if_icon_extraction_fails(self):
+        target = self.root / "game.exe"
+        target.touch()
+        with patch.object(exe_handler, "game_entry", side_effect=OSError), \
+                patch.object(exe_handler.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+            self.assertEqual(exe_handler.main(["launch", str(target)]), 0)
+        run.assert_called_once_with(["/usr/bin/bash", str(MODULE / "run-exe.sh"), str(target)], check=False)
+
+    def test_install_preserves_other_defaults_and_registers_recommended_app_and_thumbnailer(self):
+        defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
+        defaults[exe_handler.MIME_TYPES[0]] = "chosen.desktop"
+        config = self.root / "config/mimeapps.list"
+        config.parent.mkdir()
+        previous = f"[Default Applications]\n{exe_handler.MIME_TYPES[0]}=chosen.desktop;fallback.desktop;\n"
+        config.write_text(previous)
+
+        def xdg(args, env, *, required=False):
+            if args[0] == exe_handler.UPDATE_DATABASE:
+                return ""
+            self.assertEqual(args[:3], [exe_handler.XDG_MIME, "default", exe_handler.DESKTOP_ID])
+            self.assertNotIn(exe_handler.MIME_TYPES[0], args[3:])
+            (Path(env["XDG_CONFIG_HOME"]) / "mimeapps.list").write_text(
+                "[Default Applications]\n" + "".join(f"{mime}={exe_handler.DESKTOP_ID};\n" for mime in args[3:]))
+            return ""
+
+        with patch.object(exe_handler, "current_defaults", return_value=defaults), \
+                patch.object(exe_handler, "xdg", side_effect=xdg):
+            exe_handler.install()
+            self.assertTrue(exe_thumbnail.registered())
+            self.assertIn(previous.strip(), config.read_text())
+            entries = discover(self.env, associations=True)
+            handler = next(entry for entry in entries if entry["id"] == exe_handler.DESKTOP_ID)
+            self.assertTrue(set(exe_handler.MIME_TYPES) <= set(handler["mime"]))
+            self.assertFalse(handler["terminal"])
+            self.assertIn(exe_handler.DESKTOP_ID, {entry["id"] for entry in discover(self.env)})
+            exe_handler.configure(False, self.env)
+        self.assertEqual(config.read_text(), previous)
+        self.assertFalse(exe_handler.paths()[1].exists())
+
+    def test_game_shortcut_exposes_embedded_icon_and_window_class_to_existing_catalog(self):
+        target = self.root / 'game $test % "quoted".exe'
+        target.write_bytes(b"MZ")
+        png = exe_thumbnail.PNG + b"\x00\x00\x00\x0dIHDR" + b"\x00\x00\x00\x01" * 2 + b"\x00" * 9
+
+        def extract(args, **options):
+            self.assertEqual(args[:3], ["/usr/bin/python3", "-IB", str(MODULE / "exe_thumbnail.py")])
+            self.assertEqual(args[-2], str(target))
+            exe_thumbnail.write_output(Path(args[-1]), png, self.root / "cache")
+            return subprocess.CompletedProcess(args, 0)
+
+        with patch.object(exe_handler.subprocess, "run", side_effect=extract) as run:
+            exe_handler.game_entry(target)
+            exe_handler.game_entry(target)
+            run.assert_called_once()
+        entry, = discover(self.env)
+        self.assertEqual(entry["name"], target.stem)
+        self.assertEqual(entry["startupClass"], target.name)
+        self.assertTrue(entry["icon"].endswith(".png"))
+        from gi.repository import GioUnix
+
+        app = GioUnix.DesktopAppInfo.new_from_filename(entry["path"])
+        self.assertIsNotNone(app)
+        self.assertIn("%%", app.get_commandline())

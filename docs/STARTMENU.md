@@ -608,10 +608,29 @@ iniciar pueden necesitar que las vuelvas a abrir.
   el terminal muestra el comando de instalación y pide confirmación. Elige un
   archivo, revisa el comando y confirma para ejecutarlo con `umu-run` y GE-Proton.
 - **Sistema → Predeterminadas → Abrir .exe y .msi con Proton por defecto**
-  registra el mismo lanzador para abrir estos archivos con doble clic. El terminal
-  muestra los manejadores vigentes antes de confirmar el cambio. **Quitar la
+  permite cambiar explícitamente las asociaciones. La instalación y el actualizador
+  registran automáticamente el manejador en las aplicaciones del usuario y lo
+  asignan solo a tipos sin otra aplicación predeterminada. No modifican archivos
+  de paquetes. El diálogo de aplicaciones recomendadas puede mostrarlo gracias
+  a su declaración MIME y al refresco de la base de aplicaciones. **Quitar la
   asociación de .exe y .msi con Proton** retira el registro y deja disponibles
   los manejadores anteriores.
+- El doble clic en un `.exe` o `.msi` es la autorización para ejecutarlo: pasa
+  directamente la ruta al lanzador, sin selector, pregunta ni terminal. Los
+  errores se notifican. Se exige un archivo real con ruta absoluta y extensión
+  admitida; se rechazan enlaces simbólicos en el archivo o sus directorios.
+  El lanzamiento usa una unidad de usuario mediante `systemd-run`, fuera del
+  servicio de la barra, sin alterar su protección `NoNewPrivileges`.
+- El thumbnailer de usuario en `~/.local/share/thumbnailers` reutiliza
+  `exe_thumbnail.py`, `wrestool`, `icotool` y su aislamiento para las miniaturas
+  de `.exe` en Thunar. Deben estar habilitadas las miniaturas para esa ubicación
+  en el gestor de archivos. Al abrir un `.exe`, se crea un acceso en las
+  aplicaciones del usuario con su icono extraído y `StartupWMClass` basado en
+  el nombre del ejecutable. El menú y la barra actualizan su catálogo para
+  usarlo. Si la ventana publica otra clase, o hay varios ejecutables con el
+  mismo nombre, no se puede identificar inequívocamente; sin icono extraíble
+  se conserva el genérico. Los iconos se guardan en la caché del usuario y se
+  regeneran si se borran. Se respetan `XDG_DATA_HOME` y `XDG_CACHE_HOME`.
 - Ambos accesos usan por defecto el prefijo `~/.local/share/umu/default`, el
   identificador `umu-default` y GE-Proton. Las variables `WINEPREFIX`, `GAMEID`
   y `PROTONPATH` permiten elegir valores distintos. Los últimos 30 registros

@@ -53,6 +53,23 @@ Scope {
     }
     property bool loading: true
     property bool failed: false
+    property bool refreshPending: false
+    Timer {
+        id: reloadQueued
+        interval: 0
+        onTriggered: apps.refresh()
+    }
+    function refresh(): void {
+        if (catalog.running) {
+            refreshPending = true;
+            return;
+        }
+        refreshPending = false;
+        loading = true;
+        failed = false;
+        catalogDeadline.restart();
+        catalog.running = true;
+    }
     readonly property bool launchPending: launchDeadline.running || launchResultPending
     signal launchFinished(bool success, var origin)
 
@@ -109,6 +126,7 @@ Scope {
         onTriggered: {
             apps.failed = true;
             apps.loading = false;
+            apps.refreshPending = false;
             if (catalog.processId > 0)
                 catalog.signal(9);
             catalog.running = false;
@@ -134,6 +152,7 @@ Scope {
                 apps.failed = true;
             }
             apps.loading = false;
+            if (apps.refreshPending) reloadQueued.restart();
         }
     }
 }
