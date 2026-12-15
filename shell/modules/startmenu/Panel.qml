@@ -112,12 +112,13 @@ FocusScope {
         "install-messaging": "messaging", "remove-messaging": "messaging",
         install: "install", remove: "install", "remove-flatpak": "install", "remove-aur": "install",
         development: "development", "remove-development": "development",
+        tools: "tools", "remove-tools": "tools",
         compatibility: "compatibility", "remove-compatibility": "compatibility", drivers: "drivers"
     })
     readonly property var removalParents: ({
         "remove-packages": "remove", "remove-web-apps": "remove", "remove-flatpak": "remove", "remove-aur": "remove",
         "remove-messaging": "remove", "remove-gaming": "remove", "remove-compatibility": "remove",
-        "remove-ai": "remove", "remove-development": "remove", "remove-modules": "remove"
+        "remove-tools": "remove", "remove-ai": "remove", "remove-development": "remove", "remove-modules": "remove"
     })
     property var defaultEntries: []
     property var webIcons: ({})
@@ -214,11 +215,15 @@ FocusScope {
             item("install-gaming", "startmenu.gaming", "gamepad", "Gaming Games", true),
             item("compatibility", "startmenu.compatibility", "run-exe", "Compatibility", true),
             item("ai", "startmenu.ai", "robot", "AI", true),
+            item("tools", "startmenu.tools", "tools", "Tools Herramientas", true),
             item("development", "startmenu.development", "setup", "Development", true)
         ],
         development: [
-            appItem("install-mise", "startmenu.mise", [], [webIcon("install-mise")], "mise", "package"),
-            Object.assign(localsendEntry("localsend"), {description: I18n.t("startmenu.localsend_menu_note")})
+            appItem("install-mise", "startmenu.mise", [], [webIcon("install-mise")], "mise", "package")
+        ],
+        tools: [
+            Object.assign(localsendEntry("localsend"), {description: I18n.t("startmenu.localsend_menu_note")}),
+            bitwardenEntry("bitwarden")
         ],
         "install-gaming": installGames,
         ai: Object.keys(maintenanceData.ai ?? {}).filter(id => maintenanceData.ai[id] !== "startmenu.ai_installer_required"
@@ -241,7 +246,8 @@ FocusScope {
             item("remove-gaming", "startmenu.gaming", "gamepad", "Gaming Games", true),
             item("remove-compatibility", "startmenu.compatibility", "run-exe", "Compatibility", true),
             item("remove-ai", "startmenu.ai", "robot", "AI", true),
-            item("remove-development", "startmenu.development", "setup", "Development", true),
+            item("remove-tools", "startmenu.tools", "tools", "Tools Herramientas", true),
+            ...(removals.mise ? [item("remove-development", "startmenu.development", "setup", "Development", true)] : []),
             item("remove-modules", "settings.modules", "module-toggle", "Modules", true)
         ],
         "install-messaging": messagingApps,
@@ -279,9 +285,14 @@ FocusScope {
         "remove-development": removalEntries([
             ...(removals.mise ? [
                 appItem("remove-mise", "startmenu.mise", [], [webIcon("install-mise")], "mise", "package")
-            ] : []),
+            ] : [])
+        ]),
+        "remove-tools": removalEntries([
             ...(removals.localsend ? [
                 Object.assign(localsendEntry("remove-localsend"), {removalAction: "remove-localsend"})
+            ] : []),
+            ...(removals.bitwarden ? [
+                Object.assign(bitwardenEntry("remove-bitwarden"), {removalAction: "remove-bitwarden"})
             ] : [])
         ]),
         "remove-modules": removalPicker("remove-modules", removals.modules, "module-toggle"),
@@ -572,6 +583,13 @@ FocusScope {
         });
     }
 
+    function bitwardenEntry(id: string): var {
+        return appItem(id, "startmenu.bitwarden",
+            maintenanceData.bitwarden ? [maintenanceData.bitwarden.id + ".desktop"] : [],
+            [maintenanceData.bitwarden?.id ?? "", maintenanceData.bitwarden?.icon ?? "", webIcon("bitwarden")],
+            "Bitwarden Passwords Password Manager Contraseñas");
+    }
+
     function localsendEntry(id: string): var {
         return appItem(id, "startmenu.localsend",
             maintenanceData.localsend ? [maintenanceData.localsend.id + ".desktop"] : [],
@@ -846,7 +864,7 @@ FocusScope {
             ?? ({timezone: "update", drivers: "update",
                 "install-messaging": "install", "install-gaming": "install",
                 compatibility: "install", ai: "install",
-                development: "install",
+                development: "install", tools: "install",
                 shortcuts: "system", defaults: "system", cleanup: "system", "cleanup-cache": "cleanup",
                 security: "system", firewall: "security", disks: "security",
                 autologin: "security", automount: "security",
@@ -1048,11 +1066,11 @@ FocusScope {
                 close();
             }
         } else if (entry.id === "install-flatpak" || entry.id === "install-packages"
-                || entry.id === "heroic" || entry.id === "localsend") {
+                || ["heroic", "localsend", "bitwarden"].includes(entry.id)) {
             const catalog = services?.packages;
             if (catalog) {
                 catalog.openCatalog(entry.id !== "install-packages", screen, maintenanceData,
-                    entry.id === "heroic" || entry.id === "localsend" ? entry.id : "");
+                    ["heroic", "localsend", "bitwarden"].includes(entry.id) ? entry.id : "");
                 close();
             }
         } else if (entry.submenu) {
@@ -1146,7 +1164,7 @@ FocusScope {
         } else if (level === "install-messaging") {
             maintenance.run(level, entry.id);
         } else if (level === "update" || level === "timezone" || level === "drivers"
-                   || level === "install" || level === "development") {
+                   || level === "install" || level === "development" || level === "tools") {
             maintenance.run(level === "timezone" ? "timezone" : entry.id, level === "timezone" ? entry.id : "");
         }
     }
