@@ -1358,7 +1358,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                             if args[1] == "-qip":
                                 return Mock(returncode=0, stdout="Name : ChatGPT\x1b\n")
                             return Mock(returncode=0, stdout=f"/proc/self/fd/{fd}: digests signatures OK\n", stderr="")
-                        self.assertEqual(args[:-1], ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "install"])
+                        self.assertEqual(args[:-1], ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", "install"])
                         self.assertEqual(Path(args[-1]), rpm)
                         return Mock(returncode=install_code)
 
