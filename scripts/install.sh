@@ -236,6 +236,7 @@ detect_package_manager() {
             [tumbler]=tumbler [thunar-archive-plugin]=thunar-archive-plugin [gvfs-smb]=gvfs-smb
             [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils
             [cp]=coreutils [mkdir]=coreutils [mv]=coreutils [rmdir]=coreutils
+            [rm]=coreutils [install]=coreutils [sudo]=sudo
             [findmnt]=util-linux [lsblk]=util-linux [mount]=util-linux
             [udisksctl]=udisks2 [xdg-open]=xdg-utils
             [qrencode]=qrencode [wl-copy]=wl-clipboard [lspci]=pciutils [fwupdmgr]=fwupd
@@ -269,6 +270,7 @@ detect_package_manager() {
             [tumbler]=tumbler [thunar-archive-plugin]=thunar-archive-plugin [gvfs-smb]=gvfs-smb
             [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils
             [cp]=coreutils [mkdir]=coreutils [mv]=coreutils [rmdir]=coreutils
+            [rm]=coreutils [install]=coreutils [sudo]=sudo
             [findmnt]=util-linux [lsblk]=util-linux [mount]=util-linux
             [udisksctl]=udisks2 [xdg-open]=xdg-utils
             [qrencode]=qrencode [wl-copy]=wl-clipboard [lspci]=pciutils [fwupdmgr]=fwupd
