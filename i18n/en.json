@@ -369,6 +369,7 @@
   "install.optional_nightlight": "Enables night light with wlsunset or gammastep.",
   "install.optional_fastfetch": "Shows hardware details in System Information.",
   "install.optional_fzf": "Enables searching and selecting in terminal menus.",
+  "install.optional_fuzzel": "Opens an emergency launcher with Super+D in the base Sway configuration, even when swayshell is stopped.",
   "install.optional_hotspot": "Generates the hotspot QR code and copies its connection details to the clipboard.",
   "install.optional_network": "Enables Wi-Fi and network controls, the speed test and latency checks. The installer does not enable or start the NetworkManager service.",
   "install.optional_wireguard": "Enables WireGuard VPN management.",

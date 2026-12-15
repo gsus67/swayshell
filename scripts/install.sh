@@ -232,7 +232,7 @@ detect_package_manager() {
             [python3-gobject-base]=python3-gobject-base [glib2]=glib2
             [nerd-font]=cascadia-mono-nf-fonts [symbols-font]=google-noto-sans-symbols-2-fonts
             [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [nightlight]=gammastep
-            [fastfetch]=fastfetch [fzf]=fzf [thunar]=Thunar [gvfs]=gvfs [papirus]=papirus-icon-theme
+            [fastfetch]=fastfetch [fzf]=fzf [fuzzel]=fuzzel [thunar]=Thunar [gvfs]=gvfs [papirus]=papirus-icon-theme
             [tumbler]=tumbler [thunar-archive-plugin]=thunar-archive-plugin [gvfs-smb]=gvfs-smb
             [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils
             [cp]=coreutils [mkdir]=coreutils [mv]=coreutils [rmdir]=coreutils
@@ -266,7 +266,7 @@ detect_package_manager() {
         packages=([quickshell]=quickshell [sway]=sway [swaybg]=swaybg [foot]=foot [git]=git [python3]=python
             [nerd-font]=ttf-nerd-fonts-symbols-mono [symbols-font]=noto-fonts
             [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [nightlight]=gammastep
-            [fastfetch]=fastfetch [fzf]=fzf [thunar]=thunar [gvfs]=gvfs [papirus]=papirus-icon-theme
+            [fastfetch]=fastfetch [fzf]=fzf [fuzzel]=fuzzel [thunar]=thunar [gvfs]=gvfs [papirus]=papirus-icon-theme
             [tumbler]=tumbler [thunar-archive-plugin]=thunar-archive-plugin [gvfs-smb]=gvfs-smb
             [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils
             [cp]=coreutils [mkdir]=coreutils [mv]=coreutils [rmdir]=coreutils
@@ -391,6 +391,7 @@ collect_optionals() {
     collect_optional nightlight nightlight:wlsunset/gammastep
     collect_optional fastfetch fastfetch
     collect_optional fzf fzf
+    collect_optional fuzzel fuzzel
     collect_optional thunar thunar:Thunar gvfs:GVfs papirus:Papirus-Dark \
         tumbler:tumbler thunar-archive-plugin:thunar-archive-plugin gvfs-smb:gvfs-smb
     collect_optional mousepad mousepad:Mousepad

@@ -70,7 +70,7 @@ class InstallerPackagesTests(unittest.TestCase):
                   '  git) mv "$STUB_BIN/git.next" "$STUB_BIN/git" ;;\n'
                   '  bubblewrap) ln -s sway "$STUB_BIN/bwrap" ;;\n'
                   '  icoutils) ln -s sway "$STUB_BIN/icotool"; ln -s sway "$STUB_BIN/wrestool" ;;\n'
-                  '  foot|btop|fastfetch|gvfs|papirus-icon-theme|mousepad|imv|mpv) ln -s sway "$STUB_BIN/$package" ;;\n'
+                  '  foot|btop|fastfetch|fuzzel|gvfs|papirus-icon-theme|mousepad|imv|mpv) ln -s sway "$STUB_BIN/$package" ;;\n'
                   '  Thunar) ln -s sway "$STUB_BIN/thunar" ;;\n'
                   '  xdg-utils) ln -s sway "$STUB_BIN/xdg-mime" ;;\n'
                   '  cascadia-mono-nf-fonts) printf "Cascadia Mono NF\\n" >> "$HOME/fonts.list" ;;\n'
@@ -91,7 +91,7 @@ class InstallerPackagesTests(unittest.TestCase):
         self.stub("swaybg")
         # Present by default, so these tests only see the prompts they are about; the optional feature
         # groups that offer them are covered in test_install.
-        for name in ("qrencode", "wl-copy", "nmcli", "curl", "ping", "wg", "firewall-cmd", "lspci", "fwupdmgr",
+        for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "curl", "ping", "wg", "firewall-cmd", "lspci", "fwupdmgr",
                      "powerprofilesctl", "brightnessctl", "pipewire", "wpctl", "pkexec", "udevadm", "swaylock",
                      "swayidle", "pgrep", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
                      "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open"):
@@ -741,6 +741,7 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertNotIn("Noto Sans Symbols 2", without_nerd.stderr)
 
     def test_optionals_share_one_prompt_and_one_transaction(self):
+        (self.bin / "fuzzel").unlink()
         self.floating_terminal()
         self.stub_fonts("Cascadia Mono NF", "Noto Sans Symbols 2")
         for name in ("quickshell", "sway", "git", "chromium", "flatpak",
@@ -756,6 +757,7 @@ class InstallerPackagesTests(unittest.TestCase):
         log = self.log.read_text()
         self.assertEqual(log.count("dnf <install>"), 1)
         self.assertIn("dnf <btop>\ndnf <fastfetch>", log)
+        self.assertIn("dnf <fuzzel>", log)
 
     def test_optional_decline_skips_all_packages_and_explains_whats_missing(self):
         self.floating_terminal()
@@ -834,11 +836,26 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertTrue((self.bin / "bwrap").exists())
         self.assertTrue((self.home / ".local/bin/swayshellctl").exists())
 
+    def test_fuzzel_is_optional_and_skipped_when_already_installed(self):
+        (self.bin / "fuzzel").unlink()
+        for name in ("quickshell", "sway", "foot", "git"):
+            self.stub(name)
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("  - fuzzel. ", result.stderr)
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.log.exists())
+        self.stub("fuzzel")
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("  - fuzzel. ", result.stderr)
+
     def test_optional_dry_run_lists_all_missing_packages_and_their_reasons(self):
         for name in ("quickshell", "sway", "foot", "git", "curl", "pipewire"):
             self.stub(name)
         self.stub("rpm", 'if [[ $1 == -E ]]; then echo 45; else [[ $3 != papirus-icon-theme ]]; fi\n')
-        for name in ("qrencode", "wl-copy", "nmcli", "ping", "wg", "firewall-cmd", "lspci", "fwupdmgr",
+        for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "ping", "wg", "firewall-cmd", "lspci", "fwupdmgr",
                      "powerprofilesctl", "brightnessctl", "wpctl", "pkexec", "udevadm", "swaylock", "swayidle",
                      "pgrep", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
                      "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open"):
@@ -854,7 +871,7 @@ class InstallerPackagesTests(unittest.TestCase):
                   if line.startswith("  - ")]
         self.assertEqual(listed, [
             "Nerd Font + Noto Sans Symbols 2", "Chromium", "flatpak", "btop", "bluez", "wlsunset/gammastep",
-            "fastfetch", "fzf", "Thunar + Papirus-Dark", "Mousepad", "imv", "mpv", "qrencode + wl-clipboard",
+            "fastfetch", "fzf", "fuzzel", "Thunar + Papirus-Dark", "Mousepad", "imv", "mpv", "qrencode + wl-clipboard",
             "NetworkManager + iputils", "WireGuard", "firewalld", "pciutils", "fwupd", "power-profiles-daemon",
             "brightnessctl", "WirePlumber", "polkit + udev", "swaylock + swayidle + procps-ng",
             "util-linux + util-linux + util-linux + udisks2 + xdg-utils", "libnotify",
