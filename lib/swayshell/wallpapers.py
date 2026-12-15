@@ -16,7 +16,7 @@ import time
 from uuid import uuid4
 
 from swayshell.config import (
-    RGB_PATTERN, SCREEN_OFF_CHOICES, configured_screen_off, screen_off_minutes, xdg_dir,
+    RGB_PATTERN, SCREEN_OFF_CHOICES, configured_lock_backend, configured_screen_off, screen_off_minutes, xdg_dir,
 )
 from swayshell.sway_config import (
     DEFAULT_WALLPAPER, IDLE, IDLE_MARKER, WALLPAPER, block_bounds, config_lock, logical_lines, write_file,
@@ -910,15 +910,20 @@ def apply_live(arguments):
         return False
 
 
-def lock_dependencies():
+def swaylock_dependencies():
     has_session = bool(os.environ.get("WAYLAND_DISPLAY") and os.environ.get("SWAYSOCK"))
-    if has_session and shell_available():
-        return ""
     if not (executable("swaylock") and executable("pgrep")):
         return "wallpaper.lock_tools_missing"
     if not (executable("systemd-run") and has_session):
         return "wallpaper.lock_session_missing"
     return ""
+
+
+def lock_dependencies():
+    missing = swaylock_dependencies()
+    if configured_lock_backend() == "swaylock" and not missing:
+        return ""
+    return "" if shell_available() else missing
 
 
 def session_command(*arguments):
@@ -949,8 +954,10 @@ def lock_session_fallback(*, ipc_attempted=False):
 
 
 def lock_session():
-    has_session = bool(os.environ.get("WAYLAND_DISPLAY") and os.environ.get("SWAYSOCK"))
-    ipc = ipc_lock_command() if has_session else None
+    if configured_lock_backend() == "swaylock" and not swaylock_dependencies():
+        lock_session_fallback()
+        return
+    ipc = ipc_lock_command()
     if ipc and run_command(ipc) and confirm_shell_locked():
         return
     lock_session_fallback(ipc_attempted=bool(ipc))
