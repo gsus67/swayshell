@@ -32,6 +32,7 @@
     "audio": {"enabled": true}, "battery": {"enabled": true},
     "gpu": {"enabled": false}, "temperature": {"enabled": false},
     "vpn": {"enabled": false},
-    "power": {"enabled": false}
+    "power": {"enabled": false},
+    "display": {"enabled": false}
   }
 }

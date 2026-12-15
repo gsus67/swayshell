@@ -658,6 +658,27 @@ Los argumentos son listas, sin intérprete shell. Los parsers y las listas
 permitidas residen en `HardwareModel.js`; sus fixtures Node, pruebas de
 configuración y pruebas QML con sysfs sintético corren con unittest.
 
+### Pantallas y teclado (opcional, `display`)
+
+`display` («Pantallas y teclado») está desactivado por defecto
+(`defaultEnabled: false`, sección derecha, sin red). Su widget muestra la
+distribución de teclado activa en el tooltip y consulta el estado al cargar y
+cada 60 segundos. El clic izquierdo abre el panel; el derecho y la rueda no
+hacen nada. El panel lista las pantallas activas (nombre, fabricante y modelo
+como texto plano, modo y escala) y ofrece pasar a la siguiente distribución de
+teclado, ciclar la escala (1, 1.2, 1.5 y 2) y ciclar los modos que anuncia cada
+pantalla.
+
+Todo pasa por `display_cli.py` (solo biblioteca estándar), que ejecuta
+`/usr/bin/swaymsg` con listas de argumentos, sin shell, con plazo de 5 s y
+nunca como administrador. Valida cada argumento antes de usarlo: el nombre
+debe cumplir `^[A-Za-z0-9._:-]{1,40}$` y existir entre las pantallas activas;
+el modo debe cumplir `WxH@Hz` y figurar en los modos de esa pantalla; la escala
+va de 0,5 a 4 con un decimal como máximo. Si `swaymsg` falta, falla o devuelve
+algo que no es JSON, el CLI imprime `{"ok": false, "error": "display.error_*"}`
+y sale con código distinto de cero; el panel muestra el texto traducido de esa
+clave. No usa red, no registra nada y no escribe archivos.
+
 ### VPN WireGuard (opcional)
 
 Activa **VPN** en **Módulos** para mostrar el candado en la barra. El
