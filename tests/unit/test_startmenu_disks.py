@@ -447,6 +447,12 @@ class MaintenanceTests(DisksLayout):
 
 
 class InteractiveDiskTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, {}, clear=True))
+
+    UNIT_COMMAND = ["/usr/bin/systemd-run", "--user", "--collect", "--expand-environment=no",
+                    "-p", "Type=exec"]
+
     def row(self, **changes):
         return DisksLayout.row(**changes)
 
@@ -457,25 +463,122 @@ class InteractiveDiskTests(unittest.TestCase):
         def runner(args, **kwargs):
             calls.append(args)
             self.assertNotIn("shell", kwargs)
+            self.assertEqual(kwargs["timeout"], 90 if args[0] == "/usr/bin/udisksctl" else 10)
             return SimpleNamespace(returncode=0)
 
         self.assertEqual(disk_actions.act("open", "sda1", runner=runner,
                                           listing=lambda: next(listing)), "")
         self.assertEqual(calls, [["/usr/bin/udisksctl", "mount", "-b", "/dev/sda1"],
-                                 ["/usr/bin/xdg-open", "/run/media/user/My files"]])
+                                 self.UNIT_COMMAND + ["--", "/usr/bin/xdg-open", "/run/media/user/My files"]])
 
     def test_already_mounted_opens_without_mounting(self):
         runner = unittest.mock.Mock(return_value=SimpleNamespace(returncode=0))
         self.assertEqual(disk_actions.act("open", "sda1", runner=runner,
                                           listing=lambda: [self.row(mountpoint="/mnt/data")]), "")
-        self.assertEqual(runner.call_args.args[0], ["/usr/bin/xdg-open", "/mnt/data"])
+        self.assertEqual(runner.call_args.args[0], self.UNIT_COMMAND + ["--", "/usr/bin/xdg-open", "/mnt/data"])
         self.assertEqual(runner.call_count, 1)
+        self.assertLess(runner.call_args.kwargs["timeout"], 90)
+
+    def test_open_forwards_only_nonempty_session_variables_without_expansion(self):
+        session = {
+            "WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "/run/user/1000/sway sock",
+            "DISPLAY": ":1", "XAUTHORITY": "/home/user/.Xauthority",
+            "XDG_CURRENT_DESKTOP": "sway", "XDG_RUNTIME_DIR": "/run/user/1000",
+            "XDG_CONFIG_HOME": "/home/user/config $literal", "XDG_DATA_HOME": "/home/user/data",
+            "XDG_STATE_HOME": "/home/user/state", "XDG_CACHE_HOME": "/home/user/cache",
+        }
+        runner = unittest.mock.Mock(return_value=SimpleNamespace(returncode=0))
+        point = "/mnt/My files $HOME;$(touch nope)"
+        with patch.dict(os.environ, {**session, "UNRELATED": "excluded", "LD_PRELOAD": "excluded"}):
+            self.assertEqual(disk_actions.act("open", "sda1", runner=runner,
+                                              listing=lambda: [self.row(mountpoint=point)]), "")
+        self.assertEqual(runner.call_args.args[0], self.UNIT_COMMAND
+                         + [f"--setenv={key}={value}" for key, value in session.items()]
+                         + ["--", "/usr/bin/xdg-open", point])
+        self.assertNotIn("shell", runner.call_args.kwargs)
+        with patch.dict(os.environ, {"DISPLAY": ""}):
+            disk_actions.act("open", "sda1", runner=runner,
+                             listing=lambda: [self.row(mountpoint="/mnt/data")])
+        self.assertEqual(runner.call_args.args[0], self.UNIT_COMMAND + ["--", "/usr/bin/xdg-open", "/mnt/data"])
+
+    def test_failed_user_unit_never_falls_back_to_opening_inside_the_shell(self):
+        for error in (FileNotFoundError(), subprocess.TimeoutExpired("systemd-run", 10)):
+            with self.subTest(error=error):
+                runner = unittest.mock.Mock(side_effect=error)
+                self.assertEqual(disk_actions.act("open", "sda1", runner=runner,
+                                                  listing=lambda: [self.row(mountpoint="/mnt/data")]),
+                                 "startmenu.disks_open_failed")
+                self.assertEqual(runner.call_count, 1)
+                self.assertEqual(runner.call_args.args[0][0], "/usr/bin/systemd-run")
+
+    def test_failed_systemd_run_returncode_reports_open_failure_without_fallback(self):
+        runner = unittest.mock.Mock(return_value=SimpleNamespace(returncode=1))
+        self.assertEqual(disk_actions.act("open", "sda1", runner=runner,
+                                          listing=lambda: [self.row(mountpoint="/mnt/data")]),
+                         "startmenu.disks_open_failed")
+        runner.assert_called_once_with(
+            self.UNIT_COMMAND + ["--", "/usr/bin/xdg-open", "/mnt/data"],
+            check=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, timeout=10)
+
+    def test_thispc_ipc_executes_the_launcher_without_a_capability_probe(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "node requerido para ejecutar los métodos QML")
+        script = r"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const service = fs.readFileSync('shell/core/MaintenanceService.qml', 'utf8');
+const shell = fs.readFileSync('shell/shell.qml', 'utf8');
+function method(source, name) {
+    const match = [...source.matchAll(/^\s{4,8}function (\w+)\((.*?)\): \w+ \{([\s\S]*?)^\s{4,8}\}/gm)]
+        .find(match => match[1] === name);
+    assert.ok(match, name);
+    return `function ${name}(${match[2].replace(/:\s*\w+/g, '')}) {${match[3]}}`;
+}
+const notification = shell.match(/onLaunchFinished: \(success, files\) => \{([\s\S]*?)^        \}/m);
+const exit = service.match(/onExited: \(code, status\) => (maintenance.launchFinished[^\n]+)/);
+for (const data of [{}, {thunar: false}, {thunar: true}]) {
+    const messages = [];
+    const terminal = {running: false};
+    let closed = 0;
+    const context = vm.createContext({data, terminal, launching: false,
+        sessionLockScreen: {locked: false},
+        Quickshell: {screens: [{name: 'DP-1'}], env: () => '',
+            execDetached: args => messages.push(args)},
+        workspaceService: {focusedOutput: 'DP-1'}, panelHost: {close: () => closed++},
+        I18n: {t: key => key}});
+    vm.runInContext(method(service, 'launch') + '\n' + method(service, 'openComputer')
+        + '\n' + method(shell, 'open'), context);
+    context.sessionMaintenance = {openComputer: context.openComputer};
+    context.open('thispc');
+    assert.equal(closed, 1);
+    assert.equal(terminal.running, true);
+    assert.equal(terminal.files, true);
+    assert.deepEqual(Array.from(terminal.command), ['/usr/bin/systemd-run', '--user', '--collect',
+        '--expand-environment=no', '-p', 'Type=exec', '--', '/usr/bin/thunar', 'computer:///']);
+    assert.ok(notification, 'session launch failures must notify the user');
+    assert.ok(exit);
+    context.maintenance = {launchFinished: vm.runInContext(
+        `(success, files) => {${notification[1]}}`, context)};
+    context.files = terminal.files;
+    const onExited = vm.runInContext(`(code, status) => ${exit[1]}`, context);
+    onExited(0, 0);
+    assert.equal(messages.length, 0);
+    onExited(1, 0); // Type=exec reports a missing Thunar executable as failure.
+    assert.equal(messages.length, 1);
+    assert.deepEqual(Array.from(messages[0]), ['/usr/bin/notify-send', '--',
+        'startmenu.this_pc', 'startmenu.files_failed']);
+}
+"""
+        subprocess.run([node, "-e", script], cwd=ROOT, check=True, timeout=10)  # noqa: S603
 
     def test_unmount_uses_session_authorization(self):
         runner = unittest.mock.Mock(return_value=SimpleNamespace(returncode=0))
         self.assertEqual(disk_actions.act("unmount", "sda1", runner=runner,
                                           listing=lambda: [self.row(mountpoint="/mnt/data")]), "")
         self.assertEqual(runner.call_args.args[0], ["/usr/bin/udisksctl", "unmount", "-b", "/dev/sda1"])
+        self.assertEqual(runner.call_args.kwargs["timeout"], 90)
 
     def test_rejects_unlisted_ambiguous_system_and_injected_devices(self):
         runner = unittest.mock.Mock()

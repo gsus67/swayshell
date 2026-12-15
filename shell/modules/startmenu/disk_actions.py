@@ -1,6 +1,7 @@
 """Interactive disk actions, authorized by the session's policy agent."""
 
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -10,6 +11,12 @@ import disks
 
 UDISKSCTL = "/usr/bin/udisksctl"
 XDG_OPEN = "/usr/bin/xdg-open"
+SYSTEMD_RUN = "/usr/bin/systemd-run"
+# Keep in sync with MaintenanceService.launch: forward only session settings.
+SESSION_VARIABLES = (
+    "WAYLAND_DISPLAY", "SWAYSOCK", "DISPLAY", "XAUTHORITY",
+    "XDG_CURRENT_DESKTOP", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",
+)
 DEVICE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 
@@ -24,9 +31,9 @@ def act(action, name, *, runner=None, listing=None):
         return "startmenu.disks_rejected"
     row = matches[0]
 
-    def invoke(args):
+    def invoke(args, *, timeout=90):
         return runner(args, check=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                      stderr=subprocess.PIPE, text=True, timeout=90)  # noqa: S603
+                      stderr=subprocess.PIPE, text=True, timeout=timeout)  # noqa: S603
 
     try:
         if action == "unmount":
@@ -47,7 +54,11 @@ def act(action, name, *, runner=None, listing=None):
         point = row.get("mountpoint") or ""
         if disks.is_system(row) or not Path(point).is_absolute() or any(ord(char) < 32 for char in point):
             return "startmenu.disks_mount_failed"
-        result = invoke([XDG_OPEN, point])
+        session = [f"--setenv={key}={os.environ[key]}" for key in SESSION_VARIABLES if os.environ.get(key)]
+        # A separate user service escapes swayshell's sandbox and cgroup. Wait
+        # only for its executable to start, never for the file manager to exit.
+        result = invoke([SYSTEMD_RUN, "--user", "--collect", "--expand-environment=no",
+                         "-p", "Type=exec", *session, "--", XDG_OPEN, point], timeout=10)
         return "" if result.returncode == 0 else "startmenu.disks_open_failed"
     except (OSError, subprocess.SubprocessError):
         return "startmenu.disks_unmount_failed" if action == "unmount" else "startmenu.disks_open_failed"
