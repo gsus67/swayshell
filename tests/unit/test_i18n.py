@@ -28,7 +28,10 @@ class I18nTests(unittest.TestCase):
                 for key in ("firewall.denied", "firewall.unavailable", "firewall.timeout",
                             "firewall.runtime_denied", "firewall.runtime_cancelled",
                             "firewall.runtime_already_exists", "firewall.runtime_not_enabled",
-                            "firewall.runtime_uncertain"):
+                            "firewall.runtime_uncertain", "firewall.rule_partial", "firewall.rule_uncertain",
+                            "firewall.until_restart", "firewall.per_rule_permanent",
+                            "firewall.runtime_only", "firewall.permanent_only",
+                            "firewall.runtime_and_permanent", "firewall.permanent_unavailable"):
                     self.assertNotEqual(t(key), key)
 
     def test_system_shortcut_labels_are_translated_in_both_catalogs(self):

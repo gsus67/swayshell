@@ -161,6 +161,15 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(raised.exception.kind, "timeout")
 
 
+PERMANENT_READ = ["/usr/bin/firewall-cmd", "--permanent", "--list-all-zones"]
+
+
+def permanent_read_unavailable(argv, **unused):
+    if argv == PERMANENT_READ:
+        return fw.CommandResult(1)
+    raise AssertionError("Only the read-only permanent query is expected")
+
+
 class StatusTests(unittest.TestCase):
     def setUp(self):
         self.client = Mock()
@@ -176,7 +185,7 @@ class StatusTests(unittest.TestCase):
             "rich_rules": ['rule family="ipv4" source address="10.0.0.0/8" accept'],
         }
         self.client.get_zone_settings.return_value = self.settings
-        self.runner = Mock(side_effect=AssertionError("CLI must not run"))
+        self.runner = Mock(side_effect=permanent_read_unavailable)
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         (Path(self.directory.name) / "public.xml").write_text('<zone><service name="ssh"/></zone>')
@@ -188,7 +197,7 @@ class StatusTests(unittest.TestCase):
 
     def test_prefers_dbus_and_preserves_complete_cli_json(self):
         result = self.status(privileged=True)
-        self.runner.assert_not_called()
+        self.assertTrue(all(call.args[0] == PERMANENT_READ for call in self.runner.call_args_list))
         self.assertEqual(result["ruleZones"], ["public", "home"])
         self.assertEqual(result["zones"], ["home", "public", "unused"])
         self.assertEqual(self.client.get_zone_settings.call_args_list, [(("public",),), (("home",),)])
@@ -214,7 +223,8 @@ class StatusTests(unittest.TestCase):
                    "--get-zones": "home public unused",
                    "--list-all-zones": "public (default)" + zone_body + "home (active)" + zone_body}
         self.client.get_default_zone.side_effect = dbus.FirewalldDBusError("unavailable")
-        self.runner.side_effect = lambda argv, **_: fw.CommandResult(0, samples[argv[-1]])
+        self.runner.side_effect = lambda argv, **_: (fw.CommandResult(1) if argv == PERMANENT_READ
+                                         else fw.CommandResult(0, samples[argv[-1]]))
         self.assertEqual(result, self.status())
 
     def test_each_dbus_failure_falls_back_without_partial_payload(self):
@@ -380,7 +390,7 @@ class RuntimeActionTests(unittest.TestCase):
         self.settings = {"public": {"services": [], "ports": []},
                          "home": {"services": [], "ports": []}}
         self.client.get_zone_settings.side_effect = lambda zone: self.settings[zone]
-        self.runner = Mock(side_effect=AssertionError("No CLI or privilege helper expected"))
+        self.runner = Mock(side_effect=permanent_read_unavailable)
         self.bins = {"firewall_cmd": "/usr/bin/firewall-cmd", "pkexec": ""}
 
     def action(self, action, args):
@@ -420,7 +430,7 @@ class RuntimeActionTests(unittest.TestCase):
                 self.assertIn("home", result["ruleZones"])
                 self.assertEqual(any(rule["target"] == "8080/tcp" for rule in result["rules"]),
                                  action != "remove-port")
-                self.runner.assert_not_called()
+                self.assertTrue(all(call.args[0] == PERMANENT_READ for call in self.runner.call_args_list))
 
     def test_missing_zone_resolves_and_validates_default_before_writing(self):
         self.settings["public"]["services"] = ["ssh"]
@@ -451,7 +461,7 @@ class RuntimeActionTests(unittest.TestCase):
                 self.assertTrue(result["rulesLoaded"])
                 self.assertTrue(any(rule["zone"] == "home" and rule["target"] == "8080/tcp"
                                     for rule in result["rules"]))
-                self.runner.assert_not_called()
+                self.assertTrue(all(call.args[0] == PERMANENT_READ for call in self.runner.call_args_list))
 
     def test_privileged_capabilities_require_pkexec(self):
         for helper in ("", "/usr/bin/pkexec"):
@@ -494,7 +504,7 @@ class RuntimeActionTests(unittest.TestCase):
                 self.assertEqual(result["rules"], before["rules"])
                 self.client.add_service.assert_called_once_with("public", "ssh")
                 self.client.get_zone_settings.assert_called_once_with("public")
-                self.runner.assert_not_called()
+                self.assertTrue(all(call.args[0] == PERMANENT_READ for call in self.runner.call_args_list))
 
     def test_ambiguous_failure_after_write_returns_changed_state_without_retry(self):
         for kind in ("timeout", "failed", "unavailable"):
@@ -513,7 +523,7 @@ class RuntimeActionTests(unittest.TestCase):
                 self.assertTrue(any(rule["target"] == "https" and rule["zone"] == "home"
                                     for rule in result["rules"]))
                 self.client.add_service.assert_called_once()
-                self.runner.assert_not_called()
+                self.assertTrue(all(call.args[0] == PERMANENT_READ for call in self.runner.call_args_list))
 
     def test_failed_read_after_success_never_reports_success_or_elevates(self):
         self.client.get_zone_settings.side_effect = dbus.FirewalldDBusError("timeout")
@@ -526,6 +536,152 @@ class RuntimeActionTests(unittest.TestCase):
         for call in self.runner.call_args_list:
             self.assertEqual(call.args[0][0], "/usr/bin/firewall-cmd")
             self.assertFalse(any(arg.startswith(("--add-", "--remove-")) for arg in call.args[0]))
+
+
+class PermanentActionTests(unittest.TestCase):
+    def setUp(self):
+        self.client = Mock()
+        self.client.get_default_zone.return_value = "public"
+        self.client.get_active_zones.return_value = {}
+        self.client.get_zones.return_value = ["public", "home"]
+        self.runtime = {"public": {"services": [], "ports": []},
+                        "home": {"services": [], "ports": []}}
+        self.permanent = {"public": {"services": [], "ports": []},
+                          "home": {"services": [], "ports": []}}
+        self.client.get_zone_settings.side_effect = lambda zone: self.runtime[zone]
+        self.bins = {"firewall_cmd": "/usr/bin/firewall-cmd", "pkexec": "/usr/bin/pkexec"}
+        self.calls = []
+        self.denied = False
+        self.read_failed = False
+        for method in ("add_port", "remove_port", "add_service", "remove_service"):
+            getattr(self.client, method).side_effect = self.writer(method)
+
+    def writer(self, method):
+        def write(zone, *target):
+            field = "ports" if method.endswith("port") else "services"
+            value = list(target) if field == "ports" else target[0]
+            if method.startswith("add"):
+                if value not in self.runtime[zone][field]:
+                    self.runtime[zone][field].append(value)
+            elif value in self.runtime[zone][field]:
+                self.runtime[zone][field].remove(value)
+            else:
+                raise dbus.FirewalldDBusError("not_enabled")
+        return write
+
+    def runner(self, argv, **unused):
+        self.calls.append(argv)
+        if argv == PERMANENT_READ:
+            if self.read_failed:
+                return fw.CommandResult(1)
+            text = ""
+            for zone, settings in self.permanent.items():
+                text += zone + "\n  services: " + " ".join(settings["services"])
+                text += "\n  ports: " + " ".join("/".join(port) for port in settings["ports"]) + "\n"
+            return fw.CommandResult(0, text)
+        self.assertEqual(argv[:3], ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--permanent"])
+        self.assertEqual(len(argv), 5)
+        if self.denied:
+            return fw.CommandResult(126, "", "Not authorized")
+        zone = argv[3].removeprefix("--zone=")
+        action, value = argv[4].removeprefix("--").split("=", 1)
+        field = "ports" if action.endswith("port") else "services"
+        value = value.split("/") if field == "ports" else value
+        if action.startswith("add"):
+            if value not in self.permanent[zone][field]:
+                self.permanent[zone][field].append(value)
+        elif value in self.permanent[zone][field]:
+            self.permanent[zone][field].remove(value)
+        return fw.CommandResult(0)
+
+    def action(self, action="add-service", args=None):
+        return fw.perform_action(action, args if args is not None else ["https", "home", "--permanent"],
+                                 binaries=self.bins, runner=self.runner, dbus_client=self.client,
+                                 no_new_privs=False)
+
+    def test_all_four_actions_change_only_selected_rule_and_read_both_states(self):
+        cases = (("add-port", ["8080", "tcp", "home", "--permanent"]),
+                 ("remove-port", ["8080/tcp", "home", "--permanent"]),
+                 ("add-service", ["https", "home", "--permanent"]),
+                 ("remove-service", ["https", "home", "--permanent"]))
+        for action, args in cases:
+            with self.subTest(action=action):
+                self.setUp()
+                for state in (self.runtime, self.permanent):
+                    state["public"]["services"] = ["ssh"]
+                    if action.startswith("remove"):
+                        state["home"] = {"services": ["https"], "ports": [["8080", "tcp"]]}
+                result = self.action(action, args)
+                self.assertTrue(result["ok"], result)
+                self.assertTrue(result["permanentLoaded"])
+                self.assertEqual(self.calls[-1], PERMANENT_READ)
+                self.assertEqual(self.runtime["home"], self.permanent["home"])
+                self.assertEqual(self.permanent["public"]["services"], ["ssh"])
+                self.assertNotIn("--runtime-to-permanent", str(self.calls))
+                self.assertNotIn("--reload", str(self.calls))
+
+    def test_runtime_success_permanent_denial_is_partial_with_actual_state(self):
+        self.denied = True
+        result = self.action()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["messageKey"], "firewall.rule_partial")
+        rule = next(rule for rule in result["rules"] if rule["target"] == "https")
+        self.assertTrue(rule["runtime"])
+        self.assertFalse(rule["permanent"])
+        self.assertEqual(result["permanentRules"], [])
+
+    def test_runtime_denied_does_not_attempt_permanent_write(self):
+        self.client.add_service.side_effect = dbus.FirewalldDBusError("denied")
+        result = self.action()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["messageKey"], "firewall.runtime_denied")
+        self.assertEqual(self.calls, [PERMANENT_READ])
+        self.assertFalse(any(rule["kind"] in {"port", "service"} for rule in result["rules"]))
+
+    def test_runtime_timeout_after_apply_reports_partial_without_privileged_retry(self):
+        def write(zone, service):
+            self.runtime[zone]["services"].append(service)
+            raise dbus.FirewalldDBusError("timeout")
+        self.client.add_service.side_effect = write
+        result = self.action()
+        self.assertEqual(result["messageKey"], "firewall.rule_partial")
+        self.assertEqual(self.calls, [PERMANENT_READ])
+
+    def test_missing_permanent_read_reports_unknown_not_success_or_difference(self):
+        self.read_failed = True
+        result = self.action()
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["permanentLoaded"])
+        self.assertEqual(result["messageKey"], "firewall.rule_uncertain")
+        self.assertNotIn("permanent", next(rule for rule in result["rules"] if rule["target"] == "https"))
+
+    def test_remove_permanent_only_rule_and_compare_loaded_state(self):
+        self.permanent["home"]["services"] = ["https"]
+        before = fw.read_status(binaries=self.bins, runner=self.runner, dbus_client=self.client,
+                                firewalld_zone="home")
+        self.assertFalse(before["permanentRules"][0]["runtime"])
+        result = self.action("remove-service", ["https", "home", "--permanent"])
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["permanentRules"], [])
+
+    def test_default_runtime_mode_never_writes_permanent_configuration(self):
+        result = self.action(args=["https", "home"])
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.calls, [PERMANENT_READ])
+        self.assertFalse(next(rule for rule in result["rules"] if rule["target"] == "https")["permanent"])
+
+    def test_permanent_input_validation_precedes_all_writes(self):
+        for action, args in (("add-port", ["80;id", "tcp", "home", "--permanent"]),
+                             ("remove-service", ["https;id", "home", "--permanent"]),
+                             ("add-service", ["https", "../bad", "--permanent"]),
+                             ("add-service", ["https", "home", "--invalid"])):
+            with self.subTest(args=args):
+                self.calls = []
+                result = self.action(action, args)
+                self.assertFalse(result["ok"])
+                self.assertEqual(self.calls, [PERMANENT_READ])
+                for method in ("add_port", "remove_port", "add_service", "remove_service"):
+                    getattr(self.client, method).assert_not_called()
 
 
 if __name__ == "__main__":
