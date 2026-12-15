@@ -10,7 +10,7 @@ LIB_DIR = Path(__file__).resolve().parents[2] / "lib"
 if LIB_DIR.is_dir():
     sys.path.insert(0, str(LIB_DIR))
 
-from swayshell.firewall import FirewallError, detect_binaries, perform_action, read_status
+from swayshell.firewall import FirewallError, detect_binaries, perform_action, read_activity, read_status
 from swayshell.i18n import t, using_language
 
 
@@ -18,6 +18,10 @@ def main(arguments, **options):
     try:
         if os.geteuid() == 0:
             return {"ok": False, "messageKey": "firewall.root_unsupported"}
+        if arguments and arguments[0] in ("connections", "logs"):
+            if len(arguments) != 1:
+                return {"ok": False, "messageKey": "firewall.action_failed"}
+            return read_activity(arguments[0], **options)
         if not arguments or arguments[0] == "status":
             return read_status(privileged=False, **options)
         if arguments[0] == "status-auth":

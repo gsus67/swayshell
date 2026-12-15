@@ -10,7 +10,9 @@ import ipaddress
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import unicodedata
 import xml.etree.ElementTree as ET
 
 
@@ -829,6 +831,96 @@ def run_argv(argv, *, timeout=15):
         return CommandResult(-1, "", "timeout")
     except OSError as error:
         return CommandResult(-2, "", str(error), os_error=True)
+
+
+ACTIVITY_LIMIT = 100
+ACTIVITY_OUTPUT_LIMIT = 1024 * 1024
+
+
+def sanitize_activity_text(value, limit=512):
+    """Bound untrusted display text, removing terminal escapes, markup and controls."""
+    if not isinstance(value, str):
+        return ""
+    value = value[:4096]
+    value = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", value)
+    value = re.sub(r"<[^>]*>", "", value)
+    return "".join(char for char in value if not unicodedata.category(char).startswith("C")).strip()[:limit]
+
+
+def _socket_endpoint(value):
+    host, separator, port = value.rpartition(":")
+    if not separator or not (port == "*" or port.isascii() and port.isdigit() and len(port) <= 5 and int(port) <= 65535):
+        return False
+    if host == "*":
+        return True
+    try:
+        ipaddress.ip_address(host.removeprefix("[").removesuffix("]").split("%", 1)[0])
+        return True
+    except ValueError:
+        return False
+
+
+def parse_connections(text):
+    """Parse numeric TCP/UDP ss rows; malformed and unrelated rows are ignored."""
+    rows = []
+    if not isinstance(text, str):
+        return rows
+    for line in text[:ACTIVITY_OUTPUT_LIMIT].splitlines()[:10000]:
+        fields = line[:4096].split(None, 6)
+        if len(fields) < 6:
+            continue
+        protocol, state, recv, send, local, peer = fields[:6]
+        if protocol not in PROTOCOLS or state not in ("LISTEN", "ESTAB", "UNCONN"):
+            continue
+        if state == "UNCONN" and protocol != "udp":
+            continue
+        if not all(re.fullmatch(r"[0-9]{1,12}", queue) for queue in (recv, send)):
+            continue
+        if not all(_socket_endpoint(endpoint) for endpoint in (local, peer)):
+            continue
+        rows.append({"protocol": protocol, "state": state,
+                     "local": sanitize_activity_text(local), "peer": sanitize_activity_text(peer),
+                     "process": sanitize_activity_text(fields[6] if len(fields) > 6 else "")})
+        if len(rows) >= ACTIVITY_LIMIT:
+            break
+    return rows
+
+
+def parse_firewall_logs(text):
+    if not isinstance(text, str):
+        return []
+    lines = text[-ACTIVITY_OUTPUT_LIMIT:].splitlines()[-ACTIVITY_LIMIT:]
+    return [cleaned for line in lines
+            if (cleaned := sanitize_activity_text(line, 1024)) and cleaned != "-- No entries --"]
+
+
+def read_activity(kind, *, runner=run_argv, which=None):
+    """Read sockets or the firewalld journal without authentication or backend calls."""
+    commands = {
+        "connections": ("ss", ["-H", "-tunap"], parse_connections),
+        "logs": ("journalctl", ["-u", "firewalld", "-n", "100", "--no-pager", "-o", "short"], parse_firewall_logs),
+    }
+    if kind not in commands:
+        raise FirewallError("firewall.action_failed")
+    name, arguments, parser = commands[kind]
+    payload = {"ok": True, kind: [], kind + "MessageKey": ""}
+    binary = (which or shutil.which)(name)
+    if not binary or not os.path.isabs(binary):
+        payload[kind + "MessageKey"] = "firewall." + kind + "_missing"
+        return payload
+    result = runner([binary, *arguments], timeout=8)
+    diagnostic = (result.stderr[:4096] + ("\n" + result.stdout[:4096] if result.returncode != 0 else "")).lower()
+    denied = any(marker in diagnostic for marker in (
+        "permission denied", "access denied", "insufficient permissions", "not seeing messages",
+        "no journal files were opened due to insufficient permissions",
+    ))
+    if denied:
+        payload[kind + "MessageKey"] = "firewall." + kind + "_denied"
+    elif result.returncode != 0:
+        payload[kind + "MessageKey"] = "firewall.timeout" if result.returncode == -1 else "firewall." + kind + "_failed"
+    if result.returncode == 0:
+        payload[kind] = parser(result.stdout)
+    return payload
 
 
 def _needs_auth_error(result):
