@@ -377,18 +377,6 @@ class FirewallArgvTests(unittest.TestCase):
 
     def test_firewalld_argv_construction(self):
         self.assertEqual(
-            fw.argv_set_enabled("firewalld", True, binaries=self.bins),
-            ["/usr/bin/pkexec", "/usr/bin/systemctl", "enable", "--now", "firewalld.service"],
-        )
-        self.assertEqual(
-            fw.argv_set_enabled("firewalld", False, binaries=self.bins),
-            ["/usr/bin/pkexec", "/usr/bin/systemctl", "disable", "--now", "firewalld.service"],
-        )
-        self.assertEqual(
-            fw.argv_set_zone("FedoraWorkstation", binaries=self.bins),
-            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--set-default-zone=FedoraWorkstation"],
-        )
-        self.assertEqual(
             fw.argv_add_port("firewalld", "8000:8010", "udp", zone="public", binaries=self.bins),
             ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--zone=public", "--add-port=8000-8010/udp"],
         )
@@ -610,7 +598,6 @@ class FirewallOptionalZoneTests(unittest.TestCase):
             ("remove-port", ["8080/tcp", "work"]),
             ("add-service", ["wireguard", "work"]),
             ("remove-service", ["ssh", "work"]),
-            ("set-zone", ["public"]),
             ("save-permanent", []),
         )
         for action, arguments in actions:
@@ -636,7 +623,7 @@ class FirewallOptionalZoneTests(unittest.TestCase):
                 result = fw.perform_action(action, arguments, binaries=bins, runner=runner,
                                            no_new_privs=False, dbus_client=runtime_client("work"))
                 self.assertTrue(result["ok"])
-                if action in {"set-zone", "save-permanent"}:
+                if action == "save-permanent":
                     mutation = next(i for i, argv in enumerate(calls) if argv[0] == bins["pkexec"])
                     read_calls = calls[mutation + 1:]
                 else:
@@ -974,7 +961,7 @@ class FirewallWorkflowTests(unittest.TestCase):
                 return fw.CommandResult(0, "public\n")
             return fw.CommandResult(0, FIREWALLD_LIST_ALL_SAMPLE)
 
-        res = fw.perform_action("set-zone", ["public"],
+        res = fw.perform_action("save-permanent", [],
                                 binaries=bins, runner=missing_pkexec_runner, no_new_privs=False)
         self.assertFalse(res["ok"])
         self.assertEqual(res["messageKey"], "firewall.action_failed")
@@ -1002,7 +989,7 @@ class FirewallWorkflowTests(unittest.TestCase):
                 return fw.CommandResult(0, "public\n")
             return fw.CommandResult(0, FIREWALLD_LIST_ALL_SAMPLE)
 
-        res = fw.perform_action("set-zone", ["public"], binaries=bins, runner=no_agent_runner)
+        res = fw.perform_action("save-permanent", [], binaries=bins, runner=no_agent_runner)
         self.assertFalse(res["ok"])
         self.assertEqual(res["messageKey"], "firewall.polkit_agent_missing")
         privileged_calls = [c for c in calls if c[0] == "/usr/bin/systemd-run"]
@@ -1013,7 +1000,7 @@ class FirewallWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(
             privileged_calls[0][privileged_calls[0].index("--") + 1:],
-            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--set-default-zone=public"],
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--runtime-to-permanent"],
         )
 
         # TTY/polkit agent failures with different exit codes also map to firewall.polkit_agent_missing.

@@ -32,6 +32,7 @@ Scope {
     property bool rulesLoaded: false
     property bool needsAuth: false
     property bool canMutate: false
+    property bool canSetEnabled: false
     property bool canSetZone: false
     property bool canSavePermanent: false
     property var commonServices: []
@@ -139,7 +140,8 @@ Scope {
     }
 
     function setEnabled(enabled: bool): void {
-        run(["set-enabled", enabled ? "on" : "off"], true);
+        if (canSetEnabled)
+            run(["set-enabled", enabled ? "on" : "off"], true);
     }
 
     function setZone(newZone: string): void {
@@ -272,6 +274,8 @@ Scope {
             outgoing = data.outgoing;
         if (typeof data.canMutate === "boolean")
             canMutate = data.canMutate;
+        if (typeof data.canSetEnabled === "boolean")
+            canSetEnabled = data.canSetEnabled;
         if (typeof data.canSetZone === "boolean")
             canSetZone = data.canSetZone;
         if (typeof data.canSavePermanent === "boolean")

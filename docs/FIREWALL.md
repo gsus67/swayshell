@@ -11,6 +11,12 @@ ofrece las consultas de solo lectura `getServices(zone)` y
 firewalld 2.5.2 y acceso al bus de sistema sin root; las pruebas del repositorio
 simulan las respuestas y no necesitan ese sistema.
 
+Antes de cada lectura o escritura dirigida a firewalld se consulta
+`org.freedesktop.DBus.NameHasOwner`, mediante Gio o gdbus. Esta consulta no
+activa servicios. Si el nombre no tiene dueño, se devuelve el estado inactivo
+con las reglas cargadas y vacías, sin llamar siquiera a `getDefaultZone`.
+Solo la acción explícita de encendido usa `StartUnit` para iniciar el servicio.
+
 Se usa Gio/GLib cuando PyGObject está disponible. En caso contrario se busca
 `/usr/bin/gdbus` o `/bin/gdbus` y se ejecuta `gdbus call --system`, sin shell,
 con destino, objeto, interfaces y métodos fijos. Los argumentos de datos se
@@ -29,6 +35,38 @@ D-Bus no solicita autenticación durante estas consultas.
 
 Pruebas simuladas de ambos transportes, del respaldo y de equivalencia JSON:
 `python3 -m unittest discover -s tests/unit -p 'test_firewal*.py'`.
+
+## Zona predeterminada y encendido de firewalld
+
+La confirmación de cambio de zona advierte en español e inglés de que puede
+interrumpir una conexión remota. Tras confirmar se valida el nombre y se llama
+`setDefaultZone(zone)` en la interfaz raíz de firewalld por D-Bus, con Polkit.
+La zona predeterminada es persistente según la API de firewalld; no usa el
+selector de duración de las reglas.
+
+Encender y apagar llama exclusivamente a `StartUnit` o `StopUnit` en
+`org.freedesktop.systemd1.Manager`, objeto `/org/freedesktop/systemd1`, destino
+`org.freedesktop.systemd1`, con los argumentos fijos `firewalld.service` y
+`replace`. Se permite autorización interactiva mediante Polkit. Estos métodos
+cambian el estado actual del servicio, sin cambiar su habilitación al arrancar.
+Se conserva la confirmación antes de apagar. UFW conserva su ruta y comportamiento.
+Las capacidades `canSetZone` y `canSetEnabled` de firewalld no dependen de pkexec;
+la escritura permanente de reglas mantiene su capacidad independiente.
+
+Después de cada intento se relee el estado real sin privilegios. Para encendido
+y apagado se conserva la consulta mediante la CLI de estado. Una respuesta de
+systemd solo confirma
+que se ha encolado un trabajo: si el estado leído aún no coincide, se muestra
+un resultado incierto y el usuario puede actualizar para ver su finalización.
+Una lectura fallida tampoco confirma éxito. Las cancelaciones y denegaciones
+no provocan otra escritura ni cambios optimistas en la interfaz. Ante un fallo
+ambiguo se muestra el estado observado y un aviso, sin reintentar la escritura
+ni recurrir a pkexec. Si falta D-Bus o Polkit se informa del fallo.
+
+Estas operaciones solo se ejecutan por una acción explícita del usuario.
+Las actualizaciones de SwayShell no desactivan el cortafuegos; este cambio
+no modifica el actualizador. Las pruebas simulan éxito, denegación, cancelación,
+respuesta ambigua, trabajo aún pendiente, validación y lectura posterior.
 
 ## Duración por regla: runtime y permanente
 
