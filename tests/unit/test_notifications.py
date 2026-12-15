@@ -26,8 +26,21 @@ class NotificationTests(unittest.TestCase):
         for fragment in ("NotificationServer {", "notification.tracked = true",
                          "server.trackedNotifications.values", "maximumVisible: 5",
                          "Qt.callLater(service.enforceLimit)", "notification.dismiss()",
-                         "notifications.length - maximumVisible", "slice(-service.maximumVisible)"):
+                         "function isCritical(notification)",
+                         "Math.max(0, maximumVisible - (notifications.length - normal.length))",
+                         "normal.slice(Math.max(0, normal.length - room))",
+                         "isCritical(notification) || kept.includes(notification)",
+                         "notifications: service.visibleNotifications()"):
             self.assertIn(fragment, self.service)
+        self.assertNotIn("slice(-service.maximumVisible)", self.service)
+
+    def test_enforce_limit_never_dismisses_critical_notifications(self):
+        body = re.search(r"function enforceLimit\(\): void \{(.*?)\n    \}", self.service, re.S)
+        self.assertIsNotNone(body)
+        self.assertIn("const visible = visibleNotifications();", body.group(1))
+        self.assertRegex(body.group(1),
+                         r"if \(!isCritical\(notification\) && !visible\.includes\(notification\)\)\n"
+                         r"\s*notification\.dismiss\(\);")
 
     def test_expiry_is_owned_by_service_and_honors_protocol(self):
         for fragment in ("NotificationUrgency.Critical", "modelData.expireTimeout < 0",
