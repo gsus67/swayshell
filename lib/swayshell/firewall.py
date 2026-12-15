@@ -1080,6 +1080,9 @@ def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone=""):
             raise FirewalldDBusError("timeout")
         return result
 
+    if not read(client.has_owner):
+        payload.update(active=False, rulesLoaded=True)
+        return payload
     default = read(client.get_default_zone)
     active = read(client.get_active_zones)
     zones = read(client.get_zones)
@@ -1105,6 +1108,9 @@ def _read_firewalld(payload, bins, runner, privileged, no_new_privs, vendor_dir,
     try:
         return _read_firewalld_dbus(payload, dbus_client or FirewalldClient(runner=runner), vendor_dir, requested_zone)
     except FirewalldDBusError as error:
+        if error.kind == "inactive":
+            payload.update(active=False, rulesLoaded=True)
+            return payload
         dbus_error = error
     result = _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_dir, requested_zone)
     if not result["rulesLoaded"]:
@@ -1432,7 +1438,7 @@ def perform_action(
             privileged=False, binaries=bins, runner=runner, exists=exists,
             ufw_conf_path=ufw_conf_path, ufw_default_path=ufw_default_path,
             no_new_privs=no_new_privs, dbus_client=client,
-            # gdbus reads may auto-activate a stopped daemon. CLI status does not.
+            # Keep the immediate systemd job readback on the CLI status path.
             firewalld_cli=action == "set-enabled",
         )
         if error_key:
