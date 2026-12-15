@@ -108,20 +108,52 @@ class SwayKeysTests(unittest.TestCase):
         self.assertEqual(self.captures(), [])
         self.assertNotIn("notify", self.log.read_text())
 
-    def test_media_calls_first_mpris_player_with_fixed_methods(self):
+    def stub_players(self, **statuses):
         self.stub("busctl", 'case "$*" in\n'
                   '  *list) printf "%s\\n" "org.example.Other 123" '
-                  '"org.mpris.MediaPlayer2.test 123" "org.mpris.MediaPlayer2.other 456" ;;\n'
+                  '"org.mpris.MediaPlayer2.test 123" "org.mpris.MediaPlayer2.other 456" '
+                  '"org.mpris.MediaPlayer2.third 789" ;;\n'
+                  '  *get-property*) case " $PLAYING " in\n'
+                  '      *" $3 "*) printf "%s\\n" \'s "Playing"\' ;;\n'
+                  '      *) case "$3" in\n'
+                  '          "$PAUSED") printf "%s\\n" \'s "Paused"\' ;;\n'
+                  '          *) printf "%s\\n" \'s "Stopped"\' ;;\n'
+                  '        esac ;;\n'
+                  '    esac ;;\n'
                   '  *) printf "busctl <%s>\\n" "$@" >> "$LOG" ;;\nesac\n')
+        self.env["PLAYING"] = statuses.get("playing", "")
+        self.env["PAUSED"] = statuses.get("paused", "")
+
+    def assert_media_target(self, expected):
         for action, method in (("play", "PlayPause"), ("pause", "Pause"),
                                ("next", "Next"), ("previous", "Previous")):
-            with self.subTest(action=action):
+            with self.subTest(action=action, expected=expected):
                 self.log.unlink(missing_ok=True)
                 self.assertEqual(self.run_helper(action).returncode, 0)
                 log = self.log.read_text()
-                self.assertIn("busctl <org.mpris.MediaPlayer2.test>\n", log)
+                self.assertEqual(log.count("busctl <call>\n"), 1)
+                self.assertIn(f"busctl <{expected}>\n", log)
                 self.assertIn(f"busctl <{method}>\n", log)
-                self.assertNotIn("org.mpris.MediaPlayer2.other", log)
+                for other in ("test", "other", "third"):
+                    if f"org.mpris.MediaPlayer2.{other}" != expected:
+                        self.assertNotIn(f"org.mpris.MediaPlayer2.{other}>", log)
+
+    def test_media_calls_first_mpris_player_when_none_is_active(self):
+        self.stub_players()
+        self.assert_media_target("org.mpris.MediaPlayer2.test")
+
+    def test_media_follows_playing_mpris_player(self):
+        self.stub_players(playing="org.mpris.MediaPlayer2.other",
+                          paused="org.mpris.MediaPlayer2.test")
+        self.assert_media_target("org.mpris.MediaPlayer2.other")
+
+    def test_media_with_two_playing_players_uses_first_listed(self):
+        self.stub_players(playing="org.mpris.MediaPlayer2.other org.mpris.MediaPlayer2.third")
+        self.assert_media_target("org.mpris.MediaPlayer2.other")
+
+    def test_media_prefers_paused_player_over_stopped_ones(self):
+        self.stub_players(paused="org.mpris.MediaPlayer2.third")
+        self.assert_media_target("org.mpris.MediaPlayer2.third")
 
     def test_media_without_players_and_invalid_actions_are_harmless(self):
         self.stub("busctl", "exit 0\n")

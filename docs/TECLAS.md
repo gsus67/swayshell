@@ -16,7 +16,9 @@ Volumen y brillo repiten al mantener la tecla: Sway activa la repetición por
 defecto y ofrece `--no-repeat` para desactivarla; no admite `--repeat`.
 Los controles usan el estado de audio y brillo que ya consulta el shell,
 sin añadir otro OSD. Reproducir alterna reproducción/pausa; pausa solo pausa.
-Con varios reproductores se controla el primero listado por busctl.
+Con varios reproductores se controla el que está reproduciendo; si no hay
+ninguno, el primero en pausa; y si tampoco, el primero listado por busctl.
+Si varios reproducen a la vez, gana el primero listado.
 
 Las capturas solo funcionan con la sesión desbloqueada. Se guardan en
 `~/Pictures/Screenshots/swayshell-<fecha>-<identificador>.png`, con permisos
