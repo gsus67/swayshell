@@ -1439,6 +1439,9 @@ ShellRoot {
             saveView.armConfirmation({kind: "service", service: "https", label: "HTTPS"});
             const runtimeDefault = saveView.pendingConfirmation.permanent === false;
             const permanentChoice = root.findBy(saveView, item => item.label === I18n.t("firewall.per_rule_permanent"));
+            const unknownPermanentDefaultsRuntime = !switchSvc.permanentLoaded
+                && runtimeDefault && !permanentChoice.highlighted && !saveBtn.highlighted
+                && root.findBy(saveView, item => item.label === I18n.t("firewall.until_restart")).highlighted;
             const beforeBlockedPermanent = switchSvc.calls.length;
             const permanentDisabled = !permanentChoice.interactive;
             permanentChoice.clicked();
@@ -1469,7 +1472,27 @@ ShellRoot {
             const diffVisible = switchSvc.displayRules.length === 2
                 && Boolean(root.findBy(saveView, item => item.text && item.text.includes(I18n.t("firewall.runtime_only"))))
                 && Boolean(root.findBy(saveView, item => item.text && item.text.includes(I18n.t("firewall.permanent_only"))));
+            switchSvc.applyResponse({ok: true, needsAuth: true, rulesLoaded: false,
+                permanentLoaded: false, incoming: "", outgoing: ""});
+            const serviceRow = root.findBy(saveView, item => item.objectName === "firewallService_https");
+            const incomingPolicy = root.findBy(saveView, item => item.objectName === "firewallPolicy_incoming");
+            const outgoingPolicy = root.findBy(saveView, item => item.objectName === "firewallPolicy_outgoing");
+            const authRequired = serviceRow.detail === I18n.t("firewall.authorization_required")
+                && incomingPolicy.text === serviceRow.detail && outgoingPolicy.text === serviceRow.detail;
+            switchSvc.loading = true;
+            const checking = serviceRow.detail === I18n.t("firewall.loading")
+                && incomingPolicy.text === serviceRow.detail && outgoingPolicy.text === serviceRow.detail;
+            switchSvc.loading = false;
+            switchSvc.needsAuth = false;
+            const readUnavailable = serviceRow.detail === I18n.t("firewall.rules_unavailable")
+                && incomingPolicy.text === serviceRow.detail && outgoingPolicy.text === serviceRow.detail;
+            switchSvc.applyResponse({ok: true, rulesLoaded: true, needsAuth: false,
+                incoming: "deny", outgoing: "allow"});
+            const loadedPolicies = incomingPolicy.text === I18n.t("firewall.policy_deny")
+                && outgoingPolicy.text === I18n.t("firewall.policy_allow")
+                && serviceRow.detail === I18n.t("firewall.allowed");
             const checks = [
+                authRequired, checking, readUnavailable, loadedPolicies, unknownPermanentDefaultsRuntime,
                 saveVisibleWithoutAdvanced, permanentDisabled, permanentSelectionBlocked,
                 permanentConfirmationBlocked, runtimeStillAvailable, permanentRevoked,
                 runtimeDefault, permanentSent, removeDefaultsRuntime, permanentRemoved, diffVisible,

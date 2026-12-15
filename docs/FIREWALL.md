@@ -33,6 +33,14 @@ error D-Bus. Se conserva la estructura JSON, las zonas predeterminada y activas,
 el orden de las reglas y los metadatos de reglas del sistema. El nuevo cliente
 D-Bus no solicita autenticación durante estas consultas.
 
+Si la lectura sin privilegios requiere autorización, las filas de reglas y las
+políticas Entrada/Salida muestran «Requiere autorización (pulsa Cargar reglas)».
+«Consultando estado del cortafuegos…» solo aparece durante la consulta.
+El botón «Cargar reglas» permite solicitar la autorización explícitamente.
+También se puede abrir la ventana directamente mediante
+`qs ipc call swayshell open firewall`; se usa la pantalla enfocada y se ignora
+la petición mientras la sesión está bloqueada.
+
 Pruebas simuladas de ambos transportes, del respaldo y de equivalencia JSON:
 `python3 -m unittest discover -s tests/unit -p 'test_firewal*.py'`.
 
@@ -99,6 +107,9 @@ El JSON conserva `rules` como reglas runtime y añade `permanentRules` y
 `runtime` y `permanent`. La UI usa esta instantánea para mostrar reglas solo
 temporales, solo permanentes (no activas), o presentes en ambas configuraciones.
 Una lectura permanente fallida se muestra como desconocida, nunca como vacía.
+El selector conserva «Hasta reiniciar» como valor predeterminado, también cuando
+no se pudo leer la configuración permanente; «Permanente» requiere elegirlo
+explícitamente. «Guardar permanente» no aparece marcado por defecto.
 Las reglas del sistema conservan su protección frente al borrado.
 
 La denegación o cancelación runtime impide la escritura permanente. Un timeout,

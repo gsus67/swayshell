@@ -87,6 +87,13 @@ Item {
             });
         return "";
     }
+    readonly property string rulesUnavailableText: {
+        if (!firewall || firewall.rulesLoaded)
+            return "";
+        if (firewall.loading)
+            return I18n.t("firewall.loading");
+        return I18n.t(firewall.needsAuth ? "firewall.authorization_required" : "firewall.rules_unavailable");
+    }
     readonly property string subtitleText: {
         if (!firewall)
             return "";
@@ -642,7 +649,8 @@ Item {
                         }
                         Text {
                             width: parent.width
-                            text: view.firewall ? view.policyLabel(view.firewall[modelData] || "") || I18n.t("firewall.policy_unknown") : ""
+                            objectName: "firewallPolicy_" + modelData
+                            text: view.rulesUnavailableText || (view.firewall ? view.policyLabel(view.firewall[modelData] || "") || I18n.t("firewall.policy_unknown") : "")
                             textFormat: Text.PlainText
                             wrapMode: Text.WordWrap
                             color: Theme.text
@@ -1067,7 +1075,7 @@ Item {
                         label: modelData.label
                         labelColor: !view.firewall.rulesLoaded ? Theme.muted : modelData.allowed ? Theme.accent : Theme.critical
                         contextLabel: modelData.port.toUpperCase()
-                        detail: !view.firewall.rulesLoaded ? I18n.t("firewall.loading") : I18n.t(modelData.allowed ? "firewall.allowed" : "firewall.no_explicit_rule")
+                        detail: !view.firewall.rulesLoaded ? view.rulesUnavailableText : I18n.t(modelData.allowed ? "firewall.allowed" : "firewall.no_explicit_rule")
                         plainDetail: true
                         switchVisible: true
                         switchChecked: modelData.allowed
