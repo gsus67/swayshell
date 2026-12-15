@@ -5,6 +5,7 @@
   "theme": {"source": "swayshell", "name": "retro-terminal"},
   "panels": {"background": {"mode": "auto"}, "startMenuPosition": "button"},
   "idle": {"screenOff": 10},
+  "lock": {"backend": "swaylock"},
   "bar": {
     "position": "top",
     "height": 26,

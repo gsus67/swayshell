@@ -47,6 +47,8 @@ ICON_FONT_PATTERN = re.compile(r"[A-Za-z0-9 -]{0,64}")
 MAX_ORDER = 2147483647
 SCREEN_OFF_CHOICES = (0, 1, 5, 10, 15, 30)
 DEFAULT_SCREEN_OFF = 10
+LOCK_BACKENDS = ("swaylock", "quickshell")
+DEFAULT_LOCK_BACKEND = "swaylock"
 LOG = logging.getLogger(__name__)
 
 
@@ -469,6 +471,25 @@ def configured_screen_off(config_dir=None):
         return DEFAULT_SCREEN_OFF
 
 
+def lock_backend(value):
+    """Accept only known backend names, never commands or executable paths."""
+    if not isinstance(value, str) or value not in LOCK_BACKENDS:
+        raise ConfigError(t("config.lock_backend"))
+    return value
+
+
+def configured_lock_backend(config_dir=None):
+    """Read the lock preference; damaged or absent settings use swaylock."""
+    directory = config_dir if config_dir is not None else xdg_dir("XDG_CONFIG_HOME", ".config")
+    try:
+        raw = load_json(directory / "config.json")
+        lock = raw.get("lock") if isinstance(raw, dict) else None
+        return lock_backend(
+            lock.get("backend", DEFAULT_LOCK_BACKEND) if isinstance(lock, dict) else DEFAULT_LOCK_BACKEND)
+    except (ConfigError, OSError, ValueError, TypeError, RecursionError):
+        return DEFAULT_LOCK_BACKEND
+
+
 def change_screen_off(raw, value):
     """Return a copy of raw with the validated screen-off delay stored."""
     changed = deepcopy(raw)
@@ -568,7 +589,7 @@ def retire_bar_modules(data):
 
 def validate_config(data, defaults=None, *, named_accents=None):
     data = retire_bar_modules(data)
-    data = object_fields(data, {"version", "lang", "theme", "bar", "panels", "font", "layout", "modules", "idle", "updateChannel"},
+    data = object_fields(data, {"version", "lang", "theme", "bar", "panels", "font", "layout", "modules", "idle", "lock", "updateChannel"},
                          "config")
     if type(data.get("version", 1)) is not int or data.get("version", 1) != 1:
         raise ConfigError(t("config.version"))
@@ -661,6 +682,12 @@ def validate_config(data, defaults=None, *, named_accents=None):
         raise ConfigError(t("config.panels_background_mode"))
     if "transparency" in panel_background:
         background_transparency(panel_background["transparency"], "panels.background.transparency")
+    lock = object_fields(data.get("lock", {}), {"backend"}, "lock")
+    default_lock = defaults.get("lock")
+    backend = lock_backend(lock.get(
+        "backend",
+        (default_lock if isinstance(default_lock, dict) else {}).get("backend", DEFAULT_LOCK_BACKEND),
+    ))
     idle = object_fields(data.get("idle", {}), {"screenOff"}, "idle")
     default_idle = defaults.get("idle")
     screen_off = screen_off_minutes(idle.get(
@@ -722,7 +749,7 @@ def validate_config(data, defaults=None, *, named_accents=None):
         modules[module_id] = dict(entry)
     return {"version": 1, "lang": lang, "theme": theme, "bar": bar, "updateChannel": update_channel,
             "panels": {"background": panel_background, "startMenuPosition": start_menu_position}, "font": font,
-            "layout": layout, "modules": modules, "idle": {"screenOff": screen_off}}
+            "layout": layout, "modules": modules, "idle": {"screenOff": screen_off}, "lock": {"backend": backend}}
 
 
 def atomic_json(path, data):
