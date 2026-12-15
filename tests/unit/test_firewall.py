@@ -1,5 +1,6 @@
 import ast
 import json
+import importlib.util
 import os
 from pathlib import Path
 import shutil
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -94,6 +96,30 @@ unused
   target: default
   services: ftp
 """
+
+
+class FirewallBridgeTests(unittest.TestCase):
+    def test_privileged_bridge_does_not_dispatch(self):
+        spec = importlib.util.spec_from_file_location("firewall_cli", ROOT / "shell/core/firewall_cli.py")
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        with patch.object(cli.os, "geteuid", return_value=0), patch.object(cli, "perform_action") as action, patch.object(cli, "read_status") as status:
+            self.assertEqual(cli.main(["set-enabled", "off"]), {
+                "ok": False, "messageKey": "firewall.root_unsupported",
+            })
+            self.assertFalse(cli.main(["status"])["ok"])
+            action.assert_not_called()
+            status.assert_not_called()
+
+    def test_firewall_view_translations_exist_in_both_languages(self):
+        import re
+        keys = set(re.findall(r'I18n.t\("(firewall\.[a-z_]+)"\s*[,)]',
+                              (ROOT / "shell/core/FirewallView.qml").read_text()))
+        keys.update("firewall.tab_" + name for name in ("rules", "zones", "connections", "logs"))
+        keys.update("firewall.summary_" + name for name in ("incoming", "outgoing"))
+        for language in ("es", "en"):
+            data = json.loads((ROOT / "i18n" / (language + ".json")).read_text())
+            self.assertFalse(keys - data.keys(), (language, keys - data.keys()))
 
 
 class FirewallValidationTests(unittest.TestCase):
@@ -395,6 +421,33 @@ class FirewallOptionalZoneTests(unittest.TestCase):
         self.assertTrue(privileged)
         for argv in privileged:
             self.assertFalse(any(arg.startswith("--zone=") for arg in argv), argv)
+
+    def test_every_firewalld_mutation_reads_back_actual_rules(self):
+        bins = {
+            "firewall_cmd": "/usr/bin/firewall-cmd", "ufw": "", "pkexec": "/usr/bin/pkexec",
+            "systemctl": "/usr/bin/systemctl", "systemd_run": "", "foot": "",
+        }
+        actions = (
+            ("add-port", ["443", "tcp", "work"]),
+            ("remove-port", ["8080/tcp", "work"]),
+            ("add-service", ["wireguard", "work"]),
+            ("remove-service", ["ssh", "work"]),
+            ("set-zone", ["public"]),
+            ("save-permanent", []),
+        )
+        for action, arguments in actions:
+            with self.subTest(action=action):
+                calls = []
+                result = fw.perform_action(action, arguments, binaries=bins,
+                                           runner=self._runner_with_calls(calls), no_new_privs=False)
+                self.assertTrue(result["ok"])
+                mutation = next(i for i, argv in enumerate(calls) if argv[0] == bins["pkexec"])
+                self.assertIn([bins["firewall_cmd"], "--list-all-zones"], calls[mutation + 1:])
+                self.assertTrue(result["rulesLoaded"])
+                self.assertFalse(any("--reload" in argv for argv in calls))
+                # The backend fixture still reports port 8080: even after removal,
+                # return that observed state instead of fabricating success state.
+                self.assertTrue(any(rule["target"] == "8080/tcp" for rule in result["rules"]))
 
     def test_perform_action_still_rejects_invalid_zone(self):
         bins = {
@@ -856,6 +909,11 @@ import qs.core
 ShellRoot {
     id: root
     FirewallService { id: svc }
+    FirewallService {
+        id: switchSvc
+        property var calls: []
+        function run(args, privileged) { calls = calls.concat([args]); return true; }
+    }
     QtObject {
         id: mockSvc
         property string backend: "ufw"
@@ -952,6 +1010,8 @@ ShellRoot {
             const allowInBtn = root.findBy(confirmView, item => item.objectName === "firewallPolicy_incoming_allow");
             const removeBtn = root.findBy(confirmView, item => item.objectName === "firewallRemoveRule");
 
+            confirmView.editorOpen = true;
+            confirmView.advancedOpen = true;
             // Disabling firewall requires confirmation.
             statusToggle.switchRequested();
             const disableArmed = confirmView.confirming && confirmCard.visible
@@ -999,13 +1059,17 @@ ShellRoot {
             const addPort = root.findBy(confirmView, item => item.objectName === "firewallAddPort");
             portField.edited("8000:8010");
             addPort.clicked();
-            const portAdded = addPort.visible
+            const portArmed = confirmView.confirming;
+            confirmBtn.clicked();
+            const portAdded = portArmed && addPort.visible
                 && JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1]) === '["addPort","8000:8010","tcp"]';
             const portKeptUntilSuccess = confirmView.portText === "8000:8010";
             confirmView.addMode = 1;
             const addService = root.findBy(confirmView, item => item.objectName === "firewallAddService");
             addService.clicked();
-            const serviceAdded = addService.visible
+            const serviceArmed = confirmView.confirming;
+            confirmBtn.clicked();
+            const serviceAdded = serviceArmed && addService.visible
                 && JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1]) === '["addService","ssh"]';
             mockSvc.active = false;
             const activate = root.findBy(confirmView, item => item.objectName === "firewallActivate");
@@ -1021,7 +1085,42 @@ ShellRoot {
             svc.applyResponse({ok: true, messageKey: "firewall.rule_added"});
             const successfulPortClearsField = view.portText === "";
 
+            switchSvc.backend = "firewalld";
+            switchSvc.available = true;
+            switchSvc.active = true;
+            switchSvc.canMutate = true;
+            switchSvc.rulesLoaded = true;
+            switchSvc.zone = "public";
+            switchSvc.zones = ["public", "home"];
+            switchSvc.ruleZones = ["public", "home"];
+            switchSvc.ruleZone = "public";
+            switchSvc.commonServices = [{id: "ssh", label: "SSH", port: "22/tcp"}];
+            switchSvc.rules = [{kind: "service", target: "ssh", zone: "home", removable: true}];
+            const scoped = !switchSvc.serviceRules[0].allowed;
+            switchSvc.toggleService("ssh");
+            const opened = JSON.stringify(switchSvc.calls[0]) === '["add-service","ssh","public"]';
+            const noOptimisticState = !switchSvc.serviceRules[0].allowed;
+            switchSvc.rules = [{kind: "port", target: "22/tcp", zone: "public", removable: true}];
+            switchSvc.toggleService("ssh");
+            const removed = JSON.stringify(switchSvc.calls[1]) === '["remove-port","22/tcp","public"]';
+            switchSvc.rules = [{kind: "service", target: "ssh", zone: "public", removable: false, system: true}];
+            const protectedRule = !switchSvc.toggleService("ssh") && switchSvc.calls.length === 2;
+            switchSvc.rulesLoaded = false;
+            const unloaded = !switchSvc.toggleService("ssh");
+            switchSvc.setZone("public;id");
+            const invalidZone = switchSvc.calls.length === 2;
+            mockSvc.active = true;
+            confirmView.currentTab = 1;
+            confirmView.armConfirmation({kind: "zone", zone: "home"});
+            const zoneArmed = confirmView.confirming && mockSvc.zone !== "home";
+            confirmBtn.clicked();
+            const zoneConfirmed = mockSvc.zone === "home";
+            const tabsExist = ["rules", "zones", "connections", "logs"].every(name =>
+                root.findBy(confirmView, item => item.objectName === "firewallTab_" + name));
+
             const checks = [
+                scoped, opened, noOptimisticState, removed, protectedRule, unloaded, invalidZone,
+                zoneArmed, zoneConfirmed, tabsExist,
                 svc.validPortInput("8080"),
                 svc.validPortInput("8000-8010"),
                 svc.validPortInput("8000:8010"),
