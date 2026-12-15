@@ -268,7 +268,7 @@ ShellRoot {
             const screen = screens.find(item => item.name === workspaceService.focusedOutput) || screens[0];
             if (moduleId === "thispc") {
                 panelHost.close();
-                Quickshell.execDetached(["/usr/bin/thunar", "computer:///"]);
+                sessionMaintenance.openComputer();
                 return;
             }
             if (moduleId === "task-manager") {
@@ -316,6 +316,12 @@ ShellRoot {
         id: sessionMaintenance
         probeOnStart: false
         offerMiseOnStart: root.loadedRevision !== "" && Boolean(Quickshell.env("SWAYSOCK"))
+        onLaunchFinished: (success, files) => {
+            if (!success)
+                Quickshell.execDetached(["/usr/bin/notify-send", "--",
+                    I18n.t(files ? "startmenu.this_pc" : "startmenu.task_manager"),
+                    I18n.t(files ? "startmenu.files_failed" : "startmenu.terminal_failed")]);
+        }
     }
 
     PackageWindow {

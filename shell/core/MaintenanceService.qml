@@ -44,8 +44,7 @@ Scope {
     }
 
     function openComputer(): void {
-        if (data.thunar)
-            launch(["/usr/bin/thunar", "computer:///"], true);
+        launch(["/usr/bin/thunar", "computer:///"], true);
     }
 
     function openTaskManager(): void {
