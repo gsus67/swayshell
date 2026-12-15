@@ -1,4 +1,6 @@
 {
+  "notifications.title": "Notificación",
+  "notifications.close": "Cerrar",
   "install.invalid_home": "HOME debe ser una ruta absoluta distinta de /.",
   "install.invalid_destination": "Destino no válido: {path}",
   "install.destination_outside_home": "Destino fuera de HOME: {path} -> {resolved}",

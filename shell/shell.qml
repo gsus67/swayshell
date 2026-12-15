@@ -24,6 +24,7 @@ ShellRoot {
     readonly property var services: ({clock: minuteClock, workspaces: workspaceService, windows: windowService,
                                       taskbar: taskbarLoader.item,
                                       audio: audioLoader.item, network: networkService,
+                                      notifications: notificationLoader.item,
                                       cpu: cpuLoader.item, memory: memoryLoader.item,
                                       gpu: gpuLoader.item, temperature: temperatureLoader.item,
                                       battery: batteryLoader.item, powerProfiles: powerProfilesLoader.item,
@@ -34,6 +35,12 @@ ShellRoot {
                                       firewall: firewallWindow, lock: sessionLockScreen, packages: packageWindow,
                                       exeSaves: exeSavesWindow})
     signal panelRequested(string moduleId, string output)
+
+    // Keep the shell usable when the optional notifications plugin is absent.
+    Loader {
+        id: notificationLoader
+        source: Qt.resolvedUrl("core/NotificationService.qml")
+    }
 
     // A missing optional PipeWire QML plugin must not prevent the shell loading.
     Loader {
