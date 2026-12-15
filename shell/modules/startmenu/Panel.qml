@@ -301,19 +301,23 @@ FocusScope {
                     ? Theme.plainText(entry.reason, Theme.menuTextLimit) : ""
             }))],
         autologin: [],
+        security: [
+            item("firewall", "startmenu.firewall", "firewall",
+                "Firewall Cortafuegos ufw firewalld Security Seguridad"),
+            item("disks", "startmenu.disks", "drive",
+                "Disks Particiones Discos Montar particiones unidades Security Seguridad", true),
+            item("autologin", "startmenu.autologin", "locked",
+                "Automatic login autologin Inicio de sesión automático SDDM Security Seguridad", true),
+            Object.assign(item("automount", "startmenu.automount", "drive",
+                "Automatic disk mount automount boot startup Montaje automático discos montar al arrancar Security Seguridad", true),
+                {targetPage: "disks"})
+        ],
         system: [
             item("task-manager", "startmenu.task_manager", "cpu", "Task Manager"),
             item("system-information", "startmenu.information", "about", "System Information Fastfetch"),
             item("cleanup", "startmenu.cleanup", "remove", "Cleanup", true),
-            item("disks", "startmenu.disks", "drive", "Disks Particiones Discos Montar particiones unidades", true),
-            item("autologin", "startmenu.autologin", "locked",
-                "Automatic login autologin Inicio de sesión automático SDDM", true),
-            Object.assign(item("automount", "startmenu.automount", "drive",
-                "Automatic disk mount automount boot startup Montaje automático discos montar al arrancar", true),
-                {targetPage: "disks"}),
             item("shortcuts", "startmenu.shortcuts", "keyboard", "Keyboard Shortcuts", true),
             item("defaults", "startmenu.defaults", "apps", "Default Applications", true),
-            item("firewall", "startmenu.firewall", "firewall", "Firewall Cortafuegos ufw firewalld"),
             Object.assign(item("ssh-server", "startmenu.ssh_server", "locked",
                 "SSH Server sshd openssh remote shell"), {
                 description: I18n.t("startmenu.ssh_menu_note"),
@@ -321,7 +325,8 @@ FocusScope {
                     : !maintenanceData.ssh?.installed ? I18n.t("startmenu.ssh_missing")
                     : maintenanceData.ssh.active ? I18n.t("startmenu.ssh_active") : I18n.t("startmenu.ssh_inactive")
             }),
-            item("exe-saves", "startmenu.game_exe_saves", "package", "EXE saves Proton")
+            item("exe-saves", "startmenu.game_exe_saves", "package", "EXE saves Proton"),
+            item("security", "security.title", "locked", "Security Seguridad", true)
         ],
         cleanup: cleanupData.rows.map(row => {
             const title = row.title ?? row.id;
@@ -510,7 +515,6 @@ FocusScope {
         return visibleEntries.length === 0 ? I18n.t("startmenu.no_results") : "";
     }
     property string page: "root"
-    property string autologinParent: "system"
     property string disksEntry: "disks"
     property string localMessage: ""
     property bool closing: false
@@ -844,7 +848,8 @@ FocusScope {
                 compatibility: "install", ai: "install",
                 development: "install",
                 shortcuts: "system", defaults: "system", cleanup: "system", "cleanup-cache": "cleanup",
-                disks: "system", autologin: autologinParent,
+                security: "system", firewall: "security", disks: "security",
+                autologin: "security", automount: "security",
                 "cleanup-choose": "cleanup-cache", "cleanup-others": "cleanup-choose"})[page] ?? "root";
         const origin = page === "disks" ? disksEntry : page;
         setPage(parent, pages[parent].findIndex(entry => entry.id === origin));
@@ -1051,8 +1056,6 @@ FocusScope {
                 close();
             }
         } else if (entry.submenu) {
-            if (entry.id === "autologin")
-                autologinParent = level;
             if (entry.id === "disks" || entry.id === "automount")
                 disksEntry = entry.id;
             if (entry.id === "wallpaper-color")

@@ -1,6 +1,6 @@
 # Discos y seguridad
 
-En Inicio → Sistema → Discos, cada unidad ofrece Abrir, Desmontar cuando está
+En Inicio → Sistema → Seguridad → Discos, cada unidad ofrece Abrir, Desmontar cuando está
 montada y activar o desactivar «Montar al arrancar». Abrir usa `udisksctl` y
 el agente de autorización de la sesión; después abre el punto de montaje
 obtenido de una nueva consulta a `lsblk`. Los errores se muestran en el panel.
@@ -17,7 +17,7 @@ el archivo preparado y el directorio creado, conservando directorios previos.
 Si falla la copia inicial, se informa del fallo sin intentar restaurar fstab.
 Si falla el montaje, restaura la copia. Solo retira entradas marcadas como propias; los sistemas Linux conservan sus permisos originales.
 
-Inicio → Seguridad y Ajustes → Seguridad ofrecen el inicio automático de SDDM.
+Inicio → Sistema → Seguridad → Inicio automático ofrece el inicio automático de SDDM.
 La opción propia está desactivada por defecto y requiere seleccionar una sesión,
 aceptar expresamente el riesgo y autorizar mediante Polkit. Cualquier persona
 con acceso físico podrá entrar en la sesión sin contraseña. Esto no desbloquea
