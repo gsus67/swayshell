@@ -91,7 +91,7 @@ Scope {
                             anchors.fill: parent
                         }
 
-                        Flickable {
+                        StableFlickable {
                             id: scroller
                             anchors.fill: parent
                             anchors.margins: Theme.spacing
@@ -106,6 +106,9 @@ Scope {
                                 id: firewallView
                                 width: scroller.width - scrollBar.gutterWidth
                                 firewall: overlay.firewall
+                                // Ligado a la ventana (no al marco) para no crear un ciclo con implicitHeight.
+                                // En pantallas bajas (720p) la lista de actividad no ocupa media ventana.
+                                activityMaxHeight: Math.min(320, Math.max(120, rootItem.height * 0.4))
                                 onConfirmingChanged: if (confirming) scroller.contentY = 0
                                 onCloseRequested: overlay.close()
                             }

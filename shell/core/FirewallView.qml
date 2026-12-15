@@ -10,7 +10,9 @@ Item {
 
     property int currentTab: 0
     property bool activityPending: false
+    property real activityMaxHeight: 320
     onCurrentTabChanged: {
+        activityList.contentY = 0;
         activityPending = currentTab >= 2;
         loadActivity();
     }
@@ -788,15 +790,15 @@ Item {
                     font { family: Theme.fontFamily; pixelSize: Theme.bodyFontSize }
                 }
                 Flickable {
+                    id: activityList
                     objectName: "firewallActivityList"
                     width: parent.width
-                    height: Math.min(320, activityRows.implicitHeight)
+                    height: Math.min(view.activityMaxHeight, activityRows.implicitHeight)
                     contentWidth: width
                     contentHeight: activityRows.implicitHeight
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
                     flickableDirection: Flickable.VerticalFlick
-                    onContentHeightChanged: contentY = 0
                     Column {
                         id: activityRows
                         objectName: "firewallActivityRows"
