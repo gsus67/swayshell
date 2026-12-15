@@ -60,7 +60,7 @@ def desktop_entry(script):
     return DESKTOP_MARKER + (
         'Type=Application\nName=Ejecutar con Proton\nName[en]=Run with Proton\n'
         f'Exec={open_command()} %f\nMimeType={";".join(MIME_TYPES)};\n'
-        'Terminal=false\nNoDisplay=false\nIcon=application-x-executable\nCategories=Game;\n'
+        'Terminal=false\nNoDisplay=true\nIcon=application-x-executable\nCategories=Game;\n'
     ).encode("utf-8")
 
 
@@ -153,12 +153,19 @@ def write_file(path, content, mode, *, replace):
             temporary.unlink(missing_ok=True)
 
 
+def opt_out_path(env):
+    return Path(env["XDG_CONFIG_HOME"]) / "swayshell/exe-handler-opt-out"
+
+
 def configure(enable, env, *, expected=None, preserve_other=False):
     directory = Path(env["XDG_CONFIG_HOME"])
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
+        opt_out = opt_out_path(env)
+        if enable and preserve_other and os.path.lexists(opt_out):
+            return
         script, desktop = paths()
         has_script = managed_file(script, SCRIPT_MARKER)
         has_desktop = managed_file(desktop, DESKTOP_MARKER)
@@ -199,7 +206,9 @@ def configure(enable, env, *, expected=None, preserve_other=False):
                 if desktop in created:
                     xdg(refresh, env)
                 raise
+            opt_out.unlink(missing_ok=True)
         else:
+            write_file(opt_out, b"", 0o600, replace=True)
             updated = update_defaults(previous)
             if updated != previous:
                 write_file(associations, updated, 0o600, replace=True)
@@ -218,7 +227,8 @@ def install():
     from exe_thumbnail import setup
 
     env = xdg_environment()
-    configure(True, env, expected=current_defaults(env), preserve_other=True)
+    if not os.path.lexists(opt_out_path(env)):
+        configure(True, env, expected=current_defaults(env), preserve_other=True)
     setup(True)
 
 
@@ -275,6 +285,8 @@ def notify_failure():
 
 
 def main(args):
+    if args == ["open"]:
+        return 0
     try:
         if args == ["install"]:
             install()

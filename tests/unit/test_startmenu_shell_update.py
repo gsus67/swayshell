@@ -128,6 +128,23 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertNotIn("raw-file-name.txt", output)
         self.assertTrue(all(char.isprintable() or char == "\n" for char in output))
 
+    def test_registration_failure_warns_without_reverting_update(self):
+        latest = self.newer_version()
+        run_cli = shell_update.run_cli
+
+        def fail_registration(cli, command, error):
+            if command[-1] == "install":
+                raise shell_update.UpdateError(error)
+            return run_cli(cli, command, error)
+
+        with patch.object(shell_update, "run_cli", side_effect=fail_registration), \
+                patch("sys.stderr", new=io.StringIO()) as warning:
+            status, output, _ = self.run_update("y")
+        self.assertEqual(status, 0, output)
+        self.assertIn("Could not register Proton", warning.getvalue())
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), latest)
+        self.assertEqual(self.actions.read_text(), "apply\nrestart\n")
+
     def test_change_list_drops_technical_prefixes_and_merge_subjects(self):
         self.add_commit(self.upstream, "one", "fix: arreglar el menú")
         self.add_commit(self.upstream, "two", "feat(submenu): añadir atajo")

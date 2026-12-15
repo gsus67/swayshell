@@ -25,6 +25,14 @@ class ExeHandlerTests(unittest.TestCase):
         self.enterContext(patch.object(Path, "home", return_value=self.root))
         self.notify = self.enterContext(patch.object(exe_handler, "notify_failure"))
 
+    def test_open_without_file_exits_silently(self):
+        with patch.object(exe_handler.subprocess, "run") as run, \
+                patch("builtins.print") as output:
+            self.assertEqual(exe_handler.main(["open"]), 0)
+        self.notify.assert_not_called()
+        run.assert_not_called()
+        output.assert_not_called()
+
     def test_mime_open_is_direct_uses_user_service_and_keeps_filename_as_one_argument(self):
         target = self.root / 'game $(touch nope) % & "test".EXE'
         target.touch()
@@ -105,10 +113,44 @@ class ExeHandlerTests(unittest.TestCase):
             handler = next(entry for entry in entries if entry["id"] == exe_handler.DESKTOP_ID)
             self.assertTrue(set(exe_handler.MIME_TYPES) <= set(handler["mime"]))
             self.assertFalse(handler["terminal"])
-            self.assertIn(exe_handler.DESKTOP_ID, {entry["id"] for entry in discover(self.env)})
+            self.assertNotIn(exe_handler.DESKTOP_ID, {entry["id"] for entry in discover(self.env)})
             exe_handler.configure(False, self.env)
         self.assertEqual(config.read_text(), previous)
         self.assertFalse(exe_handler.paths()[1].exists())
+
+    def test_opt_out_survives_install_until_explicitly_enabled(self):
+        defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
+
+        def xdg(args, env, *, required=False):
+            if args[0] == exe_handler.XDG_MIME:
+                (Path(env["XDG_CONFIG_HOME"]) / "mimeapps.list").write_text(
+                    "[Default Applications]\n" + "".join(
+                        f"{mime}={exe_handler.DESKTOP_ID};\n" for mime in args[3:]))
+            return ""
+
+        with patch.object(exe_handler, "xdg", side_effect=xdg), \
+                patch.object(exe_handler, "current_defaults", return_value=defaults) as query:
+            exe_handler.configure(True, self.env, expected=defaults)
+            exe_handler.configure(False, self.env)
+            marker = self.root / "config/swayshell/exe-handler-opt-out"
+            self.assertTrue(marker.is_file())
+            self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(marker.parent.stat().st_mode & 0o777, 0o700)
+            query.reset_mock()
+            for _ in range(2):
+                exe_handler.install()
+                self.assertFalse(exe_handler.registered())
+                self.assertTrue(marker.exists())
+                self.assertNotIn(exe_handler.DESKTOP_ID, (self.root / "config/mimeapps.list").read_text())
+            query.assert_not_called()
+            # Also cover opting out while an installer was waiting for the lock.
+            exe_handler.configure(True, self.env, expected=defaults, preserve_other=True)
+            self.assertFalse(exe_handler.registered())
+            exe_handler.configure(True, self.env, expected=defaults)
+            self.assertFalse(marker.exists())
+            self.assertTrue(exe_handler.registered())
+            exe_handler.install()
+            self.assertTrue(exe_handler.registered())
 
     def test_game_shortcut_exposes_embedded_icon_and_window_class_to_existing_catalog(self):
         target = self.root / 'game $test % "quoted".exe'
