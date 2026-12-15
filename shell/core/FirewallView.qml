@@ -43,6 +43,8 @@ Item {
     readonly property bool canConfirmPending: {
         if (!confirming || !canMutateNow)
             return false;
+        if (pendingConfirmation.permanent && firewall.canSavePermanent === false)
+            return false;
         if (pendingConfirmation.kind === "save-permanent")
             return Boolean(firewall && firewall.backend === "firewalld" && firewall.active
                 && firewall.canSavePermanent !== false);
@@ -174,7 +176,7 @@ Item {
     function armConfirmation(action: var): void {
         if (!readyToMutate || !action)
             return;
-        pendingConfirmation = action;
+        pendingConfirmation = Object.assign({permanent: false}, action);
     }
 
     function cancelConfirmation(): void {
@@ -193,15 +195,15 @@ Item {
         else if (action.kind === "policy")
             firewall.setPolicy(action.direction, action.policy);
         else if (action.kind === "remove")
-            firewall.removeRule(action.rule);
+            firewall.removeRule(action.rule, action.permanent);
         else if (action.kind === "zone")
             firewall.setZone(action.zone);
         else if (action.kind === "port")
-            firewall.addPort(action.port, action.protocol);
+            firewall.addPort(action.port, action.protocol, action.permanent);
         else if (action.kind === "service")
-            firewall.addService(action.service);
+            firewall.addService(action.service, action.permanent);
         else if (action.kind === "toggle")
-            firewall.toggleService(action.service, action.allowed);
+            firewall.toggleService(action.service, action.allowed, action.permanent);
     }
 
     component Card: Rectangle {
@@ -496,6 +498,24 @@ Item {
                         color: Theme.text
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.bodyFontSize
+                    }
+                }
+
+                Flow {
+                    width: parent.width
+                    spacing: Theme.menuRowSpacing
+                    visible: Boolean(view.firewall && view.firewall.backend === "firewalld"
+                        && view.pendingConfirmation && ["port", "service", "toggle", "remove"].includes(view.pendingConfirmation.kind))
+                    Repeater {
+                        model: ["firewall.until_restart", "firewall.per_rule_permanent"]
+                        IconButton {
+                            required property string modelData
+                            required property int index
+                            label: I18n.t(modelData)
+                            highlighted: Boolean(view.pendingConfirmation && view.pendingConfirmation.permanent) === (index === 1)
+                            interactive: view.canMutateNow && (index === 0 || view.firewall.canSavePermanent !== false)
+                            onClicked: if (interactive) view.pendingConfirmation = Object.assign({}, view.pendingConfirmation, {permanent: index === 1})
+                        }
                     }
                 }
 
@@ -1017,6 +1037,17 @@ Item {
                     }
                 }
 
+                Text {
+                    width: parent.width
+                    visible: Boolean(view.firewall && view.firewall.backend === "firewalld")
+                    text: I18n.t(view.firewall && view.firewall.permanentLoaded ? "firewall.persistence_hint" : "firewall.permanent_unavailable")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                }
+
                 IconButton {
                     visible: Boolean(view.firewall && view.firewall.backend === "firewalld" && view.firewall.active)
                     icon: Icons.glyph("apply")
@@ -1125,7 +1156,7 @@ Item {
 
                 Text {
                     width: parent.width
-                    visible: Boolean(view.firewall && view.firewall.rulesLoaded && view.firewall.rules.length === 0)
+                    visible: Boolean(view.firewall && view.firewall.rulesLoaded && (view.firewall.displayRules || view.firewall.rules).length === 0)
                     text: I18n.t("firewall.no_rules")
                     textFormat: Text.PlainText
                     color: Theme.muted
@@ -1134,7 +1165,7 @@ Item {
                 }
 
                 Repeater {
-                    model: view.firewall ? view.firewall.rules : []
+                    model: view.firewall ? (view.firewall.displayRules || view.firewall.rules) : []
 
                     Rectangle {
                         id: ruleCard
@@ -1193,6 +1224,12 @@ Item {
                                     visible: text !== ""
                                     text: {
                                         const parts = [];
+                                        if (ruleCard.modelData.permanent === false)
+                                            parts.push(I18n.t("firewall.runtime_only"));
+                                        else if (ruleCard.modelData.runtime === false)
+                                            parts.push(I18n.t("firewall.permanent_only"));
+                                        else if (ruleCard.modelData.permanent === true)
+                                            parts.push(I18n.t("firewall.runtime_and_permanent"));
                                         if (ruleCard.modelData.system)
                                             parts.push(I18n.t("firewall.system_rule"));
                                         else if (!ruleCard.modelData.removable)

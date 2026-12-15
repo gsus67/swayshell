@@ -1347,5 +1347,14 @@
   "firewall.advanced_rules": "Todas las reglas y detalles",
   "firewall.confirm_zone": "¿Cambiar la zona predeterminada a {zone}? Puede cambiar el acceso a la red.",
   "firewall.confirm_open": "¿Permitir acceso entrante a {rule}? Comprueba que confías en esta red.",
-  "firewall.root_unsupported": "Abre esta interfaz como usuario normal."
+  "firewall.root_unsupported": "Abre esta interfaz como usuario normal.",
+  "firewall.until_restart": "Hasta reiniciar",
+  "firewall.per_rule_permanent": "Permanente",
+  "firewall.runtime_only": "Solo runtime (temporal)",
+  "firewall.permanent_only": "Solo permanente (no activa)",
+  "firewall.runtime_and_permanent": "Runtime y permanente",
+  "firewall.persistence_hint": "Las reglas avanzadas muestran diferencias entre runtime y la configuración permanente. Elige la duración al confirmar cada cambio.",
+  "firewall.permanent_unavailable": "No se pudo leer la configuración permanente; se desconoce la persistencia de las reglas.",
+  "firewall.rule_partial": "Solo se aplicó parte del cambio: runtime y la configuración permanente difieren. Revisa las reglas reales antes de reintentar.",
+  "firewall.rule_uncertain": "No se pudo confirmar el cambio en runtime y en la configuración permanente. Revisa las reglas reales antes de reintentar."
 }

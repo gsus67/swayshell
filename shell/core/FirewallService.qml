@@ -21,6 +21,9 @@ Scope {
     property string incoming: ""
     property string outgoing: ""
     property var rules: []
+    property var permanentRules: []
+    property bool permanentLoaded: false
+    readonly property var displayRules: rules.concat(permanentRules.filter(rule => !rule.runtime))
     property var connections: []
     property var logs: []
     property bool connectionsTruncated: false
@@ -93,13 +96,13 @@ Scope {
                 || matches.length === 1 && matches[0].removable && !matches[0].system)};
     })
 
-    function toggleService(serviceId: string, allowed: bool): bool {
+    function toggleService(serviceId: string, allowed: bool, permanent: bool): bool {
         const item = serviceRules.find(entry => entry.id === serviceId);
         if (!item || !item.editable || !active || !canMutate)
             return false;
         if (item.allowed === allowed)
             return true;
-        return allowed ? addService(serviceId) : removeRule(item.rule);
+        return allowed ? addService(serviceId, permanent) : removeRule(item.rule, permanent);
     }
 
     function run(args: var, privileged: bool): bool {
@@ -115,7 +118,7 @@ Scope {
         resetActivity("");
         authRetry = [];
         starting = true;
-        deadline.interval = privileged ? 75000 : 30000;
+        deadline.interval = args.includes("--permanent") ? 160000 : privileged ? 75000 : 30000;
         deadline.restart();
         process.command = ["/usr/bin/python3", "-B", helper, ...args];
         process.running = true;
@@ -149,7 +152,7 @@ Scope {
             run(["set-policy", direction, policy], true);
     }
 
-    function addPort(portValue: string, protocol: string): bool {
+    function addPort(portValue: string, protocol: string, permanent: bool): bool {
         if (!active || !canMutate)
             return false;
         const trimmed = (portValue || "").trim();
@@ -161,24 +164,28 @@ Scope {
         const args = ["add-port", trimmed, protocol];
         if (backend === "firewalld" && (ruleZone || zone))
             args.push(ruleZone || zone);
+        if (backend === "firewalld")
+            args.push(permanent ? "--permanent" : "--runtime");
         return run(args, true);
     }
 
-    function addService(serviceId: string): bool {
+    function addService(serviceId: string, permanent: bool): bool {
         if (!active || !canMutate || !commonServices.some(item => item.id === serviceId))
             return false;
         const args = ["add-service", serviceId];
         if (backend === "firewalld" && (ruleZone || zone))
             args.push(ruleZone || zone);
+        if (backend === "firewalld")
+            args.push(permanent ? "--permanent" : "--runtime");
         return run(args, true);
     }
 
-    function removeRule(rule: var): bool {
+    function removeRule(rule: var, permanent: bool): bool {
         if (!active || !canMutate || !rule || !rule.removable || rule.system)
             return false;
         if (backend === "firewalld") {
             if (["service", "port"].includes(rule.kind) && rule.zone)
-                return run(["remove-" + rule.kind, rule.target, rule.zone], true);
+                return run(["remove-" + rule.kind, rule.target, rule.zone, permanent ? "--permanent" : "--runtime"], true);
             return false;
         }
         if (backend === "ufw") {
@@ -276,6 +283,8 @@ Scope {
         if (typeof data.canOpenTerminal === "boolean")
             canOpenTerminal = data.canOpenTerminal;
 
+        permanentRules = Array.isArray(data.permanentRules) ? data.permanentRules : [];
+        permanentLoaded = data.permanentLoaded === true;
         if (Array.isArray(data.rules))
             rules = data.rules;
         if (typeof data.rulesLoaded === "boolean")
