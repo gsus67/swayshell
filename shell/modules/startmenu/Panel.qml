@@ -246,7 +246,7 @@ FocusScope {
             item("remove-gaming", "startmenu.gaming", "gamepad", "Gaming Games", true),
             item("remove-compatibility", "startmenu.compatibility", "run-exe", "Compatibility", true),
             item("remove-ai", "startmenu.ai", "robot", "AI", true),
-            item("remove-tools", "startmenu.tools", "tools", "Tools Herramientas", true),
+            ...(removals.localsend || removals.bitwarden ? [item("remove-tools", "startmenu.tools", "tools", "Tools Herramientas", true)] : []),
             ...(removals.mise ? [item("remove-development", "startmenu.development", "setup", "Development", true)] : []),
             item("remove-modules", "settings.modules", "module-toggle", "Modules", true)
         ],
