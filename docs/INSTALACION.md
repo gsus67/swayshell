@@ -102,6 +102,16 @@ navegador compatible), Flatpak, btop, BlueZ, luz nocturna (`gammastep` si faltan
 `wlsunset` y `gammastep`), fastfetch, fzf, el grupo Thunar, GVfs y Papirus-Dark,
 y las aplicaciones predeterminadas Mousepad, imv y mpv.
 
+El grupo de Thunar ofrece además tres complementos opcionales con la misma
+confirmación: `tumbler` (miniaturas de las carpetas), `thunar-archive-plugin`
+(comprimir y extraer archivos desde el gestor) y `gvfs-smb` (carpetas de red y
+NAS). Los nombres de paquete coinciden en las dos distribuciones soportadas y
+ninguno se instala sin confirmación: solo se añaden a la transacción del grupo
+cuando faltan. La instalación no personaliza Thunar; para añadir la acción
+personalizada «Abrir terminal aquí» basta con crear `~/.config/Thunar/uca.xml`
+con el comando `foot -D %f`, y ese archivo no lo toca ni lo genera el
+instalador.
+
 También ofrece, en grupos con su propia confirmación, las herramientas que
 el shell ejecuta para que cada función esté disponible (los nombres de paquete
 son los de Fedora y Arch):

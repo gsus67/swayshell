@@ -1442,6 +1442,14 @@ class InstallTests(unittest.TestCase):
                 with self.subTest(tool=tool, package=package):
                     self.assertEqual(package_map.get(tool), package)
 
+    def test_thunar_optional_packages_have_the_same_name_on_both_distributions(self):
+        expected = {"tumbler": "tumbler", "thunar-archive-plugin": "thunar-archive-plugin",
+                    "gvfs-smb": "gvfs-smb"}
+        for package_map in self.package_maps():
+            for key, package in expected.items():
+                with self.subTest(package=key):
+                    self.assertEqual(package_map.get(key), package)
+
     def test_missing_shell_tools_are_listed_without_a_command_in_dry_run(self):
         for name in ("bash", "python3", "dirname"):
             (self.tools / name).symlink_to(shutil.which(name))
