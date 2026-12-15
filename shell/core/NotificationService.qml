@@ -52,9 +52,8 @@ Scope {
                     function onUrgencyChanged() { lifetime.restartExpiry(); }
                 }
                 function restartExpiry(): void {
-                    expiry.stop();
                     if (!critical && modelData.expireTimeout !== 0)
-                        expiry.start();
+                        expiry.restart();
                 }
             }
         }
