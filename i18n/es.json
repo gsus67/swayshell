@@ -382,6 +382,7 @@
   "install.optional_brightness": "Habilita los controles de brillo de pantalla.",
   "install.optional_audio": "Habilita el volumen, los dispositivos y los niveles de audio.",
   "install.optional_privileges": "Necesario para autorizar acciones administrativas como el cortafuegos y las reglas de dispositivos.",
+  "install.optional_screenshots": "Habilita capturas de pantalla completa y de regiones.",
   "install.optional_lock": "Habilita la pantalla de bloqueo y el bloqueo por inactividad.",
   "install.optional_notifications": "Habilita las notificaciones de escritorio de las tareas de mantenimiento.",
   "install.optional_desktop_integration": "Permite registrar aplicaciones predeterminadas, lanzar aplicaciones, ajustar la apariencia y gestionar programas de Windows.",
