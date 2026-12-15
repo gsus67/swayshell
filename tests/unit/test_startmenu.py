@@ -190,6 +190,24 @@ class ProportionTests(unittest.TestCase):
                 self.assertLess(len(messages["startmenu.ssh_menu_note"]),
                                 len(messages["startmenu.ssh_warning"]))
 
+    def test_security_is_not_a_first_level_category_and_system_houses_its_entries(self):
+        panel_source = (MODULE / "Panel.qml").read_text(encoding="utf-8")
+        categories = panel_source[panel_source.index("readonly property var categories:"):
+                                 panel_source.index("readonly property var powerActions:")]
+        self.assertNotIn('item("security"', categories)
+        self.assertNotIn('item("security"', panel_source)
+        self.assertNotIn("security: [", panel_source)
+        self.assertNotIn('autologinParent: "security"', panel_source)
+        system = panel_source[panel_source.index("        system: ["):
+                              panel_source.index("        cleanup: cleanupData")]
+        for entry in ('item("autologin"', 'item("disks"', 'item("firewall"'):
+            with self.subTest(entry=entry):
+                self.assertIn(entry, system)
+        self.assertIn('active: panel.page === "autologin"', panel_source)
+        self.assertIn("sourceComponent: SecurityPage {}", panel_source)
+        self.assertIn('autologinParent = level', panel_source)
+        self.assertIn("autologin: autologinParent", panel_source)
+
 
 class LaunchTests(unittest.TestCase):
     launcher = runpy.run_path(str(MODULE / "launch.py"))
@@ -994,19 +1012,21 @@ ShellRoot {
                 phase++;
             } else if (phase === 1 && host.isOpen && panel.pages.apps.length === 4 && panel.pages.modules.length) {
                 root.require(panel.categories.map(entry => entry.id).join(",") ===
-                    "apps,install,remove,gaming,update,appearance,modules,system,energy,security", "wrong Spanish root order");
-                root.require(panel.pages.security.map(entry => entry.id).join(",") === "autologin,firewall",
-                    "Security must include automatic login and Firewall");
-                for (const parent of ["system", "security"]) {
-                    panel.setPage(parent);
-                    panel.activate(panel.pages[parent].find(entry => entry.id === "autologin"));
-                    root.require(panel.page === "autologin" && panel.autologinParent === parent,
-                        "Automatic login must use the shared page from " + parent);
-                    panel.back();
-                    root.require(panel.page === parent
-                        && panel.visibleEntries[root.findButton(panel, "menuList", "objectName").currentIndex]?.id === "autologin",
-                        "Automatic login returned to the wrong parent or row");
-                }
+                    "apps,install,remove,gaming,update,appearance,modules,system,energy", "wrong Spanish root order");
+                root.require(!panel.categories.some(entry => entry.id === "security") && !("security" in panel.pages),
+                    "Security must not be a first-level category");
+                root.require(panel.pages.system.some(entry => entry.id === "autologin")
+                    && panel.pages.system.some(entry => entry.id === "disks")
+                    && panel.pages.system.some(entry => entry.id === "firewall"),
+                    "System must include automatic login, Disks and Firewall");
+                panel.setPage("system");
+                panel.activate(panel.pages.system.find(entry => entry.id === "autologin"));
+                root.require(panel.page === "autologin" && panel.autologinParent === "system",
+                    "Automatic login must use the shared page from System");
+                panel.back();
+                root.require(panel.page === "system"
+                    && panel.visibleEntries[root.findButton(panel, "menuList", "objectName").currentIndex]?.id === "autologin",
+                    "Automatic login returned to the wrong parent or row");
                 panel.setPage("system");
                 panel.activate(panel.pages.system.find(entry => entry.id === "automount"));
                 root.require(panel.page === "disks", "Automatic mounting must open the existing Disks page");
@@ -1022,13 +1042,15 @@ ShellRoot {
                         ["system", "automatic login", "autologin"],
                         ["system", "montaje automático", "automount"],
                         ["system", "automatic disk mount", "automount"],
-                        ["security", "cortafuegos", "firewall"],
-                        ["security", "firewall", "firewall"]
+                        ["system", "cortafuegos", "firewall"],
+                        ["system", "firewall", "firewall"]
                     ]) {
                         panel.setPage(parent);
                         panel.searchField.text = query;
                         root.require(panel.matches.some(entry => entry.id === id),
                             "Missing bilingual shortcut search: " + language + " " + query);
+                        root.require(panel.matches.filter(entry => entry.id === id).length === 1,
+                            "Duplicate search results for the same function: " + language + " " + query);
                     }
                 }
                 I18n.language = "es";
@@ -1314,7 +1336,7 @@ ShellRoot {
                        && panel.currentChoice("bar-position") === "left") {
                 root.require(panel.page === "root", "reopening did not reset navigation");
                 root.require(panel.categories.map(entry => entry.id).join(",") ===
-                    "apps,install,remove,gaming,update,appearance,modules,system,energy,security", "wrong English root order");
+                    "apps,install,remove,gaming,update,appearance,modules,system,energy", "wrong English root order");
                 root.require(power.hibernateChecks === 2 && panel.powerActions.some(entry => entry.id === "hibernate"),
                     "reopening did not refresh or expose supported hibernation");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance"));

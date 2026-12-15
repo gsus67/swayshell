@@ -77,8 +77,7 @@ FocusScope {
         item("appearance", "startmenu.appearance", "appearance", "Appearance", true, 5),
         item("modules", "settings.modules", "setup", "Modules", true, 6),
         item("system", "startmenu.system", "system", "System", true, 7),
-        item("energy", "module.power.name", "energy", "Power Energy", true, 8),
-        item("security", "security.title", "locked", "Security Seguridad", true, 9)
+        item("energy", "module.power.name", "energy", "Power Energy", true, 8)
     ].sort((a, b) => a.order - b.order)
     readonly property var powerActions: [
         item("lock", "power.lock", "locked", "Lock"),
@@ -301,11 +300,6 @@ FocusScope {
                 reason: ["missing", "error"].includes(entry.status)
                     ? Theme.plainText(entry.reason, Theme.menuTextLimit) : ""
             }))],
-        security: [
-            item("autologin", "startmenu.autologin", "locked",
-                "Automatic login autologin Inicio de sesión automático SDDM", true),
-            item("firewall", "startmenu.firewall", "firewall", "Firewall Cortafuegos ufw firewalld")
-        ],
         autologin: [],
         system: [
             item("task-manager", "startmenu.task_manager", "cpu", "Task Manager"),
@@ -516,7 +510,7 @@ FocusScope {
         return visibleEntries.length === 0 ? I18n.t("startmenu.no_results") : "";
     }
     property string page: "root"
-    property string autologinParent: "security"
+    property string autologinParent: "system"
     property string disksEntry: "disks"
     property string localMessage: ""
     property bool closing: false
