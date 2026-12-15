@@ -256,6 +256,41 @@ class InstallTests(unittest.TestCase):
         for package_map in maps:
             self.assertEqual(package_map.get("fuzzel"), "fuzzel")
 
+    def test_portal_config_is_seeded_privately_and_preserves_user_changes(self):
+        previous_umask = os.umask(0o022)
+        try:
+            result = self.install("--yes", "--no-reload")
+        finally:
+            os.umask(previous_umask)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        path = self.config_home / "xdg-desktop-portal/sway-portals.conf"
+        self.assertEqual(path.read_bytes(), (ROOT / "config/sway-portals.conf").read_bytes())
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
+        path.write_text("[preferred]\ndefault=gtk\n")
+        result = self.install("--yes", "--no-reload")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(path.read_text(), "[preferred]\ndefault=gtk\n")
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(path.read_text(), "[preferred]\ndefault=gtk\n")
+
+    def test_portal_config_preserves_dangling_user_symlink(self):
+        path = self.config_home / "xdg-desktop-portal/sway-portals.conf"
+        path.parent.mkdir(parents=True)
+        target = self.home / "custom-portals.conf"
+        path.symlink_to(target)
+        result = self.install("--yes", "--no-reload")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(path.is_symlink())
+        self.assertEqual(path.readlink(), target)
+        self.assertFalse(target.exists())
+
+    def test_portal_config_dry_run_does_not_create_directory(self):
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.config_home / "xdg-desktop-portal").exists())
+
     def write_sway_config(self, content):
         self.sway_config.parent.mkdir(parents=True, exist_ok=True)
         self.sway_config.write_bytes(content)
