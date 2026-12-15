@@ -129,6 +129,23 @@ son los de Fedora y Arch):
 | Bloqueo | `swaylock`, `swayidle`, `procps-ng` | Pantalla de bloqueo |
 | Escritorio | `libnotify`, `glib2`, `desktop-file-utils` | Notificaciones y lanzamiento de aplicaciones |
 
+### Backend de bloqueo
+
+En `${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/config.json`, `lock.backend`
+acepta `"swaylock"` (primario y predeterminado) o `"quickshell"` (nativo):
+
+```json
+{"lock": {"backend": "swaylock"}}
+```
+
+Aplica el cambio con `swayshellctl apply`. `swayshellctl lock` usa swaylock
+con `pgrep`, `systemd-run` y el entorno de sesión (`WAYLAND_DISPLAY` y
+`SWAYSOCK`). Si falta alguno de esos requisitos, intenta el bloqueo nativo
+si está disponible. Con `"quickshell"`, intenta primero el nativo y recurre a
+swaylock si no confirma el bloqueo. El nativo requiere una instancia de
+Quickshell con `WlSessionLock` y, para autenticar, `systemd-run` y `unix_chkpwd`
+(cuentas locales `pam_unix`). Consulta [Energía](STARTMENU.md#energía).
+
 El instalador no activa ni inicia servicios del sistema (NetworkManager,
 firewalld, fwupd, power-profiles-daemon): solo instala los paquetes. Si un
 paquete no se instala, las funciones que lo necesitan quedan deshabilitadas y

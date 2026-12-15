@@ -222,19 +222,26 @@ Energía ofrece Bloquear, Suspender, Hibernar, Cerrar sesión, Reiniciar y
 Apagar. El menú consulta `CanHibernate` de logind cada vez que se abre.
 Hibernar permanece visible. Si logind no lo permite, selecciona la fila
 atenuada para ver qué revisar. Cada control queda deshabilitado si falta su herramienta.
-**Bloquear** activa la pantalla de bloqueo nativa de swayshell en Quickshell
-(`WlSessionLock` mediante el protocolo `ext-session-lock`): muestra en cada
-pantalla el fondo actual desenfocado y ligeramente oscurecido, con una única caja
-centrada del tema para escribir la contraseña en la pantalla activa. El shell
-conserva `NoNewPrivileges=yes`; la clave se verifica en un ayudante aparte de una
-unidad transitoria del gestor de usuario (`systemd-run` + `unix_chkpwd`, solo
-cuentas locales `pam_unix`), enviando la contraseña únicamente por `stdin` y
-aplicando una pausa de 2 segundos tras cada intento fallido. También puede
-invocarse por IPC mediante `swayshellctl lock` o
-`quickshell ipc -p …/shell/shell.qml call swayshell lock`; `swayshellctl lock`
-verifica `isLocked` tras un breve retardo y, si el shell no está disponible o Sway
-rechaza `WlSessionLock`, recurre a `swaylock -f` en una unidad transitoria de
-systemd de usuario (usando `pgrep` para detectar si ya está activo). Si el shell
+**Bloquear** usa `swaylock -f` como backend primario y predeterminado, en una
+unidad transitoria de systemd de usuario (`systemd-run`), con `pgrep` para
+comprobar si ya está activo. `lock.backend` en `config.json` permite elegir
+`"swaylock"` (predeterminado) o `"quickshell"` (bloqueo nativo). Si faltan
+herramientas o el entorno de sesión requerido por swaylock, se intenta el
+bloqueo nativo si está disponible.
+
+El bloqueo nativo de Quickshell (`WlSessionLock` mediante `ext-session-lock`)
+es una opción explícita y un respaldo: muestra en cada pantalla el fondo
+actual desenfocado y ligeramente oscurecido, con una única caja centrada del
+tema para escribir la contraseña en la pantalla activa. El shell conserva
+`NoNewPrivileges=yes`; la clave se verifica en un ayudante aparte de una unidad
+transitoria del gestor de usuario (`systemd-run` + `unix_chkpwd`, solo cuentas
+locales `pam_unix`), enviando la contraseña únicamente por `stdin` y aplicando
+una pausa de 2 segundos tras cada intento fallido. `swayshellctl lock` respeta
+`lock.backend`; con el nativo verifica `isLocked` tras un breve retardo y, si el
+shell no está disponible o Sway rechaza `WlSessionLock`, recurre a swaylock si
+están disponibles sus requisitos. La llamada directa
+`quickshell ipc -p …/shell/shell.qml call swayshell lock` activa el nativo.
+Si el shell
 cae o se reinicia mientras la sesión está bloqueada, Sway mantiene el bloqueo y el
 nuevo shell detecta el marcador de sesión en `$XDG_RUNTIME_DIR` para volver a
 mostrarlo automáticamente (y, si el servicio está detenido, puedes ejecutar
