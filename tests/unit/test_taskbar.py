@@ -19,6 +19,35 @@ QS = shutil.which("quickshell") or shutil.which("qs")
 
 
 class TaskbarTests(unittest.TestCase):
+    def test_new_window_reports_missing_desktop_bindings(self):
+        launcher = runpy.run_path(str(ROOT / "shell/modules/startmenu/launch.py"))
+        with patch.dict(sys.modules, {"gi.repository": None}), patch("sys.stderr") as stderr:
+            self.assertEqual(launcher["new_window"]("/apps/editor.desktop"), 1)
+        self.assertIn("desktop bindings are unavailable", "".join(
+            call.args[0] for call in stderr.write.call_args_list))
+
+    def test_launch_argument_dispatch(self):
+        launcher = runpy.run_path(str(ROOT / "shell/modules/startmenu/launch.py"))
+        dispatch = launcher["dispatch"]
+        path = "/apps/editor.desktop"
+        with patch.dict(dispatch.__globals__, main=Mock(return_value=7), new_window=Mock(return_value=8)):
+            main = dispatch.__globals__["main"]
+            window = dispatch.__globals__["new_window"]
+            self.assertEqual(dispatch([path]), 7)
+            main.assert_called_once_with(path, False)
+            self.assertEqual(dispatch([path, "--new-window"]), 7)
+            main.assert_called_with(path, True)
+            self.assertEqual(dispatch([path, "--window-action"]), 8)
+            window.assert_called_once_with(path)
+            main.reset_mock()
+            window.reset_mock()
+            for argv in ([], [path, "--unknown"], [path, "--new-window", "extra"]):
+                with self.subTest(argv=argv), patch("sys.stderr") as stderr:
+                    self.assertEqual(dispatch(argv), 1)
+                    self.assertTrue(stderr.write.called)
+            main.assert_not_called()
+            window.assert_not_called()
+
     def test_new_window_uses_desktop_action_or_default_launch(self):
         launcher = runpy.run_path(str(ROOT / "shell/modules/startmenu/launch.py"))
         from gi.repository import GioUnix

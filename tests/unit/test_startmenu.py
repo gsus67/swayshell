@@ -1266,7 +1266,7 @@ ShellRoot {
                     "Bar,Panels,Theme,Fonts,Wallpapers", "Appearance sections are out of order");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance-bar"));
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "tasks,style,bgmode,bar-position,menu-position",
+                    "tasks,taskbar-grouping,style,bgmode,bar-position,menu-position",
                     "Unexpected Bar entries: " + panel.menuEntries.map(entry => entry.id).join(","));
                 root.require(panel.menuEntries.find(entry => entry.id === "bar-position")?.label === "Bar position"
                     && panel.menuEntries.find(entry => entry.id === "menu-position")?.label === "Menu position",

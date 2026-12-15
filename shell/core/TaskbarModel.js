@@ -1,4 +1,6 @@
 // Sway snapshots use container IDs, including floating and XWayland windows.
+var TREE_OUTPUT_LIMIT = 4 * 1024 * 1024;
+
 function windows(tree) {
     if (tree?.type !== "root") return null;
     const result = [];

@@ -163,8 +163,10 @@ aplicaciones abiertas recientemente y completan el espacio con el catálogo.
 Escape conserva su función de cancelar, borrar, volver o cerrar; Tab recorre
 controles y las flechas y Enter permiten seleccionarlos y activarlos. El avatar
 abre Sistema. Los anclados y recientes se guardan como identificadores del catálogo
-en `${XDG_STATE_HOME:-~/.local/state}/swayshell/startmenu/applications.json`, con
-archivo privado y escritura atómica. Cambiar de tema restaura la vista habitual
+en `${XDG_CONFIG_HOME:-~/.config}/swayshell/startmenu/applications.json`, con
+archivo privado y escritura atómica. Si falta, se lee la ruta anterior bajo
+`${XDG_STATE_HOME:-~/.local/state}` y la siguiente modificación guarda los datos
+en la ruta de configuración. Cambiar de tema restaura la vista habitual
 sin reiniciar ni perder los anclados.
 
 El orden es ascendente. Se permiten órdenes iguales: se desempata por el
