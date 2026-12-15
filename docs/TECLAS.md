@@ -1,0 +1,29 @@
+# Teclas multimedia y capturas
+
+La configuración base de Sway incluye estos atajos:
+
+| Tecla | Acción |
+| --- | --- |
+| Subir/bajar volumen | Pasos de 5 %, máximo 100 % |
+| Silenciar audio/micrófono | Alterna el silencio del dispositivo predeterminado |
+| Subir/bajar brillo | Pasos de 5 % con brightnessctl, si está disponible |
+| Reproducir / pausa / siguiente / anterior | Control MPRIS mediante busctl |
+| Print | Captura la pantalla completa con grim |
+| Shift+Print | Selecciona una región con slurp y la captura con grim |
+
+Volumen, brillo y multimedia funcionan también con la sesión bloqueada.
+Volumen y brillo repiten al mantener la tecla: Sway activa la repetición por
+defecto y ofrece `--no-repeat` para desactivarla; no admite `--repeat`.
+Los controles usan el estado de audio y brillo que ya consulta el shell,
+sin añadir otro OSD. Reproducir alterna reproducción/pausa; pausa solo pausa.
+Con varios reproductores se controla el primero listado por busctl.
+
+Las capturas solo funcionan con la sesión desbloqueada. Se guardan en
+`~/Pictures/Screenshots/swayshell-<fecha>-<identificador>.png`, con permisos
+privados, y se notifica la ruta después de guardarlas. Cancelar la selección
+no crea una captura. No se copian al portapapeles.
+El instalador ofrece grim y slurp como paquetes opcionales; si faltan,
+el atajo correspondiente no hace nada.
+
+Ctrl+Print (ventana enfocada) se omite porque jq no es una dependencia del
+instalador. No se añade playerctl: multimedia usa el bus de sesión existente.

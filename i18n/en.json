@@ -382,6 +382,7 @@
   "install.optional_brightness": "Enables screen brightness controls.",
   "install.optional_audio": "Enables volume, devices and audio levels.",
   "install.optional_privileges": "Needed to authorize administrative actions such as firewall changes and device rules.",
+  "install.optional_screenshots": "Enables full-screen and region screenshots.",
   "install.optional_lock": "Enables the lock screen and idle locking.",
   "install.optional_notifications": "Enables desktop notifications from maintenance tasks.",
   "install.optional_desktop_integration": "Enables setting default applications, launching applications, changing appearance settings, and managing Windows programs.",

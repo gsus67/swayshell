@@ -93,7 +93,7 @@ class InstallerPackagesTests(unittest.TestCase):
         # groups that offer them are covered in test_install.
         for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "curl", "ping", "wg", "firewall-cmd", "lspci", "fwupdmgr",
                      "powerprofilesctl", "brightnessctl", "pipewire", "wpctl", "pkexec", "udevadm", "swaylock",
-                     "swayidle", "pgrep", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
+                     "swayidle", "pgrep", "grim", "slurp", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
                      "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open"):
             self.stub(name)
 
@@ -857,7 +857,7 @@ class InstallerPackagesTests(unittest.TestCase):
         self.stub("rpm", 'if [[ $1 == -E ]]; then echo 45; else [[ $3 != papirus-icon-theme ]]; fi\n')
         for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "ping", "wg", "firewall-cmd", "lspci", "fwupdmgr",
                      "powerprofilesctl", "brightnessctl", "wpctl", "pkexec", "udevadm", "swaylock", "swayidle",
-                     "pgrep", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
+                     "pgrep", "grim", "slurp", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
                      "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open"):
             (self.bin / name).unlink()
         config = self.home / ".config/swayshell/config.json"
@@ -874,7 +874,7 @@ class InstallerPackagesTests(unittest.TestCase):
             "fastfetch", "fzf", "fuzzel", "Thunar + Papirus-Dark", "Mousepad", "imv", "mpv", "qrencode + wl-clipboard",
             "NetworkManager + iputils", "WireGuard", "firewalld", "pciutils", "fwupd", "power-profiles-daemon",
             "brightnessctl", "WirePlumber", "polkit + udev", "swaylock + swayidle + procps-ng",
-            "util-linux + util-linux + util-linux + udisks2 + xdg-utils", "libnotify",
+            "grim + slurp", "util-linux + util-linux + util-linux + udisks2 + xdg-utils", "libnotify",
             "xdg-mime + gio (GLib) + gsettings (GLib) + desktop-file-utils",
         ])
         self.assertNotIn("[Y/n]", result.stderr)
