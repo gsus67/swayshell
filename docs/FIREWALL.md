@@ -25,10 +25,42 @@ Si tampoco se consigue leer el estado, `detail` distingue servicio D-Bus
 ausente, permiso denegado y timeout. Una lectura CLI correcta sustituye el
 error D-Bus. Se conserva la estructura JSON, las zonas predeterminada y activas,
 el orden de las reglas y los metadatos de reglas del sistema. El nuevo cliente
-D-Bus solo contiene consultas: no cambia ajustes ni solicita autenticación.
+D-Bus no solicita autenticación durante estas consultas.
 
 Pruebas simuladas de ambos transportes, del respaldo y de equivalencia JSON:
 `python3 -m unittest discover -s tests/unit -p 'test_firewal*.py'`.
+
+## Puertos y servicios temporales de firewalld
+
+Las acciones de alta y baja de puertos y servicios usan exclusivamente D-Bus
+como usuario normal: `addPort(zone, port, protocol, 0)`,
+`removePort(zone, port, protocol)`, `addService(zone, service, 0)` y
+`removeService(zone, service)` en `org.fedoraproject.FirewallD1.zone`.
+El cero es el timeout de la regla: permanece en runtime hasta reiniciar
+firewalld o recargar su configuración. No escribe configuración permanente,
+no recarga firewalld ni ejecuta runtime-to-permanent en estas acciones.
+La ruta de persistencia existente queda fuera de este cambio.
+
+Los puertos, rangos, protocolos, servicios y zonas pasan por los validadores
+existentes antes de escribir. Una zona omitida se resuelve mediante
+`getDefaultZone` y también se valida. Gio permite autorización interactiva;
+gdbus usa `--interactive`. Firewalld solicita a Polkit la autorización con la
+identidad del usuario. No se ejecutan root, pkexec ni un servicio propio para
+estas cuatro acciones. El plazo de la llamada de escritura es de 60 segundos
+para dar tiempo al diálogo de autorización; las lecturas conservan su límite.
+
+Tras cada intento se relee el estado real, incluida la zona modificada aunque
+no esté activa. La cancelación o denegación se comunica en español e inglés:
+no se autoriza ningún cambio. Una regla ya existente o ausente también se
+informa con el estado observado. Un timeout, NoReply o respuesta inválida puede
+haber ocurrido después de aplicar el cambio: nunca se repite la escritura por
+otro transporte ni se eleva mediante pkexec; se devuelve la nueva lectura con
+un aviso de resultado incierto. Si falla la lectura, no se anuncia éxito.
+El respaldo CLI solo se usa para leer sin elevar permisos.
+UFW mantiene su ruta actual.
+
+Las pruebas simulan éxito, autorización denegada o cancelada, regla existente,
+fallos ambiguos y lectura posterior: no modifican el cortafuegos del equipo.
 
 ## Conexiones y registros
 

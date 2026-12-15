@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,6 +24,14 @@ def setUpModule():
     fallback = patch.object(fw, "FirewalldClient")
     fallback.start().return_value.get_default_zone.side_effect = fw.FirewalldDBusError("unavailable")
     unittest.addModuleCleanup(fallback.stop)
+
+
+
+def runtime_client(zone="public"):
+    client = Mock()
+    client.get_default_zone.return_value = zone
+    client.get_active_zones.side_effect = fw.FirewalldDBusError("unavailable")
+    return client
 
 
 FIREWALLD_LIST_ALL_SAMPLE = """\
@@ -582,16 +590,15 @@ class FirewallOptionalZoneTests(unittest.TestCase):
         calls = []
         runner = self._runner_with_calls(calls)
 
+        client = runtime_client()
         res = fw.perform_action(
             "add-service", ["ssh"], binaries=bins, runner=runner, no_new_privs=False,
+            dbus_client=client,
         )
         self.assertTrue(res["ok"])
         self.assertEqual(res["messageKey"], "firewall.rule_added")
-        self.assertIn(["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--add-service=ssh"], calls)
-        privileged = [argv for argv in calls if argv[0] == "/usr/bin/pkexec"]
-        self.assertTrue(privileged)
-        for argv in privileged:
-            self.assertFalse(any(arg.startswith("--zone=") for arg in argv), argv)
+        client.add_service.assert_called_once_with("public", "ssh")
+        self.assertFalse(any(argv[0] == "/usr/bin/pkexec" for argv in calls))
 
     def test_every_firewalld_mutation_reads_back_actual_rules(self):
         bins = {
@@ -609,16 +616,37 @@ class FirewallOptionalZoneTests(unittest.TestCase):
         for action, arguments in actions:
             with self.subTest(action=action):
                 calls = []
-                result = fw.perform_action(action, arguments, binaries=bins,
-                                           runner=self._runner_with_calls(calls), no_new_privs=False)
+                base_runner = self._runner_with_calls(calls)
+
+                def runner(argv, timeout=15):
+                    result = base_runner(argv, timeout)
+                    if "--list-all-zones" in argv:
+                        text = result.stdout
+                        if action == "add-port":
+                            text = text.replace("ports: 8080/tcp", "ports: 8080/tcp 443/tcp")
+                        elif action == "remove-port":
+                            text = text.replace("ports: 8080/tcp", "ports:")
+                        elif action == "add-service":
+                            text = text.replace("services: ssh", "services: ssh wireguard", 1)
+                        elif action == "remove-service":
+                            text = text.replace("services: ssh", "services:", 1)
+                        return fw.CommandResult(0, text)
+                    return result
+
+                result = fw.perform_action(action, arguments, binaries=bins, runner=runner,
+                                           no_new_privs=False, dbus_client=runtime_client("work"))
                 self.assertTrue(result["ok"])
-                mutation = next(i for i, argv in enumerate(calls) if argv[0] == bins["pkexec"])
-                self.assertIn([bins["firewall_cmd"], "--list-all-zones"], calls[mutation + 1:])
+                if action in {"set-zone", "save-permanent"}:
+                    mutation = next(i for i, argv in enumerate(calls) if argv[0] == bins["pkexec"])
+                    read_calls = calls[mutation + 1:]
+                else:
+                    self.assertFalse(any(argv[0] == bins["pkexec"] for argv in calls))
+                    read_calls = calls
+                self.assertIn([bins["firewall_cmd"], "--list-all-zones"], read_calls)
                 self.assertTrue(result["rulesLoaded"])
                 self.assertFalse(any("--reload" in argv for argv in calls))
-                # The backend fixture still reports port 8080: even after removal,
-                # return that observed state instead of fabricating success state.
-                self.assertTrue(any(rule["target"] == "8080/tcp" for rule in result["rules"]))
+                self.assertEqual(any(rule["target"] == "8080/tcp" for rule in result["rules"]),
+                                 action != "remove-port")
 
     def test_perform_action_still_rejects_invalid_zone(self):
         bins = {
@@ -903,15 +931,14 @@ class FirewallWorkflowTests(unittest.TestCase):
                 return fw.CommandResult(0, "success\n")
             return fw.CommandResult(1, "", "unexpected")
 
+        client = runtime_client("FedoraWorkstation")
         res = fw.perform_action("add-port", ["8080", "tcp", "FedoraWorkstation"],
-                                binaries=bins, runner=runner, no_new_privs=False)
+                                binaries=bins, runner=runner, no_new_privs=False, dbus_client=client)
         self.assertTrue(res["ok"])
         self.assertEqual(res["messageKey"], "firewall.rule_added")
         self.assertEqual(res["zone"], "FedoraWorkstation")
-        self.assertIn(
-            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--zone=FedoraWorkstation", "--add-port=8080/tcp"],
-            calls,
-        )
+        client.add_port.assert_called_once_with("FedoraWorkstation", "8080", "tcp")
+        self.assertFalse(any(argv[0] == bins["pkexec"] for argv in calls))
 
     def test_classify_privileged_failure_distinguishes_os_error_from_auth_failed(self):
         missing = fw.run_argv(["/nonexistent-swayshell-firewall-binary"])
@@ -947,7 +974,7 @@ class FirewallWorkflowTests(unittest.TestCase):
                 return fw.CommandResult(0, "public\n")
             return fw.CommandResult(0, FIREWALLD_LIST_ALL_SAMPLE)
 
-        res = fw.perform_action("add-port", ["8080", "tcp", "public"],
+        res = fw.perform_action("set-zone", ["public"],
                                 binaries=bins, runner=missing_pkexec_runner, no_new_privs=False)
         self.assertFalse(res["ok"])
         self.assertEqual(res["messageKey"], "firewall.action_failed")
@@ -975,7 +1002,7 @@ class FirewallWorkflowTests(unittest.TestCase):
                 return fw.CommandResult(0, "public\n")
             return fw.CommandResult(0, FIREWALLD_LIST_ALL_SAMPLE)
 
-        res = fw.perform_action("add-port", ["8080", "tcp", "public"], binaries=bins, runner=no_agent_runner)
+        res = fw.perform_action("set-zone", ["public"], binaries=bins, runner=no_agent_runner)
         self.assertFalse(res["ok"])
         self.assertEqual(res["messageKey"], "firewall.polkit_agent_missing")
         privileged_calls = [c for c in calls if c[0] == "/usr/bin/systemd-run"]
@@ -986,7 +1013,7 @@ class FirewallWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(
             privileged_calls[0][privileged_calls[0].index("--") + 1:],
-            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--zone=public", "--add-port=8080/tcp"],
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--set-default-zone=public"],
         )
 
         # TTY/polkit agent failures with different exit codes also map to firewall.polkit_agent_missing.
@@ -1279,6 +1306,7 @@ ShellRoot {
             switchSvc.available = true;
             switchSvc.active = true;
             switchSvc.canMutate = true;
+            switchSvc.applyResponse({ok: true, canSetZone: true, canSavePermanent: true});
             switchSvc.rulesLoaded = true;
             switchSvc.zone = "public";
             switchSvc.zones = ["public", "home"];
@@ -1322,13 +1350,14 @@ ShellRoot {
             const saveConfirmedOnce = !saveView.confirming && switchSvc.calls.length === callsBeforeSave + 1
                 && JSON.stringify(switchSvc.calls[callsBeforeSave]) === '["save-permanent"]';
             let saveBlocked = true;
-            for (const state of ["busy", "inactive", "unavailable", "readonly", "backend"]) {
+            for (const state of ["busy", "inactive", "unavailable", "readonly", "backend", "no-pkexec"]) {
                 saveBtn.clicked();
                 if (state === "busy") switchSvc.busy = true;
                 if (state === "inactive") switchSvc.active = false;
                 if (state === "unavailable") switchSvc.available = false;
                 if (state === "readonly") switchSvc.canMutate = false;
                 if (state === "backend") switchSvc.backend = "ufw";
+                if (state === "no-pkexec") switchSvc.applyResponse({ok: true, canSavePermanent: false});
                 saveBlocked = saveBlocked && !saveView.canConfirmPending;
                 saveConfirm.clicked();
                 saveBlocked = saveBlocked && switchSvc.calls.length === callsBeforeSave + 1;
@@ -1338,7 +1367,17 @@ ShellRoot {
                 switchSvc.available = true;
                 switchSvc.canMutate = true;
                 switchSvc.backend = "firewalld";
+                switchSvc.applyResponse({ok: true, canSavePermanent: true});
             }
+            switchSvc.applyResponse({ok: true, canSetZone: false, canSavePermanent: false});
+            const beforeRestricted = switchSvc.calls.length;
+            switchSvc.setZone("home");
+            switchSvc.savePermanent();
+            saveView.armConfirmation({kind: "zone", zone: "home"});
+            const zoneRestricted = !saveView.canConfirmPending;
+            saveView.cancelConfirmation();
+            const helperRestricted = zoneRestricted && switchSvc.calls.length === beforeRestricted
+                && switchSvc.canMutate;
             mockSvc.active = true;
             confirmView.currentTab = 1;
             confirmView.armConfirmation({kind: "zone", zone: "home"});
@@ -1404,7 +1443,7 @@ ShellRoot {
             }
 
             const checks = [
-                saveArmed, saveCanceled, saveCanceledCannotRun, saveConfirmedOnce, saveBlocked,
+                helperRestricted, saveArmed, saveCanceled, saveCanceledCannotRun, saveConfirmedOnce, saveBlocked,
                 boundedActivity, truncationVisible, failuresClearActivity,
                 scoped, opened, noOptimisticState, removed, staleOpen, staleClose, protectedRule, unloaded, invalidZone,
                 zoneArmed, zoneConfirmed, tabsExist, connectionIsPlain, logIsPlain, activityRequested, staleLogsCleared,

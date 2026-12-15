@@ -295,5 +295,238 @@ class StatusTests(unittest.TestCase):
         self.assertFalse(self.status()["active"])
 
 
+class RuntimeTransportTests(unittest.TestCase):
+    def test_runtime_methods_use_fixed_signatures_and_interactive_auth(self):
+        cases = (
+            ("add_port", ("public", "8000-8010", "udp"), "addPort", "(sssi)", ("public", "8000-8010", "udp", 0)),
+            ("remove_port", ("public", "80", "tcp"), "removePort", "(sss)", ("public", "80", "tcp")),
+            ("add_service", ("home", "ssh"), "addService", "(ssi)", ("home", "ssh", 0)),
+            ("remove_service", ("home", "https"), "removeService", "(ss)", ("home", "https")),
+        )
+        for name, args, method, signature, values in cases:
+            for transport in ("gio", "gdbus"):
+                with self.subTest(method=method, transport=transport):
+                    runner = Mock(return_value=fw.CommandResult(0, "('public',)"))
+                    client = dbus.FirewalldClient(runner=runner, use_gio=False)
+                    client.deadline = 0  # A prior read must not restrict authorization.
+                    if transport == "gio":
+                        client.gio, client.glib = Mock(), Mock()
+                        client.gio.DBusCallFlags.NO_AUTO_START = 2
+                        client.gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION = 1
+                        client.gio.bus_get_sync.return_value.call_sync.return_value.unpack.return_value = ("public",)
+                    with patch.object(dbus.os.path, "isfile", return_value=True), \
+                            patch.object(dbus.os, "access", return_value=True):
+                        getattr(client, name)(*args)
+                    if transport == "gio":
+                        client.glib.Variant.assert_called_once_with(signature, values)
+                        call = client.gio.bus_get_sync.return_value.call_sync.call_args.args
+                        self.assertEqual(call[2:4], (dbus.ZONE_INTERFACE, method))
+                        self.assertEqual(call[6], 3)
+                        self.assertGreater(call[7], 50000)
+                        runner.assert_not_called()
+                    else:
+                        argv = runner.call_args.args[0]
+                        self.assertIn("--interactive", argv)
+                        self.assertEqual(argv[argv.index("--method") + 1], dbus.ZONE_INTERFACE + "." + method)
+                        self.assertEqual(argv[-len(values):], [repr(v) for v in values])
+                        self.assertEqual(runner.call_args.kwargs["timeout"], 61)
+
+    def test_invalid_runtime_arguments_never_reach_the_bus(self):
+        client = dbus.FirewalldClient(use_gio=False)
+        cases = (
+            ("add_port", ("", "80", "tcp")),
+            ("remove_port", ("../bad", "80", "tcp")),
+            ("add_port", ("public", "65536", "tcp")),
+            ("add_port", ("public", "90-80", "udp")),
+            ("add_port", ("public", "80;id", "tcp")),
+            ("remove_port", ("public", "80", "sctp")),
+            ("remove_port", ("public", None, "tcp")),
+            ("add_service", ("public", "--evil")),
+            ("remove_service", ("public", "ssh;id")),
+        )
+        with patch.object(client, "_call") as call:
+            for name, args in cases:
+                with self.subTest(name=name, args=args), self.assertRaises(fw.FirewallError):
+                    getattr(client, name)(*args)
+            call.assert_not_called()
+
+    def test_write_errors_are_sanitized_and_not_retried(self):
+        for text, kind in (
+            ("org.fedoraproject.FirewallD1.NotAuthorizedException", "denied"),
+            ("Authorization cancelled", "cancelled"),
+            ("ALREADY_ENABLED: ssh", "already_enabled"),
+            ("NOT_ENABLED: ssh", "not_enabled"),
+            ("org.freedesktop.DBus.Error.NoReply", "timeout"),
+            ("sensitive remote failure", "failed"),
+        ):
+            with self.subTest(kind=kind):
+                runner = Mock(return_value=fw.CommandResult(1, "", text))
+                client = dbus.FirewalldClient(runner=runner, use_gio=False)
+                with patch.object(dbus.os.path, "isfile", return_value=True), \
+                        patch.object(dbus.os, "access", return_value=True), \
+                        self.assertRaises(dbus.FirewalldDBusError) as raised:
+                    client.add_service("public", "ssh")
+                self.assertEqual(raised.exception.kind, kind)
+                self.assertNotIn("sensitive", str(raised.exception))
+                runner.assert_called_once()
+
+
+class RuntimeActionTests(unittest.TestCase):
+    def setUp(self):
+        self.client = Mock()
+        self.client.get_default_zone.return_value = "public"
+        self.client.get_active_zones.return_value = {}
+        self.client.get_zones.return_value = ["public", "home"]
+        self.settings = {"public": {"services": [], "ports": []},
+                         "home": {"services": [], "ports": []}}
+        self.client.get_zone_settings.side_effect = lambda zone: self.settings[zone]
+        self.runner = Mock(side_effect=AssertionError("No CLI or privilege helper expected"))
+        self.bins = {"firewall_cmd": "/usr/bin/firewall-cmd", "pkexec": ""}
+
+    def action(self, action, args):
+        return fw.perform_action(action, args, binaries=self.bins, runner=self.runner,
+                                 dbus_client=self.client)
+
+    def test_four_writes_read_back_actual_state_in_selected_inactive_zone(self):
+        cases = (
+            ("add-port", ["8000:8010", "UDP", "home"], "add_port", ("home", "8000-8010", "udp")),
+            ("remove-port", ["8080/tcp", "home"], "remove_port", ("home", "8080", "tcp")),
+            ("add-service", ["https", "home"], "add_service", ("home", "https")),
+            ("remove-service", ["ssh", "home"], "remove_service", ("home", "ssh")),
+        )
+        for action, args, method, expected in cases:
+            with self.subTest(action=action):
+                self.client.reset_mock()
+                self.settings["home"] = {"ports": [["8080", "tcp"]], "services": ["ssh"]}
+
+                def write(*unused):
+                    if action == "add-port":
+                        self.settings["home"]["ports"].append(["8000-8010", "udp"])
+                    elif action == "remove-port":
+                        self.settings["home"]["ports"] = []
+                    elif action == "add-service":
+                        self.settings["home"]["services"].append("https")
+                    else:
+                        self.settings["home"]["services"] = []
+
+                getattr(self.client, method).side_effect = write
+                result = self.action(action, args)
+                self.assertTrue(result["ok"])
+                self.assertTrue(result["canMutate"])  # No pkexec installed.
+                getattr(self.client, method).assert_called_once_with(*expected)
+                calls = self.client.method_calls
+                index = next(i for i, call in enumerate(calls) if call[0] == method)
+                self.assertIn(("get_zone_settings", ("home",), {}), calls[index + 1:])
+                self.assertIn("home", result["ruleZones"])
+                self.assertEqual(any(rule["target"] == "8080/tcp" for rule in result["rules"]),
+                                 action != "remove-port")
+                self.runner.assert_not_called()
+
+    def test_missing_zone_resolves_and_validates_default_before_writing(self):
+        self.settings["public"]["services"] = ["ssh"]
+        result = self.action("add-service", ["ssh"])
+        self.assertTrue(result["ok"])
+        self.client.add_service.assert_called_once_with("public", "ssh")
+        self.client.reset_mock()
+        self.client.get_default_zone.side_effect = ["../bad", "public"]
+        result = self.action("add-service", ["ssh"])
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["messageKey"], "firewall.zone_invalid")
+        self.client.add_service.assert_not_called()
+
+    def test_success_without_expected_rule_state_is_uncertain(self):
+        for action, args in (
+            ("add-port", ["443", "tcp", "home"]),
+            ("remove-port", ["8080/tcp", "home"]),
+            ("add-service", ["https", "home"]),
+            ("remove-service", ["ssh", "home"]),
+        ):
+            with self.subTest(action=action):
+                self.settings["home"] = {"ports": [["8080", "tcp"]], "services": ["ssh"]}
+                # Matching rules in another zone cannot confirm the selected zone.
+                self.settings["public"] = {"ports": [["443", "tcp"]], "services": ["https"]}
+                result = self.action(action, args)
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["messageKey"], "firewall.runtime_uncertain")
+                self.assertTrue(result["rulesLoaded"])
+                self.assertTrue(any(rule["zone"] == "home" and rule["target"] == "8080/tcp"
+                                    for rule in result["rules"]))
+                self.runner.assert_not_called()
+
+    def test_privileged_capabilities_require_pkexec(self):
+        for helper in ("", "/usr/bin/pkexec"):
+            with self.subTest(pkexec=bool(helper)):
+                self.bins["pkexec"] = helper
+                result = fw.read_status(binaries=self.bins, runner=self.runner, dbus_client=self.client)
+                self.assertTrue(result["canMutate"])
+                self.assertEqual(result["canSetZone"], bool(helper))
+                self.assertEqual(result["canSavePermanent"], bool(helper))
+
+    def test_invalid_user_input_never_writes(self):
+        for action, args, key in (
+            ("add-port", ["80;id", "tcp"], "port_invalid"),
+            ("add-port", ["80", "tcp", "bad zone"], "zone_invalid"),
+            ("add-port", ["80", "sctp"], "protocol_invalid"),
+            ("remove-port", ["99999/tcp"], "port_invalid"),
+            ("add-service", ["bogus"], "service_invalid"),
+            ("remove-service", ["ssh;id"], "service_invalid"),
+            ("add-port", [], "action_invalid"),
+        ):
+            with self.subTest(action=action, args=args):
+                self.client.reset_mock()
+                result = self.action(action, args)
+                self.assertEqual(result["messageKey"], "firewall." + key)
+                self.assertFalse(any(call[0] in ("add_port", "remove_port", "add_service", "remove_service")
+                                     for call in self.client.method_calls))
+                # The sole default-zone lookup belongs to the subsequent read.
+                self.client.get_default_zone.assert_called_once()
+
+    def test_denial_cancellation_and_existing_rule_return_unchanged_observed_state(self):
+        for kind, key in (("denied", "runtime_denied"), ("cancelled", "runtime_cancelled"),
+                          ("already_enabled", "runtime_already_exists"), ("not_enabled", "runtime_not_enabled")):
+            with self.subTest(kind=kind):
+                before = fw.read_status(binaries=self.bins, runner=self.runner, dbus_client=self.client)
+                self.client.reset_mock()
+                self.client.add_service.side_effect = dbus.FirewalldDBusError(kind)
+                result = self.action("add-service", ["ssh", "public"])
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["messageKey"], "firewall." + key)
+                self.assertEqual(result["rules"], before["rules"])
+                self.client.add_service.assert_called_once_with("public", "ssh")
+                self.client.get_zone_settings.assert_called_once_with("public")
+                self.runner.assert_not_called()
+
+    def test_ambiguous_failure_after_write_returns_changed_state_without_retry(self):
+        for kind in ("timeout", "failed", "unavailable"):
+            with self.subTest(kind=kind):
+                self.client.reset_mock()
+
+                def write(zone, service):
+                    self.settings[zone]["services"] = [service]
+                    raise dbus.FirewalldDBusError(kind)
+
+                self.client.add_service.side_effect = write
+                result = self.action("add-service", ["https", "home"])
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["messageKey"], "firewall.unavailable" if kind == "unavailable"
+                                 else "firewall.runtime_uncertain")
+                self.assertTrue(any(rule["target"] == "https" and rule["zone"] == "home"
+                                    for rule in result["rules"]))
+                self.client.add_service.assert_called_once()
+                self.runner.assert_not_called()
+
+    def test_failed_read_after_success_never_reports_success_or_elevates(self):
+        self.client.get_zone_settings.side_effect = dbus.FirewalldDBusError("timeout")
+        self.runner.side_effect = None
+        self.runner.return_value = fw.CommandResult(1, "", "Permission denied")
+        result = self.action("remove-service", ["ssh", "home"])
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["messageKey"], "firewall.runtime_uncertain")
+        self.client.remove_service.assert_called_once_with("home", "ssh")
+        for call in self.runner.call_args_list:
+            self.assertEqual(call.args[0][0], "/usr/bin/firewall-cmd")
+            self.assertFalse(any(arg.startswith(("--add-", "--remove-")) for arg in call.args[0]))
+
+
 if __name__ == "__main__":
     unittest.main()
