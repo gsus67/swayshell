@@ -43,6 +43,8 @@ Item {
     readonly property bool canConfirmPending: {
         if (!confirming || !canMutateNow)
             return false;
+        if (pendingConfirmation.permanent && firewall.canSavePermanent === false)
+            return false;
         if (pendingConfirmation.kind === "save-permanent")
             return Boolean(firewall && firewall.backend === "firewalld" && firewall.active
                 && firewall.canSavePermanent !== false);
@@ -511,8 +513,8 @@ Item {
                             required property int index
                             label: I18n.t(modelData)
                             highlighted: Boolean(view.pendingConfirmation && view.pendingConfirmation.permanent) === (index === 1)
-                            interactive: view.canConfirmPending
-                            onClicked: view.pendingConfirmation = Object.assign({}, view.pendingConfirmation, {permanent: index === 1})
+                            interactive: view.canMutateNow && (index === 0 || view.firewall.canSavePermanent !== false)
+                            onClicked: if (interactive) view.pendingConfirmation = Object.assign({}, view.pendingConfirmation, {permanent: index === 1})
                         }
                     }
                 }
@@ -1047,7 +1049,7 @@ Item {
                 }
 
                 IconButton {
-                    visible: view.advancedOpen && Boolean(view.firewall && view.firewall.backend === "firewalld" && view.firewall.active)
+                    visible: Boolean(view.firewall && view.firewall.backend === "firewalld" && view.firewall.active)
                     icon: Icons.glyph("apply")
                     label: I18n.t("firewall.save_permanent")
                     interactive: view.readyToMutate && view.firewall.canSavePermanent !== false

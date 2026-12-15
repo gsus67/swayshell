@@ -1352,6 +1352,8 @@ def _perform_firewalld_runtime(action, args, client, read, permanent_write=None)
                 detail = sanitize_text(result.stderr or result.stdout, 140)
         except FirewallError as error:
             permanent_error = str(error)
+        if permanent_error:
+            detail = permanent_error + (": " + detail if detail else "")
     # Never retry an ambiguous runtime write through a different transport.
     state = read(zone)
     if error_key:
@@ -1379,11 +1381,15 @@ def _perform_firewalld_runtime(action, args, client, read, permanent_write=None)
                       and any(matches(rule) for rule in state["rules"]) == desired)
         permanent_ok = (state.get("permanentLoaded")
                         and any(matches(rule) for rule in state["permanentRules"]) == desired)
-        if permanent_error or error_key or not runtime_ok or not permanent_ok:
+        if runtime_ok and permanent_ok:
+            state.update(ok=True, messageKey="firewall.rule_added" if desired else "firewall.rule_removed",
+                         detail="")
+        else:
             known = (state.get("rulesLoaded") and zone in state.get("ruleZones", [])
                      and state.get("permanentLoaded"))
-            state.update(ok=False, messageKey="firewall.rule_partial" if known and runtime_ok != permanent_ok
-                         else "firewall.rule_uncertain", detail=detail)
+            state.update(ok=False, messageKey=permanent_error or (
+                "firewall.rule_partial" if known and runtime_ok != permanent_ok
+                else "firewall.rule_uncertain"), detail=detail)
     return state
 
 
