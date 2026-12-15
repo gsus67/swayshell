@@ -18,6 +18,14 @@ sys.path.insert(0, str(ROOT / "lib"))
 from swayshell import firewall as fw
 
 
+def setUpModule():
+    # These legacy tests exercise CLI fallback, even on hosts with PyGObject.
+    # D-Bus transports and preference are simulated in test_firewalld_dbus.py.
+    fallback = patch.object(fw, "FirewalldClient")
+    fallback.start().return_value.get_default_zone.side_effect = fw.FirewalldDBusError("unavailable")
+    unittest.addModuleCleanup(fallback.stop)
+
+
 FIREWALLD_LIST_ALL_SAMPLE = """\
 FedoraWorkstation (default, active)
   target: default
