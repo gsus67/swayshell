@@ -5,6 +5,7 @@ import qs.ui
 
 BarModule {
     id: widget
+    readonly property alias contextMenu: contextMenu
     readonly property var taskbar: services?.taskbar
     readonly property var entries: taskbar?.items ?? []
     readonly property int maxItems: Number.isInteger(settings["max-items"])
@@ -15,8 +16,21 @@ BarModule {
     implicitWidth: vertical ? slotWidth : slots * slotWidth
     implicitHeight: vertical ? slots * Theme.controlHeight : Theme.controlHeight
 
+    ContextMenu {
+        id: contextMenu
+        objectName: "taskbarContextMenu"
+        taskbar: widget.taskbar
+    }
+
+    function showMenu(button: var): void {
+        if (suppressClick) return;
+        contextMenu.entry = button.modelData;
+        contextMenu.popup(button, 0, button.height);
+    }
+
     Flickable {
         id: viewport
+        objectName: "taskbarViewport"
         anchors.fill: parent
         clip: true
         contentWidth: widget.vertical ? width : widget.entries.length * widget.slotWidth
@@ -51,8 +65,8 @@ BarModule {
                 compact: true
                 icon: Icons.glyph("application")
                 iconSource: widget.taskbar?.icon(modelData) ?? ""
-                highlighted: modelData.window?.active === true
-                urgent: modelData.window?.urgent === true
+                highlighted: modelData.active ?? modelData.window?.active === true
+                urgent: modelData.urgent ?? modelData.window?.urgent === true
                 description: Theme.plainText(modelData.window?.title || modelData.application?.name || "", 256)
                 onClicked: if (!widget.suppressClick) widget.taskbar?.activate(modelData)
 
@@ -62,7 +76,14 @@ BarModule {
                 }
                 TapHandler {
                     acceptedButtons: Qt.RightButton
-                    onTapped: if (!widget.suppressClick) widget.taskbar?.togglePinned(button.modelData)
+                    onTapped: widget.showMenu(button)
+                }
+                Keys.onMenuPressed: widget.showMenu(button)
+                Keys.onPressed: event => {
+                    if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
+                        widget.showMenu(button);
+                        event.accepted = true;
+                    }
                 }
                 Rectangle {
                     objectName: "taskbarIndicator"
@@ -77,8 +98,7 @@ BarModule {
                 HoverHandler { id: titleHover }
                 PlainToolTip {
                     visible: titleHover.hovered
-                    description: button.description + (button.modelData.application
-                        ? "\n" + I18n.t(button.modelData.pinned ? "taskbar.unpin_hint" : "taskbar.pin_hint") : "")
+                    description: button.description + "\n" + I18n.t("taskbar.menu_hint")
                 }
             }
         }
