@@ -234,6 +234,9 @@ detect_package_manager() {
             [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [nightlight]=gammastep
             [fastfetch]=fastfetch [fzf]=fzf [thunar]=Thunar [gvfs]=gvfs [papirus]=papirus-icon-theme
             [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils
+            [cp]=coreutils [mkdir]=coreutils [mv]=coreutils [rmdir]=coreutils
+            [findmnt]=util-linux [lsblk]=util-linux [mount]=util-linux
+            [udisksctl]=udisks2 [xdg-open]=xdg-utils
             [qrencode]=qrencode [wl-copy]=wl-clipboard [lspci]=pciutils [fwupdmgr]=fwupd
             [firewall-cmd]=firewalld [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl
             [pkexec]=polkit [udevadm]=systemd-udev [nmcli]=NetworkManager [curl]=curl [ping]=iputils
@@ -263,6 +266,9 @@ detect_package_manager() {
             [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [nightlight]=gammastep
             [fastfetch]=fastfetch [fzf]=fzf [thunar]=thunar [gvfs]=gvfs [papirus]=papirus-icon-theme
             [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils
+            [cp]=coreutils [mkdir]=coreutils [mv]=coreutils [rmdir]=coreutils
+            [findmnt]=util-linux [lsblk]=util-linux [mount]=util-linux
+            [udisksctl]=udisks2 [xdg-open]=xdg-utils
             [qrencode]=qrencode [wl-copy]=wl-clipboard [lspci]=pciutils [fwupdmgr]=fwupd
             [firewall-cmd]=firewalld [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl
             [pkexec]=polkit [udevadm]=systemd [nmcli]=networkmanager [curl]=curl [ping]=iputils
@@ -396,6 +402,7 @@ collect_optionals() {
     collect_optional audio pipewire:PipeWire wpctl:WirePlumber
     collect_optional privileges pkexec:polkit udevadm:udev
     collect_optional lock swaylock swayidle pgrep:procps-ng
+    collect_optional disks lsblk:util-linux findmnt:util-linux mount:util-linux udisksctl:udisks2 xdg-open:xdg-utils
     collect_optional notifications notify-send:libnotify
     collect_optional desktop_integration xdg-mime 'gio:gio (GLib)' 'gsettings:gsettings (GLib)' \
         update-desktop-database:desktop-file-utils

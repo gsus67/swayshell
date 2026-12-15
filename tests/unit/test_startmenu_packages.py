@@ -694,12 +694,17 @@ class PackageMenuTests(unittest.TestCase):
                     self.assertEqual(args[2:], ("--app", "--columns=ref,installation"))
             return ""
 
+        def local_run(args, **kwargs):
+            self.assertEqual(args, ["/usr/bin/lsblk", "-J", "-o", "NAME,UUID,FSTYPE,LABEL,MOUNTPOINT,SIZE,TYPE,RM"])
+            self.assertFalse(kwargs["check"])
+            return SimpleNamespace(returncode=0, stdout='{"blockdevices": []}')
+
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_DATA_HOME": tmp}), \
                 patch.dict(self.functions, {
                     "available": lambda path: path in {"/usr/bin/flatpak", "/usr/bin/chromium", "/usr/bin/sudo"},
                     "package_context": lambda installing: FEDORA if installing else None, "probe": local_probe,
                     "installed_checkout": lambda: Path(tmp),
-                }), patch("subprocess.run", side_effect=AssertionError("unexpected process")), \
+                }), patch("subprocess.run", side_effect=local_run) as run, \
                 patch("sys.stdout", new=io.StringIO()) as output:
             directory = self.helper["flatpak_icon_dirs"]("--user")[0]
             directory.mkdir(parents=True)
@@ -710,7 +715,9 @@ class PackageMenuTests(unittest.TestCase):
             sober_icon = directory / "org.vinegarhq.Sober.desktop.png"
             sober_icon.touch()
             self.assertEqual(self.helper["main"](["probe"]), 0)
+            run.assert_called_once()
             caps = json.loads(output.getvalue())
+            self.assertEqual(caps["disks"], [])
             self.assertEqual(caps.get("heroic"), {"id": "com.heroicgameslauncher.hgl", "icon": icon.as_uri()})
             self.assertEqual(caps.get("localsend"), {"id": "org.localsend.localsend_app", "icon": localsend_icon.as_uri()})
             self.assertEqual(caps.get("roblox"), {"id": "org.vinegarhq.Sober", "icon": sober_icon.as_uri()})

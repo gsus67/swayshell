@@ -33,14 +33,23 @@ def trusted(path, owner, directory=False):
             and (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)))
 
 def configure(action, user, session, *, directory=Path("/etc/sddm.conf.d"),
-              roots=(Path("/usr/share/wayland-sessions"), Path("/usr/share/xsessions")), owner=0):
+              roots=(Path("/usr/share/wayland-sessions"), Path("/usr/share/xsessions")), owner=0,
+              shells=Path("/etc/shells")):
     if action not in {"enable", "disable"}:
         raise ValueError("action")
     if action == "enable":
         if not TOKEN.fullmatch(user) or not TOKEN.fullmatch(session) or ".." in session:
             raise ValueError("identity")
-        if pwd.getpwnam(user).pw_uid == 0 or not session.endswith(".desktop"):
+        account = pwd.getpwnam(user)
+        caller = os.environ.get("PKEXEC_UID", "")
+        if (not caller.isascii() or not caller.isdecimal() or account.pw_uid < 1000
+                or account.pw_uid != int(caller) or not session.endswith(".desktop")):
             raise ValueError("identity")
+        allowed_shells = {line.strip() for line in shells.read_text().splitlines()
+                  if line.strip() and not line.lstrip().startswith("#")}
+        if (account.pw_shell not in allowed_shells or not Path(account.pw_shell).is_absolute()
+                or Path(account.pw_shell).name in {"nologin", "false"}):
+            raise ValueError("shell")
         if not any(trusted(root, owner, True) and trusted(root / session, owner)
                    for root in roots if (root / session).exists()):
             raise ValueError("session")

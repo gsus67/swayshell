@@ -94,7 +94,7 @@ class InstallerPackagesTests(unittest.TestCase):
         for name in ("qrencode", "wl-copy", "nmcli", "curl", "ping", "wg", "firewall-cmd", "lspci", "fwupdmgr",
                      "powerprofilesctl", "brightnessctl", "pipewire", "wpctl", "pkexec", "udevadm", "swaylock",
                      "swayidle", "pgrep", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
-                     "update-desktop-database"):
+                     "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open"):
             self.stub(name)
 
         self.release_assets = self.home / "release-assets"
@@ -841,7 +841,7 @@ class InstallerPackagesTests(unittest.TestCase):
         for name in ("qrencode", "wl-copy", "nmcli", "ping", "wg", "firewall-cmd", "lspci", "fwupdmgr",
                      "powerprofilesctl", "brightnessctl", "wpctl", "pkexec", "udevadm", "swaylock", "swayidle",
                      "pgrep", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
-                     "update-desktop-database"):
+                     "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open"):
             (self.bin / name).unlink()
         config = self.home / ".config/swayshell/config.json"
         config.parent.mkdir(parents=True)
@@ -856,7 +856,8 @@ class InstallerPackagesTests(unittest.TestCase):
             "Nerd Font + Noto Sans Symbols 2", "Chromium", "flatpak", "btop", "bluez", "wlsunset/gammastep",
             "fastfetch", "fzf", "Thunar + Papirus-Dark", "Mousepad", "imv", "mpv", "qrencode + wl-clipboard",
             "NetworkManager + iputils", "WireGuard", "firewalld", "pciutils", "fwupd", "power-profiles-daemon",
-            "brightnessctl", "WirePlumber", "polkit + udev", "swaylock + swayidle + procps-ng", "libnotify",
+            "brightnessctl", "WirePlumber", "polkit + udev", "swaylock + swayidle + procps-ng",
+            "util-linux + util-linux + util-linux + udisks2 + xdg-utils", "libnotify",
             "xdg-mime + gio (GLib) + gsettings (GLib) + desktop-file-utils",
         ])
         self.assertNotIn("[Y/n]", result.stderr)
@@ -867,6 +868,8 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertEqual(standard[standard.index("install") + 1:], ["bubblewrap", "icoutils"])
         self.assertIn("qrencode", optional[optional.index("install") + 1:])
         self.assertEqual(optional.count("glib2"), 1)
+        for package in ("util-linux", "udisks2", "xdg-utils"):
+            self.assertEqual(optional.count(package), 1)
         self.assertNotIn("Unavailable.", result.stderr)
         self.assertFalse(self.log.exists())
 

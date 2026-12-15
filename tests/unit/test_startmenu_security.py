@@ -26,15 +26,18 @@ class SecurityTests(unittest.TestCase):
         self.sessions.mkdir(mode=0o755)
         (self.sessions / "sway.desktop").write_text("[Desktop Entry]\n")
         (self.sessions / "sway.desktop").chmod(0o644)
+        self.shells = self.root / "shells"
+        self.shells.write_text("# Login shells\n/bin/bash\n/bin/zsh\n/usr/sbin/nologin\n/bin/false\n")
+        self.enterContext(patch.dict(os.environ, {"PKEXEC_UID": "1000"}))
         self.target = self.directory / security.DROPIN.name
         self.user = pwd.getpwuid(os.getuid()).pw_name
         self.namespace = {"__name__": "test_helper"}
         exec(compile(security.ROOT_HELPER, "<privileged-helper>", "exec"), self.namespace)
 
     def configure(self, action="enable", user="alice", session="sway.desktop"):
-        with patch.object(pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=1000)):
+        with patch.object(pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=1000, pw_shell="/bin/bash")):
             return self.namespace["configure"](action, user, session, directory=self.directory,
-                                               roots=(self.sessions,), owner=os.getuid())
+                                               roots=(self.sessions,), owner=os.getuid(), shells=self.shells)
 
     def test_default_is_off_and_sessions_are_listed(self):
         state = security.probe(dropin=self.target, roots=(self.sessions,))
@@ -79,6 +82,21 @@ class SecurityTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.namespace["configure"]("enable", "root", "sway.desktop")
         self.assertFalse(self.target.exists())
+
+    def test_privileged_helper_requires_callers_regular_login_account(self):
+        for caller, uid, shell in (("1001", 1000, "/bin/bash"), ("999", 999, "/bin/bash"),
+                                    ("0", 0, "/bin/bash"), ("", 1000, "/bin/bash"),
+                                    ("invalid", 1000, "/bin/bash"), ("-1000", 1000, "/bin/bash"),
+                                    ("1000", 1000, "/usr/sbin/nologin"),
+                                    ("1000", 1000, "/bin/false"), ("1000", 1000, "/bin/unknown")):
+            with self.subTest(caller=caller, uid=uid, shell=shell), \
+                    patch.dict(os.environ, {"PKEXEC_UID": caller}), \
+                    patch.object(pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=uid, pw_shell=shell)):
+                with self.assertRaises(ValueError):
+                    self.namespace["configure"]("enable", "alice", "sway.desktop",
+                                                directory=self.directory, roots=(self.sessions,),
+                                                owner=os.getuid(), shells=self.shells)
+                self.assertFalse(self.target.exists())
 
     def test_unsafe_session_and_directory_are_rejected(self):
         (self.sessions / "sway.desktop").chmod(0o666)

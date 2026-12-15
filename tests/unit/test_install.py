@@ -1427,6 +1427,15 @@ class InstallTests(unittest.TestCase):
                 with self.subTest(executable=name):
                     self.assertIn(key, package_map, "no package for " + name)
 
+    def test_disk_tools_have_correct_packages_on_both_distributions(self):
+        expected = {"cp": "coreutils", "mkdir": "coreutils", "mv": "coreutils", "rmdir": "coreutils",
+                    "findmnt": "util-linux", "lsblk": "util-linux", "mount": "util-linux",
+                    "udisksctl": "udisks2", "xdg-open": "xdg-utils", "pkexec": "polkit"}
+        for package_map in self.package_maps():
+            for tool, package in expected.items():
+                with self.subTest(tool=tool, package=package):
+                    self.assertEqual(package_map.get(tool), package)
+
     def test_missing_shell_tools_are_listed_without_a_command_in_dry_run(self):
         for name in ("bash", "python3", "dirname"):
             (self.tools / name).symlink_to(shutil.which(name))
