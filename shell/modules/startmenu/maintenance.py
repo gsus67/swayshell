@@ -2244,7 +2244,7 @@ def install_chatgpt_rpm(args, target):
                 print(t("startmenu.maintenance_exec_failed"))
                 return 1
             return subprocess.run(  # noqa: S603 - confirmed RPM in private directory
-                [SUDO, "--", DNF5, "install", str(path)], check=False,
+                [SUDO, "--", DNF5, *DNF_OPTIONS, "install", str(path)], check=False,
             ).returncode
 
 
