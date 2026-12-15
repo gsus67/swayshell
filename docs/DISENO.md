@@ -32,6 +32,7 @@ shell/
     Panel.qml
 themes/
   cielo.json
+  eleven.json
   retro-terminal.json
 config/config.default.json
 systemd/swayshell.service
@@ -91,7 +92,10 @@ instalar temas propios en [docs/TEMAS.md](TEMAS.md).
 
 Con `"theme": {"source": "swayshell"}` (predeterminado), crea
 `${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/palette.json`. Basta con añadir
-los campos que quieras cambiar.
+los campos que quieras cambiar. Al aplicar el tema se regenera también el
+tema de la terminal `foot` (`~/.config/foot/swayshell-theme.ini` y, solo si no
+existe, un `~/.config/foot/foot.ini` con `include=`); si ya tienes un
+`foot.ini` propio nunca se toca. Detalles en [docs/TEMAS.md](TEMAS.md).
 
 ```json
 {"base": "#202632", "text": "#f5f0eb", "accent": "#a6e3a1", "font": "JetBrainsMono Nerd Font"}
@@ -268,5 +272,29 @@ en el marco del panel y `Theme.switchShape` en interruptores). Obtén los glifos
 - Los comandos privilegiados del gestor de cortafuegos (`pkexec`) también se
   lanzan mediante `systemd-run --user --pipe --quiet --collect --wait` con listas
   de argumentos validadas y sin intérprete de shell para salir del cgroup y de
-  `NoNewPrivileges=yes` del shell. Si la sesión carece de un agente de polkit, se
-  informa claramente sin instalar paquetes.
+  `NoNewPrivileges=yes` del shell. Si la autorización no llega (por ejemplo, sin
+  agente de polkit disponible), se informa claramente sin instalar paquetes.
+- La shell trae su propio agente de polkit nativo (`Quickshell.Services.Polkit`:
+  `PolkitAgent`/`AuthFlow`), así que las acciones que piden autorización (por
+  ejemplo montar un disco desde el gestor de archivos) muestran la ventana de
+  contraseña del propio shell con el tema de swayshell: mensaje de la acción,
+  identidad que autentica, campo de contraseña con eco oculto y botones
+  Autenticar/Cancelar (`Esc` cancela, un fallo de contraseña permite reintentar).
+  La contraseña solo vive en el campo y se entrega una única vez a
+  `AuthFlow.submit`; se borra al autenticar, al cancelar, al terminar la
+  petición y al destruir la ventana, y nunca se registra, se guarda ni viaja por
+  otro sitio. Solo se tramita una petición a la vez y mientras la ventana está
+  abierta mantiene el foco de teclado exclusivo en la capa `overlay`: no queda
+  bajo otras ventanas y un clic fuera no la cierra ni le roba el foco (a
+  diferencia del diálogo del cortafuegos). El registro es a prueba de fallos:
+  si la sesión ya tiene otro agente de polkit se deja ese agente en su sitio, se
+  informa del fallo de registro una sola vez y la shell sigue funcionando.
+  El fallo también puede deberse a que la sesión no esté disponible; no se
+  atribuye automáticamente a otro agente. Durante el bloqueo se cancelan las
+  peticiones activas y nuevas, incluidas las que esperan en la cola nativa.
+  El agente no cambia `NoNewPrivileges=yes` ni los permisos de la unidad de
+  systemd (`systemd/swayshell.service`), no ejecuta intérpretes de shell y
+  delega la verificación de la contraseña en el helper de polkit del sistema.
+  Para mantener ese endurecimiento, el helper debe estar disponible mediante
+  el socket del sistema `/run/polkit/agent-helper.socket`; el registro nativo
+  también requiere que la biblioteca pueda identificar la sesión gráfica.

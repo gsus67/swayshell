@@ -14,6 +14,10 @@ Scope {
         run(["appearance", key, value]);
     }
 
+    function saveSetting(key: string, value: string): void {
+        run(["set", key, value]);
+    }
+
     function apply(changes: var): void {
         if (changes.length > 0)
             run(["apply", ...changes]);

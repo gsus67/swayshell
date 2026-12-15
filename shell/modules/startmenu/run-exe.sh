@@ -53,7 +53,9 @@ make_log() {
     done
 }
 
-if (($# != 1)) || ! IFS= read -r -d '' file < <(realpath -zm -- "$1") || [[ ! -f $file ]]; then
+if (($# != 1)) || [[ $1 != /* ]] ||
+    ! IFS= read -r -d '' file < <(realpath -ze -- "$1") ||
+    ! IFS= read -r -d '' lexical < <(realpath -zms -- "$1") || [[ $file != "$lexical" || ! -f $file ]]; then
     notify_failure 'Select an existing .exe or .msi file.'
     exit 2
 fi
@@ -76,13 +78,17 @@ export WINEPREFIX=${WINEPREFIX:-$HOME/.local/share/umu/default}
 export GAMEID=${GAMEID:-umu-default}
 export PROTONPATH=${PROTONPATH:-GE-Proton}
 
-if ! command -v umu-run >/dev/null; then
-    printf '%s\n' 'umu-run is missing.' >&"$log_fd"
-    notify_failure "umu-run is missing. Log: $log"
-    exit 127
+umu='umu-run'
+if ! command -v "$umu" >/dev/null; then
+    umu=/usr/local/bin/umu-run
+    if [[ ! -f $umu || ! -x $umu ]]; then
+        printf '%s\n' 'umu-run is missing.' >&"$log_fd"
+        notify_failure "umu-run is missing. Log: $log"
+        exit 127
+    fi
 fi
 
-(cd -- "${file%/*}/" && umu-run "${args[@]}") >&"$log_fd" 2>&1
+(cd -- "${file%/*}/" && "$umu" "${args[@]}") >&"$log_fd" 2>&1
 result=$?
 if ((result != 0)); then
     notify_failure "Could not open $file (exit $result). Log: $log"

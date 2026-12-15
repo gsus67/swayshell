@@ -19,6 +19,9 @@ CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
 GLOBALS = CLI["publish"].__globals__
 ConfigError = CLI["ConfigError"]
 change_appearance = CLI["change_appearance"]
+change_screen_off = CLI["change_screen_off"]
+validate_config = CLI["validate_config"]
+from swayshell.config import screen_off_minutes  # noqa: E402 - the CLI run puts lib on sys.path
 
 
 class SettingsTests(unittest.TestCase):
@@ -66,7 +69,7 @@ class SettingsTests(unittest.TestCase):
         code, output = self.run_cli("list", "--settings")
         self.assertEqual(code, 0, self.err.getvalue())
         layout = json.loads(output)["barLayout"]
-        self.assertEqual(layout["left"], [["startmenu", "workspaces"]])
+        self.assertEqual(layout["left"], [["startmenu", "workspaces"], ["tasks"]])
         self.assertEqual(layout["center"], [["clock"]])
 
     def bar_layout(self):
@@ -83,7 +86,7 @@ class SettingsTests(unittest.TestCase):
         state = self.root / "state/swayshell/resolved.json"
         initial_runtime = json.loads(state.read_text())["layout"]
         after = json.loads(json.dumps(before))
-        after["left"] = [["startmenu"]]
+        after["left"] = [["startmenu"], ["tasks"]]
         after["center"] = [["brightness"], ["nightlight"], ["clock", "workspaces"]]
 
         self.assertEqual(self.save_bar_layout(before, after), 0, self.err.getvalue())
@@ -127,7 +130,8 @@ class SettingsTests(unittest.TestCase):
         ])
 
     def test_appearance_refreshes_sway_colors_only_for_palette_changes(self):
-        for key, value in (("accent", "#aabbcc"), ("theme", "cielo"), ("theme.source", "builtin"), ("panelMode", "light")):
+        for key, value in (("accent", "#aabbcc"), ("theme", "cielo"), ("theme.source", "builtin"),
+                            ("panelMode", "light"), ("font", "DejaVu Sans Mono")):
             with self.subTest(key=key):
                 self.assertEqual(self.run_cli("appearance", key, value)[0], 0, self.err.getvalue())
                 self.assertEqual(len(self.refresh_calls), 1)
@@ -175,6 +179,66 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(data["panels"]["background"]["transparency"], "auto")
         self.assertEqual(data["bar"]["background"]["transparency"], 100)
 
+    def test_screen_off_minutes_accepts_the_choices_and_rejects_anything_else(self):
+        for value, expected in ((0, 0), (1, 1), (5, 5), (10, 10), (15, 15), (30, 30),
+                                ("0", 0), ("10", 10), ("never", 0), ("nunca", 0)):
+            with self.subTest(value=value):
+                self.assertEqual(screen_off_minutes(value), expected)
+        for bad in ("", "7", "-5", "5m", "5.5", " 5", "Nunca", "None", 7, -5, 5.0, True, None, [5]):
+            with self.subTest(value=bad):
+                with self.assertRaises(ConfigError) as caught:
+                    screen_off_minutes(bad)
+                self.assertEqual(str(caught.exception), CLI["t"]("config.screen_off"))
+
+    def test_change_screen_off_stores_the_delay_without_touching_the_original(self):
+        raw = {"version": 1, "bar": {"position": "top"}, "idle": {"screenOff": 10, "other": True}}
+        for value, expected in (("5", 5), ("never", 0), (30, 30)):
+            with self.subTest(value=value):
+                changed = change_screen_off(raw, value)
+                self.assertEqual(changed["idle"], {"screenOff": expected, "other": True})
+                self.assertEqual(raw["idle"], {"screenOff": 10, "other": True})
+                self.assertEqual(changed["bar"], {"position": "top"})
+        self.assertEqual(change_screen_off({}, "never"), {"version": 1, "idle": {"screenOff": 0}})
+        for raw, value in (({"idle": ["screenOff"]}, "5"), ({"idle": 3}, "5"), ({}, "7"), ({}, "soon")):
+            with self.subTest(raw=raw, value=value), self.assertRaises(ConfigError):
+                change_screen_off(raw, value)
+
+    def test_validate_config_normalizes_the_idle_delay_and_rejects_bad_values(self):
+        self.assertEqual(validate_config({})["idle"], {"screenOff": 10})
+        self.assertEqual(validate_config({"idle": {"screenOff": 5}})["idle"], {"screenOff": 5})
+        self.assertEqual(validate_config({"idle": {"screenOff": "15"}})["idle"], {"screenOff": 15})
+        self.assertEqual(validate_config({"idle": {"screenOff": "never"}})["idle"], {"screenOff": 0})
+        self.assertEqual(validate_config({}, {"idle": {"screenOff": 30}})["idle"], {"screenOff": 30})
+        for bad in ({"idle": {"screenOff": 7}}, {"idle": {"screenOff": "soon"}}, {"idle": {"screenOff": 5.0}},
+                    {"idle": {"other": 1}}, {"idle": 3}):
+            with self.subTest(idle=bad), self.assertRaises(ConfigError):
+                validate_config(bad)
+
+    def test_set_screen_off_persists_the_delay_and_refreshes_the_listener(self):
+        refreshed = []
+        for value, expected in (("5", 5), ("never", 0), ("30", 30), ("0", 0)):
+            with self.subTest(value=value), patch.dict(GLOBALS, refresh_listener=refreshed.append):
+                self.assertEqual(self.run_cli("set", "screen-off", value)[0], 0, self.err.getvalue())
+                self.assertEqual(self.config()["idle"]["screenOff"], expected)
+        self.assertEqual(refreshed, ["5", "never", "30", "0"])
+        for value in ("7", "soon", ""):
+            with self.subTest(value=value), patch.dict(GLOBALS, refresh_listener=refreshed.append):
+                before = self.config()
+                self.assertNotEqual(self.run_cli("set", "screen-off", value)[0], 0)
+                self.assertEqual(self.config(), before)
+        # An invalid delay never reaches the listener.
+        self.assertEqual(refreshed, ["5", "never", "30", "0"])
+
+    def test_screen_off_listener_failure_keeps_the_saved_setting(self):
+        def fail(_value):
+            raise CLI["WallpaperError"]("wallpaper.screen_off_failed")
+
+        with patch.dict(GLOBALS, refresh_listener=fail):
+            code, _ = self.run_cli("set", "screen-off", "5")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.config()["idle"]["screenOff"], 5)
+        self.assertIn(CLI["t"]("cli.screen_listener_failed"), self.err.getvalue())
+
     def test_auto_appearance_and_font_overrides(self):
         config = self.root / "config/swayshell/config.json"
         themes = config.parent / "themes"
@@ -217,7 +281,7 @@ class SettingsTests(unittest.TestCase):
                     _, output = self.run_cli("list", "--settings")
                     settings = json.loads(output)
                     self.assertEqual(settings["themeName"], active)
-                    self.assertEqual(settings["themes"], ["cielo", "retro-terminal"])
+                    self.assertEqual(settings["themes"], ["cielo", "eleven", "retro-terminal"])
 
     def test_prepare_refreshes_a_runtime_written_before_the_appearance_update(self):
         self.assertEqual(self.run_cli("appearance", "theme", "cielo")[0], 0)

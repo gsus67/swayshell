@@ -1,0 +1,22 @@
+[Unit]
+Description=swayshell authentication agent
+PartOf=sway-session.target
+After=graphical-session-pre.target
+StartLimitIntervalSec=30
+StartLimitBurst=5
+
+[Service]
+Type=exec
+WorkingDirectory=%E/swayshell/app
+ExecCondition=/usr/bin/test -S ${SWAYSOCK}
+ExecStart=/usr/bin/quickshell --no-color -p %E/swayshell/app/shell/polkit.qml
+Restart=on-failure
+RestartSec=2
+# The setuid authentication helper requires the host user namespace and mounts.
+# Do not add namespace sandboxing or options that imply NoNewPrivileges here.
+NoNewPrivileges=no
+UMask=0077
+LimitCORE=0
+
+[Install]
+WantedBy=sway-session.target

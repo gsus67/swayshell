@@ -1,3 +1,5 @@
+Consulta la [política de confianza de módulos externos](MODULOS-EXTERNOS.md) antes de instalarlos.
+
 # Crear un módulo
 
 Crea un directorio `<id>` en `shell/modules/` para distribuir el módulo con la
@@ -46,7 +48,7 @@ instalarlos desde los repositorios oficiales.
 3. Sube el contenido de `saludo/` a un repositorio Git, con `module.json`
    en la raíz.
 4. Instala el módulo usando la URL HTTPS del repositorio. Añade `--enable`
-   para activarlo al terminar.
+   para solicitar autorización explícita y activarlo al terminar.
 
    ```sh
    swayshellctl module install https://github.com/TU_USUARIO/saludo.git --enable
@@ -59,7 +61,8 @@ el ejemplo incluido.
 
 ```sh
 bin/swayshellctl module install examples/modules/taskbar
-bin/swayshellctl enable taskbar
+bin/swayshellctl module trust taskbar
+swayshellctl enable taskbar
 bin/swayshellctl module remove taskbar
 ```
 
@@ -75,9 +78,13 @@ bin/swayshellctl module remove taskbar
   instalado desde Git, o solo el del ID indicado. Muestra el commit anterior
   y el nuevo antes de reemplazar el módulo de forma atómica. Conserva su
   configuración. Los cambios se cargan al aplicar la configuración o al
-  reiniciar la barra.
+  reiniciar la barra. Si cambia el contenido, se revoca la confianza y queda
+  desactivado hasta repetir `module trust <id>` y activarlo.
 - La instalación y la actualización piden confirmación `[S/n]`. Intro
   acepta. Sin terminal, usa `--yes` para aceptar de forma explícita.
+- `module trust <id>` muestra las declaraciones y el SHA-256, advierte del riesgo
+  real y exige escribir el ID. Intro, `--yes` o una entrada sin terminal no
+  autorizan la ejecución. Lee la [política completa](MODULOS-EXTERNOS.md).
 - `module remove <id>` solo elimina módulos locales instalados por el usuario
   (rechaza módulos incluidos en `shell/modules/`), pide confirmación `[S/n]`,
   lo desactiva y limpia sus referencias en la configuración si estaba activo, y
@@ -98,6 +105,25 @@ Admite tres ajustes en `config.json`:
   defecto `20`).
 - `current-screen`: limita las ventanas a la pantalla de la barra cuando el
   compositor informa su salida (booleano, defecto `true`).
+
+### Barra de tareas integrada
+
+**Inicio → Apariencia → Barra → Barra de tareas** activa el módulo `tasks`,
+desactivado por defecto. Se coloca en la sección izquierda y admite el mismo
+editor de grupos que los demás módulos. No cambia la barra al estar desactivado.
+Muestra un botón por ventana de Sway, incluidas las flotantes y XWayland, y las
+aplicaciones ancladas de Inicio primero. Clic enfoca la ventana o lanza el
+anclado; clic central cierra esa ventana; clic derecho ancla o desancla si existe
+una entrada en el catálogo. Los anclados se comparten con Inicio y persisten
+en su archivo privado de preferencias. Los títulos se muestran como texto plano
+al pasar el puntero. El indicador distingue ventanas abiertas, activas y urgentes;
+el icono procede de la entrada de aplicación y del tema de iconos, con respaldo
+genérico. La rueda permite recorrer los botones que excedan `max-items`
+(1–20, defecto 8), también en barras verticales.
+
+`TaskbarService` usa Sway IPC y `ApplicationService` para lanzar y anclar;
+`Widget.qml` conserva el contrato `BarModule` y las medidas y colores de `Theme`.
+El servicio se carga únicamente al activar el módulo.
 
 ## Posición y orden
 
@@ -125,6 +151,23 @@ izquierda y `clock` en el centro. Los módulos sin posición se añaden por ID
 a su sección predeterminada.
 
 Cada submenú de [Inicio](STARTMENU.md) muestra su título y, al escribir, la búsqueda recorre todo el árbol y muestra la ruta de cada resultado.
+
+Con el tema `eleven`, Inicio activa el **diseño Eleven**: búsqueda con lupa,
+anclados, recomendaciones en dos columnas, categorías y pie con avatar y
+energía. Reutiliza el mismo catálogo, buscador, lanzador, submenús y confirmaciones.
+Las categorías conservan Actualizar y Sistema, incluido el acceso a las acciones
+de seguridad. Suspender e Hibernar solo aparecen en el desplegable si el servicio
+las permite. Un clic derecho en una aplicación (también en búsqueda o Todas las
+aplicaciones) permite anclarla o desanclarla. Las recomendaciones priorizan las
+aplicaciones abiertas recientemente y completan el espacio con el catálogo.
+Escape conserva su función de cancelar, borrar, volver o cerrar; Tab recorre
+controles y las flechas y Enter permiten seleccionarlos y activarlos. El avatar
+abre Sistema. Los anclados y recientes se guardan como identificadores del catálogo
+en `${XDG_CONFIG_HOME:-~/.config}/swayshell/startmenu/applications.json`, con
+archivo privado y escritura atómica. Si falta, se lee la ruta anterior bajo
+`${XDG_STATE_HOME:-~/.local/state}` y la siguiente modificación guarda los datos
+en la ruta de configuración. Cambiar de tema restaura la vista habitual
+sin reiniciar ni perder los anclados.
 
 El orden es ascendente. Se permiten órdenes iguales: se desempata por el
 índice original de la sección y luego por ID, sin depender del orden de
@@ -967,7 +1010,7 @@ Pendientes del informe de revisión independiente:
   unidad), que puede cortar antes del límite anunciado.
 - **8:** el QML local es código de confianza con acceso a Process, FileView,
   red y los servicios compartidos; `network`, paquetes y `Command` no son
-  un sandbox. No hay aviso adicional de confianza al activar desde la CLI.
+  un sandbox. Los externos requieren `module trust <id>` antes de activarlos.
   Los errores de carga se aíslan; los errores de bindings y bucles que
   bloquean el proceso no. Instala solo módulos de confianza.
 - **9:** cada cambio en la configuración resuelta recrea los widgets de todas las pantallas

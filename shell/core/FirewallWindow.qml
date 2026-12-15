@@ -42,7 +42,9 @@ Scope {
                 id: win
 
                 screen: overlay.screen
-                visible: overlay.open
+                // Oculta la superficie mientras la terminal pide la clave (sudo), sin
+                // cerrar el estado: al terminar (onExited -> refresh) reaparece con datos nuevos.
+                visible: overlay.open && !(overlay.firewall && overlay.firewall.terminalRunning)
                 anchors { top: true; bottom: true; left: true; right: true }
                 exclusionMode: ExclusionMode.Ignore
                 WlrLayershell.layer: WlrLayer.Overlay
@@ -66,7 +68,11 @@ Scope {
 
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: overlay.close()
+                        onClicked: {
+                            if (overlay.firewall && overlay.firewall.terminalRunning)
+                                return;
+                            overlay.close();
+                        }
                     }
 
                     Rectangle {

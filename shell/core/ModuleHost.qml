@@ -9,6 +9,7 @@ Item {
     required property var screen
     required property var services
     property bool suppressClick: false
+    property bool vertical: false
 
     signal panelRequested()
 
@@ -24,16 +25,21 @@ Item {
         || (entry.id === "battery" && entry.settings?.["show-percent"] !== false)
 
     visible: wanted
+    clip: vertical
     implicitWidth: failed ? warning.implicitWidth : contractValid ? widget.implicitWidth : 0
     implicitHeight: failed ? warning.implicitHeight : contractValid ? widget.implicitHeight : 0
     width: implicitWidth
 
     function load(): void {
+        // Authorization is checked before instantiation; declarations are not a sandbox.
+        if (entry.external === true && entry.trusted !== true)
+            return;
         loader.setSource(entry.widget, {
             settings: entry.settings,
             screen: host.screen,
             services: host.services,
             showText: host.showsText,
+            vertical: host.vertical,
             hasPanel: entry.panel !== ""
         });
     }
@@ -70,6 +76,13 @@ Item {
         target: loader.item
         property: "showText"
         value: host.showsText
+        when: host.contractValid
+    }
+
+    Binding {
+        target: loader.item
+        property: "vertical"
+        value: host.vertical
         when: host.contractValid
     }
 

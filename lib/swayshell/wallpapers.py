@@ -9,14 +9,17 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import time
 from uuid import uuid4
 
-from swayshell.config import RGB_PATTERN, xdg_dir
+from swayshell.config import (
+    RGB_PATTERN, SCREEN_OFF_CHOICES, configured_screen_off, screen_off_minutes, xdg_dir,
+)
 from swayshell.sway_config import (
-    DEFAULT_WALLPAPER, IDLE, IDLE_MARKER, WALLPAPER, block_bounds, logical_lines, write_file,
+    DEFAULT_WALLPAPER, IDLE, IDLE_MARKER, WALLPAPER, block_bounds, config_lock, logical_lines, write_file,
 )
 
 
@@ -41,6 +44,8 @@ LOCK_END = b"# END swayshell wallpaper"
 LOCK_DISABLED = b"# swayshell wallpaper disabled: "
 LOCK_KEY = re.compile(rb"\s*(?:image|scaling|color)\s*=")
 LOCK_STATE_NAME = "swayshell-lock.state"
+SCREEN_OFF_EVENT_SECONDS = 1
+POWER_MESSAGES = {"off": "output * power off", "on": "output * power on"}
 
 
 class WallpaperError(ValueError):
@@ -529,19 +534,216 @@ def lock_listener_command(cli=DEFAULT_CLI):
     return None
 
 
-def listener_line(idle, lock_command):
+def power_message(state):
+    if state not in POWER_MESSAGES:
+        raise WallpaperError("wallpaper.invalid_option")
+    return POWER_MESSAGES[state]
+
+
+def power_shell_command(swaymsg, state):
+    """Single shell command for a swayidle event, with absolute paths."""
+    safe_config_path(swaymsg)
+    return f'{shlex.quote(swaymsg)} "{power_message(state)}"'
+
+
+def listener_arguments(idle, lock_command, *, screen_off=0, swaymsg=None):
+    """Argv of the managed swayidle listener for a screen-off delay in minutes."""
     safe_config_path(idle)
-    return os.fsencode(f"exec {shlex.quote(idle)} -w lock {shlex.quote(lock_command)}")
+    minutes = screen_off_minutes(screen_off)
+    arguments = [idle, "-w", "lock", lock_command]
+    if swaymsg:
+        safe_config_path(swaymsg)
+        wake = power_shell_command(swaymsg, "on")
+        # The lock clause keeps its trigger; the screen-off timeout follows it and
+        # its resume also covers coming back from the lock screen. The unlock clause
+        # wakes the display even when the timeout is disabled.
+        if minutes:
+            arguments += ["timeout", str(minutes * 60), power_shell_command(swaymsg, "off"), "resume", wake]
+        arguments += ["unlock", wake]
+    return arguments
 
 
-def listener_lines(content):
+def listener_directive(arguments):
+    """Sway `exec` directive that runs a given argv."""
+    return os.fsencode("exec " + shlex.join(arguments))
+
+
+def listener_line(idle, lock_command, *, screen_off=0, swaymsg=None):
+    """Sway directive that starts the managed swayidle listener."""
+    arguments = listener_arguments(idle, lock_command, screen_off=screen_off, swaymsg=swaymsg)
+    return listener_directive(arguments)
+
+
+def screen_off_listener_arguments(idle, swaymsg):
+    """Argv for a one-shot swayidle: screen off after idle, on with the next input."""
+    safe_config_path(idle)
+    safe_config_path(swaymsg)
+    # swayidle runs every event through `sh -c`, so the resume quits its own
+    # listener after waking; otherwise the timeout would fire again and re-off.
+    wake = f'{power_shell_command(swaymsg, "on")}; kill "$PPID"'
+    return [idle, "-w", "timeout", str(SCREEN_OFF_EVENT_SECONDS),
+            power_shell_command(swaymsg, "off"), "resume", wake]
+
+
+def updated_listener(content, generated):
+    """Replace the managed idle listener directives inside the managed block."""
+    source = content.splitlines(keepends=True)
+    try:
+        bounds = block_bounds(source)
+    except ValueError as error:
+        raise WallpaperError("wallpaper.invalid_config") from error
+    if bounds is None:
+        return content
+    start, end = bounds
+    interior = source[start + 1:end]
+    kept = []
+    for first, last, directive in logical_lines(interior):
+        if directive == IDLE_MARKER or IDLE.search(directive):
+            continue
+        kept.extend(interior[first:last])
+    replacement = [line if line.endswith(b"\n") else line + b"\n" for line in generated]
+    return b"".join([*source[:start + 1], *kept, *replacement, *source[end:]])
+
+
+def listener_lines(content, *, screen_off=None):
     idle = executable("swayidle")
     if not idle or any(IDLE.search(line) for _, _, line in logical_lines(content.splitlines(keepends=True))):
         return []
     command = lock_listener_command()
     if not command:
         return []
-    return [IDLE_MARKER, listener_line(idle, command)]
+    minutes = configured_screen_off() if screen_off is None else screen_off
+    return [IDLE_MARKER, listener_line(idle, command, screen_off=minutes, swaymsg=executable("swaymsg"))]
+
+
+def managed_variants(idle, command, swaymsg):
+    """Argvs of every managed listener line swayshell may have launched."""
+    variants = [listener_arguments(idle, command, screen_off=choice, swaymsg=swaymsg)
+                for choice in SCREEN_OFF_CHOICES]
+    # A previous version launched `exec <idle> -w lock <command>` with no swaymsg
+    # clauses and no unlock; it is migrated like the current lines. The lock
+    # handler of the user keeps a different command line and stays foreign.
+    variants.append(listener_arguments(idle, command))
+    return variants
+
+
+def foreign_lock_listeners(content, variants):
+    """Swayidle lock handlers of the user: not one of the managed listener lines."""
+    generated = {listener_directive(arguments) for arguments in variants}
+    return [text for _, _, line in logical_lines(content.splitlines(keepends=True))
+            if IDLE.search(text := line.rstrip(b"\r\n")) and text not in generated]
+
+
+def process_command(pid, proc=Path("/proc")):
+    """Command line of a process as argv, or None when it is gone."""
+    try:
+        raw = (proc / str(pid) / "cmdline").read_bytes()
+    except OSError:
+        return None
+    arguments = [os.fsdecode(part) for part in raw.split(b"\0") if part]
+    return arguments or None
+
+
+def process_owner(pid, proc=Path("/proc")):
+    """User id a process belongs to, or None when it cannot be read."""
+    try:
+        status = (proc / str(pid) / "status").read_text(encoding="ascii", errors="replace")
+    except OSError:
+        return None
+    for line in status.splitlines():
+        if line.startswith("Uid:"):
+            try:
+                return int(line.split()[1])
+            except (IndexError, ValueError):
+                return None
+    return None
+
+
+def managed_listener_pids(variants, proc=Path("/proc")):
+    """PIDs of the running processes whose exact command line is a managed listener."""
+    wanted = {tuple(arguments) for arguments in variants}
+    found = []
+    for entry in proc.iterdir():
+        if not entry.name.isdecimal():
+            continue
+        pid = int(entry.name)
+        if process_owner(pid, proc) != os.geteuid():
+            continue
+        arguments = process_command(pid, proc)
+        if arguments and tuple(arguments) in wanted:
+            found.append(pid)
+    return sorted(found)
+
+
+def stop_managed_listener(variants, proc=Path("/proc")):
+    """Stop only swayshell's own swayidle listeners, one PID at a time."""
+    stopped = []
+    for pid in managed_listener_pids(variants, proc):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            continue
+        stopped.append(pid)
+        for _ in range(20):
+            if process_command(pid, proc) is None:
+                break
+            time.sleep(0.05)
+        else:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                continue
+    return stopped
+
+
+def refresh_listener(screen_off, *, home=None):
+    """Rewrite the managed idle listener and apply it to the running Sway session.
+
+    Sway re-runs `exec` directives only at startup, so the managed swayidle of
+    swayshell is stopped by exact command line and relaunched through Sway with
+    the new arguments. A lock handler of the user is respected as is.
+    """
+    minutes = screen_off_minutes(screen_off)
+    idle, swaymsg = executable("swayidle"), executable("swaymsg")
+    command = lock_listener_command()
+    target = sway_config_path(home)
+    if not (idle and command and swaymsg) or not os.path.lexists(target):
+        return False
+    managed = listener_arguments(idle, command, screen_off=minutes, swaymsg=swaymsg)
+    variants = managed_variants(idle, command, swaymsg)
+
+    def transform(original):
+        if foreign_lock_listeners(original, variants):
+            return original
+        return updated_listener(original, [IDLE_MARKER, listener_line(idle, command,
+                                                                     screen_off=minutes, swaymsg=swaymsg)])
+
+    with config_lock():
+        edit = ConfigEdit.prepare(target, transform)
+        apply_edits([edit])
+        changed = edit.updated != edit.original
+    if not changed:
+        return False
+    stop_managed_listener(variants)
+    reloaded = apply_live(["reload"])
+    return bool(apply_live(["exec", shlex.join(managed)]) and reloaded)
+
+
+def turn_screen_off():
+    """Power the display off now and arm a wake-up on the next input event."""
+    idle, swaymsg = executable("swayidle"), executable("swaymsg")
+    has_session = bool(os.environ.get("WAYLAND_DISPLAY") and os.environ.get("SWAYSOCK"))
+    if not (idle and swaymsg and has_session):
+        raise WallpaperError("wallpaper.screen_off_tools_missing")
+    unit = f"--unit=swayshell-screen-off-{uuid4().hex}"
+    if not run_command(session_command(unit, "--", *screen_off_listener_arguments(idle, swaymsg))):
+        raise WallpaperError("wallpaper.screen_off_failed")
+
+
+def sway_config_path(home=None):
+    home = Path.home() if home is None else home
+    legacy = home / ".sway/config"
+    return legacy if os.path.lexists(legacy) else xdg_dir("XDG_CONFIG_HOME", ".config").parent / "sway/config"
 
 
 def desktop_arguments(mode, color, image):

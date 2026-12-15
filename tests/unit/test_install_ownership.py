@@ -1,0 +1,159 @@
+"""Exercise installer ownership guards with isolated files and a fake manager."""
+import os
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "lib"))
+from swayshell.foot_theme import theme_ini
+
+
+class InstallOwnershipTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        self.source = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        self.config = self.directory / "swayshell"
+        self.config.mkdir()
+        self.fragment = self.directory / "foot/swayshell-theme.ini"
+        self.fragment.parent.mkdir()
+        self.unit_dir = self.directory / "systemd/user"
+        self.unit_dir.mkdir(parents=True)
+        self.log = self.directory / "manager.log"
+        self.prefix = '''set -euo pipefail
+root=$1
+config_home=$2
+config_dir=$config_home/swayshell
+unit_dir=$config_home/systemd/user
+unit=swayshell.service
+legacy_unit=sway-bar.service
+unit_path=$unit_dir/$unit
+foot_theme=$config_home/foot/swayshell-theme.ini
+foot_stub=$config_home/foot/foot.ini
+translator=$3
+message() { printf '%s\\n' "$*"; }
+systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
+'''
+
+    def function(self, name):
+        match = re.search(r"^" + name + r"\(\) \{.*?^\}", self.source, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(match)
+        return match.group(0)
+
+    def run_shell(self, body):
+        return subprocess.run(
+            ["/bin/bash", "--noprofile", "--norc", "-c", self.prefix + body,
+             "ownership", str(ROOT), str(self.directory), sys.executable],
+            env={**os.environ, "HOME": str(self.directory)},
+            capture_output=True, text=True, check=False, timeout=15,
+        )
+
+    def test_uninstall_preserves_customized_theme_even_with_generated_marker(self):
+        palette = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))["sway_palette"](self.config)
+        generated = theme_ini(palette).encode()
+        functions = "\n".join(self.function(name) for name in (
+            "exists", "owns_foot_theme", "owns_foot_stub", "foot_include_present", "drop_foot_include",
+        ))
+        branch = self.source[self.source.index("    foot_removed=false"):self.source.index("    message install.uninstalled")]
+        for content in (generated, b"[main]\nfont=Custom\n", generated + b"# custom\n",
+                        generated.replace(b"alpha=1.0", b"alpha=0.7")):
+            with self.subTest(content=content[-30:]):
+                self.fragment.write_bytes(content)
+                result = self.run_shell(functions + "\n" + branch)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                if content == generated:
+                    self.assertFalse(self.fragment.exists())
+                    self.assertIn("install.foot_removed", result.stdout)
+                else:
+                    self.assertEqual(self.fragment.read_bytes(), content)
+                    self.assertIn("install.foot_theme_kept", result.stderr)
+
+    def test_theme_symlink_is_never_owned(self):
+        target = self.directory / "custom.ini"
+        target.write_bytes(b"[main]\nfont=Custom\n")
+        self.fragment.symlink_to(target)
+        result = self.run_shell(self.function("owns_foot_theme") + "\nowns_foot_theme")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertTrue(self.fragment.is_symlink())
+        self.assertEqual(target.read_bytes(), b"[main]\nfont=Custom\n")
+
+    def test_legacy_migration_only_disables_and_removes_owned_units(self):
+        functions = "\n".join(self.function(name) for name in ("exists", "owns_unit", "matches_previous_unit"))
+        branch = self.source[self.source.index("old_path=$unit_dir/$legacy_unit"):self.source.index('if ! cmp -s -- "$root/systemd/$unit"')]
+        old = self.unit_dir / "sway-bar.service"
+        wants = self.unit_dir / "sway-session.target.wants"
+        wants.mkdir()
+        enabled = wants / old.name
+        enabled.symlink_to(old)
+        generated = (ROOT / "systemd/swayshell.service").read_bytes()
+        for content in (b"[Service]\nExecStart=/usr/bin/sleep infinity\n", None, generated):
+            with self.subTest(content=content):
+                old.unlink(missing_ok=True)
+                self.log.unlink(missing_ok=True)
+                enabled.unlink(missing_ok=True)
+                enabled.symlink_to(old)
+                if content is None:
+                    old.symlink_to("missing")
+                else:
+                    old.write_bytes(content)
+                result = self.run_shell(functions + "\n" + branch)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                if content == generated or content is None:
+                    self.assertFalse(old.is_symlink())
+                    self.assertFalse(old.exists())
+                    self.assertFalse(enabled.is_symlink())
+                    self.assertEqual(self.log.read_text(), "--user disable --now sway-bar.service\n")
+                else:
+                    self.assertFalse(self.log.exists())
+                    self.assertTrue(enabled.is_symlink())
+                    self.assertEqual(old.read_bytes(), content)
+                    self.assertIn("install.legacy_kept", result.stderr)
+
+    def test_orphan_enablement_links_are_removed_only_for_legacy_target(self):
+        functions = "\n".join(self.function(name) for name in ("exists", "owns_unit", "matches_previous_unit"))
+        branch = self.source[self.source.index("old_path=$unit_dir/$legacy_unit"):self.source.index('if ! cmp -s -- "$root/systemd/$unit"')]
+        for suffix in ("wants", "requires"):
+            directory = self.unit_dir / f"session.target.{suffix}"
+            directory.mkdir()
+            owned = directory / "sway-bar.service"
+            owned.symlink_to("../sway-bar.service")
+            foreign_dir = self.unit_dir / f"other.target.{suffix}"
+            foreign_dir.mkdir()
+            foreign = foreign_dir / owned.name
+            foreign.symlink_to("../other.service")
+            regular_dir = self.unit_dir / f"regular.target.{suffix}"
+            regular_dir.mkdir()
+            regular = regular_dir / owned.name
+            regular.write_bytes(b"foreign")
+            result = self.run_shell(functions + "\n" + branch)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(owned.is_symlink())
+            self.assertTrue(foreign.is_symlink())
+            self.assertEqual(regular.read_bytes(), b"foreign")
+            self.assertFalse(self.log.exists())
+
+    def test_previous_unit_match_uses_explicit_path(self):
+        old = self.unit_dir / "sway-bar.service"
+        old.write_text("WorkingDirectory=%E/swayshell/app\n"
+                       "ExecStart=quickshell --no-color -p %E/swayshell/app/shell/shell.qml\n")
+        result = self.run_shell(self.function("matches_previous_unit") +
+                                '\nmatches_previous_unit "$unit_dir/$legacy_unit"')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        unrelated = self.unit_dir / "unrelated.service"
+        unrelated.write_text("[Service]\nExecStart=/usr/bin/sleep infinity\n")
+        result = self.run_shell(self.function("matches_previous_unit") +
+                                '\nunit_path=$unit_dir/$legacy_unit\n'
+                                'matches_previous_unit "$unit_dir/unrelated.service"')
+        self.assertEqual(result.returncode, 1, result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

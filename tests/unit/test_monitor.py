@@ -20,7 +20,7 @@ MODULES = ("cpu", "memory", "gpu", "temperature")
 
 class MonitorContractTests(unittest.TestCase):
     def test_independent_enable_defaults_panels_and_interval_validation(self):
-        modules, errors = discover(ROOT / "shell/modules")
+        modules, errors = discover(ROOT / "shell/modules", official_roots=(ROOT / "shell/modules",))
         self.assertEqual(errors, {})
         defaults = json.loads((ROOT / "config/config.default.json").read_text())
         for name in MODULES:

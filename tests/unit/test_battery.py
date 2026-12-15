@@ -59,7 +59,7 @@ class BatteryModuleTests(unittest.TestCase):
         return code, output.getvalue(), err.getvalue()
 
     def test_manifest_declares_show_percent_enabled_by_default(self):
-        manifests, errors = discover(ROOT / "shell/modules")
+        manifests, errors = discover(ROOT / "shell/modules", official_roots=(ROOT / "shell/modules",))
         self.assertEqual(errors, {})
         battery_settings = manifests["battery"]["settings"]
         self.assertEqual(battery_settings["show-percent"], {"type": "bool", "default": True})

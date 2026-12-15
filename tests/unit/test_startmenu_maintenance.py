@@ -23,6 +23,29 @@ ARCH_SIGNATURES = (
 )
 
 
+class FakeRun:
+    """Stands in for subprocess.run: maps an argv to a (returncode, stdout) pair.
+
+    Values carry the exit codes systemctl uses so the real probe() faces the same
+    failures; a list of pairs is consumed call by call and its last item repeats.
+    """
+
+    def __init__(self, outputs=()):
+        self.outputs = {args: list(value) if isinstance(value, list) else [value]
+                        for args, value in dict(outputs).items()}
+        self.calls = []
+
+    def __call__(self, args, **kwargs):
+        self.calls.append((tuple(args), kwargs))
+        values = self.outputs.setdefault(tuple(args), [(0, "")])
+        returncode, output = values.pop(0) if len(values) > 1 else values[0]
+        return SimpleNamespace(returncode=returncode, stdout=output, stderr="")
+
+    def module(self):
+        """The subprocess namespace the helper sees: only run() is faked."""
+        return SimpleNamespace(**{**vars(subprocess), "run": self})
+
+
 class MaintenanceTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch("sys.stdin.isatty", return_value=True))
@@ -202,12 +225,17 @@ class MaintenanceTests(unittest.TestCase):
 
     def test_capabilities_check_installed_mesa_and_allow_slow_timezone_listing(self):
         capabilities = self.helper["capabilities"]
-        probe = Mock(side_effect=[
-            '01:00.0 "VGA compatible controller [0300]" "AMD [1002]" "Radeon [cccc]"\n',
-            "mesa-dri-drivers-25.3.0-1.fc45.x86_64\n", "UTC\n",
-        ])
+        process = FakeRun({
+            ("/usr/bin/lspci", "-mm", "-nn"):
+                (0, '01:00.0 "VGA compatible controller [0300]" "AMD [1002]" "Radeon [cccc]"\n'),
+            ("/usr/bin/systemctl", "is-enabled", "ssh.socket"): (4, "not-found\n"),
+            ("/usr/bin/systemctl", "is-active", "sshd.service"): (0, "active\n"),
+            ("/usr/bin/rpm", "-q", "mesa-dri-drivers"): (0, "mesa-dri-drivers-25.3.0-1.fc45.x86_64\n"),
+            ("/usr/bin/timedatectl", "--no-pager", "list-timezones"): (0, "UTC\n"),
+        })
         with patch.dict(capabilities.__globals__, {
-            "manager": lambda: "fedora", "distribution": lambda: "fedora", "available": Mock(), "probe": probe,
+            "manager": lambda: "fedora", "distribution": lambda: "fedora", "available": Mock(),
+            "ssh_system": lambda: "fedora", "subprocess": process.module(),
             "flathub_scope": lambda: None, "package_context": lambda _installing: None,
         }):
             caps = capabilities()
@@ -216,7 +244,294 @@ class MaintenanceTests(unittest.TestCase):
         self.assertFalse(caps["aur_supported"])
         self.assertTrue(caps["mesa_installed"])
         self.assertEqual(caps["zones"], ["UTC"])
-        probe.assert_called_with("/usr/bin/timedatectl", "--no-pager", "list-timezones", timeout=8)
+        self.assertTrue(caps["ssh"]["installed"])
+        self.assertIs(caps["ssh"]["active"], True)
+        self.assertIn(("/usr/bin/systemctl", "is-active", caps["ssh"]["unit"]),
+                      [args for args, _kwargs in process.calls])
+        timezone = next(kwargs for args, kwargs in process.calls
+                        if args == ("/usr/bin/timedatectl", "--no-pager", "list-timezones"))
+        self.assertEqual(timezone["timeout"], 8)
+
+    def test_capabilities_without_sshd_keep_the_service_state_unprobed(self):
+        capabilities = self.helper["capabilities"]
+        process = FakeRun()
+        with patch.dict(capabilities.__globals__, {
+            "manager": lambda: "", "distribution": lambda: "", "available": lambda _path: False,
+            "subprocess": process.module(), "ssh_system": lambda: "ubuntu",
+            "flathub_scope": lambda: None, "package_context": lambda _installing: None,
+        }):
+            caps = capabilities()
+        self.assertIs(caps["ssh"]["installed"], False)
+        self.assertIs(caps["ssh"]["active"], False)
+        self.assertFalse([args for args, _kwargs in process.calls if args[:1] == ("/usr/bin/systemctl",)])
+
+    def test_ssh_server_maps_the_unit_the_state_and_the_sudo_command(self):
+        ssh_unit = self.helper["ssh_unit"]
+        self.assertEqual([ssh_unit(system) for system in ("fedora", "arch", "debian", "ubuntu", "")],
+                         ["sshd.service", "sshd.service", "ssh.service", "ssh.service", "sshd.service"])
+        ssh_state = self.helper["ssh_state"]
+        self.assertIs(ssh_state("active\n"), True)
+        for output in ("inactive\n", "failed\n", "activating\n", "active\nactive"):
+            with self.subTest(output=output):
+                self.assertIs(ssh_state(output), False)
+        for output in ("", " \n", "\n"):
+            with self.subTest(output=output):
+                self.assertIsNone(ssh_state(output))
+        ssh_socket_present = self.helper["ssh_socket_present"]
+        for output in ("enabled\n", "disabled\n", "static\n"):
+            with self.subTest(output=output):
+                self.assertIs(ssh_socket_present(output), True)
+        for output in ("", " \n", "\n", "not-found\n"):
+            with self.subTest(output=output):
+                self.assertIs(ssh_socket_present(output), False)
+        toggle = self.helper["ssh_toggle_command"]
+        sudo = ["/usr/bin/sudo", "--", "/usr/bin/systemctl"]
+        for system, enable, socket, expected in (
+            ("fedora", True, False, [*sudo, "enable", "--now", "sshd.service"]),
+            ("arch", True, False, [*sudo, "enable", "--now", "sshd.service"]),
+            ("debian", False, False, [*sudo, "disable", "--now", "ssh.service"]),
+            ("ubuntu", True, True, [*sudo, "enable", "--now", "ssh.socket"]),
+            ("ubuntu", False, True, [*sudo, "disable", "--now", "ssh.service", "ssh.socket"]),
+        ):
+            with self.subTest(system=system, enable=enable, socket=socket):
+                self.assertEqual(toggle(system, enable, socket), expected)
+        self.assertEqual(self.helper["ssh_package"](""), "openssh-server")
+        self.assertEqual(self.helper["ssh_package"]("arch"), "openssh")
+        self.assertEqual(self.helper["ssh_package"]("fedora"), "openssh-server")
+        self.assertEqual(self.helper["ssh_package"]("ubuntu"), "openssh-server")
+
+    def test_ssh_system_follows_id_and_id_like_and_defaults_for_unknown(self):
+        ssh_system = self.helper["ssh_system"]
+        for release, expected in (
+            ({"ID": "fedora"}, "fedora"),
+            ({"ID": "arch"}, "arch"),
+            ({"ID": "manjaro", "ID_LIKE": "arch"}, "arch"),
+            ({"ID": "ubuntu"}, "ubuntu"),
+            ({"ID": "linuxmint", "ID_LIKE": "ubuntu debian"}, "ubuntu"),
+            ({"ID": "rocky", "ID_LIKE": "rhel centos fedora"}, "fedora"),
+            ({"ID": "gentoo"}, ""),
+            ({}, ""),
+        ):
+            with self.subTest(release=release), \
+                    patch("platform.freedesktop_os_release", return_value=release):
+                self.assertEqual(ssh_system(), expected)
+
+    def test_ssh_server_status_counts_the_socket_and_reports_unknown(self):
+        status = self.helper["ssh_server_status"]
+        socket = ("/usr/bin/systemctl", "is-enabled", "ssh.socket")
+        service = ("/usr/bin/systemctl", "is-active", "ssh.service")
+        listening = ("/usr/bin/systemctl", "is-active", "ssh.socket")
+        for outputs, expected in (
+            ({socket: (0, "enabled\n"), listening: (0, "active\n"), service: (3, "inactive\n")}, (True, True)),
+            ({socket: (0, "enabled\n"), listening: (3, "inactive\n"), service: (3, "failed\n")}, (True, False)),
+            ({socket: (1, "disabled\n"), listening: (3, "inactive\n"), service: (3, "inactive\n")}, (True, False)),
+            ({socket: (1, ""), listening: (0, "active\n"), service: (0, "active\n")}, (False, True)),
+            ({socket: (4, "not-found\n"), service: (3, "inactive\n")}, (False, False)),
+            ({socket: (1, ""), service: (1, "")}, (False, None)),
+            ({socket: (0, "enabled\n"), listening: (1, ""), service: (1, "")}, (True, None)),
+        ):
+            with self.subTest(outputs=outputs):
+                with patch.dict(status.__globals__, {"subprocess": FakeRun(outputs).module()}):
+                    self.assertEqual(status("ubuntu"), expected)
+
+    def test_probe_reads_the_state_from_the_exit_codes_of_inactive_units(self):
+        probe = self.helper["probe"]
+        status = self.helper["ssh_server_status"]
+        # systemctl exits 3 for an inactive service, 1 for a disabled unit file and 4 for a
+        # unit it does not know: the state travels in its stdout, so the probe accepts those.
+        process = FakeRun({
+            ("/usr/bin/systemctl", "is-enabled", "ssh.socket"): (1, "disabled\n"),
+            ("/usr/bin/systemctl", "is-active", "ssh.service"): (3, "inactive\n"),
+        })
+        with patch.dict(status.__globals__, {"subprocess": process.module()}):
+            self.assertEqual(status("debian"), (True, False))
+        self.assertEqual([args for args, _kwargs in process.calls if args[1] == "is-active"],
+                         [("/usr/bin/systemctl", "is-active", "ssh.service"),
+                          ("/usr/bin/systemctl", "is-active", "ssh.socket")])
+        failing = FakeRun({("tool",): (3, "output\n")})
+        with patch.dict(probe.__globals__, {"subprocess": failing.module()}):
+            self.assertEqual(probe("tool", accepted_exit_codes=(0, 3)), "output\n")
+            self.assertEqual(probe("tool"), "")
+
+    def test_ssh_server_action_offers_the_package_or_confirms_the_toggle(self):
+        action = self.helper["execute_ssh_server"]
+        globals_ = action.__globals__
+        install = Mock(return_value=7)
+        with patch.dict(globals_, {"available": lambda _path: False, "ssh_system": lambda: "fedora",
+                                   "package_context": lambda _installing: ("pkg", ()),
+                                   "execute_packages": install}):
+            self.assertEqual(action(""), 7)
+            self.assertEqual(action("x"), 2)
+        install.assert_called_once_with("install-packages", ["openssh-server"])
+        socket = ("/usr/bin/systemctl", "is-enabled", "ssh.socket")
+        unit_probe = ("/usr/bin/systemctl", "is-active", "sshd.service")
+        service = ("/usr/bin/systemctl", "is-active", "ssh.service")
+        listening = ("/usr/bin/systemctl", "is-active", "ssh.socket")
+        sudo = ["/usr/bin/sudo", "--", "/usr/bin/systemctl"]
+
+        def translate(key, **args):
+            return key + (f" {args['port']}" if "port" in args else "")
+
+        # After the install the action offers to activate the server and shows the port notice.
+        confirm, process = Mock(return_value=0), FakeRun({unit_probe: (3, "inactive\n")})
+        with patch.dict(globals_, {"available": lambda _path: False, "ssh_system": lambda: "fedora",
+                                   "package_context": lambda _installing: ("pkg", ()),
+                                   "execute_packages": Mock(return_value=0),
+                                   "subprocess": process.module(), "ssh_ports": lambda: ("2222",),
+                                   "confirm_command": confirm, "t": translate}):
+            self.assertEqual(action(""), 0)
+            command, shown, source, recheck = confirm.call_args.args
+            self.assertEqual((command, shown, source),
+                             ([*sudo, "enable", "--now", "sshd.service"], "startmenu.ssh_enable",
+                              "startmenu.source_local"))
+            self.assertEqual(confirm.call_args.kwargs,
+                             {"warning": "startmenu.ssh_warning", "warning_args": {"port": "2222"}})
+            self.assertEqual(recheck(), command)
+            process.outputs[unit_probe] = [(0, "active\n")]
+            self.assertIsNone(recheck())
+        # The package may start the server right away: then only the notice is shown.
+        confirm, process = Mock(), FakeRun({unit_probe: (0, "active\n")})
+        with patch.dict(globals_, {"available": lambda _path: False, "ssh_system": lambda: "fedora",
+                                   "package_context": lambda _installing: ("pkg", ()),
+                                   "execute_packages": Mock(return_value=0),
+                                   "subprocess": process.module(), "ssh_ports": lambda: ("2222",),
+                                   "confirm_command": confirm, "t": translate}), \
+                patch("sys.stdout", io.StringIO()) as out:
+            self.assertEqual(action(""), 0)
+        confirm.assert_not_called()
+        self.assertIn("startmenu.ssh_warning 2222", out.getvalue())
+        # An unreadable configuration drops the port claim from the notice.
+        confirm, process = Mock(return_value=0), FakeRun({service: (3, "inactive\n")})
+        with patch.dict(globals_, {"available": lambda _path: True, "ssh_system": lambda: "ubuntu",
+                                   "subprocess": process.module(), "ssh_ports": lambda: None,
+                                   "confirm_command": confirm, "t": translate}):
+            self.assertEqual(action(""), 0)
+        self.assertEqual(confirm.call_args.kwargs,
+                         {"warning": "startmenu.ssh_warning_unknown", "warning_args": {}})
+        for outputs, argv, label, warning in (
+            ({service: (3, "inactive\n")}, [*sudo, "enable", "--now", "ssh.service"],
+             "startmenu.ssh_enable", "startmenu.ssh_warning"),
+            ({service: (0, "active\n")}, [*sudo, "disable", "--now", "ssh.service"],
+             "startmenu.ssh_disable", ""),
+            ({socket: (0, "enabled\n"), listening: (0, "active\n"), service: (3, "inactive\n")},
+             [*sudo, "disable", "--now", "ssh.service", "ssh.socket"], "startmenu.ssh_disable", ""),
+            ({socket: (0, "enabled\n"), listening: (3, "inactive\n"), service: (3, "failed\n")},
+             [*sudo, "enable", "--now", "ssh.socket"], "startmenu.ssh_enable", "startmenu.ssh_warning"),
+        ):
+            confirm, process = Mock(return_value=0), FakeRun(outputs)
+            with self.subTest(outputs=outputs), patch.dict(globals_, {
+                "available": lambda _path: True, "ssh_system": lambda: "ubuntu",
+                "subprocess": process.module(), "ssh_ports": lambda: ("2222",),
+                "confirm_command": confirm, "t": translate,
+            }):
+                self.assertEqual(action(""), 0)
+                command, shown, source, recheck = confirm.call_args.args
+                self.assertEqual((command, shown, source), (argv, label, "startmenu.source_local"))
+                self.assertEqual(confirm.call_args.kwargs.get("warning"), warning)
+                if warning:
+                    self.assertEqual(confirm.call_args.kwargs.get("warning_args"), {"port": "2222"})
+                # The prompt re-reads the state and refuses when someone else already reached it.
+                self.assertEqual(recheck(), command)
+                process.outputs = {args: [(0, "active\n") if label == "startmenu.ssh_enable"
+                                          else (3, "inactive\n")] for args in outputs}
+                self.assertIsNone(recheck())
+
+    def test_ssh_server_action_stops_when_the_installation_is_declined(self):
+        action = self.helper["execute_ssh_server"]
+        install, confirm, process = Mock(return_value=None), Mock(), FakeRun()
+        with patch.dict(action.__globals__, {
+            "available": lambda _path: False, "ssh_system": lambda: "fedora",
+            "package_context": lambda _installing: ("pkg", ()), "execute_packages": install,
+            "confirm_command": confirm, "subprocess": process.module(),
+            "ssh_ports": lambda: ("22",), "t": lambda key, **_args: key,
+        }):
+            self.assertIsNone(action(""))
+        install.assert_called_once_with("install-packages", ["openssh-server"])
+        confirm.assert_not_called()
+        self.assertEqual(process.calls, [])
+
+    def test_ssh_server_action_explains_missing_install_support_and_unknown_systems(self):
+        action = self.helper["execute_ssh_server"]
+        messages = {}
+
+        def translate(key, **args):
+            messages[key] = args
+            return key
+
+        install, confirm = Mock(), Mock()
+        with patch.dict(action.__globals__, {
+            "available": lambda _path: False, "ssh_system": lambda: "ubuntu",
+            "package_context": lambda _installing: None, "execute_packages": install,
+            "confirm_command": confirm, "t": translate,
+        }), patch("sys.stdout", io.StringIO()) as out:
+            self.assertEqual(action(""), 1)
+        install.assert_not_called()
+        confirm.assert_not_called()
+        self.assertIn("startmenu.ssh_install_unsupported", out.getvalue())
+        self.assertEqual(messages["startmenu.ssh_install_unsupported"], {"package": "openssh-server"})
+        with patch.dict(action.__globals__, {"ssh_system": lambda: "", "t": translate}), \
+                patch("sys.stdout", io.StringIO()) as out:
+            self.assertEqual(action(""), 1)
+        self.assertIn("startmenu.ssh_system_unknown", out.getvalue())
+
+    def test_ssh_ports_follow_the_includes_and_default_to_the_ssh_default(self):
+        ports = self.helper["ssh_ports"]
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            config = directory / "sshd_config"
+            config.write_text("# Port 23\nInclude sshd_config.d/*.conf\nPort 2222\n")
+            (directory / "sshd_config.d/extra").mkdir(parents=True)
+            (directory / "sshd_config.d/00-extra.conf").write_text("Include sshd_config.d/extra/*.conf\n")
+            (directory / "sshd_config.d/extra/ports.conf").write_text("Port 2200\n#Port 2201\nPort 2200\n")
+            (directory / "sshd_config.d/50-cloud.conf").write_text("Port 2222\n")
+            self.assertEqual(ports(str(config)), ("2200", "2222"))
+            config.write_text("ListenAddress 0.0.0.0\n")
+            self.assertEqual(ports(str(config)), ("22",))
+            self.assertIsNone(ports(str(directory / "missing.conf")))
+
+    def test_ssh_server_action_re_reads_a_failed_probe_instead_of_offering_the_toggle(self):
+        action = self.helper["execute_ssh_server"]
+        globals_ = action.__globals__
+        service = ("/usr/bin/systemctl", "is-active", "sshd.service")
+        # The first state probe fails and the re-read finds the server running: "Desactivar".
+        confirm, process = Mock(return_value=0), FakeRun({service: [(1, ""), (0, "active\n")]})
+        with patch.dict(globals_, {"available": lambda _path: True, "ssh_system": lambda: "fedora",
+                                   "subprocess": process.module(), "ssh_ports": lambda: ("22",),
+                                   "confirm_command": confirm, "t": lambda key, **_args: key}):
+            self.assertEqual(action(""), 0)
+        self.assertEqual(confirm.call_args.args[1], "startmenu.ssh_disable")
+        self.assertEqual(len([args for args, _kwargs in process.calls
+                              if args[:2] == ("/usr/bin/systemctl", "is-active")]), 2)
+        # Still unknown: the action reports it instead of labeling the toggle "Activar".
+        confirm, process = Mock(), FakeRun({service: (1, "")})
+        with patch.dict(globals_, {"available": lambda _path: True, "ssh_system": lambda: "fedora",
+                                   "subprocess": process.module(), "ssh_ports": lambda: ("22",),
+                                   "confirm_command": confirm, "t": lambda key, **_args: key}), \
+                patch("sys.stdout", io.StringIO()) as out:
+            self.assertEqual(action(""), 1)
+        confirm.assert_not_called()
+        self.assertIn("startmenu.maintenance_unavailable", out.getvalue())
+        self.assertEqual(len([args for args, _kwargs in process.calls
+                              if args[:2] == ("/usr/bin/systemctl", "is-active")]), 2)
+
+    def test_run_dispatches_the_ssh_server_entry(self):
+        main = self.helper["main"]
+        confirm, process = Mock(return_value=0), FakeRun({
+            ("/usr/bin/systemctl", "is-enabled", "ssh.socket"): (4, "not-found\n"),
+            ("/usr/bin/systemctl", "is-active", "sshd.service"): (3, "inactive\n"),
+        })
+        with patch("os.geteuid", return_value=1000), patch("builtins.input", return_value=""), \
+                patch.dict(main.__globals__, {"available": lambda _path: True, "ssh_system": lambda: "fedora",
+                                             "subprocess": process.module(), "ssh_ports": lambda: ("22",),
+                                             "confirm_command": confirm}), \
+                patch("sys.stdout", io.StringIO()):
+            self.assertEqual(main(["run", "es", "ssh-server", ""]), 0)
+            self.assertEqual(confirm.call_args.args[:3], (["/usr/bin/sudo", "--", "/usr/bin/systemctl",
+                                                           "enable", "--now", "sshd.service"],
+                                                          "Activar servidor SSH", "startmenu.source_local"))
+            self.assertEqual(main(["run", "es", "ssh-server", "x"]), 2)
+            self.assertEqual(confirm.call_count, 1)
+        self.assertEqual(self.helper["main"](["run", "es", "nothing", ""]), 2)
 
     def test_capabilities_expose_neutral_installer_flags_by_distribution(self):
         capabilities = self.helper["capabilities"]
@@ -352,10 +667,9 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     self.assertIn(f"{mime}={desktop_id};", existing.read_text())
         self.assertIn("inode/directory=existing.desktop;", existing.read_text())
 
-    def test_umu_install_uses_only_the_confirmed_floating_terminal(self):
+    def test_arch_umu_install_uses_only_the_confirmed_floating_terminal(self):
         main = self.helper["main"]
-        expected = ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", "--repo=fedora,updates",
-                    "--exclude=kernel,kernel-*", "--assumeyes", "install", "--", "umu-launcher"]
+        expected = ["/usr/bin/sudo", "--", "/usr/bin/pacman", "-S", "--noconfirm", "--", "umu-launcher"]
         for entrypoint, foot, answer, should_run in (
             ("run", True, "yes", False), ("run-floating", False, "yes", False),
             ("run-floating", True, "no", False), ("run-floating", True, "yes", True),
@@ -365,7 +679,9 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 patch.dict(main.__globals__, {
                     "available": lambda path: path == "/usr/bin/sudo",
                     "component_available": Mock(side_effect=[False, False, False, True]),
-                    "package_context": lambda _: ("/usr/bin/dnf5", ("fedora", "updates")),
+                    "os_release": lambda: {"ID": "arch"},
+                    "package_context": lambda _: ("/usr/bin/pacman", ("core", "extra")),
+                    "probe": lambda *_args, **_kwargs: "umu-launcher",
                     "has_foot_parent": lambda: foot,
                 }),
                 patch("os.geteuid", return_value=1000),
@@ -376,12 +692,406 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 self.assertEqual(main([entrypoint, "en", "install-component", "umu"]),
                                  0 if entrypoint == "run-floating" and foot else 2)
                 if entrypoint == "run-floating" and foot:
-                    self.assertIn("install -- umu-launcher", output.getvalue())
+                    self.assertIn("-S --noconfirm -- umu-launcher", output.getvalue())
+                    self.assertIn("Verified package repositories", output.getvalue())
                     self.assertIn("umu-launcher", prompt.call_args_list[0].args[0])
                 if should_run:
                     run.assert_called_once_with(expected, check=False)
                 else:
                     run.assert_not_called()
+
+    def test_executable_picker_skips_hidden_and_internal_directories(self):
+        select = self.helper["select_executable"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            kept = root / "Downloads/Example Installer.MSI"
+            kept.parent.mkdir(parents=True)
+            kept.write_bytes(b"")
+            blocked = []
+            for directory in (root / ".cache/game", root / ".local/share/tool",
+                              root / "node_modules/pkg", root / "snap/app"):
+                directory.mkdir(parents=True)
+                blocked.append(directory / "fake.EXE")
+            for exe in blocked:
+                exe.write_bytes(b"")
+            with (
+                patch.dict(select.__globals__, {"available": lambda _path: True,
+                                                "search_roots": lambda **_: [root]}),
+                patch("subprocess.run", return_value=SimpleNamespace(
+                    returncode=0, stdout=os.fsencode(str(kept)) + b"\0")) as run,
+            ):
+                self.assertEqual(select(home=root), kept)
+
+            run.assert_called_once()
+            argv = run.call_args.args[0]
+            self.assertFalse(any(arg.startswith("--walker") for arg in argv))
+            self.assertIn("--read0", argv)
+            self.assertIn("--print0", argv)
+            self.assertNotIn("shell", run.call_args.kwargs)
+            self.assertEqual(run.call_args.kwargs["cwd"], Path.home())
+            records = set(run.call_args.kwargs["input"].split(b"\0"))
+            self.assertIn(os.fsencode(str(kept)), records)
+            for exe in blocked:
+                self.assertNotIn(os.fsencode(str(exe)), records)
+
+    def test_search_roots_cover_mounted_disks_and_the_game_library(self):
+        search = self.helper["search_roots"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            home = base / "home"
+            library = home / ".local/share/Steam/steamapps/common"
+            library.mkdir(parents=True)
+            disks = [base / "run/media/tester/hdd", base / "run/media/tester/usb",
+                     base / "media/tester/sd", base / "mnt/disk-one", base / "mnt/disk-two"]
+            for disk in disks:
+                disk.mkdir(parents=True)
+            (base / "mnt/notes.txt").write_text("", encoding="utf-8")
+            self.assertEqual(search(home=home, base=base, user="tester"), [*disks, library, home])
+            self.assertEqual(search(home=base / "empty", base=base / "missing", user="tester"),
+                             [base / "empty"])
+
+    def test_search_roots_falls_back_to_the_environment_user(self):
+        search = self.helper["search_roots"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            home = base / "home"
+            disk = base / "run/media/fallback/usb"
+            disk.mkdir(parents=True)
+            with patch("pwd.getpwuid", side_effect=KeyError), \
+                    patch.dict(os.environ, {"USER": "fallback"}):
+                self.assertEqual(search(home=home, base=base), [disk, home])
+
+    def test_executable_picker_walks_every_root_and_returns_the_absolute_path(self):
+        select = self.helper["select_executable"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            roots = [base / "home", base / "mnt/disk", base / "run/media/tester/sd"]
+            picks = [roots[0] / "Setup.exe", roots[1] / "Example Installer.MSI", roots[2] / "game.exe"]
+            for root, pick in zip(roots, picks, strict=True):
+                pick.parent.mkdir(parents=True)
+                pick.write_bytes(b"")
+            chosen = picks[1]
+            with (
+                patch.dict(select.__globals__, {"available": lambda _path: True,
+                                                "search_roots": lambda **_: roots}),
+                patch("subprocess.run", return_value=SimpleNamespace(
+                    returncode=0, stdout=os.fsencode(str(chosen)) + b"\0")) as run,
+            ):
+                self.assertEqual(select(), chosen)
+
+            argv = run.call_args.args[0]
+            self.assertFalse(any(arg.startswith("--walker") for arg in argv))
+            self.assertIn("--read0", argv)
+            self.assertIn("--print0", argv)
+            records = set(run.call_args.kwargs["input"].split(b"\0"))
+            for pick in picks:
+                self.assertIn(os.fsencode(str(pick)), records)
+
+    def test_executable_picker_finds_the_game_library_and_the_fake_mnt_disk(self):
+        select = self.helper["select_executable"]
+        search = self.helper["search_roots"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            home = base / "home"
+            library = home / ".local/share/Steam/steamapps/common"
+            library.mkdir(parents=True)
+            game = base / "mnt/disk/Games/adventure.exe"
+            game.parent.mkdir(parents=True)
+            game.write_bytes(b"")
+            editor = library / "editor.exe"
+            editor.write_bytes(b"")
+            hidden = home / ".cache/old/hidden.exe"
+            hidden.parent.mkdir(parents=True)
+            hidden.write_bytes(b"")
+            with (
+                patch.dict(select.__globals__, {
+                    "available": lambda _path: True,
+                    "search_roots": lambda **_: search(home=home, base=base, user="tester"),
+                }),
+                patch("subprocess.run", return_value=SimpleNamespace(
+                    returncode=0, stdout=os.fsencode(str(game)) + b"\0")) as run,
+            ):
+                self.assertEqual(select(home=home), game)
+
+            records = set(run.call_args.kwargs["input"].split(b"\0"))
+            self.assertIn(os.fsencode(str(game)), records)
+            self.assertIn(os.fsencode(str(editor)), records)
+            self.assertNotIn(os.fsencode(str(hidden)), records)
+        self.assertEqual(run.call_args.kwargs["cwd"], Path.home())
+
+    def test_executable_search_honors_the_depth_limit(self):
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            top = root / "top.exe"
+            middle = root / "one/mid.MSI"
+            deep = root / "one/two/deep.exe"
+            deep.parent.mkdir(parents=True)
+            middle.write_bytes(b"")
+            top.write_bytes(b"")
+            deep.write_bytes(b"")
+            self.assertEqual(candidates([root], max_depth=2), [str(top), str(middle)])
+            self.assertEqual(candidates([root], max_depth=1), [str(top)])
+            self.assertEqual(set(candidates([root], max_depth=8)), {str(top), str(middle), str(deep)})
+
+    def test_executable_search_gives_each_root_its_own_limit(self):
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            first, second = base / "home", base / "mnt/disk"
+            for index in range(4):
+                (first / f"packed{index}.exe").parent.mkdir(parents=True, exist_ok=True)
+                (first / f"packed{index}.exe").write_bytes(b"")
+            for name in ("alpha.exe", "beta.exe", "gamma.exe"):
+                (second / name).parent.mkdir(parents=True, exist_ok=True)
+                (second / name).write_bytes(b"")
+            with patch("sys.stderr", new_callable=io.StringIO):
+                found = candidates([first, second], limit=2)
+            picked_first = [path for path in found if path.startswith(str(first))]
+            picked_second = [path for path in found if path.startswith(str(second))]
+            self.assertEqual(len(picked_first), 2)
+            self.assertEqual(len(picked_second), 2)
+            self.assertEqual(found, picked_first + picked_second)
+
+    def test_executable_search_cuts_a_slow_root_without_starving_the_home(self):
+        candidates = self.helper["executable_candidates"]
+        state = {"now": 0.0}
+
+        def clock():
+            state["now"] += 2.0
+            return state["now"]
+
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            slow, home = base / "mnt/slow", base / "home"
+            for index in range(12):
+                pick = slow / f"folder{index:02d}" / f"game{index:02d}.exe"
+                pick.parent.mkdir(parents=True)
+                pick.write_bytes(b"")
+            for index in range(3):
+                pick = home / f"sub{index}" / f"home{index}.exe"
+                pick.parent.mkdir(parents=True)
+                pick.write_bytes(b"")
+            with patch("sys.stderr", new_callable=io.StringIO) as err, self.helper["using_language"]("en"):
+                found = candidates([slow, home], timeout=15.0, clock=clock, home=home)
+            slow_found = [path for path in found if path.startswith(str(slow))]
+            home_found = [path for path in found if path.startswith(str(home))]
+            self.assertGreater(len(slow_found), 0)
+            self.assertLess(len(slow_found), 12)
+            self.assertEqual(home_found, [str(home / f"sub{index}" / f"home{index}.exe") for index in range(3)])
+            self.assertIn(str(slow), err.getvalue())
+            self.assertIn("15", err.getvalue())
+
+    def test_executable_search_does_not_follow_symlinked_directories(self):
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            root, outside = base / "root", base / "outside"
+            root.mkdir()
+            outside.mkdir()
+            (root / "real.exe").write_bytes(b"")
+            (outside / "victim.exe").write_bytes(b"")
+            (root / "link").symlink_to(outside, target_is_directory=True)
+            self.assertEqual(candidates([root]), [str(root / "real.exe")])
+
+    def test_executable_search_deduplicates_roots_by_real_path(self):
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            real = base / "real"
+            real.mkdir()
+            (real / "game.exe").write_bytes(b"")
+            link = base / "link"
+            link.symlink_to(real, target_is_directory=True)
+            self.assertEqual(candidates([real, link, real]), [str(real / "game.exe")])
+
+    def test_the_game_library_skips_tooling_and_bundled_redists(self):
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            library = home / self.helper["STEAM_LIBRARY"]
+            tool, ported = self.helper["STEAM_NOISE"]
+            kept = library / "game/launcher.exe"
+            kept.parent.mkdir(parents=True)
+            kept.write_bytes(b"")
+            noise = [library / f"{tool} - experimental" / "loader.exe",
+                     library / f"{ported}9-27" / "loader.exe",
+                     library / "game/_commonredist" / "helper.exe"]
+            for exe in noise:
+                exe.parent.mkdir(parents=True, exist_ok=True)
+                exe.write_bytes(b"")
+            self.assertEqual(candidates([library], home=home), [str(kept)])
+            elsewhere = home / "elsewhere" / f"{tool} notes"
+            kept_elsewhere = elsewhere / "keep.exe"
+            elsewhere.mkdir(parents=True)
+            kept_elsewhere.write_bytes(b"")
+            self.assertEqual(candidates([home / "elsewhere"], home=home), [str(kept_elsewhere)])
+
+    def test_executable_search_keeps_paths_with_line_breaks(self):
+        select = self.helper["select_executable"]
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            weird = root / "odd\nname.exe"
+            weird.write_bytes(b"")
+            self.assertEqual(candidates([root]), [str(weird)])
+            with (
+                patch.dict(select.__globals__, {"available": lambda _path: True,
+                                                "search_roots": lambda **_: [root]}),
+                patch("subprocess.run", return_value=SimpleNamespace(
+                    returncode=0, stdout=os.fsencode(str(weird)) + b"\0")) as run,
+            ):
+                self.assertEqual(select(), weird)
+            self.assertIn(os.fsencode(str(weird)), run.call_args.kwargs["input"].split(b"\0"))
+
+    def test_executable_picker_reports_when_nothing_is_found(self):
+        select = self.helper["select_executable"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "notes.txt").write_text("", encoding="utf-8")
+            with (
+                patch.dict(select.__globals__, {"available": lambda _path: True,
+                                                "search_roots": lambda **_: [root]}),
+                patch("subprocess.run") as run,
+                patch("sys.stdout", new_callable=io.StringIO) as out,
+                patch("builtins.input") as prompt,
+                self.helper["using_language"]("en"),
+            ):
+                self.assertIsNone(select(home=root))
+            run.assert_not_called()
+            prompt.assert_not_called()
+            self.assertEqual(out.getvalue().strip(), "No .exe or .msi programs were found.")
+
+    def test_executable_picker_pauses_before_closing_when_nothing_is_found(self):
+        select = self.helper["select_executable"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "notes.txt").write_text("", encoding="utf-8")
+            screen = io.StringIO()
+            screen.isatty = lambda: True
+            with (
+                patch.dict(select.__globals__, {"available": lambda _path: True,
+                                                "search_roots": lambda **_: [root]}),
+                patch("subprocess.run") as run,
+                patch("sys.stdout", screen),
+                patch("builtins.input", return_value="") as prompt,
+                self.helper["using_language"]("en"),
+            ):
+                self.assertIsNone(select(home=root))
+            run.assert_not_called()
+            prompt.assert_called_once()
+            self.assertIn("No .exe or .msi programs were found.", screen.getvalue())
+
+    def test_search_roots_adds_the_flatpak_game_library(self):
+        search = self.helper["search_roots"]
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            home = base / "home"
+            flatpak = home / self.helper["FLATPAK_STEAM_LIBRARY"]
+            kept = flatpak / "game/launcher.exe"
+            kept.parent.mkdir(parents=True)
+            kept.write_bytes(b"")
+            tool, _ported = self.helper["STEAM_NOISE"]
+            noise = flatpak / f"{tool}-9" / "loader.exe"
+            noise.parent.mkdir()
+            noise.write_bytes(b"")
+            self.assertEqual(search(home=home, base=base, user="tester"), [flatpak, home])
+            self.assertEqual(candidates([flatpak], home=home), [str(kept)])
+
+    def test_search_roots_survives_an_unreadable_mount_point(self):
+        search = self.helper["search_roots"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            home, blocked = base / "home", base / "media/tester"
+            first, second = base / "run/media/tester/usb", base / "mnt/disk"
+            home.mkdir()
+            blocked.mkdir(parents=True)
+            first.mkdir(parents=True)
+            second.mkdir(parents=True)
+            original = Path.iterdir
+
+            def guarded(instance):
+                if instance == blocked:
+                    raise PermissionError("denied")
+                return original(instance)
+
+            with patch.object(Path, "iterdir", guarded):
+                roots = search(home=home, base=base, user="tester")
+            self.assertEqual(roots, [first, second, home])
+
+    def test_external_disks_scan_hidden_and_internal_folders(self):
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            home = base / "home"
+            home.mkdir()
+            disk = base / "mnt/usb"
+            kept = []
+            for directory in (disk / ".hidden/game", disk / "node_modules/pkg", disk / "snap/app"):
+                directory.mkdir(parents=True)
+                kept.append(directory / "tool.exe")
+            for exe in kept:
+                exe.write_bytes(b"")
+            found = candidates([disk], home=home)
+            self.assertEqual(sorted(found), sorted(str(exe) for exe in kept))
+
+    def test_external_disk_game_libraries_skip_tooling_and_bundled_redists(self):
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            home = base / "home"
+            home.mkdir()
+            library = base / "mnt/usb/Games/steamapps/common"
+            kept = library / "game/launcher.exe"
+            kept.parent.mkdir(parents=True)
+            kept.write_bytes(b"")
+            tool, ported = self.helper["STEAM_NOISE"]
+            noise = [library / f"{tool} - experimental" / "loader.exe",
+                     library / f"{ported}9-27" / "loader.exe",
+                     library / "game/_commonredist" / "helper.exe"]
+            for exe in noise:
+                exe.parent.mkdir(parents=True, exist_ok=True)
+                exe.write_bytes(b"")
+            self.assertEqual(candidates([base / "mnt/usb"], home=home), [str(kept)])
+
+    def test_executable_search_ignores_broken_symlinks_and_deduplicates_by_real_path(self):
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            real = root / "real.exe"
+            real.write_bytes(b"")
+            (root / "copy.exe").symlink_to(real)
+            (root / "broken.exe").symlink_to(root / "missing.exe")
+            found = candidates([root])
+            self.assertEqual(len(found), 1)
+            self.assertEqual(os.path.realpath(found[0]), os.path.realpath(real))
+
+    def test_executable_search_limit_is_deterministic(self):
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "sub").mkdir()
+            (root / "sub/extra.exe").write_bytes(b"")
+            for name in ("charlie.exe", "alpha.exe", "bravo.exe", "delta.exe", "echo.exe"):
+                (root / name).write_bytes(b"")
+            with patch("sys.stderr", new_callable=io.StringIO):
+                first = candidates([root], limit=3)
+                second = candidates([root], limit=3)
+            self.assertEqual(first, second)
+            self.assertEqual(first, [str(root / name) for name in ("alpha.exe", "bravo.exe", "charlie.exe")])
+
+    def test_executable_search_reports_when_the_limit_is_reached(self):
+        candidates = self.helper["executable_candidates"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for index in range(5):
+                (root / f"program{index}.exe").write_bytes(b"")
+            with patch("sys.stderr", new_callable=io.StringIO) as err, self.helper["using_language"]("en"):
+                found = candidates([root], limit=2)
+            self.assertEqual(found, [str(root / "program0.exe"), str(root / "program1.exe")])
+            self.assertIn(str(root), err.getvalue())
+            self.assertIn("2", err.getvalue())
 
     def test_replacing_exe_defaults_requires_confirmation(self):
         configure = self.helper["configure_exe_handler"]
@@ -615,7 +1325,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     def confirm_rpm(_):
                         self.assertIn(hashlib.sha256(b"mock rpm").hexdigest(), output.getvalue())
                         self.assertIn("Name : ChatGPT?", output.getvalue())
-                        self.assertIn("digests SIGNATURES NOT OK", output.getvalue())
+                        self.assertIn("digests signatures OK", output.getvalue())
                         self.assertIn(execute.__globals__["t"]("startmenu.ai_package_install"), output.getvalue())
                         if replace:
                             rpm.unlink()
@@ -647,7 +1357,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                             self.assertTrue(Path(args[-1]).samefile(rpm))
                             if args[1] == "-qip":
                                 return Mock(returncode=0, stdout="Name : ChatGPT\x1b\n")
-                            return Mock(returncode=1, stdout=f"/proc/self/fd/{fd}: digests SIGNATURES NOT OK\n", stderr="")
+                            return Mock(returncode=0, stdout=f"/proc/self/fd/{fd}: digests signatures OK\n", stderr="")
                         self.assertEqual(args[:-1], ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "install"])
                         self.assertEqual(Path(args[-1]), rpm)
                         return Mock(returncode=install_code)
@@ -658,6 +1368,35 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     self.assertEqual(process.call_count, 1 if download_code else 3 if replace else 4)
                     self.assertEqual(prompt.call_count, int(not download_code))
                     self.assertFalse(rpm.parent.exists())
+
+    def test_rpm_verification_failure_never_confirms_or_invokes_privileged_install(self):
+        install = self.helper["install_chatgpt_rpm"]
+        for verifier, query_code, signature_code in ((False, 0, 0), (True, 1, 0), (True, 0, 1)):
+            with self.subTest(verifier=verifier, query=query_code, signature=signature_code):
+                calls = []
+                package_path = None
+
+                def run(args, **kwargs):
+                    nonlocal package_path
+                    calls.append(args)
+                    if args == ["download"]:
+                        package = kwargs["stdout"]
+                        package_path = Path(package.name)
+                        package.write(b"test rpm")
+                        package.flush()
+                        return Mock(returncode=0)
+                    self.assertEqual(args[0], install.__globals__["RPM"])
+                    code = query_code if args[1] == "-qip" else signature_code
+                    return Mock(returncode=code, stdout="invalid signature", stderr="")
+
+                confirm = Mock(return_value=True)
+                with patch.dict(install.__globals__, {
+                    "available": lambda _: verifier, "confirm_ai_install": confirm,
+                }), patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()):
+                    self.assertNotEqual(install(["download"], "https://example.invalid/test.rpm"), 0)
+                confirm.assert_not_called()
+                self.assertFalse(any(args[0] == install.__globals__["SUDO"] for args in calls))
+                self.assertFalse(package_path.parent.exists())
 
     def test_rpm_query_uses_the_open_file_and_rejects_a_replacement_before_install(self):
         install = self.helper["install_chatgpt_rpm"]
@@ -740,7 +1479,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         main = self.helper["main"]
         for action in ("install-mise", "update-mise", "offer-mise", "corsair-hub",
                        "xbox-cloud-gaming", "geforce-now", "heroic", "roblox",
-                       "localsend", "remove-localsend"):
+                       "localsend", "remove-localsend", "bitwarden", "remove-bitwarden"):
             for entrypoint, parent, tty, value in (
                 ("run", True, True, ""),
                 ("run-floating", False, True, ""),
@@ -1123,6 +1862,7 @@ class ExeHandlerTests(unittest.TestCase):
         self.handler = runpy.run_path(str(MODULE / "maintenance.py"))["exe_handler"]
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(Path, "home", return_value=self.home))
+        self.enterContext(patch.dict(os.environ, {"XDG_DATA_HOME": str(self.home / ".local/share")}))
         self.script, self.desktop = self.handler.paths()
         self.env = {"XDG_CONFIG_HOME": str(self.home / ".config"), "XDG_CURRENT_DESKTOP": "sway"}
 
@@ -1162,9 +1902,10 @@ class ExeHandlerTests(unittest.TestCase):
             self.handler.configure(True, self.env, expected=defaults)
             self.assertTrue(self.handler.registered())
             entry = self.desktop.read_text()
-            self.assertIn(f'Exec="{self.script}" %f\n', entry)
+            self.assertIn(f'Exec={self.handler.open_command()} %f\n', entry)
             self.assertIn(f'MimeType={";".join(types)};\n', entry)
             self.assertIn("NoDisplay=true\n", entry)
+            self.assertIn("Terminal=false\n", entry)
             self.assertIn("Name=Ejecutar con Proton\n", entry)
             self.assertEqual(stat.S_IMODE(self.script.stat().st_mode), 0o755)
             self.assertEqual(self.script.read_bytes(), (MODULE / "run-exe.sh").read_bytes())
@@ -1226,6 +1967,11 @@ class ExeLauncherTests(unittest.TestCase):
             [str(self.launcher), str(target)], env=self.env, check=False, timeout=10,
         ).returncode
 
+    def isolate_launcher_path(self):
+        for tool in ("realpath", "mkdir", "chmod", "flock", "date", "mktemp", "ln", "rm"):
+            (self.bin / tool).symlink_to(Path("/usr/bin") / tool)
+        self.env["PATH"] = str(self.bin)
+
     def test_launches_exe_and_msi_with_their_own_directory_and_argv(self):
         for name, prefix, gameid, protonpath in (
             ("game & test.ExE", str(self.home / ".local/share/umu/default"), "umu-default", "GE-Proton"),
@@ -1254,11 +2000,36 @@ class ExeLauncherTests(unittest.TestCase):
         self.assertEqual(argv[0], "--")
         self.assertIn(r"a\\&amp;&lt;b&gt;.exe (exit 23)", argv[2])
 
+    def test_runner_rejects_relative_paths_symlinked_files_and_symlinked_parents(self):
+        target = self.home / "real.exe"
+        target.touch()
+        link = self.home / "linked.exe"
+        link.symlink_to(target)
+        folder = self.home / "linked-folder"
+        folder.symlink_to(self.home, target_is_directory=True)
+        for value in ("relative.exe", link, folder / target.name, self.home / "missing.msi"):
+            with self.subTest(value=value):
+                self.assertEqual(self.launch(value), 2)
+                self.assertFalse(self.argv.exists())
+                self.assertIn(b"Select an existing .exe or .msi file.", self.notification.read_bytes())
+
+    def test_launches_zipapp_when_umu_is_absent_from_path(self):
+        original = self.bin / "umu-run"
+        zipapp = self.home / "umu-run"
+        original.rename(zipapp)
+        self.isolate_launcher_path()
+        script = self.launcher.read_text().replace("/usr/local/bin/umu-run", str(zipapp))
+        self.launcher = self.home / "run-exe.sh"
+        self.launcher.write_text(script)
+        self.launcher.chmod(0o700)
+        target = self.home / "test.exe"
+        target.touch()
+        self.assertEqual(self.launch(target), 0)
+        self.assertEqual(os.fsdecode(self.argv.read_bytes()).split("\0")[-2], str(target))
+
     def test_missing_umu_notifies_and_preserves_unowned_logs_during_pruning(self):
         (self.bin / "umu-run").unlink()
-        for tool in ("realpath", "mkdir", "chmod", "flock", "date", "mktemp", "ln", "rm"):
-            (self.bin / tool).symlink_to(Path("/usr/bin") / tool)
-        self.env["PATH"] = str(self.bin)
+        self.isolate_launcher_path()
         self.cache.mkdir(parents=True)
         for index in range(32):
             (self.cache / f"launch-2000-{index:02d}.log").write_text("swayshell exe log\n")

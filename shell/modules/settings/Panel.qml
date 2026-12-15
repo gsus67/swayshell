@@ -35,6 +35,7 @@ Item {
             spacing: Theme.menuRowSpacing
 
             Tab { key: "modules"; label: I18n.t("settings.modules") }
+            Tab { key: "screen"; label: I18n.t("settings.screen") }
             Tab { key: "timezone"; label: I18n.t("startmenu.timezone") }
         }
 
@@ -58,7 +59,7 @@ Item {
                     readonly property bool configurable: typeof modelData.enabled === "boolean"
                     width: ListView.view.width - modulesScrollBar.gutterWidth
                     height: Theme.menuRowHeight
-                    label: modelData.name ?? moduleId
+                    label: (modelData.name ?? moduleId) + (modelData.external ? I18n.t("cli.module_external") : "")
                     contextLabel: ["missing", "error"].includes(modelData.status) ? modelData.reason : moduleId
                     switchVisible: configurable
                     switchChecked: snapshot.checked(modelData)
@@ -66,6 +67,12 @@ Item {
                     unavailable: !switchInteractive
                     onSwitchRequested: snapshot.toggle(modelData)
                 }
+            }
+
+            Loader {
+                anchors.fill: parent
+                active: panel.page === "screen"
+                sourceComponent: screenPage
             }
 
             Loader {
@@ -108,6 +115,45 @@ Item {
         color: Theme.muted
         font.family: Theme.fontFamily
         font.pixelSize: Theme.bodyFontSize
+    }
+
+    Component {
+        id: screenPage
+
+        ColumnLayout {
+            id: page
+            readonly property int current: snapshot.data?.idle?.screenOff ?? 10
+            spacing: Theme.spacing
+
+            Notice {
+                Layout.fillWidth: true
+                text: I18n.t("settings.screen_off")
+            }
+            Flow {
+                Layout.fillWidth: true
+                spacing: Theme.menuRowSpacing
+
+                Repeater {
+                    model: [0, 1, 5, 10, 15, 30]
+
+                    delegate: IconButton {
+                        required property var modelData
+                        readonly property int minutes: modelData
+                        width: Math.max(implicitWidth, Theme.menuRowHeight * 2)
+                        label: minutes === 0 ? I18n.t("settings.screen_off_never")
+                            : I18n.t("settings.screen_off_min", {minutes: minutes})
+                        highlighted: page.current === minutes
+                        interactive: !snapshot.busy && !!snapshot.writer && !snapshot.failed
+                        onClicked: if (interactive)
+                            snapshot.writer.saveSetting("screen-off", minutes === 0 ? "never" : String(minutes))
+                    }
+                }
+            }
+            Notice {
+                Layout.fillWidth: true
+                text: I18n.t("settings.screen_off_note")
+            }
+        }
     }
 
     Component {

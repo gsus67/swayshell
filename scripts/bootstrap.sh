@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+if (( EUID == 0 )); then
+    printf 'Ejecuta el bootstrap con tu usuario.\n' >&2
+    exit 1
+fi
+
 set -euo pipefail
 umask 077
 
@@ -28,6 +33,15 @@ isolated_git() {
 source_git() {
     isolated_git -C "$source" --git-dir="$source/.git" --work-tree="$source" "$@"
 }
+
+# The bootstrap itself may be read from a pipe; prompts belong to the terminal.
+run_installer() (
+    if [[ ! -t 0 ]] && ( : </dev/tty ) 2>/dev/null; then
+        exec bash "$source/scripts/install.sh" "${installer_args[@]}" </dev/tty
+    else
+        exec bash "$source/scripts/install.sh" "${installer_args[@]}"
+    fi
+)
 
 # Keep in sync with install.sh. Bootstrap can run from stdin before checkout.
 fedora_gpg_key() {
@@ -135,51 +149,211 @@ check_source() {
         'The checkout has local changes. Review them before running the bootstrap again.'
 }
 
+# Only trusted local tools run until the published digest (and available signature) passes.
+download() {
+    curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --tlsv1.2 --output "$2" "$1"
+}
+
 main() {
     local yes=false dry_run=false source git_bin argument updating=false
-    for argument in "$@"; do
+    local release=${SWAYSHELL_RELEASE:-} base archive digest extra name actual
+    local allow_unsigned=false require_signature=false
+    local -a installer_args=()
+    while (( $# )); do
+        argument=$1
+        shift
         case $argument in
-            --yes) yes=true ;;
-            --dry-run) dry_run=true ;;
-            *) fail 'Uso: bootstrap.sh [--yes] [--dry-run]' 'Usage: bootstrap.sh [--yes] [--dry-run]' ;;
+            --yes) yes=true; installer_args+=(--yes) ;;
+            --dry-run) dry_run=true; installer_args+=(--dry-run) ;;
+            --allow-unsigned) allow_unsigned=true ;;
+            --require-signature) require_signature=true ;;
+            --release) (( $# )) || fail 'Falta la etiqueta.' 'Missing release tag.'
+                release=$1; shift ;;
+            *) fail 'Uso: bootstrap.sh --release ETIQUETA [--yes] [--dry-run] [--require-signature] [--allow-unsigned]' \
+                'Usage: bootstrap.sh --release TAG [--yes] [--dry-run] [--require-signature] [--allow-unsigned]' ;;
         esac
     done
-    (( EUID != 0 )) || fail 'Ejecuta el bootstrap con tu usuario.' 'Run the bootstrap as your own user.'
-    [[ $HOME == /* ]] || fail 'HOME debe ser una ruta absoluta.' 'HOME must be an absolute path.'
+    while [[ ${HOME:-} == */ ]]; do HOME=${HOME%/}; done
+    [[ -n ${HOME:-} && $HOME == /* ]] || fail 'HOME debe ser una ruta absoluta distinta de /.' 'HOME must be an absolute path other than /.'
+    [[ -d $HOME ]] || fail 'HOME debe existir y ser un directorio.' 'HOME must exist and be a directory.'
     source=$HOME/.local/share/swayshell-src
-    if [[ -e $source || -L $source ]]; then updating=true; fi
-    if ! git_bin=$(type -P git); then
-        install_git
-    fi
-    if [[ -n $git_bin && $git_bin != /* ]]; then git_bin=$PWD/$git_bin; fi
+    # Resolve parents even when the final destination does not yet exist.
+    local parent=$HOME/.local/share suffix=
+    while [[ ! -e $parent && ! -L $parent ]]; do
+        [[ -n $parent && $parent != / ]] ||
+            fail 'No se pudo resolver el directorio padre de HOME.' 'Could not resolve the HOME parent directory.'
+        suffix=/${parent##*/}$suffix; parent=${parent%/*}
+    done
+    parent=$(cd -- "$parent" && pwd -P) || exit 1
+    local expected_home
+    expected_home=$(cd -- "$HOME" && pwd -P) || exit 1
+    [[ $parent$suffix == "$expected_home" || $parent$suffix == "$expected_home"/* ]] ||
+        fail 'Destino fuera de HOME.' 'Destination outside HOME.'
+    [[ ! -L $source ]] || fail 'Destino enlazado no admitido.' 'Linked destination is unsupported.'
+    if [[ -e $source/.git || -L $source/.git ]]; then updating=true; fi
     if $updating; then
+        if ! git_bin=$(type -P git); then install_git; fi
         if [[ -n $git_bin ]]; then
+            [[ $git_bin == /* ]] || git_bin=$PWD/$git_bin
             check_source
-        else
-            say $'Se verificaría la copia existente después de instalar Git.\n' \
-                $'The existing checkout would be verified after installing Git.\n'
         fi
-    fi
-    if $dry_run; then
-        say "Se prepararía $source desde $origin y se ejecutaría scripts/install.sh." \
-            "The bootstrap would prepare $source from $origin and run scripts/install.sh."
-        printf '\n'
-        return
-    fi
-    if $updating; then
+        if $dry_run; then
+            say $'Se actualizaría la copia Git existente.\n' $'The existing Git checkout would be updated.\n'
+            return
+        fi
         source_git fetch --no-tags --no-recurse-submodules "$origin" refs/heads/main
         source_git merge-base --is-ancestor HEAD FETCH_HEAD ||
             fail 'La rama local no se puede actualizar por avance rápido al origin.' \
                 'The local branch cannot be fast-forwarded to origin.'
         source_git merge --ff-only --no-overwrite-ignore FETCH_HEAD
+        run_installer
+        return
+    fi
+    if $dry_run; then
+        say "Se verificaría un release etiquetado y se prepararía $source desde $origin." \
+            "A tagged release would be verified and prepared at $source from $origin."
+        printf '\n'
+        return
+    fi
+    [[ $release =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && $release != main && $release != HEAD &&
+        $release != latest ]] || fail 'Indica una etiqueta con --release.' 'Specify a tag with --release.'
+    type -P python3 >/dev/null || fail 'Falta python3. Instálalo antes de continuar.' \
+        'python3 is missing. Install it before continuing.'
+    base=${origin%.git}/releases/download/$release
+    archive=swayshell-$release.tar.gz
+    mkdir -p -- "${source%/*}"
+    work=$(mktemp -d -- "${source%/*}/.swayshell-release.XXXXXXXX")
+    trap 'rm -rf -- "$work"' EXIT
+    download "$base/$archive" "$work/$archive"
+    download "$base/SHA256SUMS" "$work/SHA256SUMS"
+    # A failed transfer is distinct from an absent signature: query the status explicitly.
+    local signature status verifier verified=false published=false
+    for signature in minisig asc; do
+        status=$(curl --disable --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --tlsv1.2 --output "$work/SHA256SUMS.$signature" --write-out '%{http_code}' \
+            "$base/SHA256SUMS.$signature") || exit 1
+        case $status in
+            404) continue ;;
+            200) ;;
+            *) fail 'No se pudo comprobar la firma.' 'Could not check the signature.' ;;
+        esac
+        published=true
+        verifier=gpg
+        [[ $signature != minisig ]] || verifier=minisign
+        if ! type -P "$verifier" >/dev/null; then
+            if $allow_unsigned && ! $require_signature; then continue; fi
+            fail "Firma publicada: falta $verifier. Instálalo o usa --allow-unsigned explícitamente." \
+                "Published signature: $verifier is missing. Install it or explicitly use --allow-unsigned."
+        fi
+        if [[ $signature == minisig ]]; then
+            [[ -n ${SWAYSHELL_MINISIGN_KEY:-} ]] ||
+                fail 'Configura una clave pública de confianza.' 'Configure a trusted public key.'
+            minisign -Vm "$work/SHA256SUMS" -x "$work/SHA256SUMS.minisig" -P "$SWAYSHELL_MINISIGN_KEY"
+        else
+            [[ ${SWAYSHELL_GPG_KEYRING:-} == /* && -f $SWAYSHELL_GPG_KEYRING ]] ||
+                fail 'Configura un llavero público de confianza.' 'Configure a trusted public keyring.'
+            gpg --batch --no-options --no-auto-key-retrieve --no-default-keyring --keyring "$SWAYSHELL_GPG_KEYRING" \
+                --verify "$work/SHA256SUMS.asc" "$work/SHA256SUMS"
+        fi
+        verified=true
+    done
+    if $require_signature && ! $verified; then
+        fail 'Se exige una firma verificable; no hay ninguna disponible.' \
+            'A verifiable signature is required; none is available.'
+    fi
+    if ! $verified; then
+        if $published; then
+            say $'Firma omitida con --allow-unsigned.\n' $'Signature skipped with --allow-unsigned.\n' >&2
+        fi
+        say $'SHA256SUMS del mismo origen solo detecta corrupción; no autentica el release.\n' \
+            $'SHA256SUMS from the same origin only detects corruption; it does not authenticate the release.\n' >&2
+    fi
+    digest=
+    while read -r actual name extra || [[ -n $actual$name$extra ]]; do
+        if [[ $name == "$archive" || $name == "*$archive" ]]; then
+            [[ -z $digest ]] || fail 'SHA-256 duplicado para el release.' 'Duplicate release SHA-256 digest.'
+            [[ -z $extra && $actual =~ ^[[:xdigit:]]{64}$ ]] ||
+                fail 'SHA-256 malformado para el release.' 'Malformed release SHA-256 digest.'
+            digest=$actual
+        fi
+    done < "$work/SHA256SUMS"
+    [[ -n $digest ]] || fail 'Falta SHA-256 del release.' 'Release SHA-256 is missing.'
+    (cd -- "$work" && printf '%s  %s\n' "$digest" "$archive" | sha256sum --check --status) ||
+        fail 'SHA-256 no coincide.' 'SHA-256 mismatch.'
+    # Validate every member before extraction; releases contain only regular files/directories.
+    if python3 -I - "$work/$archive" "$work/tree" "$source" <<'ARCHIVE'
+from pathlib import Path, PurePosixPath
+import filecmp
+import sys
+import tarfile
+
+with tarfile.open(sys.argv[1], "r:gz") as archive:
+    members = archive.getmembers()
+    for member in members:
+        path = PurePosixPath(member.name)
+        if (path.is_absolute() or ".." in path.parts or not path.parts
+                or path.parts[0] != "swayshell" or not (member.isfile() or member.isdir())):
+            raise SystemExit(65)
+    # The type/path validation above also covers early 3.11 versions without filters.
+    options = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
+    archive.extractall(sys.argv[2], members=members, **options)
+tree = Path(sys.argv[2]) / "swayshell"
+if not (tree / "scripts/install.sh").is_file():
+    raise SystemExit(66)
+def identical(left, right):
+    if left.is_symlink() or not left.is_dir():
+        return False
+    names = {path.name for path in left.iterdir() if path.name != "__pycache__"}
+    if names != {path.name for path in right.iterdir()}:
+        return False
+    for name in names:
+        old, new = left / name, right / name
+        if old.is_symlink():
+            return False
+        if new.is_dir():
+            if not identical(old, new):
+                return False
+        elif not old.is_file() or not filecmp.cmp(old, new, shallow=False):
+            return False
+    return True
+if identical(Path(sys.argv[3]), tree):
+    (tree.parent / "unchanged").touch()
+ARCHIVE
+    then
+        :
     else
-        mkdir -p -- "${source%/*}"
-        isolated_git clone --template= --branch main --single-branch -- "$origin" "$source"
+        status=$?
+        case $status in
+            65) fail 'Archivo de release inseguro.' 'Unsafe release archive.' ;;
+            66) fail 'Falta el instalador del release.' 'Missing release installer.' ;;
+            *) fail 'No se pudo extraer el release.' 'Could not extract the release.' ;;
+        esac
     fi
-    if [[ ! -t 0 ]] && ( : </dev/tty ) 2>/dev/null; then
-        exec bash "$source/scripts/install.sh" "$@" </dev/tty
+    mkdir -p -- "${source%/*}"
+    # Keep replacements and preserved user data on the same filesystem.
+    # Repeated installation of identical contents does not replace the tree.
+    local previous='' stamp counter=0
+    if [[ -f $work/tree/unchanged ]]; then
+        :
+    else
+        if [[ -e $source ]]; then
+            stamp=$(date -u +%Y%m%dT%H%M%SZ)
+            previous=$source.previous.$stamp
+            while [[ -e $previous || -L $previous ]]; do
+                (( counter += 1 ))
+                previous=$source.previous.$stamp.$counter
+            done
+            mv -- "$source" "$previous"
+            say "Copia anterior conservada en $previous." "Previous copy preserved at $previous." >&2
+            printf '\n' >&2
+        fi
+        if ! mv -- "$work/tree/swayshell" "$source"; then
+            if [[ -n $previous ]]; then mv -- "$previous" "$source"; fi
+            fail 'No se pudo publicar el release.' 'Could not publish the release.'
+        fi
     fi
-    exec bash "$source/scripts/install.sh" "$@"
+    run_installer
 }
 
 main "$@"

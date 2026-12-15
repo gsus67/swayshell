@@ -658,7 +658,7 @@ ShellRoot {
 
 class ModuleContractTests(unittest.TestCase):
     def test_modules_discover_enable_disable_and_publish_dropdown_paths(self):
-        modules, errors = discover(ROOT / "shell/modules")
+        modules, errors = discover(ROOT / "shell/modules", official_roots=(ROOT / "shell/modules",))
         self.assertEqual(errors, {})
         defaults = json.loads((ROOT / "config/config.default.json").read_text())
         runtime, _ = resolve(validate_config(defaults), modules, errors, {})

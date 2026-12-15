@@ -1,0 +1,54 @@
+# Contribuir
+
+## Flujo de cambios
+
+Describe el problema en una incidencia y prepara una rama con un cambio acotado.
+Revisa el código vigente y los tests antes de modificarlo. Para vulnerabilidades,
+sigue primero [SECURITY.md](SECURITY.md), sin publicar una reproducción sensible.
+
+Abre un PR con el problema, el comportamiento resultante, la incidencia asociada,
+las pruebas ejecutadas y los límites conocidos. Añade una regresión para cambios
+de comportamiento y actualiza las guías afectadas. Evita mezclar refactorizaciones
+con correcciones no relacionadas. Revisa el diff para excluir secretos, registros
+y archivos personales. Atiende la revisión y los resultados de CI antes de integrar.
+
+## Pruebas
+
+Desde la raíz del repositorio, ejecuta la suite con la biblioteca estándar:
+
+```sh
+python3 -m unittest discover -s tests/unit -t .
+```
+
+Para una regresión concreta, por ejemplo la política de CI:
+
+```sh
+python3 -m unittest tests.unit.test_ci_workflows
+```
+
+Revisa las omisiones: ciertas pruebas de interfaz necesitan ejecutables y una
+sesión gráfica adecuados. Un test omitido no valida ese comportamiento.
+Los dobles de procesos verifican decisiones locales, sin probar la instalación
+real ni la política de autorización del equipo.
+
+## Comprobaciones
+
+Usa las herramientas disponibles y registra su versión y resultado en el PR.
+La configuración de CI está en `.github/workflows/`; `ruff` está fijado a
+`0.17.7` en `security.yml`.
+
+```sh
+gitleaks detect --no-banner --redact --source .
+osv-scanner scan --recursive .
+shellcheck scripts/*.sh tests/smoke/*.sh
+ruff check --select S --exclude tests .
+```
+
+Amplía ShellCheck a los scripts afectados que estén fuera de esos patrones.
+No publiques valores secretos si una herramienta los detecta. Un análisis de
+dependencias puede necesitar red; informa de fallos de consulta y de herramientas
+ausentes. Las etiquetas de parche no eximen de los trabajos de CI.
+
+Para documentación, comprueba enlaces locales, términos restringidos y los tests
+que lean las guías. No presentes planes o resultados históricos de la
+[auditoría](docs/AUDITORIA.md) como propiedades actuales sin verificar el código.

@@ -22,7 +22,7 @@ from swayshell.resolve import resolve
 
 class QuickSettingsTests(unittest.TestCase):
     def test_opt_in_without_required_packages_or_other_modules(self):
-        manifests, errors = discover(MODULE.parent)
+        manifests, errors = discover(MODULE.parent, official_roots=(MODULE.parent,))
         self.assertEqual(errors, {})
         self.assertTrue(manifests["quicksettings"]["network"])
         defaults = json.loads((ROOT / "config/config.default.json").read_text())
