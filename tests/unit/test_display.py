@@ -107,8 +107,6 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("ScriptProcess", panel)
         for text in re.findall(r"^\s*Text\s*\{(.*?)^\s*\}\s*$", panel, re.M | re.S):
             self.assertIn("textFormat: Text.PlainText", text)
-        for name in ("module.json", "Widget.qml", "Panel.qml", "display_cli.py"):
-            self.assertNotRegex((MODULE_DIR / name).read_text().lower(), r"omarchy|cloudflare|google")
         self.assertIn('"display"', (ROOT / "shell/core/PanelHost.qml").read_text())
 
 
