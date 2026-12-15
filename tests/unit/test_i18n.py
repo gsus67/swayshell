@@ -28,11 +28,19 @@ class I18nTests(unittest.TestCase):
                 for key in ("firewall.denied", "firewall.unavailable", "firewall.timeout",
                             "firewall.runtime_denied", "firewall.runtime_cancelled",
                             "firewall.runtime_already_exists", "firewall.runtime_not_enabled",
+                            "firewall.change_uncertain", "firewall.confirm_zone",
                             "firewall.runtime_uncertain", "firewall.rule_partial", "firewall.rule_uncertain",
                             "firewall.until_restart", "firewall.per_rule_permanent",
                             "firewall.runtime_only", "firewall.permanent_only",
                             "firewall.runtime_and_permanent", "firewall.permanent_unavailable"):
                     self.assertNotEqual(t(key), key)
+
+    def test_zone_confirmation_warns_about_remote_connection(self):
+        for language, warning in (("es", "conexión remota"), ("en", "remote connection")):
+            with self.subTest(language=language), using_language(language):
+                message = t("firewall.confirm_zone", zone="home")
+                self.assertIn(warning, message)
+                self.assertIn("home", message)
 
     def test_system_shortcut_labels_are_translated_in_both_catalogs(self):
         expected = {

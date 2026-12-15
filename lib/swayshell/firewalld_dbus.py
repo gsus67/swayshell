@@ -11,10 +11,16 @@ import time
 BUS_NAME = "org.fedoraproject.FirewallD1"
 OBJECT_PATH = "/org/fedoraproject/FirewallD1"
 ZONE_INTERFACE = BUS_NAME + ".zone"
+SYSTEMD_NAME = "org.freedesktop.systemd1"
+SYSTEMD_PATH = "/org/freedesktop/systemd1"
+SYSTEMD_INTERFACE = SYSTEMD_NAME + ".Manager"
 GDBUS_PATHS = ("/usr/bin/gdbus", "/bin/gdbus")
 # Method names, interfaces and signatures are never supplied by callers.
 METHODS = {
     "getDefaultZone": (BUS_NAME, "()"),
+    "setDefaultZone": (BUS_NAME, "(s)"),
+    "StartUnit": (SYSTEMD_INTERFACE, "(ss)"),
+    "StopUnit": (SYSTEMD_INTERFACE, "(ss)"),
     "getActiveZones": (ZONE_INTERFACE, "()"),
     "getZones": (ZONE_INTERFACE, "()"),
     "getZoneSettings2": (ZONE_INTERFACE, "(s)"),
@@ -26,7 +32,8 @@ METHODS = {
     "removeService": (ZONE_INTERFACE, "(ss)"),
 }
 
-WRITE_METHODS = frozenset({"addPort", "removePort", "addService", "removeService"})
+WRITE_METHODS = frozenset({"addPort", "removePort", "addService", "removeService",
+                           "setDefaultZone", "StartUnit", "StopUnit"})
 
 
 class FirewalldDBusError(ValueError):
@@ -54,7 +61,7 @@ def _error(error, *, writing=False):
             return FirewalldDBusError("already_enabled")
         if "not_enabled" in text:
             return FirewalldDBusError("not_enabled")
-    if any(word in text for word in ("accessdenied", "notauthorized", "permission denied", "not authorized", "not_authorized")):
+    if any(word in text for word in ("accessdenied", "notauthorized", "permission denied", "not authorized", "not_authorized", "interactiveauthorizationrequired", "authenticationfailed", "interactive authentication required", "authentication is required")):
         return FirewalldDBusError("denied")
     if any(word in text for word in ("timeout", "timed out", "noreply", "cancelled")):
         return FirewalldDBusError("timeout")
@@ -87,7 +94,7 @@ def parse_reply(text):
             raise ValueError("Invalid GVariant nesting")
         lexeme = lexemes[index]
         index += 1
-        if lexeme.startswith("@") or lexeme in {"byte", "int16", "uint16", "int32", "uint32", "int64", "uint64"}:
+        if lexeme.startswith("@") or lexeme in {"byte", "int16", "uint16", "int32", "uint32", "int64", "uint64", "objectpath", "signature"}:
             return value(depth + 1)
         if lexeme in {"(", "[", "{", "<"}:
             end = {"(": ")", "[": "]", "{": "}", "<": ">"}[lexeme]
@@ -122,9 +129,9 @@ def parse_reply(text):
         raise ValueError("Invalid value")
 
     result = value()
-    if index != len(lexemes) or not isinstance(result, list) or len(result) != 1:
+    if index != len(lexemes) or not isinstance(result, list) or len(result) > 1:
         raise ValueError("Invalid method reply")
-    return result[0]
+    return result[0] if result else None
 
 
 class FirewalldClient:
@@ -143,6 +150,10 @@ class FirewalldClient:
     def _call(self, method, *args):
         interface, signature = METHODS[method]
         writing = method in WRITE_METHODS
+        systemd = method in {"StartUnit", "StopUnit"}
+        destination, path = (SYSTEMD_NAME, SYSTEMD_PATH) if systemd else (BUS_NAME, OBJECT_PATH)
+        if systemd and args != ("firewalld.service", "replace"):
+            raise FirewalldDBusError("failed")
         data_args = args[:-1] if method in {"addPort", "addService"} else args
         if any(not isinstance(arg, str) or len(arg) > 128 or "\x00" in arg for arg in data_args):
             raise FirewalldDBusError("failed")
@@ -169,18 +180,19 @@ class FirewalldClient:
                     if writing:
                         flags |= self.gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION
                     reply = connection.call_sync(
-                        BUS_NAME, OBJECT_PATH, interface, method,
+                        destination, path, interface, method,
                         self.glib.Variant(signature, args), None,
                         flags, remaining, cancellable,
                     )
                 finally:
                     timer.cancel()
-                return reply.unpack()[0]
+                values = reply.unpack()
+                return values[0] if values else None
             executable = next((path for path in GDBUS_PATHS if os.path.isfile(path) and os.access(path, os.X_OK)), "")
             if not executable:
                 raise FirewalldDBusError("unavailable")
-            argv = [executable, "call", "--system", "--dest", BUS_NAME,
-                    "--object-path", OBJECT_PATH, "--method", interface + "." + method,
+            argv = [executable, "call", "--system", "--dest", destination,
+                    "--object-path", path, "--method", interface + "." + method,
                     "--timeout", str(math.ceil(timeout)), *[repr(arg) for arg in args]]
             if writing:
                 argv.insert(2, "--interactive")
@@ -210,6 +222,16 @@ class FirewalldClient:
 
     def get_default_zone(self):
         return self._call("getDefaultZone")
+
+    def set_default_zone(self, zone):
+        from .firewall import validate_zone
+        return self._call("setDefaultZone", validate_zone(zone))
+
+    def set_enabled(self, enabled):
+        from .firewall import FirewallError
+        if not isinstance(enabled, bool):
+            raise FirewallError("firewall.action_invalid")
+        return self._call("StartUnit" if enabled else "StopUnit", "firewalld.service", "replace")
 
     def get_active_zones(self):
         return self._call("getActiveZones")
