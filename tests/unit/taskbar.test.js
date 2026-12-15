@@ -1,0 +1,72 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const model = vm.createContext({});
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../../shell/core/TaskbarModel.js'), 'utf8'), model);
+const clean = value => JSON.parse(JSON.stringify(value));
+const tree = {type: 'root', nodes: [{type: 'output', name: 'DP-1', nodes: [
+    {type: 'workspace', nodes: [{type: 'con', id: 1, nodes: [
+        {type: 'con', id: 2, shell: 'xdg_shell', app_id: 'editor', name: '<b>Notes</b>', focused: true},
+        {type: 'con', id: 3, shell: 'xdg_shell', app_id: 'editor', name: 'Other'}
+    ]}], floating_nodes: [{type: 'floating_con', id: 4, nodes: [
+        {type: 'con', id: 5, window: 123, window_properties: {class: 'LegacyEditor', instance: 'legacy'}, urgent: true}
+    ]}]}]}]};
+const original = JSON.stringify(tree);
+const windows = clean(model.windows(tree));
+assert.deepEqual(windows.map(window => window.id), [2, 3, 5]);
+assert.equal(windows[0].active, true);
+assert.equal(windows[0].title, '<b>Notes</b>'); // Rendering, rather than parsing, enforces PlainText.
+assert.equal(windows[2].urgent, true);
+assert.equal(windows[2].output, 'DP-1');
+assert.equal(windows[2].appId, 'LegacyEditor');
+assert.equal(JSON.stringify(tree), original);
+assert.equal(model.windows(null), null);
+assert.equal(model.windows({type: 'workspace'}), null);
+assert.deepEqual(clean(model.windows({type: 'root'})), []);
+const editor = {id: 'editor.desktop', name: 'Editor', icon: 'editor'};
+const legacy = {id: 'old-editor.desktop', startupClass: 'LegacyEditor'};
+const pinned = {id: 'org.example.Viewer.desktop', name: 'Viewer'};
+const catalog = [editor, legacy, pinned];
+assert.equal(model.application({appId: 'EDITOR'}, catalog), editor);
+assert.equal(model.application({appId: 'legacyeditor'}, catalog), legacy);
+assert.equal(model.application({appId: 'other', instance: 'LegacyEditor'}, catalog), legacy);
+assert.equal(model.application({appId: 'EDITOR'}, [...catalog, {id: 'EDITOR.desktop'}]), null);
+assert.equal(model.application({appId: 'LegacyEditor'}, [...catalog,
+    {id: 'another.desktop', startupClass: 'LegacyEditor'}]), null);
+assert.equal(model.application({appId: 'editor-preview'}, catalog), null);
+assert.equal(model.application({appId: '__proto__'}, catalog), null);
+const before = JSON.stringify([windows, catalog]);
+const items = clean(model.items(windows, catalog, [pinned.id, editor.id, editor.id, 'missing.desktop']));
+assert.deepEqual(items.map(item => item.window?.id ?? null), [null, 2, 3, 5]);
+assert.deepEqual(items.map(item => item.pinned), [true, true, true, false]);
+assert.equal(JSON.stringify([windows, catalog]), before);
+assert.equal(clean(model.items([{id: 99, appId: 'unknown'}], [], []))[0].window.id, 99);
+assert.equal(model.command(2, 'focus'), '[con_id=2] focus');
+assert.equal(model.command(5, 'kill'), '[con_id=5] kill');
+for (const bad of [0, -1, '2', '2] kill; exec bad', NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1])
+    assert.equal(model.command(bad, 'focus'), '');
+assert.equal(model.command(2, 'focus; exec bad'), '');
+for (const bad of ['file:///tmp/icon.svg', 'https://example.invalid/icon', '../icon', '/tmp/icon', '<img>', 'a\nb'])
+    assert.deepEqual(clean(model.iconNames(bad)), []);
+assert.deepEqual(clean(model.iconNames('org.example.Editor')), ['org.example.Editor', 'org.example.editor']);
+const combined = clean(model.items(windows, catalog, [pinned.id, editor.id], 'combined'));
+assert.deepEqual(combined.map(item => item.windows.map(window => window.id)), [[], [2, 3], [5]]);
+assert.equal(combined[1].active, true);
+assert.equal(combined[2].urgent, true);
+assert.equal(combined[1].window.id, 2);
+assert.equal(clean(model.items([{id: 9, appId: 'unknown'}, {id: 10, appId: 'unknown'}], [], [], 'combined')).length, 1);
+assert.equal(clean(model.items([{id: 9}, {id: 10}], [], [], 'combined')).length, 2);
+assert.equal(clean(model.items([{id: 9, appId: 'editor'}, {id: 10, appId: 'editor', active: true}], catalog, [], 'combined'))[0].window.id, 10);
+assert.equal(model.moveCommand(2, 3), '[con_id=2] move container to workspace number 3');
+for (const bad of [0, -1, '2', '2; kill', NaN, Infinity, 1.5]) {
+    assert.equal(model.moveCommand(bad, 2), '');
+    if (typeof bad !== 'string') assert.equal(model.moveCommand(2, bad), '');
+}
+assert.equal(model.moveCommand(2, 'Notes'), '[con_id=2] move container to workspace "Notes"');
+assert.equal(model.moveCommand(2, 'Notes "draft"\\archive'),
+    '[con_id=2] move container to workspace "Notes \\"draft\\"\\\\archive"');
+assert.equal(model.moveCommand(2, 'a"; kill; "b'), '[con_id=2] move container to workspace ' + JSON.stringify('a"; kill; "b'));
+for (const bad of ['', 'a\nb', 'a\x00b', 'a'.repeat(129)]) assert.equal(model.moveCommand(2, bad), '');
+assert.equal(JSON.stringify([windows, catalog]), before);
+console.log('taskbar model: ok');

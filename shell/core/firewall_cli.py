@@ -16,6 +16,8 @@ from swayshell.i18n import t, using_language
 
 def main(arguments, **options):
     try:
+        if os.geteuid() == 0:
+            return {"ok": False, "messageKey": "firewall.root_unsupported"}
         if not arguments or arguments[0] == "status":
             return read_status(privileged=False, **options)
         if arguments[0] == "status-auth":

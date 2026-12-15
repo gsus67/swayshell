@@ -22,6 +22,7 @@ ShellRoot {
     property string startMenuPosition: "button"
     Binding { target: I18n; property: "language"; value: root.runtime.lang }
     readonly property var services: ({clock: minuteClock, workspaces: workspaceService, windows: windowService,
+                                      taskbar: taskbarLoader.item,
                                       audio: audioLoader.item, network: networkService,
                                       cpu: cpuLoader.item, memory: memoryLoader.item,
                                       gpu: gpuLoader.item, temperature: temperatureLoader.item,
@@ -182,6 +183,12 @@ ShellRoot {
 
     WindowService { id: windowService }
 
+    Loader {
+        id: taskbarLoader
+        active: root.runtime.modules.tasks !== undefined
+        sourceComponent: TaskbarService { grouping: root.runtime.bar.taskbarGrouping ?? "combined" }
+    }
+
     SystemClock {
         id: minuteClock
         precision: SystemClock.Minutes
@@ -322,6 +329,12 @@ ShellRoot {
         id: firewallWindow
     }
 
+    PolkitAgentController {
+        id: polkitAgent
+        focusedOutput: workspaceService.focusedOutput
+        blocked: sessionLockScreen.locked || sessionLockScreen.lockPending
+    }
+
     LockScreen {
         id: sessionLockScreen
         focusedOutput: workspaceService.focusedOutput
@@ -329,6 +342,7 @@ ShellRoot {
         onLockRequested: {
             panelHost.close();
             firewallWindow.close();
+            polkitAgent.dismiss();
         }
     }
 

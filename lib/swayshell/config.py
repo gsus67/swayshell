@@ -37,7 +37,7 @@ PALETTE_COLOR_KEYS = ("base", "surface", "text", "muted", "accent", "warning", "
 APPEARANCE_KEYS = ("panelMode", "accent", "theme", "theme.source", "style", "background.mode",
                    "background.color", "background.transparency", "panels.background.mode",
                    "panels.background.transparency", "panels.startMenuPosition", "groups", "iconFont", "font",
-                   "position")
+                   "position", "taskbarGrouping")
 BAR_POSITIONS = ("top", "right", "bottom", "left")
 PANEL_MODES = ("dark", "light")
 BACKGROUND_MODES = ("solid", "glass", "transparent")
@@ -495,6 +495,7 @@ def change_appearance(raw, fields, *, named_accents=None):
                 or (key == "panelMode" and value not in ("auto", *PANEL_MODES))
                 or (key == "panels.startMenuPosition" and value not in ("button", "center"))
                 or (key == "position" and value not in BAR_POSITIONS)
+                or (key == "taskbarGrouping" and value not in ("combined", "independent"))
                 or (key == "accent" and not valid_accent(value, named_accents))
                 or (key == "theme" and not valid_theme_name(value))
                 or (key == "style" and value not in ("auto", *THEME_BAR_STYLES))):
@@ -567,11 +568,14 @@ def retire_bar_modules(data):
 
 def validate_config(data, defaults=None, *, named_accents=None):
     data = retire_bar_modules(data)
-    data = object_fields(data, {"version", "lang", "theme", "bar", "panels", "font", "layout", "modules", "idle"},
+    data = object_fields(data, {"version", "lang", "theme", "bar", "panels", "font", "layout", "modules", "idle", "updateChannel"},
                          "config")
     if type(data.get("version", 1)) is not int or data.get("version", 1) != 1:
         raise ConfigError(t("config.version"))
     defaults = defaults or {}
+    update_channel = data.get("updateChannel", defaults.get("updateChannel", "stable"))
+    if update_channel not in ("stable", "main"):
+        raise ConfigError(t("startmenu.shell_update_channel_invalid"))
     lang = normalize_language(data.get("lang", defaults.get("lang", DEFAULT_LANGUAGE)))
     default_theme = defaults.get("theme", {"source": "swayshell", "name": DEFAULT_THEME})
     if isinstance(default_theme, dict):
@@ -602,7 +606,7 @@ def validate_config(data, defaults=None, *, named_accents=None):
         theme = identifier(theme)
     bar = {"position": "top", "height": 26, "margin": 4, "look": "swayshell", "style": "islands",
            "opacity": 1.0, "panelOpacity": 1.0, "iconSet": "auto", "iconFont": "",
-           "dragReorder": True, "panelMode": "dark", "accent": "auto"}
+           "dragReorder": True, "panelMode": "dark", "accent": "auto", "taskbarGrouping": "combined"}
     default_bar = defaults.get("bar", {})
     if "look" not in default_bar and ({"color", "opacity"} & default_bar.keys()
                                       or default_bar.get("style") in ("islands", "flat")):
@@ -674,6 +678,8 @@ def validate_config(data, defaults=None, *, named_accents=None):
         raise ConfigError(t("config.icon_set"))
     if not isinstance(bar["iconFont"], str) or not ICON_FONT_PATTERN.fullmatch(bar["iconFont"]):
         raise ConfigError(t("config.icon_font"))
+    if bar["taskbarGrouping"] not in ("combined", "independent"):
+        raise ConfigError(t("config.taskbar_grouping"))
     if type(bar["dragReorder"]) is not bool:
         raise ConfigError(t("config.drag_reorder"))
     for key, minimum, maximum in (("height", 24, 96), ("margin", 0, 48)):
@@ -714,7 +720,7 @@ def validate_config(data, defaults=None, *, named_accents=None):
             raise ConfigError(t("config.module_order", module_id=module_id, MAX_ORDER=MAX_ORDER))
         # Settings are checked during resolution so a bad module stays isolated.
         modules[module_id] = dict(entry)
-    return {"version": 1, "lang": lang, "theme": theme, "bar": bar,
+    return {"version": 1, "lang": lang, "theme": theme, "bar": bar, "updateChannel": update_channel,
             "panels": {"background": panel_background, "startMenuPosition": start_menu_position}, "font": font,
             "layout": layout, "modules": modules, "idle": {"screenOff": screen_off}}
 

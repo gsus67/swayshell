@@ -20,7 +20,7 @@ QS = shutil.which("quickshell")
 class PreferenceTests(unittest.TestCase):
     def test_pins_recent_and_private_atomic_storage(self):
         with tempfile.TemporaryDirectory() as directory:
-            env = {"XDG_STATE_HOME": directory}
+            env = {"XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
             update = PREFERENCES["update"]
             self.assertEqual(update("list", environment=env), {"pinned": [], "recent": []})
             self.assertEqual(update("toggle", "editor.desktop", env)["pinned"], ["editor.desktop"])
@@ -36,7 +36,7 @@ class PreferenceTests(unittest.TestCase):
 
     def test_invalid_ids_and_symlinks_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
-            env = {"XDG_STATE_HOME": directory}
+            env = {"XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
             update = PREFERENCES["update"]
             for value in ("../x.desktop", "/x.desktop", "a\nx.desktop", "x", "a\\x.desktop"):
                 with self.subTest(value=value), self.assertRaises(ValueError):
@@ -61,7 +61,8 @@ class PreferenceTests(unittest.TestCase):
                 (root / name).symlink_to(ROOT / name, target_is_directory=True)
             (session / "shell.qml").write_text(PROBE, encoding="utf-8")
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
-                   "XDG_RUNTIME_DIR": directory, "XDG_STATE_HOME": str(root / "state")}
+                   "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": str(root / "config"),
+                   "XDG_STATE_HOME": str(root / "state")}
             env.pop("WAYLAND_DISPLAY", None)
             result = subprocess.run([QS, "-p", str(session / "shell.qml"), "--no-color"],
                                     capture_output=True, text=True, timeout=15, env=env)
@@ -138,7 +139,10 @@ ShellRoot {
                     root.check(loader.item.energyMenu.count === 4, "Unavailable sleep actions hidden");
                     keys.keyClick(Qt.Key_Escape);
                     root.check(!loader.item.energyMenu.visible, "Escape closes power menu");
-                    root.check(panel.categories.some(c => c.id === "update") && panel.pages.system.some(c => c.id === "firewall"), "Actions retained");
+                    root.check(panel.categories.some(c => c.id === "update"), "Update category retained");
+                    root.check(panel.pages.system.some(c => c.id === "security" && c.submenu), "Security submenu retained in System");
+                    root.check(["firewall", "disks", "autologin", "automount"].every(id =>
+                        panel.pages.security.some(c => c.id === id)), "Security actions retained");
                     panel.applications.preferences = {pinned: [panel.applications.entries[0].id], recent: [panel.applications.entries[1]?.id]};
                     root.check(panel.elevenPinned.length === 1, "Shared pins");
                     const event = {key: Qt.Key_Down, isAutoRepeat: false};

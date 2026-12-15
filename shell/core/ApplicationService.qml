@@ -11,6 +11,7 @@ Scope {
     property var preferences: ({pinned: [], recent: []})
     property var preferenceQueue: []
     property var launchingEntry: null
+    property var launchingOrigin: null
     readonly property var pinnedIds: preferences.pinned ?? []
     readonly property var recentIds: preferences.recent ?? []
     property bool preferencesFailed: false
@@ -41,7 +42,7 @@ Scope {
             }
             if (apps.launchResultPending && !apps.preferenceQueue.length) {
                 apps.launchResultPending = false;
-                apps.launchFinished(true);
+                apps.launchFinished(true, apps.launchingOrigin);
             }
             if (apps.preferenceQueue.length) {
                 const next = apps.preferenceQueue[0];
@@ -52,8 +53,25 @@ Scope {
     }
     property bool loading: true
     property bool failed: false
+    property bool refreshPending: false
+    Timer {
+        id: reloadQueued
+        interval: 0
+        onTriggered: apps.refresh()
+    }
+    function refresh(): void {
+        if (catalog.running) {
+            refreshPending = true;
+            return;
+        }
+        refreshPending = false;
+        loading = true;
+        failed = false;
+        catalogDeadline.restart();
+        catalog.running = true;
+    }
     readonly property bool launchPending: launchDeadline.running || launchResultPending
-    signal launchFinished(bool success)
+    signal launchFinished(bool success, var origin)
 
     // Packaged icons come first for known entries; user applications pass themeFirst so their theme icon wins.
     function appIcon(ids: var, candidates: var, generic: string, themeFirst = false): string {
@@ -61,11 +79,13 @@ Scope {
         return PackagedIcons.resolve([installed?.icon, ...candidates], {themeFirst: themeFirst, generic: generic});
     }
 
-    function launch(entry: var): void {
+    function launch(entry: var, origin = null, newWindow = false): void {
         if (launchPending || launcher.running)
             return;
         launchingEntry = entry;
-        launcher.command = ["/usr/bin/python3", Quickshell.shellPath("modules/startmenu/launch.py"), entry.path];
+        launchingOrigin = origin;
+        launcher.command = ["/usr/bin/python3", Quickshell.shellPath("modules/startmenu/launch.py"),
+            entry.path, ...(newWindow ? ["--new-window"] : [])];
         launchDeadline.start();
         launcher.running = true;
     }
@@ -77,7 +97,7 @@ Scope {
             if (launcher.processId > 0)
                 launcher.signal(9);
             launcher.running = false;
-            apps.launchFinished(false);
+            apps.launchFinished(false, apps.launchingOrigin);
         }
     }
 
@@ -94,7 +114,7 @@ Scope {
                 apps.launchResultPending = true;
                 apps.preference("recent", apps.launchingEntry.id);
             } else {
-                apps.launchFinished(code === 0 && status === 0);
+                apps.launchFinished(code === 0 && status === 0, apps.launchingOrigin);
             }
         }
     }
@@ -106,6 +126,7 @@ Scope {
         onTriggered: {
             apps.failed = true;
             apps.loading = false;
+            apps.refreshPending = false;
             if (catalog.processId > 0)
                 catalog.signal(9);
             catalog.running = false;
@@ -131,6 +152,7 @@ Scope {
                 apps.failed = true;
             }
             apps.loading = false;
+            if (apps.refreshPending) reloadQueued.restart();
         }
     }
 }

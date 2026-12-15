@@ -22,6 +22,16 @@ from swayshell.system_information import fastfetch_config
 
 
 class I18nTests(unittest.TestCase):
+    def test_system_shortcut_labels_are_translated_in_both_catalogs(self):
+        expected = {
+            "es": ("Inicio de sesión automático", "Montaje automático de discos"),
+            "en": ("Automatic login", "Automatic disk mounting"),
+        }
+        for language, labels in expected.items():
+            messages = json.loads((ROOT / f"i18n/{language}.json").read_text())
+            self.assertEqual(messages["startmenu.autologin"], labels[0])
+            self.assertEqual(messages["startmenu.automount"], labels[1])
+
     def test_confirm_declines_when_stdin_is_closed(self):
         with patch("sys.stdin", None), patch("builtins.input") as prompt:
             self.assertFalse(confirm("startmenu.terminal_confirm"))
@@ -180,7 +190,7 @@ class I18nTests(unittest.TestCase):
                 self.assertEqual(t("greeting", name="Ana"), "Hola, Ana")
 
     def test_bundled_names_and_reports_follow_resolved_language(self):
-        modules, errors = discover(ROOT / "shell/modules")
+        modules, errors = discover(ROOT / "shell/modules", official_roots=(ROOT / "shell/modules",))
         for lang, name, reason in (("es", "Reloj", "activo"), ("en", "Clock", "active")):
             with self.subTest(lang=lang):
                 runtime, report = resolve(validate_config({"lang": lang}), modules, errors, {})

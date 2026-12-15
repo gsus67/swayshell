@@ -22,6 +22,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
+from swayshell import shell_update
 from swayshell.config import (
     APPEARANCE_KEYS, ConfigError, DEFAULT_THEME, MAX_ORDER, SECTIONS, atomic_bytes, atomic_json,
     canonical_theme_name, change_appearance, change_screen_off, configured_language, discover_themes, identifier,
@@ -30,8 +31,8 @@ from swayshell.config import (
 )
 from swayshell.i18n import LANGUAGES, argparse_messages, confirm, t, using_language
 from swayshell.manifest import (
-    MODULE_SOURCE_FILE, clone_module, discover, install_module_tree, plain_text,
-    read_module_source, setting_value, validate_module_source,
+    MODULE_SOURCE_FILE, authorize_module, clone_module, discover, install_module_tree, plain_text,
+    module_fingerprint, read_module_source, revoke_trust, setting_value, validate_module_source,
 )
 from swayshell.resolve import module_layout, resolve
 from swayshell.wallpapers import WallpaperError, lock_session, refresh_listener, turn_screen_off
@@ -86,10 +87,12 @@ def package_installed(name):
 
 def status_output(report, *, all_modules=False):
     for entry in report:
-        if all_modules or entry["status"] in {"missing", "error"}:
+        if (all_modules or entry["status"] in {"missing", "error"}
+                or (entry.get("external") and not entry.get("trusted"))):
             position = (f' [{entry["section"]} index={entry["index"]} order={entry["order"]}]'
                         if "section" in entry else "")
-            print(f'{entry["id"]}: {plain_text(entry["reason"], 160)}{position}')
+            marker = t("cli.module_external") if entry.get("external") else ""
+            print(f'{entry["id"]}{marker}: {plain_text(entry["reason"], 160)}{position}')
         if entry.get("missing"):
             print(t("cli.required_packages", packages=", ".join(entry["missing"])))
         if entry.get("optional"):
@@ -213,8 +216,8 @@ def valid_runtime(path, modules_dir):
         modules_modified = modules_dir.lstat().st_mtime_ns
     except FileNotFoundError:
         return True
-    # Installing a module replaces a directory entry without updating the running shell.
-    return modules_modified <= path.lstat().st_mtime_ns
+    # External content and trust must be revalidated even after in-place edits.
+    return not any(modules_dir.iterdir()) and modules_modified <= path.lstat().st_mtime_ns
 
 
 @contextmanager
@@ -347,7 +350,11 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
     roots = [ROOT / "shell/modules"]
     if not safe:
         roots.append(config_dir / "modules")
-    modules, errors = discover(*roots)
+    modules, errors = discover(
+        *roots, official_roots=(ROOT / "shell/modules",),
+        trust_dir=xdg_dir("XDG_STATE_HOME", ".local/state") / "module-trust",
+        revoke_changed=action != "list",
+    )
     explicit_theme = None
     for key, value in appearance:
         if key == "theme":
@@ -399,6 +406,8 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
             identifier(value)
             if value not in modules:
                 raise ConfigError(f'{value}: {errors.get(value, t("resolve.unknown_module"))}')
+            if enabled and modules[value].get("external") and not modules[value].get("trusted"):
+                raise ConfigError(t("cli.module_trust_required", id=value))
             changed.setdefault("modules", {}).setdefault(value, {})["enabled"] = enabled
     if module_settings:
         if changed is None:
@@ -611,7 +620,37 @@ def module_info(module, source):
     print(t("cli.module_info_permissions",
             network=t("cli.yes") if module["network"] else t("cli.no"),
             required=required, optional=optional))
+    print(t("cli.module_info_capabilities", permissions=", ".join(module["permissions"]) or t("cli.none")))
+    print(t("cli.module_info_manifest", widget=module["widget"].rsplit("/", 1)[-1],
+            panel=module["panel"].rsplit("/", 1)[-1] or t("cli.none"),
+            section=module["defaultSection"], enabled=str(module["defaultEnabled"]).lower(),
+            settings=plain_text(", ".join(module["settings"]), 240) or t("cli.none")))
     print(t("cli.module_trust_notice"))
+
+
+def module_trust(module_id, config_dir, state_dir):
+    if os.geteuid() == 0:
+        raise ConfigError(t("cli.module_as_root"))
+    target = module_target(config_dir / "modules", identifier(module_id))
+    _, module = validate_module_source(target, bundled_root=ROOT / "shell/modules")
+    reviewed = module_fingerprint(target)
+    module_info(module, target)
+    print(t("cli.module_info_hash", sha256=reviewed["sha256"]))
+    # Installation's --yes and an empty answer never authorize executable code.
+    if sys.stdin is None or not sys.stdin.isatty():
+        print(t("cli.module_trust_tty", id=module_id))
+        return 1
+    try:
+        accepted = input(t("cli.module_trust_confirm", id=module_id) + " ").strip()
+    except (EOFError, KeyboardInterrupt):
+        return 1
+    if accepted != module_id:
+        print(t("cli.module_cancelled"))
+        return 1
+    with state_lock(state_dir):
+        authorize_module(target, state_dir / "module-trust", reviewed)
+    print(t("cli.module_trusted", id=module_id))
+    return 0
 
 
 def module_install(source, config_dir, state_dir, *, enable=False, yes=False):
@@ -637,8 +676,13 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False):
         with state_lock(state_dir):
             installed_path = install_module_tree(source_root, modules_dir, module_id,
                                                  overwrite=overwrite, origin=origin)
+            revoke_trust(state_dir / "module-trust", module_id)
     print(t("cli.module_installed", id=module_id, path=installed_path))
+    if overwrite:
+        execute(argparse.Namespace(action="disable", id=[module_id]), config_dir)
     if enable:
+        if module_trust(module_id, config_dir, state_dir) != 0:
+            return 1
         return execute(argparse.Namespace(action="enable", id=[module_id]), config_dir)
     return 0
 
@@ -647,6 +691,7 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
     target = module_target(modules_dir, identifier(module_id))
     if not target.is_dir():
         raise ConfigError(t("cli.module_not_installed", id=module_id))
+    previous_fingerprint = module_fingerprint(target)
     previous = read_module_source(target)
     if previous is None:
         raise ConfigError(t("cli.module_no_source", id=module_id))
@@ -667,7 +712,11 @@ def update_git_module(module_id, modules_dir, state_dir, *, yes):
             if read_module_source(target) != previous:
                 raise ConfigError(t("cli.module_update_conflict", id=module_id))
             install_module_tree(source_root, modules_dir, module_id, overwrite=True, origin=origin)
+            if module_fingerprint(modules_dir / module_id) != previous_fingerprint:
+                revoke_trust(state_dir / "module-trust", module_id)
     print(t("cli.module_updated", id=module_id))
+    if module_fingerprint(modules_dir / module_id) != previous_fingerprint:
+        return execute(argparse.Namespace(action="disable", id=[module_id]), modules_dir.parent)
     return 0
 
 
@@ -753,6 +802,10 @@ def module_remove(raw_id, config_dir, state_dir, executable):
             raise ConfigError(t("cli.module_not_installed", id=module_id))
         if target.resolve(strict=True).parent != modules_dir.resolve(strict=True):
             raise ConfigError(t("cli.module_not_installed", id=module_id))
+        trust_dir = state_dir / "module-trust"
+        code = trust_dir / "code"
+        if trust_dir.is_symlink() or code.is_symlink():
+            raise ConfigError(t("manifest.root_symlink"))
         backup = modules_dir / f".{module_id}.rm.{uuid4().hex}"
         os.rename(target, backup)
         config_path = config_dir / "config.json"
@@ -783,13 +836,25 @@ def module_remove(raw_id, config_dir, state_dir, executable):
             raise
         shutil.rmtree(backup)
         sync_directory(modules_dir)
+        revoke_trust(trust_dir, module_id)
+        snapshots = code / module_id
+        if snapshots.is_symlink():
+            snapshots.unlink()
+        elif snapshots.exists():
+            shutil.rmtree(snapshots)
     print(t("cli.module_removed", id=module_id))
     return 0
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description=t("cli.description"))
+    parser.add_argument("--version", action="version", version="swayshell 1")
     commands = parser.add_subparsers(dest="action", required=True)
+    updater = commands.add_parser("update", help=t("startmenu.update_shell"))
+    updater.add_argument("--yes", action="store_true")
+    mode = updater.add_mutually_exclusive_group()
+    mode.add_argument("--channel", choices=("stable", "main"), help=t("startmenu.shell_update_channel_help"))
+    mode.add_argument("--rollback", action="store_true", help=t("startmenu.shell_update_rollback"))
     listing = commands.add_parser("list").add_mutually_exclusive_group()
     listing.add_argument("--json", action="store_true")
     listing.add_argument("--settings", action="store_true", help=t("cli.list_settings_help"))
@@ -845,6 +910,7 @@ def parse_args():
     update_cmd.add_argument("--yes", action="store_true", help=t("cli.module_yes_help"))
     validate_cmd = module_commands.add_parser("validate", help=t("cli.module_validate_help"))
     validate_cmd.add_argument("source", metavar=t("cli.module_directory_argument"))
+    module_commands.add_parser("trust", help=t("cli.module_trust_help")).add_argument("id")
     module_commands.add_parser("new", help=t("cli.module_new_help")).add_argument("id")
     remove_cmd = module_commands.add_parser("remove", help=t("cli.module_remove_help"))
     remove_cmd.add_argument("id")
@@ -868,6 +934,8 @@ def main():
 
 
 def execute(args, config_dir):
+    if args.action == "update":
+        return shell_update.update(ROOT, assume_yes=args.yes, channel=args.channel, rollback=args.rollback)
     if args.action == "exe-saves-startup":
         script = ROOT / "shell/modules/startmenu/exe_saves.py"
         return subprocess.run(  # noqa: S603 - fixed bundled helper, without a shell
@@ -937,6 +1005,8 @@ def execute(args, config_dir):
     if args.action == "module":
         state_dir = xdg_dir("XDG_STATE_HOME", ".local/state")
         with termination_guard():
+            if args.module_action == "trust":
+                return module_trust(args.id, config_dir, state_dir)
             if args.module_action == "install":
                 return module_install(args.source, config_dir, state_dir,
                                       enable=args.enable, yes=args.yes)

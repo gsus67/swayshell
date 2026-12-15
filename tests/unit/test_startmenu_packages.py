@@ -31,7 +31,7 @@ class PackageMenuTests(unittest.TestCase):
     def test_component_install_has_a_fixed_package_list_and_requires_a_tty(self):
         expected = ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", "--repo=fedora,updates",
                     "--exclude=kernel,kernel-*", "--assumeyes", "install", "--",
-                    "Thunar", "gvfs", "papirus-icon-theme"]
+                    "Thunar", "gvfs", "papirus-icon-theme", "tumbler", "thunar-archive-plugin", "gvfs-smb"]
         with patch.dict(self.functions, {
             "available": lambda path: path == "/usr/bin/sudo",
             "package_context": lambda _installing: FEDORA,
@@ -630,7 +630,11 @@ class PackageMenuTests(unittest.TestCase):
                         run.assert_not_called()
                     else:
                         self.assertEqual(result, 0)
-                        self.assertEqual([call.args[0] for call in run.call_args_list], [
+                        prefix = ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet",
+                                  "--collect", "--expand-environment=no", "--service-type=exec", "--"]
+                        self.assertEqual([call.args[0][:9] for call in run.call_args_list[:3]], [prefix] * 3)
+                        self.assertEqual([call.args[0][9:] if call.args[0][0] == prefix[0] else call.args[0]
+                                          for call in run.call_args_list], [
                             ["/usr/bin/pkexec", "/usr/bin/install", "-m", "0644", "--", "/dev/stdin",
                              str(self.functions["CORSAIR_RULE_PATH"])],
                             ["/usr/bin/pkexec", "/usr/bin/udevadm", "control", "--reload-rules"],
@@ -694,12 +698,17 @@ class PackageMenuTests(unittest.TestCase):
                     self.assertEqual(args[2:], ("--app", "--columns=ref,installation"))
             return ""
 
+        def local_run(args, **kwargs):
+            self.assertEqual(args, ["/usr/bin/lsblk", "-J", "-o", "NAME,UUID,FSTYPE,LABEL,MOUNTPOINT,SIZE,TYPE,RM"])
+            self.assertFalse(kwargs["check"])
+            return SimpleNamespace(returncode=0, stdout='{"blockdevices": []}')
+
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_DATA_HOME": tmp}), \
                 patch.dict(self.functions, {
                     "available": lambda path: path in {"/usr/bin/flatpak", "/usr/bin/chromium", "/usr/bin/sudo"},
                     "package_context": lambda installing: FEDORA if installing else None, "probe": local_probe,
                     "installed_checkout": lambda: Path(tmp),
-                }), patch("subprocess.run", side_effect=AssertionError("unexpected process")), \
+                }), patch("subprocess.run", side_effect=local_run) as run, \
                 patch("sys.stdout", new=io.StringIO()) as output:
             directory = self.helper["flatpak_icon_dirs"]("--user")[0]
             directory.mkdir(parents=True)
@@ -707,11 +716,16 @@ class PackageMenuTests(unittest.TestCase):
             icon.touch()
             localsend_icon = directory / "org.localsend.localsend_app.png"
             localsend_icon.touch()
+            bitwarden_icon = directory / "com.bitwarden.desktop.png"
+            bitwarden_icon.touch()
             sober_icon = directory / "org.vinegarhq.Sober.desktop.png"
             sober_icon.touch()
             self.assertEqual(self.helper["main"](["probe"]), 0)
+            run.assert_called_once()
             caps = json.loads(output.getvalue())
+            self.assertEqual(caps["disks"], [])
             self.assertEqual(caps.get("heroic"), {"id": "com.heroicgameslauncher.hgl", "icon": icon.as_uri()})
+            self.assertEqual(caps.get("bitwarden"), {"id": "com.bitwarden.desktop", "icon": bitwarden_icon.as_uri()})
             self.assertEqual(caps.get("localsend"), {"id": "org.localsend.localsend_app", "icon": localsend_icon.as_uri()})
             self.assertEqual(caps.get("roblox"), {"id": "org.vinegarhq.Sober", "icon": sober_icon.as_uri()})
             self.assertEqual(caps.get("gaming_web_ids"), {
@@ -802,6 +816,63 @@ class PackageMenuTests(unittest.TestCase):
                         patch("sys.stdout", new=io.StringIO()) as output, \
                         patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
                     self.assertEqual(self.helper["main"](["run-floating", "en", "remove-localsend", ""]), 0)
+                    self.assertIn(" ".join(args), output.getvalue())
+                    if answer == "n":
+                        run.assert_not_called()
+                    else:
+                        run.assert_called_once_with(args, check=False)
+
+    def test_bitwarden_installs_fixed_flatpak_only_after_confirmation(self):
+        ref = "app/com.bitwarden.desktop//stable"
+        cases = (
+            ("es", "--user"),
+            ("en", "--system"),
+        )
+        for language, scope in cases:
+            args = ["/usr/bin/flatpak", "install", scope, "--", "flathub", ref]
+            for answer in ("n", "y"):
+                with self.subTest(language=language, scope=scope, answer=answer), patch.dict(self.functions, {
+                    "flathub_scope": lambda scope=scope: scope, "has_foot_parent": lambda: True,
+                }), patch("os.geteuid", return_value=1000), patch("builtins.input", side_effect=[answer, ""]), \
+                        patch("sys.stdout", new=io.StringIO()) as output, \
+                        patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+                    self.assertEqual(self.helper["main"](["run-floating", language, "bitwarden", ""]), 0)
+                    text = output.getvalue()
+                    self.assertIn(" ".join(args), text)
+                    self.assertNotIn("53317", text)
+                    if answer == "n":
+                        run.assert_not_called()
+                    else:
+                        run.assert_called_once_with(args, check=False)
+        with patch.dict(self.functions, {"flathub_scope": lambda: None, "has_foot_parent": lambda: True}), \
+                patch("os.geteuid", return_value=1000), patch("builtins.input", return_value=""), \
+                patch("sys.stdout", new=io.StringIO()), patch("subprocess.run") as run:
+            self.assertEqual(self.helper["main"](["run-floating", "es", "bitwarden", ""]), 1)
+            run.assert_not_called()
+
+    def test_bitwarden_removal_uses_installed_scope_and_requires_confirmation(self):
+        ref = "app/com.bitwarden.desktop//stable"
+        with patch.dict(self.functions, {
+            "available": lambda path: path == "/usr/bin/flatpak",
+            "probe": lambda *_args: "",
+            "has_foot_parent": lambda: True,
+        }), patch("os.geteuid", return_value=1000), patch("builtins.input", return_value=""), \
+                patch("sys.stdout", new=io.StringIO()) as output, patch("subprocess.run") as run:
+            self.assertEqual(self.helper["main"](["run-floating", "es", "remove-bitwarden", ""]), 1)
+            self.assertIn("Bitwarden no está instalado", output.getvalue())
+            run.assert_not_called()
+        for scope in ("--user", "--system"):
+            args = ["/usr/bin/flatpak", "uninstall", scope, "--", ref]
+            for answer in ("n", "y"):
+                with self.subTest(scope=scope, answer=answer), patch.dict(self.functions, {
+                    "available": lambda path: path == "/usr/bin/flatpak",
+                    "probe": lambda *cmd, scope=scope: "app/com.bitwarden.desktop/x86_64/stable\n"
+                    if cmd[1:] == ("info", scope, "--show-ref", "--", ref) else "",
+                    "has_foot_parent": lambda: True,
+                }), patch("os.geteuid", return_value=1000), patch("builtins.input", side_effect=[answer, ""]), \
+                        patch("sys.stdout", new=io.StringIO()) as output, \
+                        patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+                    self.assertEqual(self.helper["main"](["run-floating", "en", "remove-bitwarden", ""]), 0)
                     self.assertIn(" ".join(args), output.getvalue())
                     if answer == "n":
                         run.assert_not_called()
@@ -1345,7 +1416,8 @@ class PackageMenuTests(unittest.TestCase):
             self.assertEqual(fedora["battlenet"], (
                 ["/usr/bin/lutris", "lutris:battlenet"], "startmenu.source_lutris_battlenet",
             ))
-            self.assertEqual(fedora["run-exe"], ([str(HELPER.with_name("run-exe.sh"))], "startmenu.source_umu"))
+            self.assertEqual(fedora["run-exe"], (
+                ["/usr/bin/python3", "-IB", str(HELPER.with_name("exe_handler.py")), "open"], "startmenu.source_umu"))
             self.assertTrue(fedora["proton-ge"][0][-1].endswith(".Proton-GE//stable"))
             context.return_value = ARCH
             with patch.dict(self.functions, {"available": lambda path: not str(path).endswith("/umu-run")}):
@@ -1546,7 +1618,8 @@ class PackageMenuTests(unittest.TestCase):
                 patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
             self.assertEqual(self.helper["execute"]("run-exe", ""), 0)
             self.assertEqual([call.args for call in prepare.call_args_list], [("umu",), ("icoutils",), ("fzf",)])
-            run.assert_called_once_with([str(HELPER.with_name("run-exe.sh")), str(installer)], check=False)
+            run.assert_called_once_with(
+                ["/usr/bin/python3", "-IB", str(HELPER.with_name("exe_handler.py")), "open", str(installer)], check=False)
             select.reset_mock()
             prepare.return_value = None
             self.assertIsNone(self.helper["execute"]("run-exe", ""))
@@ -1668,6 +1741,7 @@ class PackageMenuTests(unittest.TestCase):
             "gaming_removal": lambda *_args: None,
             "ai_removal_command": lambda name: ["npm", "uninstall"] if name == "pi" else None,
             "localsend_removal": lambda _scope: None,
+            "tool_removal": lambda *_args: None,
             "removable_modules": lambda _directory: {},
         }), patch.object(self.functions["exe_thumbnail"], "registered", return_value=False):
             inventory = self.helper["removal_inventory"]()
@@ -1676,7 +1750,7 @@ class PackageMenuTests(unittest.TestCase):
         self.assertEqual(inventory["ai"], ["pi"])
         for key in ("packages", "user_packages", "flatpak", "aur", "mise", "umu_launcher"):
             self.assertTrue(inventory[key], key)
-        for key in ("web_apps", "proton_ge", "run_exe", "wine", "localsend", "modules"):
+        for key in ("web_apps", "proton_ge", "run_exe", "wine", "localsend", "bitwarden", "modules"):
             self.assertFalse(inventory[key], key)
 
     def test_native_removals_require_visible_confirmation_and_recheck(self):
@@ -1749,6 +1823,7 @@ class PackageMenuTests(unittest.TestCase):
             "gaming_removal": lambda *_args: None,
             "ai_removal_command": lambda _name: None,
             "localsend_removal": lambda _scope: None,
+            "tool_removal": lambda *_args: None,
             "removable_modules": lambda _directory: {},
             "has_foot_parent": lambda: True,
             "available": lambda _path: True,

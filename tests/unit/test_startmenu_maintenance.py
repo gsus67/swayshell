@@ -1325,7 +1325,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     def confirm_rpm(_):
                         self.assertIn(hashlib.sha256(b"mock rpm").hexdigest(), output.getvalue())
                         self.assertIn("Name : ChatGPT?", output.getvalue())
-                        self.assertIn("digests SIGNATURES NOT OK", output.getvalue())
+                        self.assertIn("digests signatures OK", output.getvalue())
                         self.assertIn(execute.__globals__["t"]("startmenu.ai_package_install"), output.getvalue())
                         if replace:
                             rpm.unlink()
@@ -1357,7 +1357,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                             self.assertTrue(Path(args[-1]).samefile(rpm))
                             if args[1] == "-qip":
                                 return Mock(returncode=0, stdout="Name : ChatGPT\x1b\n")
-                            return Mock(returncode=1, stdout=f"/proc/self/fd/{fd}: digests SIGNATURES NOT OK\n", stderr="")
+                            return Mock(returncode=0, stdout=f"/proc/self/fd/{fd}: digests signatures OK\n", stderr="")
                         self.assertEqual(args[:-1], ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "install"])
                         self.assertEqual(Path(args[-1]), rpm)
                         return Mock(returncode=install_code)
@@ -1368,6 +1368,35 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     self.assertEqual(process.call_count, 1 if download_code else 3 if replace else 4)
                     self.assertEqual(prompt.call_count, int(not download_code))
                     self.assertFalse(rpm.parent.exists())
+
+    def test_rpm_verification_failure_never_confirms_or_invokes_privileged_install(self):
+        install = self.helper["install_chatgpt_rpm"]
+        for verifier, query_code, signature_code in ((False, 0, 0), (True, 1, 0), (True, 0, 1)):
+            with self.subTest(verifier=verifier, query=query_code, signature=signature_code):
+                calls = []
+                package_path = None
+
+                def run(args, **kwargs):
+                    nonlocal package_path
+                    calls.append(args)
+                    if args == ["download"]:
+                        package = kwargs["stdout"]
+                        package_path = Path(package.name)
+                        package.write(b"test rpm")
+                        package.flush()
+                        return Mock(returncode=0)
+                    self.assertEqual(args[0], install.__globals__["RPM"])
+                    code = query_code if args[1] == "-qip" else signature_code
+                    return Mock(returncode=code, stdout="invalid signature", stderr="")
+
+                confirm = Mock(return_value=True)
+                with patch.dict(install.__globals__, {
+                    "available": lambda _: verifier, "confirm_ai_install": confirm,
+                }), patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()):
+                    self.assertNotEqual(install(["download"], "https://example.invalid/test.rpm"), 0)
+                confirm.assert_not_called()
+                self.assertFalse(any(args[0] == install.__globals__["SUDO"] for args in calls))
+                self.assertFalse(package_path.parent.exists())
 
     def test_rpm_query_uses_the_open_file_and_rejects_a_replacement_before_install(self):
         install = self.helper["install_chatgpt_rpm"]
@@ -1450,7 +1479,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         main = self.helper["main"]
         for action in ("install-mise", "update-mise", "offer-mise", "corsair-hub",
                        "xbox-cloud-gaming", "geforce-now", "heroic", "roblox",
-                       "localsend", "remove-localsend"):
+                       "localsend", "remove-localsend", "bitwarden", "remove-bitwarden"):
             for entrypoint, parent, tty, value in (
                 ("run", True, True, ""),
                 ("run-floating", False, True, ""),
@@ -1833,6 +1862,7 @@ class ExeHandlerTests(unittest.TestCase):
         self.handler = runpy.run_path(str(MODULE / "maintenance.py"))["exe_handler"]
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(Path, "home", return_value=self.home))
+        self.enterContext(patch.dict(os.environ, {"XDG_DATA_HOME": str(self.home / ".local/share")}))
         self.script, self.desktop = self.handler.paths()
         self.env = {"XDG_CONFIG_HOME": str(self.home / ".config"), "XDG_CURRENT_DESKTOP": "sway"}
 
@@ -1872,9 +1902,10 @@ class ExeHandlerTests(unittest.TestCase):
             self.handler.configure(True, self.env, expected=defaults)
             self.assertTrue(self.handler.registered())
             entry = self.desktop.read_text()
-            self.assertIn(f'Exec="{self.script}" %f\n', entry)
+            self.assertIn(f'Exec={self.handler.open_command()} %f\n', entry)
             self.assertIn(f'MimeType={";".join(types)};\n', entry)
             self.assertIn("NoDisplay=true\n", entry)
+            self.assertIn("Terminal=false\n", entry)
             self.assertIn("Name=Ejecutar con Proton\n", entry)
             self.assertEqual(stat.S_IMODE(self.script.stat().st_mode), 0o755)
             self.assertEqual(self.script.read_bytes(), (MODULE / "run-exe.sh").read_bytes())
@@ -1968,6 +1999,19 @@ class ExeLauncherTests(unittest.TestCase):
         argv = os.fsdecode(self.notification.read_bytes()).split("\0")[:-1]
         self.assertEqual(argv[0], "--")
         self.assertIn(r"a\\&amp;&lt;b&gt;.exe (exit 23)", argv[2])
+
+    def test_runner_rejects_relative_paths_symlinked_files_and_symlinked_parents(self):
+        target = self.home / "real.exe"
+        target.touch()
+        link = self.home / "linked.exe"
+        link.symlink_to(target)
+        folder = self.home / "linked-folder"
+        folder.symlink_to(self.home, target_is_directory=True)
+        for value in ("relative.exe", link, folder / target.name, self.home / "missing.msi"):
+            with self.subTest(value=value):
+                self.assertEqual(self.launch(value), 2)
+                self.assertFalse(self.argv.exists())
+                self.assertIn(b"Select an existing .exe or .msi file.", self.notification.read_bytes())
 
     def test_launches_zipapp_when_umu_is_absent_from_path(self):
         original = self.bin / "umu-run"

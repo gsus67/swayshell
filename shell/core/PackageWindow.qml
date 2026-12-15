@@ -18,7 +18,8 @@ FloatingWindow {
     property var fetchedIconGroups: ({})
     readonly property var singleFlatpakApps: ({
         heroic: {labelKey: "startmenu.game_heroic", iconGroup: "gaming", summaryKey: ""},
-        localsend: {labelKey: "startmenu.localsend", iconGroup: "install", summaryKey: "startmenu.localsend_summary"}
+        localsend: {labelKey: "startmenu.localsend", iconGroup: "tools", summaryKey: "startmenu.localsend_summary"},
+        bitwarden: {labelKey: "startmenu.bitwarden", iconGroup: "tools", summaryKey: "startmenu.bitwarden_summary"}
     })
     readonly property bool singleApp: Object.prototype.hasOwnProperty.call(singleFlatpakApps, catalog)
     readonly property bool heroic: catalog === "heroic"

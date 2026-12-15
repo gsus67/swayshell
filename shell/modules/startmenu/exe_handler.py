@@ -1,13 +1,18 @@
 """Register the user-owned launcher and edit only its file associations."""
 
 import fcntl
+import hashlib
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 
-from default_apps import XDG_MIME, config_file, existing_config, xdg
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from default_apps import XDG_MIME, config_file, existing_config, xdg, xdg_environment
+from exe_thumbnail import user_path
 
 
 RUN_EXE = Path(__file__).resolve().with_name("run-exe.sh")
@@ -27,20 +32,35 @@ MIME_KEYS = tuple(mime.encode() for mime in MIME_TYPES)
 
 
 def paths():
-    share = Path.home() / ".local/share"
+    share = user_path("XDG_DATA_HOME", ".local/share")
     return share / "swayshell/swayshell-run-exe.sh", share / "applications" / DESKTOP_ID
 
 
-def desktop_entry(script):
+def exec_argument(script):
     path = str(script)
     if not path.isprintable():
         raise ValueError("Invalid launcher path")
     # Apply Exec quoting, then escape backslashes for desktop file values.
     quoted = re.sub(r'([\\"`$])', lambda match: "\\" + match[0], path.replace("%", "%%"))
     escaped = quoted.replace("\\", "\\\\")
+    return f'"{escaped}"'
+
+
+def open_command():
+    return f'/usr/bin/python3 -IB {exec_argument(Path(__file__).resolve())} open'
+
+
+def desktop_value(value):
+    if not value.isprintable():
+        raise ValueError("Invalid desktop value")
+    return value.replace("\\", "\\\\")
+
+
+def desktop_entry(script):
     return DESKTOP_MARKER + (
         'Type=Application\nName=Ejecutar con Proton\nName[en]=Run with Proton\n'
-        f'Exec="{escaped}" %f\nMimeType={";".join(MIME_TYPES)};\nNoDisplay=true\n'
+        f'Exec={open_command()} %f\nMimeType={";".join(MIME_TYPES)};\n'
+        'Terminal=false\nNoDisplay=true\nIcon=application-x-executable\nCategories=Game;\n'
     ).encode("utf-8")
 
 
@@ -70,13 +90,13 @@ def current_defaults(env):
     return {mime: xdg([XDG_MIME, "query", "default", mime], env, required=True) for mime in MIME_TYPES}
 
 
-def update_defaults(previous, staged=None):
+def update_defaults(previous, staged=None, *, mime_keys=MIME_KEYS):
     """Keep other desktop IDs in their existing order, including explicit fallbacks."""
     own_id = DESKTOP_ID.encode()
-    pending = dict.fromkeys(MIME_KEYS, own_id) if staged is not None else {}
+    pending = dict.fromkeys(mime_keys, own_id) if staged is not None else {}
     if staged is not None:
         entries = dict(line.strip().split(b"=", 1) for line in staged.splitlines() if b"=" in line)
-        if any(entries.get(key, b"").rstrip(b";") != own_id for key in MIME_KEYS):
+        if any(entries.get(key, b"").rstrip(b";") != own_id for key in mime_keys):
             raise OSError("Could not stage default application")
 
     lines = []
@@ -96,7 +116,7 @@ def update_defaults(previous, staged=None):
             active = content == DEFAULT_SECTION
             found |= active
         key, separator, value = content.partition(b"=")
-        if active and separator and (key := key.strip()) in MIME_KEYS:
+        if active and separator and (key := key.strip()) in mime_keys:
             ids = [item.strip() for item in value.split(b";") if item.strip()]
             if staged is not None or own_id in ids:
                 ids = [item for item in ids if item != own_id]
@@ -133,12 +153,19 @@ def write_file(path, content, mode, *, replace):
             temporary.unlink(missing_ok=True)
 
 
-def configure(enable, env, *, expected=None):
+def opt_out_path(env):
+    return Path(env["XDG_CONFIG_HOME"]) / "swayshell/exe-handler-opt-out"
+
+
+def configure(enable, env, *, expected=None, preserve_other=False):
     directory = Path(env["XDG_CONFIG_HOME"])
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
+        opt_out = opt_out_path(env)
+        if enable and preserve_other and os.path.lexists(opt_out):
+            return
         script, desktop = paths()
         has_script = managed_file(script, SCRIPT_MARKER)
         has_desktop = managed_file(desktop, DESKTOP_MARKER)
@@ -149,10 +176,16 @@ def configure(enable, env, *, expected=None):
         if enable:
             if current_defaults(env) != expected:
                 raise OSError("Default applications changed during confirmation")
+            types = tuple(mime for mime in MIME_TYPES if not preserve_other or not expected[mime]
+                          or expected[mime] == DESKTOP_ID)
             with tempfile.TemporaryDirectory(dir=directory, prefix=".swayshell-run-exe-") as staging:
-                xdg(set_default, {**env, "XDG_CONFIG_HOME": staging, "XDG_CURRENT_DESKTOP": "X-Generic",
-                                  "KDE_SESSION_VERSION": "", "DE": "generic"}, required=True)
-                updated = update_defaults(previous, (Path(staging) / "mimeapps.list").read_bytes())
+                if types:
+                    xdg([*set_default[:3], *types], {**env, "XDG_CONFIG_HOME": staging,
+                        "XDG_CURRENT_DESKTOP": "X-Generic", "KDE_SESSION_VERSION": "", "DE": "generic"}, required=True)
+                    updated = update_defaults(previous, (Path(staging) / "mimeapps.list").read_bytes(),
+                                              mime_keys=tuple(mime.encode() for mime in types))
+                else:
+                    updated = previous
             entry = desktop_entry(script)
             created = []
             try:
@@ -173,7 +206,9 @@ def configure(enable, env, *, expected=None):
                 if desktop in created:
                     xdg(refresh, env)
                 raise
+            opt_out.unlink(missing_ok=True)
         else:
+            write_file(opt_out, b"", 0o600, replace=True)
             updated = update_defaults(previous)
             if updated != previous:
                 write_file(associations, updated, 0o600, replace=True)
@@ -185,3 +220,109 @@ def configure(enable, env, *, expected=None):
                 xdg(refresh, env, required=True)
     finally:
         os.close(fd)
+
+
+def install():
+    """Seed unclaimed types only; explicit registration may replace defaults."""
+    from exe_thumbnail import setup
+
+    env = xdg_environment()
+    if not os.path.lexists(opt_out_path(env)):
+        configure(True, env, expected=current_defaults(env), preserve_other=True)
+    setup(True)
+
+
+def executable(value):
+    from local_files import absolute_directory, regular_file
+
+    path = Path(value)
+    if not path.is_absolute() or not value.isprintable() or path.suffix.lower() not in {".exe", ".msi"}:
+        raise ValueError("Expected an absolute .exe or .msi file")
+    with absolute_directory(path.parent) as parent, regular_file(parent, path.name):
+        pass
+    return path
+
+
+def game_entry(path):
+    """Reuse the sandboxed extractor; a missing embedded icon keeps the generic icon."""
+    from local_files import absolute_directory, atomic_write, fd_path, regular_file
+
+    identifier = "swayshell-exe-" + hashlib.sha256(os.fsencode(path)).hexdigest()
+    share = user_path("XDG_DATA_HOME", ".local/share")
+    icons = user_path("XDG_CACHE_HOME", ".cache") / "swayshell-exe-icons"
+    icon = "application-x-executable"
+    with absolute_directory(icons, create=True) as parent:
+        image = fd_path(parent) / (identifier + ".png")
+        if not os.path.lexists(image):
+            # Resource limits belong to the extractor process, never the game.
+            subprocess.run(  # noqa: S603 - fixed interpreter, extractor and validated absolute paths
+                ["/usr/bin/python3", "-IB", str(RUN_EXE.with_name("exe_thumbnail.py")), str(path),
+                 str(icons / image.name)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False,
+            )
+        try:
+            with regular_file(parent, image.name):
+                icon = str(icons / image.name)
+        except FileNotFoundError:
+            pass
+    name = desktop_value(path.stem)
+    entry = DESKTOP_MARKER + (
+        f'Type=Application\nName={name}\nExec={open_command()} {exec_argument(path)}\n'
+        f'Icon={desktop_value(icon)}\nStartupWMClass={desktop_value(path.name)}\n'
+        'Terminal=false\nCategories=Game;\n'
+    ).encode()
+    with absolute_directory(share / "applications", create=True) as parent:
+        name = identifier + ".desktop"
+        target = fd_path(parent) / name
+        if os.path.lexists(target) and not managed_file(target, DESKTOP_MARKER):
+            raise FileExistsError(target)
+        atomic_write(parent, name, entry)
+
+
+def notify_failure():
+    xdg(["/usr/bin/notify-send", "--", "swayshell · Proton",
+         "Could not open the file. Use an existing .exe or .msi file and check the Proton installation."], os.environ)
+
+
+def main(args):
+    if args == ["open"]:
+        return 0
+    try:
+        if args == ["install"]:
+            install()
+            return 0
+        if len(args) != 2 or args[0] not in {"open", "launch"}:
+            raise ValueError("Invalid arguments")
+        path = executable(args[1])
+        if args[0] == "open":
+            from launch import SESSION_VARIABLES
+
+            session = [f"--setenv={name}={os.environ[name]}" for name in
+                       (*SESSION_VARIABLES, "WINEPREFIX", "GAMEID", "PROTONPATH") if name in os.environ]
+            # The double click authorizes this launch. Start outside the shell
+            # service so its NoNewPrivileges setting is not inherited by Proton.
+            result = subprocess.run(  # noqa: S603 - fixed executable, no shell; path follows --
+                ["/usr/bin/systemd-run", "--user", "--collect", "--quiet", "--expand-environment=no",
+                 "--service-type=exec", *session, "--", "/usr/bin/python3", "-IB", str(Path(__file__).resolve()),
+                 "launch", str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, timeout=10, check=False,
+            ).returncode
+            if result:
+                notify_failure()
+            return result
+        if path.suffix.lower() == ".exe":
+            try:
+                game_entry(path)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass  # Icon extraction must not prevent launching the game.
+        return subprocess.run(  # noqa: S603 - repository launcher, validated file, no shell interpolation
+            ["/usr/bin/bash", str(RUN_EXE), str(path)], check=False,
+        ).returncode
+    except (OSError, ValueError, subprocess.SubprocessError):
+        if args != ["install"]:
+            notify_failure()
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

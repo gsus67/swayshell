@@ -1,0 +1,76 @@
+# Historial de cambios
+
+Resumen de las etiquetas locales v0.1.8–v0.1.14 y del código correspondiente.
+Las mejoras reducen riesgos concretos; sus límites se describen en el
+[modelo de amenazas](docs/MODELO-AMENAZAS.md).
+
+## Sin publicar
+
+- Sistema incluye accesos al inicio de sesión automático y al montaje automático
+  de discos, reutilizando la confirmación de Seguridad y la lista de Discos.
+  Cortafuegos está disponible tanto en Sistema como en Seguridad.
+
+- Inicio permite abrir y montar discos con autorización de la sesión y desmontarlos,
+  mostrando los errores. «Montar al arrancar» verifica el fstab preparado antes
+  de reemplazarlo y conserva copia y restauración si falla el montaje.
+- Seguridad, en Inicio y Ajustes, permite optar por el inicio automático de SDDM,
+  desactivado por defecto, con advertencia y confirmación explícita. Solo gestiona
+  su archivo propio. Véase [Discos y seguridad](docs/DISCOS-SEGURIDAD.md).
+
+- Los anclajes y recientes de Inicio y la barra de tareas se guardan en
+  `${XDG_CONFIG_HOME:-~/.config}/swayshell/startmenu/applications.json`.
+  Se conserva la lectura de la ruta anterior bajo `${XDG_STATE_HOME:-~/.local/state}`;
+  la siguiente modificación los guarda en la nueva ubicación.
+
+## v0.1.14
+
+- La instalación del paquete descargado comprueba su firma y detiene el flujo
+  antes de confirmar o invocar privilegios cuando falta el verificador o falla
+  la comprobación. Se revalida el archivo antes de instalarlo; esto no acredita
+  por sí solo una identidad de editor fijada por swayshell.
+- La desinstalación comprueba la pertenencia de unidades, enlaces y archivos
+  administrados; conserva archivos ajenos y retira las inclusiones propias.
+  Véanse `scripts/install.sh` y `tests/unit/test_install_ownership.py`.
+
+## v0.1.13
+
+- Los módulos externos requieren confianza explícita mediante `module trust`
+  antes de habilitarse. La autorización identifica contenido por SHA-256 y
+  crea una copia verificada; actualizarlo requiere una nueva autorización.
+- Los permisos declarados informan al usuario, sin imponer aislamiento.
+  [Detalles y límites](docs/MODULOS-EXTERNOS.md).
+
+## v0.1.12
+
+- Canal `stable` predeterminado mediante selección de tags `vX.Y.Z`; `main`
+  queda como elección explícita de desarrollo. Los tags no se verifican por firma.
+- Checkpoint `last-working.json`, bloqueo de actualización, comprobación de salud,
+  recuperación automática ante fallos y `update --rollback` sin red.
+  [Política de actualización](docs/ACTUALIZACIONES.md).
+
+## v0.1.11
+
+- Instalación de una publicación concreta con verificación SHA-256 antes de
+  extraer y ejecutar su instalador, comprobación de firmas disponibles y rechazo
+  de destinos enlazados en las rutas verificadas.
+- `--require-signature` exige firma verificada. Un `SHA256SUMS` del mismo origen
+  solo detecta corrupción; no autentica por separado el contenido.
+
+## v0.1.10
+
+- Barra de tareas integrada (`tasks`), desactivada por defecto y disponible en
+  **Apariencia → Barra**. Comparte aplicaciones ancladas con el menú.
+
+## v0.1.9
+
+- Bootstrap e instalador rechazan root antes de localizar intérpretes o ejecutar
+  código auxiliar; el rechazo usa instrucciones internas del intérprete de shell.
+- CI deja de omitir pruebas y análisis por etiquetas de PR de parche.
+  Esto no elimina las omisiones de pruebas que dependen del entorno.
+- Analizador `ruff` fijado a `0.17.7` en el flujo de seguridad.
+
+## v0.1.8
+
+- Menú de inicio con diseño Eleven exclusivo del tema `eleven`, con búsqueda,
+  aplicaciones ancladas y navegación de aplicaciones. Cambiar el tema permite
+  volver a la presentación habitual del menú.

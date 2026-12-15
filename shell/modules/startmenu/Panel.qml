@@ -20,7 +20,8 @@ FocusScope {
 
     readonly property bool elevenLayout: Layout.isEleven(Theme.selectedThemeName)
     readonly property bool elevenHome: elevenLayout && page === "root" && !filtering && !confirming
-    readonly property alias applications: apps
+    readonly property var apps: services?.taskbar?.applications ?? localApps
+    readonly property var applications: apps
     readonly property alias searchField: search
     readonly property var elevenApps: pages.apps.filter(entry => entry.id !== "thispc")
         .map(entry => Object.assign({page: "apps"}, entry))
@@ -111,12 +112,13 @@ FocusScope {
         "install-messaging": "messaging", "remove-messaging": "messaging",
         install: "install", remove: "install", "remove-flatpak": "install", "remove-aur": "install",
         development: "development", "remove-development": "development",
+        tools: "tools", "remove-tools": "tools",
         compatibility: "compatibility", "remove-compatibility": "compatibility", drivers: "drivers"
     })
     readonly property var removalParents: ({
         "remove-packages": "remove", "remove-web-apps": "remove", "remove-flatpak": "remove", "remove-aur": "remove",
         "remove-messaging": "remove", "remove-gaming": "remove", "remove-compatibility": "remove",
-        "remove-ai": "remove", "remove-development": "remove", "remove-modules": "remove"
+        "remove-tools": "remove", "remove-ai": "remove", "remove-development": "remove", "remove-modules": "remove"
     })
     property var defaultEntries: []
     property var webIcons: ({})
@@ -166,7 +168,7 @@ FocusScope {
     }
     readonly property var appearanceParents: ({
         "appearance-bar": "appearance", "appearance-panels": "appearance", "appearance-theme": "appearance",
-        "appearance-fonts": "appearance", style: "appearance-bar", bgmode: "appearance-bar",
+        "appearance-fonts": "appearance", "taskbar-grouping": "appearance-bar", style: "appearance-bar", bgmode: "appearance-bar",
         "panel-bgmode": "appearance-panels", "panel-mode": "appearance-panels",
         themes: "appearance-theme", accents: "appearance-theme",
         "shell-font": "appearance-fonts", "bar-position": "appearance-bar", "menu-position": "appearance-bar"
@@ -181,6 +183,7 @@ FocusScope {
         "panel-bgmode": {key: "panels.background.mode", icon: "background-mode", options: backgroundModes},
         "panel-mode": {key: "panelMode", icon: "nightlight", options: ["auto", "dark", "light"]},
         "shell-font": {key: "font", icon: "font", options: fontOptions(Theme.configuredFont, fontFamilies)},
+        "taskbar-grouping": {key: "taskbarGrouping", icon: "application", options: ["combined", "independent"]},
         "bar-position": {key: "position", icon: "bar-style", options: Resolved.barPositions()},
         "menu-position": {key: "panels.startMenuPosition", icon: "apps", options: ["button", "center"]}
     })
@@ -212,11 +215,15 @@ FocusScope {
             item("install-gaming", "startmenu.gaming", "gamepad", "Gaming Games", true),
             item("compatibility", "startmenu.compatibility", "run-exe", "Compatibility", true),
             item("ai", "startmenu.ai", "robot", "AI", true),
+            item("tools", "startmenu.tools", "tools", "Tools Herramientas", true),
             item("development", "startmenu.development", "setup", "Development", true)
         ],
         development: [
-            appItem("install-mise", "startmenu.mise", [], [webIcon("install-mise")], "mise", "package"),
-            Object.assign(localsendEntry("localsend"), {description: I18n.t("startmenu.localsend_menu_note")})
+            appItem("install-mise", "startmenu.mise", [], [webIcon("install-mise")], "mise", "package")
+        ],
+        tools: [
+            Object.assign(localsendEntry("localsend"), {description: I18n.t("startmenu.localsend_menu_note")}),
+            bitwardenEntry("bitwarden")
         ],
         "install-gaming": installGames,
         ai: Object.keys(maintenanceData.ai ?? {}).filter(id => maintenanceData.ai[id] !== "startmenu.ai_installer_required"
@@ -239,7 +246,8 @@ FocusScope {
             item("remove-gaming", "startmenu.gaming", "gamepad", "Gaming Games", true),
             item("remove-compatibility", "startmenu.compatibility", "run-exe", "Compatibility", true),
             item("remove-ai", "startmenu.ai", "robot", "AI", true),
-            item("remove-development", "startmenu.development", "setup", "Development", true),
+            ...(removals.localsend || removals.bitwarden ? [item("remove-tools", "startmenu.tools", "tools", "Tools Herramientas", true)] : []),
+            ...(removals.mise ? [item("remove-development", "startmenu.development", "setup", "Development", true)] : []),
             item("remove-modules", "settings.modules", "module-toggle", "Modules", true)
         ],
         "install-messaging": messagingApps,
@@ -277,9 +285,14 @@ FocusScope {
         "remove-development": removalEntries([
             ...(removals.mise ? [
                 appItem("remove-mise", "startmenu.mise", [], [webIcon("install-mise")], "mise", "package")
-            ] : []),
+            ] : [])
+        ]),
+        "remove-tools": removalEntries([
             ...(removals.localsend ? [
                 Object.assign(localsendEntry("remove-localsend"), {removalAction: "remove-localsend"})
+            ] : []),
+            ...(removals.bitwarden ? [
+                Object.assign(bitwardenEntry("remove-bitwarden"), {removalAction: "remove-bitwarden"})
             ] : [])
         ]),
         "remove-modules": removalPicker("remove-modules", removals.modules, "module-toggle"),
@@ -298,13 +311,24 @@ FocusScope {
                 reason: ["missing", "error"].includes(entry.status)
                     ? Theme.plainText(entry.reason, Theme.menuTextLimit) : ""
             }))],
+        autologin: [],
+        security: [
+            item("firewall", "startmenu.firewall", "firewall",
+                "Firewall Cortafuegos ufw firewalld Security Seguridad"),
+            item("disks", "startmenu.disks", "drive",
+                "Disks Particiones Discos Montar particiones unidades Security Seguridad", true),
+            item("autologin", "startmenu.autologin", "locked",
+                "Automatic login autologin Inicio de sesión automático SDDM Security Seguridad", true),
+            Object.assign(item("automount", "startmenu.automount", "drive",
+                "Automatic disk mount automount boot startup Montaje automático discos montar al arrancar Security Seguridad", true),
+                {targetPage: "disks"})
+        ],
         system: [
             item("task-manager", "startmenu.task_manager", "cpu", "Task Manager"),
             item("system-information", "startmenu.information", "about", "System Information Fastfetch"),
             item("cleanup", "startmenu.cleanup", "remove", "Cleanup", true),
             item("shortcuts", "startmenu.shortcuts", "keyboard", "Keyboard Shortcuts", true),
             item("defaults", "startmenu.defaults", "apps", "Default Applications", true),
-            item("firewall", "startmenu.firewall", "firewall", "Firewall Cortafuegos ufw firewalld"),
             Object.assign(item("ssh-server", "startmenu.ssh_server", "locked",
                 "SSH Server sshd openssh remote shell"), {
                 description: I18n.t("startmenu.ssh_menu_note"),
@@ -312,7 +336,8 @@ FocusScope {
                     : !maintenanceData.ssh?.installed ? I18n.t("startmenu.ssh_missing")
                     : maintenanceData.ssh.active ? I18n.t("startmenu.ssh_active") : I18n.t("startmenu.ssh_inactive")
             }),
-            item("exe-saves", "startmenu.game_exe_saves", "package", "EXE saves Proton")
+            item("exe-saves", "startmenu.game_exe_saves", "package", "EXE saves Proton"),
+            item("security", "security.title", "locked", "Security Seguridad", true)
         ],
         cleanup: cleanupData.rows.map(row => {
             const title = row.title ?? row.id;
@@ -336,6 +361,26 @@ FocusScope {
                     detail: cleanupSize(smallCaches.reduce((size, folder) => size + folder.size, 0)) + "  >"
                 })] : []),
         "cleanup-others": smallCaches.map(cleanupCacheEntry),
+        disks: [].concat(...(maintenanceData.disks ?? []).map(disk => {
+            const title = Theme.plainText(disk.label || disk.name, Theme.menuTextLimit);
+            const base = {
+                icon: disk.rm ? "usb-drive" : "drive",
+                aliases: [disk.name, disk.uuid],
+                description: I18n.t(disk.status),
+                detail: [disk.size, disk.fstype, disk.mountpoint].filter(part => part).join(" · "),
+                disk
+            };
+            return [Object.assign({}, base, {
+                id: "open-" + disk.name, diskAction: "open",
+                label: title + " · " + I18n.t("startmenu.disks_open")
+            }), ...(disk.mountpoint ? [Object.assign({}, base, {
+                id: "unmount-" + disk.name, diskAction: "unmount",
+                label: title + " · " + I18n.t("startmenu.disks_unmount")
+            })] : []), Object.assign({}, base, {
+                id: "boot-" + disk.name, diskAction: "boot",
+                label: title + " · " + I18n.t(disk.enabled ? "startmenu.disks_disable" : "startmenu.disks_enable")
+            })];
+        })),
         defaults: defaultRoles.map(role =>
             item("defaults-" + role, "startmenu.default_" + role, defaultRoleIcons[role].glyph, role, true)
         ).concat(
@@ -353,6 +398,10 @@ FocusScope {
             item("wallpapers", "wallpaper.title", "wallpaper", "Wallpapers Backgrounds", true)
         ],
         "appearance-bar": [
+            Object.assign(item("tasks", "module.tasks.name", "application", "Taskbar windows pinned apps"), {
+                module: configuration.data?.modules?.find(entry => entry.id === "tasks")
+            }),
+            item("taskbar-grouping", "taskbar.grouping", "application", "Taskbar grouping", true),
             item("style", "startmenu.bar_style", "bar-style", "Bar style flat pills", true),
             item("bgmode", "startmenu.background_mode", "background-mode", "Bar transparency glass solid", true),
             item("bar-position", "startmenu.bar_position", "bar-style", "Bar position", true),
@@ -390,6 +439,8 @@ FocusScope {
         ],
         update: [
             item("shell-update", "startmenu.update_shell", "shell-update", "Update swayshell Git"),
+            item("shell-update-main", "startmenu.shell_update_main", "shell-update", "Development main"),
+            item("shell-rollback", "startmenu.shell_update_rollback", "shell-update", "Rollback"),
             item("system-upgrade", "startmenu.update_system", "system-update", "System actualizar upgrade"),
             item("update-mise", "startmenu.update_mise", "tools", "Tools mise Flatpak Proton-GE"),
             item("timezone", "startmenu.timezone", "timezone", "Time zone timezone", true),
@@ -426,7 +477,9 @@ FocusScope {
     readonly property string armedAction: power?.armedAction ?? ""
     readonly property bool confirming: armedAction !== ""
     readonly property string armedLabel: powerActions.find(action => action.id === armedAction)?.label ?? ""
+    property string diskMessage: ""
     readonly property string statusMessage: {
+        if (diskMessage) return I18n.t(diskMessage);
         if (localMessage)
             return I18n.t(localMessage);
         if (page.startsWith("cleanup")) {
@@ -463,11 +516,17 @@ FocusScope {
                 return maintenanceData.gpus?.length ? I18n.t("startmenu.drivers_unavailable")
                     : I18n.t("startmenu.gpus_unavailable");
         }
+        if (page === "autologin") return "";
+        if (page === "disks") {
+            if (maintenance.loading) return I18n.t("startmenu.maintenance_loading");
+            if (visibleEntries.length === 0) return I18n.t("startmenu.disks_empty");
+        }
         if (page in defaultPages && defaultsRunner.running)
             return I18n.t("settings.working");
         return visibleEntries.length === 0 ? I18n.t("startmenu.no_results") : "";
     }
     property string page: "root"
+    property string disksEntry: "disks"
     property string localMessage: ""
     property bool closing: false
 
@@ -488,6 +547,7 @@ FocusScope {
         maintenance.refresh();
         search.forceActiveFocus();
     }
+    onVisibleChanged: if (visible) panel.apps.refresh()
     onConfirmingChanged: if (!confirming) search.forceActiveFocus()
     onShowingShortcutsChanged: if (showingShortcuts) shortcutPanel.item?.forceActiveFocus()
     Component.onDestruction: if (confirming && power?.armedAction) power.cancel()
@@ -522,6 +582,13 @@ FocusScope {
             iconNames: web ? [web.source, ...names.filter(name => name !== web.source)] : names,
             webIcon: web
         });
+    }
+
+    function bitwardenEntry(id: string): var {
+        return appItem(id, "startmenu.bitwarden",
+            maintenanceData.bitwarden ? [maintenanceData.bitwarden.id + ".desktop"] : [],
+            [maintenanceData.bitwarden?.id ?? "", maintenanceData.bitwarden?.icon ?? "", webIcon("bitwarden")],
+            "Bitwarden Passwords Password Manager Contraseñas");
     }
 
     function localsendEntry(id: string): var {
@@ -701,6 +768,7 @@ FocusScope {
         return ({style: configuration.data?.barStyleChoice ?? bar?.style ?? "auto", bgmode: bar?.background?.mode ?? "auto",
             "panel-mode": Theme.panelMode, "panel-bgmode": Theme.panelBackgroundMode,
             "shell-font": Theme.configuredFont || "auto",
+            "taskbar-grouping": bar?.taskbarGrouping ?? "combined",
             "bar-position": bar?.position ?? "top",
             "menu-position": configuration.data?.panels?.startMenuPosition ?? "button"})[level] ?? "";
     }
@@ -752,7 +820,7 @@ FocusScope {
         search.clear();
         page = target;
         localMessage = "";
-        if (target === "ai")
+        if (target === "ai" || target === "disks")
             maintenance.refresh();
         if (target in iconPageGroups)
             requestIconGroup(iconPageGroups[target]);
@@ -797,10 +865,13 @@ FocusScope {
             ?? ({timezone: "update", drivers: "update",
                 "install-messaging": "install", "install-gaming": "install",
                 compatibility: "install", ai: "install",
-                development: "install",
+                development: "install", tools: "install",
                 shortcuts: "system", defaults: "system", cleanup: "system", "cleanup-cache": "cleanup",
+                security: "system", firewall: "security", disks: "security",
+                autologin: "security", automount: "security",
                 "cleanup-choose": "cleanup-cache", "cleanup-others": "cleanup-choose"})[page] ?? "root";
-        setPage(parent, pages[parent].findIndex(entry => entry.id === page));
+        const origin = page === "disks" ? disksEntry : page;
+        setPage(parent, pages[parent].findIndex(entry => entry.id === origin));
     }
 
     function interactive(entry: var): bool {
@@ -850,6 +921,16 @@ FocusScope {
             }
             return "";
         }
+        if (level === "disks") {
+            if (maintenance.loading) return "startmenu.maintenance_loading";
+            if (maintenance.launching) return "settings.working";
+            if (diskRunner.running) return "settings.working";
+            if (entry.diskAction !== "boot")
+                return entry.disk?.system ? "startmenu.disks_system_partition" : "";
+            if (entry.disk && !entry.disk.actionable) return entry.disk.status;
+            if (!maintenanceData.foot) return "startmenu.foot_missing";
+            return maintenanceData.terminal ? "" : "startmenu.terminal_missing";
+        }
         if ((entry.cacheFolder || entry.cleanupAction) && (cleanupRunner.running || cleanupMarks.running))
             return "settings.working";
         if (entry.id === "cleanup-clean-cache" && markedCaches.length === 0)
@@ -887,7 +968,7 @@ FocusScope {
                 return "wallpaper.image_mode_required";
             return "";
         }
-        if (level === "modules" && entry.module) {
+        if ((level === "modules" || entry.id === "tasks") && entry.module) {
             if (configuration.canToggle(entry.module))
                 return "";
             if (configuration.busy || configuration.failed)
@@ -907,6 +988,8 @@ FocusScope {
     function catalogDependency(action: string): string {
         switch (action) {
         case "shell-update":
+        case "shell-update-main":
+        case "shell-rollback":
             return maintenanceData.shell_update ? "" : "startmenu.shell_update_no_git";
         case "system-information":
             return maintenanceData.fastfetch ? "" : "startmenu.fastfetch_missing";
@@ -928,7 +1011,7 @@ FocusScope {
                 return "startmenu.gpus_unavailable";
             return "";
         }
-        if (["system-information", "shell-update", "install-mise", "update-mise"].includes(entry.id))
+        if (["system-information", "shell-update", "shell-update-main", "shell-rollback", "install-mise", "update-mise"].includes(entry.id))
             return maintenanceData.foot ? "" : "startmenu.foot_missing";
         if (level === "install") {
             if (!maintenanceData.foot)
@@ -984,20 +1067,22 @@ FocusScope {
                 close();
             }
         } else if (entry.id === "install-flatpak" || entry.id === "install-packages"
-                || entry.id === "heroic" || entry.id === "localsend") {
+                || ["heroic", "localsend", "bitwarden"].includes(entry.id)) {
             const catalog = services?.packages;
             if (catalog) {
                 catalog.openCatalog(entry.id !== "install-packages", screen, maintenanceData,
-                    entry.id === "heroic" || entry.id === "localsend" ? entry.id : "");
+                    ["heroic", "localsend", "bitwarden"].includes(entry.id) ? entry.id : "");
                 close();
             }
         } else if (entry.submenu) {
+            if (entry.id === "disks" || entry.id === "automount")
+                disksEntry = entry.id;
             if (entry.id === "wallpaper-color")
                 wallpaperMode = "solid";
             const options = choices[entry.id]?.options;
             const wallpaperSelection = entry.id === "wallpaper-image"
                 ? Math.max(0, pages["wallpaper-image"].findIndex(row => row.current)) : 0;
-            setPage(entry.id, options ? Math.max(0, options.indexOf(currentChoice(entry.id))) : wallpaperSelection);
+            setPage(entry.targetPage ?? entry.id, options ? Math.max(0, options.indexOf(currentChoice(entry.id))) : wallpaperSelection);
             if (entry.id === "wallpaper-file")
                 openWallpaperPicker();
         } else if (entry.cacheFolder) {
@@ -1010,9 +1095,19 @@ FocusScope {
             if (entry.id === "thispc")
                 maintenance.openComputer();
             else
-                apps.launch(entry);
+                apps.launch(entry, panel);
         } else if (entry.id === "task-manager") {
             maintenance.openTaskManager();
+        } else if (level === "disks" && entry.disk) {
+            if (entry.diskAction === "boot")
+                maintenance.run(entry.disk.enabled ? "unmount-at-boot" : "mount-at-boot", entry.disk.uuid);
+            else {
+                diskMessage = "";
+                diskRunner.failureKey = entry.diskAction === "unmount" ? "startmenu.disks_unmount_failed"
+                    : (entry.disk.mountpoint ? "startmenu.disks_open_failed" : "startmenu.disks_mount_failed");
+                diskRunner.arguments = [entry.diskAction, entry.disk.name];
+                diskRunner.running = true;
+            }
         } else if (entry.id === "firewall") {
             const controller = services?.firewall;
             const targetScreen = panel.screen;
@@ -1039,7 +1134,7 @@ FocusScope {
                 power.arm(entry.id);
             else
                 power.execute(entry.id);
-        } else if (level === "modules") {
+        } else if (level === "modules" || entry.id === "tasks" && entry.module) {
             if (page !== level)
                 setPage(level, pages[level].findIndex(row => row.id === entry.id));
             configuration.toggle(entry.module);
@@ -1070,7 +1165,7 @@ FocusScope {
         } else if (level === "install-messaging") {
             maintenance.run(level, entry.id);
         } else if (level === "update" || level === "timezone" || level === "drivers"
-                   || level === "install" || level === "development") {
+                   || level === "install" || level === "development" || level === "tools") {
             maintenance.run(level === "timezone" ? "timezone" : entry.id, level === "timezone" ? entry.id : "");
         }
     }
@@ -1173,9 +1268,15 @@ FocusScope {
     }
 
     ApplicationService {
-        id: apps
-        preferencesEnabled: panel.elevenLayout
-        onLaunchFinished: success => {
+        id: localApps
+        preferencesEnabled: panel.elevenLayout && !panel.services?.taskbar
+    }
+
+    Connections {
+        target: panel.apps
+        function onLaunchFinished(success: bool, origin: var): void {
+            if (origin !== panel)
+                return;
             if (success)
                 panel.close();
             else {
@@ -1198,6 +1299,17 @@ FocusScope {
                 configuration.reload();
                 transparencySlider.value = Qt.binding(() => transparency.currentPercentage);
             }
+        }
+    }
+
+    ScriptProcess {
+        id: diskRunner
+        property string failureKey: "startmenu.disks_open_failed"
+        script: "modules/startmenu/disk_actions.py"
+        onExited: code => {
+            try { panel.diskMessage = JSON.parse(diskRunner.text).error || (code === 0 ? "" : diskRunner.failureKey); }
+            catch (error) { panel.diskMessage = diskRunner.failureKey; }
+            maintenance.refresh();
         }
     }
 
@@ -1510,13 +1622,20 @@ FocusScope {
             }
         }
 
+        Loader {
+            anchors { top: wallpaperSummary.bottom; left: parent.left; right: parent.right; bottom: status.top }
+            active: panel.page === "autologin"
+            visible: active
+            sourceComponent: SecurityPage {}
+        }
+
         ListView {
             id: menuList
             objectName: "menuList"
             anchors { top: wallpaperSummary.bottom; left: parent.left; right: parent.right; bottom: status.top }
             anchors.topMargin: Theme.menuSectionSpacing
             anchors.bottomMargin: status.height > 0 && count > 0 ? panel.rowSpacing : 0
-            visible: !panel.confirming && !panel.editingBarLayout && !panel.elevenHome
+            visible: !panel.confirming && !panel.editingBarLayout && !panel.elevenHome && panel.page !== "autologin"
             clip: true
             spacing: panel.rowSpacing
             boundsBehavior: Flickable.StopAtBounds
@@ -1704,7 +1823,7 @@ FocusScope {
                 text: panel.statusMessage
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
-                color: panel.localMessage ? Theme.warning : Theme.muted
+                color: panel.localMessage || panel.diskMessage ? Theme.warning : Theme.muted
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.bodyFontSize
             }

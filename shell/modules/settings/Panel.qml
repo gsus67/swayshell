@@ -59,7 +59,7 @@ Item {
                     readonly property bool configurable: typeof modelData.enabled === "boolean"
                     width: ListView.view.width - modulesScrollBar.gutterWidth
                     height: Theme.menuRowHeight
-                    label: modelData.name ?? moduleId
+                    label: (modelData.name ?? moduleId) + (modelData.external ? I18n.t("cli.module_external") : "")
                     contextLabel: ["missing", "error"].includes(modelData.status) ? modelData.reason : moduleId
                     switchVisible: configurable
                     switchChecked: snapshot.checked(modelData)

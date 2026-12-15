@@ -31,15 +31,51 @@ class ResolvedTests(unittest.TestCase):
                 "panels": {"background": {"mode": "auto"}}, "font": "",
                 "bar": {"position": "top", "height": 26, "margin": 4, "look": "swayshell", "style": "islands",
                         "opacity": 1, "panelOpacity": 1, "color": "", "iconSet": "unicode", "iconFont": "",
-                        "dragReorder": True, "panelMode": "dark", "accent": "auto"},
+                        "dragReorder": True, "panelMode": "dark", "accent": "auto", "taskbarGrouping": "combined"},
                 "layout": {"left": [["clock"]], "center-left": [], "center": [],
                            "center-right": [], "right": []},
                 "modules": {"clock": {"id": "clock", "name": "Reloj", "settings": {},
+                                      "external": False, "trusted": True,
                                       "widget": "file:///clock/Widget.qml", "panel": ""}}}
+
+    def test_taskbar_grouping_survives_and_defaults(self):
+        value = self.candidate()
+        for mode in ("combined", "independent"):
+            value["bar"]["taskbarGrouping"] = mode
+            self.assertEqual(self.sanitize(value)["bar"]["taskbarGrouping"], mode)
+            self.assertEqual(self.sanitize(value, "layoutState")["bar"]["taskbarGrouping"], mode)
+        for invalid in (None, "invalid", True, []):
+            value["bar"]["taskbarGrouping"] = invalid
+            self.assertEqual(self.sanitize(value)["bar"]["taskbarGrouping"], "combined")
+        del value["bar"]["taskbarGrouping"]
+        self.assertEqual(self.sanitize(value)["bar"]["taskbarGrouping"], "combined")
 
     def test_valid_runtime_survives(self):
         value = self.candidate()
         self.assertEqual(self.sanitize(value), value)
+
+    def test_legacy_module_defaults_to_non_external_and_untrusted(self):
+        value = self.candidate()
+        del value["modules"]["clock"]["external"], value["modules"]["clock"]["trusted"]
+        expected = self.candidate()
+        expected["modules"]["clock"]["trusted"] = False
+        self.assertEqual(self.sanitize(value), expected)
+
+    def test_module_trust_flags_survive_and_require_literal_true(self):
+        for external in (False, True):
+            for trusted in (False, True):
+                with self.subTest(external=external, trusted=trusted):
+                    value = self.candidate()
+                    value["modules"]["clock"].update(external=external, trusted=trusted)
+                    self.assertEqual(self.sanitize(value), value)
+        for key in ("external", "trusted"):
+            for invalid in (None, 0, 1, "true", "false", [], {}):
+                with self.subTest(key=key, invalid=invalid):
+                    value = self.candidate()
+                    value["modules"]["clock"][key] = invalid
+                    expected = self.candidate()
+                    expected["modules"]["clock"][key] = False
+                    self.assertEqual(self.sanitize(value), expected)
 
     def test_live_theme_and_background_are_validated(self):
         value = self.candidate()

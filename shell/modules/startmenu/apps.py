@@ -126,6 +126,9 @@ def application(name, directory_fd, path, desktops, language, associations=False
         entry = {"name": display_name, "generic": plain_text(generic), "keywords": words, "path": path}
         if icon:
             entry["icon"] = icon
+        startup_class = plain_text(optional(key_file.get_string, "StartupWMClass", default=""))
+        if startup_class:
+            entry["startupClass"] = startup_class
         if associations:
             categories = optional(key_file.get_string_list, "Categories", default=[])
             entry["categories"] = categories
