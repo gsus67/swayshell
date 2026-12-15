@@ -671,11 +671,17 @@ class FirewallOptionalZoneTests(unittest.TestCase):
                                            no_new_privs=False, dbus_client=runtime_client("work"))
                 self.assertTrue(result["ok"])
                 if action == "save-permanent":
+                    # Readback after save-permanent is unprivileged: no --list-all-zones
+                    # (avoids a second Polkit prompt), so rules are not loaded.
                     mutation = next(i for i, argv in enumerate(calls) if argv[0] == bins["pkexec"])
                     read_calls = calls[mutation + 1:]
-                else:
-                    self.assertFalse(any(argv[0] == bins["pkexec"] for argv in calls))
-                    read_calls = calls
+                    self.assertNotIn([bins["firewall_cmd"], "--list-all-zones"], read_calls)
+                    self.assertFalse(result["rulesLoaded"])
+                    self.assertFalse(any("--reload" in argv for argv in calls))
+                    self.assertFalse(any(rule["target"] == "8080/tcp" for rule in result["rules"]))
+                    continue
+                self.assertFalse(any(argv[0] == bins["pkexec"] for argv in calls))
+                read_calls = calls
                 self.assertIn([bins["firewall_cmd"], "--list-all-zones"], read_calls)
                 self.assertTrue(result["rulesLoaded"])
                 self.assertFalse(any("--reload" in argv for argv in calls))
