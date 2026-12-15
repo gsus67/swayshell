@@ -84,6 +84,25 @@ class SwayKeysTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"notify <{title}>\n", self.log.read_text())
 
+    def test_clip_copies_full_screen_png_without_file_or_notification(self):
+        self.stub("wl-copy", 'printf "wl-copy <%s>\\n" "$@" >> "$LOG"\n'
+                  'printf "stdin <%s>\\n" "$(cat)" >> "$LOG"\n')
+        self.stub("grim", 'printf "grim <%s>\\n" "$@" >> "$LOG"\nprintf PNGDATA\n')
+        result = self.run_helper("clip")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.log.read_text()
+        self.assertIn("grim <->\n", log)
+        self.assertIn("wl-copy <--type>\nwl-copy <image/png>\nstdin <PNGDATA>\n", log)
+        self.assertNotIn("notify", log)
+        self.assertFalse((self.home / "Pictures").exists())
+
+    def test_clip_without_wl_copy_exits_quietly(self):
+        self.env["PATH"] = str(self.bin)
+        result = self.run_helper("clip")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertFalse(self.log.exists())
+        self.assertFalse((self.home / "Pictures").exists())
+
     def test_cancel_creates_no_file_and_sends_no_notification(self):
         self.env["CANCEL"] = "1"
         self.assertEqual(self.run_helper("region").returncode, 0)
@@ -169,7 +188,8 @@ class SwayKeysTests(unittest.TestCase):
         for key in ("XF86AudioMute", "XF86AudioMicMute", "XF86AudioPlay",
                     "XF86AudioPause", "XF86AudioNext", "XF86AudioPrev"):
             self.assertIn(f"bindsym --locked --no-repeat {key} exec ", config)
-        for key, action in (("Print", "full"), ("Shift+Print", "region")):
+        for key, action in (("Print", "full"), ("Shift+Print", "region"),
+                            ("Ctrl+Print", "clip")):
             self.assertIn(f"bindsym --no-repeat {key} exec ~/.local/bin/swayshell-keys {action}", config)
         self.assertNotIn("--repeat", config)
         self.assertIn("wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+", config)
