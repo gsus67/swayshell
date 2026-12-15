@@ -1070,7 +1070,7 @@ def _dbus_zone_lines(zone, settings):
     return [zone, *(line for key in order for line in blocks[key])]
 
 
-def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone=""):
+def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone="", *, privileged=False):
     deadline = time.monotonic() + 8
     client.deadline = deadline
 
@@ -1094,6 +1094,13 @@ def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone=""):
                    for zone in [*zones, *active])):
         raise FirewalldDBusError("failed")
     rule_zones = list(dict.fromkeys([default, *active, *([requested_zone] if requested_zone else [])]))
+    payload.update(active=True, zone=default, zones=list(dict.fromkeys([*zones, *rule_zones])),
+                   ruleZones=rule_zones)
+    # Even runtime detail getters require config.info on some distributions.
+    # Omitting interactive flags does not prevent firewalld from asking Polkit.
+    if not privileged:
+        payload.update(needsAuth=True, rulesLoaded=False, rules=[], incoming="", outgoing="")
+        return payload
     rules = []
     for zone in rule_zones:
         settings = read(client.get_zone_settings, zone)
@@ -1108,7 +1115,7 @@ def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone=""):
 
 def _read_firewalld(payload, bins, runner, privileged, no_new_privs, vendor_dir, dbus_client=None, requested_zone=""):
     try:
-        return _read_firewalld_dbus(payload, dbus_client or FirewalldClient(runner=runner), vendor_dir, requested_zone)
+        return _read_firewalld_dbus(payload, dbus_client or FirewalldClient(runner=runner), vendor_dir, requested_zone, privileged=privileged)
     except FirewalldDBusError as error:
         if error.kind == "inactive":
             payload.update(active=False, rulesLoaded=True)
@@ -1151,6 +1158,16 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
     zones_res = runner([firewall_cmd, "--get-zones"], timeout=3)
     payload["zone"] = default_zone
     payload["zones"] = parse_firewalld_zones(zones_res.stdout) if zones_res.returncode == 0 else []
+
+    if not privileged:
+        active_res = runner([firewall_cmd, "--get-active-zones"], timeout=3)
+        active_zones = [line.strip() for line in active_res.stdout.splitlines()
+                        if line and not line[0].isspace()]
+        active_zones = parse_firewalld_zones(" ".join(active_zones)) if active_res.returncode == 0 else []
+        payload.update(needsAuth=True, rulesLoaded=False, rules=[], incoming="", outgoing="",
+                       ruleZones=list(dict.fromkeys(([default_zone] if default_zone else []) + active_zones)))
+        payload["zones"] = list(dict.fromkeys([*payload["zones"], *payload["ruleZones"]]))
+        return payload
 
     argv = [firewall_cmd, "--list-all-zones"]
     result = runner(argv, timeout=5)
@@ -1245,6 +1262,7 @@ def read_status(
     dbus_client=None,
     firewalld_zone="",
     firewalld_cli=False,
+    firewalld_permanent=True,
 ):
     if firewalld_zone:
         validate_zone(firewalld_zone)
@@ -1261,7 +1279,7 @@ def read_status(
             payload = _read_firewalld(payload, bins, runner, privileged, no_new_privs, firewalld_vendor_dir, dbus_client, firewalld_zone)
         # Permanent queries use the config API and may trigger Polkit themselves.
         # Only an explicit authorized load may inspect that configuration.
-        if privileged:
+        if privileged and firewalld_permanent:
             return _read_permanent(payload, bins, runner, firewalld_vendor_dir)
         return payload
 
@@ -1449,7 +1467,7 @@ def perform_action(
         )
         if error_key:
             state.update(ok=False, messageKey=error_key, detail=detail)
-        elif (not state["ok"] or not state["rulesLoaded"]
+        elif (not state["ok"]
               or (action == "set-zone" and state["zone"] != args[0])
               or (action == "set-enabled" and state["active"] != (args[0] == "on"))):
             # systemd returns a queued job; acceptance alone is not success.
@@ -1464,7 +1482,7 @@ def perform_action(
 
         def read(zone):
             return read_status(
-                privileged=permanent and bool(zone), binaries=bins, runner=runner, exists=exists,
+                privileged=bool(zone), firewalld_permanent=permanent, binaries=bins, runner=runner, exists=exists,
                 ufw_conf_path=ufw_conf_path, ufw_default_path=ufw_default_path,
                 no_new_privs=no_new_privs, dbus_client=client, firewalld_zone=zone,
             )
