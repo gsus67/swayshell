@@ -44,12 +44,15 @@ Item {
         if (!confirming || !canMutateNow)
             return false;
         if (pendingConfirmation.kind === "save-permanent")
-            return Boolean(firewall && firewall.backend === "firewalld" && firewall.active);
+            return Boolean(firewall && firewall.backend === "firewalld" && firewall.active
+                && firewall.canSavePermanent !== false);
         if (pendingConfirmation.kind === "disable")
             return Boolean(firewall && firewall.active);
         if (pendingConfirmation.kind === "policy")
             return Boolean(firewall && firewall.backend === "ufw");
-        if (["zone", "port", "service", "toggle"].includes(pendingConfirmation.kind))
+        if (pendingConfirmation.kind === "zone")
+            return Boolean(firewall && firewall.active && firewall.canSetZone !== false);
+        if (["port", "service", "toggle"].includes(pendingConfirmation.kind))
             return Boolean(firewall && firewall.active);
         if (pendingConfirmation.kind === "remove")
             return Boolean(firewall && firewall.active);
@@ -705,7 +708,7 @@ Item {
                                 labelFontSize: Theme.labelFontSize
                                 highlighted: view.firewall && view.firewall.zone === modelData
                                 color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
-                                interactive: view.readyToMutate && !highlighted
+                                interactive: view.readyToMutate && view.firewall.canSetZone !== false && !highlighted
                                 opacity: interactive || highlighted ? 1 : Theme.disabledControlOpacity
                                 onClicked: view.armConfirmation({kind: "zone", zone: modelData})
                             }
@@ -1018,7 +1021,7 @@ Item {
                     visible: Boolean(view.firewall && view.firewall.backend === "firewalld" && view.firewall.active)
                     icon: Icons.glyph("apply")
                     label: I18n.t("firewall.save_permanent")
-                    interactive: view.readyToMutate
+                    interactive: view.readyToMutate && view.firewall.canSavePermanent !== false
                     color: Theme.surfaceGlass
                     opacity: interactive ? 1 : Theme.disabledControlOpacity
                     onClicked: view.armConfirmation({kind: "save-permanent"})

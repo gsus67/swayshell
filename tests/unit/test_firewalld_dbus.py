@@ -397,8 +397,19 @@ class RuntimeActionTests(unittest.TestCase):
         for action, args, method, expected in cases:
             with self.subTest(action=action):
                 self.client.reset_mock()
-                # Retain the old state to prove we never fabricate rules.
                 self.settings["home"] = {"ports": [["8080", "tcp"]], "services": ["ssh"]}
+
+                def write(*unused):
+                    if action == "add-port":
+                        self.settings["home"]["ports"].append(["8000-8010", "udp"])
+                    elif action == "remove-port":
+                        self.settings["home"]["ports"] = []
+                    elif action == "add-service":
+                        self.settings["home"]["services"].append("https")
+                    else:
+                        self.settings["home"]["services"] = []
+
+                getattr(self.client, method).side_effect = write
                 result = self.action(action, args)
                 self.assertTrue(result["ok"])
                 self.assertTrue(result["canMutate"])  # No pkexec installed.
@@ -407,10 +418,12 @@ class RuntimeActionTests(unittest.TestCase):
                 index = next(i for i, call in enumerate(calls) if call[0] == method)
                 self.assertIn(("get_zone_settings", ("home",), {}), calls[index + 1:])
                 self.assertIn("home", result["ruleZones"])
-                self.assertTrue(any(rule["target"] == "8080/tcp" for rule in result["rules"]))
+                self.assertEqual(any(rule["target"] == "8080/tcp" for rule in result["rules"]),
+                                 action != "remove-port")
                 self.runner.assert_not_called()
 
     def test_missing_zone_resolves_and_validates_default_before_writing(self):
+        self.settings["public"]["services"] = ["ssh"]
         result = self.action("add-service", ["ssh"])
         self.assertTrue(result["ok"])
         self.client.add_service.assert_called_once_with("public", "ssh")
@@ -420,6 +433,34 @@ class RuntimeActionTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(result["messageKey"], "firewall.zone_invalid")
         self.client.add_service.assert_not_called()
+
+    def test_success_without_expected_rule_state_is_uncertain(self):
+        for action, args in (
+            ("add-port", ["443", "tcp", "home"]),
+            ("remove-port", ["8080/tcp", "home"]),
+            ("add-service", ["https", "home"]),
+            ("remove-service", ["ssh", "home"]),
+        ):
+            with self.subTest(action=action):
+                self.settings["home"] = {"ports": [["8080", "tcp"]], "services": ["ssh"]}
+                # Matching rules in another zone cannot confirm the selected zone.
+                self.settings["public"] = {"ports": [["443", "tcp"]], "services": ["https"]}
+                result = self.action(action, args)
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["messageKey"], "firewall.runtime_uncertain")
+                self.assertTrue(result["rulesLoaded"])
+                self.assertTrue(any(rule["zone"] == "home" and rule["target"] == "8080/tcp"
+                                    for rule in result["rules"]))
+                self.runner.assert_not_called()
+
+    def test_privileged_capabilities_require_pkexec(self):
+        for helper in ("", "/usr/bin/pkexec"):
+            with self.subTest(pkexec=bool(helper)):
+                self.bins["pkexec"] = helper
+                result = fw.read_status(binaries=self.bins, runner=self.runner, dbus_client=self.client)
+                self.assertTrue(result["canMutate"])
+                self.assertEqual(result["canSetZone"], bool(helper))
+                self.assertEqual(result["canSavePermanent"], bool(helper))
 
     def test_invalid_user_input_never_writes(self):
         for action, args, key in (

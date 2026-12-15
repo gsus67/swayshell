@@ -1000,6 +1000,8 @@ def _base_payload(backend, binaries, exists=available):
         "rulesLoaded": False,
         "needsAuth": False,
         "canMutate": backend == "firewalld" or bool(binaries.get("pkexec")),
+        "canSetZone": backend == "firewalld" and bool(binaries.get("pkexec")),
+        "canSavePermanent": backend == "firewalld" and bool(binaries.get("pkexec")),
         "commonServices": public_common_services(),
         "installHint": suggest_install_command(exists) if backend == "none" else "",
         "canOpenTerminal": bool(binaries.get("foot")),
@@ -1317,7 +1319,15 @@ def _perform_firewalld_runtime(action, args, client, read):
     elif not state["ok"] or not state["rulesLoaded"] or zone not in state["ruleZones"]:
         state.update(ok=False, messageKey="firewall.runtime_uncertain")
     else:
-        state["messageKey"] = "firewall.rule_added" if action.startswith("add-") else "firewall.rule_removed"
+        kind = "port" if action.endswith("port") else "service"
+        present = any(
+            rule.get("zone") == zone and rule.get("kind") == kind and rule.get("target") == target
+            for rule in state["rules"]
+        )
+        if present != action.startswith("add-"):
+            state.update(ok=False, messageKey="firewall.runtime_uncertain")
+        else:
+            state["messageKey"] = "firewall.rule_added" if present else "firewall.rule_removed"
     return state
 
 
