@@ -1213,6 +1213,7 @@
   "firewall.dir_out": "Outgoing",
   "firewall.dir_fwd": "Routed",
   "firewall.save_permanent": "Make permanent",
+  "firewall.confirm_save_permanent": "Permanently save all active configuration of the firewall, including all zones?",
   "firewall.reload": "Reload",
   "firewall.close": "Close",
   "firewall.none_title": "No supported firewall detected",

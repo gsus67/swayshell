@@ -1048,11 +1048,19 @@ class FirewallWorkflowTests(unittest.TestCase):
             "firewall.confirm_disable",
             "firewall.confirm_policy",
             "firewall.confirm_remove",
+            "firewall.confirm_save_permanent",
             "firewall.polkit_agent_missing",
         ):
             self.assertIn(key, es_fw)
         self.assertIn("polkit", es["firewall.polkit_agent_missing"].lower())
         self.assertIn("polkit", en["firewall.polkit_agent_missing"].lower())
+
+    def test_save_permanent_warning_explains_global_scope(self):
+        for language, scope in (("es", "toda la configuración activa"),
+                                ("en", "all active configuration")):
+            messages = json.loads((ROOT / f"i18n/{language}.json").read_text())
+            with self.subTest(language=language):
+                self.assertIn(scope, messages["firewall.confirm_save_permanent"])
 
     @unittest.skipUnless(QS, "quickshell requerido para probar FirewallView")
     def test_firewall_view_qml_renders_and_validates_port_input(self):
@@ -1151,6 +1159,11 @@ ShellRoot {
             id: confirmView
             width: 720
             firewall: mockSvc
+        }
+        FirewallView {
+            id: saveView
+            width: 720
+            firewall: switchSvc
         }
     }
 
@@ -1281,6 +1294,43 @@ ShellRoot {
             const unloaded = !switchSvc.toggleService("ssh", true);
             switchSvc.setZone("public;id");
             const invalidZone = switchSvc.calls.length === 2;
+            // Exercise the real service with its process runner intercepted.
+            const saveBtn = root.findBy(saveView, item => item.label === I18n.t("firewall.save_permanent"));
+            const saveButtons = root.findBy(saveView, item => item.objectName === "firewallConfirmationButtons");
+            const saveConfirm = root.findBy(saveButtons, item => item.label === I18n.t("common.confirm"));
+            const saveCancel = root.findBy(saveButtons, item => item.label === I18n.t("common.cancel"));
+            const callsBeforeSave = switchSvc.calls.length;
+            saveBtn.clicked();
+            const saveArmed = saveView.confirming && saveView.canConfirmPending
+                && saveView.confirmationText === I18n.t("firewall.confirm_save_permanent")
+                && switchSvc.calls.length === callsBeforeSave;
+            saveCancel.clicked();
+            const saveCanceled = !saveView.confirming && switchSvc.calls.length === callsBeforeSave;
+            saveConfirm.clicked();
+            const saveCanceledCannotRun = switchSvc.calls.length === callsBeforeSave;
+            saveBtn.clicked();
+            saveConfirm.clicked();
+            saveConfirm.clicked();
+            const saveConfirmedOnce = !saveView.confirming && switchSvc.calls.length === callsBeforeSave + 1
+                && JSON.stringify(switchSvc.calls[callsBeforeSave]) === '["save-permanent"]';
+            let saveBlocked = true;
+            for (const state of ["busy", "inactive", "unavailable", "readonly", "backend"]) {
+                saveBtn.clicked();
+                if (state === "busy") switchSvc.busy = true;
+                if (state === "inactive") switchSvc.active = false;
+                if (state === "unavailable") switchSvc.available = false;
+                if (state === "readonly") switchSvc.canMutate = false;
+                if (state === "backend") switchSvc.backend = "ufw";
+                saveBlocked = saveBlocked && !saveView.canConfirmPending;
+                saveConfirm.clicked();
+                saveBlocked = saveBlocked && switchSvc.calls.length === callsBeforeSave + 1;
+                saveCancel.clicked();
+                switchSvc.busy = false;
+                switchSvc.active = true;
+                switchSvc.available = true;
+                switchSvc.canMutate = true;
+                switchSvc.backend = "firewalld";
+            }
             mockSvc.active = true;
             confirmView.currentTab = 1;
             confirmView.armConfirmation({kind: "zone", zone: "home"});
@@ -1346,6 +1396,7 @@ ShellRoot {
             }
 
             const checks = [
+                saveArmed, saveCanceled, saveCanceledCannotRun, saveConfirmedOnce, saveBlocked,
                 boundedActivity, truncationVisible, failuresClearActivity,
                 scoped, opened, noOptimisticState, removed, staleOpen, staleClose, protectedRule, unloaded, invalidZone,
                 zoneArmed, zoneConfirmed, tabsExist, connectionIsPlain, logIsPlain, activityRequested, staleLogsCleared,
