@@ -86,6 +86,7 @@ class ClientTests(unittest.TestCase):
             (fw.CommandResult(-1), "timeout"),
             (fw.CommandResult(1, "", "org.freedesktop.DBus.Error.NoReply"), "timeout"),
             (fw.CommandResult(0, "invalid"), "failed"),
+            (fw.CommandResult(0, r"('\xzz',)"), "failed"),
         ):
             self.runner.return_value = result
             with self.subTest(kind=kind), self.assertRaises(dbus.FirewalldDBusError) as raised:
@@ -104,11 +105,39 @@ class ClientTests(unittest.TestCase):
         self.runner.assert_not_called()
 
     def test_missing_pygobject_selects_gdbus_without_dependencies(self):
-        with patch.dict(sys.modules, {"gi": None}):
+        with patch.dict(sys.modules, {"gi": None, "gi.repository": None}), \
+                patch.dict(dbus.os.environ, {"PATH": ""}):
             client = dbus.FirewalldClient(runner=self.runner)
-        self.assertIsNone(client.gio)
-        self.assertEqual(client.get_default_zone(), "public")
-        self.runner.assert_called_once()
+            self.assertIsNone(client.gio)
+            self.assertEqual(client.get_default_zone(), "public")
+            self.runner.assert_called_once()
+
+    def test_gdbus_process_timeout_is_capped_by_remaining_read_budget(self):
+        self.client.deadline = 10
+        with patch.object(dbus.time, "monotonic", return_value=9.75):
+            self.assertEqual(self.client.get_default_zone(), "public")
+        self.assertEqual(self.runner.call_args.kwargs["timeout"], 0.25)
+        self.assertEqual(self.runner.call_args.args[0][-1], "1")
+
+    def test_expired_read_budget_does_not_start_another_call(self):
+        self.client.deadline = 10
+        with patch.object(dbus.time, "monotonic", return_value=10):
+            with self.assertRaises(dbus.FirewalldDBusError) as raised:
+                self.client.get_default_zone()
+        self.assertEqual(raised.exception.kind, "timeout")
+        self.runner.assert_not_called()
+
+    def test_gio_bus_acquisition_and_call_share_remaining_read_budget(self):
+        gio = Mock()
+        gio.bus_get_sync.return_value.call_sync.return_value.unpack.return_value = ("public",)
+        self.client.gio, self.client.glib = gio, Mock()
+        self.client.deadline = 10
+        with patch.object(dbus.time, "monotonic", side_effect=[9.5, 9.5, 9.75]), \
+                patch.object(dbus.threading, "Timer") as timer:
+            self.assertEqual(self.client.get_default_zone(), "public")
+        self.assertEqual(timer.call_args.args[0], 0.5)
+        self.assertEqual(gio.bus_get_sync.return_value.call_sync.call_args.args[7], 250)
+        timer.return_value.cancel.assert_called_once()
 
     def test_gio_uses_system_bus_signatures_deadlines_and_no_autostart(self):
         gio = Mock()
@@ -206,9 +235,50 @@ class StatusTests(unittest.TestCase):
             result = self.status()
             self.assertFalse(result["ok"])
             self.assertFalse(result["rulesLoaded"])
-            self.assertEqual(result["detail"], str(error))
-            if kind == "timeout":
-                self.assertEqual(result["messageKey"], "firewall.timeout")
+            self.assertIn(str(error), result["detail"])
+            self.assertIn("Permission denied", result["detail"])
+            self.assertEqual(result["messageKey"], "firewall." + kind)
+
+    def test_cli_rule_error_is_preserved_with_dbus_failure(self):
+        self.client.get_default_zone.side_effect = dbus.FirewalldDBusError("unavailable")
+        responses = {"--state": fw.CommandResult(0, "running"),
+                     "--get-default-zone": fw.CommandResult(0, "public"),
+                     "--get-zones": fw.CommandResult(0, "public")}
+        self.runner.side_effect = lambda argv, **_: responses.get(
+            argv[-1], fw.CommandResult(1, "", "CLI runtime configuration error"))
+        result = self.status()
+        self.assertFalse(result["rulesLoaded"])
+        self.assertIn("CLI runtime configuration error", result["detail"])
+        self.assertIn("D-Bus", result["detail"])
+
+    def test_whole_dbus_read_exhausts_budget_and_falls_back(self):
+        now = 0
+        calls = []
+        replies = {"getDefaultZone": "('public',)",
+                   "getActiveZones": "({'home': {}},)",
+                   "getZones": "(['public', 'home'],)",
+                   "getZoneSettings2": "({},)"}
+
+        def slow_bus(argv, timeout):
+            nonlocal now
+            calls.append((argv, timeout))
+            now += 2
+            return fw.CommandResult(0, replies[argv[argv.index("--method") + 1].split(".")[-1]])
+
+        self.client = dbus.FirewalldClient(runner=slow_bus, use_gio=False)
+        self.runner.side_effect = lambda argv, **_: fw.CommandResult(252, "not running")
+        with patch.object(dbus.time, "monotonic", side_effect=lambda: now), \
+                patch.object(dbus.os.path, "isfile", return_value=True), \
+                patch.object(dbus.os, "access", return_value=True):
+            result = self.status()
+        self.assertEqual(now, 8)
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(calls[-1][1], 2)
+        self.assertEqual(calls[-1][0][-1], repr("public"))
+        self.runner.assert_called_once()
+        self.assertFalse(result["active"])
+        self.assertTrue(result["rulesLoaded"])
+        self.assertEqual(result["rules"], [])
 
     def test_empty_active_zones_still_reads_default(self):
         self.client.get_active_zones.return_value = {}

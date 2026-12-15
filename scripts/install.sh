@@ -245,7 +245,7 @@ detect_package_manager() {
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [swaylock]=swaylock
             [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
-            [gio]=glib2 [gsettings]=glib2 [bash]=bash)
+            [gio]=glib2 [gsettings]=glib2 [gdbus]=glib2 [bash]=bash)
         # Run the system's DNF, even if the interactive PATH has a wrapper.
         manager_command=("$sudo_bin" /usr/bin/dnf --no-plugins --repo=fedora --repo=updates
             '--exclude=kernel,kernel-*' --setopt=install_weak_deps=False -y)
@@ -279,7 +279,7 @@ detect_package_manager() {
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [swaylock]=swaylock
             [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
-            [gio]=glib2 [gsettings]=glib2 [bash]=bash)
+            [gio]=glib2 [gsettings]=glib2 [gdbus]=glib2 [bash]=bash)
         manager_command=("$sudo_bin" /usr/bin/pacman -S --needed --noconfirm --)
     fi
 }
