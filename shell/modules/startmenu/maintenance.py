@@ -1842,8 +1842,12 @@ def install_corsair_hub():
     if corsair_rule_present() != present or web_app_command(True, name, CORSAIR_URL, required=True) != app:
         return 1
     for args in commands:
+        command = ([SYSTEMD_RUN, "--user", "--wait", "--pipe", "--quiet", "--collect",
+                    "--expand-environment=no", "--service-type=exec", "--", *args]
+                   if args[0] == PKEXEC else args)
         result = subprocess.run(  # noqa: S603 - fixed system executables, scoped sysfs paths and validated web app
-            args, check=False, **({"input": CORSAIR_RULE.encode(), "stdout": subprocess.DEVNULL} if args == write else {}),
+            command, check=False,
+            **({"input": CORSAIR_RULE.encode(), "stdout": subprocess.DEVNULL} if args == write else {}),
         )
         if result.returncode:
             return result.returncode
