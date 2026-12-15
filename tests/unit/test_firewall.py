@@ -616,8 +616,25 @@ class FirewallOptionalZoneTests(unittest.TestCase):
         for action, arguments in actions:
             with self.subTest(action=action):
                 calls = []
-                result = fw.perform_action(action, arguments, binaries=bins,
-                                           runner=self._runner_with_calls(calls), no_new_privs=False)
+                base_runner = self._runner_with_calls(calls)
+
+                def runner(argv, timeout=15):
+                    result = base_runner(argv, timeout)
+                    if "--list-all-zones" in argv:
+                        text = result.stdout
+                        if action == "add-port":
+                            text = text.replace("ports: 8080/tcp", "ports: 8080/tcp 443/tcp")
+                        elif action == "remove-port":
+                            text = text.replace("ports: 8080/tcp", "ports:")
+                        elif action == "add-service":
+                            text = text.replace("services: ssh", "services: ssh wireguard", 1)
+                        elif action == "remove-service":
+                            text = text.replace("services: ssh", "services:", 1)
+                        return fw.CommandResult(0, text)
+                    return result
+
+                result = fw.perform_action(action, arguments, binaries=bins, runner=runner,
+                                           no_new_privs=False, dbus_client=runtime_client("work"))
                 self.assertTrue(result["ok"])
                 if action in {"set-zone", "save-permanent"}:
                     mutation = next(i for i, argv in enumerate(calls) if argv[0] == bins["pkexec"])
@@ -628,9 +645,8 @@ class FirewallOptionalZoneTests(unittest.TestCase):
                 self.assertIn([bins["firewall_cmd"], "--list-all-zones"], read_calls)
                 self.assertTrue(result["rulesLoaded"])
                 self.assertFalse(any("--reload" in argv for argv in calls))
-                # The backend fixture still reports port 8080: even after removal,
-                # return that observed state instead of fabricating success state.
-                self.assertTrue(any(rule["target"] == "8080/tcp" for rule in result["rules"]))
+                self.assertEqual(any(rule["target"] == "8080/tcp" for rule in result["rules"]),
+                                 action != "remove-port")
 
     def test_perform_action_still_rejects_invalid_zone(self):
         bins = {
@@ -1290,6 +1306,7 @@ ShellRoot {
             switchSvc.available = true;
             switchSvc.active = true;
             switchSvc.canMutate = true;
+            switchSvc.applyResponse({ok: true, canSetZone: true, canSavePermanent: true});
             switchSvc.rulesLoaded = true;
             switchSvc.zone = "public";
             switchSvc.zones = ["public", "home"];
@@ -1333,13 +1350,14 @@ ShellRoot {
             const saveConfirmedOnce = !saveView.confirming && switchSvc.calls.length === callsBeforeSave + 1
                 && JSON.stringify(switchSvc.calls[callsBeforeSave]) === '["save-permanent"]';
             let saveBlocked = true;
-            for (const state of ["busy", "inactive", "unavailable", "readonly", "backend"]) {
+            for (const state of ["busy", "inactive", "unavailable", "readonly", "backend", "no-pkexec"]) {
                 saveBtn.clicked();
                 if (state === "busy") switchSvc.busy = true;
                 if (state === "inactive") switchSvc.active = false;
                 if (state === "unavailable") switchSvc.available = false;
                 if (state === "readonly") switchSvc.canMutate = false;
                 if (state === "backend") switchSvc.backend = "ufw";
+                if (state === "no-pkexec") switchSvc.applyResponse({ok: true, canSavePermanent: false});
                 saveBlocked = saveBlocked && !saveView.canConfirmPending;
                 saveConfirm.clicked();
                 saveBlocked = saveBlocked && switchSvc.calls.length === callsBeforeSave + 1;
@@ -1349,7 +1367,17 @@ ShellRoot {
                 switchSvc.available = true;
                 switchSvc.canMutate = true;
                 switchSvc.backend = "firewalld";
+                switchSvc.applyResponse({ok: true, canSavePermanent: true});
             }
+            switchSvc.applyResponse({ok: true, canSetZone: false, canSavePermanent: false});
+            const beforeRestricted = switchSvc.calls.length;
+            switchSvc.setZone("home");
+            switchSvc.savePermanent();
+            saveView.armConfirmation({kind: "zone", zone: "home"});
+            const zoneRestricted = !saveView.canConfirmPending;
+            saveView.cancelConfirmation();
+            const helperRestricted = zoneRestricted && switchSvc.calls.length === beforeRestricted
+                && switchSvc.canMutate;
             mockSvc.active = true;
             confirmView.currentTab = 1;
             confirmView.armConfirmation({kind: "zone", zone: "home"});
@@ -1415,7 +1443,7 @@ ShellRoot {
             }
 
             const checks = [
-                saveArmed, saveCanceled, saveCanceledCannotRun, saveConfirmedOnce, saveBlocked,
+                helperRestricted, saveArmed, saveCanceled, saveCanceledCannotRun, saveConfirmedOnce, saveBlocked,
                 boundedActivity, truncationVisible, failuresClearActivity,
                 scoped, opened, noOptimisticState, removed, staleOpen, staleClose, protectedRule, unloaded, invalidZone,
                 zoneArmed, zoneConfirmed, tabsExist, connectionIsPlain, logIsPlain, activityRequested, staleLogsCleared,
