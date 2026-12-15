@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "shell/modules/startmenu"
 sys.path.insert(0, str(MODULE))
 import disks  # noqa: E402
+import disk_actions  # noqa: E402
 
 REQUIRED_KEYS = (
     "startmenu.disks", "startmenu.disks_enable", "startmenu.disks_disable", "startmenu.disks_at_boot",
@@ -428,6 +429,124 @@ class MaintenanceTests(DisksLayout):
         with patch.object(disks, "entries", return_value=[{"name": "sda1"}]) as entries:
             self.assertEqual(caps()["disks"], [{"name": "sda1"}])
             entries.assert_called_once()
+
+
+class InteractiveDiskTests(unittest.TestCase):
+    def row(self, **changes):
+        return DisksLayout.row(**changes)
+
+    def test_open_mounts_then_refreshes_and_opens_with_fixed_argv(self):
+        listing = iter([[self.row()], [self.row(mountpoint="/run/media/user/My files")]])
+        calls = []
+
+        def runner(args, **kwargs):
+            calls.append(args)
+            self.assertNotIn("shell", kwargs)
+            return SimpleNamespace(returncode=0)
+
+        self.assertEqual(disk_actions.act("open", "sda1", runner=runner,
+                                          listing=lambda: next(listing)), "")
+        self.assertEqual(calls, [["/usr/bin/udisksctl", "mount", "-b", "/dev/sda1"],
+                                 ["/usr/bin/xdg-open", "/run/media/user/My files"]])
+
+    def test_already_mounted_opens_without_mounting(self):
+        runner = unittest.mock.Mock(return_value=SimpleNamespace(returncode=0))
+        self.assertEqual(disk_actions.act("open", "sda1", runner=runner,
+                                          listing=lambda: [self.row(mountpoint="/mnt/data")]), "")
+        self.assertEqual(runner.call_args.args[0], ["/usr/bin/xdg-open", "/mnt/data"])
+        self.assertEqual(runner.call_count, 1)
+
+    def test_unmount_uses_session_authorization(self):
+        runner = unittest.mock.Mock(return_value=SimpleNamespace(returncode=0))
+        self.assertEqual(disk_actions.act("unmount", "sda1", runner=runner,
+                                          listing=lambda: [self.row(mountpoint="/mnt/data")]), "")
+        self.assertEqual(runner.call_args.args[0], ["/usr/bin/udisksctl", "unmount", "-b", "/dev/sda1"])
+
+    def test_rejects_unlisted_ambiguous_system_and_injected_devices(self):
+        runner = unittest.mock.Mock()
+        for name, rows in (("../sda1", [self.row()]), ("sda1;id", [self.row()]),
+                           ("--help", []), ("sdb1", [self.row()]),
+                           ("sda1", [self.row(), self.row()]), ("sda1", [self.row(mountpoint="/")])):
+            with self.subTest(name=name, rows=rows):
+                self.assertEqual(disk_actions.act("open", name, runner=runner, listing=lambda: rows),
+                                 "startmenu.disks_rejected")
+        runner.assert_not_called()
+
+    def test_failures_do_not_open_and_have_readable_messages(self):
+        for action, point, expected in (("open", "", "mount_failed"),
+                                         ("open", "/mnt/data", "open_failed"),
+                                         ("unmount", "/mnt/data", "unmount_failed"),
+                                         ("unmount", "", "not_mounted")):
+            with self.subTest(action=action, point=point):
+                runner = unittest.mock.Mock(return_value=SimpleNamespace(returncode=1))
+                error = disk_actions.act(action, "sda1", runner=runner,
+                                         listing=lambda: [self.row(mountpoint=point)])
+                self.assertEqual(error, "startmenu.disks_" + expected)
+                self.assertLessEqual(runner.call_count, 1)
+                for language in ("en", "es"):
+                    self.assertIn(error, json.loads((ROOT / f"i18n/{language}.json").read_text()))
+
+    def test_mount_does_not_trust_output_or_disappearing_device(self):
+        for refreshed in ([], [self.row(uuid="9999-AAAA", mountpoint="/mnt/data")],
+                          [self.row(mountpoint="relative")], [self.row(mountpoint="/mnt/x\ny")],
+                          [self.row(mountpoint="/")]):
+            listing = iter([[self.row()], refreshed])
+            runner = unittest.mock.Mock(return_value=SimpleNamespace(returncode=0, stdout="malicious"))
+            self.assertEqual(disk_actions.act("open", "sda1", runner=runner,
+                                              listing=lambda: next(listing)), "startmenu.disks_mount_failed")
+            self.assertEqual(runner.call_count, 1)
+
+    def test_process_errors_are_reported(self):
+        runner = unittest.mock.Mock(side_effect=OSError("unavailable"))
+        self.assertEqual(disk_actions.act("open", "sda1", runner=runner,
+                                          listing=lambda: [self.row()]), "startmenu.disks_open_failed")
+
+
+class StagedVerificationTests(DisksLayout):
+    def test_failed_backup_or_restore_never_claims_successful_rollback(self):
+        self.fstab.write_text("# original\n")
+        for fail_backup in (True, False):
+            runner = FakeRunner(mount_ok=False)
+
+            def run(args, **kwargs):
+                if "/usr/bin/cp" in args and (fail_backup or args[-2] == str(self.backup)):
+                    return SimpleNamespace(returncode=1)
+                return runner(args, **kwargs)
+
+            with patch("builtins.input", return_value=""), patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(disks.run(disks.MOUNT_AT_BOOT, "1234-ABCD", 1000, 1000,
+                                           rows=[self.row()], runner=run, **self.paths()), 4)
+            self.assertIn(disks.t("startmenu.disks_restore_failed"), out.getvalue())
+            self.assertNotIn(disks.t("startmenu.disks_rolled_back"), out.getvalue())
+
+    def test_both_actions_verify_before_replacing_fstab(self):
+        for action in disks.ACTIONS:
+            self.fstab.write_text("" if action == disks.MOUNT_AT_BOOT else
+                                  disks.fstab_line("1234-ABCD", "/mnt/data", "exfat", 1000, 1000) + "\n")
+            runner = FakeRunner()
+            with patch("builtins.input", return_value=""):
+                self.assertEqual(disks.run(action, "1234-ABCD", 1000, 1000, rows=[self.row()],
+                                           runner=runner, **self.paths()), 0)
+            verify = runner.calls.index(disks.verify_step(self.staged))
+            replace = next(i for i, call in enumerate(runner.calls) if "/usr/bin/mv" in call)
+            self.assertLess(verify, replace)
+
+    def test_invalid_staged_fstab_never_replaces_the_original(self):
+        self.fstab.write_text("# original\n")
+        runner = FakeRunner(verify_ok=False)
+        with patch("builtins.input", return_value=""):
+            self.assertEqual(disks.run(disks.MOUNT_AT_BOOT, "1234-ABCD", 1000, 1000,
+                                       rows=[self.row()], runner=runner, **self.paths()), 1)
+        self.assertFalse(any("/usr/bin/mv" in call for call in runner.calls))
+        self.assertEqual(self.fstab.read_text(), "# original\n")
+
+    def test_symlink_mountpoint_is_rejected(self):
+        self.fstab.write_text("")
+        (self.mount_root / "DATOS").symlink_to(self.directory, target_is_directory=True)
+        runner = FakeRunner()
+        self.assertEqual(disks.run(disks.MOUNT_AT_BOOT, "1234-ABCD", 1000, 1000,
+                                   rows=[self.row()], runner=runner, **self.paths()), 2)
+        self.assertEqual(runner.calls, [])
 
 
 if __name__ == "__main__":
