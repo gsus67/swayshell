@@ -358,7 +358,7 @@
   "install.optional_chromium": "Needed for Web apps and Messaging.",
   "install.optional_flatpak": "Needed for Web apps and Messaging.",
   "install.optional_btop": "A terminal process monitor. Task Manager can also use top.",
-  "install.optional_thunar": "Adds the file manager, device access, and Papirus-Dark icons.",
+  "install.optional_thunar": "Adds the file manager, device access, Papirus-Dark icons, thumbnails, archive compression, and network folders.",
   "install.optional_mousepad": "Adds a lightweight editor for text files.",
   "install.optional_imv": "Adds a lightweight Wayland image viewer.",
   "install.optional_mpv": "Adds a lightweight video player.",

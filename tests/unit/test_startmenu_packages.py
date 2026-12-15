@@ -31,7 +31,7 @@ class PackageMenuTests(unittest.TestCase):
     def test_component_install_has_a_fixed_package_list_and_requires_a_tty(self):
         expected = ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", "--repo=fedora,updates",
                     "--exclude=kernel,kernel-*", "--assumeyes", "install", "--",
-                    "Thunar", "gvfs", "papirus-icon-theme"]
+                    "Thunar", "gvfs", "papirus-icon-theme", "tumbler", "thunar-archive-plugin", "gvfs-smb"]
         with patch.dict(self.functions, {
             "available": lambda path: path == "/usr/bin/sudo",
             "package_context": lambda _installing: FEDORA,
