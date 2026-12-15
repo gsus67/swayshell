@@ -90,6 +90,8 @@ corrupción; no autentica el release.
 
 Consulta [la guía de instalación](docs/INSTALACION.md) para las firmas,
 los requisitos y la recuperación de una copia anterior.
+Consulta [Portales y llavero en Sway](docs/PORTALES.md) para la integración
+de aplicaciones, la compartición de pantalla y el desbloqueo del llavero.
 Se requiere Python 3.11 o posterior y un gestor de usuario de systemd.
 El menú de inicio requiere además `python3-gobject-base` y `glib2`.
 
