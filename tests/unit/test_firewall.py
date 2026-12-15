@@ -34,6 +34,53 @@ def runtime_client(zone="public"):
     return client
 
 
+class UnprivilegedFirewallTests(unittest.TestCase):
+    def test_status_allows_only_public_bus_methods(self):
+        from swayshell.firewalld_dbus import FirewalldClient
+
+        calls = []
+
+        class PublicClient(FirewalldClient):
+            def has_owner(self, **unused):
+                return True  # Bus daemon ownership is separate from firewalld API.
+
+            def _call(self, method, *args, **unused):
+                if method not in {"getDefaultZone", "getZones", "getActiveZones", "Get"}:
+                    raise AssertionError("Unexpected protected method: " + method)
+                calls.append(method)
+                return {"getDefaultZone": "public", "getZones": ["public", "home"],
+                        "getActiveZones": {"home": {}}}[method]
+
+        runner = Mock(side_effect=AssertionError("Unexpected CLI detail query"))
+        for cli in (False, True):
+            with self.subTest(cli=cli):
+                if cli:
+                    replies = {"--state": "running", "--get-default-zone": "public",
+                               "--get-zones": "public home", "--get-active-zones": "home\n  interfaces: eth0"}
+                    runner.side_effect = lambda argv, **unused: fw.CommandResult(0, replies[argv[-1]])
+                result = fw.read_status(privileged=False,
+                                        binaries={"firewall_cmd": "/usr/bin/firewall-cmd"},
+                                        runner=runner, dbus_client=PublicClient(use_gio=False),
+                                        firewalld_cli=cli)
+                self.assertTrue(result["active"])
+                self.assertTrue(result["needsAuth"])
+                self.assertFalse(result["rulesLoaded"])
+                self.assertEqual(result["zone"], "public")
+                self.assertEqual(result["ruleZones"], ["public", "home"])
+                self.assertEqual(result["rules"], [])
+                self.assertEqual(result["permanentRules"], [])
+                self.assertEqual(result["incoming"], "")
+                self.assertEqual(result["outgoing"], "")
+        self.assertEqual(calls, ["getDefaultZone", "getActiveZones", "getZones"])
+
+    def test_activity_never_constructs_a_firewalld_client(self):
+        with patch.object(fw, "FirewalldClient", side_effect=AssertionError("Unexpected bus access")):
+            for kind in ("logs", "connections"):
+                result = fw.read_activity(kind, which=lambda name: "/usr/bin/" + name,
+                                          runner=lambda *args, **kwargs: fw.CommandResult(0, ""))
+                self.assertTrue(result["ok"])
+
+
 FIREWALLD_LIST_ALL_SAMPLE = """\
 FedoraWorkstation (default, active)
   target: default
@@ -624,11 +671,17 @@ class FirewallOptionalZoneTests(unittest.TestCase):
                                            no_new_privs=False, dbus_client=runtime_client("work"))
                 self.assertTrue(result["ok"])
                 if action == "save-permanent":
+                    # Readback after save-permanent is unprivileged: no --list-all-zones
+                    # (avoids a second Polkit prompt), so rules are not loaded.
                     mutation = next(i for i, argv in enumerate(calls) if argv[0] == bins["pkexec"])
                     read_calls = calls[mutation + 1:]
-                else:
-                    self.assertFalse(any(argv[0] == bins["pkexec"] for argv in calls))
-                    read_calls = calls
+                    self.assertNotIn([bins["firewall_cmd"], "--list-all-zones"], read_calls)
+                    self.assertFalse(result["rulesLoaded"])
+                    self.assertFalse(any("--reload" in argv for argv in calls))
+                    self.assertFalse(any(rule["target"] == "8080/tcp" for rule in result["rules"]))
+                    continue
+                self.assertFalse(any(argv[0] == bins["pkexec"] for argv in calls))
+                read_calls = calls
                 self.assertIn([bins["firewall_cmd"], "--list-all-zones"], read_calls)
                 self.assertTrue(result["rulesLoaded"])
                 self.assertFalse(any("--reload" in argv for argv in calls))
@@ -731,7 +784,7 @@ class FirewallParsingTests(unittest.TestCase):
 
 
 class FirewallWorkflowTests(unittest.TestCase):
-    def test_firewalld_lists_active_and_default_zones_rootlessly(self):
+    def test_authorized_firewalld_lists_active_and_default_zone_rules(self):
         cmd = "/usr/bin/firewall-cmd"
         calls = []
 
@@ -752,7 +805,7 @@ class FirewallWorkflowTests(unittest.TestCase):
                 content = "".join('<service name="' + name + '"/>' for name in services)
                 (Path(directory) / (zone + ".xml")).write_text("<zone>" + content + "</zone>", encoding="utf-8")
             status = fw.read_status(
-                binaries={"firewall_cmd": cmd}, runner=runner, firewalld_vendor_dir=directory,
+                privileged=True, binaries={"firewall_cmd": cmd}, runner=runner, firewalld_vendor_dir=directory,
             )
         self.assertTrue(status["rulesLoaded"])
         self.assertEqual(status["zone"], "public")
