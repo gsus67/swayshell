@@ -41,6 +41,8 @@ Item {
             return "";
         if (pendingConfirmation.kind === "zone")
             return I18n.t("firewall.confirm_zone", {zone: pendingConfirmation.zone});
+        if (pendingConfirmation.kind === "toggle" && !pendingConfirmation.allowed)
+            return I18n.t("firewall.confirm_remove", {rule: pendingConfirmation.label});
         if (["port", "service", "toggle"].includes(pendingConfirmation.kind))
             return I18n.t("firewall.confirm_open", {rule: pendingConfirmation.label});
         if (pendingConfirmation.kind === "disable")
@@ -173,7 +175,7 @@ Item {
         else if (action.kind === "service")
             firewall.addService(action.service);
         else if (action.kind === "toggle")
-            firewall.toggleService(action.service);
+            firewall.toggleService(action.service, action.allowed);
     }
 
     component Card: Rectangle {
@@ -948,10 +950,8 @@ Item {
                         switchChecked: modelData.allowed
                         switchInteractive: view.rulesEditable && modelData.editable
                         onSwitchRequested: if (switchInteractive) {
-                            if (modelData.allowed)
-                                view.armConfirmation({kind: "remove", rule: modelData.rule});
-                            else
-                                view.armConfirmation({kind: "toggle", service: modelData.id, label: modelData.label + " " + modelData.port});
+                            view.armConfirmation({kind: "toggle", service: modelData.id,
+                                allowed: !modelData.allowed, label: modelData.label + " " + modelData.port});
                         }
                     }
                 }
