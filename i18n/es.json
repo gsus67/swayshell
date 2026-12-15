@@ -1163,6 +1163,8 @@
   "startmenu.ssh_install_unsupported": "Instala {package} con el gestor de tu sistema y vuelve a intentarlo.",
   "startmenu.ssh_system_unknown": "No se reconoce tu distribución: activa o desactiva el servidor SSH a mano.",
   "firewall.title": "Cortafuegos",
+  "firewall.authorization_required": "Requiere autorización (pulsa Cargar reglas)",
+  "firewall.rules_unavailable": "No se pudieron consultar las reglas.",
   "firewall.loading": "Consultando estado del cortafuegos…",
   "firewall.working": "Aplicando cambios…",
   "firewall.none_short": "Sin cortafuegos detectado",

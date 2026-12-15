@@ -69,6 +69,12 @@ ShellRoot {
             throw new Error("Wrong output: " + output);
         panelHost.entry = {id: moduleId};
     }
+    QtObject {
+        id: firewallWindow
+        property var lastScreen: null
+        property int opens: 0
+        function openOn(screen) { lastScreen = screen; opens++; }
+    }
     QtObject { id: workspaceService; property string focusedOutput: "" }
     QtObject { id: sessionLockScreen; property bool locked: false }
     QtObject {
@@ -85,7 +91,15 @@ ShellRoot {
             const opened = panelHost.entry?.id === "startmenu";
             ipc.toggleStartMenu();
             const closed = !panelHost.isOpen;
+            panelHost.entry = {id: "clock"};
+            workspaceService.focusedOutput = Quickshell.screens[0].name;
+            ipc.open("firewall");
+            const firewallOpened = firewallWindow.opens === 1 && !panelHost.isOpen
+                && firewallWindow.lastScreen === Quickshell.screens[0];
             sessionLockScreen.locked = true;
+            ipc.open("firewall");
+            const firewallLocked = firewallWindow.opens === 1 && !panelHost.isOpen;
+            console.log("FIREWALL_IPC", firewallOpened, firewallLocked);
             ipc.toggleStartMenu();
             console.log("STARTMENU_TOGGLE", opened, closed, panelHost.isOpen);
             Qt.quit();
@@ -105,6 +119,7 @@ ShellRoot {
             )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("STARTMENU_TOGGLE true true false", result.stdout + result.stderr)
+        self.assertIn("FIREWALL_IPC true true", result.stdout + result.stderr)
 
 
 class ProportionTests(unittest.TestCase):

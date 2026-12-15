@@ -1163,6 +1163,8 @@
   "startmenu.ssh_install_unsupported": "Install {package} with your system package manager and try again.",
   "startmenu.ssh_system_unknown": "Your distribution is not recognized: enable or disable the SSH server by hand.",
   "firewall.title": "Firewall",
+  "firewall.authorization_required": "Authorization required (click Load rules)",
+  "firewall.rules_unavailable": "Rules could not be read.",
   "firewall.loading": "Checking firewall status…",
   "firewall.working": "Applying changes…",
   "firewall.none_short": "No firewall detected",
