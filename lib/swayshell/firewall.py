@@ -79,6 +79,7 @@ UFW_FILE_POLICY_MAP = {
 
 COMMON_SERVICES = (
     {"id": "ssh", "label": "SSH", "port": "22/tcp", "firewalld": "ssh", "ufw": "22/tcp"},
+    {"id": "wireguard", "label": "WireGuard", "port": "51820/udp", "firewalld": "wireguard", "ufw": "51820/udp"},
     {"id": "http", "label": "HTTP", "port": "80/tcp", "firewalld": "http", "ufw": "80/tcp"},
     {"id": "https", "label": "HTTPS", "port": "443/tcp", "firewalld": "https", "ufw": "443/tcp"},
     {"id": "dns", "label": "DNS", "port": "53", "firewalld": "dns", "ufw": "53"},
