@@ -1762,13 +1762,23 @@ ShellRoot {
                 for (const arch of [false, true]) {
                     panel.testMaintenance.data = Object.assign({}, originalMaintenance, {aur_supported: arch});
                     const install = panel.pages.install.filter(entry => entry.id !== "add-flathub"
-                        && (entry.id !== "development" || panel.removals.mise));
+                        && (entry.id !== "development" || panel.removals.mise)
+                        && (entry.id !== "tools" || panel.removals.localsend || panel.removals.bitwarden));
                     const remove = panel.pages.remove;
                     root.require(remove.map(entry => entry.id).join(",") === install
                         .map(entry => "remove-" + entry.id.replace(/^install-/, "")).concat("remove-modules").join(","),
                         "Remove ids and order must match Install plus Modules");
                     root.require(remove.slice(0, -1).map(entry => entry.label).join(",") ===
                         install.map(entry => entry.label).join(","), "Remove section labels must match Install");
+                }
+                for (const localsend of [false, true]) {
+                    for (const bitwarden of [false, true]) {
+                        panel.testMaintenance.data = Object.assign({}, originalMaintenance,
+                            {removals: {localsend, bitwarden}});
+                        root.require(panel.pages.remove.some(entry => entry.id === "remove-tools")
+                            === (localsend || bitwarden),
+                            "Remove Tools must be visible only when LocalSend or Bitwarden is installed");
+                    }
                 }
                 panel.testMaintenance.data = Object.assign({}, originalMaintenance, {aur_supported: true, removals: {}});
                 for (const section of panel.pages.remove) {
