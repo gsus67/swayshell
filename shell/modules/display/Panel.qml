@@ -12,27 +12,61 @@ Item {
     readonly property var scales: [1, 1.2, 1.5, 2]
     property var outputs: []
     property var keyboard: null
-    property string error: ""
-    readonly property bool busy: probe.running || writer.running
+    property string readError: ""
+    property string writeError: ""
+    readonly property string error: writeError || readError
+    // Tras escribir, la vista no es fiable hasta la siguiente lectura.
+    property bool stale: false
+    // Lectura pedida mientras otra seguía en curso (podría ser anterior a la escritura).
+    property bool recheck: false
+    // Cambio de modo a la espera de confirmación: {name, mode, previous}.
+    property var pendingMode: null
+    readonly property int revertSeconds: 15
+    property int revertLeft: 0
+    readonly property bool confirmingMode: pendingMode !== null && revertCountdown.running
+    readonly property bool busy: writer.running || stale || pendingMode !== null
 
     implicitWidth: Math.round(Theme.fieldWidth * 1.5) + 2 * Theme.spacing
     implicitHeight: contents.implicitHeight + 2 * Theme.spacing
 
-    function fail(key: string): void {
-        error = key.startsWith("display.error_") ? key : "display.error_swaymsg";
+    function errorKey(key: string): string {
+        return key.startsWith("display.error_") ? key : "display.error_swaymsg";
     }
 
     function refresh(): void {
-        if (!probe.running)
+        if (probe.running)
+            recheck = true;
+        else
             probe.running = true;
     }
 
     function apply(args: var): void {
         if (writer.running)
             return;
-        error = "";
+        writeError = "";
         writer.arguments = args;
         writer.running = true;
+    }
+
+    function changeMode(output: var): void {
+        const mode = nextMode(output);
+        if (busy || mode === "" || output.mode === "" || mode === output.mode)
+            return;
+        pendingMode = {name: output.name, mode: mode, previous: output.mode};
+        apply(["mode", output.name, mode]);
+    }
+
+    function keepMode(): void {
+        revertCountdown.stop();
+        pendingMode = null;
+    }
+
+    function revertMode(): void {
+        const pending = pendingMode;
+        revertCountdown.stop();
+        pendingMode = null;
+        if (pending !== null)
+            apply(["mode", pending.name, pending.previous]);
     }
 
     function nextScale(current: real): string {
@@ -48,6 +82,32 @@ Item {
     }
 
     Component.onCompleted: refresh()
+    // Si el panel se cierra durante la cuenta atrás, el modo anterior se restaura igualmente.
+    Component.onDestruction: {
+        if (pendingMode === null)
+            return;
+        reverter.arguments = ["mode", pendingMode.name, pendingMode.previous];
+        reverter.startDetached();
+    }
+
+    // Detecta pantallas conectadas o retiradas mientras el panel está abierto.
+    Timer {
+        interval: 3000
+        repeat: true
+        running: !panel.busy
+        onTriggered: panel.refresh()
+    }
+
+    Timer {
+        id: revertCountdown
+        interval: 1000
+        repeat: true
+        onTriggered: {
+            panel.revertLeft -= 1;
+            if (panel.revertLeft <= 0)
+                panel.revertMode();
+        }
+    }
 
     ScriptProcess {
         id: probe
@@ -60,9 +120,16 @@ Item {
                     throw new Error(result.error ?? "");
                 panel.outputs = result.outputs;
                 panel.keyboard = result.keyboard;
+                panel.readError = "";
             } catch (failure) {
-                panel.fail(String(failure.message ?? ""));
+                panel.readError = panel.errorKey(String(failure.message ?? ""));
             }
+            if (panel.recheck) {
+                panel.recheck = false;
+                Qt.callLater(panel.refresh);
+                return;
+            }
+            panel.stale = false;
         }
     }
 
@@ -70,15 +137,31 @@ Item {
         id: writer
         script: "modules/display/display_cli.py"
         onExited: code => {
+            let ok = false;
             try {
                 const result = JSON.parse(writer.text);
-                if (code !== 0 || result.ok !== true)
-                    panel.fail(result.error ?? "");
+                ok = code === 0 && result.ok === true;
+                if (!ok)
+                    panel.writeError = panel.errorKey(result.error ?? "");
             } catch (failure) {
-                panel.fail("");
+                panel.writeError = panel.errorKey("");
             }
+            if (panel.pendingMode !== null && !revertCountdown.running) {
+                if (ok) {
+                    panel.revertLeft = panel.revertSeconds;
+                    revertCountdown.start();
+                } else {
+                    panel.pendingMode = null;
+                }
+            }
+            panel.stale = true;
             panel.refresh();
         }
+    }
+
+    ScriptProcess {
+        id: reverter
+        script: "modules/display/display_cli.py"
     }
 
     Column {
@@ -213,8 +296,34 @@ Item {
                     elideLabel: true
                     label: I18n.t("display.mode_value", {mode: entry.modelData.mode})
                     description: I18n.t("display.mode_change", {mode: entry.modelData.mode})
-                    interactive: !panel.busy && entry.modelData.modes.length > 1
-                    onClicked: panel.apply(["mode", entry.modelData.name, panel.nextMode(entry.modelData)])
+                    interactive: !panel.busy && entry.modelData.modes.length > 1 && entry.modelData.mode !== ""
+                    onClicked: panel.changeMode(entry.modelData)
+                }
+
+                Text {
+                    readonly property bool shown: panel.confirmingMode && panel.pendingMode.name === entry.modelData.name
+                    width: parent.width
+                    visible: shown
+                    text: shown ? I18n.t("display.mode_keep", {
+                        mode: panel.pendingMode.mode,
+                        previous: panel.pendingMode.previous,
+                        seconds: panel.revertLeft
+                    }) : ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.text
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                ConfirmationButtons {
+                    anchors.right: parent.right
+                    active: panel.confirmingMode && panel.pendingMode.name === entry.modelData.name
+                    canConfirm: active
+                    onCanceled: panel.revertMode()
+                    onConfirmed: panel.keepMode()
                 }
             }
         }

@@ -132,9 +132,9 @@ class SwayKeysTests(unittest.TestCase):
                   '  *list) printf "%s\\n" "org.example.Other 123" '
                   '"org.mpris.MediaPlayer2.test 123" "org.mpris.MediaPlayer2.other 456" '
                   '"org.mpris.MediaPlayer2.third 789" ;;\n'
-                  '  *get-property*) case " $PLAYING " in\n'
-                  '      *" $3 "*) printf "%s\\n" \'s "Playing"\' ;;\n'
-                  '      *) case "$3" in\n'
+                  '  "--user --timeout=2 get-property "*) case " $PLAYING " in\n'
+                  '      *" $4 "*) printf "%s\\n" \'s "Playing"\' ;;\n'
+                  '      *) case "$4" in\n'
                   '          "$PAUSED") printf "%s\\n" \'s "Paused"\' ;;\n'
                   '          *) printf "%s\\n" \'s "Stopped"\' ;;\n'
                   '        esac ;;\n'
@@ -153,6 +153,7 @@ class SwayKeysTests(unittest.TestCase):
                 self.assertEqual(log.count("busctl <call>\n"), 1)
                 self.assertIn(f"busctl <{expected}>\n", log)
                 self.assertIn(f"busctl <{method}>\n", log)
+                self.assertIn("busctl <--timeout=2>\n", log)
                 for other in ("test", "other", "third"):
                     if f"org.mpris.MediaPlayer2.{other}" != expected:
                         self.assertNotIn(f"org.mpris.MediaPlayer2.{other}>", log)

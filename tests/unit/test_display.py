@@ -109,6 +109,28 @@ class ManifestTests(unittest.TestCase):
             self.assertIn("textFormat: Text.PlainText", text)
         self.assertIn('"display"', (ROOT / "shell/core/PanelHost.qml").read_text())
 
+    def test_mode_change_reverts_unless_confirmed(self):
+        panel = (MODULE_DIR / "Panel.qml").read_text()
+        self.assertIn("readonly property int revertSeconds: 15", panel)
+        self.assertIn("onClicked: panel.changeMode(entry.modelData)", panel)
+        self.assertNotIn('panel.apply(["mode", entry.modelData.name', panel)
+        self.assertIn('apply(["mode", pending.name, pending.previous])', panel)
+        self.assertIn("onCanceled: panel.revertMode()", panel)
+        self.assertIn("onConfirmed: panel.keepMode()", panel)
+        self.assertRegex(panel, r"panel\.revertLeft <= 0\)\s*panel\.revertMode\(\)")
+        # Cerrar el panel durante la cuenta atrás también restaura el modo anterior.
+        self.assertRegex(panel, r"Component\.onDestruction:[^}]*pendingMode\.previous\][^}]*startDetached\(\)")
+        self.assertIn("startDetached", (ROOT / "shell/core/ScriptProcess.qml").read_text())
+        self.assertIn("pendingMode !== null", re.search(r"property bool busy:.*", panel).group(0))
+
+    def test_reads_clear_errors_and_poll_while_open(self):
+        panel = (MODULE_DIR / "Panel.qml").read_text()
+        self.assertIn("readonly property string error: writeError || readError", panel)
+        self.assertRegex(panel, r'panel\.keyboard = result\.keyboard;\s*panel\.readError = "";')
+        self.assertRegex(panel, r"Timer \{\s*interval: 3000\s*repeat: true\s*running: !panel\.busy\s*"
+                                r"onTriggered: panel\.refresh\(\)")
+        self.assertIn("Component.onCompleted: refresh()", panel)
+
 
 class ParserTests(unittest.TestCase):
     def test_outputs_keep_active_valid_entries_with_unique_modes(self):
@@ -184,7 +206,7 @@ class CommandTests(unittest.TestCase):
         sway = FakeSway()
         code, result = run_main(["layout-next"], sway)
         self.assertEqual((code, result), (0, {"ok": True}))
-        self.assertEqual(sway.commands, [[CLI.SWAYMSG, "-r", "input", "type:keyboard",
+        self.assertEqual(sway.commands, [[CLI.SWAYMSG, "-r", "--", "input", "type:keyboard",
                                           "xkb_switch_layout", "next"]])
 
     def test_mode_and_scale_pass_separate_arguments(self):
@@ -192,8 +214,8 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(run_main(["mode", "eDP-1", "1280x720@60Hz"], sway)[0], 0)
         self.assertEqual(run_main(["scale", "HDMI-A-1", "1.5"], sway)[0], 0)
         self.assertEqual(sway.commands, [
-            [CLI.SWAYMSG, "-r", "output", "eDP-1", "mode", "1280x720@60Hz"],
-            [CLI.SWAYMSG, "-r", "output", "HDMI-A-1", "scale", "1.5"],
+            [CLI.SWAYMSG, "-r", "--", "output", "eDP-1", "mode", "1280x720@60Hz"],
+            [CLI.SWAYMSG, "-r", "--", "output", "HDMI-A-1", "scale", "1.5"],
         ])
 
     def test_invalid_arguments_never_reach_sway_commands(self):
@@ -243,7 +265,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(sway.calls, [])
 
     def test_default_executor_is_bounded_and_shell_free(self):
-        done = subprocess.CompletedProcess([], 0, stdout="[]", stderr="")
+        done = subprocess.CompletedProcess([], 0, stdout=b"[]", stderr=None)
         with patch.object(CLI.subprocess, "run", return_value=done) as run:
             self.assertEqual(CLI.default_executor([CLI.SWAYMSG, "-r", "-t", "get_outputs"]), "[]")
         args, kwargs = run.call_args
@@ -251,15 +273,19 @@ class CommandTests(unittest.TestCase):
         self.assertTrue(args[0][0].startswith("/"))
         self.assertEqual(kwargs["timeout"], 5)
         self.assertNotIn("shell", kwargs)
+        self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
         for error in (FileNotFoundError(), subprocess.TimeoutExpired("swaymsg", 5)):
             with patch.object(CLI.subprocess, "run", side_effect=error):
                 with self.assertRaises(CLI.DisplayError) as caught:
                     CLI.default_executor([CLI.SWAYMSG])
                 self.assertEqual(caught.exception.key, "display.error_swaymsg")
-        failed = subprocess.CompletedProcess([], 1, stdout="", stderr="")
-        with patch.object(CLI.subprocess, "run", return_value=failed):
-            with self.assertRaises(CLI.DisplayError):
-                CLI.default_executor([CLI.SWAYMSG])
+        for failed in (subprocess.CompletedProcess([], 1, stdout=b"", stderr=None),
+                       subprocess.CompletedProcess([], 0, stdout=b"\xff", stderr=None),
+                       subprocess.CompletedProcess([], 0, stdout="ñ".encode() * (CLI.MAX_OUTPUT_BYTES // 2 + 1),
+                                                   stderr=None)):
+            with patch.object(CLI.subprocess, "run", return_value=failed):
+                with self.assertRaises(CLI.DisplayError):
+                    CLI.default_executor([CLI.SWAYMSG])
 
     def test_tests_never_run_the_real_swaymsg(self):
         with patch.object(CLI.subprocess, "run", side_effect=AssertionError("swaymsg real")):

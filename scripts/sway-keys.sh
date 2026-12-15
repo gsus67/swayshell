@@ -15,13 +15,13 @@ esac
 if [ -n "$method" ]; then
     command -v busctl >/dev/null 2>&1 || exit 0
     # Prefer the playing player, then a paused one, then the first registered;
-    # service names are passed as one argument.
-    busctl --user --no-pager --no-legend list 2>/dev/null | {
+    # service names are passed as one argument and a stuck player cannot block the key.
+    busctl --user --timeout=2 --no-pager --no-legend list 2>/dev/null | {
         target='' paused='' first=''
         while read -r name rest; do
             case $name in
                 org.mpris.MediaPlayer2.*)
-                    status=$(busctl --user get-property "$name" /org/mpris/MediaPlayer2 \
+                    status=$(busctl --user --timeout=2 get-property "$name" /org/mpris/MediaPlayer2 \
                         org.mpris.MediaPlayer2.Player PlaybackStatus </dev/null 2>/dev/null) || status=
                     case $status in
                         *'"Playing"') target=$name; break ;;
@@ -31,7 +31,7 @@ if [ -n "$method" ]; then
             esac
         done
         target=${target:-${paused:-$first}}
-        [ -z "$target" ] || busctl --user call "$target" /org/mpris/MediaPlayer2 \
+        [ -z "$target" ] || busctl --user --timeout=2 call "$target" /org/mpris/MediaPlayer2 \
             org.mpris.MediaPlayer2.Player "$method" >/dev/null 2>&1 || :
     }
     exit 0
