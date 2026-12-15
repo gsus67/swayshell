@@ -547,6 +547,7 @@ FocusScope {
         maintenance.refresh();
         search.forceActiveFocus();
     }
+    onVisibleChanged: if (visible) panel.apps.refresh()
     onConfirmingChanged: if (!confirming) search.forceActiveFocus()
     onShowingShortcutsChanged: if (showingShortcuts) shortcutPanel.item?.forceActiveFocus()
     Component.onDestruction: if (confirming && power?.armedAction) power.cancel()

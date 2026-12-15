@@ -1862,6 +1862,7 @@ class ExeHandlerTests(unittest.TestCase):
         self.handler = runpy.run_path(str(MODULE / "maintenance.py"))["exe_handler"]
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(Path, "home", return_value=self.home))
+        self.enterContext(patch.dict(os.environ, {"XDG_DATA_HOME": str(self.home / ".local/share")}))
         self.script, self.desktop = self.handler.paths()
         self.env = {"XDG_CONFIG_HOME": str(self.home / ".config"), "XDG_CURRENT_DESKTOP": "sway"}
 
@@ -1901,9 +1902,10 @@ class ExeHandlerTests(unittest.TestCase):
             self.handler.configure(True, self.env, expected=defaults)
             self.assertTrue(self.handler.registered())
             entry = self.desktop.read_text()
-            self.assertIn(f'Exec="{self.script}" %f\n', entry)
+            self.assertIn(f'Exec={self.handler.open_command()} %f\n', entry)
             self.assertIn(f'MimeType={";".join(types)};\n', entry)
             self.assertIn("NoDisplay=true\n", entry)
+            self.assertIn("Terminal=false\n", entry)
             self.assertIn("Name=Ejecutar con Proton\n", entry)
             self.assertEqual(stat.S_IMODE(self.script.stat().st_mode), 0o755)
             self.assertEqual(self.script.read_bytes(), (MODULE / "run-exe.sh").read_bytes())
@@ -1997,6 +1999,19 @@ class ExeLauncherTests(unittest.TestCase):
         argv = os.fsdecode(self.notification.read_bytes()).split("\0")[:-1]
         self.assertEqual(argv[0], "--")
         self.assertIn(r"a\\&amp;&lt;b&gt;.exe (exit 23)", argv[2])
+
+    def test_runner_rejects_relative_paths_symlinked_files_and_symlinked_parents(self):
+        target = self.home / "real.exe"
+        target.touch()
+        link = self.home / "linked.exe"
+        link.symlink_to(target)
+        folder = self.home / "linked-folder"
+        folder.symlink_to(self.home, target_is_directory=True)
+        for value in ("relative.exe", link, folder / target.name, self.home / "missing.msi"):
+            with self.subTest(value=value):
+                self.assertEqual(self.launch(value), 2)
+                self.assertFalse(self.argv.exists())
+                self.assertIn(b"Select an existing .exe or .msi file.", self.notification.read_bytes())
 
     def test_launches_zipapp_when_umu_is_absent_from_path(self):
         original = self.bin / "umu-run"
