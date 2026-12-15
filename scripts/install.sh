@@ -649,11 +649,11 @@ ensure_directory() {
 }
 
 edit_sway() {
-    python3 "$root/scripts/sway-autostart.py" "$@" --keybindings "$config_dir/keybindings.conf"
+    python3 -I "$root/scripts/sway-autostart.py" "$@" --keybindings "$config_dir/keybindings.conf"
 }
 
 edit_login() {
-    python3 "$root/scripts/sway-autostart.py" --login-profile "$@"
+    python3 -I "$root/scripts/sway-autostart.py" --login-profile "$@"
 }
 
 login_profile() {
