@@ -1296,5 +1296,7 @@
   "security.invalid": "Invalid user or session. Refresh settings and select an installed session.",
   "security.failed": "Could not change automatic login. Authorization may have been cancelled, or the configuration is not owned by this shell. Existing files have been preserved.",
   "security.saved": "Setting saved. It applies on the next SDDM login.",
-  "startmenu.disks_restore_failed": "The operation failed and restoration of /etc/fstab could not be confirmed. Check the file and its backup before restarting."
+  "startmenu.disks_restore_failed": "The operation failed and restoration of /etc/fstab could not be confirmed. Check the file and its backup before restarting.",
+  "startmenu.disks_backup_failed": "Could not back up /etc/fstab. The file was not changed.",
+  "install.optional_disks": "Allows listing, mounting and opening disks."
 }

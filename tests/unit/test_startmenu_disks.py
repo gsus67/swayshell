@@ -7,6 +7,7 @@ from pathlib import Path
 import runpy
 import shutil
 import sys
+import subprocess
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -51,7 +52,10 @@ class FakeRunner:
             os.replace(argv[-2], argv[-1])
             return SimpleNamespace(returncode=0)
         if tool == "mkdir":
-            Path(argv[-1]).mkdir(parents=True, exist_ok=True)
+            Path(argv[-1]).mkdir(mode=0o755)
+            return SimpleNamespace(returncode=0)
+        if tool == "rm":
+            Path(argv[-1]).unlink(missing_ok=True)
             return SimpleNamespace(returncode=0)
         if tool == "rmdir":
             try:
@@ -187,6 +191,15 @@ class LsblkTests(unittest.TestCase):
              "mountpoint": "", "size": "4G", "type": "disk", "rm": True},
         ])
 
+    def test_missing_failed_and_invalid_lsblk_produce_no_entries(self):
+        for failure in (FileNotFoundError(), subprocess.TimeoutExpired("lsblk", 5)):
+            with self.subTest(failure=failure):
+                runner = unittest.mock.Mock(side_effect=failure)
+                self.assertEqual(disks.entries(runner=runner), [])
+        for result in (SimpleNamespace(returncode=1, stdout=""),
+                       SimpleNamespace(returncode=0, stdout="invalid json")):
+            self.assertEqual(disks.entries(runner=unittest.mock.Mock(return_value=result)), [])
+
     def test_system_partitions_are_never_actionable(self):
         for row in ({"mountpoint": "/", "fstype": "ext4"}, {"mountpoint": "/boot", "fstype": "ext4"},
                     {"mountpoint": "/boot/efi", "fstype": "vfat"}, {"mountpoint": "/efi", "fstype": "vfat"},
@@ -240,7 +253,7 @@ class EnableTests(DisksLayout):
         self.assertEqual(runner.mounts, [str(self.mount_root / "DATOS")])
         self.assertEqual(runner.calls[0][:4], ["/usr/bin/sudo", "--", "/usr/bin/cp", "--"])
         tools = [call[2].rsplit("/", 1)[-1] for call in runner.calls if call[0] == "/usr/bin/sudo"]
-        self.assertEqual(tools, ["cp", "install", "mv", "mkdir", "mount"])
+        self.assertEqual(tools, ["cp", "install", "mkdir", "mv", "mount"])
         self.assertEqual(runner.calls[-2], ["/usr/bin/findmnt", "--verify", "--tab-file", str(self.fstab)])
 
     def test_enable_refuses_system_partitions_without_touching_anything(self):
@@ -311,7 +324,9 @@ class EnableTests(DisksLayout):
         self.assertEqual(self.backup.read_text(), original)
         self.assertEqual(runner.mounts, [])
         self.assertFalse((self.mount_root / "DATOS").exists())
-        self.assertEqual(runner.calls[-2][:3], ["/usr/bin/sudo", "--", "/usr/bin/cp"])
+        self.assertTrue(any(call[:3] == ["/usr/bin/sudo", "--", "/usr/bin/cp"]
+                            and call[-2] == str(self.backup) for call in runner.calls))
+        self.assertFalse(self.staged.exists())
 
     def test_enable_rolls_back_when_the_mount_fails(self):
         self.fstab.write_text("")
@@ -515,8 +530,17 @@ class StagedVerificationTests(DisksLayout):
 
             with patch("builtins.input", return_value=""), patch("sys.stdout", new_callable=io.StringIO) as out:
                 self.assertEqual(disks.run(disks.MOUNT_AT_BOOT, "1234-ABCD", 1000, 1000,
-                                           rows=[self.row()], runner=run, **self.paths()), 4)
-            self.assertIn(disks.t("startmenu.disks_restore_failed"), out.getvalue())
+                                           rows=[self.row()], runner=run, **self.paths()), 5 if fail_backup else 4)
+            key = "startmenu.disks_backup_failed" if fail_backup else "startmenu.disks_restore_failed"
+            self.assertIn(disks.t(key), out.getvalue())
+            if fail_backup:
+                self.assertEqual(self.fstab.read_text(), "# original\n")
+            else:
+                self.assertEqual(self.backup.read_text(), "# original\n")
+                self.assertIn("UUID=1234-ABCD", self.fstab.read_text())
+            self.assertFalse(self.staged.exists())
+            if fail_backup:
+                self.assertNotIn(disks.t("startmenu.disks_restore_failed"), out.getvalue())
             self.assertNotIn(disks.t("startmenu.disks_rolled_back"), out.getvalue())
 
     def test_both_actions_verify_before_replacing_fstab(self):
@@ -530,6 +554,9 @@ class StagedVerificationTests(DisksLayout):
             verify = runner.calls.index(disks.verify_step(self.staged))
             replace = next(i for i, call in enumerate(runner.calls) if "/usr/bin/mv" in call)
             self.assertLess(verify, replace)
+            if action == disks.MOUNT_AT_BOOT:
+                mkdir = next(i for i, call in enumerate(runner.calls) if disks.MKDIR in call)
+                self.assertLess(mkdir, verify)
 
     def test_invalid_staged_fstab_never_replaces_the_original(self):
         self.fstab.write_text("# original\n")
@@ -539,6 +566,39 @@ class StagedVerificationTests(DisksLayout):
                                        rows=[self.row()], runner=runner, **self.paths()), 1)
         self.assertFalse(any("/usr/bin/mv" in call for call in runner.calls))
         self.assertEqual(self.fstab.read_text(), "# original\n")
+
+    def test_failures_after_backup_clean_staging_and_only_created_directories(self):
+        for action in disks.ACTIONS:
+            for existing_point in (False, True):
+                for failing_tool in (disks.INSTALL, disks.MKDIR, disks.FINDMNT, disks.MV, disks.MOUNT):
+                    if action == disks.REMOVE_AT_BOOT and failing_tool in (disks.MKDIR, disks.MOUNT):
+                        continue
+                    if existing_point and failing_tool == disks.MKDIR:
+                        continue
+                    with self.subTest(action=action, existing=existing_point, failing=failing_tool):
+                        point = self.mount_root / "DATOS"
+                        if existing_point:
+                            point.mkdir(exist_ok=True)
+                        text = "# original\n" if action == disks.MOUNT_AT_BOOT else (
+                            disks.fstab_line("1234-ABCD", str(point), "exfat", 1000, 1000) + "\n")
+                        self.fstab.write_text(text)
+                        runner = FakeRunner()
+
+                        def run(args, **kwargs):
+                            if failing_tool in args:
+                                if failing_tool == disks.INSTALL:
+                                    self.staged.write_text("partial write")
+                                return SimpleNamespace(returncode=1)
+                            return runner(args, **kwargs)
+
+                        with patch("builtins.input", return_value=""):
+                            self.assertEqual(disks.run(action, "1234-ABCD", 1000, 1000,
+                                                       rows=[self.row()], runner=run, **self.paths()), 1)
+                        self.assertEqual(self.fstab.read_text(), text)
+                        self.assertFalse(self.staged.exists())
+                        self.assertEqual(point.exists(), existing_point)
+                        if existing_point:
+                            point.rmdir()
 
     def test_symlink_mountpoint_is_rejected(self):
         self.fstab.write_text("")

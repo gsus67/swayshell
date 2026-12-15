@@ -1296,5 +1296,7 @@
   "security.invalid": "Usuario o sesión no válidos. Recarga los ajustes y elige una sesión instalada.",
   "security.failed": "No se pudo cambiar el inicio automático. Puede haberse cancelado la autorización o la configuración no pertenece a este shell. Se han conservado los archivos existentes.",
   "security.saved": "Ajuste guardado. Se aplicará en el próximo acceso mediante SDDM.",
-  "startmenu.disks_restore_failed": "La operación falló y no se pudo confirmar la restauración de /etc/fstab. Revisa el archivo y su copia antes de reiniciar."
+  "startmenu.disks_restore_failed": "La operación falló y no se pudo confirmar la restauración de /etc/fstab. Revisa el archivo y su copia antes de reiniciar.",
+  "startmenu.disks_backup_failed": "No se pudo crear la copia de /etc/fstab. No se modificó el archivo.",
+  "install.optional_disks": "Permite consultar, montar y abrir discos."
 }

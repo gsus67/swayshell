@@ -1070,6 +1070,8 @@ FocusScope {
                 maintenance.run(entry.disk.enabled ? "unmount-at-boot" : "mount-at-boot", entry.disk.uuid);
             else {
                 diskMessage = "";
+                diskRunner.failureKey = entry.diskAction === "unmount" ? "startmenu.disks_unmount_failed"
+                    : (entry.disk.mountpoint ? "startmenu.disks_open_failed" : "startmenu.disks_mount_failed");
                 diskRunner.arguments = [entry.diskAction, entry.disk.name];
                 diskRunner.running = true;
             }
@@ -1269,10 +1271,11 @@ FocusScope {
 
     ScriptProcess {
         id: diskRunner
+        property string failureKey: "startmenu.disks_open_failed"
         script: "modules/startmenu/disk_actions.py"
         onExited: code => {
-            try { panel.diskMessage = JSON.parse(diskRunner.text).error || (code === 0 ? "" : "startmenu.disks_failed"); }
-            catch (error) { panel.diskMessage = "startmenu.disks_failed"; }
+            try { panel.diskMessage = JSON.parse(diskRunner.text).error || (code === 0 ? "" : diskRunner.failureKey); }
+            catch (error) { panel.diskMessage = diskRunner.failureKey; }
             maintenance.refresh();
         }
     }

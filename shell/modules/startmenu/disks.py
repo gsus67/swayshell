@@ -29,6 +29,7 @@ INSTALL = "/usr/bin/install"
 MV = "/usr/bin/mv"
 MKDIR = "/usr/bin/mkdir"
 RMDIR = "/usr/bin/rmdir"
+RM = "/usr/bin/rm"
 MOUNT = "/usr/bin/mount"
 LSBLK_FIELDS = "NAME,UUID,FSTYPE,LABEL,MOUNTPOINT,SIZE,TYPE,RM"
 
@@ -261,13 +262,14 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
         return 2, None
     line = fstab_line(uuid, str(point), row["fstype"], int(uid), int(gid))
     updated = text if not text or text.endswith("\n") else text + "\n"
+    create = [([SUDO, "--", MKDIR, "-m", "0755", "--", str(point)], None)] if created else []
     return None, {
         "commands": [backup_step(fstab, backup), stage_step(staged, updated + line + "\n"),
-                     (verify_step(staged), None), replace_step(staged, fstab),
-                     ([SUDO, "--", MKDIR, "-m", "0755", "-p", "--", str(point)], None)],
+                     *create, (verify_step(staged), None), replace_step(staged, fstab)],
         "verify": verify_step(fstab),
         "mount": [SUDO, "--", MOUNT, "--", str(point)],
         "restore": [SUDO, "--", CP, "--", str(backup), str(fstab)],
+        "cleanup": [SUDO, "--", RM, "-f", "--", str(staged)],
         "unmountpoint": [SUDO, "--", RMDIR, "--", str(point)],
         "created": created,
         "name": str(point),
@@ -296,6 +298,7 @@ def build_disable(uuid, *, fstab=FSTAB, backup=BACKUP, staged=STAGED):
         "verify": verify_step(fstab),
         "mount": None,
         "restore": [SUDO, "--", CP, "--", str(backup), str(fstab)],
+        "cleanup": [SUDO, "--", RM, "-f", "--", str(staged)],
         "unmountpoint": None,
         "created": False,
         "name": name,
@@ -317,17 +320,23 @@ def run_step(runner, args, data=None):
 def apply(plan, runner):
     """Ejecuta el plan; ante cualquier fallo restaura la copia y quita el punto creado."""
     backed_up = False
+    point_created = False
 
     def rollback():
-        restored = backed_up and succeeded(run_step(runner, plan["restore"]))
-        if plan.get("created"):
-            run_step(runner, plan["unmountpoint"])
-        return 1 if restored else 4
+        if not backed_up:
+            return 5
+        restored = succeeded(run_step(runner, plan["restore"]))
+        cleaned = succeeded(run_step(runner, plan["cleanup"]))
+        if point_created:
+            cleaned = succeeded(run_step(runner, plan["unmountpoint"])) and cleaned
+        return 1 if restored and cleaned else 4
 
     for index, (args, data) in enumerate(plan["commands"]):
         if not succeeded(run_step(runner, args, data)):
             return rollback()
         backed_up = backed_up or index == 0
+        if MKDIR in args and plan.get("created"):
+            point_created = True
     for args in (plan["verify"], plan.get("mount")):
         if args and not succeeded(run_step(runner, args)):
             return rollback()
@@ -361,7 +370,8 @@ def run(action, value, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
     if not confirm("startmenu.terminal_confirm"):
         return None
     result = apply(plan, runner)
-    print(t("startmenu.disks_restore_failed" if result == 4 else "startmenu.disks_rolled_back") if result else
+    print(t({4: "startmenu.disks_restore_failed", 5: "startmenu.disks_backup_failed"}.get(
+        result, "startmenu.disks_rolled_back")) if result else
           t("startmenu.disks_enabled" if action == MOUNT_AT_BOOT else "startmenu.disks_disabled",
             name=plan["name"]))
     return result
