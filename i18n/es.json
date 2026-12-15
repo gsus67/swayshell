@@ -124,6 +124,7 @@
   "display.error_usage": "Petición de pantalla no válida.",
   "display.keyboard": "Teclado",
   "display.mode_change": "Modo {mode} · clic para el siguiente",
+  "display.mode_keep": "¿Mantener el modo {mode}? Se restaurará {previous} en {seconds} s.",
   "display.mode_value": "Modo {mode}",
   "display.next_layout": "Distribución {layout} · siguiente",
   "display.no_keyboard": "No se encontró ningún teclado.",

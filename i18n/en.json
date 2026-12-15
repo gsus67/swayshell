@@ -124,6 +124,7 @@
   "display.error_usage": "Invalid display request.",
   "display.keyboard": "Keyboard",
   "display.mode_change": "Mode {mode} · click for the next one",
+  "display.mode_keep": "Keep mode {mode}? {previous} will be restored in {seconds} s.",
   "display.mode_value": "Mode {mode}",
   "display.next_layout": "Layout {layout} · next",
   "display.no_keyboard": "No keyboard found.",

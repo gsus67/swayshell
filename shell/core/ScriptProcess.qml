@@ -12,6 +12,11 @@ Item {
     readonly property string text: collector.text
     signal exited(int code)
 
+    // Lanza el script sin esperar su salida; sobrevive a la destrucción del módulo.
+    function startDetached(): void {
+        Quickshell.execDetached(process.command);
+    }
+
     Process {
         id: process
         command: ["/usr/bin/python3", "-B", Quickshell.shellPath(root.script), ...root.arguments]
