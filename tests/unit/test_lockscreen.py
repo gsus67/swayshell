@@ -197,12 +197,40 @@ class LockIntegrationTests(unittest.TestCase):
     def test_lock_dependencies_requires_session_for_fallback(self, _, _available):
         self.assertEqual(bg.lock_dependencies(), "wallpaper.lock_session_missing")
 
-    @patch("swayshell.wallpapers.shell_available", return_value=True)
-    @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}" if name != "systemd-run" else None)
-    @patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "/run/user/1000/sway.sock"})
-    def test_lock_dependencies_checks_selected_swaylock_even_when_shell_is_available(self, _, available):
-        self.assertEqual(bg.lock_dependencies(), "wallpaper.lock_session_missing")
-        available.assert_not_called()
+    def test_selected_swaylock_uses_native_lock_when_requirements_are_missing(self):
+        for missing in ("pgrep", "systemd-run", "WAYLAND_DISPLAY", "SWAYSOCK"):
+            environment = {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "/run/user/1000/sway.sock"}
+            environment.pop(missing, None)
+            with self.subTest(missing=missing), \
+                    patch.dict(os.environ, environment, clear=True), \
+                    patch("swayshell.wallpapers.configured_lock_backend", return_value="swaylock"), \
+                    patch("swayshell.wallpapers.executable", side_effect=lambda name: (
+                        None if name == missing else f"/usr/bin/{name}")), \
+                    patch("swayshell.wallpapers.shell_available", return_value=True), \
+                    patch("swayshell.wallpapers.run_command", return_value=True) as run, \
+                    patch("swayshell.wallpapers.confirm_shell_locked", return_value=True) as confirm:
+                self.assertEqual(bg.lock_dependencies(), "")
+                bg.lock_session()
+                run.assert_called_once_with(bg.ipc_lock_command())
+                confirm.assert_called_once_with()
+
+    def test_selected_swaylock_reports_missing_requirements_without_native_lock(self):
+        for missing, error in (("pgrep", "wallpaper.lock_tools_missing"),
+                               ("systemd-run", "wallpaper.lock_session_missing"),
+                               ("WAYLAND_DISPLAY", "wallpaper.lock_session_missing"),
+                               ("SWAYSOCK", "wallpaper.lock_session_missing")):
+            environment = {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "/run/user/1000/sway.sock"}
+            environment.pop(missing, None)
+            with self.subTest(missing=missing), \
+                    patch.dict(os.environ, environment, clear=True), \
+                    patch("swayshell.wallpapers.configured_lock_backend", return_value="swaylock"), \
+                    patch("swayshell.wallpapers.executable", side_effect=lambda name: (
+                        None if name == missing else f"/usr/bin/{name}")), \
+                    patch("swayshell.wallpapers.shell_available", return_value=False), \
+                    patch("swayshell.wallpapers.ipc_lock_command", return_value=None):
+                self.assertEqual(bg.lock_dependencies(), error)
+                with self.assertRaisesRegex(bg.WallpaperError, error):
+                    bg.lock_session()
 
     @patch("swayshell.wallpapers.executable", side_effect=lambda name: "/usr/bin/swayidle" if name == "swayidle" else None)
     def test_swayidle_listener_uses_swayshellctl_lock_without_swaylock(self, _):
