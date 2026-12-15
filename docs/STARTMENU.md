@@ -393,7 +393,7 @@ terminal flotante muestra el comando y pide confirmación antes de ejecutarlo.
   submenú por primera vez, guardándolo en la caché del usuario. El terminal
   ofrece instalar las dependencias que falten y comprueba si la aplicación
   seleccionada está instalada antes de ofrecer eliminarla.
-- **Instalar → Desarrollo → LocalSend** (ya no está suelto en la raíz de
+- **Instalar → Herramientas → LocalSend** (ya no está suelto en la raíz de
   Instalar) abre la ventana
   Flatpak para instalar LocalSend (`org.localsend.localsend_app`) desde Flathub
   y enviar archivos por la red local. Usa el icono de la aplicación instalada
@@ -403,9 +403,16 @@ terminal flotante muestra el comando y pide confirmación antes de ejecutarlo.
   con el comando visible. LocalSend necesita el puerto `53317` TCP/UDP en la red
   local. La entrada, la ventana y el terminal muestran una nota sobre el puerto.
   Puedes gestionar el puerto manualmente desde el acceso a **Sistema → Firewall**
-  en la ventana, cuando está disponible. **Eliminar → Desarrollo → LocalSend** comprueba la
+  en la ventana, cuando está disponible. **Eliminar → Herramientas → LocalSend** comprueba la
   instalación de Flatpak para tu usuario o para el sistema, muestra el comando de
   desinstalación y pide confirmación antes de quitarla.
+- **Instalar → Herramientas → Bitwarden** abre el catálogo Flatpak para
+  `com.bitwarden.desktop` de Flathub. Usa el icono oficial de la aplicación y
+  `https://bitwarden.com/` como sitio oficial. Solo instala al solicitarlo y
+  confirmar el comando en el terminal flotante. **Eliminar → Herramientas →
+  Bitwarden** detecta el ámbito de usuario o sistema y pide confirmación antes
+  de desinstalar. La búsqueda admite Bitwarden, Passwords, Password Manager y
+  Contraseñas. Desarrollo conserva mise y se oculta en Eliminar si no está instalado.
 - **Eliminar → AI** desinstala en el terminal flotante las herramientas CLI de
   IA compatibles instaladas con npm en `~/.local`, mostrando el
   comando completo (`npm uninstall -g --ignore-scripts`) y pidiendo confirmación
@@ -530,8 +537,8 @@ en el JSON. Los favicons monocromos y los glifos, incluido **Actualizar →
 Herramientas**, usan el color de texto del tema. Los iconos a color conservan su
 paleta original. Para las entradas sin icono empaquetado, además de Gaming, AI y Mensajería, se consultan
 solo una vez por grupo: `flathub.org` y `aur.archlinux.org`
-comparten el grupo de Instalar y Eliminar. Desarrollo consulta `mise.jdx.dev`
-y `localsend.org`. Los otros grupos consultan
+comparten el grupo de Instalar y Eliminar. Desarrollo consulta `mise.jdx.dev`. Herramientas comparte los iconos de
+`localsend.org` y `bitwarden.com` entre Instalar y Eliminar. Los otros grupos consultan
 `www.winehq.org` (Compatibilidad) y `www.mesa3d.org` (Controladores).
 
 ## Apariencia de Thunar

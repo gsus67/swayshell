@@ -54,6 +54,8 @@ const maintenanceTitles = {
     "xbox-cloud-gaming": ["startmenu.game_xbox_cloud_gaming"],
     "geforce-now": ["startmenu.game_geforce_now"],
     "heroic": ["startmenu.install", "startmenu.flatpak"],
+    "bitwarden": ["startmenu.install", "startmenu.bitwarden"],
+    "remove-bitwarden": ["startmenu.remove", "startmenu.bitwarden"],
     "localsend": ["startmenu.install", "startmenu.localsend"],
     "roblox": ["startmenu.game_roblox"]
 };

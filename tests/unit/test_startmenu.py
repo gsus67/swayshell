@@ -525,6 +525,7 @@ class DesktopEntryTests(unittest.TestCase):
             "aur": False, "flathub": False, "lutris": False, "thunar": True, "files_launch": True,
             "heroic": {"id": "com.heroicgameslauncher.hgl", "icon": ""},
             "localsend": {"id": "org.localsend.localsend_app", "icon": ""},
+            "bitwarden": {"id": "com.bitwarden.desktop", "icon": ""},
             "roblox": {"id": "org.vinegarhq.Sober", "icon": ""},
             "ai": {"antigravity": "", "claude": "installed", "grok": "", "codex": "", "hermes": "",
                    "chatgpt": "", "opencode": "", "pi": ""},
@@ -644,6 +645,8 @@ class DesktopEntryTests(unittest.TestCase):
             ("heroic", "", "Install · Flatpak", "run-floating"),
             ("localsend", "", "Install · LocalSend", "run-floating"),
             ("remove-localsend", "", "Remove · LocalSend", "run-floating"),
+            ("bitwarden", "", "Install · Bitwarden", "run-floating"),
+            ("remove-bitwarden", "", "Remove · Bitwarden", "run-floating"),
             ("remove-game", "heroic", "Remove · Gaming", "run-floating"),
             ("xbox-cloud-gaming", "", "Xbox Cloud Gaming", "run-floating"),
             ("roblox", "", "Roblox (Sober)", "run-floating"),
@@ -1688,7 +1691,7 @@ ShellRoot {
                     "a stationary pointer stole the selection on reopen");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "install"));
                 root.require(panel.page === "install" && panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,development",
+                    "install-packages,install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,tools,development",
                     "wrong Install subentries");
                 for (const [index, label] of [[1, "Web apps"], [2, "Flatpak"], [3, "Messaging"]]) {
                     const row = root.findButton(panel, label);
@@ -1726,18 +1729,18 @@ ShellRoot {
                     {distribution: "arch", manager: "arch", native_installer: true, aur_supported: true,
                         flatpak: true, flathub: true, aur: true, web_browser: true});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,development",
+                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,tools,development",
                     "Arch with an AUR helper must keep Flatpak");
                 root.require(panel.interactive(panel.menuEntries[2]) && panel.interactive(panel.menuEntries[3]),
                     "Flatpak and AUR must both be usable on Arch when available");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {aur: false});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,development"
+                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,tools,development"
                     && panel.interactive(panel.menuEntries[3]), "AUR must offer setup when its helper is missing");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
                     {native_installer: false, aur_supported: false});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,development",
+                    "install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,tools,development",
                     "systems without a native installer must hide native package and AUR entries");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {native_installer: true});
                 host.press(Qt.Key_Escape);
@@ -1758,13 +1761,24 @@ ShellRoot {
                 const originalMaintenance = panel.maintenanceData;
                 for (const arch of [false, true]) {
                     panel.testMaintenance.data = Object.assign({}, originalMaintenance, {aur_supported: arch});
-                    const install = panel.pages.install.filter(entry => entry.id !== "add-flathub");
+                    const install = panel.pages.install.filter(entry => entry.id !== "add-flathub"
+                        && (entry.id !== "development" || panel.removals.mise)
+                        && (entry.id !== "tools" || panel.removals.localsend || panel.removals.bitwarden));
                     const remove = panel.pages.remove;
                     root.require(remove.map(entry => entry.id).join(",") === install
                         .map(entry => "remove-" + entry.id.replace(/^install-/, "")).concat("remove-modules").join(","),
                         "Remove ids and order must match Install plus Modules");
                     root.require(remove.slice(0, -1).map(entry => entry.label).join(",") ===
                         install.map(entry => entry.label).join(","), "Remove section labels must match Install");
+                }
+                for (const localsend of [false, true]) {
+                    for (const bitwarden of [false, true]) {
+                        panel.testMaintenance.data = Object.assign({}, originalMaintenance,
+                            {removals: {localsend, bitwarden}});
+                        root.require(panel.pages.remove.some(entry => entry.id === "remove-tools")
+                            === (localsend || bitwarden),
+                            "Remove Tools must be visible only when LocalSend or Bitwarden is installed");
+                    }
                 }
                 panel.testMaintenance.data = Object.assign({}, originalMaintenance, {aur_supported: true, removals: {}});
                 for (const section of panel.pages.remove) {
@@ -2072,17 +2086,28 @@ ShellRoot {
             } else if (phase === 86 && host.isOpen && !panel.testMaintenance.loading) {
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {flatpak: true, flathub: true});
                 panel.setPage("install");
-                panel.activate(panel.menuEntries.find(entry => entry.id === "development"));
-                root.require(panel.page === "development" && panel.menuEntries.map(entry => entry.id).join(",")
-                    === "install-mise,localsend", "Development must offer mise and LocalSend");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "tools"));
+                root.require(panel.page === "tools" && panel.menuEntries.map(entry => entry.id).join(",")
+                    === "localsend,bitwarden", "Tools must offer LocalSend and Bitwarden");
                 root.require(!panel.pages.install.some(entry => entry.id === "localsend"),
                     "LocalSend must not appear loose in the Install root");
+                root.require(panel.pages.development.map(entry => entry.id).join(",") === "install-mise",
+                    "Development must keep mise without LocalSend");
+                panel.back();
+                root.require(panel.page === "install" && panel.visibleEntries[root.findButton(panel, "menuList", "objectName").currentIndex]?.id === "tools",
+                    "Back from Tools must select Tools in Install");
+                panel.setPage("tools");
+                const bitwarden = panel.menuEntries.find(entry => entry.id === "bitwarden");
+                root.require(bitwarden?.label === "Bitwarden" && bitwarden.desktopIds[0] === "com.bitwarden.desktop.desktop"
+                    && bitwarden.iconNames[0] === "com.bitwarden.desktop"
+                    && bitwarden.aliases.includes("Bitwarden Passwords Password Manager Contraseñas"),
+                    "Bitwarden must expose its app icon and search keywords");
                 const localsend = panel.menuEntries.find(entry => entry.id === "localsend");
                 root.require(localsend?.label === "LocalSend"
                     && localsend.description === I18n.t("startmenu.localsend_menu_note")
                     && localsend.desktopIds[0] === "org.localsend.localsend_app.desktop"
                     && localsend.iconNames[0] === "org.localsend.localsend_app",
-                    "LocalSend must show its firewall note and app icon in Install → Development");
+                    "LocalSend must show its firewall note and app icon in Install → Tools");
                 panel.activate(localsend);
                 phase = 87;
             } else if (phase === 87 && !host.isOpen) {
@@ -2098,28 +2123,56 @@ ShellRoot {
                 root.require(!catalog.visible && firewall.opened === 2,
                     "LocalSend Firewall link must close the catalog and open Firewall");
                 widget.widget.togglePanel();
+                phase = 880;
+            } else if (phase === 880 && host.isOpen && !panel.testMaintenance.loading) {
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {flatpak: true, flathub: true});
+                panel.setPage("tools");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "bitwarden"));
+                phase = 881;
+            } else if (phase === 881 && !host.isOpen) {
+                root.require(catalog.visible && catalog.flatpak && !catalog.localsend && !catalog.loading
+                    && catalog.entries.length === 1 && catalog.entries[0].name === "Bitwarden"
+                    && catalog.selectedRefs[0] === "com.bitwarden.desktop",
+                    "Bitwarden must open its fixed Flatpak catalog");
+                catalog.install();
+                catalog.visible = false;
+                widget.widget.togglePanel();
                 phase = 88;
             } else if (phase === 88 && host.isOpen && !panel.testMaintenance.loading) {
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {
-                    flatpak: true, flathub: true, removals: Object.assign({}, panel.removals, {localsend: true})
+                    flatpak: true, flathub: true, removals: Object.assign({}, panel.removals, {localsend: true, bitwarden: true, mise: false})
                 });
                 panel.setPage("remove");
+                root.require(!panel.menuEntries.some(entry => entry.id === "remove-development"),
+                    "Remove must hide Development when mise is absent");
                 root.require(!panel.menuEntries.some(entry => entry.id === "remove-localsend"),
                     "LocalSend must not appear loose in the Remove root");
-                panel.activate(panel.menuEntries.find(entry => entry.id === "remove-development"));
+                panel.activate(panel.menuEntries.find(entry => entry.id === "remove-tools"));
+                root.require(panel.pages["remove-tools"].some(entry => entry.id === "remove-bitwarden"
+                    && entry.removalAction === "remove-bitwarden"), "Tools must offer Bitwarden removal");
                 const removeLocalsend = panel.menuEntries.find(entry => entry.id === "remove-localsend");
-                root.require(panel.page === "remove-development" && removeLocalsend?.label === "LocalSend"
+                root.require(panel.page === "remove-tools" && removeLocalsend?.label === "LocalSend"
                     && removeLocalsend.removalAction === "remove-localsend" && panel.interactive(removeLocalsend),
-                    "Remove → Development must offer LocalSend");
+                    "Remove → Tools must offer LocalSend");
                 panel.back();
                 root.require(panel.page === "remove"
                     && panel.visibleEntries[root.findButton(panel, "menuList", "objectName").currentIndex]?.id
-                        === "remove-development",
-                    "Back from Remove → Development must return to Remove with Development selected");
-                panel.activate(panel.menuEntries.find(entry => entry.id === "remove-development"));
+                        === "remove-tools",
+                    "Back from Remove → Tools must return to Remove with Tools selected");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "remove-tools"));
                 panel.activate(panel.menuEntries.find(entry => entry.id === "remove-localsend"));
                 phase = 90;
             } else if (phase === 90 && !host.isOpen) {
+                widget.widget.togglePanel();
+                phase = 900;
+            } else if (phase === 900 && host.isOpen && !panel.testMaintenance.loading) {
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {
+                    removals: Object.assign({}, panel.removals, {bitwarden: true})
+                });
+                panel.setPage("remove-tools");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "remove-bitwarden"));
+                phase = 901;
+            } else if (phase === 901 && !host.isOpen) {
                 widget.widget.togglePanel();
                 phase = 91;
             } else if (phase === 91 && host.isOpen && !panel.testMaintenance.loading) {
