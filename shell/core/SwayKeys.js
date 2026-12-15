@@ -434,14 +434,15 @@ function editedCombo(modifiers, key) {
     return key ? canonicalCombo(modifiers.concat([key]).join("+")) : null;
 }
 
-function typedCombo(text) {
+function typedCombo(text, modifiers = []) {
     const combo = canonicalCombo(String(text).trim().split("+").map(part => part.trim()).join("+"));
     if (combo === null) return null;
-    const key = combo.split("+").pop();
+    const parts = combo.split("+");
+    const key = parts.pop();
     // Return and Escape are reserved by capture, but can be entered by name.
     return /^(?:[a-z0-9]|F(?:[1-9]|[12][0-9]|3[0-5])|Return|Escape)$/.test(key)
         || Object.values(SWAY_QT_KEYS).includes(key)
-        ? combo : null;
+        ? editedCombo(mergeModifiers(modifiers, parts), key) : null;
 }
 
 function restoreOverride(overrides, binding, pair = []) {

@@ -196,6 +196,13 @@ for (const [command, action] of Object.entries(ACTIONS)) {
 }
 assert.equal(keys.typedCombo(' Shift + Super + T '), 'Mod4+Shift+t');
 assert.equal(keys.typedCombo('Super+Return'), 'Mod4+Return');
+assert.equal(keys.typedCombo('q', ['Mod4']), 'Mod4+q');
+assert.equal(keys.typedCombo('Q', ['Mod4', 'Shift']), 'Mod4+Shift+q');
+assert.equal(keys.typedCombo('Super + q', ['Mod4']), 'Mod4+q');
+assert.equal(keys.typedCombo('Super + Shift + Q', ['Mod4', 'Shift']), 'Mod4+Shift+q');
+assert.equal(keys.typedCombo('q', []), 'q');
+assert.equal(keys.typedCombo('Ctrl + F6', ['Mod4']), 'Mod4+Control+F6');
+assert.equal(keys.typedCombo('Super+', ['Shift']), null);
 for (const invalid of ['Super+', 'Hyper+T', 'Super+NotAKey', 'Super+T\nbindsym F2 exec bad', 'Super+T;']) {
     assert.equal(keys.typedCombo(invalid), null, invalid);
 }
@@ -295,7 +302,9 @@ assert.equal(keys.modifierFromQt(0x01000023), 'Mod1');
 // --- Captura robusta: Super suelto→q y Super+q mantenidos dan Mod4+q ---
 assert.equal(keys.modifierFromQt(0x01000053), 'Mod4', 'Qt.Key_Super_L is Super');
 assert.equal(keys.modifierFromQt(0x01000054), 'Mod4', 'Qt.Key_Super_R is Super');
-assert.equal(keys.modifierFromQt(0x01000110), 'Mod1', 'Qt.Key_AltGr is Alt');
+assert.equal(keys.modifierFromQt(0x01000110), null, 'touchpad toggle is not Alt');
+assert.equal(keys.modifierFromQt(0x01001103), null, 'AltGr is not Alt');
+assert.deepEqual(plain(keys.modifiersFromQt(0x40000000 | 0x08000000)), [], 'AltGr does not add Alt');
 assert.equal(keys.modifierFromQt(0x51), null, 'a letter is not a modifier');
 assert.deepEqual(plain(keys.modifiersFromQt(0x10000000)), ['Mod4'], 'Qt.MetaModifier is Super');
 assert.deepEqual(plain(keys.modifiersFromQt(0x04000000 | 0x02000000)), ['Control', 'Shift'], 'flags keep editor order');
