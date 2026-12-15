@@ -104,10 +104,11 @@ y las aplicaciones predeterminadas Mousepad, imv y mpv.
 También ofrece `fuzzel` como lanzador de emergencia opcional (paquete `fuzzel`
 en Fedora y Arch).
 
-El grupo de Thunar ofrece además tres complementos opcionales con la misma
+El grupo de Thunar ofrece además cuatro complementos opcionales con la misma
 confirmación: `tumbler` (miniaturas de las carpetas), `thunar-archive-plugin`
-(comprimir y extraer archivos desde el gestor) y `gvfs-smb` (carpetas de red y
-NAS). Los nombres de paquete coinciden en las dos distribuciones soportadas y
+(comprimir y extraer archivos desde el gestor), `file-roller` (el gestor de
+archivos comprimidos que necesita ese complemento) y `gvfs-smb` (carpetas de red
+y NAS). Los nombres de paquete coinciden en las dos distribuciones soportadas y
 ninguno se instala sin confirmación: solo se añaden a la transacción del grupo
 cuando faltan. La instalación no personaliza Thunar; para añadir la acción
 personalizada «Abrir terminal aquí» basta con crear `~/.config/Thunar/uca.xml`
