@@ -167,7 +167,7 @@ FocusScope {
     }
     readonly property var appearanceParents: ({
         "appearance-bar": "appearance", "appearance-panels": "appearance", "appearance-theme": "appearance",
-        "appearance-fonts": "appearance", style: "appearance-bar", bgmode: "appearance-bar",
+        "appearance-fonts": "appearance", "taskbar-grouping": "appearance-bar", style: "appearance-bar", bgmode: "appearance-bar",
         "panel-bgmode": "appearance-panels", "panel-mode": "appearance-panels",
         themes: "appearance-theme", accents: "appearance-theme",
         "shell-font": "appearance-fonts", "bar-position": "appearance-bar", "menu-position": "appearance-bar"
@@ -182,6 +182,7 @@ FocusScope {
         "panel-bgmode": {key: "panels.background.mode", icon: "background-mode", options: backgroundModes},
         "panel-mode": {key: "panelMode", icon: "nightlight", options: ["auto", "dark", "light"]},
         "shell-font": {key: "font", icon: "font", options: fontOptions(Theme.configuredFont, fontFamilies)},
+        "taskbar-grouping": {key: "taskbarGrouping", icon: "application", options: ["combined", "independent"]},
         "bar-position": {key: "position", icon: "bar-style", options: Resolved.barPositions()},
         "menu-position": {key: "panels.startMenuPosition", icon: "apps", options: ["button", "center"]}
     })
@@ -357,6 +358,7 @@ FocusScope {
             Object.assign(item("tasks", "module.tasks.name", "application", "Taskbar windows pinned apps"), {
                 module: configuration.data?.modules?.find(entry => entry.id === "tasks")
             }),
+            item("taskbar-grouping", "taskbar.grouping", "application", "Taskbar grouping", true),
             item("style", "startmenu.bar_style", "bar-style", "Bar style flat pills", true),
             item("bgmode", "startmenu.background_mode", "background-mode", "Bar transparency glass solid", true),
             item("bar-position", "startmenu.bar_position", "bar-style", "Bar position", true),
@@ -707,6 +709,7 @@ FocusScope {
         return ({style: configuration.data?.barStyleChoice ?? bar?.style ?? "auto", bgmode: bar?.background?.mode ?? "auto",
             "panel-mode": Theme.panelMode, "panel-bgmode": Theme.panelBackgroundMode,
             "shell-font": Theme.configuredFont || "auto",
+            "taskbar-grouping": bar?.taskbarGrouping ?? "combined",
             "bar-position": bar?.position ?? "top",
             "menu-position": configuration.data?.panels?.startMenuPosition ?? "button"})[level] ?? "";
     }

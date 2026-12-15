@@ -50,4 +50,23 @@ assert.equal(model.command(2, 'focus; exec bad'), '');
 for (const bad of ['file:///tmp/icon.svg', 'https://example.invalid/icon', '../icon', '/tmp/icon', '<img>', 'a\nb'])
     assert.deepEqual(clean(model.iconNames(bad)), []);
 assert.deepEqual(clean(model.iconNames('org.example.Editor')), ['org.example.Editor', 'org.example.editor']);
+const combined = clean(model.items(windows, catalog, [pinned.id, editor.id], 'combined'));
+assert.deepEqual(combined.map(item => item.windows.map(window => window.id)), [[], [2, 3], [5]]);
+assert.equal(combined[1].active, true);
+assert.equal(combined[2].urgent, true);
+assert.equal(combined[1].window.id, 2);
+assert.equal(clean(model.items([{id: 9, appId: 'unknown'}, {id: 10, appId: 'unknown'}], [], [], 'combined')).length, 1);
+assert.equal(clean(model.items([{id: 9}, {id: 10}], [], [], 'combined')).length, 2);
+assert.equal(clean(model.items([{id: 9, appId: 'editor'}, {id: 10, appId: 'editor', active: true}], catalog, [], 'combined'))[0].window.id, 10);
+assert.equal(model.moveCommand(2, 3), '[con_id=2] move container to workspace number 3');
+for (const bad of [0, -1, '2', '2; kill', NaN, Infinity, 1.5]) {
+    assert.equal(model.moveCommand(bad, 2), '');
+    if (typeof bad !== 'string') assert.equal(model.moveCommand(2, bad), '');
+}
+assert.equal(model.moveCommand(2, 'Notes'), '[con_id=2] move container to workspace "Notes"');
+assert.equal(model.moveCommand(2, 'Notes "draft"\\archive'),
+    '[con_id=2] move container to workspace "Notes \\"draft\\"\\\\archive"');
+assert.equal(model.moveCommand(2, 'a"; kill; "b'), '[con_id=2] move container to workspace ' + JSON.stringify('a"; kill; "b'));
+for (const bad of ['', 'a\nb', 'a\x00b', 'a'.repeat(129)]) assert.equal(model.moveCommand(2, bad), '');
+assert.equal(JSON.stringify([windows, catalog]), before);
 console.log('taskbar model: ok');

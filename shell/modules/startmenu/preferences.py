@@ -28,12 +28,20 @@ def update(action, app_id="", environment=None):
     environment = os.environ if environment is None else environment
     if action not in {"list", "toggle", "recent"} or action != "list" and not valid_id(app_id):
         raise ValueError("Invalid application preference")
-    root = Path(environment.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    root = Path(environment.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     with absolute_directory(root / "swayshell/startmenu", create=True) as directory:
         try:
             with regular_file(directory, "applications.json") as source:
                 data = clean(json.loads(source.read(65536)))
-        except (FileNotFoundError, ValueError):
+        except FileNotFoundError:
+            legacy = Path(environment.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+            try:
+                with absolute_directory(legacy / "swayshell/startmenu") as old_directory:
+                    with regular_file(old_directory, "applications.json") as source:
+                        data = clean(json.loads(source.read(65536)))
+            except (FileNotFoundError, ValueError):
+                data = clean({})
+        except ValueError:
             data = clean({})
         if action == "toggle":
             data["pinned"] = ([value for value in data["pinned"] if value != app_id]

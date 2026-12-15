@@ -31,12 +31,24 @@ class ResolvedTests(unittest.TestCase):
                 "panels": {"background": {"mode": "auto"}}, "font": "",
                 "bar": {"position": "top", "height": 26, "margin": 4, "look": "swayshell", "style": "islands",
                         "opacity": 1, "panelOpacity": 1, "color": "", "iconSet": "unicode", "iconFont": "",
-                        "dragReorder": True, "panelMode": "dark", "accent": "auto"},
+                        "dragReorder": True, "panelMode": "dark", "accent": "auto", "taskbarGrouping": "combined"},
                 "layout": {"left": [["clock"]], "center-left": [], "center": [],
                            "center-right": [], "right": []},
                 "modules": {"clock": {"id": "clock", "name": "Reloj", "settings": {},
                                       "external": False, "trusted": True,
                                       "widget": "file:///clock/Widget.qml", "panel": ""}}}
+
+    def test_taskbar_grouping_survives_and_defaults(self):
+        value = self.candidate()
+        for mode in ("combined", "independent"):
+            value["bar"]["taskbarGrouping"] = mode
+            self.assertEqual(self.sanitize(value)["bar"]["taskbarGrouping"], mode)
+            self.assertEqual(self.sanitize(value, "layoutState")["bar"]["taskbarGrouping"], mode)
+        for invalid in (None, "invalid", True, []):
+            value["bar"]["taskbarGrouping"] = invalid
+            self.assertEqual(self.sanitize(value)["bar"]["taskbarGrouping"], "combined")
+        del value["bar"]["taskbarGrouping"]
+        self.assertEqual(self.sanitize(value)["bar"]["taskbarGrouping"], "combined")
 
     def test_valid_runtime_survives(self):
         value = self.candidate()

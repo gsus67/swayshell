@@ -1,4 +1,6 @@
 // Sway snapshots use container IDs, including floating and XWayland windows.
+var TREE_OUTPUT_LIMIT = 4 * 1024 * 1024;
+
 function windows(tree) {
     if (tree?.type !== "root") return null;
     const result = [];
@@ -29,18 +31,43 @@ function application(window, catalog) {
     return matches.length === 1 ? matches[0] : null;
 }
 
-// A pin occupies its first window's slot; further windows retain separate buttons.
-function items(values, catalog, pinnedIds) {
-    const remaining = values.map(window => ({window, application: application(window, catalog)}));
+// Pins keep a stable leading slot in either presentation.
+function items(values, catalog, pinnedIds, grouping = "independent") {
     const result = [];
+    const groups = new Map();
     for (const id of new Set(pinnedIds)) {
         const app = catalog.find(entry => entry.id === id);
         if (!app) continue;
-        const index = remaining.findIndex(item => item.application?.id === id);
-        const item = index < 0 ? {application: app, window: null} : remaining.splice(index, 1)[0];
-        result.push(Object.assign({pinned: true}, item));
+        const item = {application: app, window: null, windows: [], pinned: true};
+        result.push(item);
+        groups.set("app:" + id, item);
     }
-    return result.concat(remaining.map(item => Object.assign({pinned: pinnedIds.includes(item.application?.id)}, item)));
+    for (const window of values) {
+        const app = application(window, catalog);
+        const key = app ? "app:" + app.id : window.appId ? "id:" + window.appId.toLowerCase() : "window:" + window.id;
+        let item = groups.get(key);
+        if (!item || (grouping !== "combined" && item.windows.length)) {
+            item = {application: app, window: null, windows: [], pinned: pinnedIds.includes(app?.id)};
+            result.push(item);
+            groups.set(key, item);
+        }
+        item.windows.push(window);
+        if (!item.window || window.active) item.window = window;
+    }
+    return result.map(item => Object.assign(item, {
+        active: item.windows.some(window => window.active),
+        urgent: item.windows.some(window => window.urgent)
+    }));
+}
+
+function moveCommand(id, workspace) {
+    if (!Number.isSafeInteger(id) || id <= 0) return "";
+    if (Number.isSafeInteger(workspace) && workspace > 0)
+        return "[con_id=" + id + "] move container to workspace number " + workspace;
+    if (typeof workspace === "string" && workspace.length > 0 && workspace.length <= 128
+            && !/[\x00-\x1f\x7f-\x9f]/.test(workspace))
+        return "[con_id=" + id + "] move container to workspace " + JSON.stringify(workspace);
+    return "";
 }
 
 function command(id, action) {

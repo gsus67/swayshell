@@ -4,6 +4,13 @@ Resumen de las etiquetas locales v0.1.8–v0.1.14 y del código correspondiente.
 Las mejoras reducen riesgos concretos; sus límites se describen en el
 [modelo de amenazas](docs/MODELO-AMENAZAS.md).
 
+## Sin publicar
+
+- Los anclajes y recientes de Inicio y la barra de tareas se guardan en
+  `${XDG_CONFIG_HOME:-~/.config}/swayshell/startmenu/applications.json`.
+  Se conserva la lectura de la ruta anterior bajo `${XDG_STATE_HOME:-~/.local/state}`;
+  la siguiente modificación los guarda en la nueva ubicación.
+
 ## v0.1.14
 
 - La instalación del paquete descargado comprueba su firma y detiene el flujo

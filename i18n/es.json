@@ -4,8 +4,6 @@
   "install.destination_outside_home": "Destino fuera de HOME: {path} -> {resolved}",
   "install.destination_resolved": "Destino: {path} -> {resolved}",
   "module.tasks.name": "Barra de tareas",
-  "taskbar.pin_hint": "Clic central: cerrar · Clic derecho: anclar",
-  "taskbar.unpin_hint": "Clic central: cerrar · Clic derecho: desanclar",
   "module.settings.name": "Ajustes",
   "module.about.name": "Acerca de",
   "about.open": "Acerca de · clic para abrir",
@@ -1250,5 +1248,15 @@
   "polkit.authenticate": "Autenticar",
   "polkit.failed": "Contraseña incorrecta. Vuelve a intentarlo.",
   "polkit.authenticating": "Autenticando…",
-  "polkit.agent_already_registered": "No se pudo registrar el agente de polkit. Si la sesión ya tiene otro agente, se conserva el existente."
+  "polkit.agent_already_registered": "No se pudo registrar el agente de polkit. Si la sesión ya tiene otro agente, se conserva el existente.",
+  "taskbar.menu_hint": "Clic central: cerrar · Clic derecho: menú",
+  "taskbar.open": "Abrir",
+  "taskbar.close": "Cerrar ventana",
+  "taskbar.close_all": "Cerrar todas las ventanas",
+  "taskbar.move": "Mover al espacio de trabajo",
+  "taskbar.activate": "Activar ventana",
+  "taskbar.grouping": "Agrupar ventanas de la barra",
+  "startmenu.opt_combined": "Combinado",
+  "startmenu.opt_independent": "Independiente",
+  "config.taskbar_grouping": "bar.taskbarGrouping debe ser combined o independent"
 }
