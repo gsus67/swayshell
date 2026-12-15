@@ -49,7 +49,7 @@ Item {
             return Boolean(firewall && firewall.backend === "firewalld" && firewall.active
                 && firewall.canSavePermanent !== false);
         if (pendingConfirmation.kind === "disable")
-            return Boolean(firewall && firewall.active);
+            return Boolean(firewall && firewall.active && firewall.canSetEnabled !== false);
         if (pendingConfirmation.kind === "policy")
             return Boolean(firewall && firewall.backend === "ufw");
         if (pendingConfirmation.kind === "zone")
@@ -417,7 +417,7 @@ Item {
                         detail: view.firewall && view.firewall.active ? I18n.t("firewall.badge_active") : I18n.t("firewall.badge_inactive")
                         switchVisible: true
                         switchChecked: Boolean(view.firewall && view.firewall.active)
-                        switchInteractive: view.readyToMutate
+                        switchInteractive: view.readyToMutate && view.firewall.canSetEnabled !== false
                         onSwitchRequested: if (statusToggle.switchInteractive) {
                             if (view.firewall.active)
                                 view.armConfirmation({kind: "disable"});
@@ -871,9 +871,9 @@ Item {
                             objectName: "firewallActivate"
                             visible: Boolean(view.firewall && !view.firewall.active && view.firewall.canMutate && !view.firewall.loading)
                             label: I18n.t("firewall.activate")
-                            interactive: view.readyToMutate
+                            interactive: view.readyToMutate && view.firewall.canSetEnabled !== false
                             highlighted: interactive
-                            onClicked: if (interactive) view.firewall.setEnabled(true)
+                            onClicked: if (interactive && view.firewall.canSetEnabled !== false) view.firewall.setEnabled(true)
                         }
 
                         Column {

@@ -1,8 +1,8 @@
 """Firewall backend detection, strict validation, argv construction and output parsing.
 
 Supports firewalld (firewall-cmd) and ufw without invoking a shell or storing credentials.
-Read operations avoid root privileges whenever possible; state-changing operations use
-pkexec with strictly validated argument lists.
+Read operations avoid root privileges whenever possible. Firewalld runtime, zone and
+service state writes use D-Bus/Polkit; other writes use validated pkexec arguments.
 """
 
 from dataclasses import dataclass
@@ -301,23 +301,12 @@ def argv_set_enabled(backend, enabled, *, binaries):
     if not isinstance(enabled, bool):
         raise FirewallError("firewall.action_invalid")
     pkexec = _require_binary(binaries, "pkexec", "firewall.pkexec_missing")
-    if backend == "firewalld":
-        systemctl = _require_binary(binaries, "systemctl")
-        verb = "enable" if enabled else "disable"
-        return [pkexec, systemctl, verb, "--now", "firewalld.service"]
     if backend == "ufw":
         ufw = _require_binary(binaries, "ufw")
         if enabled:
             return [pkexec, ufw, "--force", "enable"]
         return [pkexec, ufw, "disable"]
     raise FirewallError("firewall.backend_unsupported")
-
-
-def argv_set_zone(zone, *, binaries):
-    validated = validate_zone(zone)
-    pkexec = _require_binary(binaries, "pkexec", "firewall.pkexec_missing")
-    firewall_cmd = _require_binary(binaries, "firewall_cmd")
-    return [pkexec, firewall_cmd, "".join(("--set-default-zone=", validated))]
 
 
 def argv_set_policy(direction, policy, *, binaries):
@@ -1000,7 +989,8 @@ def _base_payload(backend, binaries, exists=available):
         "rulesLoaded": False,
         "needsAuth": False,
         "canMutate": backend == "firewalld" or bool(binaries.get("pkexec")),
-        "canSetZone": backend == "firewalld" and bool(binaries.get("pkexec")),
+        "canSetZone": backend == "firewalld",
+        "canSetEnabled": backend == "firewalld" or bool(binaries.get("pkexec")),
         "canSavePermanent": backend == "firewalld" and bool(binaries.get("pkexec")),
         "commonServices": public_common_services(),
         "installHint": suggest_install_command(exists) if backend == "none" else "",
@@ -1246,6 +1236,7 @@ def read_status(
     firewalld_vendor_dir=FIREWALLD_VENDOR_DIR,
     dbus_client=None,
     firewalld_zone="",
+    firewalld_cli=False,
 ):
     if firewalld_zone:
         validate_zone(firewalld_zone)
@@ -1256,7 +1247,10 @@ def read_status(
         return payload
 
     if backend == "firewalld":
-        payload = _read_firewalld(payload, bins, runner, privileged, no_new_privs, firewalld_vendor_dir, dbus_client, firewalld_zone)
+        if firewalld_cli:
+            payload = _read_firewalld_cmd(payload, bins, runner, False, no_new_privs, firewalld_vendor_dir)
+        else:
+            payload = _read_firewalld(payload, bins, runner, privileged, no_new_privs, firewalld_vendor_dir, dbus_client, firewalld_zone)
         return _read_permanent(payload, bins, runner, firewalld_vendor_dir)
 
     # backend == "ufw"
@@ -1413,6 +1407,46 @@ def perform_action(
         payload["messageKey"] = "firewall.backend_unsupported"
         return payload
 
+    if backend == "firewalld" and action in {"set-zone", "set-enabled"}:
+        client = dbus_client or FirewalldClient(runner=runner)
+        error_key = ""
+        detail = ""
+        try:
+            if action == "set-zone" and len(args) == 1:
+                client.set_default_zone(validate_zone(args[0]))
+            elif action == "set-enabled" and len(args) == 1 and args[0] in {"on", "off"}:
+                client.set_enabled(args[0] == "on")
+            else:
+                raise FirewallError("firewall.action_invalid")
+        except FirewallError as error:
+            error_key = str(error)
+        except FirewalldDBusError as error:
+            error_key = {
+                "denied": "firewall.auth_failed",
+                "cancelled": "firewall.auth_cancelled",
+                "unavailable": "firewall.unavailable",
+            }.get(error.kind, "firewall.change_uncertain")
+            detail = str(error)
+        # Even an ambiguous result is read back, never retried via pkexec.
+        state = read_status(
+            privileged=False, binaries=bins, runner=runner, exists=exists,
+            ufw_conf_path=ufw_conf_path, ufw_default_path=ufw_default_path,
+            no_new_privs=no_new_privs, dbus_client=client,
+            # gdbus reads may auto-activate a stopped daemon. CLI status does not.
+            firewalld_cli=action == "set-enabled",
+        )
+        if error_key:
+            state.update(ok=False, messageKey=error_key, detail=detail)
+        elif (not state["ok"] or not state["rulesLoaded"]
+              or (action == "set-zone" and state["zone"] != args[0])
+              or (action == "set-enabled" and state["active"] != (args[0] == "on"))):
+            # systemd returns a queued job; acceptance alone is not success.
+            state.update(ok=False, messageKey="firewall.change_uncertain")
+        else:
+            state["messageKey"] = ("firewall.zone_saved" if action == "set-zone" else
+                                   "firewall.enabled_saved" if args[0] == "on" else "firewall.disabled_saved")
+        return state
+
     if backend == "firewalld" and action in {"add-port", "remove-port", "add-service", "remove-service"}:
         client = dbus_client or FirewalldClient(runner=runner)
 
@@ -1446,9 +1480,6 @@ def perform_action(
         if action == "set-enabled" and len(args) == 1 and args[0] in {"on", "off"}:
             cmd = argv_set_enabled(backend, args[0] == "on", binaries=bins)
             success_key = "firewall.enabled_saved" if args[0] == "on" else "firewall.disabled_saved"
-        elif action == "set-zone" and len(args) == 1 and backend == "firewalld":
-            cmd = argv_set_zone(args[0], binaries=bins)
-            success_key = "firewall.zone_saved"
         elif action == "set-policy" and len(args) == 2 and backend == "ufw":
             cmd = argv_set_policy(args[0], args[1], binaries=bins)
             success_key = "firewall.policy_saved"
