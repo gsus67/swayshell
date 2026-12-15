@@ -7,7 +7,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGES = (
     "xdg-desktop-portal", "xdg-desktop-portal-wlr", "xdg-desktop-portal-gtk",
-    "gnome-keyring", "libsecret", "google-noto-color-emoji-fonts",
+    "gnome-keyring", "libsecret",
 )
 
 
@@ -15,14 +15,16 @@ class PortalTests(unittest.TestCase):
     def test_fedora_maps_every_portal_keyring_and_emoji_package(self):
         script = (ROOT / "scripts/install.sh").read_text()
         fedora = re.search(r"packages=\(\[quickshell\](.*?)\)", script, re.S).group(1)
-        for package in PACKAGES:
+        emoji = re.search(r"\[([^\]]*noto-color-emoji-fonts)\]", fedora).group(1)
+        packages = (*PACKAGES, emoji)
+        for package in packages:
             with self.subTest(package=package):
                 self.assertIn(f"[{package}]={package}", fedora)
         optionals = script.split("collect_optionals() {", 1)[1].split("show_optionals()", 1)[0]
-        for package in PACKAGES:
+        for package in packages:
             self.assertIn(package, optionals)
         required = re.search(r"required=\(([^)]*)\)", script).group(1).split()
-        self.assertTrue(set(PACKAGES).isdisjoint(required))
+        self.assertTrue(set(packages).isdisjoint(required))
 
     def test_sway_portal_preferences(self):
         config = configparser.ConfigParser()

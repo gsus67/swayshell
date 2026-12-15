@@ -2,7 +2,7 @@
 
 El instalador ofrece como opcionales `xdg-desktop-portal`,
 `xdg-desktop-portal-wlr`, `xdg-desktop-portal-gtk`, `gnome-keyring`,
-`libsecret` y `google-noto-color-emoji-fonts`. Usa el flujo habitual de
+`libsecret` y la fuente de emoji de Noto en color. Usa el flujo habitual de
 confirmación y terminal flotante; un paquete opcional ausente no bloquea
 la instalación.
 
