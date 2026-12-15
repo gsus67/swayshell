@@ -1,15 +1,17 @@
 import json
 import os
+import runpy
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
-from swayshell.config import validate_config
+from swayshell.config import ConfigError, change_appearance, validate_config
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
 
@@ -17,6 +19,63 @@ QS = shutil.which("quickshell") or shutil.which("qs")
 
 
 class TaskbarTests(unittest.TestCase):
+    def test_new_window_uses_desktop_action_or_default_launch(self):
+        launcher = runpy.run_path(str(ROOT / "shell/modules/startmenu/launch.py"))
+        from gi.repository import GioUnix
+
+        app = Mock()
+        with patch.object(GioUnix.DesktopAppInfo, "new_from_filename", return_value=app):
+            app.list_actions.return_value = ["new-window"]
+            self.assertEqual(launcher["new_window"]("/apps/editor.desktop"), 0)
+            app.launch_action.assert_called_once_with("new-window", None)
+            app.launch.assert_not_called()
+            app.list_actions.return_value = []
+            self.assertEqual(launcher["new_window"]("/apps/editor.desktop"), 0)
+            app.launch.assert_called_once_with([], None)
+        self.assertEqual(launcher["new_window"]("../editor.desktop"), 1)
+        command = launcher["launch_command"]("/apps/editor.desktop", None, {}, True)
+        self.assertEqual(command[-2:], ["/apps/editor.desktop", "--window-action"])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_combined_window_menu_and_live_grouping(self):
+        data = self.probe(GROUP_PROBE)
+        self.assertTrue(all(data.values()), data)
+
+    def test_javascript_model(self):
+        result = subprocess.run([shutil.which("node"), str(ROOT / "tests/unit/taskbar.test.js")],
+                                text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_grouping_configuration(self):
+        self.assertEqual(validate_config({})["bar"]["taskbarGrouping"], "combined")
+        for mode in ("combined", "independent"):
+            config = validate_config(change_appearance({}, [("taskbarGrouping", mode)]))
+            self.assertEqual(config["bar"]["taskbarGrouping"], mode)
+        for value in ("invalid", None, [], True):
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                validate_config({"bar": {"taskbarGrouping": value}})
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                change_appearance({}, [("taskbarGrouping", value)])
+
+    def test_pins_persist_in_private_configuration_and_migrate(self):
+        sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
+        update = runpy.run_path(str(ROOT / "shell/modules/startmenu/preferences.py"))["update"]
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            env = {"XDG_CONFIG_HOME": str(base / "config"), "XDG_STATE_HOME": str(base / "state")}
+            legacy = base / "state/swayshell/startmenu"
+            legacy.mkdir(parents=True)
+            (legacy / "applications.json").write_text('{"pinned":["old.desktop"]}')
+            self.assertEqual(update("list", environment=env)["pinned"], ["old.desktop"])
+            update("toggle", "viewer.desktop", env)
+            saved = base / "config/swayshell/startmenu/applications.json"
+            self.assertEqual(json.loads(saved.read_text())["pinned"], ["old.desktop", "viewer.desktop"])
+            self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(saved.parent.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(update("list", environment=env)["pinned"], ["old.desktop", "viewer.desktop"])
+            update("toggle", "viewer.desktop", env)
+            self.assertEqual(update("list", environment=env)["pinned"], ["old.desktop"])
+
     def test_optional_module_preserves_default_layout(self):
         modules, errors = discover(ROOT / "shell/modules", official_roots=(ROOT / "shell/modules",))
         self.assertEqual(errors, {})
@@ -35,9 +94,11 @@ class TaskbarTests(unittest.TestCase):
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_widget_actions_indicators_scroll_and_service_load(self):
         data = self.probe(PROBE)
-        self.assertEqual(data["actions"], [2, "viewer.desktop"])
+        self.assertEqual(data["actions"], [2, "viewer.desktop", "open:viewer.desktop"])
         self.assertEqual(data["closed"], [2])
         self.assertEqual(data["pinned"], ["viewer.desktop"])
+        self.assertTrue(data["menu"])
+        self.assertTrue(data["menuSuppressed"])
         self.assertTrue(data["active"])
         self.assertTrue(data["urgent"])
         self.assertTrue(data["plain"])
@@ -48,7 +109,7 @@ class TaskbarTests(unittest.TestCase):
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_start_menu_and_taskbar_share_pin_changes(self):
-        self.assertEqual(self.probe(PREFERENCES_PROBE), {"synced": True})
+        self.assertEqual(self.probe(PREFERENCES_PROBE), {"synced": True, "groupingSetting": True})
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_launch_results_are_scoped_to_menu_across_hot_toggle(self):
@@ -76,8 +137,11 @@ class TaskbarTests(unittest.TestCase):
                        XDG_CACHE_HOME=directory, XDG_CONFIG_HOME=directory, XDG_STATE_HOME=directory)
             for name in ("WAYLAND_DISPLAY", "SWAYSOCK", "I3SOCK"):
                 env.pop(name, None)
-            result = subprocess.run([QS, "-p", str(shell / "shell.qml"), "--no-color"],
-                                    env=env, text=True, capture_output=True, timeout=15)
+            try:
+                result = subprocess.run([QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                                        env=env, text=True, capture_output=True, timeout=15)
+            except subprocess.TimeoutExpired as error:
+                self.fail(f"Probe timed out: {error.stdout!r} {error.stderr!r}")
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
         for error in ("ReferenceError", "TypeError", "Binding loop", "Error:"):
@@ -109,6 +173,9 @@ ShellRoot {
             {application: {id: "viewer.desktop", name: "Viewer"}, window: null, pinned: true},
             {window: {id: 3, title: "Other"}, pinned: false}
         ]
+        property var workspaces: [{number: 2, name: "Second"}]
+        function open(item) { root.actions = root.actions.concat(["open:" + item.application.id]); }
+        function move(item, number) {}
         function icon(item) { return ""; }
         function activate(item) { root.actions = root.actions.concat([item.window?.id ?? item.application.id]); }
         function close(item) { root.closed = root.closed.concat([item.window.id]); }
@@ -142,19 +209,24 @@ ShellRoot {
             second.clicked();
             mouse.mouseClick(first, first.width / 2, first.height / 2, Qt.MiddleButton);
             mouse.mouseClick(second, second.width / 2, second.height / 2, Qt.RightButton);
+            const menu = widget.contextMenu;
+            const menuVisible = menu.visible && root.pinned.length === 0;
+            menu.itemAt(0).triggered();
+            menu.itemAt(1).triggered();
+            menu.close();
             widget.suppressClick = true;
             first.clicked();
             mouse.mouseClick(first, first.width / 2, first.height / 2, Qt.MiddleButton);
             mouse.mouseClick(second, second.width / 2, second.height / 2, Qt.RightButton);
             const indicator = find(first, "taskbarIndicator");
-            const result = {actions: root.actions, closed: root.closed, pinned: root.pinned, active: first.highlighted,
+            const result = {menu: menuVisible, menuSuppressed: !menu.visible, actions: root.actions, closed: root.closed, pinned: root.pinned, active: first.highlighted,
                 urgent: first.urgent && indicator.color.toString() === Theme.warning.toString(),
                 plain: first.description === "<b>Notes</b>" && tooltip.contentItem.text === first.description
                     && tooltip.contentItem.textFormat === Text.PlainText,
-                scroll: widget.children[1].contentWidth > widget.width};
+                scroll: find(widget, "taskbarViewport").contentWidth > widget.width};
             widget.vertical = true;
             result.vertical = widget.height === 2 * Theme.controlHeight
-                && widget.children[1].contentHeight > widget.height;
+                && find(widget, "taskbarViewport").contentHeight > widget.height;
             actual.applications.entries = [{id: "editor.desktop", name: "Editor"}];
             actual.values = [{id: 2, appId: "editor"}];
             result.serviceItems = actual.items.length;
@@ -175,11 +247,17 @@ import "modules/startmenu" as Start
 ShellRoot {
     id: root
     property int phase: 0
+    property var saved: []
+    QtObject {
+        id: appearance
+        property bool busy: false
+        function save(key, value) { root.saved = [key, value]; }
+    }
     property var entry: ({id: "editor.desktop", name: "Editor", keywords: [], generic: "", path: "/unused"})
     TaskbarService { id: taskbar }
     Start.Panel {
         id: panel
-        settings: ({}); screen: ({width: 800, height: 700}); services: ({taskbar})
+        settings: ({}); screen: ({width: 800, height: 700}); services: ({taskbar, appearance})
     }
     Timer {
         interval: 100; running: true; repeat: true
@@ -194,7 +272,12 @@ ShellRoot {
                 root.phase = 2;
             } else if (root.phase === 2 && !taskbar.items.length && !panel.elevenPinned.length
                     && panel.applications === taskbar.applications) {
-                console.log('TASKBAR {"synced":true}');
+                panel.saveChoice("taskbar-grouping", {id: "independent"});
+                const groupingSetting = panel.pages["appearance-bar"].some(entry => entry.id === "taskbar-grouping")
+                    && panel.choices["taskbar-grouping"].options.join(",") === "combined,independent"
+                    && panel.appearanceParents["taskbar-grouping"] === "appearance-bar"
+                    && JSON.stringify(root.saved) === JSON.stringify(["taskbarGrouping", "independent"]);
+                console.log("TASKBAR " + JSON.stringify({synced: true, groupingSetting}));
                 Qt.quit();
             }
         }
@@ -281,6 +364,72 @@ ShellRoot {
     Timer {
         interval: 10000; running: true
         onTriggered: { console.error("Launch probe timed out at phase " + root.phase); Qt.quit(); }
+    }
+}
+"""
+
+
+GROUP_PROBE = """
+import QtQuick
+import QtQuick.Controls.Basic
+import Quickshell
+import qs.core
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var closed: []
+    property var moved: []
+    property var activated: []
+    TaskbarService { id: actual }
+    QtObject {
+        id: mock
+        property var workspaces: [{number: 2, name: "<b>Second</b>"}]
+        function close(item) { root.closed = item.windows.map(window => window.id); }
+        function move(item, number) { root.moved = [number, ...item.windows.map(window => window.id)]; }
+        function activate(item) { root.activated = [item.window.id]; }
+        function open(item) {}
+        function togglePinned(item) {}
+    }
+    Window {
+        visible: true; width: 600; height: 26
+        Taskbar.ContextMenu { id: menu; taskbar: mock }
+    }
+    Timer {
+        interval: 200; running: true
+        onTriggered: {
+            actual.applications.entries = [{id: "editor.desktop", name: "Editor", icon: "editor"},
+                {id: "viewer.desktop", name: "Viewer"}];
+            actual.applications.preferences = {pinned: ["viewer.desktop", "editor.desktop"]};
+            actual.values = [{id: 2, appId: "editor", title: "<b>Notes</b>", active: true},
+                {id: 3, appId: "editor", title: "Other", urgent: true}];
+            const combined = actual.items.length === 2 && actual.items[1].windows.length === 2
+                && actual.items[1].active && actual.items[1].urgent && !actual.items[0].window;
+            menu.entry = actual.items[1];
+            menu.popup();
+            const popup = menu.popupType === Popup.Window && menu.height > 26;
+            const submenu = menu.itemAt(4).subMenu;
+            const grouped = menu.count === 6 && menu.itemAt(3).text === I18n.t("taskbar.close_all");
+            const plain = menu.itemAt(4).contentItem.textFormat === Text.PlainText
+                && menu.itemAt(4).text === "<b>Notes</b>";
+            submenu.itemAt(0).triggered();
+            submenu.itemAt(1).subMenu.itemAt(0).triggered();
+            const singleMove = JSON.stringify(root.moved) === JSON.stringify(["<b>Second</b>", 2]);
+            submenu.itemAt(2).triggered();
+            const single = JSON.stringify(root.closed) === "[2]" && root.activated[0] === 2;
+            menu.itemAt(2).subMenu.itemAt(0).triggered();
+            menu.itemAt(3).triggered();
+            const multiple = JSON.stringify(root.closed) === "[2,3]"
+                && JSON.stringify(root.moved) === JSON.stringify(["<b>Second</b>", 2, 3]);
+            menu.close();
+            menu.entry = actual.items[0];
+            const pinned = menu.count === 4 && menu.itemAt(0).enabled && menu.itemAt(1).enabled
+                && !menu.itemAt(2).enabled && !menu.itemAt(3).enabled;
+            actual.grouping = "independent";
+            const independent = actual.items.length === 3 && actual.items[1].windows.length === 1
+                && actual.items[2].windows.length === 1;
+            console.log("TASKBAR " + JSON.stringify({combined, grouped, plain, singleMove, single, multiple, pinned, independent, popup}));
+            Qt.quit();
+        }
     }
 }
 """

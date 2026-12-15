@@ -10,8 +10,9 @@ STARTUP_TIMEOUT = 8
 SESSION_VARIABLES = ("WAYLAND_DISPLAY", "SWAYSOCK", "DISPLAY", "XAUTHORITY", "XDG_CURRENT_DESKTOP")
 
 
-def launch_command(path, systemd_run, environment):
-    gio = ["/usr/bin/gio", "launch", "--", path]
+def launch_command(path, systemd_run, environment, new_window=False):
+    gio = ([sys.executable, os.path.abspath(__file__), path, "--window-action"]
+           if new_window else ["/usr/bin/gio", "launch", "--", path])
     if systemd_run is None:
         return gio
     session = [f"--setenv={name}={environment[name]}" for name in SESSION_VARIABLES if name in environment]
@@ -24,7 +25,27 @@ def launch_command(path, systemd_run, environment):
     ]
 
 
-def main(path):
+def new_window(path):
+    if not os.path.isabs(path) or not path.endswith(".desktop"):
+        return 1
+    from gi.repository import GioUnix, GLib
+
+    try:
+        app = GioUnix.DesktopAppInfo.new_from_filename(path)
+        if app is None:
+            return 1
+        action = next((value for value in ("new-window", "NewWindow", "new_window")
+                       if value in app.list_actions()), None)
+        if action:
+            app.launch_action(action, None)
+        else:
+            app.launch([], None)
+        return 0
+    except GLib.Error:
+        return 1
+
+
+def main(path, window=False):
     if not os.path.isabs(path) or not path.endswith(".desktop"):
         return 1
     systemd_run = shutil.which("systemd-run")
@@ -33,7 +54,7 @@ def main(path):
     try:
         if systemd_run is not None:
             result = subprocess.run(  # noqa: S603 - resolved executable and delimited desktop path, no shell
-                launch_command(path, systemd_run, os.environ), stderr=subprocess.PIPE,
+                launch_command(path, systemd_run, os.environ, window), stderr=subprocess.PIPE,
                 env={**os.environ, "LC_ALL": "C"}, **options,
             )
             # Retry only on this option parser error, before any service could have started.
@@ -47,11 +68,13 @@ def main(path):
                 return result.returncode
         print("fallback", flush=True)
         return subprocess.run(  # noqa: S603 - fixed executable and delimited desktop path, no shell
-            launch_command(path, None, os.environ), stderr=subprocess.DEVNULL, **options,
+            launch_command(path, None, os.environ, window), stderr=subprocess.DEVNULL, **options,
         ).returncode
     except (OSError, subprocess.TimeoutExpired):
         return 1
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]))
+    if len(sys.argv) == 3 and sys.argv[2] == "--window-action":
+        sys.exit(new_window(sys.argv[1]))
+    sys.exit(main(sys.argv[1], len(sys.argv) == 3 and sys.argv[2] == "--new-window"))

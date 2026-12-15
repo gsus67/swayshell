@@ -1250,5 +1250,15 @@
   "polkit.authenticate": "Authenticate",
   "polkit.failed": "Incorrect password. Try again.",
   "polkit.authenticating": "Authenticating…",
-  "polkit.agent_already_registered": "Could not register the polkit agent. If this session already has another agent, the existing one is preserved."
+  "polkit.agent_already_registered": "Could not register the polkit agent. If this session already has another agent, the existing one is preserved.",
+  "taskbar.menu_hint": "Middle click: close · Right click: menu",
+  "taskbar.open": "Open",
+  "taskbar.close": "Close window",
+  "taskbar.close_all": "Close all windows",
+  "taskbar.move": "Move to workspace",
+  "taskbar.activate": "Activate window",
+  "taskbar.grouping": "Group taskbar windows",
+  "startmenu.opt_combined": "Combined",
+  "startmenu.opt_independent": "Independent",
+  "config.taskbar_grouping": "bar.taskbarGrouping must be combined or independent"
 }
