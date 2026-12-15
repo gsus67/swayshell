@@ -299,6 +299,7 @@
   "config.unknown_field": "{label}: unknown field",
   "config.version": "config: version must be 1",
   "config.screen_off": "idle.screenOff: must be 0 (never) or 1, 5, 10, 15 or 30",
+  "config.lock_backend": "lock.backend: must be swaylock or quickshell",
   "config.accent_fallback": "Invalid bar.accent. Using auto.",
   "config.panel_mode_fallback": "Invalid bar.panelMode. Using dark.",
   "cpu.details": "CPU · click for details",
