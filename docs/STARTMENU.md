@@ -482,8 +482,9 @@ a que pulses Intro para cerrar.
 - ChatGPT instala la vista previa oficial para Fedora 43 y 44. Con el adaptador
   DNF disponible, el terminal descarga el RPM de `x86_64` o `aarch64` a un
   directorio temporal privado. Muestra el SHA-256 y los metadatos si `rpm` está
-  disponible, pide confirmación y solicita permisos con `sudo`. La descarga se
-  elimina al terminar. La opción aparece en sistemas y arquitecturas compatibles.
+  disponible, pide confirmación y solicita permisos con `sudo`. Instala con
+  `dnf5 --no-plugins`. La descarga se elimina al terminar. La opción aparece
+  en sistemas y arquitecturas compatibles.
   [ChatGPT para Linux](https://learn.chatgpt.com/docs/linux/linux-app)
 - OpenCode usa npm con el prefijo de usuario `~/.local` (`opencode-ai`), incluye
   las dependencias opcionales de cada plataforma y omite los scripts de
