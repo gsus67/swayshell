@@ -113,7 +113,9 @@ class OwnershipTests(unittest.TestCase):
                 result = fw.read_status(binaries={"firewall_cmd": "/usr/bin/firewall-cmd"},
                                         dbus_client=client, runner=permanent_read_unavailable)
                 self.assertTrue(result["active"])
-                self.assertTrue(result["rulesLoaded"])
+                self.assertFalse(result["rulesLoaded"])
+                self.assertTrue(result["needsAuth"])
+                self.assertNotIn("getZoneSettings2", calls)
                 self.assertEqual(result["zone"], "public")
                 self.assertIn("getDefaultZone", calls)
                 client.deadline = 0
@@ -438,7 +440,7 @@ class ControlActionTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["zone"], "home")
         client.get_default_zone.assert_called_once()
-        client.get_zone_settings.assert_called_once_with("home")
+        client.get_zone_settings.assert_not_called()
 
 
 class StatusTests(unittest.TestCase):
@@ -498,10 +500,9 @@ class StatusTests(unittest.TestCase):
                                          else fw.CommandResult(0, samples[argv[-1]]))
         self.assertEqual(result, self.status(privileged=True))
 
-    def test_unprivileged_status_uses_only_runtime_dbus_methods(self):
+    def test_unprivileged_status_uses_only_public_dbus_methods(self):
         replies = {"NameHasOwner": "(true,)", "getDefaultZone": "('public',)",
-                   "getActiveZones": "({},)", "getZones": "(['public'],)",
-                   "getZoneSettings2": "({'services': <['ssh']>},)"}
+                   "getActiveZones": "({},)", "getZones": "(['public'],)"}
         calls = []
 
         def runtime_only(argv, **unused):
@@ -514,7 +515,7 @@ class StatusTests(unittest.TestCase):
             self.assertIn(method, [dbus.DBUS_NAME + ".NameHasOwner",
                                   dbus.BUS_NAME + ".getDefaultZone",
                                   *[dbus.ZONE_INTERFACE + "." + name for name in
-                                    ("getActiveZones", "getZones", "getZoneSettings2")]])
+                                    ("getActiveZones", "getZones")]])
             self.assertEqual(argv[argv.index("--object-path") + 1],
                              dbus.DBUS_PATH if method.endswith(".NameHasOwner") else dbus.OBJECT_PATH)
             return fw.CommandResult(0, replies[method.rsplit(".", 1)[-1]])
@@ -525,7 +526,13 @@ class StatusTests(unittest.TestCase):
                 patch.object(dbus.os, "access", return_value=True):
             result = self.status(privileged=False)
         self.assertTrue(calls)
-        self.assertTrue(result["rulesLoaded"])
+        self.assertFalse(result["rulesLoaded"])
+        self.assertTrue(result["needsAuth"])
+        self.assertEqual(result["zone"], "public")
+        for key in ("rules", "permanentRules"):
+            self.assertEqual(result[key], [])
+        for key in ("incoming", "outgoing"):
+            self.assertEqual(result[key], "")
         self.assertFalse(result["permanentLoaded"])
         self.assertEqual(result["permanentRules"], [])
 
@@ -553,7 +560,7 @@ class StatusTests(unittest.TestCase):
         for kind in ("unavailable", "denied", "timeout", "failed"):
             self.client.get_zone_settings.side_effect = dbus.FirewalldDBusError(kind)
             self.runner.side_effect = lambda argv, **_: fw.CommandResult(252, "not running")
-            result = self.status()
+            result = self.status(privileged=True)
             self.assertFalse(result["active"])
             self.assertTrue(result["rulesLoaded"])
             self.assertEqual(result["rules"], [])
@@ -578,7 +585,7 @@ class StatusTests(unittest.TestCase):
                      "--get-zones": fw.CommandResult(0, "public")}
         self.runner.side_effect = lambda argv, **_: responses.get(
             argv[-1], fw.CommandResult(1, "", "CLI runtime configuration error"))
-        result = self.status()
+        result = self.status(privileged=True)
         self.assertFalse(result["rulesLoaded"])
         self.assertIn("CLI runtime configuration error", result["detail"])
         self.assertIn("D-Bus", result["detail"])
@@ -604,7 +611,7 @@ class StatusTests(unittest.TestCase):
         with patch.object(dbus.time, "monotonic", side_effect=lambda: now), \
                 patch.object(dbus.os.path, "isfile", return_value=True), \
                 patch.object(dbus.os, "access", return_value=True):
-            result = self.status()
+            result = self.status(privileged=True)
         self.assertEqual(now, 8)
         self.assertEqual(len(calls), 4)
         self.assertEqual(calls[-1][1], 2)
@@ -624,9 +631,9 @@ class StatusTests(unittest.TestCase):
                          {"services": ["ssh\nhome"]}, {"forward": "false"},
                          {"forward-ports": ["bad"]}):
             self.client.get_zone_settings.return_value = settings
-            self.assertFalse(self.status()["active"])
+            self.assertFalse(self.status(privileged=True)["active"])
         self.client.get_default_zone.return_value = "../bad"
-        self.assertFalse(self.status()["active"])
+        self.assertFalse(self.status(privileged=True)["active"])
 
 
 class RuntimeTransportTests(unittest.TestCase):
@@ -825,7 +832,7 @@ class RuntimeActionTests(unittest.TestCase):
         for kind, key in (("denied", "runtime_denied"), ("cancelled", "runtime_cancelled"),
                           ("already_enabled", "runtime_already_exists"), ("not_enabled", "runtime_not_enabled")):
             with self.subTest(kind=kind):
-                before = fw.read_status(binaries=self.bins, runner=self.runner, dbus_client=self.client)
+                before = fw.read_status(privileged=True, firewalld_permanent=False, binaries=self.bins, runner=self.runner, dbus_client=self.client)
                 self.client.reset_mock()
                 self.client.add_service.side_effect = dbus.FirewalldDBusError(kind)
                 result = self.action("add-service", ["ssh", "public"])
