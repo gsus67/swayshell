@@ -113,10 +113,15 @@ class FirewallBridgeTests(unittest.TestCase):
 
     def test_firewall_view_translations_exist_in_both_languages(self):
         import re
-        keys = set(re.findall(r'I18n.t\("(firewall\.[a-z_]+)"\s*[,)]',
+        keys = set(re.findall(r'I18n.t\("(firewall\.[a-z_-]+)"\s*[,)]',
                               (ROOT / "shell/core/FirewallView.qml").read_text()))
         keys.update("firewall.tab_" + name for name in ("rules", "zones", "connections", "logs"))
         keys.update("firewall.summary_" + name for name in ("incoming", "outgoing"))
+        keys.update("firewall.kind_" + name for name in (
+            "service", "port", "rich", "rule", "policy", "target", "interface",
+            "source", "protocol", "forward-port", "source-port", "icmp-block",
+            "forward", "masquerade", "icmp-block-inversion",
+        ))
         for language in ("es", "en"):
             data = json.loads((ROOT / "i18n" / (language + ".json")).read_text())
             self.assertFalse(keys - data.keys(), (language, keys - data.keys()))
@@ -1097,16 +1102,19 @@ ShellRoot {
             switchSvc.commonServices = [{id: "ssh", label: "SSH", port: "22/tcp"}];
             switchSvc.rules = [{kind: "service", target: "ssh", zone: "home", removable: true}];
             const scoped = !switchSvc.serviceRules[0].allowed;
-            switchSvc.toggleService("ssh");
+            switchSvc.toggleService("ssh", true);
             const opened = JSON.stringify(switchSvc.calls[0]) === '["add-service","ssh","public"]';
             const noOptimisticState = !switchSvc.serviceRules[0].allowed;
             switchSvc.rules = [{kind: "port", target: "22/tcp", zone: "public", removable: true}];
-            switchSvc.toggleService("ssh");
+            const staleOpen = switchSvc.toggleService("ssh", true) && switchSvc.calls.length === 1;
+            switchSvc.toggleService("ssh", false);
             const removed = JSON.stringify(switchSvc.calls[1]) === '["remove-port","22/tcp","public"]';
             switchSvc.rules = [{kind: "service", target: "ssh", zone: "public", removable: false, system: true}];
-            const protectedRule = !switchSvc.toggleService("ssh") && switchSvc.calls.length === 2;
+            const protectedRule = !switchSvc.toggleService("ssh", false) && switchSvc.calls.length === 2;
+            switchSvc.rules = [];
+            const staleClose = switchSvc.toggleService("ssh", false) && switchSvc.calls.length === 2;
             switchSvc.rulesLoaded = false;
-            const unloaded = !switchSvc.toggleService("ssh");
+            const unloaded = !switchSvc.toggleService("ssh", true);
             switchSvc.setZone("public;id");
             const invalidZone = switchSvc.calls.length === 2;
             mockSvc.active = true;
@@ -1119,7 +1127,7 @@ ShellRoot {
                 root.findBy(confirmView, item => item.objectName === "firewallTab_" + name));
 
             const checks = [
-                scoped, opened, noOptimisticState, removed, protectedRule, unloaded, invalidZone,
+                scoped, opened, noOptimisticState, removed, staleOpen, staleClose, protectedRule, unloaded, invalidZone,
                 zoneArmed, zoneConfirmed, tabsExist,
                 svc.validPortInput("8080"),
                 svc.validPortInput("8000-8010"),

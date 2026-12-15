@@ -86,11 +86,13 @@ Scope {
                 || matches.length === 1 && matches[0].removable && !matches[0].system)};
     })
 
-    function toggleService(serviceId: string): bool {
+    function toggleService(serviceId: string, allowed: bool): bool {
         const item = serviceRules.find(entry => entry.id === serviceId);
         if (!item || !item.editable || !active || !canMutate)
             return false;
-        return item.allowed ? removeRule(item.rule) : addService(serviceId);
+        if (item.allowed === allowed)
+            return true;
+        return allowed ? addService(serviceId) : removeRule(item.rule);
     }
 
     function run(args: var, privileged: bool): bool {
