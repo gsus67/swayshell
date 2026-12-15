@@ -10,6 +10,7 @@ La configuración base de Sway incluye estos atajos:
 | Reproducir / pausa / siguiente / anterior | Control MPRIS mediante busctl |
 | Print | Captura la pantalla completa con grim |
 | Shift+Print | Selecciona una región con slurp y la captura con grim |
+| Ctrl+Print | Copia la pantalla completa al portapapeles con grim y wl-copy |
 
 Volumen, brillo y multimedia funcionan también con la sesión bloqueada.
 Volumen y brillo repiten al mantener la tecla: Sway activa la repetición por
@@ -23,9 +24,13 @@ Si varios reproducen a la vez, gana el primero listado.
 Las capturas solo funcionan con la sesión desbloqueada. Se guardan en
 `~/Pictures/Screenshots/swayshell-<fecha>-<identificador>.png`, con permisos
 privados, y se notifica la ruta después de guardarlas. Cancelar la selección
-no crea una captura. No se copian al portapapeles.
+no crea una captura. Print y Shift+Print no copian al portapapeles.
+Ctrl+Print solo copia la imagen PNG al portapapeles: no guarda archivo ni
+notifica. Necesita grim y wl-copy (paquete wl-clipboard); sin ellos no hace
+nada. wl-clipboard no forma parte del grupo opcional de capturas: el
+instalador lo ofrece con el grupo opcional del punto de acceso.
 El instalador ofrece grim y slurp como paquetes opcionales; si faltan,
 el atajo correspondiente no hace nada.
 
-Ctrl+Print (ventana enfocada) se omite porque jq no es una dependencia del
-instalador. No se añade playerctl: multimedia usa el bus de sesión existente.
+No se ofrece captura de la ventana enfocada porque jq no es una dependencia
+del instalador. No se añade playerctl: multimedia usa el bus de sesión existente.
