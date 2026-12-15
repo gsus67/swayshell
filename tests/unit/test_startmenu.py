@@ -190,23 +190,37 @@ class ProportionTests(unittest.TestCase):
                 self.assertLess(len(messages["startmenu.ssh_menu_note"]),
                                 len(messages["startmenu.ssh_warning"]))
 
-    def test_security_is_not_a_first_level_category_and_system_houses_its_entries(self):
+    def test_security_is_a_system_subcategory_that_houses_its_entries(self):
         panel_source = (MODULE / "Panel.qml").read_text(encoding="utf-8")
         categories = panel_source[panel_source.index("readonly property var categories:"):
                                  panel_source.index("readonly property var powerActions:")]
         self.assertNotIn('item("security"', categories)
-        self.assertNotIn('item("security"', panel_source)
-        self.assertNotIn("security: [", panel_source)
-        self.assertNotIn('autologinParent: "security"', panel_source)
+        self.assertNotIn("autologinParent", panel_source)
         system = panel_source[panel_source.index("        system: ["):
                               panel_source.index("        cleanup: cleanupData")]
-        for entry in ('item("autologin"', 'item("disks"', 'item("firewall"'):
+        security = panel_source[panel_source.index("        security: ["):
+                                panel_source.index("        system: [")]
+        self.assertIn('item("security", "security.title", "locked"', system)
+        for entry in ('item("firewall"', 'item("disks"', 'item("autologin"', 'item("automount"'):
             with self.subTest(entry=entry):
-                self.assertIn(entry, system)
+                self.assertNotIn(entry, system)
+                self.assertIn(entry, security)
+                self.assertEqual(panel_source.count(entry), 1,
+                                 f"{entry} must be declared once, only inside Security")
+        self.assertGreaterEqual(security.count("Security Seguridad"), 4,
+                                "Security entries must keep the bilingual search keywords")
+        self.assertIn('{targetPage: "disks"}', security)
+        for parent in ('security: "system"', 'firewall: "security"', 'disks: "security"',
+                       'autologin: "security"', 'automount: "security"'):
+            with self.subTest(parent=parent):
+                self.assertIn(parent, panel_source)
         self.assertIn('active: panel.page === "autologin"', panel_source)
         self.assertIn("sourceComponent: SecurityPage {}", panel_source)
-        self.assertIn('autologinParent = level', panel_source)
-        self.assertIn("autologin: autologinParent", panel_source)
+        settings_source = (ROOT / "shell/modules/settings/Panel.qml").read_text(encoding="utf-8")
+        for duplicate in ('key: "security"', 'SecurityPage', '"startmenu.firewall"',
+                          '"startmenu.disks"', '"startmenu.autologin"', '"startmenu.automount"'):
+            with self.subTest(settings_entry=duplicate):
+                self.assertNotIn(duplicate, settings_source)
 
 
 class LaunchTests(unittest.TestCase):
@@ -1013,44 +1027,68 @@ ShellRoot {
             } else if (phase === 1 && host.isOpen && panel.pages.apps.length === 4 && panel.pages.modules.length) {
                 root.require(panel.categories.map(entry => entry.id).join(",") ===
                     "apps,install,remove,gaming,update,appearance,modules,system,energy", "wrong Spanish root order");
-                root.require(!panel.categories.some(entry => entry.id === "security") && !("security" in panel.pages),
+                root.require(!panel.categories.some(entry => entry.id === "security"),
                     "Security must not be a first-level category");
-                root.require(panel.pages.system.some(entry => entry.id === "autologin")
-                    && panel.pages.system.some(entry => entry.id === "disks")
-                    && panel.pages.system.some(entry => entry.id === "firewall"),
-                    "System must include automatic login, Disks and Firewall");
+                const securityIds = ["firewall", "disks", "autologin", "automount"];
+                root.require(panel.pages.security.map(entry => entry.id).join(",") === securityIds.join(","),
+                    "Security must contain Firewall, Disks, automatic login and automatic mounting in order");
+                for (const id of securityIds) {
+                    const owners = Object.keys(panel.pages).filter(page => panel.pages[page].some(entry => entry.id === id));
+                    root.require(owners.join(",") === "security", "Security entry duplicated or moved: " + id);
+                }
                 panel.setPage("system");
-                panel.activate(panel.pages.system.find(entry => entry.id === "autologin"));
-                root.require(panel.page === "autologin" && panel.autologinParent === "system",
-                    "Automatic login must use the shared page from System");
+                const security = panel.menuEntries.find(entry => entry.id === "security");
+                root.require(security?.icon === "locked" && security.submenu, "System must offer Security");
+                panel.activate(security);
+                root.require(panel.page === "security", "Security must open inside System");
+                for (const id of ["autologin", "disks", "automount"]) {
+                    panel.activate(panel.menuEntries.find(entry => entry.id === id));
+                    root.require(panel.page === (id === "autologin" ? "autologin" : "disks"),
+                        "Security must reuse the existing page for " + id);
+                    panel.back();
+                    root.require(panel.page === "security"
+                        && panel.visibleEntries[root.findButton(panel, "menuList", "objectName").currentIndex]?.id === id,
+                        "Security action returned to the wrong parent or row: " + id);
+                }
                 panel.back();
                 root.require(panel.page === "system"
-                    && panel.visibleEntries[root.findButton(panel, "menuList", "objectName").currentIndex]?.id === "autologin",
-                    "Automatic login returned to the wrong parent or row");
-                panel.setPage("system");
-                panel.activate(panel.pages.system.find(entry => entry.id === "automount"));
-                root.require(panel.page === "disks", "Automatic mounting must open the existing Disks page");
-                panel.back();
-                root.require(panel.page === "system"
-                    && panel.visibleEntries[root.findButton(panel, "menuList", "objectName").currentIndex]?.id === "automount",
-                    "Automatic mounting returned to the wrong row");
-                panel.setPage("root");
+                    && panel.visibleEntries[root.findButton(panel, "menuList", "objectName").currentIndex]?.id === "security",
+                    "Security must return to its row inside System");
                 for (const language of ["es", "en"]) {
                     I18n.language = language;
-                    for (const [parent, query, id] of [
-                        ["system", "inicio sesión automático", "autologin"],
-                        ["system", "automatic login", "autologin"],
-                        ["system", "montaje automático", "automount"],
-                        ["system", "automatic disk mount", "automount"],
-                        ["system", "cortafuegos", "firewall"],
-                        ["system", "firewall", "firewall"]
+                    for (const [query, id] of [
+                        ["inicio sesión automático", "autologin"],
+                        ["automatic login", "autologin"],
+                        ["montaje automático", "automount"],
+                        ["automatic disk mount", "automount"],
+                        ["cortafuegos", "firewall"],
+                        ["firewall", "firewall"],
+                        ["discos", "disks"],
+                        ["disks", "disks"]
                     ]) {
-                        panel.setPage(parent);
+                        panel.setPage("root");
                         panel.searchField.text = query;
-                        root.require(panel.matches.some(entry => entry.id === id),
-                            "Missing bilingual shortcut search: " + language + " " + query);
-                        root.require(panel.matches.filter(entry => entry.id === id).length === 1,
-                            "Duplicate search results for the same function: " + language + " " + query);
+                        const results = panel.matches.filter(entry => entry.id === id);
+                        root.require(results.length === 1 && results[0].page === "security",
+                            "Global search must find each Security action once: " + language + " " + query);
+                        if (id !== "firewall") {
+                            panel.activate(results[0]);
+                            root.require(panel.page === (id === "autologin" ? "autologin" : "disks"),
+                                "Search opened the wrong Security page: " + id);
+                            panel.back();
+                            root.require(panel.page === "security"
+                                && panel.visibleEntries[root.findButton(panel, "menuList", "objectName").currentIndex]?.id === id,
+                                "Search result returned to the wrong Security row: " + id);
+                            panel.back();
+                            root.require(panel.page === "system", "Search result lost the System parent");
+                        }
+                    }
+                    for (const query of ["Security", "Seguridad"]) {
+                        panel.setPage("root");
+                        panel.searchField.text = query;
+                        for (const id of securityIds)
+                            root.require(panel.matches.filter(entry => entry.id === id).length === 1,
+                                "Security keyword must find each action once: " + query + " " + id);
                     }
                 }
                 I18n.language = "es";
@@ -1076,14 +1114,14 @@ ShellRoot {
                 panel.page = "root";
                 panel.testMaintenance.data = originalDiskData;
                 root.require(panel.pages.system.map(entry => entry.id).join(",") ===
-                    "task-manager,system-information,cleanup,disks,autologin,automount,shortcuts,defaults,firewall,ssh-server,exe-saves",
+                    "task-manager,system-information,cleanup,shortcuts,defaults,ssh-server,exe-saves,security",
                     "wrong Spanish System order");
                 root.require(panel.pages.system.find(entry => entry.id === "cleanup")?.label === "Limpieza"
                     && panel.pages.system.find(entry => entry.id === "exe-saves")?.label === "Guardados de .exe",
                     "System must include the localized labels for Cleanup and EXE saves");
                 root.require(panel.categories.find(entry => entry.id === "gaming").icon === "gamepad"
                     && Icons.glyph("gamepad"), "Gaming lacks its gamepad icon");
-                const entries = panel.categories.concat(panel.pages.install, panel.pages.system, panel.pages.update);
+                const entries = panel.categories.concat(panel.pages.install, panel.pages.system, panel.pages.security, panel.pages.update);
                 for (const [entry, icon] of Object.entries({install: "download", remove: "trash",
                     "install-packages": "package", "install-web-apps": "web", "install-flatpak": "flatpak",
                     "install-messaging": "chat", "task-manager": "cpu", "firewall": "firewall", "exe-saves": "package",
@@ -1980,9 +2018,10 @@ ShellRoot {
                 phase = 68;
             } else if (phase === 68 && host.isOpen) {
                 panel.setPage("system");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "security"));
                 const fw = panel.menuEntries.find(entry => entry.id === "firewall");
                 root.require(fw?.label === "Firewall" && panel.interactive(fw),
-                    "System must offer Firewall");
+                    "System > Security must offer Firewall");
                 panel.activate(fw);
                 phase = 64;
             } else if (phase === 64 && !host.isOpen) {
