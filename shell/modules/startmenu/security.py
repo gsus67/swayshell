@@ -123,7 +123,9 @@ def change(action, user, session, *, runner=None, state=None):
                                or ".." in session):
         return "security.invalid"
     # The privileged program revalidates ownership, identity and session files.
-    args = ["/usr/bin/pkexec", "/usr/bin/python3", "-I", "-c", ROOT_HELPER,
+    args = ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet",
+            "--collect", "--expand-environment=no", "--service-type=exec", "--",
+            "/usr/bin/pkexec", "/usr/bin/python3", "-I", "-c", ROOT_HELPER,
             action, user if action == "enable" else "", session if action == "enable" else ""]
     try:
         result = runner(args, check=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,

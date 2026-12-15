@@ -127,8 +127,10 @@ class SecurityTests(unittest.TestCase):
         state = {"user": "alice", "sessions": ["sway.desktop"]}
         self.assertEqual(security.change("enable", "alice", "sway.desktop", runner=runner, state=state), "")
         args = runner.call_args.args[0]
-        self.assertEqual(args[:5], ["/usr/bin/pkexec", "/usr/bin/python3", "-I", "-c", security.ROOT_HELPER])
-        self.assertEqual(args[5:], ["enable", "alice", "sway.desktop"])
+        self.assertEqual(args[:9], ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet",
+                                    "--collect", "--expand-environment=no", "--service-type=exec", "--"])
+        self.assertEqual(args[9:14], ["/usr/bin/pkexec", "/usr/bin/python3", "-I", "-c", security.ROOT_HELPER])
+        self.assertEqual(args[14:], ["enable", "alice", "sway.desktop"])
         self.assertNotIn("shell", runner.call_args.kwargs)
         runner.return_value.returncode = 126
         self.assertEqual(security.change("disable", "", "", runner=runner, state=state), "security.failed")
