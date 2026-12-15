@@ -77,7 +77,11 @@ Scope {
             if (code !== 0) return;
             try {
                 const next = Model.windows(JSON.parse(data));
-                if (next !== null) service.values = next;
+                if (next !== null) {
+                    if (next.some(window => !service.values.some(previous => previous.id === window.id)))
+                        applications.refresh();
+                    service.values = next;
+                }
             } catch (error) {
                 // Retain the last complete snapshot on a failed IPC response.
             }

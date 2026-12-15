@@ -52,6 +52,9 @@ class ShellUpdateTests(unittest.TestCase):
 
         def local_transport(args, **options):
             self.calls.append(args)
+            if args[:3] == ["/usr/bin/python3", "-IB", str(self.clone / "shell/modules/startmenu/exe_handler.py")]:
+                self.assertEqual(args[3:], ["install"])
+                return subprocess.CompletedProcess(args, 0)
             if args[0] == "/usr/bin/git" and "fetch" in args:
                 self.assertIn(shell_update.ORIGIN, args)
                 self.assertEqual(options["env"]["GIT_ALLOW_PROTOCOL"], "https")
@@ -111,6 +114,9 @@ class ShellUpdateTests(unittest.TestCase):
                 self.assertEqual(self.actions.exists(), not answer)
         self.assertEqual(self.actions.read_text(), "apply\nrestart\n")
         self.assertEqual([args[1:] for args in self.calls if args[0] == str(self.cli)], [["apply"], ["restart"]])
+        registration = ["/usr/bin/python3", "-IB", str(self.clone / "shell/modules/startmenu/exe_handler.py"), "install"]
+        self.assertLess(self.calls.index([str(self.cli), "apply"]), self.calls.index(registration))
+        self.assertLess(self.calls.index(registration), self.calls.index([str(self.cli), "restart"]))
 
     def test_preview_shows_sanitized_subjects_instead_of_raw_git_output(self):
         self.add_commit(self.upstream, "raw-file-name.txt", "test\x1b[31m\x07 red")

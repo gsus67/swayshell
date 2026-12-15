@@ -53,7 +53,9 @@ make_log() {
     done
 }
 
-if (($# != 1)) || ! IFS= read -r -d '' file < <(realpath -zm -- "$1") || [[ ! -f $file ]]; then
+if (($# != 1)) || [[ $1 != /* ]] ||
+    ! IFS= read -r -d '' file < <(realpath -ze -- "$1") ||
+    ! IFS= read -r -d '' lexical < <(realpath -zms -- "$1") || [[ $file != "$lexical" || ! -f $file ]]; then
     notify_failure 'Select an existing .exe or .msi file.'
     exit 2
 fi

@@ -451,6 +451,9 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
             run_git(merge, error="startmenu.shell_update_merge_failed")
             run_cli(cli, apply, "startmenu.shell_update_apply_failed")
             health_check(repo)
+            handler = repo.worktree / "shell/modules/startmenu/exe_handler.py"
+            run_cli(cli, ["/usr/bin/python3", "-IB", str(handler), "install"],
+                    "startmenu.shell_update_apply_failed")
             run_cli(cli, restart, "startmenu.shell_update_restart_failed")
     except (UpdateError, OSError, ConfigError, KeyboardInterrupt):
         try:
