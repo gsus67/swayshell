@@ -999,7 +999,7 @@ def _base_payload(backend, binaries, exists=available):
         "rules": [],
         "rulesLoaded": False,
         "needsAuth": False,
-        "canMutate": bool(binaries.get("pkexec")),
+        "canMutate": backend == "firewalld" or bool(binaries.get("pkexec")),
         "commonServices": public_common_services(),
         "installHint": suggest_install_command(exists) if backend == "none" else "",
         "canOpenTerminal": bool(binaries.get("foot")),
@@ -1076,7 +1076,7 @@ def _dbus_zone_lines(zone, settings):
     return [zone, *(line for key in order for line in blocks[key])]
 
 
-def _read_firewalld_dbus(payload, client, vendor_dir):
+def _read_firewalld_dbus(payload, client, vendor_dir, requested_zone=""):
     deadline = time.monotonic() + 8
     client.deadline = deadline
 
@@ -1096,7 +1096,7 @@ def _read_firewalld_dbus(payload, client, vendor_dir):
             or any(not isinstance(zone, str) or parse_firewalld_zones(zone) != [zone]
                    for zone in [*zones, *active])):
         raise FirewalldDBusError("failed")
-    rule_zones = list(dict.fromkeys([default, *active]))
+    rule_zones = list(dict.fromkeys([default, *active, *([requested_zone] if requested_zone else [])]))
     rules = []
     for zone in rule_zones:
         settings = read(client.get_zone_settings, zone)
@@ -1109,12 +1109,12 @@ def _read_firewalld_dbus(payload, client, vendor_dir):
     return payload
 
 
-def _read_firewalld(payload, bins, runner, privileged, no_new_privs, vendor_dir, dbus_client=None):
+def _read_firewalld(payload, bins, runner, privileged, no_new_privs, vendor_dir, dbus_client=None, requested_zone=""):
     try:
-        return _read_firewalld_dbus(payload, dbus_client or FirewalldClient(runner=runner), vendor_dir)
+        return _read_firewalld_dbus(payload, dbus_client or FirewalldClient(runner=runner), vendor_dir, requested_zone)
     except FirewalldDBusError as error:
         dbus_error = error
-    result = _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_dir)
+    result = _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_dir, requested_zone)
     if not result["rulesLoaded"]:
         result["detail"] = "; ".join(filter(None, (result["detail"], str(dbus_error))))
         if not result["ok"] and result["messageKey"] == "firewall.read_failed":
@@ -1126,7 +1126,7 @@ def _read_firewalld(payload, bins, runner, privileged, no_new_privs, vendor_dir,
     return result
 
 
-def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_dir):
+def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_dir, requested_zone=""):
     firewall_cmd = bins["firewall_cmd"]
     state = runner([firewall_cmd, "--state"], timeout=3)
     active = state.returncode == 0 and state.stdout.strip() == "running"
@@ -1195,6 +1195,8 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
     for zone, lines in sections.items():
         if zone not in rule_zones and "active)" in lines[0]:
             rule_zones.append(zone)
+    if requested_zone and requested_zone in sections and requested_zone not in rule_zones:
+        rule_zones.append(requested_zone)
     payload["ruleZones"] = rule_zones
     payload["rules"] = [
         rule for zone in rule_zones for rule in _firewalld_zone_rules(zone, sections[zone], vendor_dir)
@@ -1214,7 +1216,10 @@ def read_status(
     no_new_privs=None,
     firewalld_vendor_dir=FIREWALLD_VENDOR_DIR,
     dbus_client=None,
+    firewalld_zone="",
 ):
+    if firewalld_zone:
+        validate_zone(firewalld_zone)
     bins = detect_binaries(exists) if binaries is None else binaries
     backend = detect_backend(bins, runner=runner, ufw_conf_path=ufw_conf_path)
     payload = _base_payload(backend, bins, exists=exists)
@@ -1222,7 +1227,7 @@ def read_status(
         return payload
 
     if backend == "firewalld":
-        return _read_firewalld(payload, bins, runner, privileged, no_new_privs, firewalld_vendor_dir, dbus_client)
+        return _read_firewalld(payload, bins, runner, privileged, no_new_privs, firewalld_vendor_dir, dbus_client, firewalld_zone)
 
     # backend == "ufw"
     ufw = bins["ufw"]
@@ -1262,6 +1267,60 @@ def read_status(
     return payload
 
 
+def _perform_firewalld_runtime(action, args, client, read):
+    """Attempt exactly one runtime write, then return an independent snapshot."""
+    zone = ""
+    error_key = ""
+    detail = ""
+    try:
+        # Validate all user input before even resolving the default zone.
+        if action == "add-port" and 2 <= len(args) <= 3:
+            target = format_port_spec("firewalld", args[0], args[1])
+            zone = args[2] if len(args) == 3 else ""
+        elif action == "remove-port" and 1 <= len(args) <= 2:
+            target = validate_firewalld_port_spec(args[0])
+            zone = args[1] if len(args) == 2 else ""
+        elif action in {"add-service", "remove-service"} and 1 <= len(args) <= 2:
+            target = (validate_common_service(args[0])["firewalld"] if action == "add-service"
+                      else validate_firewalld_service(args[0]))
+            zone = args[1] if len(args) == 2 else ""
+        else:
+            raise FirewallError("firewall.action_invalid")
+        if zone != "":
+            validate_zone(zone)
+        else:
+            zone = validate_zone(client.get_default_zone())
+        if action.endswith("port"):
+            port, protocol = target.rsplit("/", 1)
+            method = client.add_port if action == "add-port" else client.remove_port
+            method(zone, port, protocol)
+        else:
+            method = client.add_service if action == "add-service" else client.remove_service
+            method(zone, target)
+    except FirewallError as error:
+        error_key = str(error)
+        zone = ""  # Invalid data must not reach the read transport either.
+    except FirewalldDBusError as error:
+        error_key = {
+            "denied": "firewall.runtime_denied",
+            "cancelled": "firewall.runtime_cancelled",
+            "already_enabled": "firewall.runtime_already_exists",
+            "not_enabled": "firewall.runtime_not_enabled",
+            "unavailable": "firewall.unavailable",
+        }.get(error.kind, "firewall.runtime_uncertain")
+        detail = str(error)
+
+    # Never fall back to a privileged write, including after NoReply/timeouts.
+    state = read(zone)
+    if error_key:
+        state.update(ok=False, messageKey=error_key, detail=detail)
+    elif not state["ok"] or not state["rulesLoaded"] or zone not in state["ruleZones"]:
+        state.update(ok=False, messageKey="firewall.runtime_uncertain")
+    else:
+        state["messageKey"] = "firewall.rule_added" if action.startswith("add-") else "firewall.rule_removed"
+    return state
+
+
 def perform_action(
     action,
     args,
@@ -1272,6 +1331,7 @@ def perform_action(
     ufw_conf_path=UFW_CONF_PATH,
     ufw_default_path=UFW_DEFAULT_PATH,
     no_new_privs=None,
+    dbus_client=None,
 ):
     bins = detect_binaries(exists) if binaries is None else binaries
     backend = detect_backend(bins, runner=runner, ufw_conf_path=ufw_conf_path)
@@ -1280,6 +1340,18 @@ def perform_action(
         payload["ok"] = False
         payload["messageKey"] = "firewall.backend_unsupported"
         return payload
+
+    if backend == "firewalld" and action in {"add-port", "remove-port", "add-service", "remove-service"}:
+        client = dbus_client or FirewalldClient(runner=runner)
+
+        def read(zone):
+            return read_status(
+                privileged=False, binaries=bins, runner=runner, exists=exists,
+                ufw_conf_path=ufw_conf_path, ufw_default_path=ufw_default_path,
+                no_new_privs=no_new_privs, dbus_client=client, firewalld_zone=zone,
+            )
+
+        return _perform_firewalld_runtime(action, args, client, read)
 
     try:
         if action == "set-enabled" and len(args) == 1 and args[0] in {"on", "off"}:
