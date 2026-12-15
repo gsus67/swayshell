@@ -2,6 +2,7 @@ import ast
 import json
 import importlib.util
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -1447,6 +1448,13 @@ ShellRoot {
             root.findBy(confirmView, item => item.objectName === "firewallActivityRows").forceLayout();
             const boundedActivity = activityList && activityList.clip && activityList.height <= 320
                 && activityList.contentHeight > activityList.height;
+            confirmView.activityMaxHeight = 150;
+            const shortScreenActivity = activityList.height <= 150 && activityList.contentHeight > activityList.height;
+            activityList.contentY = 60;
+            mockSvc.logs = mockSvc.logs.concat(["entry 100"]);
+            root.findBy(confirmView, item => item.objectName === "firewallActivityRows").forceLayout();
+            const activityKeepsScroll = activityList.contentY === 60;
+            confirmView.activityMaxHeight = 320;
             mockSvc.connectionsTruncated = true;
             confirmView.currentTab = 2;
             const truncationNotice = root.findBy(confirmView, item => item.objectName === "firewallConnectionsTruncated");
@@ -1550,7 +1558,7 @@ ShellRoot {
                 permanentConfirmationBlocked, runtimeStillAvailable, permanentRevoked,
                 runtimeDefault, permanentSent, removeDefaultsRuntime, permanentRemoved, diffVisible,
                 helperRestricted, saveArmed, saveCanceled, saveCanceledCannotRun, saveConfirmedOnce, saveBlocked,
-                boundedActivity, truncationVisible, failuresClearActivity,
+                boundedActivity, shortScreenActivity, activityKeepsScroll, truncationVisible, failuresClearActivity,
                 scoped, opened, noOptimisticState, removed, staleOpen, staleClose, protectedRule, unloaded, invalidZone,
                 zoneArmed, zoneConfirmed, tabsExist, connectionIsPlain, logIsPlain, activityRequested, staleLogsCleared,
                 svc.validPortInput("8080"),
@@ -1606,5 +1614,88 @@ ShellRoot {
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
             self.assertIn("FIREWALL_QML_OK", output)
+            for err in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                self.assertNotIn(err, output)
+
+
+class FirewallScrollTests(unittest.TestCase):
+    def test_firewall_window_keeps_scroll_and_bounds_activity_on_short_screens(self):
+        # PanelWindow no arranca sin Wayland: solo se comprueba el cableado; el
+        # comportamiento se prueba con StableFlickable y FirewallView en quickshell.
+        window_qml = (ROOT / "shell/core/FirewallWindow.qml").read_text(encoding="utf-8")
+        self.assertRegex(window_qml, r"StableFlickable \{\s*id: scroller")
+        bound = re.search(r"activityMaxHeight:([^\n]*)", window_qml)
+        self.assertIsNotNone(bound)
+        # Ligar el máximo a scroller/frame crearía un ciclo con firewallView.implicitHeight.
+        self.assertNotRegex(bound.group(1), r"\b(?:scroller|frame|firewallView)\.")
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar StableFlickable")
+    def test_stable_flickable_restores_position_after_content_shrinks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            shell = base / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (base / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (base / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.ui
+
+ShellRoot {
+    id: root
+    property real tall: 2000
+    StableFlickable {
+        id: flick
+        width: 200; height: 300
+        contentWidth: width
+        contentHeight: root.tall
+    }
+    Timer {
+        interval: 20
+        running: true
+        repeat: false
+        onTriggered: root.check()
+    }
+    function check(): void {
+        flick.contentY = 900;
+        const scrolled = flick.contentY === 900;
+        root.tall = 400;
+        const clamped = flick.contentY === 100;
+        root.tall = 2000;
+        const restored = flick.contentY === 900;
+        root.tall = 1000;
+        root.tall = 2000;
+        const kept = flick.contentY === 900;
+        flick.contentY = 50;
+        root.tall = 300;
+        root.tall = 2000;
+        const userChoice = flick.contentY === 50;
+        const checks = [scrolled, clamped, restored, kept, userChoice];
+        if (!checks.every(Boolean)) {
+            console.error("STABLE_FLICKABLE_FAILED", JSON.stringify(checks));
+            Qt.exit(1);
+            return;
+        }
+        console.log("STABLE_FLICKABLE_OK");
+        Qt.quit();
+    }
+}
+""", encoding="utf-8")
+            env = {
+                **os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory,
+            }
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved quickshell and local test fixture
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                env=env, text=True, capture_output=True, timeout=10,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn("STABLE_FLICKABLE_OK", output)
             for err in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
                 self.assertNotIn(err, output)
