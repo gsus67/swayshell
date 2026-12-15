@@ -1319,6 +1319,7 @@
   "firewall.tab_connections": "Conexiones",
   "firewall.tab_logs": "Registros",
   "firewall.activity_hint": "Instantánea de solo lectura, hasta 100 filas. Usa Actualizar para renovarla. Los procesos y registros visibles dependen de los permisos de tu usuario. Estos sockets no indican decisiones del cortafuegos.",
+  "firewall.connections_truncated": "Lista limitada a 100 conexiones; se muestran primero las establecidas.",
   "firewall.connections_empty": "No se encontraron sockets en escucha o establecidos.",
   "firewall.connections_missing": "No se pueden leer las conexiones: ss no está instalado o no tiene una ruta ejecutable absoluta.",
   "firewall.connections_denied": "Tu usuario no tiene permiso para leer la información de sockets.",

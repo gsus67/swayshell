@@ -740,18 +740,45 @@ Item {
                     color: Theme.muted
                     font { family: Theme.fontFamily; pixelSize: Theme.bodyFontSize }
                 }
-                Repeater {
-                    model: activityColumn.rows
-                    Text {
-                        required property var modelData
-                        width: activityColumn.width
-                        text: view.currentTab === 2
-                            ? [modelData.protocol, modelData.state, modelData.local, "→", modelData.peer, modelData.process].join("  ")
-                            : modelData
-                        textFormat: Text.PlainText
-                        wrapMode: Text.WrapAnywhere
-                        color: Theme.text
-                        font { family: Theme.fontFamily; pixelSize: Theme.bodyFontSize }
+                Text {
+                    objectName: "firewallConnectionsTruncated"
+                    width: parent.width
+                    visible: view.currentTab === 2 && Boolean(view.firewall && view.firewall.connectionsTruncated)
+                    text: I18n.t("firewall.connections_truncated")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font { family: Theme.fontFamily; pixelSize: Theme.bodyFontSize }
+                }
+                Flickable {
+                    objectName: "firewallActivityList"
+                    width: parent.width
+                    height: Math.min(320, activityRows.implicitHeight)
+                    contentWidth: width
+                    contentHeight: activityRows.implicitHeight
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    flickableDirection: Flickable.VerticalFlick
+                    onContentHeightChanged: contentY = 0
+                    Column {
+                        id: activityRows
+                        objectName: "firewallActivityRows"
+                        width: parent.width
+                        spacing: Theme.menuRowSpacing
+                        Repeater {
+                            model: activityColumn.rows
+                            Text {
+                                required property var modelData
+                                width: activityRows.width
+                                text: view.currentTab === 2
+                                    ? [modelData.protocol, modelData.state, modelData.local, "→", modelData.peer, modelData.process].join("  ")
+                                    : modelData
+                                textFormat: Text.PlainText
+                                wrapMode: Text.WrapAnywhere
+                                color: Theme.text
+                                font { family: Theme.fontFamily; pixelSize: Theme.bodyFontSize }
+                            }
+                        }
                     }
                 }
             }
