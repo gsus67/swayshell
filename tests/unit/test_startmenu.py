@@ -995,6 +995,44 @@ ShellRoot {
             } else if (phase === 1 && host.isOpen && panel.pages.apps.length === 4 && panel.pages.modules.length) {
                 root.require(panel.categories.map(entry => entry.id).join(",") ===
                     "apps,install,remove,gaming,update,appearance,modules,system,energy,security", "wrong Spanish root order");
+                root.require(panel.pages.security.map(entry => entry.id).join(",") === "autologin,firewall",
+                    "Security must include automatic login and Firewall");
+                for (const parent of ["system", "security"]) {
+                    panel.setPage(parent);
+                    panel.activate(panel.pages[parent].find(entry => entry.id === "autologin"));
+                    root.require(panel.page === "autologin" && panel.autologinParent === parent,
+                        "Automatic login must use the shared page from " + parent);
+                    panel.back();
+                    root.require(panel.page === parent
+                        && panel.visibleEntries[root.findButton(panel, "menuList", "objectName").currentIndex]?.id === "autologin",
+                        "Automatic login returned to the wrong parent or row");
+                }
+                panel.setPage("system");
+                panel.activate(panel.pages.system.find(entry => entry.id === "automount"));
+                root.require(panel.page === "disks", "Automatic mounting must open the existing Disks page");
+                panel.back();
+                root.require(panel.page === "system"
+                    && panel.visibleEntries[root.findButton(panel, "menuList", "objectName").currentIndex]?.id === "automount",
+                    "Automatic mounting returned to the wrong row");
+                panel.setPage("root");
+                for (const language of ["es", "en"]) {
+                    I18n.language = language;
+                    for (const [parent, query, id] of [
+                        ["system", "inicio sesión automático", "autologin"],
+                        ["system", "automatic login", "autologin"],
+                        ["system", "montaje automático", "automount"],
+                        ["system", "automatic disk mount", "automount"],
+                        ["security", "cortafuegos", "firewall"],
+                        ["security", "firewall", "firewall"]
+                    ]) {
+                        panel.setPage(parent);
+                        panel.searchField.text = query;
+                        root.require(panel.matches.some(entry => entry.id === id),
+                            "Missing bilingual shortcut search: " + language + " " + query);
+                    }
+                }
+                I18n.language = "es";
+                panel.setPage("root");
                 const originalDiskData = panel.maintenanceData;
                 panel.testMaintenance.data = Object.assign({}, originalDiskData, {disks: [{
                     name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "/mnt/data",
@@ -1016,7 +1054,7 @@ ShellRoot {
                 panel.page = "root";
                 panel.testMaintenance.data = originalDiskData;
                 root.require(panel.pages.system.map(entry => entry.id).join(",") ===
-                    "task-manager,system-information,cleanup,disks,shortcuts,defaults,firewall,ssh-server,exe-saves",
+                    "task-manager,system-information,cleanup,disks,autologin,automount,shortcuts,defaults,firewall,ssh-server,exe-saves",
                     "wrong Spanish System order");
                 root.require(panel.pages.system.find(entry => entry.id === "cleanup")?.label === "Limpieza"
                     && panel.pages.system.find(entry => entry.id === "exe-saves")?.label === "Guardados de .exe",
