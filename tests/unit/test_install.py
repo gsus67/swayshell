@@ -1535,7 +1535,7 @@ class InstallTests(unittest.TestCase):
 
     def test_thunar_optional_packages_have_the_same_name_on_both_distributions(self):
         expected = {"tumbler": "tumbler", "thunar-archive-plugin": "thunar-archive-plugin",
-                    "gvfs-smb": "gvfs-smb"}
+                    "file-roller": "file-roller", "gvfs-smb": "gvfs-smb"}
         for package_map in self.package_maps():
             for key, package in expected.items():
                 with self.subTest(package=key):
