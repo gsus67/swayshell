@@ -1243,5 +1243,12 @@
   "cli.module_trusted": "Code authorized: {id}. You can now enable it.",
   "cli.module_trust_tty": "Authorization requires an interactive terminal and typing the ID {id}; --yes only confirms installation, it does not authorize or enable code. Run swayshellctl module trust {id} from a terminal.",
   "cli.module_trust_help": "Explicitly authorize an external module’s content and declarations",
-  "cli.module_info_manifest": "Manifest: widget={widget}, panel={panel}, section={section}, defaultEnabled={enabled}, settings={settings}"
+  "cli.module_info_manifest": "Manifest: widget={widget}, panel={panel}, section={section}, defaultEnabled={enabled}, settings={settings}",
+  "polkit.title": "Authentication required",
+  "polkit.identity": "User",
+  "polkit.password": "Password",
+  "polkit.authenticate": "Authenticate",
+  "polkit.failed": "Incorrect password. Try again.",
+  "polkit.authenticating": "Authenticating…",
+  "polkit.agent_already_registered": "Could not register the polkit agent. If this session already has another agent, the existing one is preserved."
 }

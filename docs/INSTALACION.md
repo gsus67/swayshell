@@ -123,7 +123,11 @@ El instalador no activa ni inicia servicios del sistema (NetworkManager,
 firewalld, fwupd, power-profiles-daemon): solo instala los paquetes. Si un
 paquete no se instala, las funciones que lo necesitan quedan deshabilitadas y
 el instalador avisa de `qrencode`, `wl-copy`, `fwupdmgr` y `lspci` como último
-recurso. Un agente de polkit no se instala: usa el de tu sesión. Puedes rechazar
+recurso. La shell trae su agente de polkit integrado (módulo
+`Quickshell.Services.Polkit` de Quickshell) y muestra su propia ventana de
+contraseña al pedir autorización; si la sesión ya tiene otro agente, se deja ese
+agente y se usa el ya registrado. La shell informa una vez si no pudo registrar
+el suyo, sin asumir la causa del fallo. Puedes rechazar
 cualquiera y continuar. Intro acepta cada propuesta de instalación (`[S/n]`). El
 fin de entrada o la ausencia de terminal interactiva cancela la propuesta.
 El instalador muestra el comando antes de
