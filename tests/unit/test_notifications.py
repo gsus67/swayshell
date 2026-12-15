@@ -37,6 +37,10 @@ class NotificationTests(unittest.TestCase):
                          "onSummaryChanged()", "onBodyChanged()",
                          "onExpireTimeoutChanged()", "onUrgencyChanged()"):
             self.assertIn(fragment, self.service)
+        self.assertIn("if (!critical && modelData.expireTimeout !== 0)\n"
+                      "                        expiry.restart();", self.service)
+        self.assertNotIn("expiry.stop()", self.service)
+        self.assertNotIn("expiry.start()", self.service)
         self.assertNotIn("Timer {", self.popups)
 
     def test_popups_use_layer_shell_and_existing_theme_controls(self):
@@ -58,6 +62,7 @@ class NotificationTests(unittest.TestCase):
         self.assertIn("bodyHyperlinksSupported: false", self.service)
         self.assertIn('icon.startsWith("file:///")', self.popups)
         self.assertIn('/^[a-zA-Z0-9_.-]+$/.test(icon)', self.popups)
+        self.assertIn("PackagedIcons.resolve([icon])", self.popups)
         self.assertIn('icon.split("/").indexOf("..")', self.popups)
         self.assertNotRegex(self.popups, r'https?://')
 
@@ -70,8 +75,5 @@ class NotificationTests(unittest.TestCase):
         for catalog in catalogs:
             for key in keys:
                 self.assertTrue(catalog[key])
-
-
-
 if __name__ == "__main__":
     unittest.main()

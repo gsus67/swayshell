@@ -16,7 +16,7 @@ PanelWindow {
             return "file://" + icon;
         if (icon.startsWith("file:///") && !icon.startsWith("file:////"))
             return icon;
-        return /^[a-zA-Z0-9_.-]+$/.test(icon) ? Quickshell.iconPath(icon, true) : "";
+        return /^[a-zA-Z0-9_.-]+$/.test(icon) ? PackagedIcons.resolve([icon]) : "";
     }
 
     visible: notifications.length > 0
