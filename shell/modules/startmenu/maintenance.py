@@ -27,6 +27,7 @@ from urllib.parse import urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from default_apps import RECOMMENDED, set_recommended, xdg_environment
+import disks
 import exe_handler
 import exe_thumbnail
 from webicons import CACHE_EXTENSIONS, bundled_icons, favicon, resolve_icons
@@ -304,6 +305,8 @@ ACTIONS = {
     "unregister-run-exe": "startmenu.unregister_run_exe",
     "remove-umu-launcher": "startmenu.game_umu_launcher",
     "remove-wine": "startmenu.remove_wine",
+    "mount-at-boot": "startmenu.disks_enable",
+    "unmount-at-boot": "startmenu.disks_disable",
 }
 
 
@@ -566,6 +569,7 @@ def capabilities(*, include_removals=False):
         "recommended_apps": {role: {"name": name, "ids": ids} for role, (_, name, ids) in RECOMMENDED.items()},
         "ai": {name: ai_status(name) for name in AI_TOOLS},
         "web_browser": bool(web_browser()),
+        "disks": disks.entries(),
         "whatsapp_id": web_app_id(MESSAGING[-1][1]),
         "corsair_hub_id": web_app_id(CORSAIR_URL),
         "gaming_web_ids": {action: web_app_id(url) for action, url in CLOUD_GAMES.items()},
@@ -2583,6 +2587,8 @@ def execute(action, value):
                                   rollback=action == "shell-rollback")
     if action == "ssh-server":
         return execute_ssh_server(value)
+    if action in disks.ACTIONS:
+        return disks.run(action, value, os.getuid(), os.getgid())
     if action in {"install-component", "install-default", "remove-modules", "remove-gaming", "add-flathub", "task-manager",
                   *FLOATING_LOCALSEND, *FLOATING_REMOVALS, *EXE_HANDLER_ACTIONS,
                   *PACKAGE_ACTIONS, *CATALOG_ACTIONS, *GAMING_ACTIONS}:

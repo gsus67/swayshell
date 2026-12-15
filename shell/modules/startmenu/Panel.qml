@@ -304,6 +304,7 @@ FocusScope {
             item("task-manager", "startmenu.task_manager", "cpu", "Task Manager"),
             item("system-information", "startmenu.information", "about", "System Information Fastfetch"),
             item("cleanup", "startmenu.cleanup", "remove", "Cleanup", true),
+            item("disks", "startmenu.disks", "drive", "Disks Particiones Discos Montar particiones unidades", true),
             item("shortcuts", "startmenu.shortcuts", "keyboard", "Keyboard Shortcuts", true),
             item("defaults", "startmenu.defaults", "apps", "Default Applications", true),
             item("firewall", "startmenu.firewall", "firewall", "Firewall Cortafuegos ufw firewalld"),
@@ -338,6 +339,15 @@ FocusScope {
                     detail: cleanupSize(smallCaches.reduce((size, folder) => size + folder.size, 0)) + "  >"
                 })] : []),
         "cleanup-others": smallCaches.map(cleanupCacheEntry),
+        disks: (maintenanceData.disks ?? []).map(disk => ({
+            id: "disk-" + (disk.uuid || disk.name),
+            label: Theme.plainText(disk.label || disk.name, Theme.menuTextLimit),
+            icon: disk.rm ? "usb-drive" : "drive",
+            aliases: [disk.name, disk.uuid, "discos disks particiones partitions montar mount"],
+            description: I18n.t(disk.status),
+            detail: [disk.size, disk.fstype, disk.mountpoint].filter(part => part).join(" · "),
+            disk
+        })),
         defaults: defaultRoles.map(role =>
             item("defaults-" + role, "startmenu.default_" + role, defaultRoleIcons[role].glyph, role, true)
         ).concat(
@@ -470,6 +480,10 @@ FocusScope {
             if (page === "drivers" && !maintenanceData.mesa)
                 return maintenanceData.gpus?.length ? I18n.t("startmenu.drivers_unavailable")
                     : I18n.t("startmenu.gpus_unavailable");
+        }
+        if (page === "disks") {
+            if (maintenance.loading) return I18n.t("startmenu.maintenance_loading");
+            if (visibleEntries.length === 0) return I18n.t("startmenu.disks_empty");
         }
         if (page in defaultPages && defaultsRunner.running)
             return I18n.t("settings.working");
@@ -761,7 +775,7 @@ FocusScope {
         search.clear();
         page = target;
         localMessage = "";
-        if (target === "ai")
+        if (target === "ai" || target === "disks")
             maintenance.refresh();
         if (target in iconPageGroups)
             requestIconGroup(iconPageGroups[target]);
@@ -808,6 +822,7 @@ FocusScope {
                 compatibility: "install", ai: "install",
                 development: "install",
                 shortcuts: "system", defaults: "system", cleanup: "system", "cleanup-cache": "cleanup",
+                disks: "system",
                 "cleanup-choose": "cleanup-cache", "cleanup-others": "cleanup-choose"})[page] ?? "root";
         setPage(parent, pages[parent].findIndex(entry => entry.id === page));
     }
@@ -858,6 +873,13 @@ FocusScope {
                 if (!maintenanceData.fzf) return "startmenu.fzf_missing";
             }
             return "";
+        }
+        if (level === "disks") {
+            if (maintenance.loading) return "startmenu.maintenance_loading";
+            if (maintenance.launching) return "settings.working";
+            if (entry.disk && !entry.disk.actionable) return entry.disk.status;
+            if (!maintenanceData.foot) return "startmenu.foot_missing";
+            return maintenanceData.terminal ? "" : "startmenu.terminal_missing";
         }
         if ((entry.cacheFolder || entry.cleanupAction) && (cleanupRunner.running || cleanupMarks.running))
             return "settings.working";
@@ -1024,6 +1046,8 @@ FocusScope {
                 apps.launch(entry, panel);
         } else if (entry.id === "task-manager") {
             maintenance.openTaskManager();
+        } else if (level === "disks" && entry.disk) {
+            maintenance.run(entry.disk.enabled ? "unmount-at-boot" : "mount-at-boot", entry.disk.uuid);
         } else if (entry.id === "firewall") {
             const controller = services?.firewall;
             const targetScreen = panel.screen;
