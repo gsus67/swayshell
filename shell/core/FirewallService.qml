@@ -72,6 +72,27 @@ Scope {
         return true;
     }
 
+    // Only explicit, unrestricted allow rules can be represented by a switch.
+    readonly property var serviceRules: commonServices.map(item => {
+        const matches = rules.filter(rule =>
+            (backend !== "firewalld" || rule.zone === (ruleZone || zone))
+            && (rule.kind === "service" && rule.target === item.id
+                || rule.kind === "port" && rule.target.toLowerCase() === item.port.toLowerCase())
+            && (backend === "firewalld" || rule.action === "allow" && rule.direction === "in"
+                && rule.from === "Anywhere"));
+        return {id: item.id, label: item.label, port: item.port,
+            allowed: matches.length > 0, rule: matches[0] || null,
+            editable: rulesLoaded && (matches.length === 0
+                || matches.length === 1 && matches[0].removable && !matches[0].system)};
+    })
+
+    function toggleService(serviceId: string): bool {
+        const item = serviceRules.find(entry => entry.id === serviceId);
+        if (!item || !item.editable || !active || !canMutate)
+            return false;
+        return item.allowed ? removeRule(item.rule) : addService(serviceId);
+    }
+
     function run(args: var, privileged: bool): bool {
         if (busy || process.running)
             return false;
@@ -104,7 +125,7 @@ Scope {
     }
 
     function setZone(newZone: string): void {
-        if (backend === "firewalld" && newZone && newZone !== zone)
+        if (backend === "firewalld" && zones.includes(newZone) && newZone !== zone)
             run(["set-zone", newZone], true);
     }
 
@@ -117,7 +138,7 @@ Scope {
         if (!active || !canMutate)
             return false;
         const trimmed = (portValue || "").trim();
-        if (!validPortInput(trimmed)) {
+        if (!validPortInput(trimmed) || !["tcp", "udp"].includes(protocol)) {
             messageKey = "firewall.port_invalid";
             messageIsError = true;
             return false;
