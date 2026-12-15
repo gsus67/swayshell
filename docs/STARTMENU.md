@@ -614,7 +614,12 @@ iniciar pueden necesitar que las vuelvas a abrir.
   de paquetes. El diálogo de aplicaciones recomendadas puede mostrarlo gracias
   a su declaración MIME y al refresco de la base de aplicaciones. **Quitar la
   asociación de .exe y .msi con Proton** retira el registro y deja disponibles
-  los manejadores anteriores.
+  los manejadores anteriores. La elección se guarda en
+  `$XDG_CONFIG_HOME/swayshell/exe-handler-opt-out` (por defecto,
+  `~/.config/swayshell/exe-handler-opt-out`): las instalaciones y actualizaciones
+  posteriores la respetan hasta que se active explícitamente la asociación.
+  El manejador está disponible para archivos compatibles, pero no aparece como
+  entrada independiente en el menú de aplicaciones.
 - El doble clic en un `.exe` o `.msi` es la autorización para ejecutarlo: pasa
   directamente la ruta al lanzador, sin selector, pregunta ni terminal. Los
   errores se notifican. Se exige un archivo real con ruta absoluta y extensión
