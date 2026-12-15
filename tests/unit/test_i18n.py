@@ -25,7 +25,10 @@ class I18nTests(unittest.TestCase):
     def test_dbus_failure_messages_are_translated_in_both_catalogs(self):
         for language in LANGUAGES:
             with self.subTest(language=language), using_language(language):
-                for key in ("firewall.denied", "firewall.unavailable", "firewall.timeout"):
+                for key in ("firewall.denied", "firewall.unavailable", "firewall.timeout",
+                            "firewall.runtime_denied", "firewall.runtime_cancelled",
+                            "firewall.runtime_already_exists", "firewall.runtime_not_enabled",
+                            "firewall.runtime_uncertain"):
                     self.assertNotEqual(t(key), key)
 
     def test_system_shortcut_labels_are_translated_in_both_catalogs(self):

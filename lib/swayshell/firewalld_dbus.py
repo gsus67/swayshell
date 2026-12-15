@@ -1,4 +1,4 @@
-"""Read-only firewalld system-bus client; no authentication or mutation calls."""
+"""User-session firewalld system-bus client with runtime-only rule writes."""
 
 import ast
 import math
@@ -20,7 +20,13 @@ METHODS = {
     "getZoneSettings2": (ZONE_INTERFACE, "(s)"),
     "getServices": (ZONE_INTERFACE, "(s)"),
     "queryPort": (ZONE_INTERFACE, "(sss)"),
+    "addPort": (ZONE_INTERFACE, "(sssi)"),
+    "removePort": (ZONE_INTERFACE, "(sss)"),
+    "addService": (ZONE_INTERFACE, "(ssi)"),
+    "removeService": (ZONE_INTERFACE, "(ss)"),
 }
+
+WRITE_METHODS = frozenset({"addPort", "removePort", "addService", "removeService"})
 
 
 class FirewalldDBusError(ValueError):
@@ -30,14 +36,24 @@ class FirewalldDBusError(ValueError):
         self.kind = kind
         super().__init__({
             "unavailable": "firewalld D-Bus service is unavailable",
-            "denied": "Permission denied reading firewalld over D-Bus",
-            "timeout": "Timeout reading firewalld over D-Bus",
-            "failed": "Invalid or failed firewalld D-Bus read",
+            "denied": "Permission denied accessing firewalld over D-Bus",
+            "timeout": "Timeout accessing firewalld over D-Bus",
+            "failed": "Invalid or failed firewalld D-Bus operation",
+            "cancelled": "Firewalld authorization cancelled",
+            "already_enabled": "Firewalld rule already enabled",
+            "not_enabled": "Firewalld rule not enabled",
         }[kind])
 
 
-def _error(error):
+def _error(error, *, writing=False):
     text = str(error).lower()
+    if writing:
+        if any(word in text for word in ("cancelled", "canceled", "dismissed")):
+            return FirewalldDBusError("cancelled")
+        if "already_enabled" in text:
+            return FirewalldDBusError("already_enabled")
+        if "not_enabled" in text:
+            return FirewalldDBusError("not_enabled")
     if any(word in text for word in ("accessdenied", "notauthorized", "permission denied", "not authorized", "not_authorized")):
         return FirewalldDBusError("denied")
     if any(word in text for word in ("timeout", "timed out", "noreply", "cancelled")):
@@ -126,13 +142,17 @@ class FirewalldClient:
 
     def _call(self, method, *args):
         interface, signature = METHODS[method]
-        if any(not isinstance(arg, str) or len(arg) > 128 or "\x00" in arg for arg in args):
+        writing = method in WRITE_METHODS
+        data_args = args[:-1] if method in {"addPort", "addService"} else args
+        if any(not isinstance(arg, str) or len(arg) > 128 or "\x00" in arg for arg in data_args):
             raise FirewalldDBusError("failed")
+        cancellable = None
+        call_timeout = 60 if writing else self.timeout
         try:
-            budget = self.deadline - time.monotonic() if self.deadline is not None else self.timeout + 1
+            budget = self.deadline - time.monotonic() if self.deadline is not None and not writing else call_timeout + 1
             if budget <= 0:
                 raise FirewalldDBusError("timeout")
-            timeout = min(self.timeout, budget)
+            timeout = min(call_timeout, budget)
             if self.gio is not None:
                 # Include bus acquisition in the deadline, not just the method call.
                 cancellable = self.gio.Cancellable()
@@ -145,10 +165,13 @@ class FirewalldClient:
                     remaining = int((timeout - (time.monotonic() - started)) * 1000)
                     if remaining <= 0:
                         raise FirewalldDBusError("timeout")
+                    flags = self.gio.DBusCallFlags.NO_AUTO_START
+                    if writing:
+                        flags |= self.gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION
                     reply = connection.call_sync(
                         BUS_NAME, OBJECT_PATH, interface, method,
                         self.glib.Variant(signature, args), None,
-                        self.gio.DBusCallFlags.NO_AUTO_START, remaining, cancellable,
+                        flags, remaining, cancellable,
                     )
                 finally:
                     timer.cancel()
@@ -159,17 +182,19 @@ class FirewalldClient:
             argv = [executable, "call", "--system", "--dest", BUS_NAME,
                     "--object-path", OBJECT_PATH, "--method", interface + "." + method,
                     "--timeout", str(math.ceil(timeout)), *[repr(arg) for arg in args]]
+            if writing:
+                argv.insert(2, "--interactive")
             if self.runner is None:
                 result = subprocess.run(  # noqa: S603 - fixed absolute executable and allowlisted methods; no shell
                     argv, capture_output=True, text=True, check=False,
-                    stdin=subprocess.DEVNULL, timeout=min(self.timeout + 1, budget),
+                    stdin=subprocess.DEVNULL, timeout=min(call_timeout + 1, budget),
                 )
             else:
-                result = self.runner(argv, timeout=min(self.timeout + 1, budget))
+                result = self.runner(argv, timeout=min(call_timeout + 1, budget))
             if result.returncode == -1:
                 raise FirewalldDBusError("timeout")
             if result.returncode:
-                raise _error(result.stderr)
+                raise _error(result.stderr, writing=writing)
             return parse_reply(result.stdout)
         except FirewalldDBusError:
             raise
@@ -179,7 +204,9 @@ class FirewalldClient:
             raise FirewalldDBusError("failed") from error
         except Exception as error:
             # GLib.Error is optional, so classify without importing it globally.
-            raise _error(error) from error
+            if writing and cancellable is not None and cancellable.is_cancelled():
+                raise FirewalldDBusError("timeout") from error
+            raise _error(error, writing=writing) from error
 
     def get_default_zone(self):
         return self._call("getDefaultZone")
@@ -198,3 +225,29 @@ class FirewalldClient:
 
     def query_port(self, zone, port, protocol):
         return self._call("queryPort", zone, port, protocol)
+
+    def _port_args(self, zone, port, protocol):
+        # Lazy import avoids the firewall/client module cycle.
+        from .firewall import FirewallError, validate_firewalld_port_spec, validate_protocol, validate_zone
+        zone = validate_zone(zone)
+        protocol = validate_protocol(protocol)
+        if not isinstance(port, str):
+            raise FirewallError("firewall.port_invalid")
+        spec = validate_firewalld_port_spec(port + "/" + protocol)
+        return zone, spec.rsplit("/", 1)[0], protocol
+
+    def add_port(self, zone, port, protocol):
+        return self._call("addPort", *self._port_args(zone, port, protocol), 0)
+
+    def remove_port(self, zone, port, protocol):
+        return self._call("removePort", *self._port_args(zone, port, protocol))
+
+    def _service_args(self, zone, service):
+        from .firewall import validate_firewalld_service, validate_zone
+        return validate_zone(zone), validate_firewalld_service(service)
+
+    def add_service(self, zone, service):
+        return self._call("addService", *self._service_args(zone, service), 0)
+
+    def remove_service(self, zone, service):
+        return self._call("removeService", *self._service_args(zone, service))

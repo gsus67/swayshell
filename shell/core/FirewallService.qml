@@ -29,6 +29,8 @@ Scope {
     property bool rulesLoaded: false
     property bool needsAuth: false
     property bool canMutate: false
+    property bool canSetZone: false
+    property bool canSavePermanent: false
     property var commonServices: []
     property string installHint: ""
     property bool canOpenTerminal: false
@@ -138,7 +140,7 @@ Scope {
     }
 
     function setZone(newZone: string): void {
-        if (backend === "firewalld" && zones.includes(newZone) && newZone !== zone)
+        if (canSetZone && backend === "firewalld" && zones.includes(newZone) && newZone !== zone)
             run(["set-zone", newZone], true);
     }
 
@@ -186,7 +188,7 @@ Scope {
     }
 
     function savePermanent(): void {
-        if (backend === "firewalld" && active)
+        if (canSavePermanent && backend === "firewalld" && active)
             run(["save-permanent"], true);
     }
 
@@ -263,6 +265,10 @@ Scope {
             outgoing = data.outgoing;
         if (typeof data.canMutate === "boolean")
             canMutate = data.canMutate;
+        if (typeof data.canSetZone === "boolean")
+            canSetZone = data.canSetZone;
+        if (typeof data.canSavePermanent === "boolean")
+            canSavePermanent = data.canSavePermanent;
         if (Array.isArray(data.commonServices))
             commonServices = data.commonServices;
         if (typeof data.installHint === "string")
