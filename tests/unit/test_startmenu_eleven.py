@@ -139,7 +139,10 @@ ShellRoot {
                     root.check(loader.item.energyMenu.count === 4, "Unavailable sleep actions hidden");
                     keys.keyClick(Qt.Key_Escape);
                     root.check(!loader.item.energyMenu.visible, "Escape closes power menu");
-                    root.check(panel.categories.some(c => c.id === "update") && panel.pages.system.some(c => c.id === "firewall"), "Actions retained");
+                    root.check(panel.categories.some(c => c.id === "update"), "Update category retained");
+                    root.check(panel.pages.system.some(c => c.id === "security" && c.submenu), "Security submenu retained in System");
+                    root.check(["firewall", "disks", "autologin", "automount"].every(id =>
+                        panel.pages.security.some(c => c.id === id)), "Security actions retained");
                     panel.applications.preferences = {pinned: [panel.applications.entries[0].id], recent: [panel.applications.entries[1]?.id]};
                     root.check(panel.elevenPinned.length === 1, "Shared pins");
                     const event = {key: Qt.Key_Down, isAutoRepeat: false};
