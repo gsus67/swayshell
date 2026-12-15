@@ -52,6 +52,9 @@ class ShellUpdateTests(unittest.TestCase):
 
         def local_transport(args, **options):
             self.calls.append(args)
+            if args[:3] == ["/usr/bin/python3", "-IB", str(self.clone / "shell/modules/startmenu/exe_handler.py")]:
+                self.assertEqual(args[3:], ["install"])
+                return subprocess.CompletedProcess(args, 0)
             if args[0] == "/usr/bin/git" and "fetch" in args:
                 self.assertIn(shell_update.ORIGIN, args)
                 self.assertEqual(options["env"]["GIT_ALLOW_PROTOCOL"], "https")
@@ -111,6 +114,9 @@ class ShellUpdateTests(unittest.TestCase):
                 self.assertEqual(self.actions.exists(), not answer)
         self.assertEqual(self.actions.read_text(), "apply\nrestart\n")
         self.assertEqual([args[1:] for args in self.calls if args[0] == str(self.cli)], [["apply"], ["restart"]])
+        registration = ["/usr/bin/python3", "-IB", str(self.clone / "shell/modules/startmenu/exe_handler.py"), "install"]
+        self.assertLess(self.calls.index([str(self.cli), "apply"]), self.calls.index(registration))
+        self.assertLess(self.calls.index(registration), self.calls.index([str(self.cli), "restart"]))
 
     def test_preview_shows_sanitized_subjects_instead_of_raw_git_output(self):
         self.add_commit(self.upstream, "raw-file-name.txt", "test\x1b[31m\x07 red")
@@ -121,6 +127,23 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertNotIn("1 file changed", output)
         self.assertNotIn("raw-file-name.txt", output)
         self.assertTrue(all(char.isprintable() or char == "\n" for char in output))
+
+    def test_registration_failure_warns_without_reverting_update(self):
+        latest = self.newer_version()
+        run_cli = shell_update.run_cli
+
+        def fail_registration(cli, command, error):
+            if command[-1] == "install":
+                raise shell_update.UpdateError(error)
+            return run_cli(cli, command, error)
+
+        with patch.object(shell_update, "run_cli", side_effect=fail_registration), \
+                patch("sys.stderr", new=io.StringIO()) as warning:
+            status, output, _ = self.run_update("y")
+        self.assertEqual(status, 0, output)
+        self.assertIn("Could not register Proton", warning.getvalue())
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), latest)
+        self.assertEqual(self.actions.read_text(), "apply\nrestart\n")
 
     def test_change_list_drops_technical_prefixes_and_merge_subjects(self):
         self.add_commit(self.upstream, "one", "fix: arreglar el menú")

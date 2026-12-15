@@ -451,6 +451,12 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
             run_git(merge, error="startmenu.shell_update_merge_failed")
             run_cli(cli, apply, "startmenu.shell_update_apply_failed")
             health_check(repo)
+            handler = repo.worktree / "shell/modules/startmenu/exe_handler.py"
+            try:
+                run_cli(cli, ["/usr/bin/python3", "-IB", str(handler), "install"],
+                        "install.default_app_failed")
+            except (UpdateError, OSError, ConfigError):
+                print(t("install.default_app_failed", name="Proton"), file=sys.stderr)
             run_cli(cli, restart, "startmenu.shell_update_restart_failed")
     except (UpdateError, OSError, ConfigError, KeyboardInterrupt):
         try:

@@ -1778,7 +1778,8 @@ def gaming_catalog(action=None):
     if "battlenet" in catalog and available(LUTRIS):
         catalog["battlenet"] = ([LUTRIS, BATTLENET], "startmenu.source_lutris_battlenet")
     if "run-exe" in catalog and component_available("umu"):
-        catalog["run-exe"] = ([str(exe_handler.RUN_EXE)], "startmenu.source_umu")
+        catalog["run-exe"] = (["/usr/bin/python3", "-IB", str(Path(exe_handler.__file__).resolve()), "open"],
+                              "startmenu.source_umu")
     cloud = catalog.keys() & CLOUD_GAMES.keys()
     if cloud and (browser := web_browser(chromium_only=True)):
         for game in cloud:
