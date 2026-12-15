@@ -195,7 +195,7 @@ available() {
             has_command rpm && rpm -q -- "$1" >/dev/null 2>&1 ;;
         nightlight) has_command wlsunset || has_command gammastep ;;
         firewall-cmd) has_command firewall-cmd || has_command ufw || [[ -x /usr/sbin/ufw ]] ;;
-        gvfs|papirus|tumbler|thunar-archive-plugin|gvfs-smb)
+        gvfs|papirus|tumbler|thunar-archive-plugin|file-roller|gvfs-smb)
             local package=$1
             if [[ $package == papirus ]]; then package=papirus-icon-theme; fi
             { has_command rpm && rpm -q -- "$package" >/dev/null 2>&1; } ||
@@ -238,7 +238,7 @@ detect_package_manager() {
             [nerd-font]=cascadia-mono-nf-fonts [symbols-font]=google-noto-sans-symbols-2-fonts
             [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [nightlight]=gammastep
             [fastfetch]=fastfetch [fzf]=fzf [fuzzel]=fuzzel [thunar]=Thunar [gvfs]=gvfs [papirus]=papirus-icon-theme
-            [tumbler]=tumbler [thunar-archive-plugin]=thunar-archive-plugin [gvfs-smb]=gvfs-smb
+            [tumbler]=tumbler [thunar-archive-plugin]=thunar-archive-plugin [file-roller]=file-roller [gvfs-smb]=gvfs-smb
             [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils
             [cp]=coreutils [mkdir]=coreutils [mv]=coreutils [rmdir]=coreutils
             [rm]=coreutils [install]=coreutils [sudo]=sudo
@@ -272,7 +272,7 @@ detect_package_manager() {
             [nerd-font]=ttf-nerd-fonts-symbols-mono [symbols-font]=noto-fonts
             [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [nightlight]=gammastep
             [fastfetch]=fastfetch [fzf]=fzf [fuzzel]=fuzzel [thunar]=thunar [gvfs]=gvfs [papirus]=papirus-icon-theme
-            [tumbler]=tumbler [thunar-archive-plugin]=thunar-archive-plugin [gvfs-smb]=gvfs-smb
+            [tumbler]=tumbler [thunar-archive-plugin]=thunar-archive-plugin [file-roller]=file-roller [gvfs-smb]=gvfs-smb
             [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils
             [cp]=coreutils [mkdir]=coreutils [mv]=coreutils [rmdir]=coreutils
             [rm]=coreutils [install]=coreutils [sudo]=sudo
@@ -404,7 +404,8 @@ collect_optionals() {
     collect_optional fzf fzf
     collect_optional fuzzel fuzzel
     collect_optional thunar thunar:Thunar gvfs:GVfs papirus:Papirus-Dark \
-        tumbler:tumbler thunar-archive-plugin:thunar-archive-plugin gvfs-smb:gvfs-smb
+        tumbler:tumbler thunar-archive-plugin:thunar-archive-plugin file-roller:file-roller \
+        gvfs-smb:gvfs-smb
     collect_optional mousepad mousepad:Mousepad
     collect_optional imv imv
     collect_optional mpv mpv
