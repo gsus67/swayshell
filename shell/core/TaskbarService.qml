@@ -7,8 +7,11 @@ import "TaskbarModel.js" as Model
 Scope {
     id: service
     property var values: []
+    property string grouping: "combined"
+    readonly property var workspaces: I3.workspaces.values.filter(workspace => workspace.name)
+        .map(workspace => ({number: workspace.number, name: workspace.name}))
     readonly property alias applications: applications
-    readonly property var items: Model.items(values, applications.entries, applications.pinnedIds)
+    readonly property var items: Model.items(values, applications.entries, applications.pinnedIds, grouping)
 
     ApplicationService {
         id: applications
@@ -20,8 +23,20 @@ Scope {
         else if (item.application) applications.launch(item.application);
     }
 
+    function open(item: var): void {
+        if (item.application) applications.launch(item.application, null, !!item.window);
+    }
+
     function close(item: var): void {
-        if (item.window) dispatch(item.window.id, "kill");
+        for (const window of item.windows ?? (item.window ? [item.window] : [])) dispatch(window.id, "kill");
+    }
+
+    function move(item: var, workspace: var): void {
+        if (!workspaces.some(entry => entry.name === workspace)) return;
+        for (const window of item.windows ?? (item.window ? [item.window] : [])) {
+            const command = Model.moveCommand(window.id, workspace);
+            if (command && values.some(value => value.id === window.id)) I3.dispatch(command);
+        }
     }
 
     function dispatch(id: var, action: string): void {

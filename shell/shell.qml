@@ -186,7 +186,7 @@ ShellRoot {
     Loader {
         id: taskbarLoader
         active: root.runtime.modules.tasks !== undefined
-        sourceComponent: TaskbarService {}
+        sourceComponent: TaskbarService { grouping: root.runtime.bar.taskbarGrouping ?? "combined" }
     }
 
     SystemClock {

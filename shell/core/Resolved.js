@@ -386,6 +386,7 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
         panels: validPanels ? panels : {background: {mode: "auto"}}, font: font,
         bar: {
             position: bar.position, height: bar.height, margin: bar.margin,
+            taskbarGrouping: bar.taskbarGrouping === "independent" ? "independent" : "combined",
             look: look === "catppuccin" ? look : "swayshell", style: style, iconSet: iconSet,
             background: validBackground ? background : undefined,
             groups: bar.groups,
@@ -410,5 +411,6 @@ function layoutState(candidate) {
     const bar = candidate.bar;
     return {lang: candidate.lang, layout: candidate.layout, modules: candidate.modules,
         bar: {position: bar.position, height: bar.height, margin: bar.margin,
+              taskbarGrouping: bar.taskbarGrouping === "independent" ? "independent" : "combined",
               dragReorder: bar.dragReorder, look: bar.look, style: bar.style}};
 }
