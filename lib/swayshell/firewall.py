@@ -1207,6 +1207,33 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
     return payload
 
 
+def _read_permanent(payload, bins, runner, vendor_dir):
+    """Read persistence once; unknown configuration must never look empty."""
+    payload.update(permanentRules=[], permanentLoaded=False)
+    if not payload["active"] or not payload["rulesLoaded"] or not bins.get("firewall_cmd"):
+        return payload
+    result = runner([bins["firewall_cmd"], "--permanent", "--list-all-zones"], timeout=5)
+    sections = _firewalld_zone_sections(result.stdout) if result.returncode == 0 else {}
+    if not sections or any(zone not in sections for zone in payload["ruleZones"]):
+        return payload
+    permanent = [rule for zone in payload["ruleZones"]
+                 for rule in _firewalld_zone_rules(zone, sections[zone], vendor_dir)
+                 if rule["kind"] in {"port", "service"}]
+
+    def identity(rule):
+        return rule["zone"], rule["kind"], rule["target"]
+
+    runtime_ids = {identity(rule) for rule in payload["rules"]}
+    permanent_ids = {identity(rule) for rule in permanent}
+    for rule in payload["rules"]:
+        if rule["kind"] in {"port", "service"}:
+            rule.update(runtime=True, permanent=identity(rule) in permanent_ids)
+    for rule in permanent:
+        rule.update(runtime=identity(rule) in runtime_ids, permanent=True)
+    payload.update(permanentRules=permanent, permanentLoaded=True)
+    return payload
+
+
 def read_status(
     *,
     privileged=False,
@@ -1229,7 +1256,8 @@ def read_status(
         return payload
 
     if backend == "firewalld":
-        return _read_firewalld(payload, bins, runner, privileged, no_new_privs, firewalld_vendor_dir, dbus_client, firewalld_zone)
+        payload = _read_firewalld(payload, bins, runner, privileged, no_new_privs, firewalld_vendor_dir, dbus_client, firewalld_zone)
+        return _read_permanent(payload, bins, runner, firewalld_vendor_dir)
 
     # backend == "ufw"
     ufw = bins["ufw"]
@@ -1269,8 +1297,8 @@ def read_status(
     return payload
 
 
-def _perform_firewalld_runtime(action, args, client, read):
-    """Attempt exactly one runtime write, then return an independent snapshot."""
+def _perform_firewalld_runtime(action, args, client, read, permanent_write=None):
+    """Write runtime and optional persistence, then return an independent snapshot."""
     zone = ""
     error_key = ""
     detail = ""
@@ -1312,7 +1340,19 @@ def _perform_firewalld_runtime(action, args, client, read):
         }.get(error.kind, "firewall.runtime_uncertain")
         detail = str(error)
 
-    # Never fall back to a privileged write, including after NoReply/timeouts.
+    # A separate persistence write is safe only after a definite runtime result.
+    permanent_error = ""
+    if permanent_write and (not error_key or error_key in {
+            "firewall.runtime_already_exists", "firewall.runtime_not_enabled"}):
+        error_key = ""
+        try:
+            result = permanent_write(zone, target)
+            if result.returncode:
+                permanent_error = _classify_privileged_failure(result)
+                detail = sanitize_text(result.stderr or result.stdout, 140)
+        except FirewallError as error:
+            permanent_error = str(error)
+    # Never retry an ambiguous runtime write through a different transport.
     state = read(zone)
     if error_key:
         state.update(ok=False, messageKey=error_key, detail=detail)
@@ -1328,6 +1368,22 @@ def _perform_firewalld_runtime(action, args, client, read):
             state.update(ok=False, messageKey="firewall.runtime_uncertain")
         else:
             state["messageKey"] = "firewall.rule_added" if present else "firewall.rule_removed"
+    if permanent_write and error_key in {"", "firewall.runtime_uncertain", "firewall.unavailable"}:
+        kind = "port" if action.endswith("port") else "service"
+        desired = action.startswith("add-")
+
+        def matches(rule):
+            return rule.get("zone") == zone and rule.get("kind") == kind and rule.get("target") == target
+
+        runtime_ok = (state.get("rulesLoaded") and zone in state.get("ruleZones", [])
+                      and any(matches(rule) for rule in state["rules"]) == desired)
+        permanent_ok = (state.get("permanentLoaded")
+                        and any(matches(rule) for rule in state["permanentRules"]) == desired)
+        if permanent_error or error_key or not runtime_ok or not permanent_ok:
+            known = (state.get("rulesLoaded") and zone in state.get("ruleZones", [])
+                     and state.get("permanentLoaded"))
+            state.update(ok=False, messageKey="firewall.rule_partial" if known and runtime_ok != permanent_ok
+                         else "firewall.rule_uncertain", detail=detail)
     return state
 
 
@@ -1361,7 +1417,24 @@ def perform_action(
                 no_new_privs=no_new_privs, dbus_client=client, firewalld_zone=zone,
             )
 
-        return _perform_firewalld_runtime(action, args, client, read)
+        args = list(args)
+        permanent = bool(args and args[-1] == "--permanent")
+        if args and args[-1] in {"--permanent", "--runtime"}:
+            args.pop()
+
+        def write_permanent(zone, target):
+            # Revalidate at the privileged boundary; never copy all runtime rules.
+            zone = validate_zone(zone)
+            kind = "port" if action.endswith("port") else "service"
+            target = (validate_firewalld_port_spec(target) if kind == "port"
+                      else validate_firewalld_service(target))
+            cmd = [_require_binary(bins, "pkexec", "firewall.pkexec_missing"),
+                   _require_binary(bins, "firewall_cmd"), "--permanent", "--zone=" + zone,
+                   "--" + action + "=" + target]
+            return runner(wrap_privileged_argv(cmd, bins, no_new_privs=no_new_privs), timeout=60)
+
+        return _perform_firewalld_runtime(action, args, client, read,
+                                         write_permanent if permanent else None)
 
     try:
         if action == "set-enabled" and len(args) == 1 and args[0] in {"on", "off"}:

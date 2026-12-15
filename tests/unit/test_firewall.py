@@ -1315,19 +1315,19 @@ ShellRoot {
             switchSvc.commonServices = [{id: "ssh", label: "SSH", port: "22/tcp"}];
             switchSvc.rules = [{kind: "service", target: "ssh", zone: "home", removable: true}];
             const scoped = !switchSvc.serviceRules[0].allowed;
-            switchSvc.toggleService("ssh", true);
-            const opened = JSON.stringify(switchSvc.calls[0]) === '["add-service","ssh","public"]';
+            switchSvc.toggleService("ssh", true, false);
+            const opened = JSON.stringify(switchSvc.calls[0]) === '["add-service","ssh","public","--runtime"]';
             const noOptimisticState = !switchSvc.serviceRules[0].allowed;
             switchSvc.rules = [{kind: "port", target: "22/tcp", zone: "public", removable: true}];
-            const staleOpen = switchSvc.toggleService("ssh", true) && switchSvc.calls.length === 1;
-            switchSvc.toggleService("ssh", false);
-            const removed = JSON.stringify(switchSvc.calls[1]) === '["remove-port","22/tcp","public"]';
+            const staleOpen = switchSvc.toggleService("ssh", true, false) && switchSvc.calls.length === 1;
+            switchSvc.toggleService("ssh", false, false);
+            const removed = JSON.stringify(switchSvc.calls[1]) === '["remove-port","22/tcp","public","--runtime"]';
             switchSvc.rules = [{kind: "service", target: "ssh", zone: "public", removable: false, system: true}];
-            const protectedRule = !switchSvc.toggleService("ssh", false) && switchSvc.calls.length === 2;
+            const protectedRule = !switchSvc.toggleService("ssh", false, false) && switchSvc.calls.length === 2;
             switchSvc.rules = [];
-            const staleClose = switchSvc.toggleService("ssh", false) && switchSvc.calls.length === 2;
+            const staleClose = switchSvc.toggleService("ssh", false, false) && switchSvc.calls.length === 2;
             switchSvc.rulesLoaded = false;
-            const unloaded = !switchSvc.toggleService("ssh", true);
+            const unloaded = !switchSvc.toggleService("ssh", true, false);
             switchSvc.setZone("public;id");
             const invalidZone = switchSvc.calls.length === 2;
             // Exercise the real service with its process runner intercepted.
@@ -1442,7 +1442,32 @@ ShellRoot {
 
             }
 
+            switchSvc.active = true;
+            switchSvc.available = true;
+            switchSvc.canMutate = true;
+            switchSvc.rulesLoaded = true;
+            switchSvc.rules = [];
+            switchSvc.commonServices = [{id: "https", label: "HTTPS", port: "443/tcp"}];
+            saveView.armConfirmation({kind: "service", service: "https", label: "HTTPS"});
+            const runtimeDefault = saveView.pendingConfirmation.permanent === false;
+            const permanentChoice = root.findBy(saveView, item => item.label === I18n.t("firewall.per_rule_permanent"));
+            permanentChoice.clicked();
+            const beforePermanent = switchSvc.calls.length;
+            saveView.confirmPending();
+            const permanentSent = JSON.stringify(switchSvc.calls[beforePermanent]) === '["add-service","https","public","--permanent"]';
+            saveView.armConfirmation({kind: "remove", rule: {kind: "service", target: "https", zone: "public", removable: true}});
+            const removeDefaultsRuntime = saveView.pendingConfirmation.permanent === false;
+            permanentChoice.clicked();
+            saveView.confirmPending();
+            const permanentRemoved = JSON.stringify(switchSvc.calls[beforePermanent + 1]) === '["remove-service","https","public","--permanent"]';
+            switchSvc.applyResponse({ok: true, rules: [{kind: "service", target: "https", zone: "public", runtime: true, permanent: false, removable: true}],
+                permanentRules: [{kind: "service", target: "http", zone: "public", runtime: false, permanent: true}], permanentLoaded: true});
+            saveView.advancedOpen = true;
+            const diffVisible = switchSvc.displayRules.length === 2
+                && Boolean(root.findBy(saveView, item => item.text && item.text.includes(I18n.t("firewall.runtime_only"))))
+                && Boolean(root.findBy(saveView, item => item.text && item.text.includes(I18n.t("firewall.permanent_only"))));
             const checks = [
+                runtimeDefault, permanentSent, removeDefaultsRuntime, permanentRemoved, diffVisible,
                 helperRestricted, saveArmed, saveCanceled, saveCanceledCannotRun, saveConfirmedOnce, saveBlocked,
                 boundedActivity, truncationVisible, failuresClearActivity,
                 scoped, opened, noOptimisticState, removed, staleOpen, staleClose, protectedRule, unloaded, invalidZone,

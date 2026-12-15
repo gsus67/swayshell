@@ -30,37 +30,57 @@ D-Bus no solicita autenticación durante estas consultas.
 Pruebas simuladas de ambos transportes, del respaldo y de equivalencia JSON:
 `python3 -m unittest discover -s tests/unit -p 'test_firewal*.py'`.
 
-## Puertos y servicios temporales de firewalld
+## Duración por regla: runtime y permanente
 
-Las acciones de alta y baja de puertos y servicios usan exclusivamente D-Bus
-como usuario normal: `addPort(zone, port, protocol, 0)`,
+Al confirmar cada alta o baja de un puerto o servicio de firewalld se elige
+«Hasta reiniciar» (valor predeterminado) o «Permanente». La primera opción solo
+modifica runtime: dura hasta reiniciar firewalld o recargar su configuración.
+La segunda aplica la misma operación a runtime y a la configuración permanente
+de esa regla y zona, sin copiar las demás reglas ni recargar firewalld.
+La CLI admite `--runtime` o `--permanent` como último argumento de estas cuatro
+acciones; omitirlo conserva el comportamiento runtime anterior. UFW conserva
+su comportamiento y no muestra este selector.
+
+Runtime utiliza D-Bus como usuario normal: `addPort(zone, port, protocol, 0)`,
 `removePort(zone, port, protocol)`, `addService(zone, service, 0)` y
 `removeService(zone, service)` en `org.fedoraproject.FirewallD1.zone`.
-El cero es el timeout de la regla: permanece en runtime hasta reiniciar
-firewalld o recargar su configuración. No escribe configuración permanente,
-no recarga firewalld ni ejecuta runtime-to-permanent en estas acciones.
-La ruta de persistencia existente queda fuera de este cambio.
+Gio permite autorización interactiva y gdbus usa `--interactive`; Polkit
+solicita autorización con la identidad del usuario. Para la parte permanente
+se conserva la ruta existente de `pkexec firewall-cmd`, con `--permanent`,
+`--zone=...` y únicamente `--add-port=...`, `--remove-port=...`,
+`--add-service=...` o `--remove-service=...`, sin intérprete de comandos.
+Los puertos, protocolos, servicios y zonas se validan antes de escribir y
+se vuelven a validar en el límite de la operación permanente. Una zona omitida
+se resuelve mediante `getDefaultZone` y también se valida.
 
-Los puertos, rangos, protocolos, servicios y zonas pasan por los validadores
-existentes antes de escribir. Una zona omitida se resuelve mediante
-`getDefaultZone` y también se valida. Gio permite autorización interactiva;
-gdbus usa `--interactive`. Firewalld solicita a Polkit la autorización con la
-identidad del usuario. No se ejecutan root, pkexec ni un servicio propio para
-estas cuatro acciones. El plazo de la llamada de escritura es de 60 segundos
-para dar tiempo al diálogo de autorización; las lecturas conservan su límite.
+Después de cada intento se relee el estado real, incluida la zona modificada
+aunque no esté activa. Se consulta una vez `firewall-cmd --permanent
+--list-all-zones` sin elevar permisos, además de la lectura runtime existente.
+El JSON conserva `rules` como reglas runtime y añade `permanentRules` y
+`permanentLoaded`; los puertos y servicios comparables llevan indicadores
+`runtime` y `permanent`. La UI usa esta instantánea para mostrar reglas solo
+temporales, solo permanentes (no activas), o presentes en ambas configuraciones.
+Una lectura permanente fallida se muestra como desconocida, nunca como vacía.
+Las reglas del sistema conservan su protección frente al borrado.
 
-Tras cada intento se relee el estado real, incluida la zona modificada aunque
-no esté activa. La cancelación o denegación se comunica en español e inglés:
-no se autoriza ningún cambio. Una regla ya existente o ausente también se
-informa con el estado observado. Un timeout, NoReply o respuesta inválida puede
-haber ocurrido después de aplicar el cambio: nunca se repite la escritura por
-otro transporte ni se eleva mediante pkexec; se devuelve la nueva lectura con
-un aviso de resultado incierto. Si falla la lectura, no se anuncia éxito.
-El respaldo CLI solo se usa para leer sin elevar permisos.
-UFW mantiene su ruta actual.
+La denegación o cancelación runtime impide la escritura permanente. Un timeout,
+NoReply o respuesta inválida nunca provoca un reintento de runtime ni una
+escritura permanente: se releen ambas configuraciones y se avisa de resultado
+incierto o parcial según lo observado. Las respuestas definitivas «ya existe»
+o «no existe» permiten completar la parte permanente de una operación idempotente.
+Si solo se aplicó una parte se avisa en español e inglés y se muestran las reglas
+reales. Si alguna lectura falla no se anuncia éxito. No se deshace runtime
+automáticamente; el usuario puede revisar el estado antes de reintentar.
+Cada escritura tiene un plazo de 60 segundos; la UI reserva hasta 160 segundos
+para la operación compuesta y sus lecturas.
 
-Las pruebas simulan éxito, autorización denegada o cancelada, regla existente,
-fallos ambiguos y lectura posterior: no modifican el cortafuegos del equipo.
+«Guardar permanente» continúa como acción avanzada con su confirmación global
+existente: copia toda la configuración runtime, incluidas otras reglas. No se
+utiliza para la persistencia de una regla individual.
+
+Las pruebas simulan las cuatro operaciones, éxito, aplicación parcial,
+denegación, fallos ambiguos, configuración solo permanente, validación y lectura
+posterior, sin modificar el cortafuegos del equipo.
 
 ## Conexiones y registros
 
