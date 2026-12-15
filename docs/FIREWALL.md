@@ -1,4 +1,36 @@
-# Conexiones y registros del cortafuegos
+# Estado, conexiones y registros del cortafuegos
+
+## Lectura del estado de firewalld
+
+El estado prefiere el bus de sistema D-Bus, como usuario normal, con destino
+`org.fedoraproject.FirewallD1` y objeto `/org/fedoraproject/FirewallD1`.
+Consulta `getDefaultZone` en la interfaz raíz y `getActiveZones`, `getZones`
+y `getZoneSettings2` en `org.fedoraproject.FirewallD1.zone`. El cliente también
+ofrece las consultas de solo lectura `getServices(zone)` y
+`queryPort(zone, port, protocol)`. La API indicada se verificó en Fedora con
+firewalld 2.5.2 y acceso al bus de sistema sin root; las pruebas del repositorio
+simulan las respuestas y no necesitan ese sistema.
+
+Se usa Gio/GLib cuando PyGObject está disponible. En caso contrario se busca
+`/usr/bin/gdbus` o `/bin/gdbus` y se ejecuta `gdbus call --system`, sin shell,
+con destino, objeto, interfaces y métodos fijos. Los argumentos de datos se
+codifican como cadenas GVariant; su respuesta se analiza como datos, sin
+ejecutarla. No se añaden dependencias. Cada consulta Gio tiene un plazo de
+3 segundos, incluida la conexión; gdbus usa un plazo de 3 segundos y el proceso
+se limita a 4 segundos. Las respuestas de texto se limitan a 1 MiB al analizarlas.
+
+Si D-Bus no está disponible, deniega el acceso, agota el plazo o devuelve una
+respuesta inválida, se intenta la lectura existente mediante `firewall-cmd`.
+Si tampoco se consigue leer el estado, `detail` distingue servicio D-Bus
+ausente, permiso denegado y timeout. Una lectura CLI correcta sustituye el
+error D-Bus. Se conserva la estructura JSON, las zonas predeterminada y activas,
+el orden de las reglas y los metadatos de reglas del sistema. El nuevo cliente
+D-Bus solo contiene consultas: no cambia ajustes ni solicita autenticación.
+
+Pruebas simuladas de ambos transportes, del respaldo y de equivalencia JSON:
+`python3 -m unittest discover -s tests/unit -p 'test_firewal*.py'`.
+
+## Conexiones y registros
 
 Las pestañas Conexiones y Registros consultan datos reales como usuario normal.
 No cambian el cortafuegos, no solicitan autenticación y no ejecutan operaciones
