@@ -202,7 +202,8 @@ FLOATING_REMOVALS = {*NATIVE_REMOVALS, "remove-game", "remove-proton-ge", "remov
 CORE_MODULES = {"startmenu", "workspaces", "power", "settings", "clock", "about", "quicksettings"}
 COMPONENTS = {
     "flatpak": (FLATPAK, "Flatpak", ("flatpak",)),
-    "thunar": (THUNAR, "Thunar", ("Thunar", "gvfs", "papirus-icon-theme")),
+    "thunar": (THUNAR, "Thunar", ("Thunar", "gvfs", "papirus-icon-theme",
+                                "tumbler", "thunar-archive-plugin", "gvfs-smb")),
     "btop": (BTOP, "btop", ("btop",)),
     "fastfetch": (FASTFETCH, "fastfetch", ("fastfetch",)),
     "fzf": (FZF, "fzf", ("fzf",)),
