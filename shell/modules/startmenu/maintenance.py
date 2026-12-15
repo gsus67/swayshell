@@ -203,7 +203,7 @@ CORE_MODULES = {"startmenu", "workspaces", "power", "settings", "clock", "about"
 COMPONENTS = {
     "flatpak": (FLATPAK, "Flatpak", ("flatpak",)),
     "thunar": (THUNAR, "Thunar", ("Thunar", "gvfs", "papirus-icon-theme",
-                                "tumbler", "thunar-archive-plugin", "gvfs-smb")),
+                                "tumbler", "thunar-archive-plugin", "gvfs-smb", "file-roller")),
     "btop": (BTOP, "btop", ("btop",)),
     "fastfetch": (FASTFETCH, "fastfetch", ("fastfetch",)),
     "fzf": (FZF, "fzf", ("fzf",)),
