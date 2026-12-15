@@ -191,6 +191,18 @@ usuario para conservar la protección de escritura de la unidad de
 Quickshell. El instalador conserva los fondos y el listener de bloqueo
 (`swayidle` → `swayshellctl lock`) del bloque gestionado al reconstruirlo.
 
+`swayshellctl lock` y el helper del menú de inicio usan `swaylock` por defecto
+cuando está instalado. El ajuste de usuario en
+`$XDG_CONFIG_HOME/swayshell/config.json` es `"lock": {"backend": "swaylock"}`;
+para elegir el bloqueo nativo se usa `"lock": {"backend": "quickshell"}`.
+Solo se aceptan esos dos valores. Si falta el ajuste o el archivo es ilegible o
+inválido, se usa `swaylock`; si el ejecutable no está instalado, se intenta el
+bloqueo nativo. Un fallo al ejecutar swaylock se comunica como error.
+La inactividad y el apagado de pantallas siguen delegados en `swayidle`, cuyo
+listener invoca el mismo comando y respeta la selección en cada bloqueo.
+Los ejecutables se resuelven a rutas absolutas y se ejecutan con listas de
+argumentos, sin construir órdenes de shell con el ajuste de usuario.
+
 La pantalla de bloqueo nativa vive en `shell/core/LockScreen.qml`,
 `shell/core/LockAuth.js` y `shell/core/LockBox.qml`, encapsulando
 `Quickshell.Wayland` (`WlSessionLock` / `WlSessionLockSurface`) dentro de
@@ -203,9 +215,9 @@ en un ayudante aparte de una unidad transitoria del gestor de usuario
 (`systemd-run --user --pipe --quiet --collect --wait -- <unix_chkpwd> <usuario> nullok`,
 buscando `unix_chkpwd` en `/usr/bin` y `/usr/sbin`); este diseño cubre solo cuentas
 locales (`pam_unix`). `IpcHandler` expone `lock()` e `isLocked()` (activo solo
-cuando el compositor confirma el bloqueo) en el destino `swayshell`; tanto el menú
-de inicio como `swayshellctl lock` y `swayidle` invocan este bloqueo nativo,
-comprueban `isLocked()` tras un breve retardo y recurren a `swaylock` cuando el
+cuando el compositor confirma el bloqueo) en el destino `swayshell`. Cuando se
+usa el backend nativo, los puntos de entrada comprueban `isLocked()` tras un
+breve retardo y recurren a `swaylock` cuando el
 shell no está disponible o Sway rechaza `WlSessionLock`. Si el shell cae o se
 reinicia con la sesión bloqueada, un marcador privado en `$XDG_RUNTIME_DIR`
 asociado a la sesión activa de Sway permite al nuevo shell detectar el bloqueo y
