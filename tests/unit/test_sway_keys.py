@@ -20,6 +20,7 @@ class SwayKeysTests(unittest.TestCase):
         self.bin.mkdir()
         self.log = Path(temporary.name) / "calls"
         self.env = {**os.environ, "HOME": str(self.home), "LOG": str(self.log),
+                    "XDG_CONFIG_HOME": str(self.home / ".config"),
                     "PATH": f"{self.bin}:/usr/bin:/bin"}
         self.stub("grim", 'printf "grim <%s>\\n" "$@" >> "$LOG"\n'
                   '[ "${FAIL_GRIM:-0}" = 0 ] || exit 1\n')
@@ -56,6 +57,32 @@ class SwayKeysTests(unittest.TestCase):
         result = self.run_helper("region")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("grim <-g>\ngrim <10,20 300x200>\n", self.log.read_text())
+
+    def test_notification_uses_configured_language_before_locale(self):
+        config = self.home / ".config/swayshell/config.json"
+        config.parent.mkdir(parents=True)
+        for language, locale, title in (("en", "es_ES.UTF-8", "Screenshot saved"),
+                                        ("es", "en_US.UTF-8", "Captura guardada")):
+            with self.subTest(language=language):
+                config.write_text(json.dumps({"lang": language}))
+                self.env.update(LC_MESSAGES=locale, LANG=locale)
+                self.log.unlink(missing_ok=True)
+                result = self.run_helper("full")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"notify <{title}>\n", self.log.read_text())
+
+    def test_notification_falls_back_to_message_locale_then_lang(self):
+        for messages, lang, title in (("es_ES.UTF-8", "en_US.UTF-8", "Captura guardada"),
+                                      ("en_US.UTF-8", "es_ES.UTF-8", "Screenshot saved"),
+                                      ("", "es_ES.UTF-8", "Captura guardada"),
+                                      ("", "fr_FR.UTF-8", "Screenshot saved"),
+                                      ("", "", "Screenshot saved")):
+            with self.subTest(messages=messages, lang=lang):
+                self.env.update(LC_MESSAGES=messages, LANG=lang)
+                self.log.unlink(missing_ok=True)
+                result = self.run_helper("full")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"notify <{title}>\n", self.log.read_text())
 
     def test_cancel_creates_no_file_and_sends_no_notification(self):
         self.env["CANCEL"] = "1"
