@@ -45,6 +45,60 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(state["sessions"], ["sway.desktop"])
         self.assertEqual(state["user"], self.user)
 
+    def probe_account(self, uid=1000, shell="/bin/bash"):
+        account = SimpleNamespace(pw_name="alice", pw_uid=uid, pw_shell=shell)
+        with patch.object(pwd, "getpwuid", return_value=account):
+            return security.probe(dropin=self.target, roots=(self.sessions,), shells=self.shells)
+
+    def test_probe_accepts_regular_accounts_with_listed_login_shells(self):
+        self.shells.write_text("# Login shells\n\n  /bin/bash  \n/bin/zsh\n")
+        for uid in (1000, 1001):
+            for shell in ("/bin/bash", "/bin/zsh"):
+                with self.subTest(uid=uid, shell=shell):
+                    state = self.probe_account(uid, shell)
+                    self.assertTrue(state["canEnable"])
+                    self.assertEqual(state["reason"], "")
+                    self.assertEqual(state["user"], "alice")
+
+    def test_ineligible_accounts_cannot_enable_but_can_disable(self):
+        self.configure()
+        self.shells.write_text(self.shells.read_text() + "bash\n# /bin/commented\n")
+        cases = [(0, "/bin/bash", "security.invalid_account"),
+                 (999, "/bin/bash", "security.invalid_account")]
+        cases += [(1000, shell, "security.invalid_shell") for shell in
+                  ("/usr/sbin/nologin", "/bin/false", "/bin/unknown", "bash", "", "/bin/commented")]
+        for uid, shell, reason in cases:
+            with self.subTest(uid=uid, shell=shell):
+                state = self.probe_account(uid, shell)
+                self.assertFalse(state["canEnable"])
+                self.assertEqual(state["reason"], reason)
+                self.assertTrue(state["enabled"])
+                runner = Mock(return_value=SimpleNamespace(returncode=0))
+                self.assertEqual(security.change("enable", "alice", "sway.desktop",
+                                                 state=state, runner=runner), reason)
+                runner.assert_not_called()
+                self.assertEqual(security.change("disable", "", "", state=state, runner=runner), "")
+                self.assertEqual(runner.call_args.args[0][14:], ["disable", "", ""])
+                self.configure("disable", "", "")
+                self.assertFalse(self.target.exists())
+                self.configure()
+                for language in ("en", "es"):
+                    self.assertTrue(json.loads((ROOT / f"i18n/{language}.json").read_text())[reason])
+
+    def test_probe_fails_closed_when_shells_cannot_be_read(self):
+        for error in (OSError("unreadable"), UnicodeError("invalid encoding")):
+            with self.subTest(error=error), patch.object(Path, "read_text", side_effect=error):
+                state = self.probe_account()
+                self.assertFalse(state["canEnable"])
+                self.assertEqual(state["reason"], "security.invalid_shell")
+
+    def test_probe_fails_closed_when_account_is_missing(self):
+        with patch.object(pwd, "getpwuid", side_effect=KeyError("missing")):
+            state = security.probe(dropin=self.target, roots=(self.sessions,), shells=self.shells)
+        self.assertFalse(state["canEnable"])
+        self.assertEqual(state["reason"], "security.invalid_account")
+        self.assertEqual(state["user"], "")
+
     def test_enable_and_disable_only_owned_dropin(self):
         foreign = self.directory / "system.conf"
         foreign.write_text("# untouched\n")
@@ -124,7 +178,7 @@ class SecurityTests(unittest.TestCase):
 
     def test_change_uses_fixed_isolated_program_and_pkexec(self):
         runner = Mock(return_value=SimpleNamespace(returncode=0))
-        state = {"user": "alice", "sessions": ["sway.desktop"]}
+        state = {"user": "alice", "sessions": ["sway.desktop"], "canEnable": True}
         self.assertEqual(security.change("enable", "alice", "sway.desktop", runner=runner, state=state), "")
         args = runner.call_args.args[0]
         self.assertEqual(args[:9], ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet",
@@ -137,7 +191,7 @@ class SecurityTests(unittest.TestCase):
 
     def test_invalid_requests_never_launch_a_process(self):
         runner = Mock()
-        state = {"user": "alice", "sessions": ["sway.desktop"]}
+        state = {"user": "alice", "sessions": ["sway.desktop"], "canEnable": True}
         for user, session in (("bob", "sway.desktop"), ("alice", "absent.desktop"),
                               ("alice", "../sway.desktop")):
             self.assertEqual(security.change("enable", user, session, runner=runner, state=state), "security.invalid")
@@ -171,7 +225,7 @@ Item {
     signal exited(int code)
     onRunningChanged: {
         if (running && stub.arguments[0] === "probe") {
-            text = JSON.stringify({user: "alice", sessions: ["sway.desktop"], enabled: false});
+            text = JSON.stringify({user: "alice", sessions: ["sway.desktop"], enabled: false, canEnable: true, reason: ""});
             running = false;
             exited(0);
         }
@@ -219,6 +273,27 @@ ShellRoot {
             writer.text = '{"error":"security.failed"}';
             writer.exited(1);
             if (page.message !== "security.failed") throw new Error("visible error");
+            for (const reason of ["security.invalid_account", "security.invalid_shell"]) {
+                page.securityState = {user: "alice", sessions: ["sway.desktop"], enabled: false,
+                                      canEnable: false, reason: reason};
+                const explanation = child(page, "securityReason");
+                if (toggle.interactive || !explanation.visible || explanation.text !== reason)
+                    throw new Error("ineligible account must see reason");
+                toggle.clicked();
+                if (page.confirming || writer.running) throw new Error("ineligible toggle");
+                page.confirming = true;
+                if (confirm.interactive) throw new Error("ineligible confirmation");
+                confirm.clicked();
+                if (writer.running) throw new Error("ineligible writer");
+                page.confirming = false;
+                page.securityState = {user: "alice", sessions: ["sway.desktop"], enabled: true,
+                                      canEnable: false, reason: reason};
+                if (!toggle.interactive) throw new Error("disable must remain available");
+                toggle.clicked();
+                if (!writer.running || JSON.stringify(writer.arguments) !== '["disable","",""]')
+                    throw new Error("disable arguments");
+                writer.running = false;
+            }
             console.log("SECURITY_CONFIRMATION_OK");
             } catch (error) { console.log("SECURITY_TEST_FAILED", error); }
             Qt.quit();
