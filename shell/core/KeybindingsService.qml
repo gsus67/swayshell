@@ -15,8 +15,10 @@ Item {
     readonly property string keysPath: configDir + "/keybindings.conf"
     readonly property bool busy: reader.busy || reloader.busy || saving || loadingFile
     readonly property bool editable: managed && fileReadable && !busy
-    readonly property string draft: typedText || Sway.displayDraft(draftModifiers, draftKey)
-    readonly property var draftCombo: typedText ? Sway.typedCombo(typedText) : Sway.editedCombo(draftModifiers, draftKey)
+    readonly property string draft: draftCombo !== null ? Sway.displayCombo(draftCombo)
+        : typedText || Sway.displayDraft(draftModifiers, draftKey)
+    readonly property var draftCombo: typedText ? Sway.typedCombo(typedText, draftModifiers)
+        : Sway.editedCombo(draftModifiers, draftKey)
     readonly property bool canConfirm: draftCombo !== null
     readonly property var restorePlan: editIndex >= 0 && bindings[editIndex]
         ? Sway.restoreOverride(overrides, bindings[editIndex], superPair) : null
@@ -95,7 +97,6 @@ Item {
 
     function toggleModifier(modifier: string): void {
         if (editIndex >= 0) {
-            typedText = "";
             draftModifiers = Sway.toggleModifier(draftModifiers, modifier);
         }
     }
@@ -106,6 +107,17 @@ Item {
             typedText = "";
             draftKey = symbol;
         }
+    }
+
+    // Una tecla no modificadora fija la tecla del borrador y añade los
+    // modificadores del evento a los ya alternados: nunca los borra. Devuelve si
+    // la captura aceptó la tecla; una rechazada no cambia el borrador.
+    function captureKey(key: int, extraModifiers: var): bool {
+        if (editIndex < 0 || Sway.keyFromQt(key) === null) return false;
+        typedText = "";
+        draftModifiers = Sway.mergeModifiers(draftModifiers, extraModifiers);
+        selectKey(key);
+        return true;
     }
 
     function removeLast(): void {
