@@ -9,10 +9,23 @@ Scope {
     readonly property var notifications: server.trackedNotifications.values
     readonly property int maximumVisible: 5
 
+    function isCritical(notification) {
+        return notification.urgency === NotificationUrgency.Critical;
+    }
+
+    // Critical notifications always stay; the newest normal ones fill the remaining room.
+    function visibleNotifications(): var {
+        const normal = notifications.filter(notification => !isCritical(notification));
+        const room = Math.max(0, maximumVisible - (notifications.length - normal.length));
+        const kept = normal.slice(Math.max(0, normal.length - room));
+        return notifications.filter(notification => isCritical(notification) || kept.includes(notification));
+    }
+
     function enforceLimit(): void {
-        const excess = notifications.slice(0, Math.max(0, notifications.length - maximumVisible));
-        for (const notification of excess)
-            notification.dismiss();
+        const visible = visibleNotifications();
+        for (const notification of notifications)
+            if (!isCritical(notification) && !visible.includes(notification))
+                notification.dismiss();
     }
 
     NotificationServer {
@@ -60,6 +73,6 @@ Scope {
     }
 
     NotificationPopups {
-        notifications: service.notifications.slice(-service.maximumVisible)
+        notifications: service.visibleNotifications()
     }
 }
