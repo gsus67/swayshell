@@ -21,6 +21,10 @@ Scope {
     property string incoming: ""
     property string outgoing: ""
     property var rules: []
+    property var connections: []
+    property var logs: []
+    property string connectionsMessageKey: ""
+    property string logsMessageKey: ""
     property bool rulesLoaded: false
     property bool needsAuth: false
     property bool canMutate: false
@@ -118,6 +122,11 @@ Scope {
         run(["status"], false);
     }
 
+    function refreshActivity(tab: int): void {
+        if (tab === 2 || tab === 3)
+            run([tab === 2 ? "connections" : "logs"], false);
+    }
+
     function refreshPrivileged(): void {
         run(["status-auth"], true);
     }
@@ -204,6 +213,14 @@ Scope {
     }
 
     function applyResponse(data: var): void {
+        if (Array.isArray(data.connections)) {
+            connections = data.connections;
+            connectionsMessageKey = data.connectionsMessageKey || "";
+        }
+        if (Array.isArray(data.logs)) {
+            logs = data.logs;
+            logsMessageKey = data.logsMessageKey || "";
+        }
         if (typeof data.backend === "string")
             backend = data.backend;
         if (typeof data.available === "boolean")

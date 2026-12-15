@@ -127,6 +127,132 @@ class FirewallBridgeTests(unittest.TestCase):
             self.assertFalse(keys - data.keys(), (language, keys - data.keys()))
 
 
+class FirewallActivityTests(unittest.TestCase):
+    SOCKETS = (
+        'tcp LISTEN 0 128 127.0.0.1:22 0.0.0.0:* users:(("<b>ssh</b>",pid=1,fd=3))\n'
+        'tcp ESTAB 0 0 [::1]:443 [::1]:50000\n'
+        'udp UNCONN 0 0 0.0.0.0:5353 0.0.0.0:*\n'
+        'udp ESTAB 0 0 [fe80::1%eth0]:53 [fe80::2%eth0]:60000\n'
+    )
+
+    def test_parse_sockets_ipv4_ipv6_and_missing_process(self):
+        rows = fw.parse_connections(self.SOCKETS)
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(rows[0]["local"], "127.0.0.1:22")
+        self.assertIn('"ssh"', rows[0]["process"])
+        self.assertNotIn("<", rows[0]["process"])
+        self.assertEqual(rows[1]["peer"], "[::1]:50000")
+        self.assertEqual(rows[1]["process"], "")
+        self.assertEqual(rows[2]["state"], "UNCONN")
+
+    def test_malformed_sockets_are_ignored_and_rows_bounded(self):
+        garbage = (
+            'garbage\n'
+            'tcp ESTAB\n'
+            'unix LISTEN 0 0 127.0.0.1:1 *:*\n'
+            'tcp SYN-SENT 0 0 127.0.0.1:1 *:*\n'
+            'tcp UNCONN 0 0 127.0.0.1:1 *:*\n'
+            'tcp LISTEN nope 0 127.0.0.1:1 *:*\n'
+            'tcp LISTEN 0 0 not-an-ip:1 *:*\n'
+            'tcp LISTEN 0 0 127.0.0.1:99999 *:*\n'
+            'tcp LISTEN 0 0 127.0.0.1:２２ *:*\n'
+            'tcp LISTEN 0 0 127.0.0.1:22\x00 *:*\n'
+        )
+        self.assertEqual(fw.parse_connections(garbage), [])
+        self.assertEqual(len(fw.parse_connections(garbage + self.SOCKETS * 100)), fw.ACTIVITY_LIMIT)
+        self.assertEqual(fw.parse_connections(None), [])
+        self.assertEqual(fw.parse_connections("x" * (fw.ACTIVITY_OUTPUT_LIMIT + 1) + "\n" + self.SOCKETS), [])
+
+    def test_display_text_removes_markup_escapes_and_controls_and_limits_length(self):
+        value = '\x1b[31m<b>name</b>\x00\x7f\u202e$(id); `whoami`'
+        self.assertEqual(fw.sanitize_activity_text(value), 'name$(id); `whoami`')
+        self.assertEqual(len(fw.sanitize_activity_text("x" * 5000)), 512)
+        self.assertEqual(fw.sanitize_activity_text(None), "")
+        rows = fw.parse_connections('tcp LISTEN 0 0 *:22 *:* ' + value + 'x' * 5000)
+        self.assertLessEqual(len(rows[0]["process"]), 512)
+
+    def test_logs_keep_latest_lines_and_bound_untrusted_text(self):
+        lines = ["entry " + str(index) for index in range(150)]
+        rows = fw.parse_firewall_logs("\n".join(lines))
+        self.assertEqual(rows, lines[-100:])
+        self.assertEqual(fw.parse_firewall_logs('-- No entries --\n\x00\n<b>hello</b>\x1b[0m'), ["hello"])
+        self.assertEqual(len(fw.parse_firewall_logs("x" * 5000)[0]), 1024)
+        self.assertEqual(fw.parse_firewall_logs(None), [])
+
+    def test_fixed_absolute_commands_and_timeouts(self):
+        for kind, name, arguments, output in (
+            ("connections", "ss", ["-H", "-tunap"], self.SOCKETS),
+            ("logs", "journalctl", ["-u", "firewalld", "-n", "100", "--no-pager", "-o", "short"], "entry"),
+        ):
+            with self.subTest(kind=kind), patch.object(fw.shutil, "which", return_value="/usr/bin/" + name) as which:
+                calls = []
+
+                def runner(argv, timeout):
+                    calls.append((argv, timeout))
+                    return fw.CommandResult(0, output, "")
+
+                result = fw.read_activity(kind, runner=runner)
+                which.assert_called_once_with(name)
+                self.assertEqual(calls, [(["/usr/bin/" + name, *arguments], 8)])
+                self.assertTrue(result[kind])
+                self.assertEqual(result[kind + "MessageKey"], "")
+
+    def test_missing_or_relative_executables_never_run(self):
+        for kind in ("connections", "logs"):
+            for binary in (None, "relative/tool"):
+                with patch.object(fw, "run_argv") as runner:
+                    result = fw.read_activity(kind, which=lambda _: binary, runner=runner)
+                    self.assertEqual(result[kind], [])
+                    self.assertEqual(result[kind + "MessageKey"], "firewall." + kind + "_missing")
+                    runner.assert_not_called()
+
+    def test_permission_failures_partial_journal_and_other_errors(self):
+        cases = (
+            (1, "", "Permission denied", "logs_denied", []),
+            (1, "", "No journal files were opened due to insufficient permissions.", "logs_denied", []),
+            (0, "entry", "Hint: You are currently not seeing messages from other users and the system.", "logs_denied", ["entry"]),
+            (1, "stale entry", "broken journal", "logs_failed", []),
+            (-1, "", "timeout", "timeout", []),
+            (-2, "", "missing", "logs_failed", []),
+            (0, "-- No entries --", "", "", []),
+            (0, "firewalld: Permission denied opening configuration", "", "", ["firewalld: Permission denied opening configuration"]),
+        )
+        for code, stdout, stderr, key, rows in cases:
+            with self.subTest(code=code, stderr=stderr):
+                result = fw.read_activity("logs", which=lambda _: "/usr/bin/journalctl",
+                                          runner=lambda argv, timeout: fw.CommandResult(code, stdout, stderr))
+                self.assertEqual(result["logs"], rows)
+                self.assertEqual(result["logsMessageKey"], "firewall." + key if key else "")
+        result = fw.read_activity("connections", which=lambda _: "/usr/bin/ss",
+                                  runner=lambda argv, timeout: fw.CommandResult(1, "", "Access denied"))
+        self.assertEqual(result["connectionsMessageKey"], "firewall.connections_denied")
+
+    def test_cli_read_commands_do_not_dispatch_actions_or_status(self):
+        spec = importlib.util.spec_from_file_location("firewall_activity_cli", ROOT / "shell/core/firewall_cli.py")
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        with patch.object(cli.os, "geteuid", return_value=1000), patch.object(cli, "read_activity", return_value={"ok": True}) as read, patch.object(cli, "perform_action") as action, patch.object(cli, "read_status") as status:
+            for kind in ("connections", "logs"):
+                self.assertEqual(cli.main([kind]), {"ok": True})
+                read.assert_called_with(kind)
+                self.assertFalse(cli.main([kind, ";id"])["ok"])
+            action.assert_not_called()
+            status.assert_not_called()
+        with patch.object(cli.os, "geteuid", return_value=0), patch.object(cli, "read_activity") as read:
+            self.assertFalse(cli.main(["connections"])["ok"])
+            self.assertFalse(cli.main(["logs"])["ok"])
+            read.assert_not_called()
+
+    def test_activity_i18n_keys_exist(self):
+        keys = ["activity_hint", "timeout"]
+        keys += [kind + "_" + state for kind in ("connections", "logs")
+                 for state in ("empty", "missing", "denied", "failed")]
+        for language in ("es", "en"):
+            data = json.loads((ROOT / "i18n" / (language + ".json")).read_text())
+            for key in keys:
+                self.assertIn("firewall." + key, data)
+
+
 class FirewallValidationTests(unittest.TestCase):
     def test_valid_ports_and_ranges(self):
         self.assertEqual(fw.validate_port_input("22"), (22, None))
@@ -926,6 +1052,10 @@ ShellRoot {
         property bool active: true
         property string zone: ""
         property var zones: []
+        property var connections: []
+        property var logs: []
+        property string connectionsMessageKey: ""
+        property string logsMessageKey: ""
         property string incoming: "deny"
         property string outgoing: "allow"
         property var rules: [{
@@ -959,6 +1089,7 @@ ShellRoot {
         function addService(serviceId) { calls.push(["addService", serviceId]); return true; }
         function savePermanent() {}
         function refresh() {}
+        function refreshActivity(tab) { calls.push(["refreshActivity", tab]); }
         function refreshPrivileged() {}
         function openTerminal() {}
     }
@@ -1125,10 +1256,24 @@ ShellRoot {
             const zoneConfirmed = mockSvc.zone === "home";
             const tabsExist = ["rules", "zones", "connections", "logs"].every(name =>
                 root.findBy(confirmView, item => item.objectName === "firewallTab_" + name));
+            switchSvc.applyResponse({ok: true, connections: [{protocol: "tcp", state: "LISTEN",
+                local: "127.0.0.1:22", peer: "*:*", process: "<b>literal</b>"}], connectionsMessageKey: ""});
+            switchSvc.applyResponse({ok: true, logs: ["<img src='https://invalid.example/image'>"], logsMessageKey: ""});
+            mockSvc.connections = switchSvc.connections;
+            mockSvc.logs = switchSvc.logs;
+            confirmView.currentTab = 2;
+            const connectionText = root.findBy(confirmView, item => item.text && item.text.includes("127.0.0.1:22"));
+            const connectionIsPlain = connectionText && connectionText.textFormat === Text.PlainText;
+            confirmView.currentTab = 3;
+            const logText = root.findBy(confirmView, item => item.text && item.text.includes("invalid.example"));
+            const logIsPlain = logText && logText.textFormat === Text.PlainText;
+            const activityRequested = mockSvc.calls.some(call => call[0] === "refreshActivity" && call[1] === 3);
+            switchSvc.applyResponse({ok: true, logs: [], logsMessageKey: "firewall.logs_denied"});
+            const staleLogsCleared = switchSvc.logs.length === 0 && switchSvc.logsMessageKey === "firewall.logs_denied";
 
             const checks = [
                 scoped, opened, noOptimisticState, removed, staleOpen, staleClose, protectedRule, unloaded, invalidZone,
-                zoneArmed, zoneConfirmed, tabsExist,
+                zoneArmed, zoneConfirmed, tabsExist, connectionIsPlain, logIsPlain, activityRequested, staleLogsCleared,
                 svc.validPortInput("8080"),
                 svc.validPortInput("8000-8010"),
                 svc.validPortInput("8000:8010"),
