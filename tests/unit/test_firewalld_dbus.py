@@ -496,7 +496,58 @@ class StatusTests(unittest.TestCase):
         self.client.get_default_zone.side_effect = dbus.FirewalldDBusError("unavailable")
         self.runner.side_effect = lambda argv, **_: (fw.CommandResult(1) if argv == PERMANENT_READ
                                          else fw.CommandResult(0, samples[argv[-1]]))
-        self.assertEqual(result, self.status())
+        self.assertEqual(result, self.status(privileged=True))
+
+    def test_unprivileged_status_uses_only_runtime_dbus_methods(self):
+        replies = {"NameHasOwner": "(true,)", "getDefaultZone": "('public',)",
+                   "getActiveZones": "({},)", "getZones": "(['public'],)",
+                   "getZoneSettings2": "({'services': <['ssh']>},)"}
+        calls = []
+
+        def runtime_only(argv, **unused):
+            calls.append(argv)
+            self.assertNotIn("pkexec", " ".join(argv))
+            self.assertNotIn("--permanent", argv)
+            self.assertNotIn("config", " ".join(argv))
+            self.assertNotIn("--interactive", argv)
+            method = argv[argv.index("--method") + 1]
+            self.assertIn(method, [dbus.DBUS_NAME + ".NameHasOwner",
+                                  dbus.BUS_NAME + ".getDefaultZone",
+                                  *[dbus.ZONE_INTERFACE + "." + name for name in
+                                    ("getActiveZones", "getZones", "getZoneSettings2")]])
+            self.assertEqual(argv[argv.index("--object-path") + 1],
+                             dbus.DBUS_PATH if method.endswith(".NameHasOwner") else dbus.OBJECT_PATH)
+            return fw.CommandResult(0, replies[method.rsplit(".", 1)[-1]])
+
+        self.client = dbus.FirewalldClient(runner=runtime_only, use_gio=False)
+        self.runner.side_effect = runtime_only
+        with patch.object(dbus.os.path, "isfile", return_value=True), \
+                patch.object(dbus.os, "access", return_value=True):
+            result = self.status(privileged=False)
+        self.assertTrue(calls)
+        self.assertTrue(result["rulesLoaded"])
+        self.assertFalse(result["permanentLoaded"])
+        self.assertEqual(result["permanentRules"], [])
+
+    def test_unprivileged_denial_keeps_authorization_hint_without_elevation(self):
+        self.client.get_zone_settings.side_effect = dbus.FirewalldDBusError("denied")
+        responses = {"--state": fw.CommandResult(0, "running"),
+                     "--get-default-zone": fw.CommandResult(0, "public"),
+                     "--get-zones": fw.CommandResult(0, "public")}
+        self.runner.side_effect = lambda argv, **_: responses.get(
+            argv[-1], fw.CommandResult(1, "", "Not authorized"))
+        result = self.status(privileged=False)
+        self.assertTrue(result["needsAuth"])
+        self.assertFalse(result["rulesLoaded"])
+        for call in self.runner.call_args_list:
+            argv = call.args[0]
+            self.assertNotIn("pkexec", " ".join(argv))
+            self.assertNotIn("--permanent", argv)
+            self.assertNotIn("config", " ".join(argv))
+
+    def test_authorized_status_reads_permanent_configuration(self):
+        self.status(privileged=True)
+        self.runner.assert_called_once_with(PERMANENT_READ, timeout=5)
 
     def test_each_dbus_failure_falls_back_without_partial_payload(self):
         for kind in ("unavailable", "denied", "timeout", "failed"):
@@ -986,17 +1037,31 @@ class PermanentActionTests(unittest.TestCase):
     def test_remove_permanent_only_rule_and_compare_loaded_state(self):
         self.permanent["home"]["services"] = ["https"]
         before = fw.read_status(binaries=self.bins, runner=self.runner, dbus_client=self.client,
-                                firewalld_zone="home")
+                                firewalld_zone="home", privileged=True)
         self.assertFalse(before["permanentRules"][0]["runtime"])
         result = self.action("remove-service", ["https", "home", "--permanent"])
         self.assertTrue(result["ok"])
         self.assertEqual(result["permanentRules"], [])
 
+    def test_permanent_action_loads_configuration_after_unprivileged_status(self):
+        before = fw.read_status(binaries=self.bins, runner=self.runner,
+                                dbus_client=self.client, firewalld_zone="home")
+        self.assertFalse(before["permanentLoaded"])
+        self.assertEqual(self.calls, [])
+
+        result = self.action("add-service", ["https", "home", "--permanent"])
+
+        self.assertTrue(result["ok"], result)
+        self.assertTrue(result["permanentLoaded"])
+        self.assertEqual(self.calls[-1], PERMANENT_READ)
+        self.assertTrue(any(rule["target"] == "https" for rule in result["permanentRules"]))
+
     def test_default_runtime_mode_never_writes_permanent_configuration(self):
         result = self.action(args=["https", "home"])
         self.assertTrue(result["ok"])
-        self.assertEqual(self.calls, [PERMANENT_READ])
-        self.assertFalse(next(rule for rule in result["rules"] if rule["target"] == "https")["permanent"])
+        self.assertEqual(self.calls, [])
+        self.assertFalse(result["permanentLoaded"])
+        self.assertNotIn("permanent", next(rule for rule in result["rules"] if rule["target"] == "https"))
 
     def test_permanent_input_validation_precedes_all_writes(self):
         for action, args in (("add-port", ["80;id", "tcp", "home", "--permanent"]),
@@ -1007,7 +1072,7 @@ class PermanentActionTests(unittest.TestCase):
                 self.calls = []
                 result = self.action(action, args)
                 self.assertFalse(result["ok"])
-                self.assertEqual(self.calls, [PERMANENT_READ])
+                self.assertEqual(self.calls, [])
                 for method in ("add_port", "remove_port", "add_service", "remove_service"):
                     getattr(self.client, method).assert_not_called()
 
