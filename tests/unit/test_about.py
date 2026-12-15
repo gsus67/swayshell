@@ -278,6 +278,22 @@ ShellRoot {
                                 "Shortcut command visibility mismatch")) return;
                     panel.height = 800;
                     keys.beginEdit(0);
+                    keys.toggleModifier("Mod4");
+                    const input = findByName(panel, "shortcutInput").textInput;
+                    input.forceActiveFocus();
+                    events.keyClick(Qt.Key_Q, 0, 0);
+                    if (!expect(keys.draft === "Super + Q" && keys.draftCombo === "Mod4+q"
+                                && keys.canConfirm, "Typed key lost selected Super")) return;
+                    keys.toggleModifier("Shift");
+                    if (!expect(keys.draft === "Super + Shift + Q" && keys.draftCombo === "Mod4+Shift+q",
+                                "Toggling Shift lost the typed key")) return;
+                    keys.toggleModifier("Shift");
+                    keys.toggleModifier("Mod4");
+                    if (!expect(keys.draft === "Q" && keys.canConfirm,
+                                "Removing Super lost the typed key")) return;
+                    keys.toggleModifier("Mod4");
+                    keys.cancelEdit();
+                    keys.beginEdit(0);
                     events.keyPress(Qt.Key_Super_L, 0, 0);
                     if (!expect(keys.draft === "", "Modifier selected before release")) return;
                     events.keyRelease(Qt.Key_Super_L, 0, 0);
@@ -332,18 +348,43 @@ ShellRoot {
                     keys.beginEdit(0);
                     keys.typedText = "Super+invalid_key";
                     if (!expect(!keys.canConfirm, "Invalid typed key was accepted")) return;
-                    keys.typedText = "Ctrl + F6";
+                    keys.toggleModifier("Mod4");
+                    const input = findByName(panel, "shortcutInput").textInput;
+                    input.forceActiveFocus();
+                    input.selectAll();
+                    events.keyClick(Qt.Key_Q, 0, 0);
                     if (!expect(keys.canConfirm, "Valid typed key was rejected")) return;
-                    keys.confirmEdit();
+                    keys.toggleModifier("Shift");
+                    events.keyClick(Qt.Key_Return, 0, 0);
                     step++;
                 } else if (step === 3 && keys.messageKey === "about.keys.saved") {
+                    const edited = keys.bindings.findIndex(binding => binding.combo === "Mod4+Shift+q");
+                    if (!expect(edited >= 0 && keys.fileText.includes("bindsym Mod4+Shift+q exec selected"),
+                                "Typed Shift binding was not applied")) return;
+                    keys.beginEdit(edited);
+                    keys.toggleModifier("Mod4");
+                    keys.typedText = "q";
+                    const confirm = findByName(panel, "shortcutConfirm");
+                    if (!expect(confirm && confirm.interactive && keys.draft === "Super + Q",
+                                "Confirm button did not accept the complete combination")) return;
+                    confirm.clicked();
+                    step++;
+                } else if (step === 4 && keys.messageKey === "about.keys.saved") {
+                    const edited = keys.bindings.findIndex(binding => binding.combo === "Mod4+q");
+                    if (!expect(edited >= 0 && keys.fileText.includes("bindsym Mod4+q exec selected"),
+                                "Typed binding was not applied")) return;
+                    keys.beginEdit(edited);
+                    keys.typedText = "Ctrl + F6";
+                    keys.confirmEdit();
+                    step++;
+                } else if (step === 5 && keys.messageKey === "about.keys.saved") {
                     const edited = keys.bindings.findIndex(binding => binding.combo === "Control+F6");
                     if (!expect(edited >= 0 && keys.fileText.includes("bindsym Control+F6 exec selected"),
-                                "Typed binding was not applied")) return;
+                                "Explicit typed combination was not applied")) return;
                     keys.beginEdit(edited);
                     keys.restoreDefault();
                     step++;
-                } else if (step === 4 && keys.messageKey === "about.keys.saved") {
+                } else if (step === 6 && keys.messageKey === "about.keys.saved") {
                     if (!expect(keys.bindings.map(binding => binding.combo).join(",") === "Mod4+x,Mod4+Shift+t",
                                 "Default shortcuts were not restored")) return;
                     console.info("SHORTCUT_PASSED");

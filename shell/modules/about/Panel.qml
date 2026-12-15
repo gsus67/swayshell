@@ -76,7 +76,10 @@ FocusScope {
             panel.resetModifierCapture();
             if (keys.editIndex >= 0 || keys.pending !== null) {
                 viewport.contentY = 0;
-                if (keys.editIndex >= 0) panel.forceActiveFocus();
+                if (keys.editIndex >= 0) {
+                    typedInput.textInput.focus = false;
+                    panel.forceActiveFocus();
+                }
             }
         }
 
@@ -485,6 +488,7 @@ FocusScope {
                     }
 
                     IconButton {
+                        objectName: "shortcutConfirm"
                         label: I18n.t("common.confirm")
                         interactive: keys.canConfirm && keys.editable
                         highlighted: interactive
