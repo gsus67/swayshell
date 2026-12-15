@@ -1336,6 +1336,7 @@ ShellRoot {
             const saveConfirm = root.findBy(saveButtons, item => item.label === I18n.t("common.confirm"));
             const saveCancel = root.findBy(saveButtons, item => item.label === I18n.t("common.cancel"));
             const callsBeforeSave = switchSvc.calls.length;
+            const saveVisibleWithoutAdvanced = !saveView.advancedOpen && saveBtn.visible;
             saveBtn.clicked();
             const saveArmed = saveView.confirming && saveView.canConfirmPending
                 && saveView.confirmationText === I18n.t("firewall.confirm_save_permanent")
@@ -1451,7 +1452,22 @@ ShellRoot {
             saveView.armConfirmation({kind: "service", service: "https", label: "HTTPS"});
             const runtimeDefault = saveView.pendingConfirmation.permanent === false;
             const permanentChoice = root.findBy(saveView, item => item.label === I18n.t("firewall.per_rule_permanent"));
+            const beforeBlockedPermanent = switchSvc.calls.length;
+            const permanentDisabled = !permanentChoice.interactive;
             permanentChoice.clicked();
+            const permanentSelectionBlocked = !saveView.pendingConfirmation.permanent;
+            saveView.pendingConfirmation = Object.assign({}, saveView.pendingConfirmation, {permanent: true});
+            saveView.confirmPending();
+            const permanentConfirmationBlocked = !saveView.canConfirmPending
+                && switchSvc.calls.length === beforeBlockedPermanent;
+            const runtimeChoice = root.findBy(saveView, item => item.label === I18n.t("firewall.until_restart"));
+            runtimeChoice.clicked();
+            const runtimeStillAvailable = saveView.canConfirmPending && !saveView.pendingConfirmation.permanent;
+            switchSvc.applyResponse({ok: true, canSavePermanent: true});
+            permanentChoice.clicked();
+            switchSvc.applyResponse({ok: true, canSavePermanent: false});
+            const permanentRevoked = !saveView.canConfirmPending && !permanentChoice.interactive;
+            switchSvc.applyResponse({ok: true, canSavePermanent: true});
             const beforePermanent = switchSvc.calls.length;
             saveView.confirmPending();
             const permanentSent = JSON.stringify(switchSvc.calls[beforePermanent]) === '["add-service","https","public","--permanent"]';
@@ -1467,6 +1483,8 @@ ShellRoot {
                 && Boolean(root.findBy(saveView, item => item.text && item.text.includes(I18n.t("firewall.runtime_only"))))
                 && Boolean(root.findBy(saveView, item => item.text && item.text.includes(I18n.t("firewall.permanent_only"))));
             const checks = [
+                saveVisibleWithoutAdvanced, permanentDisabled, permanentSelectionBlocked,
+                permanentConfirmationBlocked, runtimeStillAvailable, permanentRevoked,
                 runtimeDefault, permanentSent, removeDefaultsRuntime, permanentRemoved, diffVisible,
                 helperRestricted, saveArmed, saveCanceled, saveCanceledCannotRun, saveConfirmedOnce, saveBlocked,
                 boundedActivity, truncationVisible, failuresClearActivity,

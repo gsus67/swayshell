@@ -624,11 +624,60 @@ class PermanentActionTests(unittest.TestCase):
         self.denied = True
         result = self.action()
         self.assertFalse(result["ok"])
-        self.assertEqual(result["messageKey"], "firewall.rule_partial")
+        self.assertEqual(result["messageKey"], "firewall.auth_cancelled")
+        self.assertIn("firewall.auth_cancelled", result["detail"])
         rule = next(rule for rule in result["rules"] if rule["target"] == "https")
         self.assertTrue(rule["runtime"])
         self.assertFalse(rule["permanent"])
         self.assertEqual(result["permanentRules"], [])
+
+    def test_permanent_failures_preserve_cause_even_when_read_is_unavailable(self):
+        cases = (
+            (fw.CommandResult(126), "firewall.auth_cancelled"),
+            (fw.CommandResult(127, "", "Not authorized"), "firewall.auth_failed"),
+            (fw.CommandResult(127, "", "No authentication agent found"), "firewall.polkit_agent_missing"),
+            (fw.FirewallError("firewall.pkexec_missing"), "firewall.pkexec_missing"),
+        )
+        for failure, key in cases:
+            for read_failed in (False, True):
+                with self.subTest(key=key, read_failed=read_failed):
+                    self.setUp()
+                    self.read_failed = read_failed
+                    runner = self.runner
+
+                    def fail_write(argv, **kwargs):
+                        if argv == PERMANENT_READ:
+                            return runner(argv, **kwargs)
+                        if isinstance(failure, Exception):
+                            raise failure
+                        return failure
+
+                    if key == "firewall.pkexec_missing":
+                        self.bins["pkexec"] = ""
+                    with patch.object(self, "runner", side_effect=fail_write):
+                        result = self.action()
+                    self.assertFalse(result["ok"])
+                    self.assertEqual(result["messageKey"], key)
+                    self.assertIn(key, result["detail"])
+                    if not isinstance(failure, Exception) and failure.stderr:
+                        self.assertIn(failure.stderr, result["detail"])
+
+    def test_verified_desired_state_succeeds_despite_permanent_exit_failure(self):
+        for action, args, key in (
+            ("remove-service", ["https", "home", "--permanent"], "firewall.rule_removed"),
+            ("remove-port", ["8080/tcp", "home", "--permanent"], "firewall.rule_removed"),
+            ("add-service", ["https", "home", "--permanent"], "firewall.rule_added"),
+            ("add-port", ["8080", "tcp", "home", "--permanent"], "firewall.rule_added"),
+        ):
+            with self.subTest(action=action):
+                self.setUp()
+                if action.startswith("add"):
+                    self.permanent["home"] = {"services": ["https"], "ports": [["8080", "tcp"]]}
+                self.denied = True
+                result = self.action(action, args)
+                self.assertTrue(result["ok"], result)
+                self.assertEqual(result["messageKey"], key)
+                self.assertEqual(result["detail"], "")
 
     def test_runtime_denied_does_not_attempt_permanent_write(self):
         self.client.add_service.side_effect = dbus.FirewalldDBusError("denied")
