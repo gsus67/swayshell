@@ -4,12 +4,21 @@
 
 El estado prefiere el bus de sistema D-Bus, como usuario normal, con destino
 `org.fedoraproject.FirewallD1` y objeto `/org/fedoraproject/FirewallD1`.
-Consulta `getDefaultZone` en la interfaz raíz y `getActiveZones`, `getZones`
-y `getZoneSettings2` en `org.fedoraproject.FirewallD1.zone`. El cliente también
-ofrece las consultas de solo lectura `getServices(zone)` y
-`queryPort(zone, port, protocol)`. La API indicada se verificó en Fedora con
-firewalld 2.5.2 y acceso al bus de sistema sin root; las pruebas del repositorio
-simulan las respuestas y no necesitan ese sistema.
+Sin privilegios (`status`, `read_status(privileged=False)`) consulta únicamente
+`getDefaultZone` en la interfaz raíz y `getActiveZones` y `getZones` en
+`org.fedoraproject.FirewallD1.zone`. Conserva la zona predeterminada en `zone`
+y los nombres de las zonas activas. Devuelve `rules=[]`, políticas vacías,
+`rulesLoaded=false` y `needsAuth=true` mientras el servicio esté activo.
+
+En una VM Fedora 45, las consultas de detalle runtime, incluido
+`getZoneSettings2`, requieren `org.fedoraproject.FirewallD1.config.info`, igual
+que `getServices`, `getPorts`, `getForwardPorts`, `getRichRules`, `getInterfaces`,
+`getSources`, `getProtocols`, `getSourcePorts`, `getIcmpBlocks` y `getLogDenied`.
+Llamarlas sin indicadores interactivos también puede disparar el agente Polkit.
+Por eso solo se leen detalles con `privileged=True`, tras «Cargar reglas» /
+`status-auth` o al verificar una acción explícita sobre reglas. El cliente
+conserva sus métodos de consulta; no se utilizan en la apertura del panel.
+Las pruebas simulan las respuestas y no necesitan ese sistema.
 
 Antes de cada lectura o escritura dirigida a firewalld se consulta
 `org.freedesktop.DBus.NameHasOwner`, mediante Gio o gdbus. Esta consulta no
@@ -27,8 +36,10 @@ se limita a 4 segundos. Las respuestas de texto se limitan a 1 MiB al analizarla
 
 Si D-Bus no está disponible, deniega el acceso, agota el plazo o devuelve una
 respuesta inválida, se intenta la lectura existente mediante `firewall-cmd`.
-Si tampoco se consigue leer el estado, `detail` distingue servicio D-Bus
-ausente, permiso denegado y timeout. Una lectura CLI correcta sustituye el
+El respaldo sin privilegios solo consulta `--state`, `--get-default-zone`,
+`--get-zones` y `--get-active-zones`; tampoco ejecuta `--list-all` ni
+`--list-all-zones`. Si tampoco se consigue leer el estado, `detail` distingue servicio D-Bus
+ausente, permiso denegado y timeout. Una lectura CLI de detalle correcta sustituye el
 error D-Bus. Se conserva la estructura JSON, las zonas predeterminada y activas,
 el orden de las reglas y los metadatos de reglas del sistema. El nuevo cliente
 D-Bus no solicita autenticación durante estas consultas.
@@ -61,7 +72,8 @@ Se conserva la confirmación antes de apagar. UFW conserva su ruta y comportamie
 Las capacidades `canSetZone` y `canSetEnabled` de firewalld no dependen de pkexec;
 la escritura permanente de reglas mantiene su capacidad independiente.
 
-Después de cada intento se relee el estado real sin privilegios. Para encendido
+Después de cada intento de cambio de zona o encendido se relee el estado básico
+sin privilegios, sin cargar reglas ni exigirlas para verificar el cambio. Para encendido
 y apagado se conserva la consulta mediante la CLI de estado. Una respuesta de
 systemd solo confirma
 que se ha encolado un trabajo: si el estado leído aún no coincide, se muestra
@@ -100,7 +112,9 @@ se vuelven a validar en el límite de la operación permanente. Una zona omitida
 se resuelve mediante `getDefaultZone` y también se valida.
 
 Después de cada intento se relee el estado real, incluida la zona modificada
-aunque no esté activa. La lectura sin privilegios no consulta la configuración
+aunque no esté activa. Esa verificación explícita lee los detalles runtime con
+`privileged=True`; la verificación de una regla temporal no lee configuración
+permanente. La lectura sin privilegios no consulta la configuración
 permanente. Esta solo se lee en la carga autorizada («Cargar reglas» /
 `status-auth`) o tras una acción con `--permanent`, mediante una consulta a
 `firewall-cmd --permanent --list-all-zones`, además de la lectura runtime.
@@ -157,6 +171,8 @@ de paquetes ni los registros de otros motores. El diario puede estar vacío o
 ser inaccesible; la interfaz distingue falta de permisos, herramienta ausente
 y fallo de consulta. Si journalctl advierte de visibilidad parcial, se muestra
 el aviso incluso cuando devuelve algunas entradas con éxito.
+
+Ninguna de estas pestañas llama a D-Bus ni a `getLogDenied`.
 
 Ambos ejecutables se resuelven mediante `shutil.which`; se exige una ruta
 absoluta y se usan únicamente argumentos fijos, sin intérprete de comandos.
