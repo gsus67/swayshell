@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "display",
+  "name": "Pantallas y teclado",
+  "nameKey": "module.display.name",
+  "widget": "Widget.qml",
+  "panel": "Panel.qml",
+  "network": false,
+  "defaultEnabled": false,
+  "defaultSection": "right"
+}
