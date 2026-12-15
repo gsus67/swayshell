@@ -329,7 +329,7 @@ ShellRoot {
         id: firewallWindow
     }
 
-    PolkitAgentService {
+    PolkitAgentController {
         id: polkitAgent
         focusedOutput: workspaceService.focusedOutput
         blocked: sessionLockScreen.locked || sessionLockScreen.lockPending

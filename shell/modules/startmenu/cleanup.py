@@ -648,7 +648,9 @@ def execute_system(action, plan, platform):
     if action in {"packages", "coredumps"} and ({path: fingerprint(info) for path, info in current.files.items()}
                                                   != {path: fingerprint(info) for path, info in plan.files.items()}):
         raise CleanupError("cleanup.changed")
-    status = subprocess.run((PKEXEC, *current.command), check=False).returncode  # noqa: S603 - fixed tools and validated operands
+    args = (SYSTEMD_RUN, "--user", "--wait", "--pipe", "--quiet", "--collect",
+            "--expand-environment=no", "--service-type=exec", "--", PKEXEC, *current.command)
+    status = subprocess.run(args, check=False).returncode  # noqa: S603 - fixed tools and validated operands
     result = Result()
     if action == "journal":
         remaining = journal_plan().journal_files

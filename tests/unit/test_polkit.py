@@ -35,8 +35,8 @@ class PolkitRegistrationTests(unittest.TestCase):
 
     def test_shell_instantiates_the_agent_and_dismisses_it_on_lock(self):
         shell = source(ROOT / "shell" / "shell.qml")
-        self.assertEqual(shell.count("PolkitAgentService {"), 1)
-        agent = shell[shell.index("PolkitAgentService {"):shell.index("LockScreen {")]
+        self.assertEqual(shell.count("PolkitAgentController {"), 1)
+        agent = shell[shell.index("PolkitAgentController {"):shell.index("LockScreen {")]
         self.assertIn("id: polkitAgent", agent)
         self.assertIn("focusedOutput: workspaceService.focusedOutput", agent)
         self.assertIn("blocked: sessionLockScreen.locked || sessionLockScreen.lockPending", agent)
@@ -127,7 +127,7 @@ class PolkitSecurityTests(unittest.TestCase):
         self.assertNotRegex(backdrop, r"(?i)close|cancel")
         self.assertNotIn("onClicked", window)
 
-    def test_agent_runs_no_shell_and_needs_no_new_privileges(self):
+    def test_agent_runs_separately_without_inheriting_shell_restrictions(self):
         banned = ("Quickshell.exec", "execDetached", "Process {", "Command {", "LocalRunner",
                   "ScriptProcess", "sh -c", "bash", "pkexec", "systemd-run")
         for path in POLKIT_FILES:
@@ -136,12 +136,82 @@ class PolkitSecurityTests(unittest.TestCase):
                 for token in banned:
                     self.assertNotIn(token, text)
         unit = source(ROOT / "systemd" / "swayshell.service")
-        self.assertIn("NoNewPrivileges=yes", unit)
-        for path in (ROOT / "systemd").iterdir():
-            self.assertNotIn("polkit", source(path).lower(), path.name)
+        for restriction in ("NoNewPrivileges=yes", "ProtectSystem=strict", "PrivateTmp=yes", "UMask=0077"):
+            self.assertIn(restriction, unit)
+        agent_unit = source(ROOT / "systemd/swayshell-polkit.service")
+        self.assertIn("NoNewPrivileges=no", agent_unit)
+        self.assertIn("UMask=0077", agent_unit)
+        self.assertNotIn("PrivateUsers=", agent_unit)
+        self.assertNotIn("ProtectSystem=", agent_unit)
+        self.assertIn("shell/polkit.qml", agent_unit)
+        self.assertIn("Wants=swayshell-polkit.service", unit)
+        self.assertNotIn("Requires=swayshell-polkit.service", unit)
+        self.assertIn("After=graphical-session-pre.target swayshell-polkit.service", unit)
+        entry = source(ROOT / "shell/polkit.qml")
+        self.assertEqual(entry.count("PolkitAgentService {"), 1)
+        self.assertIn("blocked: true", entry)
+        self.assertIn("agent.blocked = blocked", entry)
+        self.assertIn("agent.blocked = true", entry)
+        self.assertIn("onVisibleChanged: if (visible) Qt.callLater", source(WINDOW))
+        self.assertIn("onVisibleChanged: if (visible) Qt.callLater", source(PROMPT))
 
 
 class PolkitPromptQmlTests(unittest.TestCase):
+    @unittest.skipUnless(QS, "quickshell requerido para probar IPC")
+    def test_controller_queues_lock_updates_as_literal_arguments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            controller = source(CORE / "PolkitAgentController.qml")
+            controller = controller.replace("Process {", "FakeProcess {")
+            controller = controller.replace("id: controller", "id: controller\n    property alias process: sender")
+            (base / "Controller.qml").write_text(controller)
+            (base / "FakeProcess.qml").write_text('''import QtQuick
+QtObject {
+    property var command: []
+    property bool running: false
+    signal exited(int code, int status)
+}
+''')
+            (base / "shell.qml").write_text('''import QtQuick
+import Quickshell
+ShellRoot {
+    Controller { id: controller }
+    Timer {
+        interval: 10; running: true
+        onTriggered: {
+            try {
+                const process = controller.process;
+                if (!process.running) throw new Error("initial update missing");
+                controller.blocked = true;
+                controller.focusedOutput = "$literal; output";
+                if (!controller.pending) throw new Error("lock update lost while busy");
+                process.running = false;
+                process.exited(0, 0);
+                const cmd = process.command;
+                if (cmd[0] !== "/usr/bin/quickshell" || cmd[1] !== "ipc"
+                    || cmd[2] !== "-p" || !cmd[3].endsWith("/polkit.qml")
+                    || JSON.stringify(cmd.slice(4)) !== JSON.stringify(
+                        ["call", "polkit", "update", "true", "$literal; output"]))
+                    throw new Error("unsafe or incorrect IPC arguments");
+                controller.blocked = false;
+                process.running = false;
+                process.exited(0, 0);
+                if (process.command[7] !== "false") throw new Error("unlock update lost");
+                console.log("POLKIT_CONTROLLER_OK");
+                Qt.quit();
+            } catch (error) { console.error(error.message); Qt.exit(1); }
+        }
+    }
+}
+''')
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            result = subprocess.run([QS, "-p", str(base / "shell.qml"), "--no-color"],
+                                    env=env, text=True, capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("POLKIT_CONTROLLER_OK", result.stdout + result.stderr)
+
     @unittest.skipUnless(QS, "quickshell requerido para probar el agente de polkit")
     def test_service_handles_reentrant_cancel_completion_and_lock(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -177,6 +247,8 @@ ShellRoot {
         id: flowFactory
         QtObject {
             property bool isCompleted: false
+            property bool isSuccessful: true
+            property bool isCancelled: false
             property int cancellations: 0
             property var next: null
             function cancelAuthenticationRequest() {
@@ -222,6 +294,13 @@ ShellRoot {
                 const resumed = flowFactory.createObject(service);
                 service.testAgent.flow = resumed;
                 require(service.activeFlow === resumed, "agent did not resume after unlock");
+                const failure = flowFactory.createObject(service);
+                failure.isSuccessful = false;
+                service.testAgent.flow = failure;
+                failure.isCompleted = true;
+                require(service.activeFlow === failure, "authentication error was hidden");
+                service.dismiss();
+                require(service.activeFlow === null, "completed error not dismissible");
                 console.log("POLKIT_SERVICE_QML_OK");
                 Qt.quit();
             } catch (error) {
@@ -451,6 +530,8 @@ ShellRoot {
                         "secret survived the completion")) return;
                     if (!root.require(!input.enabled && !authenticate.interactive,
                         "completed request still accepts responses")) return;
+                    if (!root.require(errorLabel.visible && errorLabel.text === I18n.t("polkit.error"),
+                        "completed authentication error was hidden")) return;
                     console.log("POLKIT_PROMPT_QML_OK");
                     Qt.quit();
                 }

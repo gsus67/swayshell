@@ -368,6 +368,8 @@ class InstallTests(unittest.TestCase):
         self.assertTrue(overrides.is_dir())
         unit = self.unit_dir / "swayshell.service"
         self.assertEqual(unit.read_bytes(), (ROOT / "systemd" / unit.name).read_bytes())
+        agent_unit = self.unit_dir / "swayshell-polkit.service"
+        self.assertEqual(agent_unit.read_bytes(), (ROOT / "systemd" / agent_unit.name).read_bytes())
         self.assertEqual((self.config_dir / "app").resolve(), ROOT)
         self.assertEqual(self.cli_link.resolve(), ROOT / "bin/swayshellctl")
         self.assertEqual(self.cli_link.parent.parent.stat().st_mode & 0o777, 0o700)
@@ -387,9 +389,10 @@ class InstallTests(unittest.TestCase):
         self.assertLess(calls.index(disable), calls.index("--user start swayshell.service"))
         self.assertEqual(calls.count("--user enable swayshell.service"), 2)
         start_at = calls.index("--user start swayshell.service")
-        self.assertEqual(calls[start_at - 2:start_at], [
+        self.assertEqual(calls[start_at - 3:start_at], [
             "--user import-environment WAYLAND_DISPLAY SWAYSOCK",
             "--user reset-failed swayshell.service",
+            "--user restart swayshell-polkit.service",
         ])
 
     def test_install_retires_broken_legacy_unit_and_its_enablement_links(self):
@@ -594,10 +597,11 @@ class InstallTests(unittest.TestCase):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.log.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(calls[-4:], [
+        self.assertEqual(calls[-5:], [
             "--user enable swayshell.service",
             "--user import-environment WAYLAND_DISPLAY SWAYSOCK",
             "--user reset-failed swayshell.service",
+            "--user restart swayshell-polkit.service",
             "--user restart swayshell.service",
         ])
         self.assertNotIn("--user disable swayshell.service", calls)
@@ -628,7 +632,8 @@ class InstallTests(unittest.TestCase):
                 self.assertIn("arrancará al iniciar sesión en Sway", result.stdout)
                 self.assertEqual(self.log.read_text().splitlines(), [
                     "--user show-environment",
-                    "--user is-active --quiet swayshell.service", "--user enable swayshell.service",
+                    "--user is-active --quiet swayshell.service", "--user daemon-reload",
+                    "--user enable swayshell-polkit.service", "--user enable swayshell.service",
                 ])
                 self.assertTrue((self.unit_dir / "swayshell.service").is_file())
 
@@ -649,6 +654,7 @@ class InstallTests(unittest.TestCase):
         self.assertFalse(self.cli_link.is_symlink())
         self.assertFalse((self.config_dir / "app").is_symlink())
         self.assertFalse((self.unit_dir / "swayshell.service").exists())
+        self.assertFalse((self.unit_dir / "swayshell-polkit.service").exists())
         self.assertTrue(module.is_dir())
         self.assertTrue(config.is_file())
         self.assertTrue(self.state_path.is_file())
