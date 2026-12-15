@@ -26,6 +26,8 @@ FocusScope {
             return "";
         if (flow.supplementaryIsError === true && flow.supplementaryMessage !== "")
             return flow.supplementaryMessage;
+        if (flow.isCompleted && flow.isSuccessful === false && flow.isCancelled === false)
+            return I18n.t("polkit.error");
         return attemptFailed ? I18n.t("polkit.failed") : "";
     }
 
@@ -71,6 +73,7 @@ FocusScope {
         }
     }
 
+    onVisibleChanged: if (visible) Qt.callLater(focusInput)
     Component.onCompleted: Qt.callLater(focusInput)
     Component.onDestruction: clear()
 

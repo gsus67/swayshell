@@ -200,6 +200,20 @@ class ProcessTests(unittest.TestCase):
 
 
 class SystemCleanupTests(unittest.TestCase):
+    def test_privileged_command_uses_transient_service_and_preserves_exit_status(self):
+        plan = cleanup.SystemPlan((cleanup.PACMAN, "-Rns", "--", "unused"), {}, ("unused",))
+        for code in (0, 126, 127):
+            with self.subTest(code=code), patch.object(cleanup, "system_plan", return_value=plan), \
+                    patch.object(cleanup.subprocess, "run") as run, \
+                    patch.object(cleanup, "query", return_value=[]):
+                run.return_value.returncode = code
+                _, status = cleanup.execute_system("orphans", plan, "")
+                self.assertEqual(status, code)
+                self.assertEqual(run.call_args.args[0], (
+                    cleanup.SYSTEMD_RUN, "--user", "--wait", "--pipe", "--quiet", "--collect",
+                    "--expand-environment=no", "--service-type=exec", "--", cleanup.PKEXEC, *plan.command))
+                self.assertNotIn("shell", run.call_args.kwargs)
+
     def test_arch_removal_only_uses_manager_names_and_checks_changes(self):
         with patch.object(cleanup, "available", return_value=True), patch.object(
                 cleanup, "query", side_effect=[["orphan"], ["dependency", "orphan"], []]) as query:

@@ -4,8 +4,8 @@ import Quickshell
 import Quickshell.Services.Polkit
 import qs.core
 
-// Native polkit agent of the shell. It authenticates one request at a time and
-// shows the themed password prompt of PolkitPromptWindow. The registration is
+// Polkit agent hosted by the separate authentication service.
+// Authenticates one request at a time and shows the themed password prompt of PolkitPromptWindow. The registration is
 // best effort: when the session already has an agent, that agent is left alone
 // and a single log line reports registration failure. Service privileges stay intact.
 Scope {
@@ -18,7 +18,9 @@ Scope {
     property bool registrationReported: false
 
     function syncFlow(): void {
-        const candidate = agent.flow && !agent.flow.isCompleted && agent.flow !== dismissedFlow
+        const candidate = agent.flow && (!agent.flow.isCompleted
+            || (agent.flow.isSuccessful === false && agent.flow.isCancelled === false))
+            && agent.flow !== dismissedFlow
             ? agent.flow : null;
         if (candidate === activeFlow)
             return;

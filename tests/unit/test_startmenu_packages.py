@@ -630,7 +630,11 @@ class PackageMenuTests(unittest.TestCase):
                         run.assert_not_called()
                     else:
                         self.assertEqual(result, 0)
-                        self.assertEqual([call.args[0] for call in run.call_args_list], [
+                        prefix = ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet",
+                                  "--collect", "--expand-environment=no", "--service-type=exec", "--"]
+                        self.assertEqual([call.args[0][:9] for call in run.call_args_list[:3]], [prefix] * 3)
+                        self.assertEqual([call.args[0][9:] if call.args[0][0] == prefix[0] else call.args[0]
+                                          for call in run.call_args_list], [
                             ["/usr/bin/pkexec", "/usr/bin/install", "-m", "0644", "--", "/dev/stdin",
                              str(self.functions["CORSAIR_RULE_PATH"])],
                             ["/usr/bin/pkexec", "/usr/bin/udevadm", "control", "--reload-rules"],

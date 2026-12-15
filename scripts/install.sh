@@ -239,7 +239,7 @@ detect_package_manager() {
             [udisksctl]=udisks2 [xdg-open]=xdg-utils
             [qrencode]=qrencode [wl-copy]=wl-clipboard [lspci]=pciutils [fwupdmgr]=fwupd
             [firewall-cmd]=firewalld [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl
-            [pkexec]=polkit [udevadm]=systemd-udev [nmcli]=NetworkManager [curl]=curl [ping]=iputils
+            [systemd-run]=systemd [pkexec]=polkit [udevadm]=systemd-udev [nmcli]=NetworkManager [curl]=curl [ping]=iputils
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [swaylock]=swaylock
             [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
@@ -271,7 +271,7 @@ detect_package_manager() {
             [udisksctl]=udisks2 [xdg-open]=xdg-utils
             [qrencode]=qrencode [wl-copy]=wl-clipboard [lspci]=pciutils [fwupdmgr]=fwupd
             [firewall-cmd]=firewalld [powerprofilesctl]=power-profiles-daemon [brightnessctl]=brightnessctl
-            [pkexec]=polkit [udevadm]=systemd [nmcli]=networkmanager [curl]=curl [ping]=iputils
+            [systemd-run]=systemd [pkexec]=polkit [udevadm]=systemd [nmcli]=networkmanager [curl]=curl [ping]=iputils
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [swaylock]=swaylock
             [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
@@ -527,6 +527,8 @@ unit_dir=$config_home/systemd/user
 legacy_unit=sway-bar.service
 unit=swayshell.service
 unit_path=$unit_dir/$unit
+polkit_unit=swayshell-polkit.service
+polkit_unit_path=$unit_dir/$polkit_unit
 sway_config=$config_home/sway/config
 legacy_sway_config=$HOME/.sway/config
 foot_theme=$config_home/foot/swayshell-theme.ini
@@ -683,6 +685,12 @@ if $uninstall; then
         fi
         exit 0
     fi
+    if [[ -f $polkit_unit_path && ! -L $polkit_unit_path ]] &&
+        cmp -s -- "$root/systemd/$polkit_unit" "$polkit_unit_path"; then
+        systemctl --user disable --now "$polkit_unit"
+        rm -- "$polkit_unit_path"
+        systemctl --user daemon-reload
+    fi
     if owns_unit; then
         systemctl --user disable --now "$unit"
     fi
@@ -737,6 +745,10 @@ for link in "$app" "$cli"; do
 done
 if exists "$unit_path" && ! owns_unit; then
     fail install.unmanaged_unit "unit=$unit_path"
+fi
+if exists "$polkit_unit_path" && { [[ -L $polkit_unit_path ]] ||
+    ! cmp -s -- "$root/systemd/$polkit_unit" "$polkit_unit_path"; }; then
+    fail install.unmanaged_unit "unit=$polkit_unit_path"
 fi
 preview=--check
 if $dry_run; then preview=--dry-run; fi
@@ -818,6 +830,15 @@ if ! cmp -s -- "$root/systemd/$unit" "$unit_path"; then
     mv -fT -- "$temporary" "$unit_path"
     trap - EXIT
 fi
+if ! cmp -s -- "$root/systemd/$polkit_unit" "$polkit_unit_path"; then
+    temporary=$(mktemp -- "$unit_dir/.swayshell-polkit.service.XXXXXXXX")
+    trap 'rm -f -- "$temporary"' EXIT
+    install -m 644 -- "$root/systemd/$polkit_unit" "$temporary"
+    mv -fT -- "$temporary" "$polkit_unit_path"
+    trap - EXIT
+fi
+systemctl --user daemon-reload
+systemctl --user enable "$polkit_unit"
 systemctl --user enable "$unit"
 if [[ -n $profile ]]; then edit_login "$profile"; fi
 
@@ -825,6 +846,7 @@ if in_sway; then
     systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK
     # A newly installed unit may not have been loaded yet.
     systemctl --user reset-failed "$unit" 2>/dev/null || true
+    systemctl --user restart "$polkit_unit"
     if $running; then
         systemctl --user restart "$unit"
     else
