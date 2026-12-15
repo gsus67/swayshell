@@ -987,6 +987,8 @@ def _base_payload(backend, binaries, exists=available):
         "outgoing": "",
         "rules": [],
         "rulesLoaded": False,
+        "permanentRules": [],
+        "permanentLoaded": False,
         "needsAuth": False,
         "canMutate": backend == "firewalld" or bool(binaries.get("pkexec")),
         "canSetZone": backend == "firewalld",
@@ -1257,7 +1259,11 @@ def read_status(
             payload = _read_firewalld_cmd(payload, bins, runner, False, no_new_privs, firewalld_vendor_dir)
         else:
             payload = _read_firewalld(payload, bins, runner, privileged, no_new_privs, firewalld_vendor_dir, dbus_client, firewalld_zone)
-        return _read_permanent(payload, bins, runner, firewalld_vendor_dir)
+        # Permanent queries use the config API and may trigger Polkit themselves.
+        # Only an explicit authorized load may inspect that configuration.
+        if privileged:
+            return _read_permanent(payload, bins, runner, firewalld_vendor_dir)
+        return payload
 
     # backend == "ufw"
     ufw = bins["ufw"]
@@ -1458,7 +1464,7 @@ def perform_action(
 
         def read(zone):
             return read_status(
-                privileged=False, binaries=bins, runner=runner, exists=exists,
+                privileged=permanent and bool(zone), binaries=bins, runner=runner, exists=exists,
                 ufw_conf_path=ufw_conf_path, ufw_default_path=ufw_default_path,
                 no_new_privs=no_new_privs, dbus_client=client, firewalld_zone=zone,
             )
