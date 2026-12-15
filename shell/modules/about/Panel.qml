@@ -39,10 +39,13 @@ FocusScope {
             .some(value => value.toLowerCase().includes(query));
     })
 
-    property string heldModifier: ""
-    readonly property int modifierMask: Qt.MetaModifier | Qt.ControlModifier | Qt.AltModifier | Qt.ShiftModifier
-    readonly property var modifierBits: ({Mod4: Qt.MetaModifier, Control: Qt.ControlModifier,
-                                           Mod1: Qt.AltModifier, Shift: Qt.ShiftModifier})
+    // Modificadores físicos pulsados y aún no soltados, y los que ya se unieron al
+    // borrador desde una tecla: al soltarlos no alternan nada. pressedModifierKeys
+    // guarda las claves Qt físicas para que Super_L y Super_R juntos cuenten como
+    // un solo toque. Los tres se reinician al perder el foco y al cambiar `pending`.
+    property var heldModifiers: []
+    property var consumedModifiers: []
+    property var pressedModifierKeys: []
 
     KeybindingsService {
         id: keys
@@ -70,16 +73,35 @@ FocusScope {
         target: keys
 
         function onEditIndexChanged(): void {
-            panel.heldModifier = "";
+            panel.resetModifierCapture();
             if (keys.editIndex >= 0 || keys.pending !== null) {
                 viewport.contentY = 0;
-                if (keys.editIndex >= 0) panel.forceActiveFocus();
+                if (keys.editIndex >= 0) {
+                    typedInput.textInput.focus = false;
+                    panel.forceActiveFocus();
+                }
             }
+        }
+
+        function onPendingChanged(): void {
+            // Al abrirse la confirmación lo capturado queda obsoleto: no debe
+            // alternarse al soltar las teclas que sigan pulsadas.
+            panel.resetModifierCapture();
         }
     }
 
     implicitWidth: Math.min(Theme.menuWidth, screen?.width ?? Theme.menuWidth)
     implicitHeight: Math.min(Theme.menuHeight, (screen?.height ?? Theme.menuFallbackHeight) * Theme.menuMaxHeightRatio)
+
+    // Sin foco no llegan las teclas: lo capturado se descarta para no alternar
+    // modificadores al volver con teclas aún pulsadas.
+    onActiveFocusChanged: if (!activeFocus) resetModifierCapture();
+
+    function resetModifierCapture(): void {
+        panel.heldModifiers = [];
+        panel.consumedModifiers = [];
+        panel.pressedModifierKeys = [];
+    }
 
     function back(): bool {
         if (keys.editIndex >= 0 || keys.pending !== null)
@@ -145,26 +167,49 @@ FocusScope {
             return;
         }
         event.accepted = true;
-        if (event.isAutoRepeat) return;
 
         const mod = Sway.modifierFromQt(event.key);
-        const mask = event.modifiers & panel.modifierMask;
-        panel.heldModifier = mod && (mask & ~panel.modifierBits[mod]) === 0 ? mod : "";
-        if (mod || mask !== 0) return;
-        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-            keys.confirmEdit();
-        else
-            keys.selectKey(event.key);
+        if (mod) {
+            // Un modificador suelto se alterna al soltarlo; mientras está pulsado
+            // solo queda registrado para unirlo a la siguiente tecla.
+            const next = Sway.pressModifier(panel.pressedModifierKeys, panel.heldModifiers,
+                panel.consumedModifiers, event.key, event.isAutoRepeat);
+            panel.pressedModifierKeys = next.pressed;
+            panel.heldModifiers = next.held;
+            panel.consumedModifiers = next.consumed;
+            return;
+        }
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            // Enter confirma también con modificadores pulsados y no los consume.
+            if (!event.isAutoRepeat) keys.confirmEdit();
+            return;
+        }
+        // La tecla une las flags de Qt (sin el Alt de AltGr, que no es Mod1), los
+        // modificadores aún pulsados y los ya alternados: cambiar de tecla nunca
+        // pierde lo capturado antes. Si la captura rechaza la tecla no se consume
+        // ni se pierde ningún modificador, que sigue disponible para la siguiente.
+        const step = Sway.pressKey(panel.heldModifiers, panel.consumedModifiers, event.key,
+            event.isAutoRepeat);
+        if (!step.accepted || !keys.captureKey(event.key, Sway.mergeModifiers(panel.heldModifiers,
+                Sway.modifiersFromQt(event.modifiers))))
+            return;
+        panel.consumedModifiers = step.consumed;
     }
 
     Keys.onReleased: event => {
-        if (keys.editIndex < 0 || event.isAutoRepeat) return;
+        if (keys.editIndex < 0) return;
         const mod = Sway.modifierFromQt(event.key);
         if (!mod) return;
         event.accepted = true;
-        if (panel.heldModifier === mod)
-            keys.toggleModifier(mod);
-        panel.heldModifier = "";
+        const next = Sway.releaseModifier(panel.pressedModifierKeys, panel.heldModifiers,
+            panel.consumedModifiers, event.key, event.isAutoRepeat);
+        panel.pressedModifierKeys = next.pressed;
+        panel.heldModifiers = next.held;
+        panel.consumedModifiers = next.consumed;
+        // Un toque alterna el modificador; si ya se unió a una tecla, o siguen
+        // pulsadas otras teclas del mismo modificador, no cambia nada.
+        if (next.toggle !== null)
+            keys.toggleModifier(next.toggle);
     }
 
     Rectangle {
@@ -443,6 +488,7 @@ FocusScope {
                     }
 
                     IconButton {
+                        objectName: "shortcutConfirm"
                         label: I18n.t("common.confirm")
                         interactive: keys.canConfirm && keys.editable
                         highlighted: interactive

@@ -1,0 +1,91 @@
+"""Las verificaciones obligatorias corren en todo PR, incluidas las etiquetas patch."""
+import re
+import unittest
+from pathlib import Path
+
+WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+
+# Verificaciones de seguridad y trabajos obligatorios adicionales.
+FAST = {"security.yml": ["gitleaks", "ruff-s", "shellcheck", "forbidden-words"]}
+SLOW = {"codeql.yml": "analyze", "osv.yml": "osv-scan", "unit.yml": "unit"}
+
+RELEASE = {"release.yml": ["release"]}
+
+PULL_REQUEST_TYPES = "types: [opened, synchronize, reopened, labeled, unlabeled]"
+
+JOBS = re.compile(r"^jobs:\n(.*?)(?=^\S|\Z)", re.M | re.S)
+JOB_KEY = re.compile(r"^  ([A-Za-z0-9_-]+):$", re.M)
+
+
+def jobs(text: str) -> dict[str, str]:
+    """Devuelve {job: bloque} del mapa jobs:, con claves indentadas 2 espacios."""
+    section = JOBS.search(text)
+    if section is None:
+        raise ValueError("seccion jobs: no encontrada")
+    body = section.group(1)
+    keys = list(JOB_KEY.finditer(body))
+    return {
+        m.group(1): body[m.end(): keys[i + 1].start() if i + 1 < len(keys) else len(body)]
+        for i, m in enumerate(keys)
+    }
+
+
+def job_level_ifs(block: str) -> list[str]:
+    """Devuelve los `if:` de nivel job (4 espacios) del bloque, sin comentarios ni steps."""
+    return [line.strip() for line in block.splitlines() if line.startswith("    if:")]
+
+
+class CiPolicyTest(unittest.TestCase):
+    def test_every_workflow_and_job_is_classified(self):
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            self.assertIn(path.name, {**FAST, **SLOW, **RELEASE}, f"{path.name} sin clasificar")
+            listed = set(FAST.get(path.name, RELEASE.get(path.name, ())))
+            if path.name in SLOW:
+                listed.add(SLOW[path.name])
+            self.assertEqual(set(jobs(path.read_text(encoding="utf-8"))), listed, path.name)
+
+    def test_release_is_tag_only_and_actions_are_pinned(self):
+        text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("tags: ['v*']", text)
+        self.assertNotIn("pull_request", text)
+        self.assertIn("permissions:\n  contents: read", text)
+        self.assertIn("permissions:\n      contents: write", jobs(text)["release"])
+        actions = re.findall(r"uses:\s*(\S+)", text)
+        self.assertTrue(actions)
+        for action in actions:
+            self.assertRegex(action, r"@[a-f0-9]{40}$")
+        self.assertIn('sha256sum "$archive" > SHA256SUMS', text)
+        self.assertIn('"$work/$archive" "$work/SHA256SUMS"', text)
+
+    def test_pull_request_types_react_to_labels(self):
+        for name in list(FAST) + list(SLOW):
+            text = (WORKFLOWS / name).read_text(encoding="utf-8")
+            self.assertIn(PULL_REQUEST_TYPES, text, name)
+
+    def test_required_jobs_run_on_patch_pull_requests(self):
+        for name, job in SLOW.items():
+            text = (WORKFLOWS / name).read_text(encoding="utf-8")
+            self.assertNotIn("labels.*.name", text, name)
+            self.assertEqual(job_level_ifs(jobs(text)[job]), [], f"{name}:{job}")
+
+    def test_ruff_version_is_pinned(self):
+        block = jobs((WORKFLOWS / "security.yml").read_text(encoding="utf-8"))["ruff-s"]
+        self.assertRegex(block, r"install --disable-pip-version-check ruff==\d+\.\d+\.\d+\s*\n")
+
+    def test_fast_jobs_run_on_patch_pull_requests(self):
+        for name, jobs_ in FAST.items():
+            text = (WORKFLOWS / name).read_text(encoding="utf-8")
+            self.assertNotIn("labels.*.name", text, name)
+            for job in jobs_:
+                self.assertEqual(job_level_ifs(jobs(text)[job]), [], f"{name}:{job}")
+
+    def test_push_to_main_runs_everything(self):
+        for name in list(FAST) + list(SLOW):
+            text = (WORKFLOWS / name).read_text(encoding="utf-8")
+            push = re.search(r"^  push:\n((?:    .*\n)*)", text, re.M)
+            self.assertIsNotNone(push, name)
+            self.assertIn("branches: [main]", push.group(1), name)
+
+
+if __name__ == "__main__":
+    unittest.main()

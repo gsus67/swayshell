@@ -22,6 +22,16 @@ from swayshell.system_information import fastfetch_config
 
 
 class I18nTests(unittest.TestCase):
+    def test_system_shortcut_labels_are_translated_in_both_catalogs(self):
+        expected = {
+            "es": ("Inicio de sesión automático", "Montaje automático de discos"),
+            "en": ("Automatic login", "Automatic disk mounting"),
+        }
+        for language, labels in expected.items():
+            messages = json.loads((ROOT / f"i18n/{language}.json").read_text())
+            self.assertEqual(messages["startmenu.autologin"], labels[0])
+            self.assertEqual(messages["startmenu.automount"], labels[1])
+
     def test_confirm_declines_when_stdin_is_closed(self):
         with patch("sys.stdin", None), patch("builtins.input") as prompt:
             self.assertFalse(confirm("startmenu.terminal_confirm"))
@@ -129,6 +139,16 @@ class I18nTests(unittest.TestCase):
                 keys = ("startmenu.appearance_bar", "startmenu.appearance_panels", "startmenu.theme",
                         "startmenu.appearance_fonts", "wallpaper.title")
                 self.assertEqual(tuple(catalog[key] for key in keys), sections)
+                position_keys = ("startmenu.bar_position", "startmenu.opt_top", "startmenu.opt_right",
+                                 "startmenu.opt_bottom", "startmenu.opt_left", "startmenu.menu_position",
+                                 "startmenu.opt_button", "startmenu.opt_center")
+                positions = (("Posición barra", "Arriba", "Derecha", "Abajo", "Izquierda",
+                              "Posición menú", "Junto al botón", "Centrado")
+                             if language == "es" else ("Bar position", "Top", "Right", "Bottom", "Left",
+                                                       "Menu position", "Next to button", "Centered"))
+                self.assertEqual(tuple(catalog[key] for key in position_keys), positions)
+                self.assertIn("top, right, bottom", catalog["config.bar_position"])
+                self.assertIn("left", catalog["config.bar_position"])
                 self.assertEqual(catalog["startmenu.opt_retro-terminal"], "Retro terminal")
                 self.assertEqual(catalog["startmenu.accent_auto"], "Auto")
                 for removed in ("startmenu.theme_source", "startmenu.opt_swayshell", "startmenu.opt_builtin",
@@ -170,7 +190,7 @@ class I18nTests(unittest.TestCase):
                 self.assertEqual(t("greeting", name="Ana"), "Hola, Ana")
 
     def test_bundled_names_and_reports_follow_resolved_language(self):
-        modules, errors = discover(ROOT / "shell/modules")
+        modules, errors = discover(ROOT / "shell/modules", official_roots=(ROOT / "shell/modules",))
         for lang, name, reason in (("es", "Reloj", "activo"), ("en", "Clock", "active")):
             with self.subTest(lang=lang):
                 runtime, report = resolve(validate_config({"lang": lang}), modules, errors, {})

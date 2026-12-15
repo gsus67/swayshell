@@ -23,7 +23,7 @@ GLOBALS = CLI["main"].__globals__
 
 class LayoutTests(unittest.TestCase):
     def setUp(self):
-        self.modules, self.errors = discover(ROOT / "shell/modules")
+        self.modules, self.errors = discover(ROOT / "shell/modules", official_roots=(ROOT / "shell/modules",))
         self.defaults = validate_config(load_json(ROOT / "config/config.default.json"))
 
     def test_fresh_layout_enables_only_the_requested_controls(self):
@@ -43,16 +43,17 @@ class LayoutTests(unittest.TestCase):
         enabled = {row["id"] for row in report if row.get("enabled")}
         self.assertEqual(enabled, set(expected_order))
         disabled = set(self.modules) - set(expected_order)
-        self.assertTrue({"gpu", "power", "quicksettings", "temperature", "vpn"} <= disabled)
+        self.assertTrue({"gpu", "power", "quicksettings", "tasks", "temperature", "vpn"} <= disabled)
         for row in report:
             if row["id"] in disabled:
                 self.assertIs(row.get("enabled"), False)
                 self.assertEqual(row["status"], "disabled")
                 self.assertNotIn(row["id"], runtime["modules"])
         report_ids = [row["id"] for row in report]
-        self.assertEqual(report_ids[:len(expected_order)], expected_order)
+        expected_report_order = expected_order[:2] + ["tasks"] + expected_order[2:]
+        self.assertEqual(report_ids[:len(expected_report_order)], expected_report_order)
         editor_layout, _ = module_layout(self.defaults, self.modules, self.errors, edit_groups=True)
-        self.assertEqual(editor_layout["left"], [["startmenu"], ["workspaces"]])
+        self.assertEqual(editor_layout["left"], [["startmenu"], ["workspaces"], ["tasks"]])
         self.assertEqual(editor_layout["center-left"], [])
         self.assertEqual(editor_layout["center"], [["brightness"], ["nightlight"], ["clock"]])
         self.assertEqual(editor_layout["center-right"], [])
@@ -82,13 +83,16 @@ class LayoutTests(unittest.TestCase):
                 return json.loads(output.getvalue())
 
             fresh = list_settings()
-            self.assertEqual(fresh["barLayout"]["left"], [["startmenu"], ["workspaces"]])
+            self.assertEqual(fresh["barLayout"]["left"], [["startmenu"], ["workspaces"], ["tasks"]])
             self.assertEqual(fresh["barLayout"]["center"], [["brightness"], ["nightlight"], ["clock"]])
             self.assertEqual(fresh["barLayout"]["right"][:6],
                              [["cpu"], ["memory"], ["bluetooth"], ["network"], ["audio"], ["battery"]])
-            self.assertEqual([row["id"] for row in fresh["modules"][:len(expected_order)]], expected_order)
+            expected_report_order = expected_order[:2] + ["tasks"] + expected_order[2:]
+            self.assertEqual([row["id"] for row in fresh["modules"][:len(expected_report_order)]],
+                             expected_report_order)
             self.assertEqual([row["id"] for row in fresh["modules"] if row.get("enabled")], expected_order)
-            self.assertTrue(all(not row.get("enabled") for row in fresh["modules"][len(expected_order):]))
+            self.assertIs(next(row for row in fresh["modules"] if row["id"] == "tasks")["enabled"], False)
+            self.assertTrue(all(not row.get("enabled") for row in fresh["modules"][len(expected_report_order):]))
 
             user_config = directory / "config/swayshell/config.json"
             atomic_json(user_config, {
@@ -96,7 +100,7 @@ class LayoutTests(unittest.TestCase):
                 "modules": {"audio": {"enabled": True}},
             })
             existing = list_settings()
-            self.assertEqual(existing["barLayout"]["left"], [["workspaces"]])
+            self.assertEqual(existing["barLayout"]["left"], [["workspaces"], ["tasks"]])
             self.assertEqual(existing["barLayout"]["center"], [["clock"]])
             self.assertEqual(existing["barLayout"]["right"][0], ["audio"])
             self.assertEqual({row["id"] for row in existing["modules"] if row.get("enabled")},
@@ -124,7 +128,7 @@ class LayoutTests(unittest.TestCase):
         layout, positions = module_layout(config, self.modules)
         reverse, _ = module_layout(config, dict(reversed(list(self.modules.items()))))
         self.assertEqual(layout, reverse)
-        self.assertEqual(layout["left"], [["startmenu"], ["clock"], ["workspaces"]])
+        self.assertEqual(layout["left"], [["startmenu"], ["clock"], ["workspaces"], ["tasks"]])
         self.assertEqual(positions["audio"]["section"], "right")
         runtime, report = resolve(config, self.modules, self.errors, {})
         self.assertEqual(runtime["layout"]["left"], [["clock"], ["workspaces"]])
@@ -165,7 +169,8 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(layout["center"], [["clock", "workspaces"]])
         self.assertEqual(positions["audio"]["section"], "right")
         partial = validate_config({"layout": {"left": [["clock"]]}}, self.defaults)
-        self.assertEqual(module_layout(partial, self.modules)[0]["left"], [["clock"], ["workspaces"]])
+        self.assertEqual(module_layout(partial, self.modules)[0]["left"],
+                         [["clock"], ["tasks"], ["workspaces"]])
         config = validate_config({}, self.defaults)
         self.assertEqual(module_layout(config, self.modules)[0]["center"],
                          [["brightness"], ["nightlight"], ["clock"]])
@@ -184,15 +189,15 @@ class LayoutTests(unittest.TestCase):
                "layout": {"left": [["clock"], ["memory"], ["workspaces"]], "right": [["cpu"]]}}
         config = validate_config(raw, self.defaults)
         layout, _ = module_layout(config, self.modules)
-        self.assertEqual(layout["left"], [["clock", "workspaces"], ["memory"]])
+        self.assertEqual(layout["left"], [["clock", "workspaces"], ["memory"], ["tasks"]])
         self.assertEqual(layout["right"][0], ["cpu"])
         runtime, _ = resolve(config, self.modules, self.errors, {})
         self.assertEqual(runtime["layout"]["left"], [["clock", "workspaces"]])
         changed, layout = self.move(raw, "workspaces", "left", after="memory", new_island=True)
-        self.assertEqual(layout["left"], [["clock"], ["memory"], ["workspaces"]])
+        self.assertEqual(layout["left"], [["clock"], ["memory"], ["workspaces"], ["tasks"]])
         self.assertIn(["add-on"], changed["bar"]["groups"])
         changed, layout = self.move(raw, "workspaces", "right", before="cpu", whole_group=True)
-        self.assertEqual(layout["left"], [["memory"]])
+        self.assertEqual(layout["left"], [["memory"], ["tasks"]])
         self.assertEqual(layout["right"][:2], [["clock", "workspaces"], ["cpu"]])
         self.assertIn(["add-on"], changed["bar"]["groups"])
 
@@ -291,7 +296,7 @@ class LayoutTests(unittest.TestCase):
                 return output.getvalue()
 
             with patch.dict(os.environ, env, clear=True), patch.dict(
-                GLOBALS, discover=lambda *_: discover(broken),
+                GLOBALS, discover=lambda *_, **__: discover(broken),
                 revision=lambda *args: None, service_active=lambda: False,
             ):
                 rows = {row["id"]: row for row in json.loads(command("list", "--json"))}
@@ -374,9 +379,9 @@ class LayoutTests(unittest.TestCase):
                         "network": {"enabled": True}},
         }
         changed, layout = self.move(raw, "clock", "left", after="startmenu", whole_group=True)
-        self.assertEqual(layout["left"], [["startmenu"], ["clock", "workspaces"]])
+        self.assertEqual(layout["left"], [["startmenu"], ["clock", "workspaces"], ["tasks"]])
         changed, layout = self.move(changed, "clock", "right", before="network", whole_group=True)
-        self.assertEqual(layout["left"], [["startmenu"]])
+        self.assertEqual(layout["left"], [["startmenu"], ["tasks"]])
         self.assertEqual(layout["right"][:2], [["clock", "workspaces"], ["audio", "network"]])
         self.assertEqual(changed["modules"], raw["modules"])
         runtime, _ = resolve(validate_config(changed, self.defaults), self.modules, self.errors, {})
@@ -405,7 +410,7 @@ class LayoutTests(unittest.TestCase):
         # An island loses the moved member without being split.
         changed, layout = self.move(raw, "network", "left", after="workspaces")
         self.assertEqual((layout["left"], layout["right"][:2]),
-                         ([["workspaces", "network"]], [["audio"], ["battery"]]))
+                         ([["workspaces", "network"], ["tasks"]], [["audio"], ["battery"]]))
         changed, layout = self.move(raw, "audio", "right", after="battery")
         self.assertEqual(layout["right"][:2], [["network"], ["battery", "audio"]])
         for placement in ({"index": 1, "new_island": True}, {"after": "clock"}, {"index": 99},
@@ -418,7 +423,7 @@ class LayoutTests(unittest.TestCase):
                "modules": {"clock": {"section": "left", "order": 4}, "workspaces": {"order": 0}}}
         changed, layout = self.move(raw, "audio", "left", after="clock")
         self.assertNotIn("modules", changed)
-        self.assertEqual(layout["left"], [["clock", "audio"]])
+        self.assertEqual(layout["left"], [["tasks"], ["clock", "audio"]])
         self.assertEqual(layout["center"], [["workspaces"]])
 
     def test_configuration_failure_does_not_mutate_input(self):
@@ -439,7 +444,7 @@ class LayoutTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("quickshell") or shutil.which("qs"), "quickshell requerido")
     def test_five_section_geometry_with_multiple_modules(self):
         source = (ROOT / "shell/shell.qml").read_text()
-        section = source[source.index("    component Section: Row {"):].rsplit("\n}", 1)[0]
+        section = source[source.index("    component Section: Item {"):].rsplit("\n}", 1)[0]
         section = section.replace("Theme.", "Core.Theme.")
         sections = source[source.index("            Section {"):source.index("            BarDrag {")]
         sections = sections.replace("Theme.", "Core.Theme.")
@@ -477,32 +482,43 @@ ShellRoot {
         property var screen
         property var services
         property bool suppressClick
+        property bool vertical
         property bool wanted: true
         signal panelRequested()
         function openPanel() {}
         implicitWidth: 50
+        implicitHeight: 50
     }
     component DragSource: Item {
         property var controller
         property string moduleId
         property Item groupItem
     }
-    Loader {
+    Window {
+        visible: true
+        width: 1000
+        height: 1000
+        Loader {
         id: stage
         active: false
         sourceComponent: Item {
             id: bar
-            width: %WIDTH%; height: 26
+            property bool vertical: false
+            readonly property real length: vertical ? height : width
+            width: vertical ? 26 : %WIDTH%
+            height: vertical ? %WIDTH% : 26
             property var modelData: ({name: "test"})
             property var barDrag: null
             property alias center: centerSection
             property var sections: [leftSection, centerLeftSection, centerSection, centerRightSection, rightSection]
             %SECTIONS%
         }
+        }
     }
     Timer {
-        interval: 100; running: true
+        interval: 100; running: true; repeat: true
         onTriggered: {
+            const bar = stage.item;
             const centerSection = stage.item.center;
             const hosts = [], islands = [];
             const walk = item => {
@@ -513,19 +529,25 @@ ShellRoot {
                 }
             };
             walk(centerSection);
-            console.log("RESULT " + JSON.stringify({width: centerSection.width, x: centerSection.x,
-                wanted: centerSection.wanted, max: centerSection.maxWidth,
-                hosts: hosts.length, islands: islands.length,
-                bounds: stage.item.sections.map(item => [item.x, item.width, item.maxWidth])}));
-            Qt.quit();
+            const positions = hosts.map(host => host.mapToItem(centerSection, 0, 0));
+            console.log("RESULT " + JSON.stringify({length: centerSection.length, start: centerSection.start,
+                cross: bar.vertical ? centerSection.width : centerSection.height,
+                wanted: centerSection.wanted, max: centerSection.maxLength,
+                hosts: hosts.length, islands: islands.length, ids: hosts.map(host => host.entry.id),
+                positions: positions.map(point => bar.vertical ? point.y : point.x),
+                bounds: bar.sections.map(item => [item.start, item.length, item.maxLength])}));
+            if (bar.vertical)
+                Qt.quit();
+            else
+                bar.vertical = true;
         }
     }
 '''+section+'\n}\n'
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": temporary,
                    "XDG_CACHE_HOME": temporary, "XDG_CONFIG_HOME": temporary}
-            # (look, flat, width, layout) -> (maxWidth, visible modules, visible islands, width).
-            # Modules are 50px; the side sections fix maxWidth.
+            # (Look, flat, length, layout) -> (limit, visible modules, visible islands, used length).
+            # Modules are 50px along either axis.
             # A centre that cannot hold even its first module hides it: never overlap the sides.
             three = '[["clock"], ["workspaces"], ["extra"]]'
             single = '[["clock", "workspaces", "extra"]]'
@@ -556,12 +578,16 @@ ShellRoot {
                     self.assertEqual(result.returncode, 0, output)
                     for error in ("ReferenceError", "TypeError", "Binding loop"):
                         self.assertNotIn(error, output)
-                    actual = json.loads(next(line.split("RESULT ", 1)[1] for line in output.splitlines()
-                                             if "RESULT " in line))
+                    horizontal, actual = [json.loads(line.split("RESULT ", 1)[1]) for line in output.splitlines()
+                                          if "RESULT " in line]
+                    self.assertEqual(actual, horizontal)
+                    self.assertEqual(actual["cross"], 26)
+                    self.assertEqual(actual["ids"], ["clock", "workspaces", "extra"][:hosts])
+                    self.assertEqual(actual["positions"], sorted(set(actual["positions"])))
                     self.assertTrue(actual["wanted"])
-                    self.assertEqual((actual["max"], actual["hosts"], actual["islands"], actual["width"]),
+                    self.assertEqual((actual["max"], actual["hosts"], actual["islands"], actual["length"]),
                                      (maximum, hosts, islands, centre))
-                    self.assertEqual(actual["x"], (width - actual["width"]) / 2)
+                    self.assertEqual(actual["start"], (width - actual["length"]) / 2)
                     last_end = 0
                     for start, visible, maximum in actual["bounds"]:
                         self.assertLessEqual(visible, maximum)

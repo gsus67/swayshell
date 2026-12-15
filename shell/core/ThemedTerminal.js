@@ -32,8 +32,13 @@ const maintenanceTitles = {
     "remove-web-apps": ["startmenu.remove", "startmenu.web_apps"],
     "remove-wine": ["startmenu.remove", "startmenu.remove_wine"],
     "add-flathub": ["startmenu.add_flathub"],
+    "mount-at-boot": ["startmenu.disks", "startmenu.disks_enable"],
+    "unmount-at-boot": ["startmenu.disks", "startmenu.disks_disable"],
     "shell-update": ["startmenu.update_shell"],
+    "shell-update-main": ["startmenu.shell_update_main"],
+    "shell-rollback": ["startmenu.shell_update_rollback"],
     "system-upgrade": ["startmenu.update_system"],
+    "ssh-server": ["startmenu.ssh_server"],
     "update-mise": ["startmenu.update", "startmenu.update_mise"],
     "firmware": ["startmenu.update", "startmenu.firmware"],
     "mesa": ["startmenu.mesa"],
@@ -49,6 +54,8 @@ const maintenanceTitles = {
     "xbox-cloud-gaming": ["startmenu.game_xbox_cloud_gaming"],
     "geforce-now": ["startmenu.game_geforce_now"],
     "heroic": ["startmenu.install", "startmenu.flatpak"],
+    "bitwarden": ["startmenu.install", "startmenu.bitwarden"],
+    "remove-bitwarden": ["startmenu.remove", "startmenu.bitwarden"],
     "localsend": ["startmenu.install", "startmenu.localsend"],
     "roblox": ["startmenu.game_roblox"]
 };

@@ -283,6 +283,14 @@ ShellRoot {
         with self.assertLogs("swayshell.config", level="WARNING"):
             self.assertEqual(validate_config({"bar": {"panelMode": "sepia"}})["bar"]["panelMode"], "dark")
 
+    def test_bar_position_defaults_to_top_and_rejects_unknown_edges(self):
+        defaults = load_json(ROOT / "config/config.default.json")
+        self.assertEqual(validate_config({})["bar"]["position"], "top")
+        self.assertEqual(validate_config({}, defaults)["bar"]["position"], "top")
+        for position in ("diagonal", "RIGHT", "", None, [], 1):
+            with self.subTest(position=position), self.assertRaisesRegex(ConfigError, "bar.position"):
+                validate_config({"bar": {"position": position}}, defaults)
+
     def test_appearance_cli_atomically_publishes_user_config_and_runtime(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -316,6 +324,15 @@ ShellRoot {
             before = (config.read_bytes(), runtime.read_bytes())
             result = run("appearance", "accent", "#0000")
             self.assertEqual(result.returncode, 1)
+            self.assertEqual((config.read_bytes(), runtime.read_bytes()), before)
+            for position in ("right", "left", "top", "bottom"):
+                with self.subTest(position=position):
+                    result = run("appearance", "position", position)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(config.read_text()), {"bar": {**expected, "position": position}})
+                    self.assertEqual(json.loads(runtime.read_text())["bar"]["position"], position)
+            before = (config.read_bytes(), runtime.read_bytes())
+            self.assertEqual(run("appearance", "position", "diagonal").returncode, 1)
             self.assertEqual((config.read_bytes(), runtime.read_bytes()), before)
 
     @unittest.skipUnless(shutil.which("node"), "node requerido para evaluar el alfa de los fondos")
@@ -1082,6 +1099,68 @@ ShellRoot {
         self.assertTrue({"blue", "green", "orange", "pink", "purple"} <= set(cielo["namedAccents"]))
         self.assertEqual(load_theme_strict(DEFAULT_THEME)["shape"], {"switch": "square"})
 
+    def test_eleven_theme_validates_and_matches_spec(self):
+        eleven = load_theme_strict("eleven")
+        self.assertEqual((eleven["base"], eleven["surface"]), ("#f3f3f3", "#ffffff"))
+        self.assertEqual((eleven["text"], eleven["muted"]), ("#1b1b1b", "#626c78"))
+        self.assertEqual((eleven["accent"], eleven["warning"], eleven["critical"]),
+                         ("#0067c0", "#805b00", "#b42318"))
+        self.assertEqual(eleven["panelMode"], "light")
+        self.assertEqual(eleven["light"], {
+            "base": "#f3f3f3", "surface": "#ffffff", "text": "#1b1b1b", "muted": "#626c78",
+            "accent": "#0067c0", "warning": "#805b00", "critical": "#b42318",
+        })
+        self.assertEqual((eleven["radius"], eleven["spacing"]), (8, 8))
+        self.assertEqual((eleven["font"], eleven["iconFont"]), ("JetBrainsMono Nerd Font", ""))
+        self.assertEqual(eleven["shape"], {
+            "switch": "pill", "controlRadius": 4, "panelRadius": 8, "borderWidth": 1, "rowStyle": "card",
+        })
+        self.assertEqual(eleven["namedAccents"], {
+            "blue": ["#0067c0", "#0067c0"],
+            "brown": ["#775338", "#775338"],
+            "cyan": ["#006b76", "#006b76"],
+            "green": ["#14733b", "#14733b"],
+            "magenta": ["#8344a5", "#8344a5"],
+            "orange": ["#a9460b", "#a9460b"],
+            "red": ["#b42318", "#b42318"],
+            "yellow": ["#805b00", "#805b00"],
+        })
+
+    def test_eleven_theme_text_contrast_is_readable(self):
+        def luminance(color):
+            channels = (int(color[index:index + 2], 16) / 255 for index in (1, 3, 5))
+            linear = (value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+                      for value in channels)
+            red, green, blue = linear
+            return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+        def contrast(first, second):
+            lighter, darker = sorted((luminance(first), luminance(second)), reverse=True)
+            return (lighter + 0.05) / (darker + 0.05)
+
+        eleven = load_theme_strict("eleven")
+        for label, palette in (("main", eleven), ("light", eleven["light"])):
+            for key in ("text", "muted", "accent", "warning", "critical"):
+                for background in ("base", "surface"):
+                    with self.subTest(palette=label, color=key, background=background):
+                        self.assertGreaterEqual(contrast(palette[key], palette[background]), 4.5)
+
+    def test_bundled_theme_names_are_unique_and_translated(self):
+        bundled = sorted(path.stem for path in (ROOT / "themes").glob("*.json"))
+        self.assertEqual(bundled, sorted(set(bundled)))
+        self.assertEqual(bundled, ["cielo", "eleven", "retro-terminal"])
+        for name in bundled:
+            self.assertTrue(valid_theme_name(name))
+        accents = {theme: list(load_theme_strict(theme)["namedAccents"]) for theme in bundled}
+        for language in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            labels = {name: catalog[f"startmenu.opt_{name}"] for name in bundled}
+            with self.subTest(language=language):
+                self.assertEqual(len(set(labels.values())), len(labels), labels)
+                for theme, names in accents.items():
+                    for accent in names:
+                        self.assertIn(f"startmenu.accent_{accent}", catalog, f"{theme}:{accent}")
+
     def test_theme_discovery_user_priority_and_unknown_keys(self):
         with tempfile.TemporaryDirectory() as directory:
             config_dir = Path(directory) / "swayshell"
@@ -1101,7 +1180,7 @@ ShellRoot {
             (user_themes / "Bad_Name.json").write_text(json.dumps(base_theme), encoding="utf-8")
 
             found = discover_themes(config_dir)
-            self.assertEqual(found, ["cielo", "mi-tema", "retro-terminal"])
+            self.assertEqual(found, ["cielo", "eleven", "mi-tema", "retro-terminal"])
             self.assertEqual(find_theme_path("cielo", config_dir), user_themes / "cielo.json")
             self.assertEqual(find_theme_path("retro-terminal", config_dir), ROOT / "themes/retro-terminal.json")
 
@@ -1248,7 +1327,7 @@ ShellRoot {
             listed = run("appearance", "theme")
             self.assertEqual(listed.returncode, 0, listed.stderr)
             self.assertEqual(listed.stdout.splitlines(), [
-                "  cielo", "  mi-tema", "* retro-terminal",
+                "  cielo", "  eleven", "  mi-tema", "* retro-terminal",
             ])
 
             # Activate cielo theme.
@@ -1264,7 +1343,7 @@ ShellRoot {
             listed = run("appearance", "theme")
             self.assertEqual(listed.returncode, 0, listed.stderr)
             self.assertEqual(listed.stdout.splitlines(), [
-                "* cielo", "  mi-tema", "  retro-terminal",
+                "* cielo", "  eleven", "  mi-tema", "  retro-terminal",
             ])
 
             # Changing theme.source preserves theme.name.

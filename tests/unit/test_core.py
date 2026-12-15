@@ -49,7 +49,7 @@ class CoreTests(unittest.TestCase):
     def test_retired_modules_are_absent_from_defaults_and_discovery(self):
         defaults = json.loads((ROOT / "config/config.default.json").read_text(encoding="utf-8"))
         self.assertNotRegex(json.dumps(defaults), r'"(about|settings)"')
-        modules, _errors = discover(ROOT / "shell/modules")
+        modules, _errors = discover(ROOT / "shell/modules", official_roots=(ROOT / "shell/modules",))
         self.assertFalse({"about", "settings"} & set(modules))
 
     def test_unknown_module(self):

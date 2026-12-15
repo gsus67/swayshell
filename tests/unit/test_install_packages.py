@@ -1,3 +1,6 @@
+import hashlib
+import io
+import tarfile
 import errno
 import os
 from pathlib import Path
@@ -29,7 +32,7 @@ class InstallerPackagesTests(unittest.TestCase):
         self.log = self.home / "commands"
         self.env = {
             "HOME": str(self.home), "PATH": str(self.bin),
-            "LOG": str(self.log), "STUB_BIN": str(self.bin),
+            "LOG": str(self.log), "STUB_BIN": str(self.bin), "SWAYSHELL_RELEASE": "v1",
         }
         self.etc_keys = self.home / "etc/pki/rpm-gpg"
         self.share_keys = self.home / "usr/share/pki/rpm-gpg"
@@ -43,6 +46,7 @@ class InstallerPackagesTests(unittest.TestCase):
         # Keep the production lookup fixed to system directories and redirect only the test copies.
         checkout = self.home / "checkout"
         (checkout / "scripts").mkdir(parents=True)
+        (checkout / ".git").mkdir()
         for name in ("bin", "config", "i18n", "lib", "shell", "systemd", "scripts/sway-autostart.py"):
             (checkout / name).symlink_to(ROOT / name)
         for name in ("install.sh", "bootstrap.sh"):
@@ -50,34 +54,35 @@ class InstallerPackagesTests(unittest.TestCase):
             for original, directory in (("/etc/pki/rpm-gpg", self.etc_keys),
                                         ("/usr/share/pki/rpm-gpg", self.share_keys)):
                 script = script.replace(original, shlex.quote(str(directory)))
+            script = script.replace("/usr/sbin/ufw", shlex.quote(str(self.bin / "ufw")))
             path = checkout / "scripts" / name
             path.write_text(script, encoding="utf-8")
             path.chmod(0o700)
         self.install_script = checkout / "scripts/install.sh"
         self.bootstrap_script = checkout / "scripts/bootstrap.sh"
-        for name in ("bash", "dirname", "env", "mkdir", "install", "ln", "cmp", "readlink", "mktemp", "mv", "rm"):
+        for name in ("bash", "dirname", "env", "mkdir", "install", "ln", "cmp", "readlink", "mktemp", "mv", "rm", "cp", "sha256sum", "date"):
             (self.bin / name).symlink_to(shutil.which(name))
         (self.bin / "python3").symlink_to(sys.executable)
         self.stub("swaybg")
         self.stub("dnf", 'printf "dnf <%s>\\n" "$@" >> "$LOG"\n'
-                  'case ${!#} in\n'
+                  'for package in "$@"; do\n'
+                  'case $package in\n'
                   '  git) mv "$STUB_BIN/git.next" "$STUB_BIN/git" ;;\n'
-                  '  foot|btop) ln -s sway "$STUB_BIN/${!#}" ;;\n'
-                  '  cascadia-mono-nf-fonts|google-noto-sans-symbols-2-fonts)\n'
-                  '    for arg in "$@"; do\n'
-                  '      case $arg in\n'
-                  '        cascadia-mono-nf-fonts) printf "Cascadia Mono NF\\n" >> "$HOME/fonts.list" ;;\n'
-                  '        google-noto-sans-symbols-2-fonts) printf "Noto Sans Symbols 2\\n" >> "$HOME/fonts.list" ;;\n'
-                  '      esac\n'
-                  '    done\n'
+                  '  bubblewrap) ln -s sway "$STUB_BIN/bwrap" ;;\n'
+                  '  icoutils) ln -s sway "$STUB_BIN/icotool"; ln -s sway "$STUB_BIN/wrestool" ;;\n'
+                  '  foot|btop|fastfetch|gvfs|papirus-icon-theme|mousepad|imv|mpv) ln -s sway "$STUB_BIN/$package" ;;\n'
+                  '  Thunar) ln -s sway "$STUB_BIN/thunar" ;;\n'
+                  '  xdg-utils) ln -s sway "$STUB_BIN/xdg-mime" ;;\n'
+                  '  cascadia-mono-nf-fonts) printf "Cascadia Mono NF\\n" >> "$HOME/fonts.list" ;;\n'
+                  '  google-noto-sans-symbols-2-fonts) printf "Noto Sans Symbols 2\\n" >> "$HOME/fonts.list" ;;\n'
+                  'esac\n'
+                  'done\n'
+                  'if [[ -f $HOME/fonts.list && ! -x $STUB_BIN/fc-list ]]; then\n'
                   '    printf \'%s\\n\' "#!$STUB_BIN/bash" '
                   '\'while IFS= read -r line; do printf "%s\\n" "$line"; done < "$HOME/fonts.list"\' > "$HOME/fc-list.tmp"\n'
                   '    install -m 700 "$HOME/fc-list.tmp" "$STUB_BIN/fc-list"\n'
-                  '    rm -f "$HOME/fc-list.tmp" ;;\n'
-                  '  papirus-icon-theme) ln -s sway "$STUB_BIN/thunar" ;;\n'
-                  '  xdg-utils) ln -s sway "$STUB_BIN/xdg-mime"; ln -s sway "$STUB_BIN/${@: -2:1}" ;;\n'
-                  '  mousepad|imv|mpv) ln -s sway "$STUB_BIN/${!#}" ;;\n'
-                  'esac\n')
+                  '    rm -f "$HOME/fc-list.tmp"\n'
+                  'fi\n')
         self.stub("sudo", 'printf "sudo <%s>\\n" "$@" >> "$LOG"\n'
                   '[[ $1 == /usr/bin/dnf ]] || exit 90\n'
                   'shift\nexec "$STUB_BIN/dnf" "$@"\n')
@@ -89,8 +94,35 @@ class InstallerPackagesTests(unittest.TestCase):
         for name in ("qrencode", "wl-copy", "nmcli", "curl", "ping", "wg", "firewall-cmd", "lspci", "fwupdmgr",
                      "powerprofilesctl", "brightnessctl", "pipewire", "wpctl", "pkexec", "udevadm", "swaylock",
                      "swayidle", "pgrep", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
-                     "update-desktop-database"):
+                     "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open"):
             self.stub(name)
+
+        self.release_assets = self.home / "release-assets"
+        self.release_assets.mkdir()
+        self.env["RELEASE_ASSETS"] = str(self.release_assets)
+        self.make_release()
+        self.stub("curl", 'output=; status=false\n'
+                  'while (( $# )); do case $1 in\n'
+                  '  --output) output=$2; shift 2 ;;\n'
+                  '  --write-out) status=true; shift 2 ;;\n'
+                  '  https:*) url=$1; shift ;; *) shift ;; esac; done\n'
+                  'asset=$RELEASE_ASSETS/${url##*/}\n'
+                  'if [[ -f $asset ]]; then cp -- "$asset" "$output"; '
+                  'if $status; then printf 200; fi\n'
+                  'else if $status; then printf 404; else exit 22; fi; fi\n')
+
+    def make_release(self, body=None):
+        if body is None:
+            body = 'printf "installer <%s>\\n" "$@" >> "$LOG"\n'
+        data = body.encode()
+        archive = self.release_assets / "swayshell-v1.tar.gz"
+        with tarfile.open(archive, "w:gz") as bundle:
+            member = tarfile.TarInfo("swayshell/scripts/install.sh")
+            member.mode = 0o700
+            member.size = len(data)
+            bundle.addfile(member, io.BytesIO(data))
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        (self.release_assets / "SHA256SUMS").write_text(f"{digest}  {archive.name}\n")
 
     def stub(self, name, body="exit 0\n"):
         path = self.bin / name
@@ -144,23 +176,311 @@ class InstallerPackagesTests(unittest.TestCase):
             start_new_session=True, check=False, timeout=15,
         )
 
+    def test_release_without_git_never_installs_git(self):
+        result = self.bootstrap("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log.read_text(), "installer <--yes>\n")
+        self.assertIn("solo detecta corrupción", result.stderr)
+
+    def test_release_installer_does_not_require_git(self):
+        (self.install_script.parent.parent / ".git").rmdir()
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("dnf <git>", self.log.read_text() if self.log.exists() else "")
+        self.assertNotIn(" git ", result.stderr)
+
+    def test_published_signature_without_verifier_fails_closed_in_both_languages(self):
+        for extension, verifier in (("minisig", "minisign"), ("asc", "gpg")):
+            signature = self.release_assets / ("SHA256SUMS." + extension)
+            signature.touch()
+            for language, message in (("es", "Firma publicada: falta"), ("en", "Published signature:")):
+                with self.subTest(extension=extension, language=language):
+                    self.env["LANG"] = language
+                    result = self.bootstrap("--yes")
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(message, result.stderr)
+                    self.assertIn(verifier, result.stderr)
+                    self.assertIn("--allow-unsigned", result.stderr)
+                    self.assertFalse(self.source.exists())
+            signature.unlink()
+
+    def test_allow_unsigned_is_explicit_and_does_not_override_required_signature(self):
+        (self.release_assets / "SHA256SUMS.minisig").touch()
+        result = self.bootstrap("--require-signature", "--allow-unsigned")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.source.exists())
+        result = self.bootstrap("--yes", "--allow-unsigned")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("solo detecta corrupción", result.stderr)
+
+    def test_missing_signatures_fail_when_required(self):
+        for args in (("--require-signature",), ("--require-signature", "--allow-unsigned")):
+            result = self.bootstrap(*args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Se exige una firma", result.stderr)
+            self.assertFalse(self.source.exists())
+
+    def test_digest_errors_have_clear_messages(self):
+        sums = self.release_assets / "SHA256SUMS"
+        valid = sums.read_text()
+        for language, duplicate, malformed in (("es", "duplicado", "malformado"),
+                                                 ("en", "Duplicate", "Malformed")):
+            self.env["LANG"] = language
+            for content, error in ((valid + valid, duplicate),
+                                   ("bad  swayshell-v1.tar.gz\n", malformed),
+                                   (valid.rstrip() + " extra\n", malformed)):
+                sums.write_text(content)
+                result = self.bootstrap("--yes")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+                self.assertFalse(self.source.exists())
+
+    def test_invalid_home_aborts_without_looping_or_writing(self):
+        for home in ("", "/", "////", "relative"):
+            self.env["HOME"] = home
+            for run in (self.bootstrap, self.install):
+                with self.subTest(home=home, script=run.__name__):
+                    result = run("--dry-run")
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("HOME", result.stderr)
+                    self.assertFalse(self.log.exists())
+
+    def test_release_replacement_preserves_previous_tree(self):
+        real_mv = shutil.which("mv")
+        (self.bin / "mv").unlink()
+        self.stub("mv", 'printf "move <%s>\\n" "$@" >> "$LOG"\n'
+                  + f'exec {shlex.quote(real_mv)} "$@"\n')
+        # A separate TMPDIR must never be used for the extracted source.
+        elsewhere = self.home / "elsewhere"
+        elsewhere.mkdir()
+        self.env["TMPDIR"] = str(elsewhere)
+        result = self.bootstrap("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.make_release('printf "new installer\\n" >> "$LOG"\n')
+        result = self.bootstrap("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.log.read_text()
+        self.assertIn(str(self.source.parent / ".swayshell-release."), log)
+        self.assertNotIn(str(elsewhere), log)
+        self.assertIn("new installer", log)
+        self.assertEqual(list(elsewhere.iterdir()), [])
+        backups = list(self.source.parent.glob("swayshell-src.previous.*"))
+        self.assertEqual(len(backups), 1)
+        self.assertIn("installer <%s>", (backups[0] / "scripts/install.sh").read_text())
+        self.assertIn(str(backups[0]), result.stderr)
+
+    def test_nonexistent_home_fails_promptly_in_both_languages(self):
+        self.env["HOME"] = "/nonexistent/x"
+        for language, message in (("es", "HOME debe existir"), ("en", "HOME must exist")):
+            self.env["LANG"] = language
+            result = self.bootstrap("--dry-run")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(message, result.stderr)
+            self.assertFalse(self.log.exists())
+
+    def test_piped_bootstrap_installer_reads_terminal(self):
+        body = 'printf "Installer prompt:"; IFS= read -r answer; printf "answer=%s\\n" "$answer" >> "$LOG"\n'
+        for updating in (False, True):
+            with self.subTest(updating=updating):
+                if updating:
+                    shutil.rmtree(self.source)
+                    self.existing_source()
+                    self.fake_git()
+                    (self.source / "scripts/install.sh").write_text(body)
+                else:
+                    self.make_release(body)
+                status, output = self.run_in_terminal(
+                    self.bootstrap_script, b"terminal-answer\n", piped=True, prompt=b"Installer prompt:")
+                self.assertEqual(status, 0, output)
+                self.assertIn("answer=terminal-answer", self.log.read_text())
+                self.log.unlink()
+
+    def test_missing_python_fails_before_downloading(self):
+        (self.bin / "python3").unlink()
+        for language, message in (("es", "Falta python3"), ("en", "python3 is missing")):
+            self.env["LANG"] = language
+            result = self.bootstrap("--yes")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(message, result.stderr)
+            self.assertFalse(self.source.exists())
+            self.assertFalse(self.source.parent.exists())
+
+    def test_non_git_source_preserves_user_files(self):
+        self.source.mkdir(parents=True)
+        (self.source / "user-file").write_text("keep me")
+        result = self.bootstrap("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        backups = list(self.source.parent.glob("swayshell-src.previous.*"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual((backups[0] / "user-file").read_text(), "keep me")
+        self.assertIn(str(backups[0]), result.stderr)
+
+    def test_previous_copy_name_collision_preserves_both_copies(self):
+        (self.bin / "date").unlink()
+        self.stub("date", 'printf "20261214T120000Z\\n"\n')
+        previous = self.source.with_name("swayshell-src.previous.20261214T120000Z")
+        previous.mkdir(parents=True)
+        (previous / "first").write_text("first copy")
+        self.source.write_text("second copy")
+        result = self.bootstrap("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((previous / "first").read_text(), "first copy")
+        self.assertEqual(Path(str(previous) + ".1").read_text(), "second copy")
+
+    def test_release_checksum_mismatch_never_extracts_or_executes(self):
+        self.fake_git()
+        archive = self.release_assets / "swayshell-v1.tar.gz"
+        archive.write_bytes(archive.read_bytes() + b"corrupt")
+        result = self.bootstrap("--yes")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SHA-256", result.stderr)
+        self.assertFalse(self.source.exists())
+        self.assertNotIn("installer <", self.log.read_text() if self.log.exists() else "")
+
+    def test_release_missing_or_duplicate_digest_is_rejected(self):
+        self.fake_git()
+        sums = self.release_assets / "SHA256SUMS"
+        valid = sums.read_text()
+        for content in ("", valid + valid, valid.replace("swayshell-v1", "other")):
+            with self.subTest(content=content):
+                sums.write_text(content)
+                result = self.bootstrap("--yes")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(self.source.exists())
+
+    def test_release_requires_an_explicit_tag_without_downloading(self):
+        self.fake_git()
+        self.env.pop("SWAYSHELL_RELEASE")
+        for tag in ("", "main", "../v1", "latest"):
+            args = ["--release", tag] if tag else []
+            result = self.bootstrap(*args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(self.source.exists())
+
+    def test_release_signature_failure_never_executes_installer(self):
+        self.fake_git()
+        for verifier, extension, setting in (
+            ("minisign", "minisig", "SWAYSHELL_MINISIGN_KEY"),
+            ("gpg", "asc", "SWAYSHELL_GPG_KEYRING"),
+        ):
+            with self.subTest(verifier=verifier):
+                signature = self.release_assets / ("SHA256SUMS." + extension)
+                signature.write_text("invalid signature")
+                self.env[setting] = str(signature)
+                self.stub(verifier, 'printf "verified\\n" > "$HOME/verification"; exit 1\n')
+                result = self.bootstrap("--yes")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertTrue((self.home / "verification").exists())
+                self.assertFalse(self.source.exists())
+                signature.unlink()
+                (self.bin / verifier).unlink()
+
+    def test_published_signature_requires_a_trusted_key(self):
+        self.fake_git()
+        (self.release_assets / "SHA256SUMS.minisig").write_text("fixture")
+        self.stub("minisign", 'touch "$HOME/verifier-ran"\n')
+        result = self.bootstrap("--yes")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("clave pública", result.stderr)
+        self.assertFalse(self.source.exists())
+        self.assertFalse((self.home / "verifier-ran").exists())
+
+    def test_signature_transport_failure_cannot_downgrade_to_checksum_only(self):
+        self.fake_git()
+        self.stub("minisign")
+        source = (self.bin / "curl").read_text()
+        source = source.replace('asset=$RELEASE_ASSETS/${url##*/}',
+                                'if [[ $url == *.minisig ]]; then printf 500; exit 0; fi\n'
+                                'asset=$RELEASE_ASSETS/${url##*/}')
+        (self.bin / "curl").write_text(source)
+        result = self.bootstrap("--yes")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("comprobar la firma", result.stderr)
+        self.assertFalse(self.source.exists())
+
+    def test_release_signature_success_precedes_installer_and_is_idempotent(self):
+        self.fake_git()
+        (self.release_assets / "SHA256SUMS.minisig").write_text("fixture")
+        self.env["SWAYSHELL_MINISIGN_KEY"] = "trusted-test-key"
+        self.stub("minisign", 'printf "verified\\n" >> "$LOG"\n')
+        for _ in range(2):
+            result = self.bootstrap("--yes")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        lines = self.log.read_text().splitlines()
+        self.assertEqual(lines, ["verified", "installer <--yes>"] * 2)
+        self.assertEqual(list(self.source.parent.glob("swayshell-src.previous.*")), [])
+
+    def test_release_rejects_archive_links_before_extraction(self):
+        self.fake_git()
+        archive = self.release_assets / "swayshell-v1.tar.gz"
+        with tarfile.open(archive, "w:gz") as bundle:
+            member = tarfile.TarInfo("swayshell/escape")
+            member.type = tarfile.SYMTYPE
+            member.linkname = str(self.home)
+            bundle.addfile(member)
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        (self.release_assets / "SHA256SUMS").write_text(f"{digest}  {archive.name}\n")
+        for language, message in (("es", "Archivo de release inseguro"), ("en", "Unsafe release archive")):
+            self.env["LANG"] = language
+            result = self.bootstrap("--yes")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(message, result.stderr)
+            self.assertFalse(self.source.exists())
+
+    def test_release_missing_installer_is_localized(self):
+        archive = self.release_assets / "swayshell-v1.tar.gz"
+        with tarfile.open(archive, "w:gz") as bundle:
+            bundle.addfile(tarfile.TarInfo("swayshell/README"))
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        (self.release_assets / "SHA256SUMS").write_text(f"{digest}  {archive.name}\n")
+        for language, message in (("es", "Falta el instalador del release"), ("en", "Missing release installer")):
+            self.env["LANG"] = language
+            result = self.bootstrap("--yes")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(message, result.stderr)
+            self.assertFalse(self.source.exists())
+
+    def test_bootstrap_accepts_parent_link_resolving_to_home(self):
+        self.fake_git()
+        (self.home / ".local").mkdir()
+        (self.home / ".local/share").symlink_to(self.home, target_is_directory=True)
+        before = set(self.home.rglob("*"))
+        result = self.bootstrap("--yes", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(set(self.home.rglob("*")), before)
+        result = self.bootstrap("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.home / "swayshell-src/scripts/install.sh").is_file())
+
+    def test_bootstrap_rejects_parent_escape_without_writes(self):
+        self.fake_git()
+        with tempfile.TemporaryDirectory() as outside:
+            (self.home / ".local").symlink_to(outside)
+            result = self.bootstrap("--yes", "--dry-run")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(list(Path(outside).iterdir()), [])
+
     def test_missing_git_defaults_to_no_with_piped_input(self):
+        self.existing_source()
         result = self.bootstrap()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("[S/n]", result.stderr)
         self.assertFalse(self.log.exists())
-        self.assertFalse(self.source.exists())
+        self.assertTrue((self.source / ".git").is_dir())
 
-    def run_in_terminal(self, script, answer, *, piped=False, prompt=b"[S/n]"):
+    def run_in_terminal(self, script, answer, *script_args, piped=False, redirect_stdin=False, prompt=b"[S/n]"):
         reader, writer = os.pipe()
         pid, terminal = pty.fork()
         if pid == 0:
             os.close(writer)
             if piped:
                 os.dup2(reader, 0)
+            elif redirect_stdin:
+                with open(os.devnull, "rb") as detached:
+                    os.dup2(detached.fileno(), 0)
             os.close(reader)
             args = ["bash", "-s"] if piped else ["bash", str(script)]
-            os.execve(self.bin / "bash", args, self.env)  # noqa: S606 - fixed Bash and local script
+            os.execve(self.bin / "bash", [*args, *script_args], self.env)  # noqa: S606 - fixed Bash and local script
         os.close(reader)
         self.addCleanup(os.close, terminal)
         output = bytearray()
@@ -185,7 +505,6 @@ class InstallerPackagesTests(unittest.TestCase):
                     break
                 output.extend(chunk)
                 if not answered and prompt in output:
-                    self.assertIn(f"{self.bin / 'sudo'} /usr/bin/dnf".encode(), output)
                     os.write(terminal, answer)
                     answered = True
             else:
@@ -198,6 +517,7 @@ class InstallerPackagesTests(unittest.TestCase):
         return os.waitstatus_to_exitcode(status), output.decode()
 
     def test_missing_git_accepts_enter_from_tty_while_script_is_piped(self):
+        self.existing_source()
         self.floating_terminal()
         self.fake_git("git.next")
         status, output = self.run_in_terminal(self.bootstrap_script, b"\n", piped=True)
@@ -205,14 +525,15 @@ class InstallerPackagesTests(unittest.TestCase):
         log = self.log.read_text()
         self.assertIn("dnf <git>", log)
         self.assertIn("foot <-a>\nfoot <swayshell-maintenance>\nfoot <-->", log)
-        self.assertIn(f"git <{ORIGIN}>", log)
-        self.assertIn("installer <>", log)
+        self.assertNotIn("git <clone>", log)
+        self.assertIn("ran", log)
         printed = next(line for line in output.splitlines() if line.startswith(str(self.bin / "sudo")))
         executed = [line.removeprefix("sudo <").removesuffix(">") for line in log.splitlines()
                     if line.startswith("sudo <")]
         self.assertEqual(shlex.split(printed), [str(self.bin / "sudo"), *executed])
 
     def test_missing_git_accepts_explicit_yes_from_tty(self):
+        self.existing_source()
         self.floating_terminal()
         self.fake_git("git.next")
         status, output = self.run_in_terminal(self.bootstrap_script, b" \tS \t\n", piped=True)
@@ -222,6 +543,7 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertIn("foot <-a>", log)
 
     def test_bootstrap_installs_git_in_the_current_terminal_outside_sway(self):
+        self.existing_source()
         self.fake_git("git.next")
         status, output = self.run_in_terminal(self.bootstrap_script, b"\n", piped=True)
         self.assertEqual(status, 0, output)
@@ -229,13 +551,15 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertNotIn("foot <", self.log.read_text())
 
     def test_bootstrap_yes_skips_git_install_without_a_terminal_or_sway(self):
+        self.existing_source()
         self.fake_git("git.next")
         result = self.bootstrap("--yes")
         self.assertNotEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.log.exists())
-        self.assertFalse(self.source.exists())
+        self.assertTrue((self.source / ".git").is_dir())
 
     def test_missing_git_rejects_declines_unknown_answers_and_tty_eof(self):
+        self.existing_source()
         for answer in (b"n\n", b"no\n", b"N\n", b"NO\n", b"No\n", b"nO\n", b"nope\n", b"n \n", b"\x04"):
             with self.subTest(answer=answer):
                 status, output = self.run_in_terminal(self.bootstrap_script, answer, piped=True)
@@ -309,15 +633,21 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("git <fetch>", self.log.read_text())
 
-    def test_clean_tree_fetches_and_fast_forwards_before_installing(self):
+    def test_clean_git_tree_updates_in_place_without_release_downloads(self):
         self.existing_source()
         self.fake_git()
-        result = self.bootstrap("--yes")
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.stub("curl", "exit 99\n")
+        inode = (self.source / ".git").stat().st_ino
+        self.env.pop("SWAYSHELL_RELEASE")
+        for _ in range(2):
+            result = self.bootstrap("--yes")
+            self.assertEqual(result.returncode, 0, result.stderr)
         log = self.log.read_text()
+        self.assertIn("git <fetch>", log)
         self.assertIn("git <--ff-only>", log)
-        self.assertLess(log.index("git <fetch>"), log.index("git <merge>"))
-        self.assertTrue(log.endswith("ran\n"))
+        self.assertIn("ran", log)
+        self.assertEqual((self.source / ".git").stat().st_ino, inode)
+        self.assertEqual(list(self.source.parent.glob("swayshell-src.previous.*")), [])
 
     def test_optionals_are_declined_without_tty_and_installation_continues(self):
         for name in ("quickshell", "sway", "foot", "git", "brave-browser"):
@@ -325,7 +655,7 @@ class InstallerPackagesTests(unittest.TestCase):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Necesario para Web apps y Mensajería", result.stderr)
-        self.assertEqual(result.stderr.count("[S/n]"), 11)
+        self.assertEqual(result.stderr.count("[S/n]"), 1)
         self.assertIn("Nerd Font + Noto Sans Symbols 2", result.stderr)
         self.assertIn("btop", result.stderr)
         self.assertIn("No disponible", result.stderr)
@@ -392,35 +722,70 @@ class InstallerPackagesTests(unittest.TestCase):
                 self.stub_fonts(*installed)
                 result = self.install("--yes", "--dry-run")
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertNotIn("cascadia-mono-nf-fonts", result.stderr)
-                self.assertNotIn("google-noto-sans-symbols-2-fonts", result.stderr)
+                self.assertNotIn("Nerd Font", result.stderr)
+                self.assertNotIn("Noto Sans Symbols 2", result.stderr)
         self.stub_fonts("Noto Sans Symbols 2")
         only_nerd = self.install("--yes", "--dry-run")
         self.assertEqual(only_nerd.returncode, 0, only_nerd.stderr)
-        self.assertIn("install cascadia-mono-nf-fonts", only_nerd.stderr)
-        self.assertNotIn("google-noto-sans-symbols-2-fonts", only_nerd.stderr)
+        self.assertIn("- Nerd Font.", only_nerd.stderr)
+        self.assertNotIn("Noto Sans Symbols 2", only_nerd.stderr)
         self.stub_fonts("JetBrainsMono Nerd Font")
         only_symbols = self.install("--yes", "--dry-run")
         self.assertEqual(only_symbols.returncode, 0, only_symbols.stderr)
-        self.assertIn("install google-noto-sans-symbols-2-fonts", only_symbols.stderr)
-        self.assertNotIn("cascadia-mono-nf-fonts", only_symbols.stderr)
+        self.assertIn("- Noto Sans Symbols 2.", only_symbols.stderr)
+        self.assertNotIn("Nerd Font", only_symbols.stderr)
         self.stub_fonts("DejaVu Sans")
         without_nerd = self.install("--yes", "--dry-run")
         self.assertEqual(without_nerd.returncode, 0, without_nerd.stderr)
-        self.assertIn("install cascadia-mono-nf-fonts", without_nerd.stderr)
-        self.assertNotIn("google-noto-sans-symbols-2-fonts", without_nerd.stderr)
+        self.assertIn("- Nerd Font.", without_nerd.stderr)
+        self.assertNotIn("Noto Sans Symbols 2", without_nerd.stderr)
 
-    def test_optional_btop_accepts_enter_from_tty(self):
+    def test_optionals_share_one_prompt_and_one_transaction(self):
         self.floating_terminal()
         self.stub_fonts("Cascadia Mono NF", "Noto Sans Symbols 2")
         for name in ("quickshell", "sway", "git", "chromium", "flatpak",
-                     "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar", "mousepad", "imv", "mpv", "xdg-mime"):
+                     "bluetoothctl", "wlsunset", "fzf", "thunar", "mousepad", "imv", "mpv", "xdg-mime"):
             self.stub(name)
-        status, output = self.run_in_terminal(self.install_script, b"\n")
+        status, output = self.run_in_terminal(self.install_script, b"\n\n")
         self.assertEqual(status, 0, output)
-        self.assertIn("[S/n]", output)
-        self.assertIn("dnf <btop>", self.log.read_text())
-        self.assertTrue((self.bin / "btop").is_symlink())
+        listed, prompt, _ = output.partition("¿Instalar todos los paquetes opcionales?")
+        self.assertTrue(prompt, output)
+        self.assertIn("btop", listed)
+        self.assertIn("fastfetch", listed)
+        self.assertEqual(output.count("[S/n]"), 1)
+        log = self.log.read_text()
+        self.assertEqual(log.count("dnf <install>"), 1)
+        self.assertIn("dnf <btop>\ndnf <fastfetch>", log)
+
+    def test_optional_decline_skips_all_packages_and_explains_whats_missing(self):
+        self.floating_terminal()
+        self.stub_fonts("Cascadia Mono NF", "Noto Sans Symbols 2")
+        for name in ("quickshell", "sway", "git", "chromium", "flatpak", "bluetoothctl", "wlsunset",
+                     "fzf", "thunar", "mousepad", "imv", "mpv", "xdg-mime"):
+            self.stub(name)
+        status, output = self.run_in_terminal(self.install_script, b"n\nn\n")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(output.count("[S/n]"), 1)
+        self.assertIn("btop — No disponible. Monitor de procesos", output)
+        self.assertIn("fastfetch — No disponible. Muestra los detalles", output)
+        self.assertFalse(self.log.exists())
+
+    def test_required_and_optional_prompts_confirm_separate_transactions(self):
+        self.floating_terminal()
+        self.fake_git("git.next")
+        self.stub_fonts("Cascadia Mono NF", "Noto Sans Symbols 2")
+        for name in ("quickshell", "sway", "chromium", "flatpak", "bluetoothctl", "wlsunset",
+                     "fastfetch", "fzf", "thunar", "mousepad", "imv", "mpv", "xdg-mime"):
+            self.stub(name)
+        status, output = self.run_in_terminal(self.install_script, b"\n\n")
+        self.assertEqual(status, 0, output)
+        prompts = [line for line in output.splitlines() if line.endswith("[S/n]")]
+        self.assertEqual(prompts, ["¿Instalar las dependencias obligatorias? [S/n]",
+                                   "¿Instalar todos los paquetes opcionales? [S/n]"])
+        log = self.log.read_text()
+        self.assertEqual(log.count("dnf <install>\n"), 2)
+        self.assertIn("dnf <install>\ndnf <git>\n", log)
+        self.assertTrue(log.endswith("dnf <install>\ndnf <btop>\n"), log)
 
     def test_dry_run_leaves_home_untouched_and_prints_exact_command(self):
         self.stub("quickshell")
@@ -438,7 +803,78 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertEqual(args[-2:], ["install", "foot"])
         self.assertEqual(set(self.home.rglob("*")), before)
 
+    def test_icon_tools_share_the_required_confirmation_and_transaction(self):
+        self.floating_terminal()
+        self.leave_only_required_foot_missing()
+        self.fake_git("git.next")
+        for name in ("git", "bwrap", "icotool", "wrestool"):
+            (self.bin / name).unlink()
+        status, output = self.run_in_terminal(self.install_script, b"\nn\n")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(output.count("[S/n]"), 1, output)
+        self.assertIn("¿Instalar las dependencias obligatorias?", output)
+        log = self.log.read_text()
+        self.assertEqual(log.count("dnf <install>\n"), 1)
+        self.assertIn("dnf <install>\ndnf <git>\ndnf <bubblewrap>\ndnf <icoutils>\n", log)
+
+    def test_missing_icon_package_does_not_stop_installation(self):
+        self.floating_terminal()
+        self.leave_only_required_foot_missing()
+        self.fake_git("git.next")
+        for name in ("git", "bwrap", "icotool", "wrestool"):
+            (self.bin / name).unlink()
+        (self.bin / "dnf").rename(self.bin / "dnf-available")
+        self.stub("dnf", 'for package in "$@"; do [[ $package != icoutils ]] || exit 1; done\n'
+                  'exec "$STUB_BIN/dnf-available" "$@"\n')
+        status, output = self.run_in_terminal(self.install_script, b"\nn\n")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(output.count("[S/n]"), 1, output)
+        self.assertIn("Aviso: faltan herramientas para los iconos de programas de Windows: icotool wrestool.", output)
+        self.assertTrue((self.bin / "git").exists())
+        self.assertTrue((self.bin / "bwrap").exists())
+        self.assertTrue((self.home / ".local/bin/swayshellctl").exists())
+
+    def test_optional_dry_run_lists_all_missing_packages_and_their_reasons(self):
+        for name in ("quickshell", "sway", "foot", "git", "curl", "pipewire"):
+            self.stub(name)
+        self.stub("rpm", 'if [[ $1 == -E ]]; then echo 45; else [[ $3 != papirus-icon-theme ]]; fi\n')
+        for name in ("qrencode", "wl-copy", "nmcli", "ping", "wg", "firewall-cmd", "lspci", "fwupdmgr",
+                     "powerprofilesctl", "brightnessctl", "wpctl", "pkexec", "udevadm", "swaylock", "swayidle",
+                     "pgrep", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
+                     "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open"):
+            (self.bin / name).unlink()
+        config = self.home / ".config/swayshell/config.json"
+        config.parent.mkdir(parents=True)
+        config.write_text('{"lang": "en"}', encoding="utf-8")
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Missing optional packages:", result.stderr)
+        self.assertIn("- qrencode + wl-clipboard. Generates the hotspot QR code", result.stderr)
+        listed = [line.removeprefix("  - ").partition(". ")[0] for line in result.stderr.splitlines()
+                  if line.startswith("  - ")]
+        self.assertEqual(listed, [
+            "Nerd Font + Noto Sans Symbols 2", "Chromium", "flatpak", "btop", "bluez", "wlsunset/gammastep",
+            "fastfetch", "fzf", "Thunar + Papirus-Dark", "Mousepad", "imv", "mpv", "qrencode + wl-clipboard",
+            "NetworkManager + iputils", "WireGuard", "firewalld", "pciutils", "fwupd", "power-profiles-daemon",
+            "brightnessctl", "WirePlumber", "polkit + udev", "swaylock + swayidle + procps-ng",
+            "util-linux + util-linux + util-linux + udisks2 + xdg-utils", "libnotify",
+            "xdg-mime + gio (GLib) + gsettings (GLib) + desktop-file-utils",
+        ])
+        self.assertNotIn("[Y/n]", result.stderr)
+        commands = [shlex.split(line) for line in result.stderr.splitlines() if line.startswith(str(self.bin / "sudo"))]
+        self.assertEqual(len(commands), 2)
+        standard, optional = commands
+        self.assertEqual(standard[:2], [str(self.bin / "sudo"), "/usr/bin/dnf"])
+        self.assertEqual(standard[standard.index("install") + 1:], ["bubblewrap", "icoutils"])
+        self.assertIn("qrencode", optional[optional.index("install") + 1:])
+        self.assertEqual(optional.count("glib2"), 1)
+        for package in ("util-linux", "udisks2", "xdg-utils"):
+            self.assertEqual(optional.count(package), 1)
+        self.assertNotIn("Unavailable.", result.stderr)
+        self.assertFalse(self.log.exists())
+
     def test_dnf_uses_the_first_regular_fedora_key_for_both_repositories(self):
+        self.existing_source()
         self.share_key.touch()
         for key in (self.etc_key, self.share_key):
             for run in (self.install, self.bootstrap):
@@ -459,6 +895,7 @@ class InstallerPackagesTests(unittest.TestCase):
                 key.mkdir()
 
     def test_missing_fedora_key_aborts_without_running_dnf(self):
+        self.existing_source()
         self.etc_key.unlink()
         config = self.home / ".config/swayshell/config.json"
         config.parent.mkdir(parents=True)
@@ -472,7 +909,7 @@ class InstallerPackagesTests(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0, result.stderr)
                     self.assertIn(error, result.stderr)
                     self.assertFalse(self.log.exists())
-                    self.assertFalse(self.source.exists())
+                    self.assertTrue((self.source / ".git").exists())
                     self.assertFalse((self.home / ".local/bin/swayshellctl").exists())
 
     def test_yes_installs_optional_thunar_group_inside_foot(self):
@@ -481,13 +918,17 @@ class InstallerPackagesTests(unittest.TestCase):
         for name in ("quickshell", "sway", "git", "chromium-browser", "flatpak", "btop",
                      "bluetoothctl", "wlsunset", "fastfetch", "fzf"):
             self.stub(name)
+        self.stub("rpm", 'if [[ $1 == -E ]]; then echo 45; '
+                  'elif [[ $3 == gvfs || $3 == papirus-icon-theme ]]; then [[ -x $STUB_BIN/$3 ]]; fi\n')
+        for name in ("gio", "gsettings"):
+            (self.bin / name).unlink()
         result = self.install("--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
         log = self.log.read_text()
         self.assertIn("dnf <Thunar>\ndnf <gvfs>\ndnf <papirus-icon-theme>", log)
-        self.assertIn("dnf <mousepad>\ndnf <xdg-utils>", log)
-        self.assertIn("dnf <imv>", log)
-        self.assertIn("dnf <mpv>", log)
+        self.assertIn("dnf <mousepad>\ndnf <imv>\ndnf <mpv>", log)
+        for package in ("install", "xdg-utils", "glib2"):
+            self.assertEqual(log.count(f"dnf <{package}>\n"), 1)
         self.assertTrue(log.startswith(
             'swaymsg <-q>\nswaymsg <for_window [app_id="^swayshell-maintenance$"] floating enable>\n'
             'foot <-T>\nfoot <Instalar · swayshell>\nfoot <-o>\nfoot <locked-title=yes>\n'
@@ -496,12 +937,15 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertNotIn("Chromium", result.stderr)
         self.assertNotIn("[S/n]", result.stderr)
 
-    def test_missing_foot_can_be_installed_in_the_current_terminal(self):
+    def leave_only_required_foot_missing(self):
         self.stub_fonts("Cascadia Mono NF", "Noto Sans Symbols 2")
         for name in ("quickshell", "sway", "git", "chromium", "flatpak", "btop",
                      "bluetoothctl", "wlsunset", "fastfetch", "fzf", "thunar",
                      "mousepad", "imv", "mpv", "xdg-mime"):
             self.stub(name)
+
+    def test_required_installation_falls_back_to_terminal_after_one_confirmation(self):
+        self.leave_only_required_foot_missing()
         script = self.install_script
         for answer in (b"n\n", b"\x04"):
             with self.subTest(answer=answer):
@@ -511,8 +955,67 @@ class InstallerPackagesTests(unittest.TestCase):
 
         status, output = self.run_in_terminal(script, b"\n")
         self.assertEqual(status, 0, output)
-        self.assertIn("dnf <foot>", self.log.read_text())
-        self.assertTrue((self.bin / "foot").exists())
+        self.assertEqual(output.count("[S/n]"), 1)
+        log = self.log.read_text()
+        self.assertEqual(log.count("dnf <install>\n"), 1)
+        self.assertIn("dnf <install>\ndnf <foot>\n", log)
+        self.assertNotIn("foot <", log)
+
+    def test_required_installation_uses_dev_tty_with_redirected_stdin(self):
+        self.leave_only_required_foot_missing()
+        self.stub("sudo", '[[ -t 0 && -t 1 && -t 2 ]] || exit 90\n'
+                  'printf "sudo <%s>\\n" "$@" >> "$LOG"\n'
+                  'shift\nexec "$STUB_BIN/dnf" "$@"\n')
+        status, output = self.run_in_terminal(self.install_script, b"yes\n", redirect_stdin=True)
+        self.assertEqual(status, 0, output)
+        self.assertIn("dnf <install>\ndnf <foot>\n", self.log.read_text())
+
+    def test_optional_installation_uses_current_terminal_after_confirmation(self):
+        self.leave_only_required_foot_missing()
+        self.stub("foot")
+        (self.bin / "btop").unlink()
+        status, output = self.run_in_terminal(self.install_script, b"yes\n")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(output.count("[S/n]"), 1)
+        self.assertIn("dnf <install>\ndnf <btop>\n", self.log.read_text())
+
+    def test_optional_installation_with_yes_uses_dev_tty_with_redirected_stdin(self):
+        self.leave_only_required_foot_missing()
+        self.stub("foot")
+        (self.bin / "btop").unlink()
+        self.stub("sudo", '[[ -t 0 && -t 1 && -t 2 ]] || exit 90\n'
+                  'shift\nexec "$STUB_BIN/dnf" "$@"\n')
+        status, output = self.run_in_terminal(self.install_script, b"", "--yes", redirect_stdin=True)
+        self.assertEqual(status, 0, output)
+        self.assertNotIn("[S/n]", output)
+        self.assertIn("dnf <install>\ndnf <btop>\n", self.log.read_text())
+
+    def test_optional_installation_with_yes_skips_packages_without_a_terminal(self):
+        self.leave_only_required_foot_missing()
+        self.stub("foot")
+        (self.bin / "btop").unlink()
+        result = self.install("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("btop — No disponible", result.stderr)
+        self.assertFalse(self.log.exists())
+
+    def test_failed_optional_batch_retries_packages_and_reports_failures(self):
+        self.leave_only_required_foot_missing()
+        self.floating_terminal()
+        for name in ("btop", "fastfetch"):
+            (self.bin / name).unlink()
+        (self.bin / "dnf").rename(self.bin / "dnf.ok")
+        self.stub("dnf", 'printf "%s\\n" "${!#}" >> "$HOME/attempts"\n'
+                  'case " $* " in *" fastfetch "*) exit 42 ;; esac\n'
+                  'exec "$STUB_BIN/dnf.ok" "$@"\n')
+        status, output = self.run_in_terminal(self.install_script, b"yes\n")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(output.count("[S/n]"), 1)
+        self.assertEqual((self.home / "attempts").read_text().splitlines(), ["fastfetch", "btop", "fastfetch"])
+        self.assertIn("Falló el lote de paquetes opcionales (código 42)", output)
+        self.assertIn("No se pudo instalar el paquete opcional fastfetch (código 42)", output)
+        self.assertIn("fastfetch — No disponible", output)
+        self.assertNotIn("btop — No disponible", output)
 
     def test_install_yes_skips_packages_without_a_terminal_or_sway(self):
         for name in ("quickshell", "sway", "git"):
@@ -560,6 +1063,6 @@ class InstallerPackagesTests(unittest.TestCase):
         before = set(self.home.rglob("*"))
         result = self.bootstrap("--yes", "--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("/usr/bin/dnf", result.stderr)
+        self.assertNotIn("/usr/bin/dnf", result.stderr)
         self.assertIn(str(self.source), result.stdout)
         self.assertEqual(set(self.home.rglob("*")), before)

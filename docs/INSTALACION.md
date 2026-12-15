@@ -1,23 +1,98 @@
 # Instalar swayshell en Fedora
 
+Selecciona una etiqueta publicada en la página de releases y sustituye `vX.Y.Z`.
+Descarga los archivos en una carpeta vacía:
+
 ```sh
-curl -fsSL https://raw.githubusercontent.com/gsus67/swayshell/main/scripts/bootstrap.sh | bash
+release=vX.Y.Z
+base=https://github.com/gsus67/swayshell/releases/download/$release
+curl --fail --location --proto '=https' --proto-redir '=https' -o "swayshell-$release.tar.gz" "$base/swayshell-$release.tar.gz"
+curl --fail --location --proto '=https' --proto-redir '=https' -o SHA256SUMS "$base/SHA256SUMS"
+sha256sum --check SHA256SUMS &&
+  tar --extract --gzip --file "swayshell-$release.tar.gz" &&
+  bash swayshell/scripts/bootstrap.sh --release "$release"
 ```
 
-`bootstrap.sh` ofrece instalar Git si falta y descarga la rama `main` del
-repositorio oficial en `~/.local/share/swayshell-src`. El origen es fijo. Al
-repetir el comando, comprueba el `origin` y que la copia esté limpia, y
-actualiza con `--ff-only`. Ejecuta el instalador publicado en `main` en ese
-momento, por lo que la confianza recae en el repositorio oficial.
+Revisa que `SHA256SUMS` enumere únicamente el tarball esperado. El bootstrap
+vuelve a descargar y verificar el release antes de instalarlo en
+`~/.local/share/swayshell-src`. Una discrepancia aborta antes de extraer o
+arrancar el instalador. Usa `--dry-run` para mostrar el plan sin descargar ni
+modificar archivos, y `--yes` para aceptar la instalación de paquetes.
+Sin copia Git previa, se exige `--release ETIQUETA`; no se selecciona `main`
+por defecto. Si `swayshell-src` ya contiene `.git`, se conserva y se actualiza
+por avance rápido desde el origen oficial, con la copia limpia. Solo ese flujo
+requiere Git y mantiene disponible la actualización desde el menú.
+La actualización de una copia Git existente no verifica el digest SHA-256 ni
+firmas de releases o commits, incluso con `--require-signature`: confía en la
+copia Git local y en el remoto oficial mediante TLS. Las comprobaciones de
+checksum y firma descritas aquí se aplican solo al flujo de releases.
+Para actualizar una instalación de release, repite el procedimiento con la
+nueva etiqueta. La actualización del menú requiere una copia Git y no se
+aplica al árbol extraído de un release.
 
-El instalador comprueba `quickshell`, `sway`, `swaybg`, `foot`, `git`, `python3`,
+El bootstrap consulta las firmas publicadas aunque falte el verificador:
+si hay firma y falta `minisign` o `gpg`, aborta. `--allow-unsigned` permite
+omitir explícitamente ese caso; no permite firmas inválidas ni errores de red.
+`--require-signature` exige una firma verificada incluso ante un 404 y tiene
+prioridad sobre `--allow-unsigned`. SHA256SUMS del mismo origen solo detecta
+corrupción; no autentica el release.
+
+## Checksums y firmas de releases
+
+El workflow `release.yml` se ejecuta al publicar una etiqueta `v*`. Genera
+el tarball desde ese commit con `git archive`, calcula `sha256sum` y publica
+el tarball y `SHA256SUMS` como assets del mismo release. No reemplaces assets
+de un release publicado: corrige mediante una etiqueta nueva. Las acciones
+están fijadas por SHA y solo el trabajo de publicación tiene escritura.
+
+SHA-256 detecta corrupción; descargar el resumen del mismo origen requiere
+confiar en ese origen. Para autenticarlo, el responsable puede firmar
+`SHA256SUMS` fuera del repositorio con una clave privada protegida:
+
+```sh
+minisign -Sm SHA256SUMS -s /ruta/privada/release.key
+# Alternativa con un llavero privado externo:
+gpg --armor --detach-sign SHA256SUMS
+```
+
+Publica `SHA256SUMS.minisig` o `SHA256SUMS.asc` como asset adicional. Distribuye
+la clave pública y su huella por un canal independiente de los assets; nunca
+incluyas claves privadas en el repositorio ni en el tarball. Antes de extraer
+el tarball inicial, descarga la firma disponible y verifica `SHA256SUMS` con
+`minisign -Vm SHA256SUMS -P "$SWAYSHELL_MINISIGN_KEY"` o con
+`gpg --batch --no-default-keyring --keyring "$SWAYSHELL_GPG_KEYRING" --verify SHA256SUMS.asc SHA256SUMS`.
+Las variables deben contener una clave pública previamente confiada o la
+ruta absoluta a un llavero público confiado, respectivamente.
+
+El bootstrap consulta ambas firmas y exige la clave pública de confianza si
+hay verificador. Un fallo de verificación o de transporte aborta; un 404
+solo se acepta sin `--require-signature`. Sin firmas publicadas, muestra la
+advertencia de SHA-256. La firma no sustituye la comparación del checksum.
+
+Extrae en una carpeta privada hermana de `swayshell-src`, en el mismo sistema
+de ficheros. Publica el árbol mediante renombrado y conserva cualquier destino
+previo que no sea Git como `swayshell-src.previous.<fecha>` (con sufijo numérico
+si coincide la fecha), mostrando su ruta para que puedas revisarlo y retirarlo.
+Las instalaciones idénticas conservan el árbol; las copias Git existentes se actualizan en su sitio y nunca se sustituyen por un release.
+HOME vacío, inexistente o raíz (`/`) se rechaza antes de resolver destinos.
+Los enlaces de configuración dentro de HOME están permitidos: se muestra su
+destino resuelto. Los padres que redirigen fuera de HOME se rechazan antes
+de escribir. Para volver a un release anterior, repite el bootstrap con su etiqueta.
+
+El instalador comprueba `quickshell`, `sway`, `swaybg`, `foot`, `python3`,
 `python3-gobject-base` y `glib2`.
+Git se pide solo al instalar o actualizar desde una copia Git.
 El bootstrap y el instalador abren el gestor de paquetes en una ventana
 flotante cuando pueden usar `foot` y `swaymsg` en una sesión activa de Sway.
 Si la ventana flotante no está disponible, usan el terminal interactivo actual.
 Sin ninguna de esas opciones, se omite la instalación de paquetes incluso
 con `--yes`.
 swayshell requiere Python 3.11 o posterior y un gestor de usuario de systemd.
+
+El instalador incluye siempre `bubblewrap` (`bwrap`) e `icoutils` (`icotool` y
+`wrestool`) en la confirmación general de dependencias. Se usan para extraer
+los iconos de programas de Windows en un entorno aislado. Si falta algún
+paquete en los repositorios, el instalador avisa y continúa.
 
 El instalador ofrece por separado las fuentes de iconos (`cascadia-mono-nf-fonts`
 y `google-noto-sans-symbols-2-fonts` en Fedora). Para los símbolos Unicode,
@@ -26,6 +101,16 @@ También ofrece Chromium (si falta un
 navegador compatible), Flatpak, btop, BlueZ, luz nocturna (`gammastep` si faltan
 `wlsunset` y `gammastep`), fastfetch, fzf, el grupo Thunar, GVfs y Papirus-Dark,
 y las aplicaciones predeterminadas Mousepad, imv y mpv.
+
+El grupo de Thunar ofrece además tres complementos opcionales con la misma
+confirmación: `tumbler` (miniaturas de las carpetas), `thunar-archive-plugin`
+(comprimir y extraer archivos desde el gestor) y `gvfs-smb` (carpetas de red y
+NAS). Los nombres de paquete coinciden en las dos distribuciones soportadas y
+ninguno se instala sin confirmación: solo se añaden a la transacción del grupo
+cuando faltan. La instalación no personaliza Thunar; para añadir la acción
+personalizada «Abrir terminal aquí» basta con crear `~/.config/Thunar/uca.xml`
+con el comando `foot -D %f`, y ese archivo no lo toca ni lo genera el
+instalador.
 
 También ofrece, en grupos con su propia confirmación, las herramientas que
 el shell ejecuta para que cada función esté disponible (los nombres de paquete
@@ -42,13 +127,17 @@ son los de Fedora y Arch):
 | Audio | `pipewire`, `wireplumber` | Volumen y dispositivos |
 | Privilegios | `polkit`, `systemd-udev` (Fedora) o `systemd` (Arch) | `pkexec` y regla udev del dispositivo Corsair |
 | Bloqueo | `swaylock`, `swayidle`, `procps-ng` | Pantalla de bloqueo |
-| Escritorio | `libnotify`, `glib2`, `desktop-file-utils`, `bubblewrap`, `icoutils` | Notificaciones, lanzamiento y iconos de programas de Windows |
+| Escritorio | `libnotify`, `glib2`, `desktop-file-utils` | Notificaciones y lanzamiento de aplicaciones |
 
 El instalador no activa ni inicia servicios del sistema (NetworkManager,
 firewalld, fwupd, power-profiles-daemon): solo instala los paquetes. Si un
 paquete no se instala, las funciones que lo necesitan quedan deshabilitadas y
 el instalador avisa de `qrencode`, `wl-copy`, `fwupdmgr` y `lspci` como último
-recurso. Un agente de polkit no se instala: usa el de tu sesión. Puedes rechazar
+recurso. La shell trae su agente de polkit integrado (módulo
+`Quickshell.Services.Polkit` de Quickshell) y muestra su propia ventana de
+contraseña al pedir autorización; si la sesión ya tiene otro agente, se deja ese
+agente y se usa el ya registrado. La shell informa una vez si no pudo registrar
+el suyo, sin asumir la causa del fallo. Puedes rechazar
 cualquiera y continuar. Intro acepta cada propuesta de instalación (`[S/n]`). El
 fin de entrada o la ausencia de terminal interactiva cancela la propuesta.
 El instalador muestra el comando antes de
@@ -63,11 +152,25 @@ primera vez. La terminal muestra los comandos y espera confirmación.
 Las entradas de **Instalar** ofrecen las dependencias que falten. Si hace
 falta preparar Flatpak o Flathub, pulsa **Actualizar** en su ventana para ver
 el catálogo. **Actualizar swayshell** requiere una copia Git del repositorio
-oficial.
+oficial. Primero consulta el repositorio y muestra, en el idioma configurado,
+la lista de arreglos y cambios nuevos (viñetas breves, sin hashes ni
+estadísticas de Git). Si no hay cambios, avisa con «Ya estás al día» y termina.
+Si los hay, pregunta «¿Actualizar ahora? [S/n]» antes de tocar nada: solo
+«s», «sí», «y», «yes» o Intro aceptan; cualquier otra respuesta o el fin de
+entrada cancelan sin modificar la copia. Al aceptar, muestra los comandos,
+actualiza y se reinicia. Un fallo al listar los cambios no impide actualizar:
+se avisa y se pregunta igualmente. Si la actualización termina correctamente o
+swayshell ya está al día, la misma terminal ofrece instalar las herramientas
+de iconos que falten.
+
+Para scripts o tareas programadas que no deban esperar confirmación, ejecuta
+desde la raíz de la copia `PYTHONPATH=lib python3 -m swayshell.shell_update --yes`.
+También puedes indicar la ruta de otra copia como argumento. `--yes` aplica la actualización sin preguntar, mostrando igualmente
+la lista de cambios. Un fallo o una cancelación devuelve un código distinto de cero.
 
 Para automatizar la instalación, pasa `--yes`. Para previsualizar el bootstrap
-sin actualizar ni descargar la copia, pasa `--dry-run`. Con la tubería, los
-argumentos van después de `bash -s --`, por ejemplo `bash -s -- --dry-run`.
+sin actualizar ni descargar la copia, pasa `--dry-run`, por ejemplo
+`bash scripts/bootstrap.sh --release vX.Y.Z --dry-run`.
 Desde una copia local, `scripts/install.sh --dry-run` muestra los paquetes
 faltantes y los cambios de configuración previstos.
 

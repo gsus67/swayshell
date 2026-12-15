@@ -1,5 +1,6 @@
 import ast
 import json
+import importlib.util
 import os
 from pathlib import Path
 import shutil
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -94,6 +96,35 @@ unused
   target: default
   services: ftp
 """
+
+
+class FirewallBridgeTests(unittest.TestCase):
+    def test_privileged_bridge_does_not_dispatch(self):
+        spec = importlib.util.spec_from_file_location("firewall_cli", ROOT / "shell/core/firewall_cli.py")
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        with patch.object(cli.os, "geteuid", return_value=0), patch.object(cli, "perform_action") as action, patch.object(cli, "read_status") as status:
+            self.assertEqual(cli.main(["set-enabled", "off"]), {
+                "ok": False, "messageKey": "firewall.root_unsupported",
+            })
+            self.assertFalse(cli.main(["status"])["ok"])
+            action.assert_not_called()
+            status.assert_not_called()
+
+    def test_firewall_view_translations_exist_in_both_languages(self):
+        import re
+        keys = set(re.findall(r'I18n.t\("(firewall\.[a-z_-]+)"\s*[,)]',
+                              (ROOT / "shell/core/FirewallView.qml").read_text()))
+        keys.update("firewall.tab_" + name for name in ("rules", "zones", "connections", "logs"))
+        keys.update("firewall.summary_" + name for name in ("incoming", "outgoing"))
+        keys.update("firewall.kind_" + name for name in (
+            "service", "port", "rich", "rule", "policy", "target", "interface",
+            "source", "protocol", "forward-port", "source-port", "icmp-block",
+            "forward", "masquerade", "icmp-block-inversion",
+        ))
+        for language in ("es", "en"):
+            data = json.loads((ROOT / "i18n" / (language + ".json")).read_text())
+            self.assertFalse(keys - data.keys(), (language, keys - data.keys()))
 
 
 class FirewallValidationTests(unittest.TestCase):
@@ -280,6 +311,163 @@ class FirewallArgvTests(unittest.TestCase):
                                 isinstance(kw.value, ast.Constant) and kw.value.value is True,
                                 f"shell=True found in {rel}",
                             )
+
+
+class FirewallOptionalZoneTests(unittest.TestCase):
+    bins = {
+        "firewall_cmd": "/usr/bin/firewall-cmd",
+        "ufw": "/usr/bin/ufw",
+        "pkexec": "/usr/bin/pkexec",
+        "systemctl": "/usr/bin/systemctl",
+        "systemd_run": "/usr/bin/systemd-run",
+        "foot": "/usr/bin/foot",
+    }
+
+    def test_firewalld_argv_omits_zone_flag_when_zone_is_empty(self):
+        self.assertEqual(
+            fw.argv_add_port("firewalld", "8080", "tcp", zone="", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--add-port=8080/tcp"],
+        )
+        self.assertEqual(
+            fw.argv_remove_port("firewalld", "8080/tcp", zone="", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--remove-port=8080/tcp"],
+        )
+        self.assertEqual(
+            fw.argv_add_service("firewalld", "ssh", zone="", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--add-service=ssh"],
+        )
+        self.assertEqual(
+            fw.argv_remove_service("ssh", zone="", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--remove-service=ssh"],
+        )
+        # The default parameter must behave the same way.
+        for argv in (
+            fw.argv_add_port("firewalld", "8080", "tcp", binaries=self.bins),
+            fw.argv_remove_port("firewalld", "8080/tcp", binaries=self.bins),
+            fw.argv_add_service("firewalld", "ssh", binaries=self.bins),
+            fw.argv_remove_service("ssh", binaries=self.bins),
+        ):
+            self.assertFalse(any(arg.startswith("--zone=") for arg in argv), argv)
+
+    def test_invalid_zone_is_rejected_for_every_firewalld_action(self):
+        checks = (
+            lambda z: fw.argv_add_port("firewalld", "8080", "tcp", zone=z, binaries=self.bins),
+            lambda z: fw.argv_remove_port("firewalld", "8080/tcp", zone=z, binaries=self.bins),
+            lambda z: fw.argv_add_service("firewalld", "ssh", zone=z, binaries=self.bins),
+            lambda z: fw.argv_remove_service("ssh", zone=z, binaries=self.bins),
+        )
+        for bad_zone in ("bad zone", "a;id", "--evil", "up/../down", "x" * 65, None, 7):
+            for check in checks:
+                with self.assertRaises(fw.FirewallError) as caught:
+                    check(bad_zone)
+                self.assertEqual(str(caught.exception), "firewall.zone_invalid")
+
+    def test_valid_zone_keeps_the_zone_flag(self):
+        self.assertEqual(
+            fw.argv_add_port("firewalld", "8080", "tcp", zone="work", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--zone=work", "--add-port=8080/tcp"],
+        )
+        self.assertEqual(
+            fw.argv_remove_port("firewalld", "8080/tcp", zone="work", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--zone=work", "--remove-port=8080/tcp"],
+        )
+        self.assertEqual(
+            fw.argv_add_service("firewalld", "ssh", zone="work", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--zone=work", "--add-service=ssh"],
+        )
+        self.assertEqual(
+            fw.argv_remove_service("ssh", zone="work", binaries=self.bins),
+            ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--zone=work", "--remove-service=ssh"],
+        )
+
+    def _runner_with_calls(self, calls):
+        list_all_zones = (
+            "work (default, active)\n"
+            "  target: default\n"
+            "  services: ssh\n"
+            "  ports: 8080/tcp\n"
+            "\n"
+            "public\n"
+            "  target: default\n"
+            "  services: ssh\n"
+        )
+
+        def runner(argv, timeout=15):
+            calls.append(list(argv))
+            if argv == ["/usr/bin/firewall-cmd", "--state"]:
+                return fw.CommandResult(0, "running\n")
+            if argv == ["/usr/bin/firewall-cmd", "--get-default-zone"]:
+                return fw.CommandResult(0, "work\n")
+            if argv == ["/usr/bin/firewall-cmd", "--get-zones"]:
+                return fw.CommandResult(0, "work public\n")
+            if argv == ["/usr/bin/firewall-cmd", "--list-all-zones"]:
+                return fw.CommandResult(0, list_all_zones)
+            if argv[0] == "/usr/bin/pkexec":
+                return fw.CommandResult(0, "success\n")
+            return fw.CommandResult(1, "", "unexpected")
+
+        return runner
+
+    def test_perform_action_accepts_firewalld_actions_without_zone(self):
+        bins = {
+            "firewall_cmd": "/usr/bin/firewall-cmd", "ufw": "", "pkexec": "/usr/bin/pkexec",
+            "systemctl": "/usr/bin/systemctl", "systemd_run": "", "foot": "/usr/bin/foot",
+        }
+        calls = []
+        runner = self._runner_with_calls(calls)
+
+        res = fw.perform_action(
+            "add-service", ["ssh"], binaries=bins, runner=runner, no_new_privs=False,
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["messageKey"], "firewall.rule_added")
+        self.assertIn(["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--add-service=ssh"], calls)
+        privileged = [argv for argv in calls if argv[0] == "/usr/bin/pkexec"]
+        self.assertTrue(privileged)
+        for argv in privileged:
+            self.assertFalse(any(arg.startswith("--zone=") for arg in argv), argv)
+
+    def test_every_firewalld_mutation_reads_back_actual_rules(self):
+        bins = {
+            "firewall_cmd": "/usr/bin/firewall-cmd", "ufw": "", "pkexec": "/usr/bin/pkexec",
+            "systemctl": "/usr/bin/systemctl", "systemd_run": "", "foot": "",
+        }
+        actions = (
+            ("add-port", ["443", "tcp", "work"]),
+            ("remove-port", ["8080/tcp", "work"]),
+            ("add-service", ["wireguard", "work"]),
+            ("remove-service", ["ssh", "work"]),
+            ("set-zone", ["public"]),
+            ("save-permanent", []),
+        )
+        for action, arguments in actions:
+            with self.subTest(action=action):
+                calls = []
+                result = fw.perform_action(action, arguments, binaries=bins,
+                                           runner=self._runner_with_calls(calls), no_new_privs=False)
+                self.assertTrue(result["ok"])
+                mutation = next(i for i, argv in enumerate(calls) if argv[0] == bins["pkexec"])
+                self.assertIn([bins["firewall_cmd"], "--list-all-zones"], calls[mutation + 1:])
+                self.assertTrue(result["rulesLoaded"])
+                self.assertFalse(any("--reload" in argv for argv in calls))
+                # The backend fixture still reports port 8080: even after removal,
+                # return that observed state instead of fabricating success state.
+                self.assertTrue(any(rule["target"] == "8080/tcp" for rule in result["rules"]))
+
+    def test_perform_action_still_rejects_invalid_zone(self):
+        bins = {
+            "firewall_cmd": "/usr/bin/firewall-cmd", "ufw": "", "pkexec": "/usr/bin/pkexec",
+            "systemctl": "/usr/bin/systemctl", "systemd_run": "", "foot": "/usr/bin/foot",
+        }
+        calls = []
+        runner = self._runner_with_calls(calls)
+
+        res = fw.perform_action(
+            "add-port", ["8080", "tcp", "bad zone"], binaries=bins, runner=runner, no_new_privs=False,
+        )
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["messageKey"], "firewall.zone_invalid")
+        self.assertFalse(any(argv[0] == "/usr/bin/pkexec" for argv in calls))
 
 
 class FirewallParsingTests(unittest.TestCase):
@@ -673,6 +861,24 @@ class FirewallWorkflowTests(unittest.TestCase):
         self.assertIn("privileged ? 75000 : 30000", service_qml)
         self.assertNotIn("15000", service_qml)
 
+    def test_firewall_window_hides_while_sudo_terminal_runs(self):
+        service_qml = (ROOT / "shell/core/FirewallService.qml").read_text(encoding="utf-8")
+        self.assertIn("readonly property bool terminalRunning: terminal.running", service_qml)
+
+        window_qml = (ROOT / "shell/core/FirewallWindow.qml").read_text(encoding="utf-8")
+        # La superficie se oculta mientras la terminal pide la clave, sin cerrar el estado:
+        # visible depende de terminalRunning pero open sigue siendo true.
+        self.assertIn(
+            "visible: overlay.open && !(overlay.firewall && overlay.firewall.terminalRunning)",
+            window_qml,
+        )
+        self.assertNotIn("open = false;", window_qml.split("function close")[0])
+        # El clic-fuera no cierra el panel mientras la terminal está abierta.
+        self.assertRegex(
+            window_qml,
+            r"onClicked:\s*\{\s*if \(overlay\.firewall && overlay\.firewall\.terminalRunning\)\s*return;",
+        )
+
     def test_firewall_i18n_keys_exist_in_spanish_and_english(self):
         es = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
         en = json.loads((ROOT / "i18n/en.json").read_text(encoding="utf-8"))
@@ -708,6 +914,11 @@ import qs.core
 ShellRoot {
     id: root
     FirewallService { id: svc }
+    FirewallService {
+        id: switchSvc
+        property var calls: []
+        function run(args, privileged) { calls = calls.concat([args]); return true; }
+    }
     QtObject {
         id: mockSvc
         property string backend: "ufw"
@@ -804,6 +1015,8 @@ ShellRoot {
             const allowInBtn = root.findBy(confirmView, item => item.objectName === "firewallPolicy_incoming_allow");
             const removeBtn = root.findBy(confirmView, item => item.objectName === "firewallRemoveRule");
 
+            confirmView.editorOpen = true;
+            confirmView.advancedOpen = true;
             // Disabling firewall requires confirmation.
             statusToggle.switchRequested();
             const disableArmed = confirmView.confirming && confirmCard.visible
@@ -851,13 +1064,17 @@ ShellRoot {
             const addPort = root.findBy(confirmView, item => item.objectName === "firewallAddPort");
             portField.edited("8000:8010");
             addPort.clicked();
-            const portAdded = addPort.visible
+            const portArmed = confirmView.confirming;
+            confirmBtn.clicked();
+            const portAdded = portArmed && addPort.visible
                 && JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1]) === '["addPort","8000:8010","tcp"]';
             const portKeptUntilSuccess = confirmView.portText === "8000:8010";
             confirmView.addMode = 1;
             const addService = root.findBy(confirmView, item => item.objectName === "firewallAddService");
             addService.clicked();
-            const serviceAdded = addService.visible
+            const serviceArmed = confirmView.confirming;
+            confirmBtn.clicked();
+            const serviceAdded = serviceArmed && addService.visible
                 && JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1]) === '["addService","ssh"]';
             mockSvc.active = false;
             const activate = root.findBy(confirmView, item => item.objectName === "firewallActivate");
@@ -873,7 +1090,45 @@ ShellRoot {
             svc.applyResponse({ok: true, messageKey: "firewall.rule_added"});
             const successfulPortClearsField = view.portText === "";
 
+            switchSvc.backend = "firewalld";
+            switchSvc.available = true;
+            switchSvc.active = true;
+            switchSvc.canMutate = true;
+            switchSvc.rulesLoaded = true;
+            switchSvc.zone = "public";
+            switchSvc.zones = ["public", "home"];
+            switchSvc.ruleZones = ["public", "home"];
+            switchSvc.ruleZone = "public";
+            switchSvc.commonServices = [{id: "ssh", label: "SSH", port: "22/tcp"}];
+            switchSvc.rules = [{kind: "service", target: "ssh", zone: "home", removable: true}];
+            const scoped = !switchSvc.serviceRules[0].allowed;
+            switchSvc.toggleService("ssh", true);
+            const opened = JSON.stringify(switchSvc.calls[0]) === '["add-service","ssh","public"]';
+            const noOptimisticState = !switchSvc.serviceRules[0].allowed;
+            switchSvc.rules = [{kind: "port", target: "22/tcp", zone: "public", removable: true}];
+            const staleOpen = switchSvc.toggleService("ssh", true) && switchSvc.calls.length === 1;
+            switchSvc.toggleService("ssh", false);
+            const removed = JSON.stringify(switchSvc.calls[1]) === '["remove-port","22/tcp","public"]';
+            switchSvc.rules = [{kind: "service", target: "ssh", zone: "public", removable: false, system: true}];
+            const protectedRule = !switchSvc.toggleService("ssh", false) && switchSvc.calls.length === 2;
+            switchSvc.rules = [];
+            const staleClose = switchSvc.toggleService("ssh", false) && switchSvc.calls.length === 2;
+            switchSvc.rulesLoaded = false;
+            const unloaded = !switchSvc.toggleService("ssh", true);
+            switchSvc.setZone("public;id");
+            const invalidZone = switchSvc.calls.length === 2;
+            mockSvc.active = true;
+            confirmView.currentTab = 1;
+            confirmView.armConfirmation({kind: "zone", zone: "home"});
+            const zoneArmed = confirmView.confirming && mockSvc.zone !== "home";
+            confirmBtn.clicked();
+            const zoneConfirmed = mockSvc.zone === "home";
+            const tabsExist = ["rules", "zones", "connections", "logs"].every(name =>
+                root.findBy(confirmView, item => item.objectName === "firewallTab_" + name));
+
             const checks = [
+                scoped, opened, noOptimisticState, removed, staleOpen, staleClose, protectedRule, unloaded, invalidZone,
+                zoneArmed, zoneConfirmed, tabsExist,
                 svc.validPortInput("8080"),
                 svc.validPortInput("8000-8010"),
                 svc.validPortInput("8000:8010"),

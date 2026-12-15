@@ -7,15 +7,21 @@ import "WorkspaceModel.js" as WorkspaceModel
 BarModule {
     id: widget
 
-    // A Row can drop its implicit width when the bar window is hidden.
-    implicitWidth: {
+    // Positioners can drop their implicit size when the bar is hidden.
+    readonly property size buttonSizes: {
         let width = 0;
-        for (const button of buttons.children) {
-            if (button !== workspaceRepeater)
-                width += (width > 0 ? buttons.spacing : 0) + button.implicitWidth;
+        let height = 0;
+        const positioner = vertical ? buttonColumn : buttonRow;
+        for (const button of positioner.children) {
+            if (button === workspaceRepeater)
+                continue;
+            width += (width > 0 ? Theme.barControlSpacing : 0) + button.implicitWidth;
+            height += (height > 0 ? Theme.barControlSpacing : 0) + button.implicitHeight;
         }
-        return width;
+        return Qt.size(width, height);
     }
+    implicitWidth: vertical ? (available ? Theme.controlHeight : 0) : buttonSizes.width
+    implicitHeight: vertical ? buttonSizes.height : Theme.controlHeight
     available: workspaceButtons.length > 0
 
     readonly property int count: Number.isInteger(widget.settings.count)
@@ -25,37 +31,47 @@ BarModule {
                                                                   count, widget.screen.name)
 
     Row {
-        id: buttons
+        id: buttonRow
 
         anchors.fill: parent
         spacing: Theme.barControlSpacing
+    }
 
-        Repeater {
-            id: workspaceRepeater
+    Column {
+        id: buttonColumn
 
-            model: widget.workspaceButtons
+        anchors.fill: parent
+        spacing: Theme.barControlSpacing
+    }
 
-            IconButton {
-                required property var modelData
+    Repeater {
+        id: workspaceRepeater
 
-                readonly property var workspace: modelData.workspace
-                readonly property bool inUse: highlighted || workspace?.occupied === true
+        parent: widget.vertical ? buttonColumn : buttonRow
+        model: widget.workspaceButtons
 
-                compact: true
-                workspaceIndicator: true
-                workspaceOccupied: inUse
-                height: buttons.height
-                radius: Theme.controlRadius
-                label: Theme.plainText(modelData.label, 16)
-                description: workspace ? Theme.plainText(workspace.name, 128) : label
-                highlighted: workspace !== null && workspace.active
-                urgent: workspace !== null && workspace.urgent
-                border.width: highlighted && urgent && flatControl ? Theme.borderWidth : 0
-                contentColor: inUse ? Theme.barForeground : Theme.muted
-                opacity: inUse || urgent ? 1 : Theme.workspaceAbsentOpacity
-                onClicked: if (!widget.suppressClick)
-                    widget.services?.workspaces?.activate(modelData, widget.screen.name)
-            }
+        IconButton {
+            required property var modelData
+
+            readonly property var workspace: modelData.workspace
+            readonly property bool inUse: highlighted || workspace?.occupied === true
+
+            compact: true
+            workspaceIndicator: true
+            workspaceOccupied: inUse
+            width: widget.vertical ? buttonColumn.width : implicitWidth
+            height: widget.vertical ? implicitHeight : buttonRow.height
+            elideLabel: widget.vertical
+            radius: Theme.controlRadius
+            label: Theme.plainText(modelData.label, 16)
+            description: workspace ? Theme.plainText(workspace.name, 128) : label
+            highlighted: workspace !== null && workspace.active
+            urgent: workspace !== null && workspace.urgent
+            border.width: highlighted && urgent && flatControl ? Theme.borderWidth : 0
+            contentColor: inUse ? Theme.barForeground : Theme.muted
+            opacity: inUse || urgent ? 1 : Theme.workspaceAbsentOpacity
+            onClicked: if (!widget.suppressClick)
+                widget.services?.workspaces?.activate(modelData, widget.screen.name)
         }
     }
 }

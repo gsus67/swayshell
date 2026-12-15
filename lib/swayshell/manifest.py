@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 import ctypes
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -24,7 +25,7 @@ PACKAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}")
 SETTING_TYPES = {"bool": bool, "int": int, "string": str}
 MANIFEST_FIELDS = {
     "schema", "id", "name", "nameKey", "widget", "panel", "packages", "network",
-    "defaultEnabled", "defaultSection", "settings",
+    "defaultEnabled", "defaultSection", "settings", "permissions",
 }
 MODULE_MAX_FILES = 500
 MODULE_MAX_DIRECTORIES = 500
@@ -100,6 +101,14 @@ def validate_manifest(data, directory, *, check_directory_name=True):
         ):
             raise ConfigError(t("manifest.package_name", key=key))
 
+    permissions = data.get("permissions", [])
+    if (not isinstance(permissions, list) or any(
+        not isinstance(value, str) or value not in {
+            "files", "process", "network", "credentials", "auth", "firewall", "admin",
+        } for value in permissions
+    ) or len(set(permissions)) != len(permissions)):
+        raise ConfigError(t("manifest.permissions"))
+
     settings = data.get("settings", {})
     if not isinstance(settings, dict):
         raise ConfigError(t("manifest.settings_object"))
@@ -120,14 +129,16 @@ def validate_manifest(data, directory, *, check_directory_name=True):
         "widget": _qml(directory.absolute(), data.get("widget")),
         "panel": _qml(directory.absolute(), data["panel"]) if "panel" in data else "",
         "packages": packages, "network": network, "defaultEnabled": enabled,
-        "defaultSection": section, "settings": settings,
+        "defaultSection": section, "settings": settings, "permissions": permissions,
     }
 
 
-def discover(*roots):
+def discover(*roots, official_roots=(), trust_dir=None, revoke_changed=False):
+    """Inspect modules; callers requesting revocation must hold the state lock."""
     modules = {}
     errors = {}
     for root in roots:
+        external = root not in official_roots
         if root.is_symlink():
             errors[str(root)] = t("manifest.root_symlink")
             continue
@@ -152,8 +163,32 @@ def discover(*roots):
                 identifier(module_id)
                 if directory.is_symlink() or manifest.is_symlink() or not manifest.is_file():
                     raise ConfigError(t("manifest.missing"))
-                modules[module_id] = validate_manifest(load_json(manifest), directory)
+                if external:
+                    _process_module_tree(directory.resolve(strict=True))
+                module = validate_manifest(load_json(manifest), directory)
+                if external:
+                    module.update(external=True, trusted=False, defaultEnabled=False)
+                    try:
+                        record = module_fingerprint(directory)
+                        trusted = read_trust(trust_dir, module_id)
+                        if trusted == record:
+                            snapshot = trust_dir / "code" / module_id / record["sha256"]
+                            if (not (trust_dir / "code").is_symlink()
+                                    and not snapshot.parent.is_symlink()
+                                    and module_fingerprint(snapshot) == record):
+                                frozen = validate_manifest(load_json(snapshot / "module.json"),
+                                                           snapshot, check_directory_name=False)
+                                module.update(widget=frozen["widget"], panel=frozen["panel"], trusted=True)
+                        if revoke_changed and not module["trusted"]:
+                            revoke_trust(trust_dir, module_id)
+                    except ConfigError:
+                        if revoke_changed:
+                            revoke_trust(trust_dir, module_id)
+                        raise
+                modules[module_id] = module
             except (ConfigError, OSError) as exc:
+                if external and revoke_changed and isinstance(exc, ConfigError):
+                    revoke_trust(trust_dir, module_id)
                 errors[module_id] = str(exc)
     return modules, errors
 
@@ -175,7 +210,7 @@ def _copy_module_file(source, target, relative, remaining_bytes):
     return len(data)
 
 
-def _process_module_tree(root, target=None):
+def _process_module_tree(root, target=None, *, skip_metadata=True):
     """Check the source before confirmation and recheck it while copying."""
     remaining_bytes = MODULE_MAX_MIB * 1024 * 1024
     files = directories = 0
@@ -184,7 +219,7 @@ def _process_module_tree(root, target=None):
         nonlocal remaining_bytes, files, directories
         with os.scandir(source) as entries:
             for entry in entries:
-                if entry.name == ".git" or (depth == 0 and entry.name == MODULE_SOURCE_FILE):
+                if skip_metadata and (entry.name == ".git" or (depth == 0 and entry.name == MODULE_SOURCE_FILE)):
                     continue
                 path = Path(entry.path)
                 relative = plain_text(str(path.relative_to(root)), 120)
@@ -220,6 +255,96 @@ def _process_module_tree(root, target=None):
             sync_directory(destination)
 
     visit(root, target, 0)
+
+
+def module_fingerprint(directory):
+    """Hash installed code and relative names, excluding installer metadata."""
+    if directory.is_symlink() or not directory.is_dir():
+        raise ConfigError(t("cli.module_source_symlink"))
+    directory = directory.resolve(strict=True)
+    _process_module_tree(directory)
+    module = validate_manifest(load_json(directory / "module.json"), directory,
+                               check_directory_name=False)
+    digest = hashlib.sha256()
+    remaining = MODULE_MAX_MIB * 1024 * 1024
+    paths = []
+    def walk_error(error):
+        raise error
+
+    for parent, directories, filenames in os.walk(directory, onerror=walk_error):
+        directories[:] = sorted(name for name in directories if name != ".git"
+                                and not (Path(parent) == directory and name == MODULE_SOURCE_FILE))
+        paths.extend(Path(parent) / name for name in filenames)
+    for path in sorted(paths):
+        relative = path.relative_to(directory)
+        if ".git" in relative.parts or relative == Path(MODULE_SOURCE_FILE):
+            continue
+        if path.is_dir():
+            continue
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise ConfigError(t("cli.module_special_file", path=path.name))
+            content = stream.read(remaining + 1)
+        if len(content) > remaining:
+            raise ConfigError(t("cli.module_size_limit", limit=MODULE_MAX_MIB))
+        remaining -= len(content)
+        name = path.relative_to(directory).as_posix().encode("utf-8")
+        digest.update(len(name).to_bytes(4, "big") + name)
+        digest.update(len(content).to_bytes(8, "big") + content)
+    return {"sha256": digest.hexdigest(), "permissions": {
+        "network": module["network"], "packages": module["packages"],
+        "permissions": module["permissions"],
+    }}
+
+
+def read_trust(trust_dir, module_id):
+    if trust_dir is None:
+        return None
+    path = trust_dir / (identifier(module_id) + ".json")
+    try:
+        info = path.lstat()
+        if (trust_dir.is_symlink() or not stat.S_ISREG(info.st_mode)
+                or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 65536):
+            return None
+        return load_json(path)
+    except (FileNotFoundError, ConfigError):
+        return None
+
+
+def revoke_trust(trust_dir, module_id):
+    if (trust_dir is not None and not trust_dir.is_symlink()
+            and re.fullmatch(r"[a-z][a-z0-9-]{0,63}", module_id)):
+        (trust_dir / (module_id + ".json")).unlink(missing_ok=True)
+
+
+def authorize_module(directory, trust_dir, expected):
+    """Publish only the exact content the user reviewed, in a separate code tree."""
+    module_id = identifier(load_json(directory / "module.json")["id"])
+    if module_fingerprint(directory) != expected:
+        raise ConfigError(t("cli.module_trust_changed"))
+    if trust_dir.is_symlink():
+        raise ConfigError(t("manifest.root_symlink"))
+    trust_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(trust_dir, 0o700)
+    snapshots = trust_dir / "code" / module_id
+    if snapshots.is_symlink() or snapshots.parent.is_symlink():
+        raise ConfigError(t("manifest.root_symlink"))
+    snapshot = snapshots / expected["sha256"]
+    try:
+        valid_snapshot = module_fingerprint(snapshot) == expected
+    except (ConfigError, OSError):
+        valid_snapshot = False
+    if not valid_snapshot:
+        install_module_tree(directory.resolve(strict=True), snapshots, expected["sha256"],
+                            overwrite=snapshot.exists(), snapshot=True)
+    if module_fingerprint(snapshot) != expected or module_fingerprint(directory) != expected:
+        raise ConfigError(t("cli.module_trust_changed"))
+    path = trust_dir / (module_id + ".json")
+    # atomic_json follows links for user configuration; trust records must not.
+    if path.is_symlink():
+        raise ConfigError(t("manifest.root_symlink"))
+    atomic_json(path, expected)
 
 
 def _module_git_protocol(url):
@@ -329,9 +454,12 @@ def _exchange_module_directories(staging, target):
         os.close(directory)
 
 
-def install_module_tree(source_root, modules_dir, module_id, *, overwrite=False, origin=None):
+def install_module_tree(source_root, modules_dir, module_id, *, overwrite=False, origin=None, snapshot=False):
     """Copy a validated module directory into modules_dir/<id> atomically."""
-    identifier(module_id)
+    if not snapshot:
+        identifier(module_id)
+    elif not re.fullmatch(r"[0-9a-f]{64}", module_id):
+        raise ConfigError(t("cli.module_trust_changed"))
     if modules_dir.is_symlink():
         raise ConfigError(t("manifest.root_symlink"))
     modules_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -350,7 +478,7 @@ def install_module_tree(source_root, modules_dir, module_id, *, overwrite=False,
         os.chmod(staging, 0o700)
         _process_module_tree(source_root, staging)
         module = validate_manifest(load_json(staging / "module.json"), staging, check_directory_name=False)
-        if module["id"] != module_id:
+        if not snapshot and module["id"] != module_id:
             raise ConfigError(t("cli.module_id_changed", old=module_id, new=module["id"]))
         if origin is not None:
             atomic_json(staging / MODULE_SOURCE_FILE, origin)

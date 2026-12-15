@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import qs.core
+import "BarGeometry.js" as BarGeometry
 
 Scope {
     id: host
@@ -9,25 +10,28 @@ Scope {
     property var entry: null
     required property var services
     property var targetScreen: null
-    property real centerX: 0
-    property real edgeY: 0
-    property bool bottom: false
+    property real along: 0
+    property real edge: 0
+    property string position: "top"
     property string startMenuPosition: "button"
     readonly property bool centered: entry?.id === "startmenu" && startMenuPosition === "center"
     readonly property bool isOpen: entry !== null && panelItem !== null
     readonly property Item panelItem: content.item as Item
     readonly property bool externalDialogOpen: panelItem?.wallpaperDialogOpen === true
 
-    function toggle(module: var, screen: var, x: real, y: real, below: bool): void {
+    function toggle(module: var, screen: var, along: real, edge: real, position: string): void {
+        // External QML has the full authority of this process after authorization.
+        if (module.external === true && module.trusted !== true)
+            return;
         const wasOpen = entry !== null && entry.id === module.id && targetScreen === screen;
         close();
         if (wasOpen)
             return;
 
         targetScreen = screen;
-        centerX = x;
-        edgeY = y;
-        bottom = below;
+        host.along = along;
+        host.edge = edge;
+        host.position = position;
         entry = module;
         content.setSource(module.panel, {settings: module.settings, screen: screen, services: host.services});
         content.active = true;
@@ -87,13 +91,13 @@ Scope {
             id: panel
 
             readonly property int contentInset: Theme.panelRadius > 0 ? Math.ceil(Theme.panelRadius / 2) : 0
+            readonly property var geometry: BarGeometry.panelRect(host.position, host.along, host.edge,
+                Qt.size(backdrop.width, backdrop.height), Qt.size(implicitWidth, implicitHeight), host.centered)
             visible: host.panelItem !== null
-            x: host.centered ? Math.max(0, (backdrop.width - implicitWidth) / 2)
-                : Math.max(0, Math.min(host.centerX - implicitWidth / 2, backdrop.width - implicitWidth))
-            y: Math.max(0, Math.min(
-                host.centered ? (backdrop.height - implicitHeight) / 2
-                    : host.bottom ? host.edgeY - implicitHeight : host.edgeY, backdrop.height - implicitHeight
-            ))
+            x: geometry.x
+            y: geometry.y
+            width: geometry.width
+            height: geometry.height
             implicitWidth: host.panelItem ? host.panelItem.implicitWidth + 2 * contentInset : 0
             implicitHeight: host.panelItem ? host.panelItem.implicitHeight + 2 * contentInset : 0
             Keys.onEscapePressed: host.close()
@@ -115,8 +119,8 @@ Scope {
                 ].includes(host.entry?.id)
 
                 anchors.fill: parent
-                anchors.margins: panel.contentInset
-                clip: Theme.panelRadius > 0
+                anchors.margins: Math.min(panel.contentInset, panel.width / 2, panel.height / 2)
+                clip: Theme.panelRadius > 0 || panel.width < panel.implicitWidth || panel.height < panel.implicitHeight
                 active: false
 
                 onStatusChanged: {
@@ -139,7 +143,8 @@ Scope {
     PanelWindow {
         id: panelBlur
         screen: host.targetScreen
-        visible: backdrop.visible && Theme.panelBlur && Boolean(Quickshell.env("SWAYSOCK"))
+        visible: backdrop.visible && panel.width > 0 && panel.height > 0
+            && Theme.panelBlur && Boolean(Quickshell.env("SWAYSOCK"))
         anchors { top: true; left: true }
         margins { top: Math.round(panel.y); left: Math.round(panel.x) }
         implicitWidth: panel.width

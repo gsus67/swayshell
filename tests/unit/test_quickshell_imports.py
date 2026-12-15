@@ -5,6 +5,8 @@ from pathlib import Path
 
 SHELL = Path(__file__).resolve().parents[2] / "shell"
 IMPORT = re.compile(r"^[ \t]*\.?import[ \t]+Quickshell(?:\.[A-Za-z0-9_]+)*(?=[ \t;\r\n]|$)")
+# Only the main shell and standalone Polkit agent are entry points outside core.
+ENTRY_POINTS = {SHELL / "shell.qml", SHELL / "polkit.qml"}
 
 
 class QuickshellImportsTest(unittest.TestCase):
@@ -13,7 +15,7 @@ class QuickshellImportsTest(unittest.TestCase):
             f"{path.relative_to(SHELL.parent)}:{number}"
             for path in sorted(SHELL.rglob("*"))
             if path.suffix in {".qml", ".js", ".mjs"}
-            and path != SHELL / "shell.qml"
+            and path not in ENTRY_POINTS
             and not path.is_relative_to(SHELL / "core")
             for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
             if IMPORT.match(line)

@@ -21,7 +21,7 @@ MODULES = ("battery", "brightness", "bluetooth", "nightlight", "power")
 
 class HardwareTests(unittest.TestCase):
     def test_contract_and_settings(self):
-        manifests, errors = discover(ROOT / "shell/modules")
+        manifests, errors = discover(ROOT / "shell/modules", official_roots=(ROOT / "shell/modules",))
         self.assertEqual(errors, {})
         defaults = json.loads((ROOT / "config/config.default.json").read_text())
         for name in MODULES:

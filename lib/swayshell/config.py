@@ -36,13 +36,17 @@ BUNDLED_THEMES_DIR = Path(__file__).resolve().parents[2] / "themes"
 PALETTE_COLOR_KEYS = ("base", "surface", "text", "muted", "accent", "warning", "critical")
 APPEARANCE_KEYS = ("panelMode", "accent", "theme", "theme.source", "style", "background.mode",
                    "background.color", "background.transparency", "panels.background.mode",
-                   "panels.background.transparency", "panels.startMenuPosition", "groups", "iconFont", "font")
+                   "panels.background.transparency", "panels.startMenuPosition", "groups", "iconFont", "font",
+                   "position", "taskbarGrouping")
+BAR_POSITIONS = ("top", "right", "bottom", "left")
 PANEL_MODES = ("dark", "light")
 BACKGROUND_MODES = ("solid", "glass", "transparent")
 BACKGROUND_CHOICES = ("auto", *BACKGROUND_MODES)
 ICON_SETS = ("auto", "unicode", "nerd")
 ICON_FONT_PATTERN = re.compile(r"[A-Za-z0-9 -]{0,64}")
 MAX_ORDER = 2147483647
+SCREEN_OFF_CHOICES = (0, 1, 5, 10, 15, 30)
+DEFAULT_SCREEN_OFF = 10
 LOG = logging.getLogger(__name__)
 
 
@@ -437,6 +441,45 @@ def validate_layout(value, defaults=None):
     return layout
 
 
+def screen_off_minutes(value):
+    """Return the validated screen-off delay in minutes; 0 disables it."""
+    if isinstance(value, str):
+        if value in ("never", "nunca"):
+            return 0
+        if not value.isdecimal():
+            raise ConfigError(t("config.screen_off"))
+        try:
+            value = int(value)
+        except ValueError as error:
+            raise ConfigError(t("config.screen_off")) from error
+    if type(value) is not int or value not in SCREEN_OFF_CHOICES:
+        raise ConfigError(t("config.screen_off"))
+    return value
+
+
+def configured_screen_off(config_dir=None):
+    """Return the configured screen-off delay in minutes without touching the system."""
+    directory = config_dir if config_dir is not None else xdg_dir("XDG_CONFIG_HOME", ".config")
+    try:
+        raw = load_json(directory / "config.json")
+        idle = raw.get("idle") if isinstance(raw, dict) else None
+        return screen_off_minutes(
+            idle.get("screenOff", DEFAULT_SCREEN_OFF) if isinstance(idle, dict) else DEFAULT_SCREEN_OFF)
+    except (ConfigError, OSError, ValueError, TypeError, RecursionError):
+        return DEFAULT_SCREEN_OFF
+
+
+def change_screen_off(raw, value):
+    """Return a copy of raw with the validated screen-off delay stored."""
+    changed = deepcopy(raw)
+    changed.setdefault("version", 1)
+    existing = changed.get("idle")
+    if existing is not None and not isinstance(existing, dict):
+        raise ConfigError(t("config.expected_object", label="idle"))
+    changed["idle"] = {**(existing or {}), "screenOff": screen_off_minutes(value)}
+    return changed
+
+
 def background_transparency(value, key):
     if value == "auto" or (type(value) is int and 0 <= value <= 100):
         return value
@@ -451,6 +494,8 @@ def change_appearance(raw, fields, *, named_accents=None):
         if (key in seen or key not in APPEARANCE_KEYS
                 or (key == "panelMode" and value not in ("auto", *PANEL_MODES))
                 or (key == "panels.startMenuPosition" and value not in ("button", "center"))
+                or (key == "position" and value not in BAR_POSITIONS)
+                or (key == "taskbarGrouping" and value not in ("combined", "independent"))
                 or (key == "accent" and not valid_accent(value, named_accents))
                 or (key == "theme" and not valid_theme_name(value))
                 or (key == "style" and value not in ("auto", *THEME_BAR_STYLES))):
@@ -523,10 +568,14 @@ def retire_bar_modules(data):
 
 def validate_config(data, defaults=None, *, named_accents=None):
     data = retire_bar_modules(data)
-    data = object_fields(data, {"version", "lang", "theme", "bar", "panels", "font", "layout", "modules"}, "config")
+    data = object_fields(data, {"version", "lang", "theme", "bar", "panels", "font", "layout", "modules", "idle", "updateChannel"},
+                         "config")
     if type(data.get("version", 1)) is not int or data.get("version", 1) != 1:
         raise ConfigError(t("config.version"))
     defaults = defaults or {}
+    update_channel = data.get("updateChannel", defaults.get("updateChannel", "stable"))
+    if update_channel not in ("stable", "main"):
+        raise ConfigError(t("startmenu.shell_update_channel_invalid"))
     lang = normalize_language(data.get("lang", defaults.get("lang", DEFAULT_LANGUAGE)))
     default_theme = defaults.get("theme", {"source": "swayshell", "name": DEFAULT_THEME})
     if isinstance(default_theme, dict):
@@ -557,7 +606,7 @@ def validate_config(data, defaults=None, *, named_accents=None):
         theme = identifier(theme)
     bar = {"position": "top", "height": 26, "margin": 4, "look": "swayshell", "style": "islands",
            "opacity": 1.0, "panelOpacity": 1.0, "iconSet": "auto", "iconFont": "",
-           "dragReorder": True, "panelMode": "dark", "accent": "auto"}
+           "dragReorder": True, "panelMode": "dark", "accent": "auto", "taskbarGrouping": "combined"}
     default_bar = defaults.get("bar", {})
     if "look" not in default_bar and ({"color", "opacity"} & default_bar.keys()
                                       or default_bar.get("style") in ("islands", "flat")):
@@ -579,7 +628,7 @@ def validate_config(data, defaults=None, *, named_accents=None):
     if ("layout" in data or section_layout) and "groups" not in requested_bar:
         bar.pop("groups", None)
     bar.update(requested_bar)
-    if bar["position"] not in ("top", "bottom"):
+    if bar["position"] not in BAR_POSITIONS:
         raise ConfigError(t("config.bar_position"))
     if not isinstance(bar["look"], str):
         raise ConfigError(t("config.bar_look"))
@@ -612,6 +661,12 @@ def validate_config(data, defaults=None, *, named_accents=None):
         raise ConfigError(t("config.panels_background_mode"))
     if "transparency" in panel_background:
         background_transparency(panel_background["transparency"], "panels.background.transparency")
+    idle = object_fields(data.get("idle", {}), {"screenOff"}, "idle")
+    default_idle = defaults.get("idle")
+    screen_off = screen_off_minutes(idle.get(
+        "screenOff",
+        (default_idle if isinstance(default_idle, dict) else {}).get("screenOff", DEFAULT_SCREEN_OFF),
+    ))
     font = data.get("font", defaults.get("font", ""))
     if not isinstance(font, str) or not ICON_FONT_PATTERN.fullmatch(font):
         raise ConfigError(t("config.font"))
@@ -623,6 +678,8 @@ def validate_config(data, defaults=None, *, named_accents=None):
         raise ConfigError(t("config.icon_set"))
     if not isinstance(bar["iconFont"], str) or not ICON_FONT_PATTERN.fullmatch(bar["iconFont"]):
         raise ConfigError(t("config.icon_font"))
+    if bar["taskbarGrouping"] not in ("combined", "independent"):
+        raise ConfigError(t("config.taskbar_grouping"))
     if type(bar["dragReorder"]) is not bool:
         raise ConfigError(t("config.drag_reorder"))
     for key, minimum, maximum in (("height", 24, 96), ("margin", 0, 48)):
@@ -663,9 +720,9 @@ def validate_config(data, defaults=None, *, named_accents=None):
             raise ConfigError(t("config.module_order", module_id=module_id, MAX_ORDER=MAX_ORDER))
         # Settings are checked during resolution so a bad module stays isolated.
         modules[module_id] = dict(entry)
-    return {"version": 1, "lang": lang, "theme": theme, "bar": bar,
+    return {"version": 1, "lang": lang, "theme": theme, "bar": bar, "updateChannel": update_channel,
             "panels": {"background": panel_background, "startMenuPosition": start_menu_position}, "font": font,
-            "layout": layout, "modules": modules}
+            "layout": layout, "modules": modules, "idle": {"screenOff": screen_off}}
 
 
 def atomic_json(path, data):

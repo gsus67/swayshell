@@ -316,7 +316,7 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
         || own(themeAccents, accent) || own(namedAccents, accent) || rgbColor(accent));
     if (!modeValid) warn("config.panel_mode_fallback");
     if (!accentValid) warn("config.accent_fallback");
-    if ((bar.position !== "top" && bar.position !== "bottom")
+    if (!barPositions().includes(bar.position)
         || typeof look !== "string"
         || (iconSet !== "unicode" && iconSet !== "nerd" && iconSet !== "auto")
         || !fontName(iconFont)
@@ -347,6 +347,7 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
         }
         modules[id] = {
             id: id, name: entry.name, settings: entry.settings, widget: entry.widget,
+            external: entry.external === true, trusted: entry.trusted === true,
             panel: localQml(entry.panel) ? entry.panel : ""
         };
         if (own(entry, "section")) modules[id].section = entry.section;
@@ -385,6 +386,7 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
         panels: validPanels ? panels : {background: {mode: "auto"}}, font: font,
         bar: {
             position: bar.position, height: bar.height, margin: bar.margin,
+            taskbarGrouping: bar.taskbarGrouping === "independent" ? "independent" : "combined",
             look: look === "catppuccin" ? look : "swayshell", style: style, iconSet: iconSet,
             background: validBackground ? background : undefined,
             groups: bar.groups,
@@ -401,9 +403,14 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
     };
 }
 
+function barPositions() {
+    return ["top", "right", "bottom", "left"];
+}
+
 function layoutState(candidate) {
     const bar = candidate.bar;
     return {lang: candidate.lang, layout: candidate.layout, modules: candidate.modules,
         bar: {position: bar.position, height: bar.height, margin: bar.margin,
+              taskbarGrouping: bar.taskbarGrouping === "independent" ? "independent" : "combined",
               dragReorder: bar.dragReorder, look: bar.look, style: bar.style}};
 }
