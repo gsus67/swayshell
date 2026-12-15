@@ -1,4 +1,6 @@
 module qs.core
+NotificationService 1.0 NotificationService.qml
+NotificationPopups 1.0 NotificationPopups.qml
 singleton Icons 1.0 Icons.qml
 singleton I18n 1.0 I18n.qml
 singleton Theme 1.0 Theme.qml

@@ -228,6 +228,7 @@ mediante un tema de usuario que hereda Papirus-Dark. [Papirus Folders](https://g
 
 - [Instalación, actualización, recuperación y desinstalación](docs/INSTALACION.md)
 - [Menú de inicio, búsqueda y acciones de sesión](docs/STARTMENU.md)
+- [Notificaciones nativas](docs/NOTIFICACIONES.md)
 - [Módulos, disposición, estilos y traducciones](docs/MODULOS.md)
 - [Temas, esquema JSON e instalación de temas propios](docs/TEMAS.md)
 - [Diseño y arquitectura de swayshell](docs/DISENO.md)
