@@ -1233,6 +1233,8 @@
   "firewall.auth_cancelled": "Autorización cancelada.",
   "firewall.auth_failed": "No se pudo obtener autorización de administrador.",
   "firewall.timeout": "La operación del cortafuegos superó el tiempo límite.",
+  "firewall.denied": "Permiso denegado al consultar firewalld mediante D-Bus.",
+  "firewall.unavailable": "El servicio D-Bus de firewalld no está disponible.",
   "firewall.action_failed": "No se pudo completar la operación del cortafuegos.",
   "firewall.read_failed": "No se pudo consultar el estado del cortafuegos.",
   "firewall.enabled_saved": "Cortafuegos activado.",

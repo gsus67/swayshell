@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import time
 import unicodedata
 import xml.etree.ElementTree as ET
 
@@ -1076,9 +1077,20 @@ def _dbus_zone_lines(zone, settings):
 
 
 def _read_firewalld_dbus(payload, client, vendor_dir):
-    default = client.get_default_zone()
-    active = client.get_active_zones()
-    zones = client.get_zones()
+    deadline = time.monotonic() + 8
+    client.deadline = deadline
+
+    def read(method, *args):
+        if time.monotonic() >= deadline:
+            raise FirewalldDBusError("timeout")
+        result = method(*args)
+        if time.monotonic() >= deadline:
+            raise FirewalldDBusError("timeout")
+        return result
+
+    default = read(client.get_default_zone)
+    active = read(client.get_active_zones)
+    zones = read(client.get_zones)
     if (not isinstance(default, str) or parse_firewalld_zones(default) != [default]
             or not isinstance(active, dict) or not isinstance(zones, (list, tuple))
             or any(not isinstance(zone, str) or parse_firewalld_zones(zone) != [zone]
@@ -1087,9 +1099,11 @@ def _read_firewalld_dbus(payload, client, vendor_dir):
     rule_zones = list(dict.fromkeys([default, *active]))
     rules = []
     for zone in rule_zones:
-        settings = client.get_zone_settings(zone)
+        settings = read(client.get_zone_settings, zone)
         lines = _dbus_zone_lines(zone, settings)
         rules.extend(_firewalld_zone_rules(zone, lines, vendor_dir))
+    if time.monotonic() >= deadline:
+        raise FirewalldDBusError("timeout")
     payload.update(active=True, zone=default, zones=list(dict.fromkeys([*zones, *rule_zones])),
                    ruleZones=rule_zones, rules=rules, rulesLoaded=True)
     return payload
@@ -1102,9 +1116,13 @@ def _read_firewalld(payload, bins, runner, privileged, no_new_privs, vendor_dir,
         dbus_error = error
     result = _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_dir)
     if not result["rulesLoaded"]:
-        result["detail"] = str(dbus_error)
-        if not result["ok"] and dbus_error.kind == "timeout":
-            result["messageKey"] = "firewall.timeout"
+        result["detail"] = "; ".join(filter(None, (result["detail"], str(dbus_error))))
+        if not result["ok"] and result["messageKey"] == "firewall.read_failed":
+            result["messageKey"] = {
+                "timeout": "firewall.timeout",
+                "denied": "firewall.denied",
+                "unavailable": "firewall.unavailable",
+            }.get(dbus_error.kind, result["messageKey"])
     return result
 
 
@@ -1123,6 +1141,7 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
         if not inactive:
             payload["ok"] = False
             payload["messageKey"] = "firewall.read_failed"
+            payload["detail"] = sanitize_text(state.stderr or state.stdout, 140)
         return payload
 
     zone_res = runner([firewall_cmd, "--get-default-zone"], timeout=3)
@@ -1137,11 +1156,13 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
     result = runner(argv, timeout=5)
     if result.returncode and privileged and _needs_auth_error(result):
         if not bins.get("pkexec"):
-            payload.update(ok=False, needsAuth=True, messageKey="firewall.pkexec_missing")
+            payload.update(ok=False, needsAuth=True, messageKey="firewall.pkexec_missing",
+                           detail=sanitize_text(result.stderr or result.stdout, 140))
             return payload
         result = runner(wrap_privileged_argv([bins["pkexec"], *argv], bins, no_new_privs=no_new_privs), timeout=45)
         if result.returncode:
-            payload.update(ok=False, needsAuth=True, messageKey=_classify_privileged_failure(result))
+            payload.update(ok=False, needsAuth=True, messageKey=_classify_privileged_failure(result),
+                           detail=sanitize_text(result.stderr or result.stdout, 140))
             return payload
 
     payload["needsAuth"] = result.returncode != 0 and _needs_auth_error(result)
@@ -1157,12 +1178,15 @@ def _read_firewalld_cmd(payload, bins, runner, privileged, no_new_privs, vendor_
                 default_zone = next(iter(default_sections))
                 sections.update(default_sections)
         elif not sections:
+            payload["detail"] = sanitize_text(default_result.stderr or default_result.stdout
+                                             or result.stderr or result.stdout, 140)
             payload["needsAuth"] = _needs_auth_error(result) or _needs_auth_error(default_result)
             if not payload["needsAuth"]:
                 payload.update(ok=False, messageKey="firewall.read_failed")
             return payload
     if not sections:
-        payload.update(ok=False, messageKey="firewall.read_failed")
+        payload.update(ok=False, messageKey="firewall.read_failed",
+                       detail=sanitize_text(result.stderr or result.stdout, 140))
         return payload
 
     payload["zone"] = default_zone

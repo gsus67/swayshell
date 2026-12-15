@@ -22,6 +22,12 @@ from swayshell.system_information import fastfetch_config
 
 
 class I18nTests(unittest.TestCase):
+    def test_dbus_failure_messages_are_translated_in_both_catalogs(self):
+        for language in LANGUAGES:
+            with self.subTest(language=language), using_language(language):
+                for key in ("firewall.denied", "firewall.unavailable", "firewall.timeout"):
+                    self.assertNotEqual(t(key), key)
+
     def test_system_shortcut_labels_are_translated_in_both_catalogs(self):
         expected = {
             "es": ("Inicio de sesión automático", "Montaje automático de discos"),

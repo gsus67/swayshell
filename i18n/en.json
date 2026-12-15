@@ -1233,6 +1233,8 @@
   "firewall.auth_cancelled": "Authorization cancelled.",
   "firewall.auth_failed": "Could not obtain administrator authorization.",
   "firewall.timeout": "The firewall operation timed out.",
+  "firewall.denied": "Permission denied reading firewalld over D-Bus.",
+  "firewall.unavailable": "The firewalld D-Bus service is unavailable.",
   "firewall.action_failed": "Could not complete the firewall operation.",
   "firewall.read_failed": "Could not read the firewall status.",
   "firewall.enabled_saved": "Firewall enabled.",

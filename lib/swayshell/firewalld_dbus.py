@@ -1,6 +1,7 @@
 """Read-only firewalld system-bus client; no authentication or mutation calls."""
 
 import ast
+import math
 import os
 import re
 import subprocess
@@ -114,6 +115,7 @@ class FirewalldClient:
     def __init__(self, *, runner=None, timeout=3, use_gio=True):
         self.runner = runner
         self.timeout = timeout
+        self.deadline = None
         self.gio = self.glib = None
         if use_gio:
             try:
@@ -127,16 +129,22 @@ class FirewalldClient:
         if any(not isinstance(arg, str) or len(arg) > 128 or "\x00" in arg for arg in args):
             raise FirewalldDBusError("failed")
         try:
+            budget = self.deadline - time.monotonic() if self.deadline is not None else self.timeout + 1
+            if budget <= 0:
+                raise FirewalldDBusError("timeout")
+            timeout = min(self.timeout, budget)
             if self.gio is not None:
                 # Include bus acquisition in the deadline, not just the method call.
                 cancellable = self.gio.Cancellable()
-                timer = threading.Timer(self.timeout, cancellable.cancel)
+                timer = threading.Timer(timeout, cancellable.cancel)
                 timer.daemon = True
                 started = time.monotonic()
                 timer.start()
                 try:
                     connection = self.gio.bus_get_sync(self.gio.BusType.SYSTEM, cancellable)
-                    remaining = max(1, int((self.timeout - (time.monotonic() - started)) * 1000))
+                    remaining = int((timeout - (time.monotonic() - started)) * 1000)
+                    if remaining <= 0:
+                        raise FirewalldDBusError("timeout")
                     reply = connection.call_sync(
                         BUS_NAME, OBJECT_PATH, interface, method,
                         self.glib.Variant(signature, args), None,
@@ -150,14 +158,14 @@ class FirewalldClient:
                 raise FirewalldDBusError("unavailable")
             argv = [executable, "call", "--system", "--dest", BUS_NAME,
                     "--object-path", OBJECT_PATH, "--method", interface + "." + method,
-                    "--timeout", str(self.timeout), *[repr(arg) for arg in args]]
+                    "--timeout", str(math.ceil(timeout)), *[repr(arg) for arg in args]]
             if self.runner is None:
                 result = subprocess.run(  # noqa: S603 - fixed absolute executable and allowlisted methods; no shell
                     argv, capture_output=True, text=True, check=False,
-                    stdin=subprocess.DEVNULL, timeout=self.timeout + 1,
+                    stdin=subprocess.DEVNULL, timeout=min(self.timeout + 1, budget),
                 )
             else:
-                result = self.runner(argv, timeout=self.timeout + 1)
+                result = self.runner(argv, timeout=min(self.timeout + 1, budget))
             if result.returncode == -1:
                 raise FirewalldDBusError("timeout")
             if result.returncode:
@@ -167,7 +175,7 @@ class FirewalldClient:
             raise
         except subprocess.TimeoutExpired as error:
             raise FirewalldDBusError("timeout") from error
-        except (ValueError, TypeError, KeyError, RecursionError) as error:
+        except (ValueError, SyntaxError, TypeError, KeyError, RecursionError) as error:
             raise FirewalldDBusError("failed") from error
         except Exception as error:
             # GLib.Error is optional, so classify without importing it globally.
