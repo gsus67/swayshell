@@ -64,6 +64,8 @@ for (const bad of [0, -1, '2', '2; kill', NaN, Infinity, 1.5]) {
     if (typeof bad !== 'string') assert.equal(model.moveCommand(2, bad), '');
 }
 assert.equal(model.moveCommand(2, 'Notes'), '[con_id=2] move container to workspace "Notes"');
+assert.equal(model.moveCommand(2, 'Notes "draft"\\archive'),
+    '[con_id=2] move container to workspace "Notes \\"draft\\"\\\\archive"');
 assert.equal(model.moveCommand(2, 'a"; kill; "b'), '[con_id=2] move container to workspace ' + JSON.stringify('a"; kill; "b'));
 for (const bad of ['', 'a\nb', 'a\x00b', 'a'.repeat(129)]) assert.equal(model.moveCommand(2, bad), '');
 assert.equal(JSON.stringify([windows, catalog]), before);

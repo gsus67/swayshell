@@ -71,7 +71,7 @@ Scope {
     LocalRunner {
         id: reader
         executable: "/usr/bin/swaymsg"
-        outputLimit: 4194304
+        outputLimit: Model.TREE_OUTPUT_LIMIT
         onCheckedChanged: if (exists) refresh.restart()
         onFinished: (code, data) => {
             if (code !== 0) return;

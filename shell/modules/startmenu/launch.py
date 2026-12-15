@@ -28,7 +28,11 @@ def launch_command(path, systemd_run, environment, new_window=False):
 def new_window(path):
     if not os.path.isabs(path) or not path.endswith(".desktop"):
         return 1
-    from gi.repository import GioUnix, GLib
+    try:
+        from gi.repository import GioUnix, GLib
+    except ImportError:
+        print("Cannot launch application: desktop bindings are unavailable.", file=sys.stderr)
+        return 1
 
     try:
         app = GioUnix.DesktopAppInfo.new_from_filename(path)
@@ -74,7 +78,17 @@ def main(path, window=False):
         return 1
 
 
+def dispatch(argv):
+    if len(argv) not in (1, 2) or (len(argv) == 2 and argv[1] not in (
+        "--window-action", "--new-window",
+    )):
+        print("Invalid arguments: expected a desktop path and optional --new-window or --window-action.",
+              file=sys.stderr)
+        return 1
+    if len(argv) == 2 and argv[1] == "--window-action":
+        return new_window(argv[0])
+    return main(argv[0], len(argv) == 2)
+
+
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[2] == "--window-action":
-        sys.exit(new_window(sys.argv[1]))
-    sys.exit(main(sys.argv[1], len(sys.argv) == 3 and sys.argv[2] == "--new-window"))
+    sys.exit(dispatch(sys.argv[1:]))

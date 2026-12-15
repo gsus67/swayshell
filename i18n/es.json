@@ -4,8 +4,6 @@
   "install.destination_outside_home": "Destino fuera de HOME: {path} -> {resolved}",
   "install.destination_resolved": "Destino: {path} -> {resolved}",
   "module.tasks.name": "Barra de tareas",
-  "taskbar.pin_hint": "Clic central: cerrar · Clic derecho: anclar",
-  "taskbar.unpin_hint": "Clic central: cerrar · Clic derecho: desanclar",
   "module.settings.name": "Ajustes",
   "module.about.name": "Acerca de",
   "about.open": "Acerca de · clic para abrir",
