@@ -838,12 +838,11 @@ ACTIVITY_OUTPUT_LIMIT = 1024 * 1024
 
 
 def sanitize_activity_text(value, limit=512):
-    """Bound untrusted display text, removing terminal escapes, markup and controls."""
+    """Bound untrusted display text, removing terminal escapes and controls; markup remains literal."""
     if not isinstance(value, str):
         return ""
     value = value[:4096]
     value = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", value)
-    value = re.sub(r"<[^>]*>", "", value)
     return "".join(char for char in value if not unicodedata.category(char).startswith("C")).strip()[:limit]
 
 
@@ -851,20 +850,21 @@ def _socket_endpoint(value):
     host, separator, port = value.rpartition(":")
     if not separator or not (port == "*" or port.isascii() and port.isdigit() and len(port) <= 5 and int(port) <= 65535):
         return False
+    host = host.split("%", 1)[0].removeprefix("[").removesuffix("]")
     if host == "*":
         return True
     try:
-        ipaddress.ip_address(host.removeprefix("[").removesuffix("]").split("%", 1)[0])
+        ipaddress.ip_address(host)
         return True
     except ValueError:
         return False
 
 
 def parse_connections(text):
-    """Parse numeric TCP/UDP ss rows; malformed and unrelated rows are ignored."""
+    """Return bounded ss rows and truncation, prioritizing established sockets."""
     rows = []
     if not isinstance(text, str):
-        return rows
+        return {"connections": [], "connectionsTruncated": False}
     for line in text[:ACTIVITY_OUTPUT_LIMIT].splitlines()[:10000]:
         fields = line[:4096].split(None, 6)
         if len(fields) < 6:
@@ -881,9 +881,10 @@ def parse_connections(text):
         rows.append({"protocol": protocol, "state": state,
                      "local": sanitize_activity_text(local), "peer": sanitize_activity_text(peer),
                      "process": sanitize_activity_text(fields[6] if len(fields) > 6 else "")})
-        if len(rows) >= ACTIVITY_LIMIT:
-            break
-    return rows
+    rows.sort(key=lambda row: row["state"] != "ESTAB")
+    return {"connections": rows[:ACTIVITY_LIMIT],
+            "connectionsTruncated": len(rows) > ACTIVITY_LIMIT or len(text) > ACTIVITY_OUTPUT_LIMIT
+            or len(text[:ACTIVITY_OUTPUT_LIMIT].splitlines()) > 10000}
 
 
 def parse_firewall_logs(text):
@@ -904,6 +905,8 @@ def read_activity(kind, *, runner=run_argv, which=None):
         raise FirewallError("firewall.action_failed")
     name, arguments, parser = commands[kind]
     payload = {"ok": True, kind: [], kind + "MessageKey": ""}
+    if kind == "connections":
+        payload["connectionsTruncated"] = False
     binary = (which or shutil.which)(name)
     if not binary or not os.path.isabs(binary):
         payload[kind + "MessageKey"] = "firewall." + kind + "_missing"
@@ -919,7 +922,10 @@ def read_activity(kind, *, runner=run_argv, which=None):
     elif result.returncode != 0:
         payload[kind + "MessageKey"] = "firewall.timeout" if result.returncode == -1 else "firewall." + kind + "_failed"
     if result.returncode == 0:
-        payload[kind] = parser(result.stdout)
+        if kind == "connections":
+            payload.update(parser(result.stdout))
+        else:
+            payload[kind] = parser(result.stdout)
     return payload
 
 

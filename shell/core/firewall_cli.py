@@ -14,7 +14,7 @@ from swayshell.firewall import FirewallError, detect_binaries, perform_action, r
 from swayshell.i18n import t, using_language
 
 
-def main(arguments, **options):
+def _main(arguments, **options):
     try:
         if os.geteuid() == 0:
             return {"ok": False, "messageKey": "firewall.root_unsupported"}
@@ -31,6 +31,16 @@ def main(arguments, **options):
         return {"ok": False, "messageKey": str(error)}
     except Exception:
         return {"ok": False, "messageKey": "firewall.action_failed"}
+
+
+def main(arguments, **options):
+    result = _main(arguments, **options)
+    if arguments and arguments[0] in ("connections", "logs") and result.get("ok") is False:
+        kind = arguments[0]
+        result.update({kind: [], kind + "MessageKey": result["messageKey"]})
+        if kind == "connections":
+            result["connectionsTruncated"] = False
+    return result
 
 
 def terminal_main(arguments):

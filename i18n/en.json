@@ -1319,6 +1319,7 @@
   "firewall.tab_connections": "Connections",
   "firewall.tab_logs": "Logs",
   "firewall.activity_hint": "Read-only snapshot, up to 100 rows. Use Refresh to update. Process details and journal entries depend on your user permissions. These sockets do not indicate firewall decisions.",
+  "firewall.connections_truncated": "List limited to 100 connections; established sockets are shown first.",
   "firewall.connections_empty": "No listening or established sockets found.",
   "firewall.connections_missing": "Cannot read connections: ss is not installed or has no absolute executable path.",
   "firewall.connections_denied": "Your user does not have permission to read socket information.",

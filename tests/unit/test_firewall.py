@@ -136,14 +136,32 @@ class FirewallActivityTests(unittest.TestCase):
     )
 
     def test_parse_sockets_ipv4_ipv6_and_missing_process(self):
-        rows = fw.parse_connections(self.SOCKETS)
+        rows = fw.parse_connections(self.SOCKETS)["connections"]
         self.assertEqual(len(rows), 4)
-        self.assertEqual(rows[0]["local"], "127.0.0.1:22")
-        self.assertIn('"ssh"', rows[0]["process"])
-        self.assertNotIn("<", rows[0]["process"])
-        self.assertEqual(rows[1]["peer"], "[::1]:50000")
-        self.assertEqual(rows[1]["process"], "")
-        self.assertEqual(rows[2]["state"], "UNCONN")
+        self.assertEqual(rows[0]["state"], "ESTAB")
+        self.assertEqual(rows[0]["peer"], "[::1]:50000")
+        self.assertEqual(rows[0]["process"], "")
+        self.assertEqual(rows[2]["local"], "127.0.0.1:22")
+        self.assertIn('<b>ssh</b>', rows[2]["process"])
+        self.assertEqual(rows[3]["state"], "UNCONN")
+
+    def test_scoped_wildcard_and_address_endpoints(self):
+        for endpoint in ("*%eth0:53", "192.0.2.1%eth0:53", "[fe80::1%eth0]:53", "[::]%eth0:53"):
+            with self.subTest(endpoint=endpoint):
+                rows = fw.parse_connections(f"udp UNCONN 0 0 {endpoint} *:*")["connections"]
+                self.assertEqual(rows[0]["local"], endpoint)
+
+    def test_truncation_and_established_priority(self):
+        listen = "tcp LISTEN 0 0 *:22 *:*\n"
+        established = "tcp ESTAB 0 0 127.0.0.1:22 127.0.0.1:60000\n"
+        self.assertFalse(fw.parse_connections(listen * 100)["connectionsTruncated"])
+        result = fw.parse_connections(listen * 100 + established)
+        self.assertTrue(result["connectionsTruncated"])
+        self.assertEqual(len(result["connections"]), 100)
+        self.assertEqual(result["connections"][0]["state"], "ESTAB")
+        payload = fw.read_activity("connections", which=lambda _: "/usr/bin/ss",
+                                   runner=lambda *args, **kwargs: fw.CommandResult(0, listen * 101, ""))
+        self.assertTrue(payload["connectionsTruncated"])
 
     def test_malformed_sockets_are_ignored_and_rows_bounded(self):
         garbage = (
@@ -158,24 +176,24 @@ class FirewallActivityTests(unittest.TestCase):
             'tcp LISTEN 0 0 127.0.0.1:２２ *:*\n'
             'tcp LISTEN 0 0 127.0.0.1:22\x00 *:*\n'
         )
-        self.assertEqual(fw.parse_connections(garbage), [])
-        self.assertEqual(len(fw.parse_connections(garbage + self.SOCKETS * 100)), fw.ACTIVITY_LIMIT)
-        self.assertEqual(fw.parse_connections(None), [])
-        self.assertEqual(fw.parse_connections("x" * (fw.ACTIVITY_OUTPUT_LIMIT + 1) + "\n" + self.SOCKETS), [])
+        self.assertEqual(fw.parse_connections(garbage)["connections"], [])
+        self.assertEqual(len(fw.parse_connections(garbage + self.SOCKETS * 100)["connections"]), fw.ACTIVITY_LIMIT)
+        self.assertEqual(fw.parse_connections(None)["connections"], [])
+        self.assertEqual(fw.parse_connections("x" * (fw.ACTIVITY_OUTPUT_LIMIT + 1) + "\n" + self.SOCKETS)["connections"], [])
 
-    def test_display_text_removes_markup_escapes_and_controls_and_limits_length(self):
+    def test_display_text_keeps_markup_removes_escapes_and_controls_and_limits_length(self):
         value = '\x1b[31m<b>name</b>\x00\x7f\u202e$(id); `whoami`'
-        self.assertEqual(fw.sanitize_activity_text(value), 'name$(id); `whoami`')
+        self.assertEqual(fw.sanitize_activity_text(value), '<b>name</b>$(id); `whoami`')
         self.assertEqual(len(fw.sanitize_activity_text("x" * 5000)), 512)
         self.assertEqual(fw.sanitize_activity_text(None), "")
-        rows = fw.parse_connections('tcp LISTEN 0 0 *:22 *:* ' + value + 'x' * 5000)
+        rows = fw.parse_connections('tcp LISTEN 0 0 *:22 *:* ' + value + 'x' * 5000)["connections"]
         self.assertLessEqual(len(rows[0]["process"]), 512)
 
     def test_logs_keep_latest_lines_and_bound_untrusted_text(self):
         lines = ["entry " + str(index) for index in range(150)]
         rows = fw.parse_firewall_logs("\n".join(lines))
         self.assertEqual(rows, lines[-100:])
-        self.assertEqual(fw.parse_firewall_logs('-- No entries --\n\x00\n<b>hello</b>\x1b[0m'), ["hello"])
+        self.assertEqual(fw.parse_firewall_logs('-- No entries --\n\x00\n<b>hello</b>\x1b[0m'), ["<b>hello</b>"])
         self.assertEqual(len(fw.parse_firewall_logs("x" * 5000)[0]), 1024)
         self.assertEqual(fw.parse_firewall_logs(None), [])
 
@@ -243,8 +261,22 @@ class FirewallActivityTests(unittest.TestCase):
             self.assertFalse(cli.main(["logs"])["ok"])
             read.assert_not_called()
 
+    def test_cli_activity_errors_replace_snapshot(self):
+        spec = importlib.util.spec_from_file_location("firewall_activity_cli_errors", ROOT / "shell/core/firewall_cli.py")
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        for kind in ("connections", "logs"):
+            for error in (fw.FirewallError("firewall.read_failed"), RuntimeError("broken")):
+                with self.subTest(kind=kind, error=type(error).__name__), patch.object(cli.os, "geteuid", return_value=1000), patch.object(cli, "read_activity", side_effect=error):
+                    result = cli.main([kind])
+                    self.assertFalse(result["ok"])
+                    self.assertEqual(result[kind], [])
+                    self.assertEqual(result[kind + "MessageKey"], result["messageKey"])
+            with patch.object(cli.os, "geteuid", return_value=0):
+                self.assertEqual(cli.main([kind])[kind], [])
+
     def test_activity_i18n_keys_exist(self):
-        keys = ["activity_hint", "timeout"]
+        keys = ["activity_hint", "timeout", "connections_truncated"]
         keys += [kind + "_" + state for kind in ("connections", "logs")
                  for state in ("empty", "missing", "denied", "failed")]
         for language in ("es", "en"):
@@ -1054,6 +1086,7 @@ ShellRoot {
         property var zones: []
         property var connections: []
         property var logs: []
+        property bool connectionsTruncated: false
         property string connectionsMessageKey: ""
         property string logsMessageKey: ""
         property string incoming: "deny"
@@ -1271,7 +1304,49 @@ ShellRoot {
             switchSvc.applyResponse({ok: true, logs: [], logsMessageKey: "firewall.logs_denied"});
             const staleLogsCleared = switchSvc.logs.length === 0 && switchSvc.logsMessageKey === "firewall.logs_denied";
 
+            const activityList = root.findBy(confirmView, item => item.objectName === "firewallActivityList");
+            mockSvc.logs = Array.from({length: 100}, (_, i) => "entry " + i);
+            root.findBy(confirmView, item => item.objectName === "firewallActivityRows").forceLayout();
+            const boundedActivity = activityList && activityList.clip && activityList.height <= 320
+                && activityList.contentHeight > activityList.height;
+            mockSvc.connectionsTruncated = true;
+            confirmView.currentTab = 2;
+            const truncationNotice = root.findBy(confirmView, item => item.objectName === "firewallConnectionsTruncated");
+            const truncationVisible = truncationNotice && truncationNotice.visible;
+            let failuresClearActivity = true;
+            for (const kind of ["connections", "logs"]) {
+                switchSvc.pendingRequest = [kind];
+                switchSvc[kind] = ["stale"];
+                switchSvc[kind + "MessageKey"] = "firewall.logs_denied";
+                switchSvc.resetActivity("");
+                failuresClearActivity = failuresClearActivity && switchSvc[kind].length === 0
+                    && switchSvc[kind + "MessageKey"] === "";
+                switchSvc[kind] = ["stale"];
+                switchSvc.applyResponse({ok: false, messageKey: "firewall.read_failed"});
+                failuresClearActivity = failuresClearActivity && switchSvc[kind].length === 0
+                    && switchSvc[kind + "MessageKey"] === "firewall.read_failed" && switchSvc.messageIsError;
+                for (const key of ["firewall.timeout", "firewall.action_failed"]) {
+                    switchSvc[kind] = ["stale"];
+                    switchSvc.failRequest(key);
+                    failuresClearActivity = failuresClearActivity && switchSvc[kind].length === 0
+                        && switchSvc[kind + "MessageKey"] === key;
+                }
+                for (const result of [[0, 0, "invalid JSON"], [0, 0, "[]"], [0, 0, "{}"],
+                        [0, 0, "null"], [1, 0, '{"ok":true}'], [0, 1, '{"ok":true}'],
+                        [0, 0, '{"ok":false,"messageKey":"firewall.read_failed"}']]) {
+                    switchSvc.pendingRequest = [kind];
+                    switchSvc[kind] = ["stale"];
+                    switchSvc.connectionsTruncated = true;
+                    switchSvc.completeRequest(...result);
+                    failuresClearActivity = failuresClearActivity && switchSvc[kind].length === 0
+                        && switchSvc[kind + "MessageKey"] !== "" && switchSvc.messageIsError
+                        && (kind !== "connections" || !switchSvc.connectionsTruncated);
+                }
+
+            }
+
             const checks = [
+                boundedActivity, truncationVisible, failuresClearActivity,
                 scoped, opened, noOptimisticState, removed, staleOpen, staleClose, protectedRule, unloaded, invalidZone,
                 zoneArmed, zoneConfirmed, tabsExist, connectionIsPlain, logIsPlain, activityRequested, staleLogsCleared,
                 svc.validPortInput("8080"),
