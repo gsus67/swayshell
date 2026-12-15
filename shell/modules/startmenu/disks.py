@@ -257,13 +257,14 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
     if point.parent != mount_root or str(point) in used_mountpoints(text):
         return 2, None
     created = not point.exists()
-    if not created and (not point.is_dir() or any(point.iterdir())):
+    if point.is_symlink() or (not created and (not point.is_dir() or any(point.iterdir()))):
         return 2, None
     line = fstab_line(uuid, str(point), row["fstype"], int(uid), int(gid))
     updated = text if not text or text.endswith("\n") else text + "\n"
     return None, {
         "commands": [backup_step(fstab, backup), stage_step(staged, updated + line + "\n"),
-                     replace_step(staged, fstab), ([SUDO, "--", MKDIR, "-m", "0755", "-p", "--", str(point)], None)],
+                     (verify_step(staged), None), replace_step(staged, fstab),
+                     ([SUDO, "--", MKDIR, "-m", "0755", "-p", "--", str(point)], None)],
         "verify": verify_step(fstab),
         "mount": [SUDO, "--", MOUNT, "--", str(point)],
         "restore": [SUDO, "--", CP, "--", str(backup), str(fstab)],
@@ -291,7 +292,7 @@ def build_disable(uuid, *, fstab=FSTAB, backup=BACKUP, staged=STAGED):
             name = fields[1]
     return None, {
         "commands": [backup_step(fstab, backup), stage_step(staged, updated),
-                     replace_step(staged, fstab)],
+                     (verify_step(staged), None), replace_step(staged, fstab)],
         "verify": verify_step(fstab),
         "mount": None,
         "restore": [SUDO, "--", CP, "--", str(backup), str(fstab)],
@@ -316,21 +317,20 @@ def run_step(runner, args, data=None):
 def apply(plan, runner):
     """Ejecuta el plan; ante cualquier fallo restaura la copia y quita el punto creado."""
     backed_up = False
+
+    def rollback():
+        restored = backed_up and succeeded(run_step(runner, plan["restore"]))
+        if plan.get("created"):
+            run_step(runner, plan["unmountpoint"])
+        return 1 if restored else 4
+
     for index, (args, data) in enumerate(plan["commands"]):
         if not succeeded(run_step(runner, args, data)):
-            if backed_up:
-                run_step(runner, plan["restore"])
-            if plan.get("created"):
-                run_step(runner, plan["unmountpoint"])
-            return 1
+            return rollback()
         backed_up = backed_up or index == 0
     for args in (plan["verify"], plan.get("mount")):
         if args and not succeeded(run_step(runner, args)):
-            if backed_up:
-                run_step(runner, plan["restore"])
-            if plan.get("created"):
-                run_step(runner, plan["unmountpoint"])
-            return 1
+            return rollback()
     return 0
 
 
@@ -340,7 +340,7 @@ def run(action, value, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
     runner = runner or subprocess.run
     if action == MOUNT_AT_BOOT:
         code, plan = build_enable(value, uid, gid, rows=rows, fstab=fstab, backup=backup,
-                                  staged=staged, mount_root=mount_root)
+                                  staged=staged, mount_root=mount_root, runner=runner)
     elif action == REMOVE_AT_BOOT:
         code, plan = build_disable(value, fstab=fstab, backup=backup, staged=staged)
     else:
@@ -361,7 +361,7 @@ def run(action, value, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
     if not confirm("startmenu.terminal_confirm"):
         return None
     result = apply(plan, runner)
-    print(t("startmenu.disks_rolled_back") if result else
+    print(t("startmenu.disks_restore_failed" if result == 4 else "startmenu.disks_rolled_back") if result else
           t("startmenu.disks_enabled" if action == MOUNT_AT_BOOT else "startmenu.disks_disabled",
             name=plan["name"]))
     return result

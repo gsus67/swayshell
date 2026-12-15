@@ -994,9 +994,29 @@ ShellRoot {
                 phase++;
             } else if (phase === 1 && host.isOpen && panel.pages.apps.length === 4 && panel.pages.modules.length) {
                 root.require(panel.categories.map(entry => entry.id).join(",") ===
-                    "apps,install,remove,gaming,update,appearance,modules,system,energy", "wrong Spanish root order");
+                    "apps,install,remove,gaming,update,appearance,modules,system,energy,security", "wrong Spanish root order");
+                const originalDiskData = panel.maintenanceData;
+                panel.testMaintenance.data = Object.assign({}, originalDiskData, {disks: [{
+                    name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "/mnt/data",
+                    status: "startmenu.disks_at_boot", enabled: true, actionable: true, system: false
+                }]});
+                root.require(panel.pages.disks.map(entry => entry.diskAction).join(",") === "open,unmount,boot",
+                    "Disk actions missing");
+                root.require(panel.pages.disks[2].label.includes(I18n.t("startmenu.disks_disable")),
+                    "Boot mount action does not reflect enabled state");
+                panel.page = "disks";
+                panel.diskMessage = "startmenu.disks_mount_failed";
+                panel.page = "root";
+                root.require(panel.statusMessage === I18n.t("startmenu.disks_mount_failed"),
+                    "Disk errors from search are hidden outside the disk page");
+                panel.page = "disks";
+                root.require(panel.statusMessage === I18n.t("startmenu.disks_mount_failed"),
+                    "Disk error disappeared during navigation or list refresh");
+                panel.diskMessage = "";
+                panel.page = "root";
+                panel.testMaintenance.data = originalDiskData;
                 root.require(panel.pages.system.map(entry => entry.id).join(",") ===
-                    "task-manager,system-information,cleanup,shortcuts,defaults,firewall,ssh-server,exe-saves",
+                    "task-manager,system-information,cleanup,disks,shortcuts,defaults,firewall,ssh-server,exe-saves",
                     "wrong Spanish System order");
                 root.require(panel.pages.system.find(entry => entry.id === "cleanup")?.label === "Limpieza"
                     && panel.pages.system.find(entry => entry.id === "exe-saves")?.label === "Guardados de .exe",
@@ -1256,7 +1276,7 @@ ShellRoot {
                        && panel.currentChoice("bar-position") === "left") {
                 root.require(panel.page === "root", "reopening did not reset navigation");
                 root.require(panel.categories.map(entry => entry.id).join(",") ===
-                    "apps,install,remove,gaming,update,appearance,modules,system,energy", "wrong English root order");
+                    "apps,install,remove,gaming,update,appearance,modules,system,energy,security", "wrong English root order");
                 root.require(power.hibernateChecks === 2 && panel.powerActions.some(entry => entry.id === "hibernate"),
                     "reopening did not refresh or expose supported hibernation");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance"));

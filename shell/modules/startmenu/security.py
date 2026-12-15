@@ -1,0 +1,137 @@
+"""Opt-in SDDM configuration. Elevate only a fixed, isolated Python program."""
+
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import subprocess
+import sys
+
+DROPIN = Path("/etc/sddm.conf.d/zz-swayshell-autologin.conf")
+SESSION_ROOTS = (Path("/usr/share/wayland-sessions"), Path("/usr/share/xsessions"))
+TOKEN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+MARKER = "# swayshell: managed autologin\n"
+
+# This literal is passed to the system interpreter, never a writable script as root.
+ROOT_HELPER = r'''
+import fcntl
+import os
+from pathlib import Path
+import pwd
+import re
+import stat
+import sys
+import tempfile
+
+MARKER = "# swayshell: managed autologin\n"
+TOKEN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+
+def trusted(path, owner, directory=False):
+    info = path.lstat()
+    return (info.st_uid == owner and not info.st_mode & 0o022
+            and (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)))
+
+def configure(action, user, session, *, directory=Path("/etc/sddm.conf.d"),
+              roots=(Path("/usr/share/wayland-sessions"), Path("/usr/share/xsessions")), owner=0):
+    if action not in {"enable", "disable"}:
+        raise ValueError("action")
+    if action == "enable":
+        if not TOKEN.fullmatch(user) or not TOKEN.fullmatch(session) or ".." in session:
+            raise ValueError("identity")
+        if pwd.getpwnam(user).pw_uid == 0 or not session.endswith(".desktop"):
+            raise ValueError("identity")
+        if not any(trusted(root, owner, True) and trusted(root / session, owner)
+                   for root in roots if (root / session).exists()):
+            raise ValueError("session")
+    if not directory.exists():
+        if action == "disable":
+            return
+        directory.mkdir(mode=0o755)
+    if not trusted(directory, owner, True):
+        raise ValueError("directory")
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        target = directory / "zz-swayshell-autologin.conf"
+        if target.exists() or target.is_symlink():
+            if not trusted(target, owner):
+                raise ValueError("ownership")
+            content = target.read_text()
+            pattern = re.escape(MARKER) + r"\[Autologin\]\nUser=[A-Za-z0-9_.-]+\nSession=[A-Za-z0-9_.-]+\.desktop\nRelogin=false\n"
+            if not re.fullmatch(pattern, content):
+                raise ValueError("marker")
+        if action == "disable":
+            target.unlink(missing_ok=True)
+            os.fsync(fd)
+            return
+        content = MARKER + "[Autologin]\nUser=" + user + "\nSession=" + session + "\nRelogin=false\n"
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=directory, prefix=".swayshell-", delete=False) as stream:
+                temporary = Path(stream.name)
+                stream.write(content.encode())
+                stream.flush()
+                os.fchmod(stream.fileno(), 0o644)
+                os.fsync(stream.fileno())
+            os.replace(temporary, target)
+            os.fsync(fd)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+    finally:
+        os.close(fd)
+
+if __name__ == "__main__":
+    try:
+        if os.geteuid() != 0 or len(sys.argv) != 4:
+            raise ValueError("arguments")
+        configure(*sys.argv[1:])
+    except (OSError, ValueError, KeyError, UnicodeError):
+        sys.exit(1)
+'''
+
+
+def probe(*, dropin=DROPIN, roots=SESSION_ROOTS):
+    sessions = sorted({entry.name for root in roots for entry in root.glob("*.desktop")
+                       if not entry.is_symlink() and entry.is_file() and TOKEN.fullmatch(entry.name)
+                       and ".." not in entry.name})
+    try:
+        text = dropin.read_text() if not dropin.is_symlink() else ""
+    except (OSError, UnicodeError):
+        text = ""
+    return {"user": pwd.getpwuid(os.getuid()).pw_name, "sessions": sessions,
+            "enabled": text.startswith(MARKER + "[Autologin]\n")}
+
+
+def change(action, user, session, *, runner=None, state=None):
+    runner = runner or subprocess.run
+    state = probe() if state is None else state
+    if action not in {"enable", "disable"}:
+        return "security.failed"
+    if action == "enable" and (user != state["user"] or not TOKEN.fullmatch(user)
+                               or session not in state["sessions"] or not TOKEN.fullmatch(session)
+                               or ".." in session):
+        return "security.invalid"
+    # The privileged program revalidates ownership, identity and session files.
+    args = ["/usr/bin/pkexec", "/usr/bin/python3", "-I", "-c", ROOT_HELPER,
+            action, user if action == "enable" else "", session if action == "enable" else ""]
+    try:
+        result = runner(args, check=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE, text=True, timeout=120)  # noqa: S603
+        return "" if result.returncode == 0 else "security.failed"
+    except (OSError, subprocess.SubprocessError):
+        return "security.failed"
+
+
+def main(argv):
+    if argv == ["probe"]:
+        print(json.dumps(probe()))
+        return 0
+    error = change(*argv) if len(argv) == 3 else "security.invalid"
+    print(json.dumps({"error": error}))
+    return bool(error)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

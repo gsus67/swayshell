@@ -77,7 +77,8 @@ FocusScope {
         item("appearance", "startmenu.appearance", "appearance", "Appearance", true, 5),
         item("modules", "settings.modules", "setup", "Modules", true, 6),
         item("system", "startmenu.system", "system", "System", true, 7),
-        item("energy", "module.power.name", "energy", "Power Energy", true, 8)
+        item("energy", "module.power.name", "energy", "Power Energy", true, 8),
+        item("security", "security.title", "locked", "Security Seguridad", true, 9)
     ].sort((a, b) => a.order - b.order)
     readonly property var powerActions: [
         item("lock", "power.lock", "locked", "Lock"),
@@ -300,6 +301,7 @@ FocusScope {
                 reason: ["missing", "error"].includes(entry.status)
                     ? Theme.plainText(entry.reason, Theme.menuTextLimit) : ""
             }))],
+        security: [],
         system: [
             item("task-manager", "startmenu.task_manager", "cpu", "Task Manager"),
             item("system-information", "startmenu.information", "about", "System Information Fastfetch"),
@@ -339,14 +341,25 @@ FocusScope {
                     detail: cleanupSize(smallCaches.reduce((size, folder) => size + folder.size, 0)) + "  >"
                 })] : []),
         "cleanup-others": smallCaches.map(cleanupCacheEntry),
-        disks: (maintenanceData.disks ?? []).map(disk => ({
-            id: "disk-" + (disk.uuid || disk.name),
-            label: Theme.plainText(disk.label || disk.name, Theme.menuTextLimit),
-            icon: disk.rm ? "usb-drive" : "drive",
-            aliases: [disk.name, disk.uuid, "discos disks particiones partitions montar mount"],
-            description: I18n.t(disk.status),
-            detail: [disk.size, disk.fstype, disk.mountpoint].filter(part => part).join(" · "),
-            disk
+        disks: [].concat(...(maintenanceData.disks ?? []).map(disk => {
+            const title = Theme.plainText(disk.label || disk.name, Theme.menuTextLimit);
+            const base = {
+                icon: disk.rm ? "usb-drive" : "drive",
+                aliases: [disk.name, disk.uuid],
+                description: I18n.t(disk.status),
+                detail: [disk.size, disk.fstype, disk.mountpoint].filter(part => part).join(" · "),
+                disk
+            };
+            return [Object.assign({}, base, {
+                id: "open-" + disk.name, diskAction: "open",
+                label: title + " · " + I18n.t("startmenu.disks_open")
+            }), ...(disk.mountpoint ? [Object.assign({}, base, {
+                id: "unmount-" + disk.name, diskAction: "unmount",
+                label: title + " · " + I18n.t("startmenu.disks_unmount")
+            })] : []), Object.assign({}, base, {
+                id: "boot-" + disk.name, diskAction: "boot",
+                label: title + " · " + I18n.t(disk.enabled ? "startmenu.disks_disable" : "startmenu.disks_enable")
+            })];
         })),
         defaults: defaultRoles.map(role =>
             item("defaults-" + role, "startmenu.default_" + role, defaultRoleIcons[role].glyph, role, true)
@@ -444,7 +457,9 @@ FocusScope {
     readonly property string armedAction: power?.armedAction ?? ""
     readonly property bool confirming: armedAction !== ""
     readonly property string armedLabel: powerActions.find(action => action.id === armedAction)?.label ?? ""
+    property string diskMessage: ""
     readonly property string statusMessage: {
+        if (diskMessage) return I18n.t(diskMessage);
         if (localMessage)
             return I18n.t(localMessage);
         if (page.startsWith("cleanup")) {
@@ -481,6 +496,7 @@ FocusScope {
                 return maintenanceData.gpus?.length ? I18n.t("startmenu.drivers_unavailable")
                     : I18n.t("startmenu.gpus_unavailable");
         }
+        if (page === "security") return "";
         if (page === "disks") {
             if (maintenance.loading) return I18n.t("startmenu.maintenance_loading");
             if (visibleEntries.length === 0) return I18n.t("startmenu.disks_empty");
@@ -877,6 +893,9 @@ FocusScope {
         if (level === "disks") {
             if (maintenance.loading) return "startmenu.maintenance_loading";
             if (maintenance.launching) return "settings.working";
+            if (diskRunner.running) return "settings.working";
+            if (entry.diskAction !== "boot")
+                return entry.disk?.system ? "startmenu.disks_system_partition" : "";
             if (entry.disk && !entry.disk.actionable) return entry.disk.status;
             if (!maintenanceData.foot) return "startmenu.foot_missing";
             return maintenanceData.terminal ? "" : "startmenu.terminal_missing";
@@ -1047,7 +1066,13 @@ FocusScope {
         } else if (entry.id === "task-manager") {
             maintenance.openTaskManager();
         } else if (level === "disks" && entry.disk) {
-            maintenance.run(entry.disk.enabled ? "unmount-at-boot" : "mount-at-boot", entry.disk.uuid);
+            if (entry.diskAction === "boot")
+                maintenance.run(entry.disk.enabled ? "unmount-at-boot" : "mount-at-boot", entry.disk.uuid);
+            else {
+                diskMessage = "";
+                diskRunner.arguments = [entry.diskAction, entry.disk.name];
+                diskRunner.running = true;
+            }
         } else if (entry.id === "firewall") {
             const controller = services?.firewall;
             const targetScreen = panel.screen;
@@ -1239,6 +1264,16 @@ FocusScope {
                 configuration.reload();
                 transparencySlider.value = Qt.binding(() => transparency.currentPercentage);
             }
+        }
+    }
+
+    ScriptProcess {
+        id: diskRunner
+        script: "modules/startmenu/disk_actions.py"
+        onExited: code => {
+            try { panel.diskMessage = JSON.parse(diskRunner.text).error || (code === 0 ? "" : "startmenu.disks_failed"); }
+            catch (error) { panel.diskMessage = "startmenu.disks_failed"; }
+            maintenance.refresh();
         }
     }
 
@@ -1551,13 +1586,20 @@ FocusScope {
             }
         }
 
+        Loader {
+            anchors { top: wallpaperSummary.bottom; left: parent.left; right: parent.right; bottom: status.top }
+            active: panel.page === "security"
+            visible: active
+            sourceComponent: SecurityPage {}
+        }
+
         ListView {
             id: menuList
             objectName: "menuList"
             anchors { top: wallpaperSummary.bottom; left: parent.left; right: parent.right; bottom: status.top }
             anchors.topMargin: Theme.menuSectionSpacing
             anchors.bottomMargin: status.height > 0 && count > 0 ? panel.rowSpacing : 0
-            visible: !panel.confirming && !panel.editingBarLayout && !panel.elevenHome
+            visible: !panel.confirming && !panel.editingBarLayout && !panel.elevenHome && panel.page !== "security"
             clip: true
             spacing: panel.rowSpacing
             boundsBehavior: Flickable.StopAtBounds
@@ -1745,7 +1787,7 @@ FocusScope {
                 text: panel.statusMessage
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
-                color: panel.localMessage ? Theme.warning : Theme.muted
+                color: panel.localMessage || panel.diskMessage ? Theme.warning : Theme.muted
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.bodyFontSize
             }
