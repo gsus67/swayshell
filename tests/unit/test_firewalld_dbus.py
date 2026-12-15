@@ -1,0 +1,229 @@
+"""Simulated system-bus replies: no live daemon, authentication or writes."""
+
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from swayshell import firewall as fw
+from swayshell import firewalld_dbus as dbus
+
+
+class ReplyTests(unittest.TestCase):
+    def test_real_gvariant_shapes(self):
+        samples = {
+            "('public',)": "public",
+            "(true,)": True,
+            "(@a{sa{sas}} {},)": {},
+            "({'home': {'interfaces': ['eth0'], 'sources': @as []}},)":
+                {"home": {"interfaces": ["eth0"], "sources": []}},
+            "({'services': <['ssh']>, 'ports': <[('80', 'tcp')]>, 'forward': <true>, "
+            "'rich_rules': <@as []>, 'ingress-priority': <int32 -1>},)":
+                {"services": ["ssh"], "ports": [["80", "tcp"]], "forward": True,
+                 "rich_rules": [], "ingress-priority": -1},
+            r'''(['rule family="ipv4" source address="10.0.0.0/8" accept', "a'b"],)''':
+                ['rule family="ipv4" source address="10.0.0.0/8" accept', "a'b"],
+        }
+        for reply, expected in samples.items():
+            with self.subTest(reply=reply):
+                self.assertEqual(dbus.parse_reply(reply), expected)
+
+    def test_rejects_malformed_oversized_and_executable_text(self):
+        for text in ("__import__('os').system('id')", "('public',) junk", "(<>,)",
+                     "({'x' 'y'},)", "(['x' 'y'],)", "(", "(1, 2)",
+                     "(" * 40 + "1" + ")" * 40, " " * 1048577):
+            with self.subTest(text=text[:40]), self.assertRaises(ValueError):
+                dbus.parse_reply(text)
+
+
+class ClientTests(unittest.TestCase):
+    def setUp(self):
+        self.runner = Mock(return_value=fw.CommandResult(0, "('public',)"))
+        self.client = dbus.FirewalldClient(runner=self.runner, use_gio=False)
+        self.path = patch.object(dbus.os.path, "isfile", return_value=True)
+        self.access = patch.object(dbus.os, "access", return_value=True)
+        self.path.start()
+        self.access.start()
+        self.addCleanup(self.path.stop)
+        self.addCleanup(self.access.stop)
+
+    def test_fixed_read_only_methods_and_typed_arguments(self):
+        for method, args, name in (
+            (self.client.get_default_zone, (), "getDefaultZone"),
+            (self.client.get_active_zones, (), "getActiveZones"),
+            (self.client.get_zones, (), "getZones"),
+            (self.client.get_zone_settings, ("public",), "getZoneSettings2"),
+            (self.client.get_services, ("public",), "getServices"),
+            (self.client.query_port, ("public", "80", "tcp"), "queryPort"),
+        ):
+            method(*args)
+            argv = self.runner.call_args.args[0]
+            interface = dbus.BUS_NAME if name == "getDefaultZone" else dbus.ZONE_INTERFACE
+            self.assertEqual(argv, ["/usr/bin/gdbus", "call", "--system", "--dest", dbus.BUS_NAME,
+                                   "--object-path", dbus.OBJECT_PATH, "--method", interface + "." + name,
+                                   "--timeout", "3", *[repr(arg) for arg in args]])
+            self.assertEqual(self.runner.call_args.kwargs, {"timeout": 4})
+        self.assertEqual(self.client.get_default_zone(), "public")
+
+    def test_arguments_remain_literal_and_no_shell_is_used(self):
+        zone = "'; $(id) --method evil"
+        with patch.object(dbus.subprocess, "run", return_value=SimpleNamespace(
+                returncode=0, stdout="([],)", stderr="")) as run:
+            dbus.FirewalldClient(use_gio=False).get_services(zone)
+        self.assertEqual(run.call_args.args[0][-1], repr(zone))
+        self.assertNotIn("shell", run.call_args.kwargs)
+        self.assertEqual(run.call_args.kwargs["timeout"], 4)
+
+    def test_clear_error_categories(self):
+        for result, kind in (
+            (fw.CommandResult(1, "", "org.freedesktop.DBus.Error.ServiceUnknown"), "unavailable"),
+            (fw.CommandResult(1, "", "org.freedesktop.DBus.Error.AccessDenied"), "denied"),
+            (fw.CommandResult(1, "", "org.fedoraproject.FirewallD1.NotAuthorizedException"), "denied"),
+            (fw.CommandResult(-1), "timeout"),
+            (fw.CommandResult(1, "", "org.freedesktop.DBus.Error.NoReply"), "timeout"),
+            (fw.CommandResult(0, "invalid"), "failed"),
+        ):
+            self.runner.return_value = result
+            with self.subTest(kind=kind), self.assertRaises(dbus.FirewalldDBusError) as raised:
+                self.client.get_active_zones()
+            self.assertEqual(raised.exception.kind, kind)
+        self.runner.side_effect = subprocess.TimeoutExpired("gdbus", 4)
+        with self.assertRaises(dbus.FirewalldDBusError) as raised:
+            self.client.get_default_zone()
+        self.assertEqual(raised.exception.kind, "timeout")
+
+    def test_missing_gdbus(self):
+        with patch.object(dbus.os.path, "isfile", return_value=False):
+            with self.assertRaises(dbus.FirewalldDBusError) as raised:
+                self.client.get_default_zone()
+        self.assertEqual(raised.exception.kind, "unavailable")
+        self.runner.assert_not_called()
+
+    def test_missing_pygobject_selects_gdbus_without_dependencies(self):
+        with patch.dict(sys.modules, {"gi": None}):
+            client = dbus.FirewalldClient(runner=self.runner)
+        self.assertIsNone(client.gio)
+        self.assertEqual(client.get_default_zone(), "public")
+        self.runner.assert_called_once()
+
+    def test_gio_uses_system_bus_signatures_deadlines_and_no_autostart(self):
+        gio = Mock()
+        gio.BusType.SYSTEM = 1
+        gio.DBusCallFlags.NO_AUTO_START = 2
+        connection = gio.bus_get_sync.return_value
+        connection.call_sync.return_value.unpack.return_value = (True,)
+        glib = Mock()
+        self.client.gio, self.client.glib = gio, glib
+        self.assertTrue(self.client.query_port("public", "80", "tcp"))
+        glib.Variant.assert_called_once_with("(sss)", ("public", "80", "tcp"))
+        args = connection.call_sync.call_args.args
+        self.assertEqual(args[:4], (dbus.BUS_NAME, dbus.OBJECT_PATH, dbus.ZONE_INTERFACE, "queryPort"))
+        self.assertEqual(args[6], 2)
+        self.assertGreater(args[7], 0)
+        self.assertLessEqual(args[7], 3000)
+        self.runner.assert_not_called()
+        connection.call_sync.side_effect = RuntimeError("Operation was cancelled")
+        with self.assertRaises(dbus.FirewalldDBusError) as raised:
+            self.client.get_default_zone()
+        self.assertEqual(raised.exception.kind, "timeout")
+
+
+class StatusTests(unittest.TestCase):
+    def setUp(self):
+        self.client = Mock()
+        self.client.get_default_zone.return_value = "public"
+        self.client.get_active_zones.return_value = {"home": {"interfaces": ["eth0"], "sources": []}}
+        self.client.get_zones.return_value = ["home", "public", "unused"]
+        self.settings = {
+            "target": "default", "services": ["ssh", "https"], "ports": [["8080", "tcp"]],
+            "source-ports": [["53", "udp"]], "protocols": ["gre"], "interfaces": ["eth0"],
+            "sources": ["10.0.0.0/8"], "forward": True, "masquerade": True,
+            "icmp-block-inversion": True, "icmp-blocks": ["echo-request"],
+            "forward-ports": [["80", "tcp", "8080", "192.0.2.1"]],
+            "rich_rules": ['rule family="ipv4" source address="10.0.0.0/8" accept'],
+        }
+        self.client.get_zone_settings.return_value = self.settings
+        self.runner = Mock(side_effect=AssertionError("CLI must not run"))
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        (Path(self.directory.name) / "public.xml").write_text('<zone><service name="ssh"/></zone>')
+
+    def status(self, **kwargs):
+        return fw.read_status(binaries={"firewall_cmd": "/usr/bin/firewall-cmd"},
+                              runner=self.runner, dbus_client=self.client,
+                              firewalld_vendor_dir=self.directory.name, **kwargs)
+
+    def test_prefers_dbus_and_preserves_complete_cli_json(self):
+        result = self.status(privileged=True)
+        self.runner.assert_not_called()
+        self.assertEqual(result["ruleZones"], ["public", "home"])
+        self.assertEqual(result["zones"], ["home", "public", "unused"])
+        self.assertEqual(self.client.get_zone_settings.call_args_list, [(("public",),), (("home",),)])
+        # An independent CLI sample verifies the full JSON including rule ids and metadata.
+        zone_body = '''
+  target: default
+  icmp-block-inversion: yes
+  interfaces: eth0
+  sources: 10.0.0.0/8
+  services: ssh https
+  ports: 8080/tcp
+  protocols: gre
+  forward: yes
+  masquerade: yes
+  forward-ports:
+    port=80:proto=tcp:toport=8080:toaddr=192.0.2.1
+  source-ports: 53/udp
+  icmp-blocks: echo-request
+  rich rules:
+    rule family="ipv4" source address="10.0.0.0/8" accept
+'''
+        samples = {"--state": "running", "--get-default-zone": "public",
+                   "--get-zones": "home public unused",
+                   "--list-all-zones": "public (default)" + zone_body + "home (active)" + zone_body}
+        self.client.get_default_zone.side_effect = dbus.FirewalldDBusError("unavailable")
+        self.runner.side_effect = lambda argv, **_: fw.CommandResult(0, samples[argv[-1]])
+        self.assertEqual(result, self.status())
+
+    def test_each_dbus_failure_falls_back_without_partial_payload(self):
+        for kind in ("unavailable", "denied", "timeout", "failed"):
+            self.client.get_zone_settings.side_effect = dbus.FirewalldDBusError(kind)
+            self.runner.side_effect = lambda argv, **_: fw.CommandResult(252, "not running")
+            result = self.status()
+            self.assertFalse(result["active"])
+            self.assertTrue(result["rulesLoaded"])
+            self.assertEqual(result["rules"], [])
+            self.assertEqual(result["detail"], "")
+
+    def test_error_details_when_both_transports_fail(self):
+        self.runner.side_effect = lambda argv, **_: fw.CommandResult(1, "", "Permission denied")
+        for kind in ("unavailable", "denied", "timeout"):
+            error = dbus.FirewalldDBusError(kind)
+            self.client.get_default_zone.side_effect = error
+            result = self.status()
+            self.assertFalse(result["ok"])
+            self.assertFalse(result["rulesLoaded"])
+            self.assertEqual(result["detail"], str(error))
+            if kind == "timeout":
+                self.assertEqual(result["messageKey"], "firewall.timeout")
+
+    def test_empty_active_zones_still_reads_default(self):
+        self.client.get_active_zones.return_value = {}
+        self.assertEqual(self.status()["ruleZones"], ["public"])
+
+    def test_malformed_dbus_settings_and_zone_names_fall_back(self):
+        self.runner.side_effect = lambda argv, **_: fw.CommandResult(252, "not running")
+        for settings in (None, {"services": "ssh"}, {"ports": [["80"]]},
+                         {"services": ["ssh\nhome"]}, {"forward": "false"},
+                         {"forward-ports": ["bad"]}):
+            self.client.get_zone_settings.return_value = settings
+            self.assertFalse(self.status()["active"])
+        self.client.get_default_zone.return_value = "../bad"
+        self.assertFalse(self.status()["active"])
+
+
+if __name__ == "__main__":
+    unittest.main()
