@@ -448,7 +448,7 @@ class MaintenanceTests(DisksLayout):
 
 class InteractiveDiskTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.dict(os.environ, {}, clear=True))
+        self.enterContext(patch.dict(os.environ, {"PATH": os.environ.get("PATH", os.defpath)}, clear=True))
 
     UNIT_COMMAND = ["/usr/bin/systemd-run", "--user", "--collect", "--expand-environment=no",
                     "-p", "Type=exec"]
@@ -523,7 +523,8 @@ class InteractiveDiskTests(unittest.TestCase):
 
     def test_thispc_ipc_executes_the_launcher_without_a_capability_probe(self):
         node = shutil.which("node")
-        self.assertIsNotNone(node, "node requerido para ejecutar los métodos QML")
+        if node is None:
+            self.skipTest("node no disponible")
         script = r"""
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
