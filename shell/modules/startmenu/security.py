@@ -101,7 +101,7 @@ if __name__ == "__main__":
 '''
 
 
-def probe(*, dropin=DROPIN, roots=SESSION_ROOTS):
+def probe(*, dropin=DROPIN, roots=SESSION_ROOTS, shells=Path("/etc/shells")):
     sessions = sorted({entry.name for root in roots for entry in root.glob("*.desktop")
                        if not entry.is_symlink() and entry.is_file() and TOKEN.fullmatch(entry.name)
                        and ".." not in entry.name})
@@ -109,7 +109,21 @@ def probe(*, dropin=DROPIN, roots=SESSION_ROOTS):
         text = dropin.read_text() if not dropin.is_symlink() else ""
     except (OSError, UnicodeError):
         text = ""
-    return {"user": pwd.getpwuid(os.getuid()).pw_name, "sessions": sessions,
+    user = ""
+    reason = "security.invalid_account"
+    try:
+        account = pwd.getpwuid(os.getuid())
+        user = account.pw_name
+        if account.pw_uid >= 1000:
+            reason = "security.invalid_shell"
+            allowed_shells = {line.strip() for line in shells.read_text().splitlines()
+                              if line.strip() and not line.lstrip().startswith("#")}
+            if (account.pw_shell in allowed_shells and Path(account.pw_shell).is_absolute()
+                    and Path(account.pw_shell).name not in {"nologin", "false"}):
+                reason = ""
+    except (KeyError, OSError, UnicodeError):
+        pass
+    return {"user": user, "sessions": sessions, "canEnable": not reason, "reason": reason,
             "enabled": text.startswith(MARKER + "[Autologin]\n")}
 
 
@@ -118,6 +132,8 @@ def change(action, user, session, *, runner=None, state=None):
     state = probe() if state is None else state
     if action not in {"enable", "disable"}:
         return "security.failed"
+    if action == "enable" and not state.get("canEnable", False):
+        return state.get("reason") or "security.invalid_account"
     if action == "enable" and (user != state["user"] or not TOKEN.fullmatch(user)
                                or session not in state["sessions"] or not TOKEN.fullmatch(session)
                                or ".." in session):

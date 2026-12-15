@@ -7,7 +7,7 @@ Flickable {
     clip: true
     contentHeight: content.implicitHeight
     boundsBehavior: Flickable.StopAtBounds
-    property var securityState: ({user: "", sessions: [], enabled: false})
+    property var securityState: ({user: "", sessions: [], enabled: false, canEnable: false, reason: ""})
     property bool confirming: false
     property string message: ""
     property string selectedSession: ""
@@ -69,6 +69,17 @@ Flickable {
             font.pixelSize: Theme.bodyFontSize
             wrapMode: Text.Wrap
         }
+        Text {
+            objectName: "securityReason"
+            Layout.fillWidth: true
+            visible: !!root.securityState.reason
+            text: root.securityState.reason ? I18n.t(root.securityState.reason) : ""
+            textFormat: Text.PlainText
+            color: Theme.text
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.bodyFontSize
+            wrapMode: Text.Wrap
+        }
         Flow {
             Layout.fillWidth: true
             spacing: Theme.menuRowSpacing
@@ -87,8 +98,9 @@ Flickable {
             objectName: "securityToggle"
             label: I18n.t(root.securityState.enabled ? "security.disable" : "security.enable")
             visible: !root.confirming
-            interactive: !probe.running && !writer.running && (root.securityState.enabled || root.selectedSession !== "")
+            interactive: !probe.running && !writer.running && (root.securityState.enabled || (root.securityState.canEnable && root.selectedSession !== ""))
             onClicked: {
+                if (!interactive) return;
                 root.message = "";
                 if (root.securityState.enabled) {
                     writer.arguments = ["disable", "", ""];
@@ -111,8 +123,9 @@ Flickable {
             IconButton {
                 objectName: "securityConfirm"
                 label: I18n.t("security.confirm")
-                interactive: !writer.running
+                interactive: !probe.running && !writer.running && root.securityState.canEnable && root.selectedSession !== ""
                 onClicked: {
+                    if (!interactive) return;
                     writer.arguments = ["enable", root.securityState.user, root.selectedSession];
                     writer.running = true;
                 }
