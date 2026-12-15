@@ -11,6 +11,12 @@ ofrece las consultas de solo lectura `getServices(zone)` y
 firewalld 2.5.2 y acceso al bus de sistema sin root; las pruebas del repositorio
 simulan las respuestas y no necesitan ese sistema.
 
+Antes de cada lectura o escritura dirigida a firewalld se consulta
+`org.freedesktop.DBus.NameHasOwner`, mediante Gio o gdbus. Esta consulta no
+activa servicios. Si el nombre no tiene dueño, se devuelve el estado inactivo
+con las reglas cargadas y vacías, sin llamar siquiera a `getDefaultZone`.
+Solo la acción explícita de encendido usa `StartUnit` para iniciar el servicio.
+
 Se usa Gio/GLib cuando PyGObject está disponible. En caso contrario se busca
 `/usr/bin/gdbus` o `/bin/gdbus` y se ejecuta `gdbus call --system`, sin shell,
 con destino, objeto, interfaces y métodos fijos. Los argumentos de datos se
@@ -48,8 +54,8 @@ Las capacidades `canSetZone` y `canSetEnabled` de firewalld no dependen de pkexe
 la escritura permanente de reglas mantiene su capacidad independiente.
 
 Después de cada intento se relee el estado real sin privilegios. Para encendido
-y apagado se consulta mediante la CLI de estado, evitando que una consulta gdbus
-active de nuevo el servicio detenido. Una respuesta de systemd solo confirma
+y apagado se conserva la consulta mediante la CLI de estado. Una respuesta de
+systemd solo confirma
 que se ha encolado un trabajo: si el estado leído aún no coincide, se muestra
 un resultado incierto y el usuario puede actualizar para ver su finalización.
 Una lectura fallida tampoco confirma éxito. Las cancelaciones y denegaciones

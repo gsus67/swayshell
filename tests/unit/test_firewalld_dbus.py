@@ -40,8 +40,136 @@ class ReplyTests(unittest.TestCase):
                 dbus.parse_reply(text)
 
 
+class OwnershipTests(unittest.TestCase):
+    def client(self, transport, owner):
+        client = dbus.FirewalldClient(use_gio=False)
+        calls = []
+
+        def reply(method):
+            calls.append(method)
+            if method == "NameHasOwner":
+                return owner() if callable(owner) else owner
+            return {"getDefaultZone": "public", "getActiveZones": {},
+                    "getZones": ["public"], "getZoneSettings2": {}}.get(method)
+
+        if transport == "gio":
+            client.gio, client.glib = Mock(), Mock()
+            client.gio.DBusCallFlags.NO_AUTO_START = 1
+            client.gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION = 2
+            connection = client.gio.bus_get_sync.return_value
+            connection.call_sync.side_effect = lambda *args: SimpleNamespace(
+                unpack=lambda: (reply(args[3]),))
+        else:
+            def run(argv, **unused):
+                method = argv[argv.index("--method") + 1].rsplit(".", 1)[1]
+                value = reply(method)
+                if value is None:
+                    return fw.CommandResult(0, "()")
+                text = "true" if value is True else "false" if value is False else repr(value)
+                return fw.CommandResult(0, "(" + text + ",)")
+            client.runner = run
+        return client, calls
+
+    def setUp(self):
+        for target, name in ((dbus.os.path, "isfile"), (dbus.os, "access")):
+            patcher = patch.object(target, name, return_value=True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_stopped_service_status_never_calls_firewalld(self):
+        for transport in ("gio", "gdbus"):
+            with self.subTest(transport=transport):
+                client, calls = self.client(transport, False)
+                runner = Mock(side_effect=AssertionError("No CLI query expected"))
+                result = fw.read_status(binaries={"firewall_cmd": "/usr/bin/firewall-cmd"},
+                                        dbus_client=client, runner=runner)
+                self.assertTrue(result["ok"])
+                self.assertFalse(result["active"])
+                self.assertTrue(result["rulesLoaded"])
+                self.assertEqual(result["rules"], [])
+                self.assertEqual(calls, ["NameHasOwner"])
+                runner.assert_not_called()
+
+    def test_stopped_service_blocks_every_firewalld_method(self):
+        for transport in ("gio", "gdbus"):
+            for method, (_, signature) in dbus.METHODS.items():
+                if method in {"NameHasOwner", "StartUnit", "StopUnit"}:
+                    continue
+                with self.subTest(transport=transport, method=method):
+                    client, calls = self.client(transport, False)
+                    # Authorization must not inherit an expired read deadline.
+                    if method in dbus.WRITE_METHODS:
+                        client.deadline = 0
+                    args = tuple(0 if item == "i" else "public" for item in signature[1:-1])
+                    with self.assertRaises(dbus.FirewalldDBusError) as raised:
+                        client._call(method, *args)
+                    self.assertEqual(raised.exception.kind, "inactive")
+                    self.assertEqual(calls, ["NameHasOwner"])
+
+    def test_active_service_reads_normally_and_guards_writes(self):
+        for transport in ("gio", "gdbus"):
+            with self.subTest(transport=transport):
+                client, calls = self.client(transport, True)
+                result = fw.read_status(binaries={"firewall_cmd": "/usr/bin/firewall-cmd"},
+                                        dbus_client=client, runner=permanent_read_unavailable)
+                self.assertTrue(result["active"])
+                self.assertTrue(result["rulesLoaded"])
+                self.assertEqual(result["zone"], "public")
+                self.assertIn("getDefaultZone", calls)
+                client.deadline = 0
+                client.add_port("public", "80", "tcp")
+                self.assertEqual(calls[-2:], ["NameHasOwner", "addPort"])
+                for index, method in enumerate(calls):
+                    if method != "NameHasOwner":
+                        self.assertEqual(calls[index - 1], "NameHasOwner")
+
+    def test_systemd_start_is_allowed_without_firewalld_owner(self):
+        for transport in ("gio", "gdbus"):
+            client, calls = self.client(transport, False)
+            client.set_enabled(True)
+            self.assertEqual(calls, ["StartUnit"])
+
+    def test_owner_disappears_during_status_read(self):
+        for transport in ("gio", "gdbus"):
+            owners = iter((True, True, False))
+            client, calls = self.client(transport, lambda: next(owners))
+            runner = Mock(side_effect=AssertionError("No CLI fallback expected"))
+            result = fw.read_status(binaries={"firewall_cmd": "/usr/bin/firewall-cmd"},
+                                    dbus_client=client, runner=runner)
+            self.assertTrue(result["ok"])
+            self.assertFalse(result["active"])
+            self.assertTrue(result["rulesLoaded"])
+            self.assertEqual(result["rules"], [])
+            self.assertEqual(calls, ["NameHasOwner", "NameHasOwner", "getDefaultZone", "NameHasOwner"])
+            runner.assert_not_called()
+
+    def test_owner_probe_uses_bus_daemon_without_authorization(self):
+        for transport in ("gio", "gdbus"):
+            client, calls = self.client(transport, False)
+            if transport == "gdbus":
+                client.runner = Mock(wraps=client.runner)
+            self.assertFalse(client.has_owner())
+            self.assertEqual(calls, ["NameHasOwner"])
+            if transport == "gio":
+                args = client.gio.bus_get_sync.return_value.call_sync.call_args.args
+                self.assertEqual(args[:4], (dbus.DBUS_NAME, dbus.DBUS_PATH,
+                                           dbus.DBUS_NAME, "NameHasOwner"))
+                self.assertEqual(args[6], 1)
+                client.glib.Variant.assert_called_once_with("(s)", (dbus.BUS_NAME,))
+            else:
+                argv = client.runner.call_args.args[0]
+                self.assertEqual(argv[argv.index("--dest") + 1], dbus.DBUS_NAME)
+                self.assertEqual(argv[argv.index("--object-path") + 1], dbus.DBUS_PATH)
+                self.assertEqual(argv[argv.index("--method") + 1], dbus.DBUS_NAME + ".NameHasOwner")
+                self.assertEqual(argv[-1], repr(dbus.BUS_NAME))
+                self.assertNotIn("--interactive", argv)
+
+
 class ClientTests(unittest.TestCase):
     def setUp(self):
+        owner = patch.object(dbus.FirewalldClient, "has_owner", return_value=True)
+        owner.start()
+        self.addCleanup(owner.stop)
         self.runner = Mock(return_value=fw.CommandResult(0, "('public',)"))
         self.client = dbus.FirewalldClient(runner=self.runner, use_gio=False)
         self.path = patch.object(dbus.os.path, "isfile", return_value=True)
@@ -171,6 +299,11 @@ def permanent_read_unavailable(argv, **unused):
 
 
 class ControlTransportTests(unittest.TestCase):
+    def setUp(self):
+        owner = patch.object(dbus.FirewalldClient, "has_owner", return_value=True)
+        owner.start()
+        self.addCleanup(owner.stop)
+
     def test_gdbus_zone_and_systemd_use_fixed_targets_and_interactive_auth(self):
         runner = Mock(return_value=fw.CommandResult(0, "()"))
         client = dbus.FirewalldClient(runner=runner, use_gio=False)
@@ -409,6 +542,8 @@ class StatusTests(unittest.TestCase):
 
         def slow_bus(argv, timeout):
             nonlocal now
+            if argv[argv.index("--method") + 1] == dbus.DBUS_NAME + ".NameHasOwner":
+                return fw.CommandResult(0, "(true,)")
             calls.append((argv, timeout))
             now += 2
             return fw.CommandResult(0, replies[argv[argv.index("--method") + 1].split(".")[-1]])
@@ -444,6 +579,11 @@ class StatusTests(unittest.TestCase):
 
 
 class RuntimeTransportTests(unittest.TestCase):
+    def setUp(self):
+        owner = patch.object(dbus.FirewalldClient, "has_owner", return_value=True)
+        owner.start()
+        self.addCleanup(owner.stop)
+
     def test_runtime_methods_use_fixed_signatures_and_interactive_auth(self):
         cases = (
             ("add_port", ("public", "8000-8010", "udp"), "addPort", "(sssi)", ("public", "8000-8010", "udp", 0)),

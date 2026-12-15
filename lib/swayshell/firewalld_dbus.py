@@ -15,8 +15,11 @@ SYSTEMD_NAME = "org.freedesktop.systemd1"
 SYSTEMD_PATH = "/org/freedesktop/systemd1"
 SYSTEMD_INTERFACE = SYSTEMD_NAME + ".Manager"
 GDBUS_PATHS = ("/usr/bin/gdbus", "/bin/gdbus")
+DBUS_NAME = "org.freedesktop.DBus"
+DBUS_PATH = "/org/freedesktop/DBus"
 # Method names, interfaces and signatures are never supplied by callers.
 METHODS = {
+    "NameHasOwner": (DBUS_NAME, "(s)"),
     "getDefaultZone": (BUS_NAME, "()"),
     "setDefaultZone": (BUS_NAME, "(s)"),
     "StartUnit": (SYSTEMD_INTERFACE, "(ss)"),
@@ -43,6 +46,7 @@ class FirewalldDBusError(ValueError):
         self.kind = kind
         super().__init__({
             "unavailable": "firewalld D-Bus service is unavailable",
+            "inactive": "firewalld service is stopped",
             "denied": "Permission denied accessing firewalld over D-Bus",
             "timeout": "Timeout accessing firewalld over D-Bus",
             "failed": "Invalid or failed firewalld D-Bus operation",
@@ -147,7 +151,13 @@ class FirewalldClient:
             except (ImportError, ValueError):
                 pass
 
-    def _call(self, method, *args):
+    def has_owner(self, *, ignore_deadline=False):
+        owner = self._call("NameHasOwner", BUS_NAME, ignore_deadline=ignore_deadline)
+        if not isinstance(owner, bool):
+            raise FirewalldDBusError("failed")
+        return owner
+
+    def _call(self, method, *args, ignore_deadline=False):
         interface, signature = METHODS[method]
         writing = method in WRITE_METHODS
         systemd = method in {"StartUnit", "StopUnit"}
@@ -157,10 +167,16 @@ class FirewalldClient:
         data_args = args[:-1] if method in {"addPort", "addService"} else args
         if any(not isinstance(arg, str) or len(arg) > 128 or "\x00" in arg for arg in data_args):
             raise FirewalldDBusError("failed")
+        if method == "NameHasOwner":
+            destination, path = DBUS_NAME, DBUS_PATH
+        elif not systemd and not self.has_owner(ignore_deadline=writing):
+            raise FirewalldDBusError("inactive")
         cancellable = None
         call_timeout = 60 if writing else self.timeout
         try:
-            budget = self.deadline - time.monotonic() if self.deadline is not None and not writing else call_timeout + 1
+            budget = (self.deadline - time.monotonic()
+                      if self.deadline is not None and not writing and not ignore_deadline
+                      else call_timeout + 1)
             if budget <= 0:
                 raise FirewalldDBusError("timeout")
             timeout = min(call_timeout, budget)
