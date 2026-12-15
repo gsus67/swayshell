@@ -1043,6 +1043,19 @@ class PermanentActionTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["permanentRules"], [])
 
+    def test_permanent_action_loads_configuration_after_unprivileged_status(self):
+        before = fw.read_status(binaries=self.bins, runner=self.runner,
+                                dbus_client=self.client, firewalld_zone="home")
+        self.assertFalse(before["permanentLoaded"])
+        self.assertEqual(self.calls, [])
+
+        result = self.action("add-service", ["https", "home", "--permanent"])
+
+        self.assertTrue(result["ok"], result)
+        self.assertTrue(result["permanentLoaded"])
+        self.assertEqual(self.calls[-1], PERMANENT_READ)
+        self.assertTrue(any(rule["target"] == "https" for rule in result["permanentRules"]))
+
     def test_default_runtime_mode_never_writes_permanent_configuration(self):
         result = self.action(args=["https", "home"])
         self.assertTrue(result["ok"])

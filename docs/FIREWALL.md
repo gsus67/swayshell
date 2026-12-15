@@ -100,8 +100,10 @@ se vuelven a validar en el límite de la operación permanente. Una zona omitida
 se resuelve mediante `getDefaultZone` y también se valida.
 
 Después de cada intento se relee el estado real, incluida la zona modificada
-aunque no esté activa. Se consulta una vez `firewall-cmd --permanent
---list-all-zones` sin elevar permisos, además de la lectura runtime existente.
+aunque no esté activa. La lectura sin privilegios no consulta la configuración
+permanente. Esta solo se lee en la carga autorizada («Cargar reglas» /
+`status-auth`) o tras una acción con `--permanent`, mediante una consulta a
+`firewall-cmd --permanent --list-all-zones`, además de la lectura runtime.
 El JSON conserva `rules` como reglas runtime y añade `permanentRules` y
 `permanentLoaded`; los puertos y servicios comparables llevan indicadores
 `runtime` y `permanent`. La UI usa esta instantánea para mostrar reglas solo
