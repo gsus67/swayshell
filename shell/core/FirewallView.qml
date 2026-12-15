@@ -9,6 +9,23 @@ Item {
     signal closeRequested()
 
     property int currentTab: 0
+    property bool activityPending: false
+    onCurrentTabChanged: {
+        activityPending = currentTab >= 2;
+        loadActivity();
+    }
+
+    function loadActivity(): void {
+        if (activityPending && firewall && !firewall.busy) {
+            activityPending = false;
+            firewall.refreshActivity(currentTab);
+        }
+    }
+
+    Connections {
+        target: view.firewall
+        function onBusyChanged(): void { Qt.callLater(view.loadActivity); }
+    }
     property bool editorOpen: false
     property bool advancedOpen: false
 
@@ -328,7 +345,14 @@ Item {
                     interactive: Boolean(view.firewall && !view.firewall.busy)
                     color: Theme.surfaceGlass
                     opacity: interactive ? 1 : Theme.disabledControlOpacity
-                    onClicked: view.firewall.refresh()
+                    onClicked: {
+                        if (view.currentTab >= 2) {
+                            view.activityPending = true;
+                            view.loadActivity();
+                        } else {
+                            view.firewall.refresh();
+                        }
+                    }
                 }
                 IconButton {
                     id: closeButton
@@ -689,15 +713,74 @@ Item {
         Card {
             width: parent.width
             visible: view.currentTab >= 2
-            implicitHeight: unavailableText.implicitHeight + 2 * Theme.spacing
-            Text {
-                id: unavailableText
+            implicitHeight: activityColumn.implicitHeight + 2 * Theme.spacing
+            Column {
+                id: activityColumn
                 anchors { left: parent.left; right: parent.right; top: parent.top; margins: Theme.spacing }
-                text: I18n.t(view.currentTab === 2 ? "firewall.connections_unavailable" : "firewall.logs_unavailable")
-                textFormat: Text.PlainText
-                wrapMode: Text.WordWrap
-                color: Theme.muted
-                font { family: Theme.fontFamily; pixelSize: Theme.bodyFontSize }
+                spacing: Theme.menuRowSpacing
+                readonly property var rows: !view.firewall ? [] : view.currentTab === 2
+                    ? view.firewall.connections : view.firewall.logs
+                readonly property string messageKey: !view.firewall ? "" : view.currentTab === 2
+                    ? view.firewall.connectionsMessageKey : view.firewall.logsMessageKey
+                Text {
+                    width: parent.width
+                    text: I18n.t("firewall.activity_hint")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font { family: Theme.fontFamily; pixelSize: Theme.bodyFontSize }
+                }
+                Text {
+                    width: parent.width
+                    visible: activityColumn.messageKey !== "" || activityColumn.rows.length === 0
+                    text: I18n.t(activityColumn.messageKey || (view.firewall && view.firewall.busy
+                        ? "firewall.loading" : view.currentTab === 2 ? "firewall.connections_empty" : "firewall.logs_empty"))
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font { family: Theme.fontFamily; pixelSize: Theme.bodyFontSize }
+                }
+                Text {
+                    objectName: "firewallConnectionsTruncated"
+                    width: parent.width
+                    visible: view.currentTab === 2 && Boolean(view.firewall && view.firewall.connectionsTruncated)
+                    text: I18n.t("firewall.connections_truncated")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font { family: Theme.fontFamily; pixelSize: Theme.bodyFontSize }
+                }
+                Flickable {
+                    objectName: "firewallActivityList"
+                    width: parent.width
+                    height: Math.min(320, activityRows.implicitHeight)
+                    contentWidth: width
+                    contentHeight: activityRows.implicitHeight
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    flickableDirection: Flickable.VerticalFlick
+                    onContentHeightChanged: contentY = 0
+                    Column {
+                        id: activityRows
+                        objectName: "firewallActivityRows"
+                        width: parent.width
+                        spacing: Theme.menuRowSpacing
+                        Repeater {
+                            model: activityColumn.rows
+                            Text {
+                                required property var modelData
+                                width: activityRows.width
+                                text: view.currentTab === 2
+                                    ? [modelData.protocol, modelData.state, modelData.local, "→", modelData.peer, modelData.process].join("  ")
+                                    : modelData
+                                textFormat: Text.PlainText
+                                wrapMode: Text.WrapAnywhere
+                                color: Theme.text
+                                font { family: Theme.fontFamily; pixelSize: Theme.bodyFontSize }
+                            }
+                        }
+                    }
+                }
             }
         }
 
