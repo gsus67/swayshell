@@ -1904,7 +1904,7 @@ class ExeHandlerTests(unittest.TestCase):
             entry = self.desktop.read_text()
             self.assertIn(f'Exec={self.handler.open_command()} %f\n', entry)
             self.assertIn(f'MimeType={";".join(types)};\n', entry)
-            self.assertIn("NoDisplay=false\n", entry)
+            self.assertIn("NoDisplay=true\n", entry)
             self.assertIn("Terminal=false\n", entry)
             self.assertIn("Name=Ejecutar con Proton\n", entry)
             self.assertEqual(stat.S_IMODE(self.script.stat().st_mode), 0o755)
