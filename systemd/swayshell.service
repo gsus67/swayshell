@@ -2,7 +2,7 @@
 Description=swayshell (Quickshell)
 PartOf=sway-session.target
 After=graphical-session-pre.target swayshell-polkit.service
-Requires=swayshell-polkit.service
+Wants=swayshell-polkit.service
 StartLimitIntervalSec=30
 StartLimitBurst=5
 
