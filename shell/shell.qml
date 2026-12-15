@@ -266,6 +266,11 @@ ShellRoot {
             if (screens.length === 0)
                 return;
             const screen = screens.find(item => item.name === workspaceService.focusedOutput) || screens[0];
+            if (moduleId === "firewall") {
+                panelHost.close();
+                firewallWindow.openOn(screen);
+                return;
+            }
             if (moduleId === "thispc") {
                 panelHost.close();
                 sessionMaintenance.openComputer();
