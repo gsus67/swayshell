@@ -1302,6 +1302,8 @@
   "security.confirm": "I accept the risk: enable",
   "security.cancel": "Cancel",
   "security.invalid": "Invalid user or session. Refresh settings and select an installed session.",
+  "security.invalid_account": "Automatic login requires a regular user account (UID 1000 or higher).",
+  "security.invalid_shell": "Automatic login requires a valid login shell listed in /etc/shells; nologin and false are not allowed.",
   "security.failed": "Could not change automatic login. Check that the swayshell-polkit service is active. Authorization may have been cancelled, or the configuration is not owned by this shell. Existing files have been preserved.",
   "security.saved": "Setting saved. It applies on the next SDDM login.",
   "startmenu.disks_restore_failed": "The operation failed and restoration of /etc/fstab could not be confirmed. Check the file and its backup before restarting.",
