@@ -67,6 +67,10 @@ class ExeThumbnailTests(unittest.TestCase):
     def test_thumbnail_uses_fixed_argv_bounded_process_and_private_cache(self):
         cache = self.root / "cache"
         self.enterContext(patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache)}))
+        cache.mkdir(mode=0o700)
+        scratch = self.root / "tmp"
+        scratch.mkdir(mode=0o700)
+        self.enterContext(patch.object(exe_thumbnail.tempfile, "tempdir", str(scratch)))
         file = self.root / "a; program.exe"
         file.write_bytes(b"MZ")
         destination = cache / "thumbnail.png"
@@ -79,6 +83,9 @@ class ExeThumbnailTests(unittest.TestCase):
             self.assertNotIn(str(file), command)
             self.assertLessEqual(options["timeout"], 8)
             self.assertNotIn("shell", options)
+            work = Path(command[command.index("/input.exe") - 1]).parent
+            self.assertEqual(work.parent, scratch)
+            self.assertEqual(stat.S_IMODE(work.stat().st_mode), 0o700)
             stdout.write(png)
 
         with patch.object(exe_thumbnail.subprocess, "run", side_effect=render) as run:
@@ -86,4 +93,6 @@ class ExeThumbnailTests(unittest.TestCase):
             run.assert_called_once()
         self.assertEqual(destination.read_bytes(), png)
         self.assertEqual(stat.S_IMODE(destination.stat().st_mode), 0o600)
-        self.assertEqual(list((cache / "swayshell-exe").iterdir()), [])
+        # The work directory lives in the temporary directory, never in ~/.cache.
+        self.assertEqual(list(scratch.iterdir()), [])
+        self.assertFalse((cache / "swayshell-exe").exists())

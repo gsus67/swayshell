@@ -988,6 +988,8 @@
   "startmenu.disks_enabled": "{name} will mount at startup.",
   "startmenu.disks_disabled": "{name} will no longer mount at startup.",
   "startmenu.disks_already": "That partition already mounts at startup.",
+  "startmenu.disks_repair": "Show in file manager",
+  "startmenu.disks_repaired": "{name} will show in the file manager.",
   "startmenu.disks_not_enabled": "That partition did not mount at startup.",
   "startmenu.disks_rejected": "The partition is not valid to mount at startup.",
   "startmenu.disks_failed": "Could not update /etc/fstab.",
