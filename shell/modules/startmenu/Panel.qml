@@ -23,12 +23,15 @@ FocusScope {
     readonly property var apps: services?.taskbar?.applications ?? localApps
     readonly property var applications: apps
     readonly property alias searchField: search
-    readonly property var elevenApps: pages.apps.filter(entry => entry.id !== "thispc")
-        .map(entry => Object.assign({page: "apps"}, entry))
-    readonly property var elevenPinned: apps.pinnedIds.map(id => elevenApps.find(entry => entry.id === id)).filter(Boolean)
-    readonly property var elevenRecommended: apps.recentIds.map(id => elevenApps.find(entry => entry.id === id))
-        .filter(entry => entry && !apps.pinnedIds.includes(entry.id)).concat(
-            elevenApps.filter(entry => !apps.recentIds.includes(entry.id) && !apps.pinnedIds.includes(entry.id))).slice(0, 6)
+    // Installed applications, shared by the Applications page, "All applications" and Eleven.
+    readonly property var applicationRows: apps.entries.map(entry => ({
+        page: "apps", id: entry.id, label: entry.name, path: entry.path, aliases: [entry.generic, ...entry.keywords],
+        icon: "application", iconName: entry.icon, appIcon: true, themeFirst: true
+    }))
+    readonly property var elevenPinned: apps.pinnedIds.map(id => applicationRows.find(entry => entry.id === id)).filter(Boolean)
+    readonly property var elevenRecommended: apps.recentIds.map(id => applicationRows.find(entry => entry.id === id))
+        .filter(entry => entry && !apps.pinnedIds.includes(entry.id)).concat(applicationRows.filter(entry =>
+            !apps.recentIds.includes(entry.id) && !apps.pinnedIds.includes(entry.id))).slice(0, 6)
     onElevenLayoutChanged: Qt.callLater(() => search.forceActiveFocus())
 
     readonly property var power: services?.power
@@ -303,12 +306,10 @@ FocusScope {
         ]),
         "remove-modules": removalPicker("remove-modules", removals.modules, "module-toggle"),
         apps: [
+            item("all-apps", "startmenu.all_apps", "apps", "All applications", true),
             appItem("thispc", "startmenu.this_pc", ["thunar.desktop", "org.xfce.thunar.desktop"],
                 ["org.xfce.thunar", "thunar", "system-file-manager"], "Files This PC Este equipo", "folder"),
-            ...apps.entries.map(entry => ({
-                id: entry.id, label: entry.name, path: entry.path, aliases: [entry.generic, ...entry.keywords],
-                icon: "application", iconName: entry.icon, appIcon: true, themeFirst: true
-            }))
+            ...applicationRows
         ],
         modules: [item("groups", "startmenu.groups", "groups", "Module groups", true),
             ...(configuration.data?.modules ?? []).map(entry => ({
@@ -474,24 +475,27 @@ FocusScope {
             ...(page === "wallpaper-file" ? [Object.assign({page},
                 item("wallpaper-browse", "wallpaper.browse", "folder", "Browse files"))] : [])
         ]
+        : page === "all-apps" ? allAppsRows
         : (pages[page] ?? []).map(entry => Object.assign({page}, entry))
     readonly property bool removing: page === "remove" || page in removalParents
-    readonly property var matches: filtering && !wallpaperInput
-        ? Search.contextual(Search.search(searchIndex, "root", search.text,
+    // Installed applications and the installable catalog together; only built while its page is open.
+    readonly property var allAppsRows: page !== "all-apps" ? [] : Search.allApps(applicationRows,
+        searchIndex.filter(item => item.entry.app && !isRemovalRow(item.entry)).map(item => item.entry),
+        catalogContext(false, {
+            install: I18n.t("startmenu.app_available"), open: I18n.t("startmenu.app_installed"),
+            loading: I18n.t("startmenu.maintenance_loading"), installed: I18n.t("startmenu.app_installed")
+        }), I18n.selectedLanguage)
+    readonly property var matches: !filtering || wallpaperInput ? []
+        : page === "all-apps" ? Search.filterRows(allAppsRows, search.text, I18n.selectedLanguage)
+        : Search.contextual(Search.search(searchIndex, "root", search.text,
             entry => entry.id !== "nothing-to-remove", I18n.selectedLanguage)
             .map(entry => entry.parentLabel ? entry : Object.assign(entry, {
                 parentLabel: I18n.t("startmenu.search_root_path")
-            })), {
-                removing,
-                isRemoval: row => row.page === "remove" || row.page in removalParents,
-                state: catalogState,
-                catalogRow: catalogRowFor,
-                labels: {
-                    install: I18n.t("startmenu.install"), open: I18n.t("taskbar.open"),
-                    remove: I18n.t("startmenu.remove"), loading: I18n.t("startmenu.maintenance_loading"),
-                    installed: I18n.t("startmenu.ai_installed")
-                }
-            }) : []
+            })), catalogContext(removing, {
+                install: I18n.t("startmenu.install"), open: I18n.t("taskbar.open"),
+                remove: I18n.t("startmenu.remove"), loading: I18n.t("startmenu.maintenance_loading"),
+                installed: I18n.t("startmenu.ai_installed")
+            }))
     readonly property var visibleEntries: !filtering || wallpaperInput ? menuEntries : customEntries.concat(matches)
     readonly property string armedAction: power?.armedAction ?? ""
     readonly property bool confirming: armedAction !== ""
@@ -523,10 +527,11 @@ FocusScope {
             return I18n.t(configuration.moduleMessage);
         if (page === "appearance" || page in appearanceParents)
             return I18n.t(appearance?.messageKey || (configuration.failed ? "settings.load_failed" : ""));
-        if (page === "apps") {
+        if (page === "apps" || page === "all-apps") {
             if (apps.loading) return I18n.t("startmenu.loading");
             if (apps.failed) return I18n.t("startmenu.load_failed");
-            if (apps.entries.length === 0) return I18n.t("startmenu.empty");
+            // "All applications" still lists the catalog when nothing is installed.
+            if (page === "apps" && apps.entries.length === 0) return I18n.t("startmenu.empty");
         }
         if (page === "update" || page === "timezone" || page === "drivers" || page === "ai") {
             if (maintenance.loading) return I18n.t("startmenu.maintenance_loading");
@@ -883,6 +888,9 @@ FocusScope {
         }
         if (target === "appearance" || target in appearanceParents)
             configuration.reload();
+        // The catalog rows of "All applications" use the icons of these groups.
+        if (target === "all-apps")
+            ["messaging", "gaming", "ai", "tools"].forEach(group => requestIconGroup(group));
         if (target in wallpaperPages && wallpapers) {
             wallpapers.messageKey = "";
             if (target === "wallpapers" || target === "wallpaper-image")
@@ -910,7 +918,7 @@ FocusScope {
         if (page === "root")
             return;
         const parent = page === "groups" ? "modules" : page in defaultPages ? "defaults"
-            : page.startsWith("disk-") ? "disks"
+            : page.startsWith("disk-") ? "disks" : page === "all-apps" ? "apps"
             : appearanceParents[page] ?? wallpaperPages[page] ?? removalParents[page]
             ?? ({timezone: "update", drivers: "update",
                 "install-messaging": "install", "install-gaming": "install",
@@ -942,9 +950,24 @@ FocusScope {
         if (row.page !== "apps")
             return null;
         const bare = String(row.id).replace(/\.desktop$/, "");
-        return searchIndex.find(item => item.entry.app && item.entry.page !== "apps"
-            && !(item.entry.page === "remove" || item.entry.page in removalParents)
+        return searchIndex.find(item => item.entry.app && item.entry.page !== "apps" && !isRemovalRow(item.entry)
             && (item.entry.launchIds ?? []).some(id => id.replace(/\.desktop$/, "") === bare))?.entry ?? null;
+    }
+
+    function isRemovalRow(row) {
+        return row.page === "remove" || row.page in removalParents;
+    }
+
+    function catalogContext(removing, labels) {
+        return {removing, labels, isRemoval: isRemovalRow, state: catalogState, catalogRow: catalogRowFor};
+    }
+
+    // The uninstall row of the same catalog app. Apps without a supported uninstaller have none.
+    function removalRow(entry) {
+        if (!entry.app)
+            return null;
+        return searchIndex.find(item => item.entry.app === entry.app && !item.entry.displayOnly
+            && isRemovalRow(item.entry))?.entry ?? null;
     }
 
     function openCatalogApp(entry: var): void {
@@ -1585,7 +1608,8 @@ FocusScope {
                 clip: true
                 enabled: !panel.editingBarLayout
                 focus: true
-                cursorVisible: activeFocus && (panel.page === "root" || panel.wallpaperInput || panel.filtering || !!preeditText)
+                cursorVisible: activeFocus && (panel.page === "root" || panel.page === "all-apps" || panel.wallpaperInput
+                    || panel.filtering || !!preeditText)
                 selectByMouse: true
                 color: Theme.text
                 selectionColor: Theme.accent
@@ -1861,15 +1885,30 @@ FocusScope {
                         radius: Theme.controlRadius
                         color: row.selected ? Theme.surfaceGlass : Theme.clear
                     }
+                    readonly property bool pinnable: panel.elevenLayout && (row.entry.page === "apps" || !!row.entry.appId)
+                        && !["thispc", "all-apps"].includes(row.entry.appId ?? row.entry.id)
+                    readonly property var removal: panel.page === "all-apps" ? panel.removalRow(entry) : null
                     Menu {
                         id: applicationMenu
+                        objectName: "applicationMenu"
                         MenuItem {
+                            visible: row.pinnable
+                            height: visible ? implicitHeight : 0
                             text: apps.pinnedIds.includes(row.entry.appId ?? row.entry.id) ? I18n.t("startmenu.unpin") : I18n.t("startmenu.pin")
                             onTriggered: apps.togglePinned({id: row.entry.appId ?? row.entry.id})
                         }
+                        // The action of the Remove section: a floating terminal that asks for confirmation.
+                        MenuItem {
+                            objectName: "applicationRemove"
+                            visible: !!row.removal
+                            height: visible ? implicitHeight : 0
+                            enabled: !!row.removal && panel.interactive(row.removal)
+                            text: I18n.t("startmenu.remove")
+                            onTriggered: panel.activate(row.removal)
+                        }
                     }
                     TapHandler {
-                        enabled: panel.elevenLayout && (row.entry.page === "apps" || !!row.entry.appId) && (row.entry.appId ?? row.entry.id) !== "thispc"
+                        enabled: row.pinnable || !!row.removal
                         acceptedButtons: Qt.RightButton
                         onTapped: applicationMenu.popup()
                     }

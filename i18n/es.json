@@ -1304,6 +1304,8 @@
   "lock.auth_unavailable": "No se pudo iniciar la verificación de contraseña",
   "startmenu.pinned": "Anclados",
   "startmenu.all_apps": "Todas las aplicaciones",
+  "startmenu.app_installed": "Instalada",
+  "startmenu.app_available": "Disponible",
   "startmenu.recommended": "Recomendaciones",
   "startmenu.categories": "Categorías",
   "startmenu.pin": "Anclar a Inicio",
