@@ -227,9 +227,22 @@ Item {
             visible: panel.keyboard !== null
             elideLabel: true
             icon: Icons.glyph("keyboard")
-            label: I18n.t("display.next_layout", {layout: panel.keyboard?.active ?? ""})
+            label: I18n.t("display.next_layout_action")
             interactive: !panel.busy
             onClicked: panel.apply(["layout-next"])
+        }
+
+        Text {
+            width: parent.width
+            visible: panel.keyboard !== null
+            text: panel.keyboard?.active ?? ""
+            textFormat: Text.PlainText
+            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+            color: Theme.text
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.bodyFontSize
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
         }
 
         Text {
