@@ -260,6 +260,7 @@
   "cli.no": "no",
   "cli.none": "none",
   "clock.bar_format": "ddd MMM d · HH:mm",
+  "clock.date_line_format": "M/d/yyyy",
   "clock.day_format": "ddd MMM d",
   "clock.month_format": "MMMM yyyy",
   "clock.next_month": "Next month",

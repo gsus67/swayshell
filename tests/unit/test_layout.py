@@ -483,6 +483,7 @@ ShellRoot {
         property var services
         property bool suppressClick
         property bool vertical
+        property string barPosition: "top"
         property bool wanted: true
         signal panelRequested()
         function openPanel() {}
@@ -504,6 +505,7 @@ ShellRoot {
         sourceComponent: Item {
             id: bar
             property bool vertical: false
+            property string position: "top"
             readonly property real length: vertical ? height : width
             width: vertical ? 26 : %WIDTH%
             height: vertical ? %WIDTH% : 26

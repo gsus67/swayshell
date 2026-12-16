@@ -16,6 +16,10 @@ Item {
     property bool showText: false
     property bool vertical: false
     property string text: ""
+    // Second line of the standard button, shown together with the label.
+    property string detailText: ""
+    // Edge of the screen holding the bar: "top", "bottom", "left" or "right".
+    property string barPosition: "top"
     property string tooltip: ""
     property color contentColor: Theme.barForeground
     property bool suppressClick: false
@@ -38,6 +42,7 @@ Item {
         icon: module.icon
         label: module.showText && (!module.vertical || module.icon === "") ? module.text : ""
         elideLabel: module.vertical
+        detail: module.showText && !module.vertical ? module.detailText : ""
         contentColor: module.contentColor
         description: module.tooltip
         interactive: module.hasPanel

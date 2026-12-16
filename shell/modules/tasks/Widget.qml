@@ -10,11 +10,23 @@ BarModule {
     readonly property var entries: taskbar?.items ?? []
     readonly property int maxItems: Number.isInteger(settings["max-items"])
         ? Math.max(1, Math.min(20, settings["max-items"])) : 8
-    readonly property real slotWidth: Theme.barControlWidth(Theme.barIconInk, true, false, false)
+    readonly property int iconSize: Theme.eleven ? Math.max(12, Math.min(24, Theme.controlHeight - 8)) : 0
+    readonly property real naturalSlotWidth: Math.max(
+        Theme.barControlWidth(Theme.barIconInk, true, false, false), Theme.eleven ? iconSize + 16 : 0)
+    // A vertical bar is Theme.barHeight wide: a wider slot would clip the Eleven surface.
+    readonly property real slotWidth: Theme.eleven && vertical
+        ? Math.min(naturalSlotWidth, Theme.barHeight) : naturalSlotWidth
+    // Offset last given to the context menu.
+    readonly property var lastMenuOffset: menuState.offset
     readonly property int slots: Math.min(entries.length, maxItems)
     available: entries.length > 0
     implicitWidth: vertical ? slotWidth : slots * slotWidth
     implicitHeight: vertical ? slots * Theme.controlHeight : Theme.controlHeight
+
+    QtObject {
+        id: menuState
+        property var offset: null
+    }
 
     ContextMenu {
         id: contextMenu
@@ -22,10 +34,26 @@ BarModule {
         taskbar: widget.taskbar
     }
 
+    // Where the context menu opens, relative to its button.
+    function menuOffset(button: var): var {
+        if (!Theme.eleven) return {x: 0, y: button.height};
+        // Open away from the bar, towards the middle of the screen.
+        const gap = Theme.panelGap;
+        // The menu has no height until its list is laid out.
+        contextMenu.contentItem.forceLayout();
+        const x = barPosition === "left" ? button.width + gap
+            : barPosition === "right" ? -contextMenu.implicitWidth - gap : 0;
+        const y = barPosition === "bottom" ? -contextMenu.implicitHeight - gap
+            : barPosition === "top" ? button.height + gap : 0;
+        return {x: x, y: y};
+    }
+
     function showMenu(button: var): void {
         if (suppressClick) return;
         contextMenu.entry = button.modelData;
-        contextMenu.popup(button, 0, button.height);
+        const at = menuOffset(button);
+        menuState.offset = at;
+        contextMenu.popup(button, at.x, at.y);
     }
 
     Flickable {
@@ -64,6 +92,8 @@ BarModule {
                 width: widget.slotWidth
                 height: Theme.controlHeight
                 compact: true
+                externalSurface: Theme.eleven
+                iconSize: widget.iconSize
                 icon: Icons.glyph("application")
                 iconSource: widget.taskbar?.icon(modelData) ?? ""
                 highlighted: modelData.active ?? modelData.window?.active === true
@@ -87,12 +117,24 @@ BarModule {
                     }
                 }
                 Rectangle {
+                    objectName: "taskbarSurface"
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    z: -1
+                    radius: Theme.controlRadius
+                    visible: Theme.eleven
+                    color: button.hovered || button.activeFocus ? Theme.barHover
+                        : button.highlighted ? Theme.barSoftFill : Theme.clear
+                }
+                Rectangle {
                     objectName: "taskbarIndicator"
                     anchors.bottom: parent.bottom
+                    anchors.bottomMargin: Theme.eleven
+                        ? Math.max(1, Math.min(4, (button.height - widget.iconSize) / 2 - 3)) : 0
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: button.highlighted ? 12 : 6
-                    height: 2
-                    radius: 1
+                    width: button.highlighted ? (Theme.eleven ? 16 : 12) : 6
+                    height: Theme.eleven ? 3 : 2
+                    radius: Theme.eleven ? 1.5 : 1
                     visible: !!button.modelData.window
                     color: button.urgent ? Theme.warning : button.highlighted ? Theme.barAccent : Theme.muted
                 }

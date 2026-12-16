@@ -356,6 +356,11 @@ ShellRoot {
         for (const child of button.children[1].children) {
             if (child.objectName === name)
                 return child;
+            // The label sits in a column with the optional second line.
+            for (const line of child.children) {
+                if (line.objectName === name)
+                    return line;
+            }
         }
         return null;
     }
