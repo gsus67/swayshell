@@ -224,6 +224,8 @@ def entries(*, rows=None, fstab=FSTAB, runner=None):
 
 
 def status_key(row):
+    if row.get("repair"):
+        return "startmenu.disks_hidden_in_files"
     if row.get("enabled"):
         return "startmenu.disks_at_boot"
     if row.get("system"):
