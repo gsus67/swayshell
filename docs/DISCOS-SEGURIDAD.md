@@ -1,7 +1,10 @@
 # Discos y seguridad
 
-En Inicio → Sistema → Seguridad → Discos, cada unidad ofrece Abrir, Desmontar cuando está
-montada y activar o desactivar «Montar al arrancar». Abrir usa `udisksctl` y
+En Inicio → Sistema → Seguridad → Discos hay una fila por disco. Al abrirla
+aparecen siempre sus cuatro acciones: Abrir, Desmontar, activar o quitar
+«Montar al iniciar» y «Mostrar en el gestor de archivos». Las que no proceden
+quedan desactivadas con el motivo (por ejemplo, partición del sistema, disco sin
+montar o disco ya configurado en `/etc/fstab` fuera de swayshell). Abrir usa `udisksctl` y
 el agente de autorización de la sesión; después abre el punto de montaje
 obtenido de una nueva consulta a `lsblk`. Los errores se muestran en el panel.
 Las particiones del sistema están protegidas frente a estas acciones. El instalador
@@ -34,7 +37,7 @@ y desde `swayshellctl files`. Consulta `systemctl --user status swayshell` y
 que no aparece un error de apertura. Ejecuta `systemctl --user restart
 swayshell.service` y verifica que la ventana sigue abierta.
 
-Montar al arrancar mantiene las validaciones de UUID, sistema de archivos y
+Montar al iniciar mantiene las validaciones de UUID, sistema de archivos y
 nombre del directorio. Guarda `/etc/fstab.swayshell.bak`, verifica el archivo
 preparado con `findmnt --verify` antes de reemplazar fstab y vuelve a verificar
 el resultado. El punto de montaje se crea antes de verificar. Los fallos eliminan
@@ -42,8 +45,8 @@ el archivo preparado y el directorio creado, conservando directorios previos.
 Si falla la copia inicial, se informa del fallo sin intentar restaurar fstab.
 Si falla el montaje, restaura la copia. Solo retira entradas marcadas como propias; los sistemas Linux conservan sus permisos originales.
 Las líneas llevan `x-gvfs-show` para que gvfs muestre el disco en el gestor de
-archivos. Si una línea propia escrita antes no la tiene, Discos ofrece «Mostrar
-en el gestor de archivos», que solo añade esa opción con la misma copia,
+archivos. Si una línea propia escrita antes no la tiene, «Mostrar en el gestor
+de archivos» se activa en ese disco y solo añade esa opción con la misma copia,
 verificación y restauración, sin volver a montar.
 
 Inicio → Sistema → Seguridad → Inicio automático ofrece el inicio automático de SDDM.
