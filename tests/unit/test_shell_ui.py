@@ -109,6 +109,15 @@ class ShellSourceTests(unittest.TestCase):
         self.assertTrue((ui / "ThemedScrollBar.qml").is_file())
         self.assertIn("ThemedScrollBar 1.0 ThemedScrollBar.qml", (ui / "qmldir").read_text().splitlines())
 
+    def test_tooltip_width_measures_the_longest_line_with_a_plain_text_probe(self):
+        source = (ROOT / "shell/ui/PlainToolTip.qml").read_text(encoding="utf-8")
+        self.assertNotIn("TextMetrics", source)
+        self.assertRegex(source, r"Text \{\s+id: probe\s+visible: false\s+text: tooltip\.description"
+                                 r"\s+textFormat: Text\.PlainText\s+wrapMode: Text\.NoWrap")
+        self.assertIn("contentWidth: Math.min(probe.implicitWidth, maximumTextWidth)", source)
+        self.assertIn("wrapMode: Text.WrapAtWordBoundaryOrAnywhere", source)
+        self.assertNotIn("contentItem.implicitWidth", source)
+
     def test_real_bar_window_binds_the_flat_background_and_islands(self):
         shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
         bar = shell[shell.index("id: bar\n"):shell.index("id: leftSection\n")]

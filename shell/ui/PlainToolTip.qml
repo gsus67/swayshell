@@ -11,16 +11,19 @@ Controls.ToolTip {
     rightPadding: Theme.spacing
     topPadding: Math.max(2, Math.round(Theme.spacing / 2))
     bottomPadding: topPadding
-    contentWidth: Math.min(metrics.width, maximumTextWidth)
+    contentWidth: Math.min(probe.implicitWidth, maximumTextWidth)
     background: Rectangle {
         color: Theme.panelBackground
         radius: Theme.controlRadius
         border.width: Theme.borderWidth
         border.color: Theme.muted
     }
-    TextMetrics {
-        id: metrics
+    Text {
+        id: probe
+        visible: false
         text: tooltip.description
+        textFormat: Text.PlainText
+        wrapMode: Text.NoWrap
         font.family: Theme.fontFamily
         font.pixelSize: Theme.bodyFontSize
     }
