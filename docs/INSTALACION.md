@@ -174,7 +174,12 @@ falta preparar Flatpak o Flathub, pulsa **Actualizar** en su ventana para ver
 el catálogo. **Actualizar swayshell** requiere una copia Git del repositorio
 oficial. Primero consulta el repositorio y muestra, en el idioma configurado,
 la lista de arreglos y cambios nuevos (viñetas breves, sin hashes ni
-estadísticas de Git). Si no hay cambios, avisa con «Ya estás al día» y termina.
+estadísticas de Git). Si el repositorio tiene etiquetas `vX.Y.Z`, indica la
+versión instalada y la nueva (por ejemplo, «v0.1.57 → v0.1.60») y agrupa los
+cambios por versión, de la más reciente a la más antigua; los cambios aún sin
+versión aparecen aparte. Sin etiquetas muestra la lista sin agrupar. Muestra
+hasta 60 cambios y resume el resto con «y N más». Si no hay
+cambios, avisa con «Ya estás al día» (con la versión actual, si la conoce) y termina.
 Si los hay, pregunta «¿Actualizar ahora? [S/n]» antes de tocar nada: solo
 «s», «sí», «y», «yes» o Intro aceptan; cualquier otra respuesta o el fin de
 entrada cancelan sin modificar la copia. Al aceptar, muestra los comandos,
