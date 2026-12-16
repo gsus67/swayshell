@@ -10,6 +10,7 @@ Item {
     required property var services
     property bool suppressClick: false
     property bool vertical: false
+    property string barPosition: "top"
 
     signal panelRequested()
 
@@ -40,6 +41,7 @@ Item {
             services: host.services,
             showText: host.showsText,
             vertical: host.vertical,
+            barPosition: host.barPosition,
             hasPanel: entry.panel !== ""
         });
     }
@@ -83,6 +85,13 @@ Item {
         target: loader.item
         property: "vertical"
         value: host.vertical
+        when: host.contractValid
+    }
+
+    Binding {
+        target: loader.item
+        property: "barPosition"
+        value: host.barPosition
         when: host.contractValid
     }
 

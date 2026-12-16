@@ -64,6 +64,8 @@ Singleton {
     readonly property color barForeground: light && contrast(text, barTint) < 4.5 ? contrastingInk(barTint) : text
     readonly property color barAccent: accent
     readonly property color barHover: Qt.rgba(barForeground.r, barForeground.g, barForeground.b, 0.15 * barAlpha)
+    // Quiet fill marking the active item without taking the accent.
+    readonly property color barSoftFill: Qt.rgba(barForeground.r, barForeground.g, barForeground.b, 0.09 * barAlpha)
     readonly property string effectiveBarBackgroundMode: background?.mode === "auto"
         ? palette.barBackgroundMode || selectedTheme.barBackgroundMode || "solid"
         : background?.mode ?? "solid"

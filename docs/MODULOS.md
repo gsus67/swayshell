@@ -125,6 +125,13 @@ genérico. La rueda permite recorrer los botones que excedan `max-items`
 `Widget.qml` conserva el contrato `BarModule` y las medidas y colores de `Theme`.
 El servicio se carga únicamente al activar el módulo.
 
+El tema Eleven cambia la presentación de la barra de tareas sin añadir ni quitar
+funciones (ver [Tema `eleven`](TEMAS.md#barra-de-tareas-y-reloj)).
+
+Con Eleven, el reloj (`clock`) usa dos líneas en barras horizontales cuyos
+botones miden al menos 30 px. La segunda línea muestra la fecha numérica aunque
+`show-date` sea `false`; con `true`, el día de la semana y el mes abreviados.
+
 ## Posición y orden
 
 Cada módulo admite `section` (`left`, `center-left`, `center`, `center-right`, `right`) y `order` (entero
@@ -413,6 +420,10 @@ control de panel (28 px de alto, celda de 20 px); `true` es el control del
 tamaño de la barra descrito arriba. `BarModule` y el selector de áreas de
 trabajo usan `compact: true`; un widget que dibuje su propio botón dentro de la
 barra debe hacer lo mismo para que icono y altura sigan `bar.height`.
+Además admite `iconSize` (0, el predeterminado, usa la medida del tema),
+`detail` (segunda línea bajo la etiqueta; la letra se limita al 40 % de la
+altura de los controles de la barra) y `externalSurface` (el fondo lo pinta
+quien usa el control y la tinta sigue siendo la normal).
 
 Después de editar `config.json`, ejecuta `swayshellctl apply`: el cambio se
 publica en `resolved.json` y se aplica en caliente. Los cambios de disposición
@@ -916,6 +927,9 @@ Los únicos imports de swayshell permitidos para un módulo son `qs.core` y
 `qs.ui`. Usa `QtQuick` para sus componentes visuales. `BarModule` recibe
 `settings`, `screen` y `services`. Su widget estándar toma `icon`, `tooltip`
 (descripción accesible) y `visualState` (`active` o `warning`).
+También ofrece `barPosition` (`top`, `bottom`, `left` o `right`), útil para
+abrir menús alejándose de la barra, y `detailText`, una segunda línea que
+acompaña a `text` en barras horizontales cuando el widget muestra texto.
 Los módulos nuevos muestran solo su icono en la barra, también si dibujan
 su propio botón. La barra muestra texto en el reloj, los espacios de trabajo,
 los porcentajes de `cpu`, `memory` y `gpu`, y el porcentaje de `battery`
