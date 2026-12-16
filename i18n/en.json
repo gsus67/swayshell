@@ -126,7 +126,7 @@
   "display.mode_change": "Mode {mode} · click for the next one",
   "display.mode_keep": "Keep mode {mode}? {previous} will be restored in {seconds} s.",
   "display.mode_value": "Mode {mode}",
-  "display.next_layout": "Layout {layout} · next",
+  "display.next_layout_action": "Next layout",
   "display.no_keyboard": "No keyboard found.",
   "display.no_outputs": "No active displays.",
   "display.open": "Displays and keyboard · layout {layout} · click to open",
