@@ -61,7 +61,9 @@ ANSI_ESCAPE = re.compile(
 TECHNICAL_PREFIX = re.compile(
     r"(?:build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(?:\([^()]*\))?!?:\s*", re.IGNORECASE)
 MERGE_SUBJECT = re.compile(r"merge\s+pull\s+request\b", re.IGNORECASE)
-SUBJECT_LIMIT = 15
+SUBJECT_LIMIT = 60
+# Versions without visible subjects still cost a Git call: keep a bounded margin.
+VERSION_LIMIT = 2 * SUBJECT_LIMIT
 HEALTH_CHECK = """
 import importlib
 from pathlib import Path
@@ -228,6 +230,89 @@ def incoming_subjects(repo_args, current, latest, alternates):
     return subjects(result.stdout)
 
 
+def version_tags(preview_args, *filters):
+    """Return {tag: commit} for vX.Y.Z tags in the preview, filtered by reachability."""
+    fields = "%(refname:strip=2)%00%(objecttype)%00%(objectname)%00%(*objecttype)%00%(*objectname)"
+    output = run_git(git_args(*preview_args, "for-each-ref", f"--format={fields}", *filters,
+                              "refs/tags/v*")).stdout
+    tags = {}
+    for line in output.splitlines():
+        name, kind, oid, peeled_kind, peeled = (line.split("\0") + [""] * 5)[:5]
+        if peeled:
+            kind, oid = peeled_kind, peeled
+        # Tag names are untrusted: only plain vX.Y.Z names pointing to commits are shown.
+        if SEMVER.fullmatch(name) and kind == "commit" and OID.fullmatch(oid):
+            tags[name] = oid
+    return tags
+
+
+def semver_key(tag):
+    return tuple(map(int, SEMVER.fullmatch(tag).groups()))
+
+
+def version_label(preview_args, name):
+    """Describe a commit by its newest reachable vX.Y.Z tag, or None without tags."""
+    tags = version_tags(preview_args, f"--merged={name}")
+    if not tags:
+        return None
+    tag = max(tags, key=semver_key)
+    target = commit(preview_args, name)
+    if tags[tag] == target:
+        return tag
+    count = run_git(git_args(*preview_args, "rev-list", "--count", "--no-merges",
+                             f"{tags[tag]}..{target}", "--")).stdout.strip()
+    if not count.isdigit():
+        raise UpdateError("startmenu.shell_update_git_failed")
+    return t("startmenu.shell_update_version_ahead", version=tag, count=int(count))
+
+
+def installed_version(preview_args, name):
+    """Version label for the update window; missing tags or Git errors only hide it."""
+    try:
+        return version_label(preview_args, name)
+    except UpdateError:
+        return None
+
+
+def version_groups(preview_args, current, latest):
+    """Group incoming subjects by vX.Y.Z tag, newest first; None when there are no tags."""
+    tags = version_tags(preview_args, f"--merged={latest}", f"--no-merged={current}")
+    if not tags:
+        return None
+    ordered = sorted(tags, key=semver_key)
+    groups = []
+    # Each commit belongs to the oldest new version that contains it; the rest is unreleased.
+    ranges = [(None, latest, ordered)]
+    ranges += [(tag, tags[tag], ordered[:index]) for index, tag in reversed(list(enumerate(ordered)))]
+    shown = 0
+    for tag, tip, older in ranges[:VERSION_LIMIT + 1]:
+        if shown >= SUBJECT_LIMIT:
+            break
+        exclude = [current, *(tags[name] for name in older)]
+        output = run_git(git_args(*preview_args, "log", "--no-merges", "--format=%s", tip,
+                                  "--not", *exclude, "--")).stdout
+        if lines := subjects(output):
+            groups.append((tag, lines))
+            shown += len(lines)
+    return groups
+
+
+def print_changes(changes, groups):
+    print(t("startmenu.shell_update_changes"))
+    shown = 0
+    for tag, lines in groups or [(None, changes)]:
+        if shown >= SUBJECT_LIMIT:
+            break
+        if groups:
+            print(t("startmenu.shell_update_version_heading",
+                    version=tag or t("startmenu.shell_update_unreleased")))
+        for subject in lines[:SUBJECT_LIMIT - shown]:
+            print(f"  • {subject}")
+        shown += min(len(lines), SUBJECT_LIMIT - shown)
+    if len(changes) > shown:
+        print(t("startmenu.shell_update_more", count=len(changes) - shown))
+
+
 def show_command(args):
     print(t("startmenu.terminal_command", command=printable(shlex.join(args))))
 
@@ -378,7 +463,9 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
     repo = locate(path)
     state = checkout_state(repo)
     _, _, current = state
-    upstream = "refs/heads/main" if channel == "main" else "refs/tags/*:refs/tags/*"
+    # Development also fetches release tags (explicit refspec; --no-tags stays) to name versions.
+    upstream = (("refs/heads/main:refs/remotes/origin/main", "refs/tags/v*:refs/tags/v*") if channel == "main"
+                else ("refs/tags/*:refs/tags/*",))
     host = printable(socket.gethostname())
     print(t("startmenu.terminal_action", action=t("startmenu.update_shell")))
     print(t("startmenu.terminal_source", host=host, source=ORIGIN))
@@ -394,7 +481,7 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
             raise UpdateError("startmenu.shell_update_git_failed")
         run_git(git_args("init", "--bare", "--template=", f"--object-format={object_format}", "--", str(preview)))
         preview_args = ("--git-dir", str(preview))
-        fetch = git_args(*preview_args, *FETCH, "--", ORIGIN, upstream)
+        fetch = git_args(*preview_args, *FETCH, "--", ORIGIN, *upstream)
         show_command(fetch)
         run_git(fetch, error="startmenu.shell_update_fetch_failed")
         if channel == "stable":
@@ -408,9 +495,11 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
             latest = commit(preview_args, f"refs/tags/{tag}")
             print(t("startmenu.shell_update_release", version=tag))
         else:
-            latest = commit(preview_args, "FETCH_HEAD")
+            latest = commit(preview_args, "refs/remotes/origin/main")
         if latest == current:
-            print(t("startmenu.shell_update_current"))
+            version = installed_version(preview_args, current)
+            print(t("startmenu.shell_update_current_version", version=version) if version
+                  else t("startmenu.shell_update_current"))
             return 0
         alternates = preview / "objects"
         ancestry = run_git(git_args(*repo.args, "merge-base", "--is-ancestor", current, latest),
@@ -422,13 +511,18 @@ def update_checkout(path, *, directory, assume_yes=False, channel=None):
                 print(t("startmenu.shell_update_ahead_stable"))
                 return 0
             raise UpdateError("startmenu.shell_update_diverged")
+        # The preview holds the full history of latest, so current is there too.
+        installed, incoming = (installed_version(preview_args, name) for name in (current, latest))
+        if installed or incoming:
+            unknown = t("startmenu.shell_update_version_unknown")
+            print(t("startmenu.shell_update_versions", current=installed or unknown, latest=incoming or unknown))
         changes = incoming_subjects(repo.args, current, latest, alternates)
         if changes:
-            print(t("startmenu.shell_update_changes"))
-            for subject in changes[:SUBJECT_LIMIT]:
-                print(f"  • {subject}")
-            if len(changes) > SUBJECT_LIMIT:
-                print(t("startmenu.shell_update_more", count=len(changes) - SUBJECT_LIMIT))
+            try:
+                groups = version_groups(preview_args, current, latest)
+            except UpdateError:
+                groups = None
+            print_changes(changes, groups)
         if not assume_yes and not confirm("startmenu.shell_update_confirm"):
             print(t("startmenu.shell_update_cancelled"))
             return 1
