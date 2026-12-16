@@ -125,18 +125,26 @@ ShellRoot {
             settings: ({}); screen: ({width: 800, height: 700}); services: ({power})
         }
     }
+    property bool preferencesReady: false
+    Connections {
+        target: panel.applications
+        function onPreferencesChanged() { root.preferencesReady = true; }
+    }
     Timer {
         running: true; interval: 100; repeat: true
         property int phase: 0
         property int ticks: 0
         onTriggered: {
-            if (++ticks > 70) { console.error("ELEVEN_TIMEOUT", phase); Qt.exit(1); }
+            if (++ticks > 70) { console.error("ELEVEN_TIMEOUT", phase); Qt.exit(1); return; }
+            // keys.* spins the event loop: stop so this handler is not re-entered midway.
+            running = false;
             try {
                 if (phase === 0) {
                     root.check(!panel.elevenLayout, "Default must use original layout");
                     Theme.themeName = "eleven";
                     phase++;
-                } else if (phase === 1 && panel.elevenHome && panel.applications.entries.length) {
+                } else if (phase === 1 && panel.elevenHome && panel.applications.entries.length
+                        && root.preferencesReady && !panel.applications.loading) {
                     const loader = panel.children.find(child => child.children?.some(c => c.objectName === "elevenView"))
                         ?.children.find(child => child.objectName === "elevenView");
                     root.check(loader?.item, "Eleven view must load");
@@ -192,15 +200,117 @@ ShellRoot {
                     root.check(panel.confirming, "Shared power confirmation");
                     panel.handleKey({key: Qt.Key_Escape, isAutoRepeat: false});
                     root.check(!panel.confirming, "Escape cancels power confirmation");
-                    Theme.themeName = "cielo";
+                    const view = loader.item;
+                    panel.applications.entries = Array.from({length: 30}, (_, i) => ({
+                        id: "app" + i + ".desktop", name: "App " + i, path: "/nonexistent",
+                        generic: "Editor", keywords: [], icon: ""
+                    }));
+                    panel.applications.preferences = {pinned: panel.applications.entries.slice(0, 20).map(e => e.id),
+                        recent: ["app25.desktop"]};
+                    const names = () => view.controls().map(c => c.objectName);
+                    root.check(view.pageSize === view.columns * 3 && view.pageCount === 2, "Three pinned rows per page");
+                    root.check(names().includes("elevenPage1"), "Pager is reachable by keyboard");
+                    root.check(names().filter(n => n.startsWith("eleven-app")).length === view.pageSize + 6,
+                        "First page and six recommendations");
+                    const first = view.controls()[1];
+                    first.forceActiveFocus();
+                    root.check(first.activeFocus && view.focusedControl === first, "First pinned app takes focus");
+                    keys.keyClick(Qt.Key_PageDown);
+                    root.check(view.pinnedPage === 1, "PageDown turns the page");
+                    root.check(view.focusedControl?.objectName === "eleven-app" + view.pageSize + ".desktop"
+                        && view.focusedControl.activeFocus, "Focus follows to the new page");
+                    keys.keyClick(Qt.Key_PageUp);
+                    root.check(view.pinnedPage === 0, "PageUp goes back");
+                    const recommended = view.controls().filter(c => c.subtitle);
+                    root.check(recommended.length === 6 && recommended[0].objectName === "eleven-app25.desktop",
+                        "Recommendations carry subtitles");
+                    root.check(recommended[0].subtitle !== "Editor" && recommended[1].subtitle === "Editor",
+                        "Recent apps say so");
+                    const more = view.controls().find(c => c.objectName === "elevenMoreOptions");
+                    root.check(!names().includes("eleven-update"), "Categories start collapsed");
+                    more.forceActiveFocus();
+                    keys.keyClick(Qt.Key_Return);
+                    root.check(view.moreOpen && names().includes("eleven-update"), "More options shows categories");
+                    keys.keyClick(Qt.Key_Return);
+                    root.check(!view.moreOpen && !names().includes("eleven-update"), "More options collapses");
+
+                    panel.searchField.forceActiveFocus();
+                    keys.keyClick(Qt.Key_PageDown);
+                    root.check(view.pinnedPage === 1 && panel.searchField.activeFocus,
+                        "PageDown from search turns the page");
+                    keys.keyClick(Qt.Key_PageUp);
+                    root.check(view.pinnedPage === 0, "PageUp from search goes back");
+
+                    const control = name => view.controls().find(c => c.objectName === name);
+                    const dot = control("elevenPage1");
+                    dot.forceActiveFocus();
+                    keys.keyClick(Qt.Key_Return);
+                    root.check(view.pinnedPage === 1 && dot.Accessible.checked
+                        && !control("elevenPage0").Accessible.checked, "Page dot activates and is checked");
+                    control("elevenPage0").forceActiveFocus();
+                    keys.keyClick(Qt.Key_Return);
+                    root.check(view.pinnedPage === 0, "First dot returns");
+
+                    const press = (from, key, expected, message) => {
+                        from.forceActiveFocus();
+                        keys.keyClick(key);
+                        root.check(view.focusedControl === expected && expected.activeFocus,
+                            message + ": " + view.focusedControl?.objectName);
+                    };
+                    const tiles = () => view.controls().filter(c => c.entry && !c.subtitle && c.entry.page === "apps");
+                    const recs = view.controls().filter(c => c.subtitle);
+                    const moreButton = control("elevenMoreOptions");
+                    press(tiles()[view.pageSize - 1], Qt.Key_Down, control("elevenPage1"),
+                        "Third pinned row goes down to the dots by column");
+                    press(control("elevenPage1"), Qt.Key_Down, recs[0], "Dots go down to Recommended");
+                    press(recs[recs.length - 1], Qt.Key_Down, moreButton, "Last recommendation reaches More options");
+                    press(recs[recs.length - 2], Qt.Key_Down, moreButton, "Last row reaches More options");
+                    press(moreButton, Qt.Key_Up, recs[recs.length - 1], "Up returns to Recommended");
+                    moreButton.forceActiveFocus();
+                    keys.keyClick(Qt.Key_Return);
+                    root.check(moreButton.Accessible.checked, "More options is checked when open");
+                    const categories = view.controls().slice(view.controls().indexOf(moreButton) + 1, -2);
+                    press(moreButton, Qt.Key_Down, categories[0], "More options leads into categories");
+                    press(categories[0], Qt.Key_Up, moreButton, "First category goes up to More options");
+                    press(categories[1], Qt.Key_Up, moreButton, "Second column goes up to More options");
+                    press(categories[categories.length - 1], Qt.Key_Down, control("elevenProfile"),
+                        "Last category goes down to the footer");
+                    moreButton.forceActiveFocus();
+                    keys.keyClick(Qt.Key_Return);
+                    root.check(!moreButton.Accessible.checked, "More options is unchecked when closed");
+
+                    // One full page: no dots, so Pinned leads straight into Recommended.
+                    panel.applications.preferences = {
+                        pinned: panel.applications.entries.slice(0, view.pageSize).map(e => e.id),
+                        recent: ["app25.desktop"]};
+                    const full = tiles();
+                    const single = view.controls().filter(c => c.subtitle);
+                    press(full[view.pageSize - 1], Qt.Key_Down, single[1], "Right column enters the right column");
+                    press(full[view.pageSize - view.columns], Qt.Key_Down, single[0],
+                        "Left column enters the left column");
+
+                    moreButton.forceActiveFocus();
+                    keys.keyClick(Qt.Key_Return);
                     phase++;
                 } else if (phase === 2) {
+                    const view = root.find(panel, "elevenView").item;
+                    const scroll = view.children.find(c => c.contentY !== undefined);
+                    root.check(scroll.contentHeight > scroll.height && scroll.contentY > 0
+                        && Math.abs(scroll.contentY - (scroll.contentHeight - scroll.height)) < 1,
+                        "Opening More options scrolls to its categories");
+                    panel.applications.preferences = {pinned: ["app0.desktop"], recent: []};
+                    root.check(view.pageCount === 1 && view.pinnedPage === 0
+                        && !view.controls().some(c => c.objectName === "elevenPage0"), "One page has no pager");
+                    Theme.themeName = "cielo";
+                    phase++;
+                } else if (phase === 3) {
                     root.check(!panel.elevenLayout && !panel.elevenHome, "Theme changes restore original view");
                     root.check(panel.implicitWidth === Theme.menuWidth, "Original width restored");
                     root.check(widget.implicitWidth === originalWidget.implicitWidth, "Original widget geometry restored");
                     root.check(widget.contentColor === originalWidget.contentColor, "Original widget color restored");
                     console.log("ELEVEN_OK"); Qt.quit();
                 }
+                running = true;
             } catch (error) { console.error(error); Qt.exit(1); }
         }
     }

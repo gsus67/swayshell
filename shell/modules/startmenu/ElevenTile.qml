@@ -9,6 +9,7 @@ Button {
     required property var entry
     required property var controller
     property bool compact: false
+    property string subtitle: ""
     signal focused(var control)
     readonly property string imageSource: entry.appIcon || entry.iconName
         ? controller.applications.appIcon(entry.desktopIds ?? [], [entry.iconName ?? "", ...(entry.iconNames ?? [])],
@@ -20,7 +21,7 @@ Button {
     onActiveFocusChanged: if (activeFocus) focused(tile)
     onClicked: controller.activate(entry)
     Accessible.name: entry.label
-    Accessible.description: controller.reasonText(entry)
+    Accessible.description: controller.reasonText(entry) || subtitle
     padding: 8
     background: Rectangle {
         radius: 6
@@ -54,7 +55,8 @@ Button {
             x: tile.compact ? 44 : 0
             y: tile.compact ? 0 : 38
             width: parent.width - x
-            height: tile.compact ? parent.height : Math.max(0, parent.height - y)
+            height: !tile.compact ? Math.max(0, parent.height - y)
+                : tile.subtitle ? parent.height / 2 : parent.height
             text: Theme.plainText(tile.entry.label, Theme.menuTextLimit)
             textFormat: Text.PlainText
             color: Theme.text
@@ -65,6 +67,20 @@ Button {
             elide: Text.ElideRight
             maximumLineCount: tile.compact ? 1 : 2
             wrapMode: tile.compact ? Text.NoWrap : Text.Wrap
+        }
+        Text {
+            x: 44
+            y: parent.height / 2
+            width: parent.width - x
+            height: parent.height / 2
+            visible: tile.compact && tile.subtitle !== ""
+            text: Theme.plainText(tile.subtitle, Theme.menuTextLimit)
+            textFormat: Text.PlainText
+            color: Theme.muted
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.labelFontSize
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
         }
     }
     Menu {

@@ -1317,6 +1317,10 @@ FocusScope {
             }
             if (event.key === Qt.Key_Left || event.key === Qt.Key_Right)
                 return false;
+            if (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) {
+                elevenView.item?.showPage(elevenView.item.pinnedPage + (event.key === Qt.Key_PageUp ? -1 : 1));
+                return true;
+            }
         }
         switch (event.key) {
         case Qt.Key_Escape:
