@@ -6,6 +6,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- Inicio con el tema Eleven: Anclados muestra tres filas de iconos por página
+  (puntos, AvPág y RePág para cambiar), cada recomendación lleva un subtítulo y
+  las categorías quedan plegadas en «Más opciones». Los demás temas no cambian.
 - Al cambiar de tema, los bordes de las ventanas toman los colores nuevos al
   momento, sin recargar Sway; los `client.*` que redefinas después del bloque
   gestionado se respetan. Los iconos siguen el modo: Papirus-Dark en oscuro

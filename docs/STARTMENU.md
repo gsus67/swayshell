@@ -101,6 +101,25 @@ con sus restricciones y el menú registra un aviso en el diario.
 `swayshellctl doctor` avisa si falta el ejecutable. Cualquier otro error de
 lanzamiento se muestra en el menú.
 
+## Diseño Eleven
+
+Solo con `theme.name: "eleven"`, la primera pantalla de Inicio se organiza así:
+
+1. **Buscador**, arriba.
+2. **Anclados**: hasta tres filas de iconos por página, con el botón **Todas las
+   aplicaciones** en la cabecera. Si no caben, aparecen puntos debajo para
+   cambiar de página; con el teclado, AvPág y RePág. El clic derecho ancla o
+   desancla.
+3. **Recomendados**: las últimas aplicaciones abiertas y, hasta completar seis,
+   otras instaladas. Cada una lleva debajo «Abierta hace poco», su nombre
+   genérico o «Aplicación instalada».
+4. **Más opciones**: las categorías, plegadas hasta que se pulsa.
+5. **Pie** con el usuario, que abre Sistema, y el botón de energía.
+
+Tab y las flechas izquierda y derecha recorren los controles visibles en ese
+orden. Arriba y abajo se mueven por filas y, al salir de una sección, entran en
+la contigua.
+
 ## Apariencia
 
 - **Barra** permite elegir el estilo, el modo de transparencia y su nivel.

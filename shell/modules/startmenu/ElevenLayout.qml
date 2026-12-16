@@ -11,16 +11,34 @@ FocusScope {
     readonly property alias energyMenu: powerMenu
     readonly property int columns: Math.max(1, Math.min(6, Math.floor(width / 88)))
     readonly property int recommendationColumns: width < 300 ? 1 : 2
+    // Pinned apps fill three rows per page; the rest are a page away.
+    readonly property int pinnedRows: 3
+    readonly property int pageSize: columns * pinnedRows
+    readonly property int pageCount: Math.max(1, Math.ceil(controller.elevenPinned.length / pageSize))
+    property int pinnedPage: 0
+    property bool moreOpen: false
+    property bool revealMore: false
+    onPageCountChanged: pinnedPage = Math.min(pinnedPage, pageCount - 1)
 
-    function controls(): var {
-        const result = [allApps];
-        for (const repeater of [pinned, recommendations, categories]) {
-            for (let i = 0; i < repeater.count; i++) {
-                const control = repeater.itemAt(i);
-                if (control?.enabled) result.push(control);
-            }
+    function items(repeater): var {
+        const result = [];
+        for (let i = 0; i < repeater.count; i++) {
+            const control = repeater.itemAt(i);
+            if (control?.enabled) result.push(control);
         }
-        return result.concat([profile, powerButton]);
+        return result;
+    }
+    function controls(): var {
+        return [allApps].concat(items(pinned), pageCount > 1 ? items(pageDots) : [], items(recommendations),
+            [moreOptions], moreOpen ? items(categories) : [], [profile, powerButton]);
+    }
+    function showPage(page): void {
+        const target = Math.max(0, Math.min(pageCount - 1, page));
+        if (target === pinnedPage) return;
+        const position = focusedControl?.parent === pinnedGrid && focusedControl.activeFocus
+            ? items(pinned).indexOf(focusedControl) : -1;
+        pinnedPage = target;
+        if (position >= 0) pinned.itemAt(Math.min(position, pinned.count - 1))?.forceActiveFocus();
     }
     function focusFirst(): void { allApps.forceActiveFocus(); }
     function focusLast(): void { powerButton.forceActiveFocus(); }
@@ -37,6 +55,35 @@ FocusScope {
         if (delta < 0 && index <= 0) { controller.searchField.forceActiveFocus(); return; }
         buttons[(Math.max(-1, index) + delta + buttons.length) % buttons.length].forceActiveFocus();
     }
+    // Vertical arrows move by row inside a section and enter the neighbouring one at its edge.
+    function moveVertical(direction): void {
+        const rows = [
+            {controls: items(pinned), columns: columns},
+            {controls: pageCount > 1 ? items(pageDots) : [], columns: pageCount},
+            {controls: items(recommendations), columns: recommendationColumns},
+            {controls: moreOpen ? items(categories) : [], columns: 2},
+            {controls: [profile, powerButton], columns: 2}
+        ];
+        const current = rows.findIndex(row => row.controls.includes(focusedControl));
+        if (current < 0) { moveFocus(direction); return; }
+        const section = rows[current];
+        const index = section.controls.indexOf(focusedControl);
+        const target = index + direction * section.columns;
+        if (target >= 0 && target < section.controls.length) {
+            section.controls[target].forceActiveFocus();
+            return;
+        }
+        // Leaving Pinned downwards keeps the proportional column in the row below.
+        const below = current === 0 && direction > 0 ? rows.slice(1, 3).find(row => row.controls.length) : null;
+        if (below) {
+            const column = Math.floor((index % columns) * below.columns / columns);
+            below.controls[Math.min(column, below.controls.length - 1)].forceActiveFocus();
+            return;
+        }
+        const buttons = controls();
+        const edge = buttons.indexOf(section.controls[direction < 0 ? 0 : section.controls.length - 1]);
+        buttons[(edge + direction + buttons.length) % buttons.length].forceActiveFocus();
+    }
     Keys.onPressed: event => {
         if (powerMenu.opened) return;
         switch (event.key) {
@@ -45,13 +92,15 @@ FocusScope {
         case Qt.Key_Left: moveFocus(-1); event.accepted = true; break;
         case Qt.Key_Right: moveFocus(1); event.accepted = true; break;
         case Qt.Key_Up:
-        case Qt.Key_Down: {
-            const recommendation = focusedControl?.parent === recommendationGrid;
-            const step = focusedControl?.entry ? (focusedControl.compact ? (recommendation ? recommendationColumns : 2) : columns) : 1;
-            moveFocus(event.key === Qt.Key_Up ? -step : step);
+        case Qt.Key_Down:
+            moveVertical(event.key === Qt.Key_Up ? -1 : 1);
             event.accepted = true;
             break;
-        }
+        case Qt.Key_PageUp:
+        case Qt.Key_PageDown:
+            showPage(pinnedPage + (event.key === Qt.Key_PageUp ? -1 : 1));
+            event.accepted = true;
+            break;
         case Qt.Key_Return:
         case Qt.Key_Enter:
         case Qt.Key_Space:
@@ -69,6 +118,14 @@ FocusScope {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ThemedScrollBar {}
+        // Opening "More options" scrolls its categories into view once they have a size.
+        onContentHeightChanged: {
+            if (layout.revealMore && categoryGrid.height > 0) {
+                contentY = Math.max(0, contentHeight - height);
+                layout.revealMore = false;
+            }
+            returnToBounds();
+        }
 
         Column {
             id: sections
@@ -110,11 +167,15 @@ FocusScope {
                 }
             }
             Grid {
+                id: pinnedGrid
                 width: parent.width
+                // Every page keeps three rows so the sections below do not move.
+                height: layout.pageCount > 1 ? layout.pinnedRows * 86 : implicitHeight
                 columns: layout.columns
                 Repeater {
                     id: pinned
-                    model: layout.controller.elevenPinned
+                    model: layout.controller.elevenPinned.slice(layout.pinnedPage * layout.pageSize,
+                        (layout.pinnedPage + 1) * layout.pageSize)
                     ElevenTile {
                         required property var modelData
                         width: sections.width / layout.columns
@@ -122,6 +183,41 @@ FocusScope {
                         entry: modelData
                         controller: layout.controller
                         onFocused: control => layout.rememberFocus(control)
+                    }
+                }
+            }
+            Row {
+                anchors.horizontalCenter: parent.horizontalCenter
+                visible: layout.pageCount > 1
+                Repeater {
+                    id: pageDots
+                    model: layout.pageCount
+                    Button {
+                        id: dot
+                        required property int index
+                        objectName: "elevenPage" + index
+                        width: 24
+                        height: 24
+                        padding: 0
+                        focusPolicy: Qt.StrongFocus
+                        Accessible.name: I18n.t("startmenu.pinned_page", {page: index + 1, total: layout.pageCount})
+                        Accessible.checkable: true
+                        Accessible.checked: index === layout.pinnedPage
+                        onActiveFocusChanged: if (activeFocus) layout.rememberFocus(dot)
+                        onClicked: layout.showPage(index)
+                        contentItem: Item {
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: dot.index === layout.pinnedPage ? 16 : 8
+                                height: 8
+                                radius: 4
+                                color: dot.index === layout.pinnedPage ? Theme.accent : Theme.muted
+                            }
+                        }
+                        background: Rectangle {
+                            radius: 4; color: dot.hovered ? Theme.surfaceGlass : Theme.clear
+                            border.width: dot.activeFocus ? 1 : 0; border.color: Theme.accent
+                        }
                     }
                 }
             }
@@ -135,13 +231,26 @@ FocusScope {
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.labelFontSize
             }
-            Text {
-                text: I18n.t("startmenu.recommended")
-                textFormat: Text.PlainText
-                color: Theme.text
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.bodyFontSize
-                font.bold: true
+            Column {
+                width: parent.width
+                spacing: 2
+                Text {
+                    text: I18n.t("startmenu.recommended")
+                    textFormat: Text.PlainText
+                    color: Theme.text
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    font.bold: true
+                }
+                Text {
+                    width: parent.width
+                    text: I18n.t("startmenu.recommended_subtitle")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                }
             }
             Grid {
                 id: recommendationGrid
@@ -156,6 +265,9 @@ FocusScope {
                         height: 56
                         compact: true
                         entry: modelData
+                        subtitle: layout.controller.applications.recentIds.includes(modelData.id)
+                            ? I18n.t("startmenu.recommended_recent")
+                            : modelData.aliases?.[0] || I18n.t("startmenu.recommended_app")
                         controller: layout.controller
                         onFocused: control => layout.rememberFocus(control)
                     }
@@ -171,16 +283,38 @@ FocusScope {
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.labelFontSize
             }
-            Text {
-                text: I18n.t("startmenu.categories")
-                textFormat: Text.PlainText
-                color: Theme.text
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.bodyFontSize
-                font.bold: true
+            Button {
+                id: moreOptions
+                objectName: "elevenMoreOptions"
+                height: 32
+                focusPolicy: Qt.StrongFocus
+                Accessible.name: I18n.t("startmenu.more_options")
+                Accessible.description: I18n.t("startmenu.categories")
+                Accessible.checkable: true
+                Accessible.checked: layout.moreOpen
+                onActiveFocusChanged: if (activeFocus) layout.rememberFocus(moreOptions)
+                onClicked: {
+                    layout.revealMore = !layout.moreOpen;
+                    layout.moreOpen = !layout.moreOpen;
+                }
+                contentItem: Text {
+                    text: I18n.t("startmenu.more_options") + (layout.moreOpen ? "  ▾" : "  ›")
+                    textFormat: Text.PlainText
+                    color: Theme.text
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    font.bold: true
+                    verticalAlignment: Text.AlignVCenter
+                }
+                background: Rectangle {
+                    radius: 4; color: moreOptions.hovered ? Theme.surfaceGlass : Theme.clear
+                    border.width: moreOptions.activeFocus ? 1 : 0; border.color: Theme.accent
+                }
             }
             Grid {
+                id: categoryGrid
                 width: parent.width
+                visible: layout.moreOpen
                 columns: 2
                 Repeater {
                     id: categories
