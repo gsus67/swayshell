@@ -41,6 +41,10 @@ el resultado. El punto de montaje se crea antes de verificar. Los fallos elimina
 el archivo preparado y el directorio creado, conservando directorios previos.
 Si falla la copia inicial, se informa del fallo sin intentar restaurar fstab.
 Si falla el montaje, restaura la copia. Solo retira entradas marcadas como propias; los sistemas Linux conservan sus permisos originales.
+Las líneas llevan `x-gvfs-show` para que gvfs muestre el disco en el gestor de
+archivos. Si una línea propia escrita antes no la tiene, Discos ofrece «Mostrar
+en el gestor de archivos», que solo añade esa opción con la misma copia,
+verificación y restauración, sin volver a montar.
 
 Inicio → Sistema → Seguridad → Inicio automático ofrece el inicio automático de SDDM.
 La opción propia está desactivada por defecto y requiere seleccionar una sesión,
