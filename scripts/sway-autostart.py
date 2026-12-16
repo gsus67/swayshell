@@ -409,13 +409,31 @@ def ensure_keybindings(path):
             raise ValueError(t("autostart.regular_file")) from None
 
 
+def effective_colors(colors, before, after, source):
+    """Drop the color classes redefined after the managed block: Sway keeps the last one."""
+    marker = b"# swayshell-colors-after-here"
+    try:
+        # Earlier content stays so later includes can use its variables.
+        text = b"".join((*before, marker + b"\n", *after)).decode()
+        expanded = expand_config(text, source, None)["config"].encode()
+        after = expanded.split(marker, 1)[1].splitlines(keepends=True)
+    except (OSError, ValueError, RuntimeError):
+        # A dynamic or unreadable include still leaves the main file's own overrides.
+        pass
+    redefined = {next(config_words(line), b"").lower() for _, _, line in logical_lines(after)}
+    return [rule for rule in colors if rule.split(b" ", 1)[0] not in redefined]
+
+
 def update_client_colors(path, colors=None, *, preview=False):
-    """Refresh appearance rules in an existing managed block."""
+    """Refresh appearance rules in an existing managed block.
+
+    Return the color rules still in effect after the user's own lines, or None without a block.
+    """
     if not path.exists():
-        return
+        return None
     target = path.resolve(strict=True)
     if target.is_relative_to("/etc") or path.parent.resolve().is_relative_to("/etc"):
-        return
+        return None
     metadata = target.stat()
     if not stat.S_ISREG(metadata.st_mode):
         raise ValueError(t("autostart.regular_file"))
@@ -423,8 +441,9 @@ def update_client_colors(path, colors=None, *, preview=False):
     lines = original.splitlines(keepends=True)
     bounds = block_bounds(lines)
     if bounds is None:
-        return
+        return None
     begin, end = bounds
+    effective = effective_colors(colors, lines[:begin], lines[end + 1:], target) if colors else []
     seen = {LEGACY_FLOAT_MAINTENANCE, LEGACY_UTILITY_BORDER}
     if colors is None:
         rules = WINDOW_RULES
@@ -450,6 +469,21 @@ def update_client_colors(path, colors=None, *, preview=False):
             raise PermissionError(t("autostart.file_writable", target=target))
         if not preview:
             write_file(target, updated, metadata.st_mode & 0o777)
+    return effective
+
+
+def apply_client_colors(colors):
+    """Recolor the running session without a reload; having no usable session is not an error."""
+    swaymsg = shutil.which("swaymsg")
+    if not swaymsg or not os.environ.get("SWAYSOCK"):
+        return
+    try:
+        subprocess.run(  # noqa: S603 - fixed Sway IPC commands with validated colors
+            [swaymsg, "-q", "; ".join(rule.decode() for rule in colors)], check=False, timeout=3,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def apply_window_rules(path):
@@ -602,10 +636,15 @@ def main():
                     colors = client_colors(palette)
                     paths = (args.path,) if args.path else (config_dir.with_name("sway") / "config",
                                                             Path.home() / ".sway/config")
-                    for path in paths:
-                        update_client_colors(path, colors, preview=preview)
-                    # An explicit --path targets another setup: leave the real foot alone.
+                    results = [update_client_colors(path, colors, preview=preview) for path in paths]
+                    # An explicit --path targets another setup: leave the real session and foot alone.
                     if not preview and args.path is None:
+                        # Without a managed block the session keeps the user's own colors.
+                        managed = [result for result in results if result is not None]
+                        # A class the user redefines in any managed config is left alone.
+                        live = [rule for rule in colors if managed and all(rule in result for result in managed)]
+                        if live:
+                            apply_client_colors(live)
                         try:
                             foot_status, foot_changed = apply_foot_theme(config_dir, palette)
                         except OSError:

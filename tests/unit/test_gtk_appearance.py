@@ -19,9 +19,10 @@ class GtkAppearanceTests(unittest.TestCase):
         self.gtk = runpy.run_path(str(SCRIPT))
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         data = self.root / "data"
-        icon = data / "icons/Papirus-Dark/index.theme"
-        icon.parent.mkdir(parents=True)
-        icon.touch()
+        for theme in ("Papirus", "Papirus-Dark"):
+            icon = data / f"icons/{theme}/index.theme"
+            icon.parent.mkdir(parents=True)
+            icon.touch()
         self.enterContext(patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root), "XDG_DATA_HOME": str(data),
                                                  "XDG_DATA_DIRS": str(data), "XDG_STATE_HOME": str(self.root / "state")}))
 
@@ -85,6 +86,56 @@ class GtkAppearanceTests(unittest.TestCase):
             self.assertIn("gtk-icon-theme-name=SwayShell-Papirus-Dark-blue",
                           (self.root / f"gtk-{version}.0/settings.ini").read_text())
 
+    def colored_papirus(self):
+        for theme in ("Papirus", "Papirus-Dark"):
+            places = self.root / f"data/icons/{theme}/48x48/places"
+            places.mkdir(parents=True)
+            (places / "folder-blue.svg").write_text('<svg><path fill="#2020cc"/></svg>')
+            (places / "folder-blue-documents.svg").touch()
+
+    def test_icons_follow_the_mode_in_both_directions(self):
+        self.colored_papirus()
+        for mode, base in (("dark", "Papirus-Dark"), ("light", "Papirus"), ("dark", "Papirus-Dark")):
+            name = f"SwayShell-{base}-blue"
+            with self.subTest(mode=mode), patch("os.access", return_value=True), patch("subprocess.run") as run:
+                self.gtk["configure_gtk"](PALETTE, mode)
+                self.assertEqual(run.call_args_list[-1].args[0][-2:], ["icon-theme", name])
+                self.assertIn(f"Inherits={base}\n", (self.root / f"data/icons/{name}/index.theme").read_text())
+                for version in (3, 4):
+                    self.assertIn(f"gtk-icon-theme-name={name}\n",
+                                  (self.root / f"gtk-{version}.0/settings.ini").read_text())
+
+    def test_an_icon_theme_chosen_by_the_user_survives_both_modes(self):
+        self.colored_papirus()
+        settings = [self.root / f"gtk-{version}.0/settings.ini" for version in (3, 4)]
+        for path in settings:
+            path.parent.mkdir()
+        for chosen in ("Personal", "Papirus", "Papirus-Dark"):
+            for mode in ("light", "dark"):
+                for path in settings:
+                    path.write_text(f"[Settings]\ngtk-icon-theme-name={chosen}\n")
+                with self.subTest(chosen=chosen, mode=mode), patch("os.access", return_value=True), \
+                        patch("subprocess.run") as run:
+                    self.gtk["configure_gtk"](PALETTE, mode)
+                    self.assertNotIn("icon-theme", [call.args[0][-2] for call in run.call_args_list])
+                    for path in settings:
+                        self.assertIn(f"gtk-icon-theme-name={chosen}\n", path.read_text())
+
+    def test_plain_papirus_without_folder_colors_follows_the_mode(self):
+        # With no colored variant there is no generated name, so a plain Papirus counts as swayshell's.
+        settings = [self.root / f"gtk-{version}.0/settings.ini" for version in (3, 4)]
+        for path in settings:
+            path.parent.mkdir()
+        for chosen, mode, expected in (("Papirus-Dark", "light", "Papirus"), ("Papirus", "dark", "Papirus-Dark")):
+            for path in settings:
+                path.write_text(f"[Settings]\ngtk-icon-theme-name={chosen}\n")
+            with self.subTest(chosen=chosen, mode=mode), patch("os.access", return_value=True), \
+                    patch("subprocess.run") as run:
+                self.gtk["configure_gtk"](PALETTE, mode)
+                self.assertEqual(run.call_args_list[-1].args[0][-2:], ["icon-theme", expected])
+                for path in settings:
+                    self.assertIn(f"gtk-icon-theme-name={expected}\n", path.read_text())
+
     def test_invalid_palette_leaves_user_files_intact(self):
         with self.assertRaises(ValueError):
             self.gtk["configure_gtk"]({**PALETTE, "base": "#101010; something else"})
@@ -129,7 +180,7 @@ class GtkAppearanceTests(unittest.TestCase):
             self.gtk["configure_gtk"](light)
             self.gtk["configure_gtk"](PALETTE)
         self.assertEqual([call.args[0][-2:] for call in run.call_args_list], [
-            ["color-scheme", "default"], ["icon-theme", "Papirus-Dark"],
+            ["color-scheme", "prefer-light"], ["icon-theme", "Papirus"],
             ["color-scheme", "prefer-dark"], ["icon-theme", "Papirus-Dark"],
         ])
         self.assertEqual((self.root / "gtk-4.0/settings.ini").read_bytes().count(b"prefer-dark-theme=1"), 1)
@@ -148,7 +199,8 @@ class GtkAppearanceTests(unittest.TestCase):
         for path in settings:
             path.parent.mkdir()
             path.write_bytes(ini)
-        for mode, flag, scheme in (("dark", b"1", "prefer-dark"), ("light", b"0", "default")):
+        for mode, flag, scheme, icons in (("dark", b"1", "prefer-dark", b"Papirus-Dark"),
+                                          ("light", b"0", "prefer-light", b"Papirus")):
             with self.subTest(mode=mode), patch("os.geteuid", return_value=1000), \
                     patch("os.access", return_value=True), patch("subprocess.run") as run:
                 self.assertEqual(self.gtk["main"](["theme", json.dumps(PALETTE), mode]), 0)
@@ -160,7 +212,7 @@ class GtkAppearanceTests(unittest.TestCase):
                                      b"# user settings\r\n  [Settings]\r\ngtk-font-name=Sans 11\r\n"
                                      b"[Other]\r\ngtk-application-prefer-dark-theme=leave me\r\n[Settings]\r\n"
                                      b"gtk-application-prefer-dark-theme=" + flag + b"\r\n"
-                                     b"gtk-icon-theme-name=Papirus-Dark\r\ngtk-theme-name=Adwaita\r\n")
+                                     b"gtk-icon-theme-name=" + icons + b"\r\ngtk-theme-name=Adwaita\r\n")
                     self.assertEqual(path.with_suffix(".ini.swayshell.bak").read_bytes(), ini)
 
     def test_css_error_does_not_block_color_scheme_or_the_other_gtk_version(self):
