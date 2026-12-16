@@ -679,6 +679,7 @@ ShellRoot {
                         visible: wanted && fits
                         // Controls are a little shorter than the island: breathing room, not a slab.
                         vertical: section.vertical
+                        barPosition: section.barWindow.position
                         width: vertical ? controlsColumn.width : implicitWidth
                         height: vertical ? implicitHeight : Math.min(controlsRow.height, Theme.controlHeight)
                         anchors.verticalCenter: parent && parent === controlsRow ? parent.verticalCenter : undefined

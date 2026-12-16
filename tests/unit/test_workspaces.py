@@ -62,9 +62,9 @@ ShellRoot {
             buttons: delegates.map(button => {
                 let caption = null;
                 for (const child of button.children[1].children) {
-                    if (child.objectName === "caption") {
-                        caption = child;
-                        break;
+                    for (const line of child.children) {
+                        if (line.objectName === "caption")
+                            caption = line;
                     }
                 }
                 return {label: caption.text, ink: caption.color.toString(),

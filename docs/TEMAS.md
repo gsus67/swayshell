@@ -270,7 +270,26 @@ bajo la misma licencia del proyecto (archivo `LICENSE`); su procedencia consta e
 - Solo en Eleven y con `bar.look: "swayshell"` (el predeterminado), la letra y
   los iconos de la barra se escalan con la altura: a 48 px la letra mide 15 px y
   el dibujo del icono 20 px; a 26 px las medidas son las de los demás temas. Con
-  `catppuccin` las medidas son las mismas en todos los temas.
+  `catppuccin` las medidas son las mismas en todos los temas. La excepción son
+  los iconos de la barra de tareas y la letra del reloj de dos líneas (ver abajo).
+
+### Barra de tareas y reloj
+
+Solo con Eleven, con cualquier `bar.look`:
+
+- la [barra de tareas](MODULOS.md#barra-de-tareas-integrada) muestra iconos de
+  hasta 24 px; la ventana activa tiene un fondo suave y neutro y una pastilla de
+  16x3 px en el color de acento (de aviso si es urgente), y las demás ventanas
+  abiertas una de 6x3 px;
+- esos iconos no miden lo mismo que los demás iconos de la barra: con
+  `swayshell` son de 24 px frente a 20 con una barra de 48, y de 18 frente a 13
+  con una de 26; con `catppuccin`, de 24 frente a 31 a 48, y de 14 (igual) a 26;
+- en una barra vertical estrecha, el hueco de cada botón no supera el ancho de
+  la barra;
+- su menú contextual se abre separado 12 px del botón, alejándose de la barra;
+- el reloj muestra la hora y la fecha en dos líneas cuando la barra es
+  horizontal y sus botones miden al menos 30 px. Con `show-date` la fecha lleva
+  el día de la semana y el mes abreviados; sin él, es la fecha numérica.
 
 ### Menú y paneles flotantes
 

@@ -6,6 +6,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- Con el tema Eleven, la barra de tareas muestra iconos de hasta 24 px, un fondo
+  suave en la ventana activa y pastillas de estado, y su menú contextual se abre
+  alejándose de la barra. Con `swayshell` los iconos crecen (de 20 a 24 px con
+  una barra de 48; de 13 a 18 px con una de 26); con `catppuccin` bajan de 31 a
+  24 px a 48 y siguen en 14 px a 26. El reloj muestra hora y fecha en dos líneas
+  en barras horizontales con botones de al menos 30 px. Los demás temas no
+  cambian.
 - Inicio con el tema Eleven: Anclados muestra tres filas de iconos por página
   (puntos, AvPág y RePág para cambiar), cada recomendación lleva un subtítulo y
   las categorías quedan plegadas en «Más opciones». Los demás temas no cambian.

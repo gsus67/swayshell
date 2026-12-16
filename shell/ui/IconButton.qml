@@ -19,14 +19,25 @@ Rectangle {
     property bool compact: false
     property bool workspaceIndicator: false
     property bool workspaceOccupied: false
+    // The owner paints the background, so the ink stays the normal one.
+    property bool externalSurface: false
+    // Zero keeps the theme's icon size.
+    property int iconSize: 0
+    // Optional second line under the label.
+    property string detail: ""
+    readonly property bool accentFilled: highlighted && !flatControl && !externalSurface
+    readonly property int textSize: detail === "" ? labelFontSize
+        : Math.min(labelFontSize, Math.floor(Theme.controlHeight * 0.4))
     readonly property bool hovered: hover.hovered
     readonly property bool flatControl: compact && Theme.swayLook
     readonly property bool showWorkspaceMarker: workspaceIndicator && highlighted && flatControl && !urgent
     readonly property bool hasImage: leadingImage.status === Image.Ready
     readonly property bool hasIcon: icon !== "" || hasImage
     readonly property real iconWidth: hasImage ? leadingImage.width : glyph.implicitWidth
-    readonly property real captionWidth: iconWidth + caption.implicitWidth
-        + (iconWidth > 0 && caption.implicitWidth > 0 ? captionRow.spacing : 0)
+    readonly property real textWidth: Math.max(caption.implicitWidth,
+        detail !== "" ? detailLine.implicitWidth : 0)
+    readonly property real captionWidth: iconWidth + textWidth
+        + (iconWidth > 0 && textWidth > 0 ? captionRow.spacing : 0)
     signal clicked()
 
     implicitWidth: compact ? Theme.barControlWidth(captionWidth, hasIcon, label !== "", workspaceIndicator)
@@ -34,7 +45,7 @@ Rectangle {
     implicitHeight: compact ? Theme.controlHeight : Theme.rowHeight
     radius: Theme.controlRadius
     // The active workspace accent remains visible on a fully transparent bar.
-    color: highlighted && !flatControl
+    color: externalSurface ? Theme.clear : accentFilled
         ? (workspaceIndicator && compact ? Theme.barAccent
             : compact ? Theme.barAccentFill : Theme.controlFill(button, true))
         : hovered || activeFocus ? (compact ? Theme.barHover : Theme.controlFill(button)) : Theme.clear
@@ -63,8 +74,9 @@ Rectangle {
             objectName: "glyph"
 
             anchors.verticalCenter: parent.verticalCenter
-            slotSize: button.compact ? Theme.barIconCanvas : 20
-            inkSize: button.compact ? Theme.barIconInk : 16
+            slotSize: button.iconSize > 0 ? button.iconSize : button.compact ? Theme.barIconCanvas : 20
+            inkSize: button.iconSize > 0 ? Math.round(button.iconSize * 0.8)
+                : button.compact ? Theme.barIconInk : 16
             text: button.icon
             visible: text !== "" && !button.hasImage
             color: caption.color
@@ -74,7 +86,8 @@ Rectangle {
             id: leadingImage
 
             anchors.verticalCenter: parent.verticalCenter
-            width: button.compact ? Theme.barIconInk : Math.min(16, button.labelFontSize + 3)
+            width: button.iconSize > 0 ? button.iconSize
+                : button.compact ? Theme.barIconInk : Math.min(16, button.labelFontSize + 3)
             height: width
             sourceSize.width: Math.ceil(width)
             sourceSize.height: Math.ceil(height)
@@ -84,24 +97,39 @@ Rectangle {
             fillMode: Image.PreserveAspectFit
             visible: status === Image.Ready
         }
-        Text {
-            id: caption
-            objectName: "caption"
+        Column {
             anchors.verticalCenter: parent.verticalCenter
-            text: Theme.plainText(button.label, 80)
-            textFormat: Text.PlainText
-            width: button.elideLabel
-                ? Math.min(implicitWidth, Math.max(0, button.width - button.iconWidth - captionRow.spacing))
-                : implicitWidth
-            elide: button.elideLabel ? Text.ElideRight : Text.ElideNone
-            color: button.highlighted && !button.flatControl
-                ? (button.compact ? Theme.accentText : Theme.controlAccentText(button))
-                : button.urgent ? Theme.warning : button.contentColor
-            opacity: button.showWorkspaceMarker ? 0
-                : button.workspaceIndicator && !button.workspaceOccupied && !button.urgent ? Theme.workspaceInactiveOpacity : 1
-            font.family: button.compact ? Theme.barFontFamily : Theme.fontFamily
-            font.pixelSize: button.labelFontSize
-            font.bold: button.highlighted && !button.flatControl
+
+            Text {
+                id: caption
+                objectName: "caption"
+                anchors.right: parent.right
+                text: Theme.plainText(button.label, 80)
+                textFormat: Text.PlainText
+                width: button.elideLabel
+                    ? Math.min(implicitWidth, Math.max(0, button.width - button.iconWidth - captionRow.spacing))
+                    : implicitWidth
+                elide: button.elideLabel ? Text.ElideRight : Text.ElideNone
+                color: button.accentFilled
+                    ? (button.compact ? Theme.accentText : Theme.controlAccentText(button))
+                    : button.urgent ? Theme.warning : button.contentColor
+                opacity: button.showWorkspaceMarker ? 0
+                    : button.workspaceIndicator && !button.workspaceOccupied && !button.urgent
+                        ? Theme.workspaceInactiveOpacity : 1
+                font.family: button.compact ? Theme.barFontFamily : Theme.fontFamily
+                font.pixelSize: button.textSize
+                font.bold: button.highlighted && !button.flatControl && !button.externalSurface
+            }
+            Text {
+                id: detailLine
+                objectName: "detail"
+                anchors.right: parent.right
+                visible: button.detail !== ""
+                text: Theme.plainText(button.detail, 80)
+                textFormat: Text.PlainText
+                color: caption.color
+                font: caption.font
+            }
         }
     }
 
