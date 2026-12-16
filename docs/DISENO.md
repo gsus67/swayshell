@@ -160,25 +160,26 @@ guardar el modo y el acento desde Apariencia o con
 Los paneles desplazables muestran `ThemedScrollBar` con el acento del tema mientras el contenido desborda y reservan espacio para la barra solo cuando es visible.
 
 La instalación escribe los colores `client.*` en el bloque gestionado de la
-configuración personal de Sway. Después de cambiar la apariencia, ejecuta
-`swayshellctl apply` para refrescar ese bloque. El borde enfocado usa el
-acento y el urgente usa `critical`. Ejecuta `swaymsg reload` para leer los
-colores actualizados o para recuperar los anteriores tras desinstalar. La recarga
-activa también la regla de desenfoque para Cristal en SwayFX. En Sway estándar,
-Cristal se distingue de Transparente por su tinte más opaco.
+configuración personal de Sway. `swayshellctl apply` refresca ese bloque y
+envía los colores a la sesión abierta sin recargar, salvo los `client.*` que
+redefinas después del bloque. El borde enfocado usa el acento y el urgente usa
+`critical`. `swaymsg reload` solo hace falta para activar la regla de desenfoque
+de Cristal en SwayFX o para recuperar los colores anteriores tras desinstalar.
+En Sway estándar, Cristal se distingue de Transparente por su tinte más opaco.
 
 - `Theme` lee la paleta de fábrica y observa las paletas activas con `FileView`.
 - Al cambiar los colores efectivos o el modo claro/oscuro, Quickshell envía la paleta RGB y el modo a
   `scripts/gtk-appearance.py` en una unidad transitoria del usuario. El helper
   sustituye el bloque CSS gestionado de GTK 3 y GTK 4 de forma atómica y guarda
   la primera copia de los archivos preexistentes. También selecciona Papirus-Dark
-  en los ajustes de GTK cuando está disponible.
+  en modo oscuro o Papirus en modo claro en los ajustes de GTK, cuando están
+  disponibles.
 - El CSS gestionado solo usa las variables `@swayshell_*` y `alpha()` de ellas,
   sin colores fijos, y cubre Thunar entero: barra de ruta, botones, campos, panel
   lateral, menús, barras de desplazamiento, descripciones, pestañas, barra de
   estado y cabeceras de listas. El helper escribe `gtk-application-prefer-dark-theme`
   en los `settings.ini` de GTK 3 y 4 y usa `gsettings` para aplicar `prefer-dark`
-  o `default`. El portal de ajustes de GTK publica esta preferencia cuando está
+  o `prefer-light`. El portal de ajustes de GTK publica esta preferencia cuando está
   activo. Thunar puede requerir un reinicio para releer `settings.ini`.
 - El lector de paleta valida los colores y los ajustes de `palette.json`.
 - El resolvedor de módulos coloca las pastillas en las secciones que ya usa el arrastre.
