@@ -1561,6 +1561,26 @@ class PackageMenuTests(unittest.TestCase):
             self.assertEqual(self.helper["execute"]("battlenet", ""), 1)
             run.assert_not_called()
 
+    def test_gaming_entries_keep_their_order_and_plain_descriptions(self):
+        panel = HELPER.with_name("Panel.qml").read_text(encoding="utf-8")
+        games_block = panel[panel.index("readonly property var installGames:"):panel.index("readonly property var themeOptions:")]
+        games = [
+            "steam", "heroic", "lutris", "battlenet", "roblox",
+            "xbox-cloud-gaming", "geforce-now", "proton-ge", "corsair-hub",
+        ]
+        positions = [games_block.index(f'"{game}", "startmenu.game_') for game in games]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(games_block.count('", "startmenu.game_'), len(games))
+        self.assertIn('I18n.t("startmenu.game_" + entry.id.replace(/-/g, "_") + "_description")', games_block)
+        compatibility_block = panel[panel.index("        compatibility: ["):panel.index("        remove: [")]
+        self.assertIn('{description: I18n.t("startmenu.game_proton_ge_description")}', compatibility_block)
+        for language in ("en", "es"):
+            catalog = json.loads((HELPER.parents[3] / "i18n" / f"{language}.json").read_text(encoding="utf-8"))
+            for game in games:
+                text = catalog[f"startmenu.game_{game.replace('-', '_')}_description"]
+                # The row shows a single elided line.
+                self.assertTrue(0 < len(text) <= 37, (language, game, text))
+
     def test_battlenet_present_in_panel_and_i18n_catalogs(self):
         root = HELPER.parents[3]
         panel = HELPER.with_name("Panel.qml").read_text(encoding="utf-8")

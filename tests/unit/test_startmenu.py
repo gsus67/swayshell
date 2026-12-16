@@ -2111,31 +2111,32 @@ ShellRoot {
                 phase = 19;
             } else if (phase === 19 && host.isOpen && panel.interactive(panel.menuEntries[0])) {
                 root.require(panel.page === "gaming" && panel.menuEntries.map(entry => entry.id).join(",")
-                    === "steam,lutris,battlenet,proton-ge,corsair-hub,xbox-cloud-gaming,geforce-now,heroic,roblox",
+                    === "steam,heroic,lutris,battlenet,roblox,xbox-cloud-gaming,geforce-now,proton-ge,corsair-hub",
                     "wrong Gaming subentries");
                 const cloudGames = panel.menuEntries.filter(entry => ["xbox-cloud-gaming", "geforce-now"].includes(entry.id));
                 root.require(cloudGames.map(entry => entry.label).join("|") === "Xbox Cloud Gaming|NVIDIA GeForce NOW"
-                    && cloudGames.every(entry => entry.description === I18n.t("startmenu.cloud_gaming_compatibility")),
+                    && cloudGames.every(entry => entry.description
+                        === I18n.t("startmenu.game_" + entry.id.replace(/-/g, "_") + "_description")),
                     "Cloud games must show the compatibility note");
                 for (const name of ["gaming", "install-gaming"]) {
                     const roblox = panel.pages[name].find(entry => entry.id === "roblox");
                     root.require(roblox?.label === "Roblox (Sober)"
-                        && roblox.description === I18n.t("startmenu.roblox_warning")
+                        && roblox.description === I18n.t("startmenu.game_roblox_description")
                         && roblox.desktopIds[0] === "org.vinegarhq.Sober.desktop"
                         && roblox.iconNames[0] === "org.vinegarhq.Sober", "Roblox must show its warning and app icon");
                 }
                 const list = root.findButton(panel, "menuList", "objectName");
-                panel.setPage("gaming", 2);
+                panel.setPage("gaming", 3);
                 list.forceLayout();
                 const battlenetRow = root.findButton(panel, "battlenet", "objectName");
-                root.require(battlenetRow && !panel.interactive(panel.menuEntries[2]) && battlenetRow.opacity < 1
+                root.require(battlenetRow && !panel.interactive(panel.menuEntries[3]) && battlenetRow.opacity < 1
                     && panel.statusMessage === I18n.t("startmenu.lutris_missing"),
                     "Battle.net must stay visible, dimmed and report missing Lutris");
                 host.press(Qt.Key_Return);
                 root.require(!panel.testMaintenance.launching, "unavailable Battle.net launched a terminal");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {lutris: true});
                 list.forceLayout();
-                root.require(panel.interactive(panel.menuEntries[2])
+                root.require(panel.interactive(panel.menuEntries[3])
                     && root.findButton(panel, "battlenet", "objectName")?.opacity === 1,
                     "Battle.net must be interactive when Lutris is installed");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {lutris: false});

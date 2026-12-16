@@ -612,9 +612,18 @@ iniciar pueden necesitar que las vuelvas a abrir.
 
 ## Gaming
 
+El orden es: Steam, Epic Games (Heroic), Lutris, Battle.net, Roblox, los juegos
+en la nube (Xbox y GeForce NOW) y, al final, los complementos (Proton-GE y
+Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
+
 - **Steam** requiere Flatpak. Instala para tu usuario desde el archivo
   `.flatpakref` de [Flathub](https://flathub.org/apps/com.valvesoftware.Steam),
   sin requerir que el remoto esté configurado de antemano.
+- **Epic Games (Heroic)** abre la ventana Flatpak para instalar Heroic Games
+  Launcher (`com.heroicgameslauncher.hgl`). Epic Games carece de cliente para
+  Linux y Heroic permite acceder a su catálogo. La ventana usa el icono local
+  de Flatpak o el favicon oficial en caché cuando está disponible.
+  Añadir Flathub e instalar Heroic requieren confirmación en el terminal flotante.
 - **Lutris** se instala desde los repositorios estables verificados del gestor.
 - **Battle.net (Lutris)** ejecuta `lutris lutris:battlenet` sin `sudo` tras
   confirmar en el terminal flotante para usar el script oficial de `lutris.net`
@@ -624,7 +633,18 @@ iniciar pueden necesitar que las vuelvas a abrir.
   comprobar si Battle.net ya está instalado (Lutris no siempre crea un acceso
   directo y su nombre puede variar). Si hay un acceso directo en el sistema,
   aparece como cualquier otra aplicación instalada.
-- **Proton-GE (Steam)** está disponible en **Instalar → Compatibilidad**. El
+- **Roblox (Sober)** instala `org.vinegarhq.Sober` desde Flathub. Sober es un
+  cliente no oficial de terceros para Roblox en Linux. La entrada usa el icono
+  de la aplicación instalada, de la caché local de Flathub o el favicon oficial
+  en caché cuando está disponible.
+  El terminal flotante muestra el aviso y el comando de instalación antes de
+  pedir confirmación. Si falta Flathub, configúralo desde **Instalar**.
+- **Xbox Cloud Gaming** y **NVIDIA GeForce NOW** crean accesos de Chromium a
+  [Xbox Cloud Gaming](https://www.xbox.com/play) y [GeForce NOW](https://play.geforcenow.com).
+  El terminal flotante muestra el comando y pide confirmación antes de crear el
+  acceso local. La descripción de cada entrada avisa de que puede fallar.
+  Chromium usa sus cabeceras y su agente de usuario habituales.
+- **Proton-GE (Steam)** está en **Gaming** y en **Instalar → Compatibilidad**. El
   terminal ofrece instalar Steam y preparar Flathub si hacen falta. El
   complemento se instala en el mismo ámbito de Flatpak que Steam. El terminal
   identifica la compilación comunitaria y pide una confirmación adicional.
@@ -635,22 +655,6 @@ iniciar pueden necesitar que las vuelvas a abrir.
   acceso WebHID a la sesión local activa para dispositivos HID de Corsair
   (`1b1c`, `TAG+="uaccess"`). Al añadir el acceso, recarga las reglas y
   reevalúa los dispositivos Corsair conectados.
-- **Xbox Cloud Gaming** y **NVIDIA GeForce NOW** crean accesos de Chromium a
-  [Xbox Cloud Gaming](https://www.xbox.com/play) y [GeForce NOW](https://play.geforcenow.com).
-  El terminal flotante muestra el comando y pide confirmación antes de crear el
-  acceso local. La entrada muestra una nota sobre la compatibilidad con
-  Linux y el navegador. Chromium usa sus cabeceras y su agente de usuario habituales.
-- **Epic Games (Heroic)** abre la ventana Flatpak para instalar Heroic Games
-  Launcher (`com.heroicgameslauncher.hgl`). Epic Games carece de cliente para
-  Linux y Heroic permite acceder a su catálogo. La ventana usa el icono local
-  de Flatpak o el favicon oficial en caché cuando está disponible.
-  Añadir Flathub e instalar Heroic requieren confirmación en el terminal flotante.
-- **Roblox (Sober)** instala `org.vinegarhq.Sober` desde Flathub. Sober es un
-  cliente no oficial de terceros para Roblox en Linux. La entrada usa el icono
-  de la aplicación instalada, de la caché local de Flathub o el favicon oficial
-  en caché cuando está disponible.
-  El terminal flotante muestra el aviso y el comando de instalación antes de
-  pedir confirmación. Si falta Flathub, configúralo desde **Instalar**.
 - **Iconos en Gaming**: los iconos de los juegos siguen la resolución descrita
   en [Iconos y favicons en caché](#iconos-y-favicons-en-caché).
 - **Instalar → Compatibilidad → Abrir .exe o .msi** abre un terminal flotante.
