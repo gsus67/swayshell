@@ -37,6 +37,21 @@ También usa el nombre genérico y las palabras clave de las aplicaciones.
 El orden dentro de cada grupo da prioridad a las coincidencias
 más cercanas y resuelve los empates alfabéticamente.
 
+La búsqueda es contextual para las aplicaciones del catálogo (IA, mensajería,
+juegos y herramientas) y muestra una sola fila por aplicación:
+
+- Si no está instalada, ofrece **Instalar**.
+- Si ya está instalada, ofrece **Abrir** y no vuelve a instalarla. Las
+  aplicaciones de IA en terminal, como Claude, se abren en una terminal
+  flotante con `open-ai`; solo acepta las herramientas de la lista cerrada,
+  exige una terminal interactiva, ejecuta el binario sin shell y rechaza los
+  que no son del usuario o de root o que otros pueden modificar. Si una
+  aplicación instalada no tiene nada que abrir, la fila solo informa.
+- Si estás en **Eliminar** (o en uno de sus submenús), la búsqueda solo ofrece
+  **Eliminar** lo instalado. Una CLI sin desinstalador compatible aparece como
+  fila informativa (`startmenu.ai_remove_manual`).
+- Mientras el sistema comprueba lo instalado no se ofrece instalar ni abrir.
+
 Mueve el ratón sobre una fila o pulsa ↑ o ↓ para cambiar la selección.
 Al abrir o cambiar de página, un puntero quieto conserva la selección que
 marca el menú. Intro abre la acción disponible seleccionada y la primera

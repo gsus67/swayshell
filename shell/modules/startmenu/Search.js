@@ -61,5 +61,75 @@ function search(index, page, query, enabled = entry => !entry.disabled, locale) 
     ];
 }
 
+// Adapts global results to what the user can do with each catalog app (entries carrying `app`).
+// context: {removing, isRemoval(row), state(row) -> "installed" | "present" | "missing" | "loading",
+//           labels: {install, open, remove, loading, installed}, catalogRow(row) -> catalog row of the same app | null}.
+// Inside Remove only removal rows survive. Elsewhere one row per app offers install, open or nothing while the
+// state is unknown; its removal twin is dropped. A plain application row that belongs to a catalog app is replaced
+// by that app's row (keeping the application id in `appId` for pinning), so each app shows once. Other rows without `app` are left untouched.
+function contextual(rows, context) {
+    const seen = new Set();
+    const result = [];
+    let pending = false;
+    // The catalog row may rank before its application row (and then wins the dedupe), so the application ids are
+    // collected first and attached to whichever row of that app survives.
+    const twins = rows.map(row => !context.removing && !row.app && context.catalogRow ? context.catalogRow(row) : null);
+    const appIds = new Map();
+    rows.forEach((row, index) => {
+        if (twins[index] && !appIds.has(twins[index].app))
+            appIds.set(twins[index].app, row.id);
+    });
+    for (const [index, row] of rows.entries()) {
+        pending = pending || row.divider;
+        let next = null;
+        const twin = twins[index];
+        const base = twin ? Object.assign({}, twin, {divider: row.divider, parentLabel: row.parentLabel}) : row;
+        const entry = base.app && appIds.has(base.app) ? Object.assign({}, base, {appId: appIds.get(base.app)}) : base;
+        if (context.removing) {
+            if (context.isRemoval(row))
+                next = row.app && !row.displayOnly ? Object.assign({}, row, {catalogAction: "remove", detail: context.labels.remove}) : row;
+        } else if (!entry.app) {
+            next = row;
+        } else if (!context.isRemoval(entry)) {
+            const state = context.state(entry);
+            // "present" means installed but with nothing to open: shown, never offered again.
+            next = state === "loading" || state === "present"
+                ? Object.assign({}, entry, {catalogAction: "", displayOnly: true,
+                    detail: state === "loading" ? context.labels.loading : context.labels.installed})
+                : Object.assign({}, entry, state === "installed"
+                    ? {catalogAction: "open", detail: context.labels.open}
+                    : {catalogAction: "install", detail: context.labels.install});
+        }
+        if (next && next.app) {
+            if (seen.has(next.app))
+                next = null;
+            else
+                seen.add(next.app);
+        }
+        if (next) {
+            result.push(Object.assign({}, next, {divider: pending && result.length > 0}));
+            pending = false;
+        }
+    }
+    return result;
+}
+
+// State of a catalog app. An installed launcher always wins, even while the system probe is still loading:
+// native packages are not in the removal lists. "loading" only when there is no launcher to decide with.
+// env: {loading, ai: {id: status}, removals, launcher(entry) -> truthy when an installed .desktop matches}.
+function catalogState(entry, env) {
+    if (env.launcher(entry))
+        return "installed";
+    if (env.loading)
+        return "loading";
+    const [group, id] = String(entry.app).split(":");
+    if (group === "ai")
+        return env.ai?.[id] === "installed" ? "installed" : "missing";
+    const removals = env.removals ?? {};
+    const listed = group === "messaging" || group === "gaming" ? Boolean(removals[group]?.includes(id))
+        : group === "tools" ? Boolean(removals[id]) : false;
+    return listed ? "present" : "missing";
+}
+
 if (typeof module !== "undefined")
-    module.exports = {indexMenu, search, searchKey};
+    module.exports = {catalogState, contextual, indexMenu, search, searchKey};

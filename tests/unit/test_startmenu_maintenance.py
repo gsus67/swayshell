@@ -1197,6 +1197,122 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             catalog = json.loads((ROOT / f"i18n/{lang}.json").read_text(encoding="utf-8"))
             self.assertEqual(catalog["startmenu.ai_opencode"], "OpenCode")
 
+    def test_open_ai_runs_only_known_tools_in_a_floating_terminal(self):
+        main = self.helper["main"]
+        base = ["run-floating", "es", "open-ai"]
+        with (
+            patch.dict(main.__globals__, {"has_foot_parent": Mock(return_value=True),
+                                         "ai_open_binary": Mock(return_value="/usr/bin/claude")}),
+            patch("os.geteuid", return_value=1000),
+            patch("os.execv", side_effect=OSError) as execv,
+            patch("builtins.input", return_value=""),
+            patch("sys.stdout", new_callable=io.StringIO),
+        ):
+            for argv, tty, parent in (
+                ([*base, "desconocido"], True, True),
+                ([*base, ""], True, True),
+                ([*base, "claude; id"], True, True),
+                (["run", "es", "open-ai", "claude"], True, True),
+                (base + ["claude"], False, True),
+                (base + ["claude"], True, False),
+            ):
+                with self.subTest(argv=argv, tty=tty, parent=parent), \
+                        patch("sys.stdin.isatty", return_value=tty):
+                    main.__globals__["has_foot_parent"].return_value = parent
+                    self.assertEqual(main(argv), 2)
+                    execv.assert_not_called()
+
+            main.__globals__["has_foot_parent"].return_value = True
+            with patch("sys.stdin.isatty", return_value=True):
+                self.assertEqual(main([*base, "claude"]), 1)
+            execv.assert_called_once_with("/usr/bin/claude", ["/usr/bin/claude"])
+
+    def test_open_ai_starts_the_verified_binary_without_a_shell(self):
+        execute = self.helper["execute_ai_open"]
+        with patch.dict(execute.__globals__, {"ai_open_binary": Mock(return_value="/usr/bin/claude")}), \
+                patch("os.execv") as execv, patch("subprocess.run") as process:
+            execute("claude")
+        execv.assert_called_once_with("/usr/bin/claude", ["/usr/bin/claude"])
+        process.assert_not_called()
+        self.assertEqual(execute("otro"), 2)
+
+        with patch.dict(execute.__globals__, {"ai_open_binary": Mock(return_value=None),
+                                             "ai_status": Mock(return_value="")}), \
+                self.helper["using_language"]("es"), patch("os.execv") as execv, \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
+            self.assertEqual(execute("claude"), 1)
+        execv.assert_not_called()
+        self.assertIn("Claude", output.getvalue())
+
+    def test_open_ai_binary_rejects_unsafe_files(self):
+        locate = self.helper["ai_open_binary"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            safe = root / "claude"
+            safe.write_text("#!/bin/sh\n")
+            safe.chmod(0o755)
+            with patch("shutil.which", return_value=str(safe)), patch("pathlib.Path.home", return_value=root / "x"):
+                self.assertEqual(locate("claude"), str(safe))
+                self.assertIsNone(locate("desconocido"))
+                for mode in (0o775, 0o757):
+                    safe.chmod(mode)
+                    self.assertIsNone(locate("claude"), oct(mode))
+                safe.chmod(0o755)
+                root.chmod(0o770)
+                self.assertIsNone(locate("claude"))
+                root.chmod(0o700)
+                with patch("os.geteuid", return_value=os.geteuid() + 1):
+                    self.assertIsNone(locate("claude"))
+                safe.chmod(0o644)
+                self.assertIsNone(locate("claude"))
+            directory = root / "bin"
+            directory.mkdir(mode=0o755)
+            with patch("shutil.which", return_value=str(directory)), \
+                    patch("pathlib.Path.home", return_value=root / "x"):
+                self.assertIsNone(locate("claude"))
+            with patch("shutil.which", return_value="claude"), patch("pathlib.Path.home", return_value=root / "x"):
+                self.assertIsNone(locate("claude"))
+            with patch("shutil.which", return_value=None), patch("pathlib.Path.home", return_value=root / "x"):
+                self.assertIsNone(locate("claude"))
+
+    def test_open_ai_names_a_group_writable_folder_instead_of_a_generic_error(self):
+        check = self.helper["ai_open_check"]
+        execute = self.helper["execute_ai_open"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            binary = root / "claude"
+            binary.write_text("#!/bin/sh\n")
+            binary.chmod(0o755)
+            root.chmod(0o775)
+            try:
+                with patch("shutil.which", return_value=str(binary)), patch("pathlib.Path.home", return_value=root / "x"):
+                    self.assertEqual(check("claude"), (None, str(root)))
+                    self.assertEqual(check("desconocido"), (None, None))
+                    self.assertIsNone(self.helper["ai_open_binary"]("claude"))
+                    with patch.dict(execute.__globals__, {"ai_status": Mock(return_value="installed")}), \
+                            self.helper["using_language"]("es"), patch("os.execv") as execv, \
+                            patch("sys.stdout", new_callable=io.StringIO) as output:
+                        self.assertEqual(execute("claude"), 1)
+                    execv.assert_not_called()
+                    self.assertIn(str(root), output.getvalue())
+                    self.assertIn("chmod go-w", output.getvalue())
+                    root.chmod(0o755)
+                    self.assertEqual(check("claude"), (str(binary), None))
+                    binary.chmod(0o775)
+                    self.assertEqual(check("claude"), (None, None))
+            finally:
+                root.chmod(0o755)
+
+    def test_ai_open_and_manual_removal_strings_exist_in_both_languages(self):
+        for lang in ("es", "en"):
+            catalog = json.loads((ROOT / f"i18n/{lang}.json").read_text(encoding="utf-8"))
+            for key in ("startmenu.ai_remove_manual", "taskbar.open", "startmenu.ai_installed",
+                        "startmenu.ai_open_unsafe_folder"):
+                self.assertTrue(catalog[key], key)
+        self.assertEqual(self.helper["ACTIONS"]["open-ai"], "startmenu.ai")
+        terminal = (ROOT / "shell/core/ThemedTerminal.js").read_text(encoding="utf-8")
+        self.assertIn('"open-ai": ["taskbar.open", "startmenu.ai"]', terminal)
+
     def test_ai_downloads_official_scripts_to_private_file_and_runs_after_confirmation(self):
         execute = self.helper["execute_ai"]
         urls = {

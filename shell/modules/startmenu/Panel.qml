@@ -137,10 +137,10 @@ FocusScope {
     }, {})
     readonly property var messagingApps: [
         messagingApp("telegram", "org.telegram.desktop", ["telegram-desktop.desktop", "telegramdesktop.desktop"], ["telegram"]),
-        messagingApp("signal", "org.signal.Signal", ["signal-desktop.desktop"], ["signal-desktop"]),
+        messagingApp("signal", "org.signal.Signal", ["signal-desktop.desktop", "signal.desktop"], ["signal-desktop"]),
         messagingApp("element", "im.riot.Riot", ["element-desktop.desktop"], ["element-desktop"]),
-        appItem("whatsapp", "startmenu.messaging_whatsapp", [maintenanceData.whatsapp_id],
-            ["whatsapp", webIcon("whatsapp")], "WhatsApp", "whatsapp")
+        catalogEntry("messaging", appItem("whatsapp", "startmenu.messaging_whatsapp", [maintenanceData.whatsapp_id],
+            ["whatsapp", webIcon("whatsapp")], "WhatsApp", "whatsapp"))
     ]
     readonly property bool nativeInstaller: Boolean(maintenanceData.native_installer)
     readonly property var installGames: [
@@ -151,17 +151,19 @@ FocusScope {
         appItem("battlenet", "startmenu.game_battlenet", ["net.lutris.battlenet.desktop"],
             ["battlenet", webIcon("battlenet")], "Battle.net Blizzard Lutris"),
         item("proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE Flathub Steam"),
-        appItem("corsair-hub", "startmenu.game_corsair_hub", [],
+        appItem("corsair-hub", "startmenu.game_corsair_hub", [maintenanceData.corsair_hub_id],
             [webIcon("corsair-hub")], "Corsair WebHID", "gamepad"),
         cloudGame("xbox-cloud-gaming", "startmenu.game_xbox_cloud_gaming"),
         cloudGame("geforce-now", "startmenu.game_geforce_now"),
-        appItem("heroic", "startmenu.game_heroic", maintenanceData.heroic ? [maintenanceData.heroic.id + ".desktop"] : [],
+        appItem("heroic", "startmenu.game_heroic",
+            [...(maintenanceData.heroic ? [maintenanceData.heroic.id + ".desktop"] : []), "heroic.desktop"],
             [maintenanceData.heroic?.id ?? "", maintenanceData.heroic?.icon ?? "", webIcon("heroic")],
             "Epic Games Heroic Flatpak"),
         Object.assign(appItem("roblox", "startmenu.game_roblox", maintenanceData.roblox ? [maintenanceData.roblox.id + ".desktop"] : [],
             [maintenanceData.roblox?.id ?? "", maintenanceData.roblox?.icon ?? "", webIcon("roblox")], "Roblox Sober Flatpak"),
             {description: I18n.t("startmenu.roblox_warning")})
-    ]
+    ].map(entry => ["steam", "lutris", "heroic", "roblox", "corsair-hub", "xbox-cloud-gaming", "geforce-now"].includes(entry.id)
+        ? catalogEntry("gaming", entry) : entry)
     readonly property var themeOptions: {
         const list = configuration.data && Array.isArray(configuration.data.themes) ? configuration.data.themes : [];
         return list.length > 0 ? list : [Theme.selectedThemeName || "retro-terminal"];
@@ -282,7 +284,7 @@ FocusScope {
                 item("remove-umu-launcher", "startmenu.game_umu_launcher", "umu-launcher", "umu-launcher")
             ] : [])
         ]),
-        "remove-ai": removalEntries((removals.ai ?? []).map(aiEntry)),
+        "remove-ai": removalEntries([...(removals.ai ?? []).map(aiEntry), ...aiManualRemovals()]),
         "remove-development": removalEntries([
             ...(removals.mise ? [
                 appItem("remove-mise", "startmenu.mise", [], [webIcon("install-mise")], "mise", "package")
@@ -476,11 +478,23 @@ FocusScope {
                 item("wallpaper-browse", "wallpaper.browse", "folder", "Browse files"))] : [])
         ]
         : (pages[page] ?? []).map(entry => Object.assign({page}, entry))
+    readonly property bool removing: page === "remove" || page in removalParents
     readonly property var matches: filtering && !wallpaperInput
-        ? Search.search(searchIndex, "root", search.text, entry => entry.id !== "nothing-to-remove", I18n.selectedLanguage)
+        ? Search.contextual(Search.search(searchIndex, "root", search.text,
+            entry => entry.id !== "nothing-to-remove", I18n.selectedLanguage)
             .map(entry => entry.parentLabel ? entry : Object.assign(entry, {
                 parentLabel: I18n.t("startmenu.search_root_path")
-            })) : []
+            })), {
+                removing,
+                isRemoval: row => row.page === "remove" || row.page in removalParents,
+                state: catalogState,
+                catalogRow: catalogRowFor,
+                labels: {
+                    install: I18n.t("startmenu.install"), open: I18n.t("taskbar.open"),
+                    remove: I18n.t("startmenu.remove"), loading: I18n.t("startmenu.maintenance_loading"),
+                    installed: I18n.t("startmenu.ai_installed")
+                }
+            }) : []
     readonly property var visibleEntries: !filtering || wallpaperInput ? menuEntries : customEntries.concat(matches)
     readonly property string armedAction: power?.armedAction ?? ""
     readonly property bool confirming: armedAction !== ""
@@ -531,6 +545,8 @@ FocusScope {
         }
         if (page in defaultPages && defaultsRunner.running)
             return I18n.t("settings.working");
+        if (filtering && removing && maintenance.loading && visibleEntries.length === 0)
+            return I18n.t("startmenu.maintenance_loading");
         return visibleEntries.length === 0 ? I18n.t("startmenu.no_results") : "";
     }
     property string page: "root"
@@ -586,31 +602,32 @@ FocusScope {
         const web = iconNames.find(candidate => candidate?.source);
         const names = iconNames.map(candidate => typeof candidate === "string" ? candidate : candidate?.source ?? "");
         return Object.assign(item(id, key, fallbackGlyph, english), {
-            appIcon: true, desktopIds: web ? [] : ids,
+            appIcon: true, desktopIds: web ? [] : ids, launchIds: ids.filter(Boolean),
             iconNames: web ? [web.source, ...names.filter(name => name !== web.source)] : names,
             webIcon: web
         });
     }
 
     function bitwardenEntry(id: string): var {
-        return appItem(id, "startmenu.bitwarden",
-            maintenanceData.bitwarden ? [maintenanceData.bitwarden.id + ".desktop"] : [],
+        return catalogEntry("tools", appItem(id, "startmenu.bitwarden",
+            [...(maintenanceData.bitwarden ? [maintenanceData.bitwarden.id + ".desktop"] : []), "bitwarden.desktop"],
             [maintenanceData.bitwarden?.id ?? "", maintenanceData.bitwarden?.icon ?? "", webIcon("bitwarden")],
-            "Bitwarden Passwords Password Manager Contraseñas");
+            "Bitwarden Passwords Password Manager Contraseñas"), "bitwarden");
     }
 
     function rustdeskEntry(id: string): var {
-        return appItem(id, "startmenu.rustdesk",
-            maintenanceData.rustdesk ? [maintenanceData.rustdesk.id + ".desktop"] : [],
+        return catalogEntry("tools", appItem(id, "startmenu.rustdesk",
+            [...(maintenanceData.rustdesk ? [maintenanceData.rustdesk.id + ".desktop"] : []), "rustdesk.desktop"],
             [maintenanceData.rustdesk?.id ?? "", maintenanceData.rustdesk?.icon ?? "", webIcon("rustdesk")],
-            "RustDesk Remote Desktop Escritorio remoto Control remoto");
+            "RustDesk Remote Desktop Escritorio remoto Control remoto"), "rustdesk");
     }
 
     function localsendEntry(id: string): var {
-        return appItem(id, "startmenu.localsend",
-            maintenanceData.localsend ? [maintenanceData.localsend.id + ".desktop"] : [],
+        return catalogEntry("tools", appItem(id, "startmenu.localsend",
+            [...(maintenanceData.localsend ? [maintenanceData.localsend.id + ".desktop"] : []),
+                "localsend.desktop", "localsend_app.desktop"],
             [maintenanceData.localsend?.id ?? "", maintenanceData.localsend?.icon ?? "", webIcon("localsend")],
-            "LocalSend Share Transfer LAN Flatpak");
+            "LocalSend Share Transfer LAN Flatpak"), "localsend");
     }
 
     function removalEntries(entries: var): var {
@@ -630,15 +647,32 @@ FocusScope {
     function aiEntry(id: string): var {
         // The packaged icon goes first and no installed desktop entry is consulted: generic theme names such as
         // "pi" or "hermes" would otherwise resolve to unrelated system icons and skip the per-theme recolouring.
-        return Object.assign(appItem(id, "startmenu.ai_" + id, [],
-            [webIcon(id), id, "com.openai." + id, "com.anthropic." + id]), {
+        const entry = appItem(id, "startmenu.ai_" + id, [],
+            [webIcon(id), id, "com.openai." + id, "com.anthropic." + id]);
+        // ChatGPT is a graphical app: it starts from its launcher, the other tools in a terminal.
+        return Object.assign(entry, {
+            app: "ai:" + id,
+            launchIds: id === "chatgpt" ? ["chatgpt.desktop"] : entry.launchIds,
             detail: maintenanceData.ai?.[id] === "installed" ? I18n.t("startmenu.ai_installed") : ""
         });
     }
 
+    // Installed CLIs without a supported uninstaller get an informative row instead of a removal.
+    function aiManualRemovals(): var {
+        return Object.keys(maintenanceData.ai ?? {})
+            .filter(id => maintenanceData.ai[id] === "installed" && !(removals.ai ?? []).includes(id))
+            .map(id => Object.assign(aiEntry(id), {
+                id: "manual-" + id, displayOnly: true, detail: I18n.t("startmenu.ai_remove_manual")
+            }));
+    }
+
+    function catalogEntry(group, entry, key = entry.id) {
+        return Object.assign({}, entry, {app: group + ":" + key});
+    }
+
     function messagingApp(id, appId, extraDesktopIds = [], extraIconNames = []) {
-        return appItem(id, "startmenu.messaging_" + id, [appId + ".desktop", ...extraDesktopIds],
-            [appId, ...extraIconNames, maintenanceData.messaging_icons?.[id] ?? "", webIcon(id)], id, id);
+        return catalogEntry("messaging", appItem(id, "startmenu.messaging_" + id, [appId + ".desktop", ...extraDesktopIds],
+            [appId, ...extraIconNames, maintenanceData.messaging_icons?.[id] ?? "", webIcon(id)], id, id));
     }
 
     function cloudGame(id: string, key: string): var {
@@ -889,6 +923,46 @@ FocusScope {
         setPage(parent, pages[parent].findIndex(entry => entry.id === origin));
     }
 
+    // Installed apps are opened, never reinstalled; nothing is offered until the system probe has finished.
+    function catalogState(entry: var): string {
+        return Search.catalogState(entry, {
+            loading: maintenance.loading, ai: maintenanceData.ai, removals, launcher: catalogLauncher
+        });
+    }
+
+    function catalogLauncher(entry: var): var {
+        const ids = entry.launchIds ?? [];
+        return apps.entries.find(candidate => ids.includes(candidate.id)
+            || ids.includes(candidate.id + ".desktop")) ?? null;
+    }
+
+    // The application row of a catalog app (matched by its launcher) is the same app: the catalog row replaces it.
+    function catalogRowFor(row: var): var {
+        if (row.page !== "apps")
+            return null;
+        const bare = String(row.id).replace(/\.desktop$/, "");
+        return searchIndex.find(item => item.entry.app && item.entry.page !== "apps"
+            && !(item.entry.page === "remove" || item.entry.page in removalParents)
+            && (item.entry.launchIds ?? []).some(id => id.replace(/\.desktop$/, "") === bare))?.entry ?? null;
+    }
+
+    function openCatalogApp(entry: var): void {
+        const [group, id] = String(entry.app).split(":");
+        // A graphical app with an installed launcher (ChatGPT) starts like any other application, not in a terminal.
+        const launcher = catalogLauncher(entry);
+        if (launcher) {
+            apps.launch(launcher, panel);
+            return;
+        }
+        if (group === "ai") {
+            if (!maintenanceData.foot) {
+                localMessage = "startmenu.foot_missing";
+                return;
+            }
+            maintenance.run("open-ai", id);
+        }
+    }
+
     function interactive(entry: var): bool {
         const reason = unavailableReason(entry);
         return !entry.displayOnly && (!reason
@@ -924,6 +998,11 @@ FocusScope {
 
     function unavailableReason(entry: var): string {
         const level = entry.page ?? page;
+        if (entry.catalogAction === "open") {
+            if (!String(entry.app).startsWith("ai:") || catalogLauncher(entry))
+                return "";
+            return maintenance.launching ? "settings.working" : maintenanceData.foot ? "" : "startmenu.foot_missing";
+        }
         if (level in removalParents) {
             if (entry.displayOnly)
                 return "";
@@ -1059,6 +1138,10 @@ FocusScope {
             return;
         const level = entry.page ?? page;
         localMessage = "";
+        if (entry.catalogAction === "open") {
+            openCatalogApp(entry);
+            return;
+        }
         const installAction = entry.id === "install-default"
             || !entry.submenu && ["install", "install-gaming", "gaming", "compatibility", "ai", "install-messaging"].includes(level);
         if (installAction && !maintenanceData.foot) {
@@ -1775,12 +1858,12 @@ FocusScope {
                     Menu {
                         id: applicationMenu
                         MenuItem {
-                            text: apps.pinnedIds.includes(row.entry.id) ? I18n.t("startmenu.unpin") : I18n.t("startmenu.pin")
-                            onTriggered: apps.togglePinned(row.entry)
+                            text: apps.pinnedIds.includes(row.entry.appId ?? row.entry.id) ? I18n.t("startmenu.unpin") : I18n.t("startmenu.pin")
+                            onTriggered: apps.togglePinned({id: row.entry.appId ?? row.entry.id})
                         }
                     }
                     TapHandler {
-                        enabled: panel.elevenLayout && row.entry.page === "apps" && row.entry.id !== "thispc"
+                        enabled: panel.elevenLayout && (row.entry.page === "apps" || !!row.entry.appId) && (row.entry.appId ?? row.entry.id) !== "thispc"
                         acceptedButtons: Qt.RightButton
                         onTapped: applicationMenu.popup()
                     }
