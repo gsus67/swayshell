@@ -379,7 +379,10 @@ FocusScope {
             })] : []), Object.assign({}, base, {
                 id: "boot-" + disk.name, diskAction: "boot",
                 label: title + " · " + I18n.t(disk.enabled ? "startmenu.disks_disable" : "startmenu.disks_enable")
-            })];
+            }), ...(disk.repair ? [Object.assign({}, base, {
+                id: "repair-" + disk.name, diskAction: "repair",
+                label: title + " · " + I18n.t("startmenu.disks_repair")
+            })] : [])];
         })),
         defaults: defaultRoles.map(role =>
             item("defaults-" + role, "startmenu.default_" + role, defaultRoleIcons[role].glyph, role, true)
@@ -1099,8 +1102,8 @@ FocusScope {
         } else if (entry.id === "task-manager") {
             maintenance.openTaskManager();
         } else if (level === "disks" && entry.disk) {
-            if (entry.diskAction === "boot")
-                maintenance.run(entry.disk.enabled ? "unmount-at-boot" : "mount-at-boot", entry.disk.uuid);
+            if (entry.diskAction === "boot" || entry.diskAction === "repair")
+                maintenance.run(entry.disk.enabled && entry.diskAction === "boot" ? "unmount-at-boot" : "mount-at-boot", entry.disk.uuid);
             else {
                 diskMessage = "";
                 diskRunner.failureKey = entry.diskAction === "unmount" ? "startmenu.disks_unmount_failed"

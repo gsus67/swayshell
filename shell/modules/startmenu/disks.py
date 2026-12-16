@@ -38,6 +38,8 @@ BACKUP = Path("/etc/fstab.swayshell.bak")
 STAGED = Path("/etc/fstab.swayshell.new")
 MOUNT_ROOT = Path("/mnt")
 MARKER = "# swayshell:"
+# Sin esta opción gvfs oculta el montaje fstab y no aparece en el gestor de archivos.
+GVFS_SHOW = "x-gvfs-show"
 MARKED = re.compile(r"#\s*swayshell:(\S+)")
 UUID = re.compile(
     r"(?:[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
@@ -94,7 +96,7 @@ def mount_name(label, uuid):
 
 
 def mount_options(fstype, uid, gid):
-    options = "nofail,x-systemd.device-timeout=5"
+    options = f"nofail,x-systemd.device-timeout=5,{GVFS_SHOW}"
     return f"{options},uid={uid},gid={gid}" if fstype in MEDIA_FSTYPES else options
 
 
@@ -105,6 +107,26 @@ def fstab_line(uuid, mountpoint, fstype, uid, gid):
 def marker_uuid(line):
     match = MARKED.search(line)
     return match.group(1) if match else ""
+
+
+def lacks_gvfs_show(line):
+    fields = line.strip().split()
+    return len(fields) >= 4 and not fields[0].startswith("#") and GVFS_SHOW not in fields[3].split(",")
+
+
+def with_gvfs_show(line):
+    """Añade x-gvfs-show a las opciones de una línea marcada escrita antes."""
+    if not lacks_gvfs_show(line):
+        return line
+    fields = line.strip().split()
+    fields[3] += "," + GVFS_SHOW
+    return " ".join(fields) + ("\n" if line.endswith("\n") else "")
+
+
+def repair_uuids(text):
+    """UUID marcados cuya línea no lleva x-gvfs-show (escritas por versiones anteriores)."""
+    return {uuid for uuid in (marker_uuid(line) for line in text.splitlines()
+                              if marker_uuid(line) and lacks_gvfs_show(line)) if valid_uuid(uuid)}
 
 
 def marked_uuids(text):
@@ -186,13 +208,14 @@ def entries(*, rows=None, fstab=FSTAB, runner=None):
     """Filas del menú con el estado de cada partición para «montar al iniciar»."""
     listing = partitions(runner) if rows is None else rows
     text = read_fstab(fstab) or ""
-    marked, referenced = marked_uuids(text), referenced_uuids(text)
+    marked, referenced, repair = marked_uuids(text), referenced_uuids(text), repair_uuids(text)
     menu = []
     for row in listing:
         uuid = row.get("uuid") or ""
         enabled = valid_uuid(uuid) and uuid in marked
         system = is_system(row)
-        entry = {**row, "system": system, "enabled": enabled, "actionable": bool(
+        entry = {**row, "system": system, "enabled": enabled, "repair": enabled and uuid in repair,
+                 "actionable": bool(
             enabled or (valid_uuid(uuid) and not system and valid_fstype(row.get("fstype"))
                         and uuid not in referenced))}
         entry["status"] = status_key(entry)
@@ -248,7 +271,7 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
     if text is None:
         return 1, None
     if uuid in marked_uuids(text):
-        return 3, None
+        return build_repair(uuid, text, fstab=fstab, backup=backup, staged=staged)
     if uuid in referenced_uuids(text):
         return 2, None
     name = mount_name(row.get("label", ""), uuid)
@@ -274,6 +297,29 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
         "created": created,
         "name": str(point),
         "media": row["fstype"] in MEDIA_FSTYPES,
+    }
+
+
+def build_repair(uuid, text, *, fstab=FSTAB, backup=BACKUP, staged=STAGED):
+    """Reescribe con x-gvfs-show las líneas ya marcadas de ese UUID; 3 si no falta nada."""
+    if uuid not in repair_uuids(text):
+        return 3, None
+    lines = text.splitlines(keepends=True)
+    updated = "".join(with_gvfs_show(line) if marker_uuid(line) == uuid else line for line in lines)
+    fields = next(line.split() for line in lines if marker_uuid(line) == uuid)
+    name = fields[1] if len(fields) >= 2 and fields[1].startswith("/") else uuid
+    return None, {
+        "commands": [backup_step(fstab, backup), stage_step(staged, updated),
+                     (verify_step(staged), None), replace_step(staged, fstab)],
+        "verify": verify_step(fstab),
+        "mount": None,
+        "restore": [SUDO, "--", CP, "--", str(backup), str(fstab)],
+        "cleanup": [SUDO, "--", RM, "-f", "--", str(staged)],
+        "unmountpoint": None,
+        "created": False,
+        "name": name,
+        "media": True,
+        "repair": True,
     }
 
 
@@ -359,7 +405,8 @@ def run(action, value, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
                  else "startmenu.disks_not_enabled"}.get(code, "startmenu.disks_failed")))
         return code
     host = "".join(char for char in socket.gethostname() if char.isprintable())
-    print(t("startmenu.terminal_action", action=t(ACTIONS_LABELS[action])))
+    label = "startmenu.disks_repair" if plan.get("repair") else ACTIONS_LABELS[action]
+    print(t("startmenu.terminal_action", action=t(label)))
     print(t("startmenu.terminal_source", host=host, source=t("startmenu.source_fstab")))
     for args, _ in plan["commands"]:
         print(t("startmenu.terminal_command", command=shlex.join(args)))
@@ -372,6 +419,6 @@ def run(action, value, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
     result = apply(plan, runner)
     print(t({4: "startmenu.disks_restore_failed", 5: "startmenu.disks_backup_failed"}.get(
         result, "startmenu.disks_rolled_back")) if result else
-          t("startmenu.disks_enabled" if action == MOUNT_AT_BOOT else "startmenu.disks_disabled",
-            name=plan["name"]))
+          t("startmenu.disks_repaired" if plan.get("repair") else "startmenu.disks_enabled"
+            if action == MOUNT_AT_BOOT else "startmenu.disks_disabled", name=plan["name"]))
     return result
