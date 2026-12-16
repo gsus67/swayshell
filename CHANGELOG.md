@@ -13,7 +13,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Un tema de iconos que hayas elegido se respeta, con una excepción: si Papirus
   no tiene carpetas de color, `Papirus` o `Papirus-Dark` puestos a mano se
   consideran de swayshell y siguen el modo.
-
+- Con el tema Eleven, el menú de Inicio y los paneles se abren flotantes:
+  centrados a lo largo de la barra, separados 12 px de ella, con borde neutro de
+  1 px, sombra suave y esquinas redondeadas. La posición de menú `center` sigue
+  disponible y los demás temas no cambian.
 - El tema Eleven usa la fuente proporcional del sistema y una barra plana de
   48 px, con letra e iconos a su escala. **Si ya usas Eleven y no has elegido
   una altura propia (`bar.height`), verás crecer la barra.** Una altura o una
