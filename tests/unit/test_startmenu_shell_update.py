@@ -214,12 +214,15 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertNotIn("•", output)
 
     def test_change_list_caps_bullets_and_counts_the_rest(self):
-        for index in range(18):
+        self.assertEqual(shell_update.SUBJECT_LIMIT, 60)
+        total = shell_update.SUBJECT_LIMIT + 3
+        for index in range(total):
             self.add_commit(self.upstream, f"file{index:02d}", f"cambio {index:02d}")
         status, output, _ = self.run_update()
         self.assertEqual(status, 1, output)
         self.assertEqual(output.count("• "), shell_update.SUBJECT_LIMIT)
-        self.assertIn("• cambio 17", output)
+        self.assertIn(f"• cambio {total - 1}", output)
+        self.assertIn("• cambio 03", output)
         self.assertNotIn("• cambio 02", output)
         self.assertIn("and 3 more", output)
 
@@ -745,7 +748,7 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(self.actions.read_text(), "apply\nrestart\n")
 
     def test_clean_identical_checkout_reports_no_updates_without_a_prompt(self):
-        for language, message in (("en", "up to date"), ("es", "Ya estás al día.")):
+        for language, message in (("en", "You are up to date · v0.0.1"), ("es", "Ya estás al día · v0.0.1")):
             with self.subTest(language=language):
                 status, output, prompt = self.run_update(language=language)
                 self.assertEqual(status, 0, output)
@@ -754,6 +757,69 @@ class ShellUpdateTests(unittest.TestCase):
                 self.assertFalse(any("--no-merges" in args for args in self.calls))
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
         self.assertFalse((self.clone / ".git/FETCH_HEAD").exists())
+
+    def run_main_update(self, language="en"):
+        config = self.root / "config/swayshell/config.json"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text('{"updateChannel": "main"}')
+        return self.run_update(language=language)
+
+    def test_main_groups_changes_by_version_from_installed_to_new(self):
+        self.add_commit(self.upstream, "a", "fix: primer cambio")
+        self.add_commit(self.upstream, "b", "segundo cambio")
+        self.git(self.upstream, "tag", "-d", "v0.0.3")
+        self.add_commit(self.upstream, "c", "tercer cambio")
+        self.git(self.upstream, "tag", "-d", "v0.0.4")
+        self.git(self.upstream, "tag", "v0.0.10")
+        self.git(self.upstream, "tag", "v0.0.9-bad")
+        self.add_commit(self.upstream, "d", "sin publicar")
+        self.git(self.upstream, "tag", "-d", "v0.0.5")
+        for language, versions, unreleased in (
+                ("en", "Installed version: v0.0.1 → new: v0.0.10 + 1 changes", "Not released yet:"),
+                ("es", "Versión instalada: v0.0.1 → nueva: v0.0.10 + 1 cambios", "Sin versión publicada todavía:")):
+            with self.subTest(language=language):
+                status, output, _ = self.run_main_update(language)
+                self.assertEqual(status, 1, output)
+                self.assertIn(versions, output)
+                lines = output.split("\n")
+                start = lines.index(unreleased)
+                self.assertEqual(lines[start:start + 7], [
+                    unreleased, "  • sin publicar", "v0.0.10:", "  • tercer cambio", "  • segundo cambio",
+                    "v0.0.2:", "  • primer cambio"])
+                self.assertNotIn("v0.0.9-bad", output)
+                self.assertNotIn("v0.0.1:", output)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.original)
+
+    def test_main_without_tags_keeps_flat_change_list(self):
+        for tag in self.git(self.upstream, "tag").splitlines():
+            self.git(self.upstream, "tag", "-d", tag)
+        self.add_commit(self.upstream, "a", "cambio suelto")
+        self.git(self.upstream, "tag", "-d", f"v0.0.{self.release_number}")
+        status, output, _ = self.run_main_update()
+        self.assertEqual(status, 1, output)
+        self.assertIn("New changes:\n  • cambio suelto\n", output)
+        self.assertNotIn("Installed version", output)
+        self.assertNotIn("Not released yet", output)
+
+    def test_up_to_date_without_tags_keeps_plain_message(self):
+        for tag in self.git(self.upstream, "tag").splitlines():
+            self.git(self.upstream, "tag", "-d", tag)
+        status, output, prompt = self.run_main_update()
+        self.assertEqual(status, 0, output)
+        self.assertIn("You are up to date.\n", output)
+        prompt.assert_not_called()
+
+    def test_grouped_change_list_keeps_the_total_cap(self):
+        total = shell_update.SUBJECT_LIMIT + 3
+        for index in range(total):
+            self.add_commit(self.upstream, f"file{index:02d}", f"cambio {index:02d}")
+        status, output, _ = self.run_main_update()
+        self.assertEqual(status, 1, output)
+        self.assertEqual(output.count("• "), shell_update.SUBJECT_LIMIT)
+        self.assertIn(f"v0.0.{total + 1}:\n  • cambio {total - 1}", output)
+        self.assertIn("v0.0.5:\n  • cambio 03", output)
+        self.assertNotIn("v0.0.4:", output)
+        self.assertIn("and 3 more", output)
 
     def test_dirty_or_unofficial_origin_prevents_fetch(self):
         for reason in ("working tree", "official origin"):
