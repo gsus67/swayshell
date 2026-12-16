@@ -6,6 +6,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- Sistema → Seguridad → Discos muestra una fila por disco, identificada por su
+  UUID, en lugar de varias filas por cada uno. Al abrirla están Abrir,
+  Desmontar, Montar al iniciar y Mostrar en el gestor de archivos; las que no se
+  pueden usar aparecen desactivadas con el motivo.
+
 - Sistema → Seguridad muestra una sola entrada «Discos» (junto a Firewall e
   Inicio automático); la entrada duplicada «Montaje automático de discos» se
   retira y Discos hereda sus palabras de búsqueda.

@@ -483,6 +483,13 @@ class DesktopEntryTests(unittest.TestCase):
 
         # Keep the real menu and terminal argv builder. Stand in for the
         # systemd user manager so this test never opens a privileged command.
+        disk_log = self.root / "disks.log"
+        (menu / "disk_actions.py").write_text(
+            "import json, sys\n"
+            f"with open({str(disk_log)!r}, 'a') as log: log.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+            "print(json.dumps({'error': ''}))\n",
+            encoding="utf-8",
+        )
         test_terminal = self.root / "test-terminal"
         test_terminal.write_text(
             "#!/usr/bin/python3\n"
@@ -493,6 +500,9 @@ class DesktopEntryTests(unittest.TestCase):
             "if sys.argv[-3] == 'terminal': name = 'cleanup'\n"
             "args = sys.argv[sys.argv.index('--') + 1:]\n"
             "if args[0] == '/usr/bin/thunar': name = 'files'\n"
+            "if name in ('mount-at-boot', 'unmount-at-boot'):\n"
+            f"    with open({str(disk_log)!r}, 'a') as log: log.write(json.dumps([name, sys.argv[-1]]) + '\\n')\n"
+            "    sys.exit(1)  # A failed launch keeps the panel open for the next action.\n"
             f"(Path({str(self.root)!r}) / (name + '.args.json')).write_text(json.dumps(sys.argv[1:]))\n",
             encoding="utf-8",
         )
@@ -606,6 +616,7 @@ class DesktopEntryTests(unittest.TestCase):
         ).replace(
             "    id: panel", "    id: panel\n    property alias testMaintenance: maintenance\n"
             "    property alias testShortcuts: shortcutPanel\n"
+            "    property alias testDiskRunner: diskRunner\n"
             "    property alias testWallpaperDialog: wallpaperFileDialog",
             1,
         ), encoding="utf-8")
@@ -647,6 +658,10 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertIn("swayshell-maintenance-cleanup", cleanup)
         self.assertIn("--expand-environment=no", cleanup)
         self.assertEqual(cleanup[-3:], ["terminal", "en", "cache"])
+        self.assertEqual([json.loads(line) for line in (self.root / "disks.log").read_text().splitlines()], [
+            ["open", "sda1"], ["unmount", "sda1"], ["mount-at-boot", "1234-ABCD"],
+            ["mount-at-boot", "1234-ABCD"], ["unmount-at-boot", "1234-ABCD"],
+        ])
         self.assertEqual(json.loads(cli.with_name("saved.json").read_text()), ["apply", "--disable", "clock"])
         self.assertEqual(json.loads(cli.with_name("bar-layout.json").read_text()), {
             "left": [["workspaces"]], "center-left": [], "center": [["clock"]], "center-right": [], "right": [],
@@ -1146,7 +1161,7 @@ ShellRoot {
 
         function verify() {
             const panel = host.panelItem;
-            if (++ticks > 285)
+            if (++ticks > 340)
                 throw new Error("timed out, menu " + host.isOpen + ", catalog " + catalog.visible
                     + " (" + catalog.catalog + ", " + catalog.entries.length + " entries, " + catalog.message + ")");
             if (phase === 0 && widget.contractValid && widget.widget.tooltip === "Menú de inicio") {
@@ -1224,14 +1239,54 @@ ShellRoot {
                 I18n.language = "es";
                 panel.setPage("root");
                 const originalDiskData = panel.maintenanceData;
+                // The probe may still be running here; while it does, every disk action says "loading".
+                const diskProbe = panel.testMaintenance.loading;
+                panel.testMaintenance.loading = false;
                 panel.testMaintenance.data = Object.assign({}, originalDiskData, {disks: [{
                     name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "/mnt/data",
                     status: "startmenu.disks_at_boot", enabled: true, actionable: true, system: false
                 }]});
-                root.require(panel.pages.disks.map(entry => entry.diskAction).join(",") === "open,unmount,boot",
-                    "Disk actions missing");
-                root.require(panel.pages.disks[2].label.includes(I18n.t("startmenu.disks_disable")),
+                const diskId = "disk-1234-ABCD";
+                const actions = () => panel.pages[diskId];
+                const actionNames = () => actions().map(entry => entry.diskAction).join(",");
+                root.require(panel.pages.disks.map(entry => entry.id).join(",") === diskId
+                    && panel.pages.disks[0].label === "DATA" && panel.pages.disks[0].submenu,
+                    "Disks must list one row per disk, identified by UUID");
+                root.require(actionNames() === "open,unmount,boot,repair",
+                    "Disk actions missing: " + actionNames());
+                root.require(actions()[2].label === I18n.t("startmenu.disks_disable"),
                     "Boot mount action does not reflect enabled state");
+                root.require(actions()[3].label === I18n.t("startmenu.disks_repair")
+                    && panel.unavailableReason(Object.assign({page: diskId}, actions()[3]))
+                        === "startmenu.disks_already_shown",
+                    "A visible disk must explain why there is nothing to show");
+                panel.setPage("disks");
+                panel.activate(panel.menuEntries[0]);
+                root.require(panel.page === diskId && panel.pageTitle === "DATA"
+                    && panel.menuEntries.length === 4, "Disk row must open its actions");
+                panel.back();
+                root.require(panel.page === "disks"
+                    && panel.visibleEntries[root.findButton(panel, "menuList", "objectName").currentIndex]?.id === diskId,
+                    "Disk actions must return to their disk row");
+                panel.testMaintenance.data = Object.assign({}, originalDiskData, {disks: [
+                    {name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "",
+                        status: "startmenu.disks_available", enabled: false, actionable: true, system: false},
+                    {name: "sdb1", uuid: "", label: "", mountpoint: "",
+                        status: "startmenu.disks_no_uuid", enabled: false, actionable: false, system: false},
+                    {name: "sdc1", uuid: "AAAA-BBBB", label: "CLONE", mountpoint: "",
+                        status: "startmenu.disks_available", enabled: false, actionable: true, system: false},
+                    {name: "sdd1", uuid: "AAAA-BBBB", label: "CLONE", mountpoint: "",
+                        status: "startmenu.disks_available", enabled: false, actionable: true, system: false}
+                ]});
+                const rowIds = panel.pages.disks.map(entry => entry.id).join(",");
+                root.require(rowIds === "disk-1234-ABCD,disk-sdb1,disk-AAAA-BBBB-sdc1,disk-AAAA-BBBB-sdd1",
+                    "Disk rows must be unique: " + rowIds);
+                root.require(actionNames() === "open,unmount,boot,repair",
+                    "An unmounted disk must keep its four actions");
+                root.require(panel.unavailableReason(Object.assign({page: diskId}, actions()[1]))
+                    === "startmenu.disks_not_mounted", "Unmount must be disabled when not mounted");
+                root.require(panel.unavailableReason(Object.assign({page: diskId}, actions()[3]))
+                    === "startmenu.disks_show_needs_boot", "Show in files needs a startup mount");
                 panel.page = "disks";
                 panel.diskMessage = "startmenu.disks_mount_failed";
                 panel.page = "root";
@@ -1240,18 +1295,61 @@ ShellRoot {
                 panel.page = "disks";
                 root.require(panel.statusMessage === I18n.t("startmenu.disks_mount_failed"),
                     "Disk error disappeared during navigation or list refresh");
-                panel.diskMessage = "";
+                panel.diskMessageOwner = "sda1";
+                panel.setPage(diskId);
+                root.require(panel.diskMessage === "startmenu.disks_mount_failed",
+                    "A disk must keep its own error when its page is opened again");
+                panel.diskMessageOwner = "sdb1";
+                panel.setPage(diskId);
+                root.require(panel.diskMessage === "", "Another disk's page must not show the previous error");
+                panel.diskMessageOwner = "";
                 panel.testMaintenance.data = Object.assign({}, originalDiskData, {disks: [{
                     name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "/mnt/data",
                     status: "startmenu.disks_hidden_in_files", enabled: true, actionable: true, system: false,
                     repair: true
+                }]}, {foot: true, terminal: true});
+                panel.testMaintenance.loading = false;
+                root.require(panel.pages.disks.length === 1
+                    && panel.pages.disks[0].description === I18n.t("startmenu.disks_hidden_in_files"),
+                    "A hidden disk must stay a single row that says so");
+                root.require(actionNames() === "open,unmount,boot,repair"
+                    && panel.unavailableReason(Object.assign({page: diskId}, actions()[3])) === "",
+                    "A hidden disk must offer to show itself");
+                const reasons = () => actions()
+                    .map(entry => panel.unavailableReason(Object.assign({page: diskId}, entry))).join(",");
+                const loadingReason = "startmenu.maintenance_loading";
+                panel.page = "disks";
+                panel.testMaintenance.loading = true;
+                root.require(reasons() === Array(4).fill(loadingReason).join(",")
+                    && panel.unavailableReason(panel.menuEntries[0]) === loadingReason
+                    && panel.statusMessage === I18n.t(loadingReason),
+                    "Disks must wait for the probe: " + reasons());
+                panel.testMaintenance.loading = false;
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {disks: [{
+                    name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "/",
+                    status: "startmenu.disks_system_partition", enabled: false, actionable: false, system: true
                 }]});
-                root.require(panel.pages.disks.map(entry => entry.diskAction).join(",") === "repair,open,unmount,boot",
-                    "Disk repair action must come first: " + panel.pages.disks.map(entry => entry.diskAction).join(","));
-                root.require(panel.pages.disks[0].label.includes(I18n.t("startmenu.disks_repair")),
-                    "Repair row lost its label");
+                root.require(reasons() === Array(4).fill("startmenu.disks_system_partition").join(","),
+                    "A system partition must disable every action: " + reasons());
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {disks: [{
+                    name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "",
+                    status: "startmenu.disks_in_fstab", enabled: false, actionable: false, system: false
+                }]});
+                root.require(reasons() === ",startmenu.disks_not_mounted,startmenu.disks_in_fstab,"
+                    + "startmenu.disks_in_fstab", "A foreign fstab line must say why: " + reasons());
+                panel.setPage(diskId);
+                panel.testMaintenance.loading = false;
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {disks: [{
+                    name: "sdb1", uuid: "5678-EF01", label: "OTHER", mountpoint: "",
+                    status: "startmenu.disks_available", enabled: false, actionable: true, system: false
+                }]});
+                panel.back();
+                root.require(panel.page === "disks"
+                    && root.findButton(panel, "menuList", "objectName").currentIndex === 0,
+                    "Back from an unplugged disk must select the first row");
                 panel.page = "root";
                 panel.testMaintenance.data = originalDiskData;
+                panel.testMaintenance.loading = diskProbe;
                 root.require(panel.pages.system.map(entry => entry.id).join(",") ===
                     "task-manager,system-information,cleanup,shortcuts,defaults,ssh-server,exe-saves,security",
                     "wrong Spanish System order");
@@ -1508,6 +1606,28 @@ ShellRoot {
                     power.available = true;
                     power.hibernateAvailable = true;
                     widget.widget.togglePanel();
+                    phase = 400;
+                }
+            } else if (phase >= 400 && phase <= 405 && host.isOpen && !panel.testMaintenance.loading
+                       && !panel.testMaintenance.launching && !panel.testDiskRunner.running) {
+                // One disk action per phase: each launches a process that the next phase waits for.
+                if (phase === 405) {
+                    panel.localMessage = "";
+                    panel.testMaintenance.refresh();
+                    phase = 5;
+                } else {
+                    const [action, enabled] = [["open", false], ["unmount", false], ["boot", false],
+                        ["repair", true], ["boot", true]][phase - 400];
+                    panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {
+                        foot: true, terminal: true, disks: [{
+                            name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "/mnt/data",
+                            status: "startmenu.disks_available", enabled, actionable: true, system: false,
+                            repair: action === "repair"
+                        }]});
+                    const entry = panel.pages["disk-1234-ABCD"].find(row => row.diskAction === action);
+                    const row = Object.assign({page: "disk-1234-ABCD"}, entry);
+                    root.require(panel.interactive(row), "Disk action must be enabled: " + action);
+                    panel.activate(row);
                     phase++;
                 }
             } else if (phase === 5 && host.isOpen && panel.pages.apps.length === 4

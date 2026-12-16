@@ -119,6 +119,14 @@ class MaintenanceTests(unittest.TestCase):
                     ["/usr/bin/sudo", "--", "/usr/bin/pacman", "-Syu", "extra/mesa"], check=False,
                 )
 
+    def test_disk_row_boot_and_show_actions_reuse_the_disk_backend_by_uuid(self):
+        run = self.helper["execute"]
+        disks = run.__globals__["disks"]
+        for action in ("mount-at-boot", "unmount-at-boot"):
+            with self.subTest(action=action), patch.object(disks, "run", return_value=0) as backend:
+                self.assertEqual(run(action, "1234-ABCD"), 0)
+                backend.assert_called_once_with(action, "1234-ABCD", os.getuid(), os.getgid())
+
     def test_detects_gpu_class_and_vendor_separately_from_display_text(self):
         scan = (
             '00:00.0 "Network controller [0280]" "Intel [8086]" "Wireless [aaaa]"\n'
