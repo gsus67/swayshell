@@ -132,7 +132,10 @@ LOCALSEND = "org.localsend.localsend_app"
 LOCALSEND_REF = f"app/{LOCALSEND}//stable"
 BITWARDEN = "com.bitwarden.desktop"
 BITWARDEN_REF = f"app/{BITWARDEN}//stable"
-TOOL_FLATPAKS = {"localsend": LOCALSEND_REF, "bitwarden": BITWARDEN_REF}
+RUSTDESK = "com.rustdesk.RustDesk"
+RUSTDESK_REF = f"app/{RUSTDESK}//stable"
+TOOL_FLATPAKS = {"localsend": LOCALSEND_REF, "bitwarden": BITWARDEN_REF, "rustdesk": RUSTDESK_REF}
+TOOL_WARNINGS = {"localsend": "startmenu.localsend_firewall_note", "rustdesk": "startmenu.rustdesk_relay_note"}
 SOBER = "org.vinegarhq.Sober"
 SOBER_REF = f"app/{SOBER}//stable"
 BATTLENET = "lutris:battlenet"
@@ -165,6 +168,7 @@ MISE_URL = "https://mise.jdx.dev/"
 MESA_URL = "https://www.mesa3d.org/"
 LOCALSEND_URL = "https://localsend.org/"
 BITWARDEN_URL = "https://bitwarden.com/"
+RUSTDESK_URL = "https://rustdesk.com/"
 CLOUD_GAMES = {
     "xbox-cloud-gaming": "https://www.xbox.com/play",
     "geforce-now": "https://play.geforcenow.com",
@@ -266,6 +270,7 @@ ICON_GROUPS = {
     "tools": {
         "localsend": LOCALSEND_URL,
         "bitwarden": BITWARDEN_URL,
+        "rustdesk": RUSTDESK_URL,
     },
     "compatibility": {
         "run-exe": WINE_URL,
@@ -293,6 +298,8 @@ ACTIONS = {
     "localsend": "startmenu.localsend",
     "bitwarden": "startmenu.bitwarden",
     "remove-bitwarden": "startmenu.bitwarden",
+    "rustdesk": "startmenu.rustdesk",
+    "remove-rustdesk": "startmenu.rustdesk",
     "add-flathub": "startmenu.add_flathub",
     "shell-update": "startmenu.update_shell",
     "shell-update-main": "startmenu.shell_update_main",
@@ -1316,7 +1323,7 @@ def localsend_removal(scope):
 
 def execute_tool_install(name):
     return install_flatpak_app(TOOL_FLATPAKS[name], {"name": t(f"startmenu.{name}")},
-                              warning="startmenu.localsend_firewall_note" if name == "localsend" else "")
+                              warning=TOOL_WARNINGS.get(name, ""))
 
 
 def execute_tool_removal(name):
@@ -2589,6 +2596,7 @@ def removal_inventory():
         "mise": NATIVE_REMOVALS["remove-mise"] in installed,
         "localsend": any(localsend_removal(scope) for scope in FLATPAK_SCOPES),
         "bitwarden": any(tool_removal("bitwarden", scope) for scope in FLATPAK_SCOPES),
+        "rustdesk": any(tool_removal("rustdesk", scope) for scope in FLATPAK_SCOPES),
         "modules": bool(removable_modules(xdg_dir("XDG_CONFIG_HOME", ".config") / "modules")),
     }
 

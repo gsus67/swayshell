@@ -56,6 +56,8 @@ const maintenanceTitles = {
     "heroic": ["startmenu.install", "startmenu.flatpak"],
     "bitwarden": ["startmenu.install", "startmenu.bitwarden"],
     "remove-bitwarden": ["startmenu.remove", "startmenu.bitwarden"],
+    "rustdesk": ["startmenu.install", "startmenu.rustdesk"],
+    "remove-rustdesk": ["startmenu.remove", "startmenu.rustdesk"],
     "localsend": ["startmenu.install", "startmenu.localsend"],
     "roblox": ["startmenu.game_roblox"]
 };

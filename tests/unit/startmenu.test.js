@@ -28,6 +28,8 @@ assert.equal(Requirements.actionReason("ssh-server", ready), "");
 assert.equal(Requirements.actionReason("localsend", ready), "");
 assert.equal(Requirements.actionReason("bitwarden", ready), "");
 assert.equal(Requirements.actionReason("bitwarden", {...ready, foot: false}), "startmenu.foot_missing");
+assert.equal(Requirements.actionReason("rustdesk", ready), "");
+assert.equal(Requirements.actionReason("remove-rustdesk", {...ready, foot: false}), "startmenu.foot_missing");
 assert.equal(Requirements.actionReason("task-manager", ready), null);
 assert.equal(Requirements.actionReason("ssh-server", Object.assign({}, ready, {terminal: false})),
     "startmenu.terminal_missing");
