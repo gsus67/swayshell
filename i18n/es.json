@@ -985,6 +985,7 @@
   "startmenu.disks_enable": "Montar al iniciar",
   "startmenu.disks_disable": "Quitar «Montar al iniciar»",
   "startmenu.disks_at_boot": "Se monta al iniciar",
+  "startmenu.disks_hidden_in_files": "Se monta al iniciar · no aparece en el gestor de archivos",
   "startmenu.disks_available": "Disponible",
   "startmenu.disks_system_partition": "Partición del sistema",
   "startmenu.disks_no_uuid": "Sin UUID: no se puede montar al iniciar",

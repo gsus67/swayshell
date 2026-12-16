@@ -370,7 +370,11 @@ FocusScope {
                 detail: [disk.size, disk.fstype, disk.mountpoint].filter(part => part).join(" · "),
                 disk
             };
-            return [Object.assign({}, base, {
+            const repairRow = disk.repair ? [Object.assign({}, base, {
+                id: "repair-" + disk.name, diskAction: "repair",
+                label: title + " · " + I18n.t("startmenu.disks_repair")
+            })] : [];
+            return [...repairRow, Object.assign({}, base, {
                 id: "open-" + disk.name, diskAction: "open",
                 label: title + " · " + I18n.t("startmenu.disks_open")
             }), ...(disk.mountpoint ? [Object.assign({}, base, {
@@ -379,10 +383,7 @@ FocusScope {
             })] : []), Object.assign({}, base, {
                 id: "boot-" + disk.name, diskAction: "boot",
                 label: title + " · " + I18n.t(disk.enabled ? "startmenu.disks_disable" : "startmenu.disks_enable")
-            }), ...(disk.repair ? [Object.assign({}, base, {
-                id: "repair-" + disk.name, diskAction: "repair",
-                label: title + " · " + I18n.t("startmenu.disks_repair")
-            })] : [])];
+            })];
         })),
         defaults: defaultRoles.map(role =>
             item("defaults-" + role, "startmenu.default_" + role, defaultRoleIcons[role].glyph, role, true)

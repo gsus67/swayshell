@@ -26,7 +26,7 @@ REQUIRED_KEYS = (
     "startmenu.disks_enabled", "startmenu.disks_disabled", "startmenu.disks_already",
     "startmenu.disks_not_enabled", "startmenu.disks_rejected", "startmenu.disks_failed",
     "startmenu.disks_rolled_back", "startmenu.source_fstab", "startmenu.disks_repair",
-    "startmenu.disks_repaired",
+    "startmenu.disks_repaired", "startmenu.disks_hidden_in_files",
 )
 
 
@@ -433,10 +433,14 @@ class MenuTests(DisksLayout):
         ]
         entries = disks.entries(rows=rows, fstab=self.fstab)
         self.assertEqual([entry["status"] for entry in entries], [
-            "startmenu.disks_available", "startmenu.disks_at_boot", "startmenu.disks_system_partition",
+            "startmenu.disks_available", "startmenu.disks_hidden_in_files", "startmenu.disks_system_partition",
             "startmenu.disks_no_uuid", "startmenu.disks_unsupported"])
         self.assertEqual([entry["actionable"] for entry in entries], [True, True, False, False, False])
         self.assertEqual([entry["repair"] for entry in entries], [False, True, False, False, False])
+
+    def test_status_key_repair_wins_over_boot(self):
+        self.assertEqual(disks.status_key({"enabled": True, "repair": True}), "startmenu.disks_hidden_in_files")
+        self.assertEqual(disks.status_key({"enabled": True, "repair": False}), "startmenu.disks_at_boot")
 
     def test_run_reports_rejections_and_cancelled_prompts(self):
         self.fstab.write_text("")
