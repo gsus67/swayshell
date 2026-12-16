@@ -45,13 +45,13 @@ class I18nTests(unittest.TestCase):
 
     def test_system_shortcut_labels_are_translated_in_both_catalogs(self):
         expected = {
-            "es": ("Inicio de sesión automático", "Montaje automático de discos"),
-            "en": ("Automatic login", "Automatic disk mounting"),
+            "es": "Inicio de sesión automático",
+            "en": "Automatic login",
         }
-        for language, labels in expected.items():
+        for language, label in expected.items():
             messages = json.loads((ROOT / f"i18n/{language}.json").read_text())
-            self.assertEqual(messages["startmenu.autologin"], labels[0])
-            self.assertEqual(messages["startmenu.automount"], labels[1])
+            self.assertEqual(messages["startmenu.autologin"], label)
+            self.assertNotIn("startmenu.automount", messages)
 
     def test_confirm_declines_when_stdin_is_closed(self):
         with patch("sys.stdin", None), patch("builtins.input") as prompt:
