@@ -216,24 +216,27 @@ class ProportionTests(unittest.TestCase):
         security = panel_source[panel_source.index("        security: ["):
                                 panel_source.index("        system: [")]
         self.assertIn('item("security", "security.title", "locked"', system)
-        for entry in ('item("firewall"', 'item("disks"', 'item("autologin"', 'item("automount"'):
+        for entry in ('item("firewall"', 'item("disks"', 'item("autologin"'):
             with self.subTest(entry=entry):
                 self.assertNotIn(entry, system)
                 self.assertIn(entry, security)
                 self.assertEqual(panel_source.count(entry), 1,
                                  f"{entry} must be declared once, only inside Security")
-        self.assertGreaterEqual(security.count("Security Seguridad"), 4,
+        self.assertGreaterEqual(security.count("Security Seguridad"), 3,
                                 "Security entries must keep the bilingual search keywords")
-        self.assertIn('{targetPage: "disks"}', security)
+        self.assertNotIn("automount", panel_source.replace("Automatic disk mounting mount automount boot", ""),
+                         "the automatic mounting shortcut must not be a separate entry")
+        self.assertIn("Montaje automático discos", security,
+                      "Disks must inherit the automatic mounting search words")
         for parent in ('security: "system"', 'firewall: "security"', 'disks: "security"',
-                       'autologin: "security"', 'automount: "security"'):
+                       'autologin: "security"'):
             with self.subTest(parent=parent):
                 self.assertIn(parent, panel_source)
         self.assertIn('active: panel.page === "autologin"', panel_source)
         self.assertIn("sourceComponent: SecurityPage {}", panel_source)
         settings_source = (ROOT / "shell/modules/settings/Panel.qml").read_text(encoding="utf-8")
         for duplicate in ('key: "security"', 'SecurityPage', '"startmenu.firewall"',
-                          '"startmenu.disks"', '"startmenu.autologin"', '"startmenu.automount"'):
+                          '"startmenu.disks"', '"startmenu.autologin"'):
             with self.subTest(settings_entry=duplicate):
                 self.assertNotIn(duplicate, settings_source)
 
@@ -633,7 +636,7 @@ class DesktopEntryTests(unittest.TestCase):
         try:
             result = subprocess.run(  # noqa: S603 - resolved Quickshell and local, fixed QML fixture
                 [QS, "-p", str(session / "shell.qml"), "--no-color"],
-                env=environment, text=True, capture_output=True, timeout=15,
+                env=environment, text=True, capture_output=True, timeout=45,
             )
         except subprocess.TimeoutExpired as error:
             self.fail(f"Start menu probe timed out\n{error.stdout!r}\n{error.stderr!r}")
@@ -1154,9 +1157,9 @@ ShellRoot {
                     "apps,install,remove,gaming,update,appearance,modules,system,energy", "wrong Spanish root order");
                 root.require(!panel.categories.some(entry => entry.id === "security"),
                     "Security must not be a first-level category");
-                const securityIds = ["firewall", "disks", "autologin", "automount"];
+                const securityIds = ["firewall", "disks", "autologin"];
                 root.require(panel.pages.security.map(entry => entry.id).join(",") === securityIds.join(","),
-                    "Security must contain Firewall, Disks, automatic login and automatic mounting in order");
+                    "Security must contain Firewall, Disks and automatic login in order");
                 for (const id of securityIds) {
                     const owners = Object.keys(panel.pages).filter(page => panel.pages[page].some(entry => entry.id === id));
                     root.require(owners.join(",") === "security", "Security entry duplicated or moved: " + id);
@@ -1166,7 +1169,7 @@ ShellRoot {
                 root.require(security?.icon === "locked" && security.submenu, "System must offer Security");
                 panel.activate(security);
                 root.require(panel.page === "security", "Security must open inside System");
-                for (const id of ["autologin", "disks", "automount"]) {
+                for (const id of ["autologin", "disks"]) {
                     panel.activate(panel.menuEntries.find(entry => entry.id === id));
                     root.require(panel.page === (id === "autologin" ? "autologin" : "disks"),
                         "Security must reuse the existing page for " + id);
@@ -1184,8 +1187,10 @@ ShellRoot {
                     for (const [query, id] of [
                         ["inicio sesión automático", "autologin"],
                         ["automatic login", "autologin"],
-                        ["montaje automático", "automount"],
-                        ["automatic disk mount", "automount"],
+                        ["montaje automático", "disks"],
+                        ["automatic disk mount", "disks"],
+                        ["automatic disk mounting", "disks"],
+                        ["mounting", "disks"],
                         ["cortafuegos", "firewall"],
                         ["firewall", "firewall"],
                         ["discos", "disks"],

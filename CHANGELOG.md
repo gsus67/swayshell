@@ -6,6 +6,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- Sistema → Seguridad muestra una sola entrada «Discos» (junto a Firewall e
+  Inicio automático); la entrada duplicada «Montaje automático de discos» se
+  retira y Discos hereda sus palabras de búsqueda.
+
 - Instalar y Eliminar → Herramientas incluyen RustDesk (Flatpak
   `com.rustdesk.RustDesk` de Flathub), con confirmación del comando y un aviso
   de que por defecto usa servidores públicos de retransmisión, aunque se puede
@@ -18,9 +22,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   fila informativa para las CLI sin desinstalador compatible, y mientras se
   comprueba el sistema no ofrece instalar.
 
-- Sistema incluye accesos al inicio de sesión automático y al montaje automático
-  de discos, reutilizando la confirmación de Seguridad y la lista de Discos.
-  Cortafuegos está disponible tanto en Sistema como en Seguridad.
+- Sistema → Seguridad agrupa Cortafuegos, Discos e Inicio automático, y el
+  buscador abre cada uno directamente (el montaje automático de discos se
+  encuentra buscando en Discos), reutilizando la confirmación de Seguridad y la
+  lista de Discos.
 
 - Inicio permite abrir y montar discos con autorización de la sesión y desmontarlos,
   mostrando los errores. «Montar al arrancar» verifica el fstab preparado antes
