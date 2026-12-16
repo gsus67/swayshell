@@ -980,7 +980,6 @@
   "startmenu.system": "System",
   "startmenu.cleanup": "Cleanup",
   "startmenu.autologin": "Automatic login",
-  "startmenu.automount": "Automatic disk mounting",
   "startmenu.disks": "Disks",
   "startmenu.disks_enable": "Mount at startup",
   "startmenu.disks_disable": "Remove \"Mount at startup\"",

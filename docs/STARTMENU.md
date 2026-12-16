@@ -208,9 +208,11 @@ fina de separación, claves alineadas y una barra con los colores del terminal
 al final. Funciona igual en tema claro y oscuro. **Sistema → Atajos** permite editar o restaurar los atajos
 de Sway y **Sistema → Predeterminadas** elige el navegador,
 el gestor de archivos, el terminal, el editor, el visor de imágenes y el
-reproductor de vídeo. Las preferencias se guardan en `${XDG_CONFIG_HOME:-$HOME/.config}`.
+reproductor de vídeo. **Sistema → Seguridad** agrupa Firewall, Discos e Inicio
+automático. Discos es una única entrada que también responde a la búsqueda de
+«montaje automático». Las preferencias se guardan en `${XDG_CONFIG_HOME:-$HOME/.config}`.
 Si el archivo está enlazado con Stow, se actualiza su destino y se conserva el enlace.
-**Sistema → Firewall** abre una ventana propia con el tema de los paneles para
+**Sistema → Seguridad → Firewall** abre una ventana propia con el tema de los paneles para
 gestionar `firewalld` (`firewall-cmd`) o `ufw`. Puedes activarlo desde la
 ventana y abrir puertos, rangos TCP/UDP o servicios comunes. En `firewalld` la
 lista reúne la zona predeterminada y las activas con sus servicios, puertos,
@@ -424,7 +426,7 @@ terminal flotante muestra el comando y pide confirmación antes de ejecutarlo.
   Flathub e instalar LocalSend requieren confirmación en el terminal flotante
   con el comando visible. LocalSend necesita el puerto `53317` TCP/UDP en la red
   local. La entrada, la ventana y el terminal muestran una nota sobre el puerto.
-  Puedes gestionar el puerto manualmente desde el acceso a **Sistema → Firewall**
+  Puedes gestionar el puerto manualmente desde el acceso a **Sistema → Seguridad → Firewall**
   en la ventana, cuando está disponible. **Eliminar → Herramientas → LocalSend** comprueba la
   instalación de Flatpak para tu usuario o para el sistema, muestra el comando de
   desinstalación y pide confirmación antes de quitarla.

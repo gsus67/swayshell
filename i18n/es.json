@@ -980,7 +980,6 @@
   "startmenu.system": "Sistema",
   "startmenu.cleanup": "Limpieza",
   "startmenu.autologin": "Inicio de sesión automático",
-  "startmenu.automount": "Montaje automático de discos",
   "startmenu.disks": "Discos",
   "startmenu.disks_enable": "Montar al iniciar",
   "startmenu.disks_disable": "Quitar «Montar al iniciar»",
