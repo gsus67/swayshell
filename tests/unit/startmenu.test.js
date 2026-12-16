@@ -51,6 +51,134 @@ const labels = Search.indexMenu({root: [
 assert.deepEqual(ids(Search.search(labels, "root", "beta")), ["b", "d", "a", "c", "e"]);
 assert.equal(Search.search(index, "root", "system.desktop")[0].divider, false);
 
+// Contextual search: one row per catalog app and the action that makes sense for its state.
+const catalogLabels = {install: "Instalar", open: "Abrir", remove: "Eliminar", loading: "Cargando", installed: "Instalado"};
+const catalogPages = {
+    root: [{id: "install", label: "Instalar", submenu: true}, {id: "remove", label: "Eliminar", submenu: true}],
+    install: [{id: "ai", label: "IA", submenu: true}],
+    ai: [{id: "claude", label: "Claude", app: "ai:claude"}, {id: "codex", label: "Codex", app: "ai:codex"}],
+    remove: [{id: "remove-ai", label: "IA", submenu: true}],
+    "remove-ai": [
+        {id: "codex", label: "Codex", app: "ai:codex"},
+        {id: "manual-claude", label: "Claude", app: "ai:claude", displayOnly: true, detail: "manual"},
+    ],
+};
+const catalogIndex = Search.indexMenu(catalogPages);
+const isRemoval = row => row.page === "remove" || row.page === "remove-ai";
+function catalogRows(query, states, {removing = false} = {}) {
+    return Search.contextual(Search.search(catalogIndex, "root", query), {
+        removing, isRemoval, state: row => states[row.app] ?? "missing", labels: catalogLabels,
+    });
+}
+const action = rows => rows.map(row => [row.id, row.page, row.catalogAction, row.detail]);
+
+// Not installed: offer to install, a single row.
+assert.deepEqual(action(catalogRows("claude", {})), [["claude", "ai", "install", "Instalar"]]);
+// Installed: offer to open, never to reinstall; the removal twin is hidden.
+assert.deepEqual(action(catalogRows("claude", {"ai:claude": "installed"})), [["claude", "ai", "open", "Abrir"]]);
+assert.deepEqual(action(catalogRows("codex", {"ai:codex": "installed"})), [["codex", "ai", "open", "Abrir"]]);
+// Installed but with nothing to open: shown without any action.
+const present = catalogRows("claude", {"ai:claude": "present"});
+assert.deepEqual(action(present), [["claude", "ai", "", "Instalado"]]);
+assert.equal(present[0].displayOnly, true);
+// Loading: neither install nor open is offered before the state is known.
+const loadingRows = Search.contextual(Search.search(catalogIndex, "root", "claude"), {
+    removing: false, isRemoval, state: () => "loading", labels: catalogLabels,
+});
+assert.deepEqual(action(loadingRows), [["claude", "ai", "", "Cargando"]]);
+assert.equal(loadingRows[0].displayOnly, true);
+// Remove section: only removals of what is installed; a CLI without uninstaller gets an informative row.
+assert.deepEqual(action(catalogRows("codex", {"ai:codex": "installed"}, {removing: true})),
+    [["codex", "remove-ai", "remove", "Eliminar"]]);
+const manual = catalogRows("claude", {"ai:claude": "installed"}, {removing: true});
+assert.deepEqual(action(manual), [["manual-claude", "remove-ai", undefined, "manual"]]);
+assert.equal(manual[0].displayOnly, true);
+assert.deepEqual(catalogRows("claude", {}, {removing: true}).map(row => row.id), ["manual-claude"]);
+// Removal context drops install rows and plain menu rows; other contexts keep rows without an app untouched.
+assert.deepEqual(catalogRows("ia", {}, {removing: true}).map(row => row.id), ["remove-ai"]);
+assert.deepEqual(catalogRows("ia", {}).map(row => row.id), ["ai", "remove-ai"]);
+// Duplicates collapse to one row per app and the divider moves to the next surviving row.
+const duplicates = Search.contextual([
+    {id: "a", app: "x:a", page: "ai", divider: false}, {id: "a", app: "x:a", page: "remove-ai", divider: true},
+    {id: "a2", app: "x:a", page: "tools", divider: false}, {id: "b", app: "x:b", page: "remove-ai", divider: false},
+], {removing: false, isRemoval, state: () => "missing", labels: catalogLabels});
+assert.deepEqual(duplicates.map(row => row.id), ["a"]);
+const dividers = Search.contextual([
+    {id: "a", page: "ai", divider: false}, {id: "gone", app: "x:z", page: "remove-ai", divider: true},
+    {id: "b", page: "ai", divider: false},
+], {removing: false, isRemoval, state: () => "missing", labels: catalogLabels});
+assert.deepEqual(dividers.map(row => [row.id, row.divider]), [["a", false], ["b", true]]);
+
+// Native apps are not in the removal lists: an installed launcher alone makes them "open", never "install".
+const installedLaunchers = new Set(["steam.desktop", "signal.desktop", "rustdesk.desktop", "web-corsair.desktop"]);
+const stateOf = (entry, env = {}) => Search.catalogState(entry, {
+    loading: false, ai: {}, removals: {}, launcher: row => (row.launchIds ?? []).some(id => installedLaunchers.has(id)), ...env,
+});
+const steam = {id: "steam", label: "Steam", app: "gaming:steam", launchIds: ["com.valvesoftware.Steam.desktop", "steam.desktop"]};
+const signal = {id: "signal", label: "Signal", app: "messaging:signal", launchIds: ["signal-desktop.desktop", "signal.desktop"]};
+const rustdesk = {id: "rustdesk", label: "RustDesk", app: "tools:rustdesk", launchIds: ["rustdesk.desktop"]};
+const corsair = {id: "corsair-hub", label: "Corsair Hub", app: "gaming:corsair-hub", launchIds: ["web-corsair.desktop"]};
+for (const entry of [steam, signal, rustdesk, corsair]) assert.equal(stateOf(entry), "installed", entry.app);
+assert.equal(stateOf({...steam, launchIds: ["nope.desktop"]}), "missing");
+assert.equal(stateOf(steam, {launcher: () => null, removals: {gaming: ["steam"]}}), "present");
+// Loading only matters when no launcher can decide: an installed launcher wins and the row is activable at once.
+assert.equal(stateOf({...steam, launchIds: ["nope.desktop"]}, {loading: true}), "loading");
+assert.equal(stateOf(steam, {loading: true}), "installed");
+assert.equal(stateOf({id: "claude", app: "ai:claude"}, {ai: {claude: "installed"}, launcher: () => null}), "installed");
+assert.equal(stateOf({id: "claude", app: "ai:claude"}, {ai: {claude: ""}, launcher: () => null}), "missing");
+
+const appPages = {
+    root: [{id: "apps", label: "Aplicaciones", submenu: true}, {id: "install", label: "Instalar", submenu: true},
+        {id: "remove", label: "Eliminar", submenu: true}],
+    apps: [{id: "steam.desktop", label: "Steam"}, {id: "rustdesk", label: "RustDesk"}, {id: "gimp.desktop", label: "Gimp Steam"}],
+    install: [{id: "tools", label: "Herramientas", submenu: true}, {id: "install-gaming", label: "Juegos", submenu: true}],
+    tools: [rustdesk],
+    "install-gaming": [steam, corsair],
+    remove: [{id: "remove-tools", label: "Herramientas", submenu: true}],
+    "remove-tools": [{...rustdesk, id: "remove-rustdesk"}],
+};
+const appIndex = Search.indexMenu(appPages);
+const appRemoval = row => row.page === "remove" || row.page === "remove-tools";
+const catalogOf = row => row.page !== "apps" ? null : appIndex.find(item => item.entry.app && !appRemoval(item.entry)
+    && item.entry.launchIds.some(id => id.replace(/\.desktop$/, "") === row.id.replace(/\.desktop$/, "")))?.entry ?? null;
+function appRows(query, {withTwin = true} = {}) {
+    return Search.contextual(Search.search(appIndex, "root", query), {
+        removing: false, isRemoval: appRemoval, state: stateOf, labels: catalogLabels,
+        catalogRow: withTwin ? catalogOf : undefined,
+    });
+}
+// An installed native app shows once, as "open", whether it comes from Aplicaciones or from the catalog.
+const steamRows = appRows("steam");
+assert.deepEqual(steamRows.filter(row => row.app === "gaming:steam").map(row => row.catalogAction), ["open"]);
+assert.equal(steamRows.filter(row => row.id === "steam.desktop" || row.app === "gaming:steam").length, 1);
+// RustDesk installed: its catalog row, its removal twin and its application row collapse into one "open" row.
+const rustRows = appRows("rustdesk");
+assert.deepEqual(rustRows.map(row => [row.app, row.catalogAction, row.detail]), [["tools:rustdesk", "open", "Abrir"]]);
+// Corsair with only its web launcher installed: open.
+assert.deepEqual(appRows("corsair").map(row => [row.id, row.catalogAction]), [["corsair-hub", "open"]]);
+// Probe still loading with the launcher present: "open" at once. The substitute row keeps the application id so the
+// Eleven right-click can still pin/unpin it.
+const loadingSteam = Search.contextual(Search.search(appIndex, "root", "steam"), {
+    removing: false, isRemoval: appRemoval, labels: catalogLabels, catalogRow: catalogOf,
+    state: row => stateOf(row, {loading: true}),
+});
+const loadingOpen = loadingSteam.filter(row => row.app === "gaming:steam");
+assert.deepEqual(loadingOpen.map(row => [row.catalogAction, row.displayOnly]), [["open", undefined]]);
+assert.equal(loadingOpen[0].appId, "steam.desktop");
+assert.deepEqual(appRows("rustdesk").map(row => row.appId), ["rustdesk"]);
+assert.ok(appRows("gimp").every(row => row.appId === undefined));
+assert.ok(require("node:fs").readFileSync(require("node:path").join(__dirname, "../../shell/modules/startmenu/Panel.qml"), "utf8")
+    .includes('(row.entry.page === "apps" || !!row.entry.appId)'));
+// Applications outside the catalog survive untouched, one row each.
+const gimp = appRows("gimp");
+assert.deepEqual(gimp.map(row => [row.id, row.catalogAction]), [["gimp.desktop", undefined]]);
+// Without a resolver the duplicate would stay: the lookup is what removes it.
+assert.ok(appRows("steam", {withTwin: false}).filter(row => row.id === "steam.desktop" || row.app === "gaming:steam").length > 1);
+// The removal section still lists only removal rows and never offers the application twin.
+assert.deepEqual(Search.contextual(Search.search(appIndex, "root", "rustdesk"), {
+    removing: true, isRemoval: appRemoval, state: stateOf, labels: catalogLabels, catalogRow: catalogOf,
+}).map(row => [row.id, row.catalogAction]), [["remove-rustdesk", "remove"]]);
+
 // Every bundled theme except Eleven keeps the original presentation.
 const fs = require("node:fs");
 const path = require("node:path");
@@ -65,6 +193,21 @@ const panel = fs.readFileSync(path.join(__dirname, "../../shell/modules/startmen
 for (const id of ["apps", "install", "remove", "update", "system", "energy", "firewall", "ssh-server", "suspend", "hibernate"]) {
     assert.ok(panel.includes('item("' + id + '"'), id);
 }
+// The panel wires the contextual search to the open action and keeps the shell out of it.
+assert.ok(panel.includes("Search.contextual("));
+assert.ok(panel.includes('maintenance.run("open-ai", id)'));
+assert.ok(panel.includes('app: "ai:" + id'));
+assert.ok(panel.includes("Search.catalogState(entry"));
+assert.ok(panel.includes("catalogRow: catalogRowFor"));
+assert.ok(panel.includes('"signal.desktop"') && panel.includes('"heroic.desktop"'));
+assert.ok(panel.includes("[maintenanceData.corsair_hub_id]"));
+assert.ok(panel.includes('catalogEntry("tools", appItem(id, "startmenu.rustdesk"'));
+// ChatGPT is graphical: it starts from its launcher and never from the terminal runner.
+assert.ok(panel.includes('id === "chatgpt" ? ["chatgpt.desktop"]'));
+assert.ok(/const launcher = catalogLauncher\(entry\);\s+if \(launcher\) \{\s+apps\.launch\(launcher, panel\);\s+return;\s+\}\s+if \(group === "ai"\)/.test(panel));
+assert.ok(panel.includes('"startmenu.ai_remove_manual"'));
+const service = fs.readFileSync(path.join(__dirname, "../../shell/core/MaintenanceService.qml"), "utf8");
+assert.ok(service.includes('"open-ai"'));
 const eleven = fs.readFileSync(path.join(__dirname, "../../shell/modules/startmenu/ElevenLayout.qml"), "utf8");
 for (const model of ["elevenPinned", "elevenRecommended", "categories", "powerActions"]) assert.ok(eleven.includes("controller." + model));
 assert.ok(eleven.includes('controller.power?.can(entry.id)'));

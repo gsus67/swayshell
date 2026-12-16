@@ -11,6 +11,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   de que por defecto usa servidores públicos de retransmisión, aunque se puede
   usar un servidor propio.
 
+- El buscador de Inicio es contextual para las aplicaciones del catálogo: una
+  fila por aplicación que ofrece Instalar si falta y Abrir si ya está instalada
+  (las CLI de IA se abren en una terminal flotante, sin shell y solo desde una
+  lista cerrada). Dentro de Eliminar solo ofrece eliminar lo instalado, con una
+  fila informativa para las CLI sin desinstalador compatible, y mientras se
+  comprueba el sistema no ofrece instalar.
+
 - Sistema incluye accesos al inicio de sesión automático y al montaje automático
   de discos, reutilizando la confirmación de Seguridad y la lista de Discos.
   Cortafuegos está disponible tanto en Sistema como en Seguridad.
