@@ -515,7 +515,7 @@ class WebIconsTests(unittest.TestCase):
         for key in ("steam", "lutris", "battlenet", "corsair-hub", "heroic", "roblox"):
             self.assertIn(f'webIcon("{key}")', panel)
         for key in ("install-flatpak", "add-flathub", "install-aur", "install-mise",
-                    "mesa", "localsend", "bitwarden"):
+                    "mesa", "localsend", "bitwarden", "rustdesk"):
             self.assertIn(f'webIcon("{key}")', panel)
         # Lazy first-open icon fetch must cover every app/service submenu.
         for page in ("gaming", "install-gaming", "ai", "remove-ai", "install-messaging", "remove-messaging",

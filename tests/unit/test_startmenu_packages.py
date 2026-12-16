@@ -718,6 +718,8 @@ class PackageMenuTests(unittest.TestCase):
             localsend_icon.touch()
             bitwarden_icon = directory / "com.bitwarden.desktop.png"
             bitwarden_icon.touch()
+            rustdesk_icon = directory / "com.rustdesk.RustDesk.png"
+            rustdesk_icon.touch()
             sober_icon = directory / "org.vinegarhq.Sober.desktop.png"
             sober_icon.touch()
             self.assertEqual(self.helper["main"](["probe"]), 0)
@@ -726,6 +728,7 @@ class PackageMenuTests(unittest.TestCase):
             self.assertEqual(caps["disks"], [])
             self.assertEqual(caps.get("heroic"), {"id": "com.heroicgameslauncher.hgl", "icon": icon.as_uri()})
             self.assertEqual(caps.get("bitwarden"), {"id": "com.bitwarden.desktop", "icon": bitwarden_icon.as_uri()})
+            self.assertEqual(caps.get("rustdesk"), {"id": "com.rustdesk.RustDesk", "icon": rustdesk_icon.as_uri()})
             self.assertEqual(caps.get("localsend"), {"id": "org.localsend.localsend_app", "icon": localsend_icon.as_uri()})
             self.assertEqual(caps.get("roblox"), {"id": "org.vinegarhq.Sober", "icon": sober_icon.as_uri()})
             self.assertEqual(caps.get("gaming_web_ids"), {
@@ -873,6 +876,64 @@ class PackageMenuTests(unittest.TestCase):
                         patch("sys.stdout", new=io.StringIO()) as output, \
                         patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
                     self.assertEqual(self.helper["main"](["run-floating", "en", "remove-bitwarden", ""]), 0)
+                    self.assertIn(" ".join(args), output.getvalue())
+                    if answer == "n":
+                        run.assert_not_called()
+                    else:
+                        run.assert_called_once_with(args, check=False)
+
+    def test_rustdesk_installs_fixed_flatpak_with_relay_note_only_after_confirmation(self):
+        ref = "app/com.rustdesk.RustDesk//stable"
+        cases = (
+            ("es", "--user", "servidores públicos de retransmisión"),
+            ("en", "--system", "public relay servers"),
+        )
+        for language, scope, note in cases:
+            args = ["/usr/bin/flatpak", "install", scope, "--", "flathub", ref]
+            for answer in ("n", "y"):
+                with self.subTest(language=language, scope=scope, answer=answer), patch.dict(self.functions, {
+                    "flathub_scope": lambda scope=scope: scope, "has_foot_parent": lambda: True,
+                }), patch("os.geteuid", return_value=1000), patch("builtins.input", side_effect=[answer, ""]), \
+                        patch("sys.stdout", new=io.StringIO()) as output, \
+                        patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+                    self.assertEqual(self.helper["main"](["run-floating", language, "rustdesk", ""]), 0)
+                    text = output.getvalue()
+                    self.assertIn(" ".join(args), text)
+                    self.assertIn(note, text)
+                    self.assertNotIn("53317", text)
+                    if answer == "n":
+                        run.assert_not_called()
+                    else:
+                        run.assert_called_once_with(args, check=False)
+        with patch.dict(self.functions, {"flathub_scope": lambda: None, "has_foot_parent": lambda: True}), \
+                patch("os.geteuid", return_value=1000), patch("builtins.input", return_value=""), \
+                patch("sys.stdout", new=io.StringIO()), patch("subprocess.run") as run:
+            self.assertEqual(self.helper["main"](["run-floating", "es", "rustdesk", ""]), 1)
+            run.assert_not_called()
+
+    def test_rustdesk_removal_uses_installed_scope_and_requires_confirmation(self):
+        ref = "app/com.rustdesk.RustDesk//stable"
+        with patch.dict(self.functions, {
+            "available": lambda path: path == "/usr/bin/flatpak",
+            "probe": lambda *_args: "",
+            "has_foot_parent": lambda: True,
+        }), patch("os.geteuid", return_value=1000), patch("builtins.input", return_value=""), \
+                patch("sys.stdout", new=io.StringIO()) as output, patch("subprocess.run") as run:
+            self.assertEqual(self.helper["main"](["run-floating", "es", "remove-rustdesk", ""]), 1)
+            self.assertIn("RustDesk no está instalado", output.getvalue())
+            run.assert_not_called()
+        for scope in ("--user", "--system"):
+            args = ["/usr/bin/flatpak", "uninstall", scope, "--", ref]
+            for answer in ("n", "y"):
+                with self.subTest(scope=scope, answer=answer), patch.dict(self.functions, {
+                    "available": lambda path: path == "/usr/bin/flatpak",
+                    "probe": lambda *cmd, scope=scope: "app/com.rustdesk.RustDesk/x86_64/stable\n"
+                    if cmd[1:] == ("info", scope, "--show-ref", "--", ref) else "",
+                    "has_foot_parent": lambda: True,
+                }), patch("os.geteuid", return_value=1000), patch("builtins.input", side_effect=[answer, ""]), \
+                        patch("sys.stdout", new=io.StringIO()) as output, \
+                        patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+                    self.assertEqual(self.helper["main"](["run-floating", "en", "remove-rustdesk", ""]), 0)
                     self.assertIn(" ".join(args), output.getvalue())
                     if answer == "n":
                         run.assert_not_called()
@@ -1750,7 +1811,7 @@ class PackageMenuTests(unittest.TestCase):
         self.assertEqual(inventory["ai"], ["pi"])
         for key in ("packages", "user_packages", "flatpak", "aur", "mise", "umu_launcher"):
             self.assertTrue(inventory[key], key)
-        for key in ("web_apps", "proton_ge", "run_exe", "wine", "localsend", "bitwarden", "modules"):
+        for key in ("web_apps", "proton_ge", "run_exe", "wine", "localsend", "bitwarden", "rustdesk", "modules"):
             self.assertFalse(inventory[key], key)
 
     def test_native_removals_require_visible_confirmation_and_recheck(self):
