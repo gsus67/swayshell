@@ -288,6 +288,7 @@ ACTIONS = {
     "install-package": "startmenu.install",
     "install-ai": "startmenu.ai",
     "remove-ai": "startmenu.ai",
+    "open-ai": "startmenu.ai",
     "install-default": "startmenu.defaults",
     "install-mise": "startmenu.mise",
     "offer-mise": "startmenu.mise",
@@ -2369,6 +2370,53 @@ def execute_ai_removal(name):
     return confirm_command(args, label, "startmenu.source_local", lambda: ai_removal_command(name))
 
 
+def ai_open_check(name):
+    """(path, unsafe folder): the safe command to start, else None plus a folder that was refused for being writable."""
+    entry = AI_TOOLS.get(name)
+    if not entry:
+        return None, None
+    binary = entry[0]
+    refused = None
+    for candidate in (shutil.which(binary), str(Path.home() / ".local/bin" / binary)):
+        if not candidate or not candidate.isprintable() or not os.path.isabs(candidate):
+            continue
+        try:
+            target = os.stat(candidate)
+            folder = os.stat(os.path.dirname(candidate))
+        except OSError:
+            continue
+        owners = {0, os.geteuid()}
+        writable = stat.S_IWGRP | stat.S_IWOTH
+        if (stat.S_ISREG(target.st_mode) and os.access(candidate, os.X_OK)
+                and target.st_uid in owners and not target.st_mode & writable):
+            if folder.st_uid in owners and not folder.st_mode & writable:
+                return candidate, None
+            if folder.st_uid in owners and refused is None and os.path.dirname(candidate).isprintable():
+                refused = os.path.dirname(candidate)
+    return None, refused
+
+
+def ai_open_binary(name):
+    """Absolute path of an installed AI command that is safe to start, else None."""
+    return ai_open_check(name)[0]
+
+
+def execute_ai_open(name):
+    if name not in AI_TOOLS:
+        return 2
+    path = ai_open_binary(name)
+    if not path:
+        installed = ai_status(name) == "installed"
+        unsafe = ai_open_check(name)[1] if installed else None
+        if unsafe:
+            print(t("startmenu.ai_open_unsafe_folder", name=t(f"startmenu.ai_{name}"), folder=unsafe))
+        else:
+            print(t("startmenu.maintenance_exec_failed" if installed else "startmenu.ai_not_installed",
+                    name=t(f"startmenu.ai_{name}")))
+        return 1
+    os.execv(path, [path])  # noqa: S606 - verified absolute path, fixed argument list, no shell
+
+
 def mise_binary():
     found = shutil.which("mise") or ""
     if found and found.isprintable() and available(found):
@@ -2793,6 +2841,11 @@ def main(arguments):
             try:
                 if action == "install-ai":
                     result = execute_ai(value) if entrypoint == "run-floating" and has_foot_parent() else None
+                elif action == "open-ai":
+                    if (entrypoint != "run-floating" or value not in AI_TOOLS or sys.stdin is None
+                            or not sys.stdin.isatty() or not has_foot_parent()):
+                        return 2
+                    result = execute_ai_open(value)
                 elif action == "remove-ai":
                     if (entrypoint != "run-floating" or not sys.stdin.isatty() or not has_foot_parent()
                             or value not in AI_TOOLS or AI_TOOLS[value][1] != "npm"):
