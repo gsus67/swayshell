@@ -128,50 +128,51 @@ def write_output(destination, image, cache):
 
 
 def thumbnail(source, destination):
-    from local_files import absolute_directory, fd_path, regular_file, require_private
+    from local_files import absolute_directory, regular_file, require_private
 
     if source.suffix.lower() != ".exe" or not source.is_absolute():
         return 1
     cache = user_path("XDG_CACHE_HOME", ".cache")
-    with absolute_directory(cache / "swayshell-exe", create=True) as parent:
-        require_private(os.fstat(parent), 0o700)
-        with tempfile.TemporaryDirectory(dir=fd_path(parent)) as work:
-            work = Path(work)
-            snapshot = work / "input.exe"
-            with absolute_directory(source.parent) as directory, regular_file(directory, source.name) as input_file:
-                size = os.fstat(input_file.fileno()).st_size
-                if not 0 < size <= MAX_INPUT:
-                    return 1
-                with snapshot.open("xb") as output:
-                    remaining = size
-                    while remaining:
-                        data = input_file.read(min(remaining, 1 << 20))
-                        if not data:
-                            return 1
-                        output.write(data)
-                        remaining -= len(data)
-            # These limits apply to the parsers and their output, after staging the input.
-            resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_IMAGE, MAX_IMAGE))
-            resource.setrlimit(resource.RLIMIT_AS, (768 << 20, 768 << 20))
-            resource.setrlimit(resource.RLIMIT_CPU, (6, 7))
-            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-            command = [BWRAP, "--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "--new-session",
-                       "--clearenv", "--setenv", "LC_ALL", "C", "--cap-drop", "ALL",
-                       "--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib",
-                       "--symlink", "usr/lib64", "/lib64", "--dev", "/dev",
-                       "--size", str(32 << 20), "--tmpfs", "/work",
-                       "--ro-bind", str(snapshot.resolve(strict=True)), "/input.exe",
-                       "--ro-bind", str(Path(__file__).resolve()), "/worker.py",
-                       "--remount-ro", "/", "--", "/usr/bin/python3", "-IB", "/worker.py", "extract"]
-            with tempfile.TemporaryFile(dir=work) as rendered:
-                subprocess.run(  # noqa: S603 - fixed sandbox argv and private input
-                    command, stdin=subprocess.DEVNULL, stdout=rendered, stderr=subprocess.DEVNULL, timeout=8, check=True,
-                )
-                rendered.seek(0)
-                image = rendered.read(MAX_IMAGE + 1)
-            if len(image) > MAX_IMAGE or not png_size(image):
+    # Private mkdtemp (0700) in the system temporary directory: under SELinux the
+    # thumbnailer domain may create but not remove directories inside ~/.cache.
+    with tempfile.TemporaryDirectory(prefix="swayshell-exe-") as work:
+        work = Path(work)
+        require_private(os.lstat(work), 0o700)
+        snapshot = work / "input.exe"
+        with absolute_directory(source.parent) as directory, regular_file(directory, source.name) as input_file:
+            size = os.fstat(input_file.fileno()).st_size
+            if not 0 < size <= MAX_INPUT:
                 return 1
-            write_output(destination, image, cache)
+            with snapshot.open("xb") as output:
+                remaining = size
+                while remaining:
+                    data = input_file.read(min(remaining, 1 << 20))
+                    if not data:
+                        return 1
+                    output.write(data)
+                    remaining -= len(data)
+        # These limits apply to the parsers and their output, after staging the input.
+        resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_IMAGE, MAX_IMAGE))
+        resource.setrlimit(resource.RLIMIT_AS, (768 << 20, 768 << 20))
+        resource.setrlimit(resource.RLIMIT_CPU, (6, 7))
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        command = [BWRAP, "--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "--new-session",
+                   "--clearenv", "--setenv", "LC_ALL", "C", "--cap-drop", "ALL",
+                   "--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib",
+                   "--symlink", "usr/lib64", "/lib64", "--dev", "/dev",
+                   "--size", str(32 << 20), "--tmpfs", "/work",
+                   "--ro-bind", str(snapshot.resolve(strict=True)), "/input.exe",
+                   "--ro-bind", str(Path(__file__).resolve()), "/worker.py",
+                   "--remount-ro", "/", "--", "/usr/bin/python3", "-IB", "/worker.py", "extract"]
+        with tempfile.TemporaryFile(dir=work) as rendered:
+            subprocess.run(  # noqa: S603 - fixed sandbox argv and private input
+                command, stdin=subprocess.DEVNULL, stdout=rendered, stderr=subprocess.DEVNULL, timeout=8, check=True,
+            )
+            rendered.seek(0)
+            image = rendered.read(MAX_IMAGE + 1)
+        if len(image) > MAX_IMAGE or not png_size(image):
+            return 1
+        write_output(destination, image, cache)
     return 0
 
 

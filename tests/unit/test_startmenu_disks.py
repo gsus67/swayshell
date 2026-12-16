@@ -25,7 +25,8 @@ REQUIRED_KEYS = (
     "startmenu.disks_unsupported", "startmenu.disks_empty", "startmenu.disks_permissions_warning",
     "startmenu.disks_enabled", "startmenu.disks_disabled", "startmenu.disks_already",
     "startmenu.disks_not_enabled", "startmenu.disks_rejected", "startmenu.disks_failed",
-    "startmenu.disks_rolled_back", "startmenu.source_fstab",
+    "startmenu.disks_rolled_back", "startmenu.source_fstab", "startmenu.disks_repair",
+    "startmenu.disks_repaired",
 )
 
 
@@ -98,16 +99,16 @@ class LineTests(unittest.TestCase):
     def test_fstab_line_marks_the_entry_and_honours_the_mount_options(self):
         self.assertEqual(
             disks.fstab_line("1234-ABCD", "/mnt/DATOS", "exfat", 1000, 1001),
-            "UUID=1234-ABCD /mnt/DATOS exfat nofail,x-systemd.device-timeout=5,uid=1000,gid=1001"
+            "UUID=1234-ABCD /mnt/DATOS exfat nofail,x-systemd.device-timeout=5,x-gvfs-show,uid=1000,gid=1001"
             " 0 0 # swayshell:1234-ABCD")
         for fstype in ("ntfs3", "exfat", "vfat"):
             with self.subTest(fstype=fstype):
                 self.assertEqual(disks.mount_options(fstype, 1000, 1000),
-                                 "nofail,x-systemd.device-timeout=5,uid=1000,gid=1000")
+                                 "nofail,x-systemd.device-timeout=5,x-gvfs-show,uid=1000,gid=1000")
         for fstype in ("ext4", "btrfs", "xfs"):
             with self.subTest(fstype=fstype):
                 self.assertEqual(disks.mount_options(fstype, 1000, 1000),
-                                 "nofail,x-systemd.device-timeout=5")
+                                 "nofail,x-systemd.device-timeout=5,x-gvfs-show")
 
     def test_every_generated_line_carries_its_own_marker(self):
         for uuid in ("1234-ABCD", "d3b51b3a-0e5c-4c2e-9a7f-1a2b3c4d5e6f", "0123456789AB"):
@@ -299,6 +300,45 @@ class EnableTests(DisksLayout):
                 self.assertEqual(runner.calls, [])
                 self.assertEqual(self.fstab.read_text(), text)
 
+    def test_enable_adds_gvfs_show_to_a_line_written_before_it_existed(self):
+        old = ("UUID=1234-ABCD /mnt/datos ext4 nofail,x-systemd.device-timeout=5 0 0"
+               " # swayshell:1234-ABCD\n")
+        text = "# propio\nUUID=FFFF-0000 /mnt/otro ext4 defaults 0 0\n" + old
+        self.fstab.write_text(text)
+        self.assertEqual(disks.repair_uuids(text), {"1234-ABCD"})
+        runner = FakeRunner()
+        with patch("builtins.input", return_value=""):
+            with patch("sys.stdout", new_callable=io.StringIO) as out:
+                result = disks.run("mount-at-boot", "1234-ABCD", 1000, 1000,
+                                   rows=[self.row(fstype="ext4", mountpoint="/mnt/datos")],
+                                   runner=runner, **self.paths())
+        self.assertEqual(result, 0)
+        self.assertEqual(self.fstab.read_text(), (
+            "# propio\nUUID=FFFF-0000 /mnt/otro ext4 defaults 0 0\n"
+            "UUID=1234-ABCD /mnt/datos ext4 nofail,x-systemd.device-timeout=5,x-gvfs-show 0 0"
+            " # swayshell:1234-ABCD\n"))
+        self.assertEqual(self.backup.read_text(), text)
+        self.assertFalse(self.staged.exists())
+        tools = [call[2].rsplit("/", 1)[-1] for call in runner.calls if call[0] == "/usr/bin/sudo"]
+        self.assertEqual(tools, ["cp", "install", "mv"])
+        self.assertEqual(runner.mounts, [])
+        self.assertIn(disks.t("startmenu.disks_repaired", name="/mnt/datos"), out.getvalue())
+        self.assertEqual(disks.repair_uuids(self.fstab.read_text()), set())
+        self.assertEqual(disks.run("mount-at-boot", "1234-ABCD", 1000, 1000,
+                                   rows=[self.row(fstype="ext4")], runner=FakeRunner(),
+                                   **self.paths()), 3)
+
+    def test_repair_rolls_back_when_findmnt_verification_fails(self):
+        text = "UUID=1234-ABCD /mnt/datos ext4 nofail 0 0 # swayshell:1234-ABCD\n"
+        self.fstab.write_text(text)
+        with patch("builtins.input", return_value=""):
+            result = disks.run("mount-at-boot", "1234-ABCD", 1000, 1000,
+                               rows=[self.row(fstype="ext4")], runner=FakeRunner(verify_ok=False),
+                               **self.paths())
+        self.assertEqual(result, 1)
+        self.assertEqual(self.fstab.read_text(), text)
+        self.assertFalse(self.staged.exists())
+
     def test_enable_refuses_an_occupied_mount_point(self):
         self.fstab.write_text(f"UUID=FFFF-0000 {self.mount_root / 'DATOS'} ext4 defaults 0 0\n")
         runner = FakeRunner()
@@ -396,6 +436,7 @@ class MenuTests(DisksLayout):
             "startmenu.disks_available", "startmenu.disks_at_boot", "startmenu.disks_system_partition",
             "startmenu.disks_no_uuid", "startmenu.disks_unsupported"])
         self.assertEqual([entry["actionable"] for entry in entries], [True, True, False, False, False])
+        self.assertEqual([entry["repair"] for entry in entries], [False, True, False, False, False])
 
     def test_run_reports_rejections_and_cancelled_prompts(self):
         self.fstab.write_text("")
