@@ -234,6 +234,9 @@ def status_key(row):
         return "startmenu.disks_no_uuid"
     if not valid_fstype(row.get("fstype")):
         return "startmenu.disks_unsupported"
+    # Nothing else rules it out, so /etc/fstab already has a line that is not ours.
+    if not row.get("actionable", True):
+        return "startmenu.disks_in_fstab"
     return "startmenu.disks_available"
 
 

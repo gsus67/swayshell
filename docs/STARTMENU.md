@@ -210,7 +210,10 @@ de Sway y **Sistema → Predeterminadas** elige el navegador,
 el gestor de archivos, el terminal, el editor, el visor de imágenes y el
 reproductor de vídeo. **Sistema → Seguridad** agrupa Firewall, Discos e Inicio
 automático. Discos es una única entrada que también responde a la búsqueda de
-«montaje automático». Las preferencias se guardan en `${XDG_CONFIG_HOME:-$HOME/.config}`.
+«montaje automático». Dentro hay una fila por disco (identificado por su UUID)
+que abre sus cuatro acciones: **Abrir**, **Desmontar**, **Montar al iniciar**
+(o quitarlo) y **Mostrar en el gestor de archivos**. Las que no se pueden usar
+aparecen desactivadas con el motivo. Las preferencias se guardan en `${XDG_CONFIG_HOME:-$HOME/.config}`.
 Si el archivo está enlazado con Stow, se actualiza su destino y se conserva el enlace.
 **Sistema → Seguridad → Firewall** abre una ventana propia con el tema de los paneles para
 gestionar `firewalld` (`firewall-cmd`) o `ufw`. Puedes activarlo desde la

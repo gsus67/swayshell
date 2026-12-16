@@ -364,30 +364,7 @@ FocusScope {
                     detail: cleanupSize(smallCaches.reduce((size, folder) => size + folder.size, 0)) + "  >"
                 })] : []),
         "cleanup-others": smallCaches.map(cleanupCacheEntry),
-        disks: [].concat(...(maintenanceData.disks ?? []).map(disk => {
-            const title = Theme.plainText(disk.label || disk.name, Theme.menuTextLimit);
-            const base = {
-                icon: disk.rm ? "usb-drive" : "drive",
-                aliases: [disk.name, disk.uuid],
-                description: I18n.t(disk.status),
-                detail: [disk.size, disk.fstype, disk.mountpoint].filter(part => part).join(" · "),
-                disk
-            };
-            const repairRow = disk.repair ? [Object.assign({}, base, {
-                id: "repair-" + disk.name, diskAction: "repair", detail: "",
-                label: title + " · " + I18n.t("startmenu.disks_repair")
-            })] : [];
-            return [...repairRow, Object.assign({}, base, {
-                id: "open-" + disk.name, diskAction: "open",
-                label: title + " · " + I18n.t("startmenu.disks_open")
-            }), ...(disk.mountpoint ? [Object.assign({}, base, {
-                id: "unmount-" + disk.name, diskAction: "unmount",
-                label: title + " · " + I18n.t("startmenu.disks_unmount")
-            })] : []), Object.assign({}, base, {
-                id: "boot-" + disk.name, diskAction: "boot",
-                label: title + " · " + I18n.t(disk.enabled ? "startmenu.disks_disable" : "startmenu.disks_enable")
-            })];
-        })),
+        disks: diskRows,
         defaults: defaultRoles.map(role =>
             item("defaults-" + role, "startmenu.default_" + role, defaultRoleIcons[role].glyph, role, true)
         ).concat(
@@ -462,7 +439,30 @@ FocusScope {
             id: "gpu-" + index, label: Theme.plainText(gpu, Theme.menuTextLimit), icon: "gpu", displayOnly: true
         })).concat([appItem("mesa", "startmenu.mesa", [], [webIcon("mesa")],
             "Install Update Mesa drivers AMD Intel", "mesa")])
-    }, optionPages, defaultPages)
+    }, optionPages, defaultPages, diskPages)
+    // One row per disk, keyed by UUID (plus the device name when it has none or a clone repeats it).
+    readonly property var diskRows: (maintenanceData.disks ?? []).map((disk, index, disks) => {
+        const shared = !disk.uuid || disks.filter(other => other.uuid === disk.uuid).length > 1;
+        return {
+            id: "disk-" + [disk.uuid, shared ? disk.name : ""].filter(part => part).join("-"),
+            label: Theme.plainText(disk.label || disk.name, Theme.menuTextLimit),
+            icon: disk.rm ? "usb-drive" : "drive",
+            aliases: [disk.name, disk.uuid],
+            description: I18n.t(disk.status),
+            detail: [disk.size, disk.fstype, disk.mountpoint].filter(part => part).join(" · ") + "  >",
+            submenu: true,
+            disk
+        };
+    })
+    readonly property var diskPages: diskRows.reduce((all, row) => {
+        all[row.id] = [["open", "startmenu.disks_open"], ["unmount", "startmenu.disks_unmount"],
+            ["boot", row.disk.enabled ? "startmenu.disks_disable" : "startmenu.disks_enable"],
+            ["repair", "startmenu.disks_repair"]].map(([action, key]) => ({
+            id: action + "-" + row.id, diskAction: action, label: I18n.t(key), icon: row.icon,
+            aliases: [row.label, row.disk.name, row.disk.uuid], disk: row.disk
+        }));
+        return all;
+    }, {})
     readonly property var searchIndex: Search.indexMenu(pages)
     readonly property string pageTitle: searchIndex.find(item => item.entry.submenu && item.entry.id === page)
         ?.entry.label ?? ""
@@ -497,6 +497,7 @@ FocusScope {
     readonly property bool confirming: armedAction !== ""
     readonly property string armedLabel: powerActions.find(action => action.id === armedAction)?.label ?? ""
     property string diskMessage: ""
+    property string diskMessageOwner: ""
     readonly property string statusMessage: {
         if (diskMessage) return I18n.t(diskMessage);
         if (localMessage)
@@ -865,6 +866,9 @@ FocusScope {
         search.clear();
         page = target;
         localMessage = "";
+        // A disk error belongs to the disk that failed: another disk's page starts clean.
+        if (target.startsWith("disk-") && pages[target]?.[0]?.disk.name !== diskMessageOwner)
+            diskMessage = "";
         if (target === "ai" || target === "disks")
             maintenance.refresh();
         if (target in iconPageGroups)
@@ -906,6 +910,7 @@ FocusScope {
         if (page === "root")
             return;
         const parent = page === "groups" ? "modules" : page in defaultPages ? "defaults"
+            : page.startsWith("disk-") ? "disks"
             : appearanceParents[page] ?? wallpaperPages[page] ?? removalParents[page]
             ?? ({timezone: "update", drivers: "update",
                 "install-messaging": "install", "install-gaming": "install",
@@ -915,7 +920,8 @@ FocusScope {
                 security: "system", firewall: "security", disks: "security",
                 autologin: "security",
                 "cleanup-choose": "cleanup-cache", "cleanup-others": "cleanup-choose"})[page] ?? "root";
-        setPage(parent, pages[parent].findIndex(entry => entry.id === page));
+        // A disk unplugged while its actions were open has no row left: select the first one.
+        setPage(parent, Math.max(0, pages[parent].findIndex(entry => entry.id === page)));
     }
 
     // Installed apps are opened, never reinstalled; nothing is offered until the system probe has finished.
@@ -1010,13 +1016,19 @@ FocusScope {
             }
             return "";
         }
-        if (level === "disks") {
+        if (entry.disk) {
             if (maintenance.loading) return "startmenu.maintenance_loading";
+            // The disk row only opens its actions; each action explains why it is unavailable.
+            if (!entry.diskAction) return "";
             if (maintenance.launching) return "settings.working";
             if (diskRunner.running) return "settings.working";
-            if (entry.diskAction !== "boot" && entry.diskAction !== "repair")
-                return entry.disk?.system ? "startmenu.disks_system_partition" : "";
-            if (entry.disk && !entry.disk.actionable) return entry.disk.status;
+            if (entry.diskAction !== "boot" && entry.diskAction !== "repair") {
+                if (entry.disk.system) return "startmenu.disks_system_partition";
+                return entry.diskAction === "unmount" && !entry.disk.mountpoint ? "startmenu.disks_not_mounted" : "";
+            }
+            if (!entry.disk.actionable) return entry.disk.status;
+            if (entry.diskAction === "repair" && !entry.disk.repair)
+                return entry.disk.enabled ? "startmenu.disks_already_shown" : "startmenu.disks_show_needs_boot";
             if (!maintenanceData.foot) return "startmenu.foot_missing";
             return maintenanceData.terminal ? "" : "startmenu.terminal_missing";
         }
@@ -1189,11 +1201,12 @@ FocusScope {
                 apps.launch(entry, panel);
         } else if (entry.id === "task-manager") {
             maintenance.openTaskManager();
-        } else if (level === "disks" && entry.disk) {
+        } else if (entry.diskAction) {
             if (entry.diskAction === "boot" || entry.diskAction === "repair")
                 maintenance.run(entry.disk.enabled && entry.diskAction === "boot" ? "unmount-at-boot" : "mount-at-boot", entry.disk.uuid);
             else {
                 diskMessage = "";
+                diskMessageOwner = entry.disk.name;
                 diskRunner.failureKey = entry.diskAction === "unmount" ? "startmenu.disks_unmount_failed"
                     : (entry.disk.mountpoint ? "startmenu.disks_open_failed" : "startmenu.disks_mount_failed");
                 diskRunner.arguments = [entry.diskAction, entry.disk.name];
