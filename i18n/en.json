@@ -985,6 +985,7 @@
   "startmenu.disks_enable": "Mount at startup",
   "startmenu.disks_disable": "Remove \"Mount at startup\"",
   "startmenu.disks_at_boot": "Mounts at startup",
+  "startmenu.disks_hidden_in_files": "Hidden in files",
   "startmenu.disks_available": "Available",
   "startmenu.disks_system_partition": "System partition",
   "startmenu.disks_no_uuid": "No UUID: cannot mount at startup",

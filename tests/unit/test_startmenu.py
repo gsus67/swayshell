@@ -1129,6 +1129,15 @@ ShellRoot {
                 root.require(panel.statusMessage === I18n.t("startmenu.disks_mount_failed"),
                     "Disk error disappeared during navigation or list refresh");
                 panel.diskMessage = "";
+                panel.testMaintenance.data = Object.assign({}, originalDiskData, {disks: [{
+                    name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "/mnt/data",
+                    status: "startmenu.disks_hidden_in_files", enabled: true, actionable: true, system: false,
+                    repair: true
+                }]});
+                root.require(panel.pages.disks.map(entry => entry.diskAction).join(",") === "repair,open,unmount,boot",
+                    "Disk repair action must come first: " + panel.pages.disks.map(entry => entry.diskAction).join(","));
+                root.require(panel.pages.disks[0].label.includes(I18n.t("startmenu.disks_repair")),
+                    "Repair row lost its label");
                 panel.page = "root";
                 panel.testMaintenance.data = originalDiskData;
                 root.require(panel.pages.system.map(entry => entry.id).join(",") ===
