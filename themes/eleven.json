@@ -8,9 +8,11 @@
   "critical": "#b42318",
   "radius": 8,
   "spacing": 8,
-  "font": "JetBrainsMono Nerd Font",
+  "font": "sans-serif",
   "iconFont": "",
   "panelMode": "light",
+  "barHeight": 48,
+  "barStyle": "plano",
   "shape": {
     "switch": "pill",
     "controlRadius": 4,

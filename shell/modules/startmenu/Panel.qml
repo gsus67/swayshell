@@ -9,7 +9,6 @@ import "../../core/Resolved.js" as Resolved
 import "../../ui/WebIcon.js" as WebIcon
 import "Search.js" as Search
 import "Requirements.js" as Requirements
-import "Layout.js" as Layout
 
 FocusScope {
     id: panel
@@ -18,7 +17,7 @@ FocusScope {
     required property var screen
     required property var services
 
-    readonly property bool elevenLayout: Layout.isEleven(Theme.selectedThemeName)
+    readonly property bool elevenLayout: Theme.eleven
     readonly property bool elevenHome: elevenLayout && page === "root" && !filtering && !confirming
     readonly property var apps: services?.taskbar?.applications ?? localApps
     readonly property var applications: apps
