@@ -6,6 +6,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- Gaming cambia de orden: Steam, Epic Games (Heroic), Lutris, Battle.net,
+  Roblox, los juegos en la nube y, al final, los complementos (Proton-GE y
+  Corsair Hub). Cada entrada lleva una descripción corta de qué es y para qué
+  sirve. La instalación no cambia.
+
 - Aplicaciones empieza con «Todas las aplicaciones»: las instaladas y las del
   catálogo en una sola lista sin repetidos, con buscador y el estado Instalada o
   Disponible. Un clic abre o instala y el clic derecho ofrece Eliminar en las
