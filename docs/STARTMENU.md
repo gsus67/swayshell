@@ -52,6 +52,16 @@ juegos y herramientas) y muestra una sola fila por aplicación:
   fila informativa (`startmenu.ai_remove_manual`).
 - Mientras el sistema comprueba lo instalado no se ofrece instalar ni abrir.
 
+**Todas las aplicaciones**, la primera fila de **Aplicaciones**, junta las
+aplicaciones instaladas y las del catálogo instalable sin repetir ninguna,
+ordenadas por nombre. En el diseño Eleven la abre también el botón del mismo
+nombre. Su buscador filtra solo esa lista y cada fila indica **Instalada** o
+**Disponible**. Un clic o Intro abre la aplicación instalada o instala la que
+falta, con las mismas acciones de Instalar en una terminal flotante. El clic
+derecho ofrece **Eliminar**, con la confirmación habitual, en las aplicaciones
+del catálogo que tienen desinstalador; para el resto no aparece. Volver regresa
+a Aplicaciones.
+
 Mueve el ratón sobre una fila o pulsa ↑ o ↓ para cambiar la selección.
 Al abrir o cambiar de página, un puntero quieto conserva la selección que
 marca el menú. Intro abre la acción disponible seleccionada y la primera
@@ -164,7 +174,7 @@ y las conmutaciones se bloquean hasta verificar la configuración actualizada.
 
 ## Archivos
 
-**Este equipo**, la primera entrada de **Aplicaciones**, abre `computer:///`
+**Este equipo**, la segunda entrada de **Aplicaciones**, abre `computer:///`
 en Thunar para consultar las unidades y su capacidad. Si falta Thunar, la
 entrada se atenúa y la línea de estado indica el motivo. También puedes
 abrirla con `swayshellctl files`,
@@ -609,7 +619,11 @@ iniciar pueden necesitar que las vuelvas a abrir.
 - **Battle.net (Lutris)** ejecuta `lutris lutris:battlenet` sin `sudo` tras
   confirmar en el terminal flotante para usar el script oficial de `lutris.net`
   con el instalador oficial de Blizzard. Si falta Lutris, la entrada permanece
-  visible atenuada e indica cómo instalarlo.
+  visible atenuada e indica cómo instalarlo. Es la excepción de **Todas las
+  aplicaciones**: no figura como **Disponible**, porque el menú no puede
+  comprobar si Battle.net ya está instalado (Lutris no siempre crea un acceso
+  directo y su nombre puede variar). Si hay un acceso directo en el sistema,
+  aparece como cualquier otra aplicación instalada.
 - **Proton-GE (Steam)** está disponible en **Instalar → Compatibilidad**. El
   terminal ofrece instalar Steam y preparar Flathub si hacen falta. El
   complemento se instala en el mismo ámbito de Flatpak que Steam. El terminal
