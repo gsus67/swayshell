@@ -83,6 +83,16 @@ ShellRoot {
     id: root
     function check(value, message) { if (!value) throw new Error(message); }
     TestCase { id: keys; when: false }
+    function find(item, name) {
+        if (item.objectName === name)
+            return item;
+        for (const child of item.children) {
+            const found = find(child, name);
+            if (found)
+                return found;
+        }
+        return null;
+    }
     QtObject {
         id: power
         property string armedAction: ""
@@ -149,7 +159,34 @@ ShellRoot {
                     panel.handleKey(event);
                     root.check(loader.item.focusedControl?.objectName === "elevenAllApps", "Search down focuses button");
                     keys.keyClick(Qt.Key_Return);
-                    root.check(panel.page === "apps", "Enter opens apps");
+                    root.check(panel.page === "all-apps", "Enter opens All applications");
+                    // A plain application row: outside the catalog, so it has no uninstaller.
+                    const target = panel.visibleEntries.find(row => row.page === "apps");
+                    root.check(!panel.elevenHome && target
+                        && (target.detail === "Instalada" || target.detail === "Installed"),
+                        "All applications lists installed apps with their status");
+                    const field = panel.searchField;
+                    field.text = "zzzz-no-such-app";
+                    root.check(panel.visibleEntries.length === 0, "All applications search can be empty");
+                    field.text = target.label;
+                    const index = panel.visibleEntries.findIndex(row => row.id === target.id);
+                    root.check(panel.page === "all-apps" && index >= 0, "All applications search finds an app");
+                    const list = root.find(panel, "menuList");
+                    list.positionViewAtIndex(index, 4); // ListView.Contain
+                    list.forceLayout();
+                    const row = root.find(list.itemAtIndex(index), target.id);
+                    keys.mouseClick(row, row.width / 2, row.height / 2, Qt.RightButton);
+                    const menu = Array.from({length: row.data.length}, (_, i) => row.data[i])
+                        .find(child => child?.objectName === "applicationMenu");
+                    const remove = Array.from({length: menu.count}, (_, i) => menu.itemAt(i))
+                        .find(child => child.objectName === "applicationRemove");
+                    root.check(menu.visible && remove && !remove.visible,
+                        "An app without an uninstaller offers no Remove");
+                    menu.close();
+                    field.clear();
+                    panel.back();
+                    root.check(panel.page === "apps" && panel.visibleEntries[0].id === "all-apps",
+                        "Back returns to Applications, led by All applications");
                     panel.setPage("root");
                     panel.activate(Object.assign({page: "energy"}, panel.powerActions.find(c => c.id === "reboot")));
                     root.check(panel.confirming, "Shared power confirmation");

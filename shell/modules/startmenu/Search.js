@@ -2,18 +2,18 @@ function searchKey(text) {
     return text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
 }
 
+function indexItem(entry, ancestors) {
+    const label = searchKey(entry.label);
+    return {entry, ancestors, label,
+        fields: [label, searchKey(entry.id), ...(entry.aliases ?? []).map(searchKey)]};
+}
+
 function indexMenu(pages) {
     const index = [];
 
     function visit(page, ancestors, parents) {
         for (const entry of pages[page] ?? []) {
-            const label = searchKey(entry.label);
-            index.push({
-                entry: Object.assign({page, parentLabel: parents.join(" › ")}, entry),
-                ancestors,
-                label,
-                fields: [label, searchKey(entry.id), ...(entry.aliases ?? []).map(searchKey)],
-            });
+            index.push(indexItem(Object.assign({page, parentLabel: parents.join(" › ")}, entry), ancestors));
             if (entry.submenu)
                 visit(entry.id, [...ancestors, page], [...parents, entry.label]);
         }
@@ -114,6 +114,28 @@ function contextual(rows, context) {
     return result;
 }
 
+// "All applications": the installed application rows plus the installable catalog rows, one row per app, sorted by
+// name, each saying whether it is installed. Dedupe and state are the ones of contextual(). A catalog row that
+// replaces an application row also takes its name and keywords, so searching for them still finds it.
+function allApps(applications, catalog, context, locale) {
+    const replaced = {};
+    for (const row of applications) {
+        const twin = context.catalogRow && context.catalogRow(row);
+        if (twin)
+            replaced[twin.app] = (replaced[twin.app] ?? []).concat(row.label, row.aliases ?? []);
+    }
+    return contextual(applications.concat(catalog), context)
+        .map(row => Object.assign({}, row, {divider: false, parentLabel: ""},
+            row.app ? {} : {detail: context.labels.installed},
+            replaced[row.app] ? {aliases: (row.aliases ?? []).concat(replaced[row.app])} : {}))
+        .sort((a, b) => a.label.localeCompare(b.label, locale) || a.id.localeCompare(b.id, locale));
+}
+
+// Searches a flat list of rows with the menu's own matching and ranking.
+function filterRows(rows, query, locale) {
+    return search(rows.map(entry => indexItem(entry, ["root"])), "root", query, undefined, locale);
+}
+
 // State of a catalog app. An installed launcher always wins, even while the system probe is still loading:
 // native packages are not in the removal lists. "loading" only when there is no launcher to decide with.
 // env: {loading, ai: {id: status}, removals, launcher(entry) -> truthy when an installed .desktop matches}.
@@ -132,4 +154,4 @@ function catalogState(entry, env) {
 }
 
 if (typeof module !== "undefined")
-    module.exports = {catalogState, contextual, indexMenu, search, searchKey};
+    module.exports = {allApps, catalogState, contextual, filterRows, indexMenu, search, searchKey};
