@@ -116,7 +116,8 @@ lanzamiento se muestra en el menú.
   usa la fuente del tema. La familia predeterminada es `JetBrainsMono Nerd Font`.
 - **Posición del menú de inicio** elige entre abrirlo junto al botón (valor
   predeterminado) o centrarlo en la pantalla desde la que se abre con el botón
-  o con la tecla Super.
+  o con la tecla Super. Con el estilo Eleven, la opción junto al botón deja el
+  menú centrado junto a la barra, no alineado con el botón.
 - **Fondos** configura las imágenes y los colores del escritorio y del bloqueo.
 
 En **Barra** y **Paneles**, cada deslizador ajusta su propio nivel de

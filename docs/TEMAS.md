@@ -270,6 +270,19 @@ bajo la misma licencia del proyecto (archivo `LICENSE`); su procedencia consta e
   el dibujo del icono 20 px; a 26 px las medidas son las de los demás temas. Con
   `catppuccin` las medidas son las mismas en todos los temas.
 
+### Menú y paneles flotantes
+
+Solo con Eleven, el menú de Inicio y los paneles flotan:
+
+- se centran en horizontal sobre la pantalla, en lugar de seguir al botón que
+  los abre; con la barra a la izquierda o a la derecha se centran en vertical;
+- quedan separados 12 px de la barra, con cualquier `bar.style`;
+- tienen un borde neutro de 1 px (sin el color de acento), sombra suave y las
+  esquinas redondeadas del tema.
+
+El ajuste **Posición menú** se conserva: `button` deja Inicio junto a la barra,
+centrado como los paneles, y `center` lo pone en el centro de la pantalla.
+
 Paleta del tema (modo claro):
 
 | Clave del tema | Valor | Uso |

@@ -12,7 +12,174 @@ ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
 
 
+def probe_host():
+    """PanelHost en una ventana normal de 800x600, con teclado y ratón de prueba."""
+    host = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
+    host = host.replace('import "BarGeometry.js"', 'import "core/BarGeometry.js"')
+    host = host.replace("import Quickshell.Wayland", "import QtTest\nimport qs.core")
+    host = host[:host.index("    // The blur surface")] + "}\n"
+    host = host.replace("PanelWindow {", "FloatingWindow {")
+    start = host.index("        anchors { top:")
+    end = host.index("        color: Theme.clear", start)
+    host = host[:start] + "        implicitWidth: 800\n        implicitHeight: 600\n" + host[end:]
+    host = host.replace(
+        "    readonly property Item panelItem:",
+        "    readonly property Item panelContainer: panel\n"
+        "    readonly property Item backdropArea: dismiss\n"
+        "    readonly property Item panelItem:",
+    )
+    host = host.replace(
+        "    function close():",
+        "    function press(key) { keys.keyClick(key, 0, 0); }\n"
+        "    function click(item, x, y) { keys.mouseClick(item, x, y, Qt.LeftButton, 0, 0); }\n\n"
+        "    function close():",
+    )
+    return host.replace("        MouseArea {", "        TestEvent { id: keys }\n\n        MouseArea {", 1)
+
+
 class PanelHostTests(unittest.TestCase):
+    @unittest.skipUnless(QS, "quickshell requerido para probar los paneles flotantes")
+    def test_quickshell_only_eleven_floats_panels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (shell / "ProbeHost.qml").write_text(probe_host(), encoding="utf-8")
+            (shell / "TestPanel.qml").write_text("""
+import QtQuick
+
+Item {
+    required property var settings
+    required property var screen
+    required property var services
+    implicitWidth: 240
+    implicitHeight: 120
+}
+""", encoding="utf-8")
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    ProbeHost { id: host; services: ({}) }
+
+    function open(id, position, along, edge) {
+        host.close();
+        host.toggle({id: id, panel: Qt.resolvedUrl("TestPanel.qml"), settings: {}},
+                    Quickshell.screens[0], along, edge, position);
+        const box = host.panelContainer;
+        return [box.x, box.y, box.width, box.height];
+    }
+
+    function inspect() {
+        const found = {gap: Theme.panelGap, radius: Theme.panelRadius, shadows: 0};
+        const accent = String(Theme.accent);
+        for (const child of host.panelContainer.children) {
+            if (child.objectName === "panelShadow")
+                found.shadows++;
+            if (child.objectName === "panelOutline") {
+                const line = child.border.color;
+                found.outline = {width: child.border.width, accent: String(line) === accent,
+                    spread: Math.max(line.r, line.g, line.b) - Math.min(line.r, line.g, line.b)};
+            }
+        }
+        return found;
+    }
+
+    function measure(name) {
+        const gap = Theme.panelGap;
+        host.startMenuPosition = "button";
+        const report = {
+            top: open("test", "top", 40, 48 + gap),
+            bottom: open("test", "bottom", 40, 552 - gap),
+            left: open("test", "left", 40, 48 + gap),
+            right: open("test", "right", 40, 752 - gap),
+            menu: open("startmenu", "bottom", 40, 552 - gap),
+            look: inspect()
+        };
+        host.startMenuPosition = "center";
+        report.centered = open("startmenu", "bottom", 40, 552 - gap);
+        host.close();
+        console.log("FLOATING " + name + " " + JSON.stringify(report));
+    }
+
+    Timer {
+        property var steps: [["eleven", "plano", 8], ["gotas", "gotas", 8], ["other", "gotas", 0]]
+        property int step: 0
+        property int ticks: 0
+        interval: 40
+        repeat: true
+        running: true
+        onTriggered: {
+            if (step === steps.length) {
+                Qt.quit();
+                return;
+            }
+            const [name, style, radius] = steps[step];
+            Theme.themeName = name === "other" ? "retro-terminal" : "eleven";
+            Theme.barStyle = style;
+            // The theme file reloads asynchronously after a switch.
+            if (host.backdropArea.width !== 800 || (Theme.panelRadius !== radius && ++ticks < 100))
+                return;
+            measure(name);
+            step++;
+        }
+    }
+}
+""", encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
+                   "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                env=env, capture_output=True, text=True, timeout=15,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop"):
+                self.assertNotIn(error, output)
+            reports = {}
+            for line in output.splitlines():
+                if "FLOATING " in line:
+                    name, payload = line.split("FLOATING ", 1)[1].split(" ", 1)
+                    reports[name] = json.loads(payload)
+
+            for name in ("eleven", "gotas"):
+                with self.subTest(theme=name):
+                    report = reports[name]
+                    # 800x600, 48 px bar, 248x128 panel: centred along the bar, 12 px away from it.
+                    self.assertEqual(report["look"]["gap"], 12)
+                    self.assertEqual(report["top"], [276, 60, 248, 128])
+                    self.assertEqual(report["bottom"], [276, 412, 248, 128])
+                    self.assertEqual(report["left"], [60, 236, 248, 128])
+                    self.assertEqual(report["right"], [492, 236, 248, 128])
+                    self.assertEqual(report["menu"], [276, 412, 248, 128])
+                    self.assertEqual(report["centered"], [276, 236, 248, 128])
+                    self.assertEqual(report["look"]["radius"], 8)
+                    self.assertGreater(report["look"]["shadows"], 0)
+                    outline = report["look"]["outline"]
+                    self.assertEqual((outline["width"], outline["accent"]), (1, False))
+                    self.assertLess(outline["spread"], 0.05)
+
+            other = reports["other"]
+            self.assertEqual(other["look"]["gap"], 8)
+            self.assertEqual(other["top"], [0, 56, 240, 120])
+            self.assertEqual(other["bottom"], [0, 424, 240, 120])
+            self.assertEqual(other["left"], [56, 0, 240, 120])
+            self.assertEqual(other["menu"], [0, 424, 240, 120])
+            self.assertEqual(other["centered"], [280, 240, 240, 120])
+            self.assertEqual(other["look"]["shadows"], 0)
+            self.assertEqual((other["look"]["outline"]["width"], other["look"]["outline"]["accent"]), (1, True))
+
     def test_startmenu_functions_with_defaults_have_no_type_annotations(self):
         panel = (ROOT / "shell/modules/startmenu/Panel.qml").read_text(encoding="utf-8")
         signatures = re.findall(r"\bfunction\s+\w+\s*\([^)]*\)\s*(?::\s*\w+)?", panel)
@@ -39,8 +206,8 @@ class PanelHostTests(unittest.TestCase):
         self.assertIn("color: Theme.panelBackground", panel_body)
         self.assertIn("radius: Theme.panelRadius", panel_body)
         self.assertIn("clip: Theme.panelRadius > 0", panel_body)
-        self.assertIn("border.width: Theme.borderWidth", panel_body)
-        self.assertIn("border.color: Theme.accent", panel_body)
+        self.assertIn("border.width: Theme.eleven ? 1 : Theme.borderWidth", panel_body)
+        self.assertIn("border.color: Theme.eleven ? Theme.panelOutline : Theme.accent", panel_body)
         blur = source[source.index("id: panelBlur"):]
         self.assertIn('WlrLayershell.namespace: "swayshell-panel-glass"', blur)
         self.assertIn("Theme.panelBlur", blur)
@@ -65,28 +232,7 @@ class PanelHostTests(unittest.TestCase):
             (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
             (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
 
-            host = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
-            host = host.replace('import "BarGeometry.js"', 'import "core/BarGeometry.js"')
-            host = host.replace("import Quickshell.Wayland", "import QtTest\nimport qs.core")
-            host = host[:host.index("    // The blur surface")] + "}\n"
-            host = host.replace("PanelWindow {", "FloatingWindow {")
-            start = host.index("        anchors { top:")
-            end = host.index("        color: Theme.clear", start)
-            host = host[:start] + "        implicitWidth: 800\n        implicitHeight: 600\n" + host[end:]
-            host = host.replace(
-                "    readonly property Item panelItem:",
-                "    readonly property Item panelContainer: panel\n"
-                "    readonly property Item backdropArea: dismiss\n"
-                "    readonly property Item panelItem:",
-            )
-            host = host.replace(
-                "    function close():",
-                "    function press(key) { keys.keyClick(key, 0, 0); }\n"
-                "    function click(item, x, y) { keys.mouseClick(item, x, y, Qt.LeftButton, 0, 0); }\n\n"
-                "    function close():",
-            )
-            host = host.replace("        MouseArea {", "        TestEvent { id: keys }\n\n        MouseArea {", 1)
-            (shell / "ProbeHost.qml").write_text(host, encoding="utf-8")
+            (shell / "ProbeHost.qml").write_text(probe_host(), encoding="utf-8")
 
             source = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
             ipc = source[source.index("    IpcHandler {"):source.index("    PanelHost {")]
