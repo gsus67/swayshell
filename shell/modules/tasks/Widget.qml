@@ -58,7 +58,8 @@ BarModule {
                 required property var modelData
                 required property int index
                 objectName: "taskbarItem-" + index
-                x: widget.vertical ? 0 : index * widget.slotWidth
+                x: !widget.vertical ? index * widget.slotWidth
+                    : Theme.eleven ? Math.round((viewport.width - width) / 2) : 0
                 y: widget.vertical ? index * Theme.controlHeight : 0
                 width: widget.slotWidth
                 height: Theme.controlHeight

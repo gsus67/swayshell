@@ -249,6 +249,21 @@ tarjetas y controles redondeados. Su paleta es original del autor del proyecto
 bajo la misma licencia del proyecto (archivo `LICENSE`); su procedencia consta en
 `assets/wallpapers/CREDITS`.
 
+### Barra y fuente
+
+- El tema fija `barHeight: 48` y `barStyle: "plano"`. **Si ya usabas Eleven sin
+  una altura propia (`bar.height` en `config.json`), la barra crece.** Para
+  conservar la anterior, define `"bar": {"height": 26}`.
+- Usa `font: "sans-serif"`, la fuente proporcional del sistema. La fuente
+  elegida en `config.json` manda sobre la del tema. Las terminales no admiten
+  letra proporcional y siguen con `JetBrainsMono Nerd Font`.
+- Los iconos de la barra usan su propia familia, así que la fuente del texto no
+  les afecta.
+- Solo en Eleven y con `bar.look: "swayshell"` (el predeterminado), la letra y
+  los iconos de la barra se escalan con la altura: a 48 px la letra mide 15 px y
+  el dibujo del icono 20 px; a 26 px las medidas son las de los demás temas. Con
+  `catppuccin` las medidas son las mismas en todos los temas.
+
 Paleta del tema (modo claro):
 
 | Clave del tema | Valor | Uso |

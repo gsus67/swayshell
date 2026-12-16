@@ -12,6 +12,8 @@ Singleton {
     property string source: "swayshell"
     property string themeName: "retro-terminal"
     readonly property string selectedThemeName: Resolved.canonicalThemeName(themeName)
+    // The only Eleven indicator; modules read this instead of the theme name.
+    readonly property bool eleven: Resolved.isEleven(selectedThemeName)
     property string iconSet: "auto"
     // Exact installed family; bar.iconFont wins over the theme's, empty means auto.
     property string configuredIconFont: ""
@@ -95,13 +97,17 @@ Singleton {
     readonly property int controlHeight: swayLook ? barHeight : Math.max(16, barHeight - 4)
     readonly property int barPadding: swayLook ? 8 : Math.max(2, Math.round(spacing / 2))
     readonly property real barControlSpacing: swayLook ? 0 : Math.max(1, barPadding / 2)
-    readonly property int barFontSize: Math.max(10, Math.round(barHeight * 0.48))
-    readonly property int barIconSlot: swayLook ? 27 : Math.max(12, controlHeight - 4)
-    readonly property int barIconCanvas: swayLook ? 16 : barIconSlot
-    readonly property int barIconInk: swayLook ? 13 : Math.max(10, Math.round(barIconSlot * 0.78))
-    readonly property int barStatusSlot: swayLook ? 21 : controlHeight
-    readonly property int workspaceSlot: swayLook ? 19 : controlHeight
-    readonly property int workspaceMarkerSize: swayLook ? 10 : 0
+    // Eleven's taller bar grows the fixed SwaySH sizes and keeps its text moderate.
+    // Catppuccin already derives text and icons from the height, so both stay in step.
+    readonly property real barScale: eleven ? Math.max(1, barHeight / 32) : 1
+    readonly property int barFontSize: eleven && swayLook ? Math.max(12, Math.round(barHeight * 0.32))
+        : Math.max(10, Math.round(barHeight * 0.48))
+    readonly property int barIconSlot: swayLook ? Math.round(27 * barScale) : Math.max(12, controlHeight - 4)
+    readonly property int barIconCanvas: swayLook ? Math.round(16 * barScale) : barIconSlot
+    readonly property int barIconInk: swayLook ? Math.round(13 * barScale) : Math.max(10, Math.round(barIconSlot * 0.78))
+    readonly property int barStatusSlot: swayLook ? Math.round(21 * barScale) : controlHeight
+    readonly property int workspaceSlot: swayLook ? Math.round(19 * barScale) : controlHeight
+    readonly property int workspaceMarkerSize: swayLook ? Math.round(10 * barScale) : 0
     readonly property real workspaceInactiveOpacity: swayLook ? 0.60 : 1
     readonly property real workspaceAbsentOpacity: swayLook ? 1 : 0.45
     readonly property string barFontFamily: fontFamily

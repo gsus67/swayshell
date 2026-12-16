@@ -133,6 +133,8 @@ class TaskbarTests(unittest.TestCase):
         self.assertTrue(data["plain"])
         self.assertTrue(data["scroll"])
         self.assertTrue(data["vertical"])
+        self.assertEqual(data["columns"], [[44, 0, 0], [32, 8, 8], [44, 2, 2]])
+        self.assertEqual(data["row"], [0, 0])
         self.assertEqual(data["serviceItems"], 1)
         self.assertTrue(data["empty"])
 
@@ -256,6 +258,18 @@ ShellRoot {
             widget.vertical = true;
             result.vertical = widget.height === 2 * Theme.controlHeight
                 && find(widget, "taskbarViewport").contentHeight > widget.height;
+            // A vertical bar is wider than a button: only Eleven centres them.
+            widget.width = 48;
+            Theme.barHeight = 48;
+            result.columns = [["retro-terminal", "catppuccin"], ["eleven", "swayshell"],
+                    ["eleven", "catppuccin"]].map(choice => {
+                Theme.themeName = choice[0];
+                Theme.barLook = choice[1];
+                return [first.width, first.x, second.x];
+            });
+            widget.vertical = false;
+            result.row = [first.x, second.x - widget.slotWidth];
+            widget.vertical = true;
             actual.applications.entries = [{id: "editor.desktop", name: "Editor"}];
             actual.values = [{id: 2, appId: "editor"}];
             result.serviceItems = actual.items.length;

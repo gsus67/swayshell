@@ -213,13 +213,14 @@ assert.ok(require("node:fs").readFileSync(require("node:path").join(__dirname, "
 // Every bundled theme except Eleven keeps the original presentation.
 const fs = require("node:fs");
 const path = require("node:path");
-const Layout = require("../../shell/modules/startmenu/Layout.js");
+const resolved = require("node:vm").createContext({});
+require("node:vm").runInContext(fs.readFileSync(path.join(__dirname, "../../shell/core/Resolved.js"), "utf8"), resolved);
 for (const filename of fs.readdirSync(path.join(__dirname, "../../themes")).filter(name => name.endsWith(".json"))) {
     const name = filename.slice(0, -5);
-    assert.equal(Layout.isEleven(name), name === "eleven", name);
+    assert.equal(resolved.isEleven(name), name === "eleven", name);
 }
-for (const name of [undefined, null, "", "Eleven", "eleven-copy", "custom"]) assert.equal(Layout.isEleven(name), false);
-assert.equal(Layout.isEleven("eleven"), true);
+for (const name of [undefined, null, "", "Eleven", "eleven-copy", "custom"]) assert.equal(resolved.isEleven(name), false);
+assert.equal(resolved.isEleven("eleven"), true);
 const panel = fs.readFileSync(path.join(__dirname, "../../shell/modules/startmenu/Panel.qml"), "utf8");
 for (const id of ["apps", "install", "remove", "update", "system", "energy", "firewall", "ssh-server", "suspend", "hibernate"]) {
     assert.ok(panel.includes('item("' + id + '"'), id);

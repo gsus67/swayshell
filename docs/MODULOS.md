@@ -405,6 +405,8 @@ control `spacing/2` y esquinas cuadradas. Con la altura
 por defecto (26 px) salen botones de 22 px, celdas de 18 px e iconos de 14 px;
 con otra altura las cifras cambian en proporción. Los paneles conservan sus
 controles de 28 px (iconos de 16 px en una celda de 20 px).
+La excepción es el tema Eleven con `swayshell`, que escala letra e iconos de la
+barra con su altura (ver [Tema `eleven`](TEMAS.md#tema-eleven)).
 
 `IconButton` tiene la propiedad `compact` (por defecto `false`): `false` es el
 control de panel (28 px de alto, celda de 20 px); `true` es el control del
