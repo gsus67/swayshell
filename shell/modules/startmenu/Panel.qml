@@ -322,12 +322,9 @@ FocusScope {
             item("firewall", "startmenu.firewall", "firewall",
                 "Firewall Cortafuegos ufw firewalld Security Seguridad"),
             item("disks", "startmenu.disks", "drive",
-                "Disks Particiones Discos Montar particiones unidades Security Seguridad", true),
+                "Disks Particiones Discos Montar particiones unidades Automatic disk mounting mount automount boot startup Montaje automático discos montar al arrancar Security Seguridad", true),
             item("autologin", "startmenu.autologin", "locked",
-                "Automatic login autologin Inicio de sesión automático SDDM Security Seguridad", true),
-            Object.assign(item("automount", "startmenu.automount", "drive",
-                "Automatic disk mount automount boot startup Montaje automático discos montar al arrancar Security Seguridad", true),
-                {targetPage: "disks"})
+                "Automatic login autologin Inicio de sesión automático SDDM Security Seguridad", true)
         ],
         system: [
             item("task-manager", "startmenu.task_manager", "cpu", "Task Manager"),
@@ -550,7 +547,6 @@ FocusScope {
         return visibleEntries.length === 0 ? I18n.t("startmenu.no_results") : "";
     }
     property string page: "root"
-    property string disksEntry: "disks"
     property string localMessage: ""
     property bool closing: false
 
@@ -917,10 +913,9 @@ FocusScope {
                 development: "install", tools: "install",
                 shortcuts: "system", defaults: "system", cleanup: "system", "cleanup-cache": "cleanup",
                 security: "system", firewall: "security", disks: "security",
-                autologin: "security", automount: "security",
+                autologin: "security",
                 "cleanup-choose": "cleanup-cache", "cleanup-others": "cleanup-choose"})[page] ?? "root";
-        const origin = page === "disks" ? disksEntry : page;
-        setPage(parent, pages[parent].findIndex(entry => entry.id === origin));
+        setPage(parent, pages[parent].findIndex(entry => entry.id === page));
     }
 
     // Installed apps are opened, never reinstalled; nothing is offered until the system probe has finished.
@@ -1173,14 +1168,12 @@ FocusScope {
                 close();
             }
         } else if (entry.submenu) {
-            if (entry.id === "disks" || entry.id === "automount")
-                disksEntry = entry.id;
             if (entry.id === "wallpaper-color")
                 wallpaperMode = "solid";
             const options = choices[entry.id]?.options;
             const wallpaperSelection = entry.id === "wallpaper-image"
                 ? Math.max(0, pages["wallpaper-image"].findIndex(row => row.current)) : 0;
-            setPage(entry.targetPage ?? entry.id, options ? Math.max(0, options.indexOf(currentChoice(entry.id))) : wallpaperSelection);
+            setPage(entry.id, options ? Math.max(0, options.indexOf(currentChoice(entry.id))) : wallpaperSelection);
             if (entry.id === "wallpaper-file")
                 openWallpaperPicker();
         } else if (entry.cacheFolder) {
