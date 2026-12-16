@@ -1,6 +1,6 @@
 // Availability of the menu entries that run maintenance actions in a terminal.
 // Shared with tests/unit/startmenu.test.js.
-const TERMINAL_ACTIONS = ["xbox-cloud-gaming", "geforce-now", "heroic", "roblox", "bitwarden", "remove-bitwarden", "localsend",
+const TERMINAL_ACTIONS = ["xbox-cloud-gaming", "geforce-now", "heroic", "roblox", "bitwarden", "remove-bitwarden", "rustdesk", "remove-rustdesk", "localsend",
     "register-run-exe", "unregister-run-exe"];
 
 // Returns the i18n key that disables the entry, "" when it is available and null

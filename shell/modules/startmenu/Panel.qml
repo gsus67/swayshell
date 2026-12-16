@@ -223,7 +223,8 @@ FocusScope {
         ],
         tools: [
             Object.assign(localsendEntry("localsend"), {description: I18n.t("startmenu.localsend_menu_note")}),
-            bitwardenEntry("bitwarden")
+            bitwardenEntry("bitwarden"),
+            rustdeskEntry("rustdesk")
         ],
         "install-gaming": installGames,
         ai: Object.keys(maintenanceData.ai ?? {}).filter(id => maintenanceData.ai[id] !== "startmenu.ai_installer_required"
@@ -246,7 +247,7 @@ FocusScope {
             item("remove-gaming", "startmenu.gaming", "gamepad", "Gaming Games", true),
             item("remove-compatibility", "startmenu.compatibility", "run-exe", "Compatibility", true),
             item("remove-ai", "startmenu.ai", "robot", "AI", true),
-            ...(removals.localsend || removals.bitwarden ? [item("remove-tools", "startmenu.tools", "tools", "Tools Herramientas", true)] : []),
+            ...(removals.localsend || removals.bitwarden || removals.rustdesk ? [item("remove-tools", "startmenu.tools", "tools", "Tools Herramientas", true)] : []),
             ...(removals.mise ? [item("remove-development", "startmenu.development", "setup", "Development", true)] : []),
             item("remove-modules", "settings.modules", "module-toggle", "Modules", true)
         ],
@@ -293,6 +294,9 @@ FocusScope {
             ] : []),
             ...(removals.bitwarden ? [
                 Object.assign(bitwardenEntry("remove-bitwarden"), {removalAction: "remove-bitwarden"})
+            ] : []),
+            ...(removals.rustdesk ? [
+                Object.assign(rustdeskEntry("remove-rustdesk"), {removalAction: "remove-rustdesk"})
             ] : [])
         ]),
         "remove-modules": removalPicker("remove-modules", removals.modules, "module-toggle"),
@@ -593,6 +597,13 @@ FocusScope {
             maintenanceData.bitwarden ? [maintenanceData.bitwarden.id + ".desktop"] : [],
             [maintenanceData.bitwarden?.id ?? "", maintenanceData.bitwarden?.icon ?? "", webIcon("bitwarden")],
             "Bitwarden Passwords Password Manager Contraseñas");
+    }
+
+    function rustdeskEntry(id: string): var {
+        return appItem(id, "startmenu.rustdesk",
+            maintenanceData.rustdesk ? [maintenanceData.rustdesk.id + ".desktop"] : [],
+            [maintenanceData.rustdesk?.id ?? "", maintenanceData.rustdesk?.icon ?? "", webIcon("rustdesk")],
+            "RustDesk Remote Desktop Escritorio remoto Control remoto");
     }
 
     function localsendEntry(id: string): var {
@@ -1071,11 +1082,11 @@ FocusScope {
                 close();
             }
         } else if (entry.id === "install-flatpak" || entry.id === "install-packages"
-                || ["heroic", "localsend", "bitwarden"].includes(entry.id)) {
+                || ["heroic", "localsend", "bitwarden", "rustdesk"].includes(entry.id)) {
             const catalog = services?.packages;
             if (catalog) {
                 catalog.openCatalog(entry.id !== "install-packages", screen, maintenanceData,
-                    ["heroic", "localsend", "bitwarden"].includes(entry.id) ? entry.id : "");
+                    ["heroic", "localsend", "bitwarden", "rustdesk"].includes(entry.id) ? entry.id : "");
                 close();
             }
         } else if (entry.submenu) {

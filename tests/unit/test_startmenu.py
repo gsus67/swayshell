@@ -541,6 +541,7 @@ class DesktopEntryTests(unittest.TestCase):
             "heroic": {"id": "com.heroicgameslauncher.hgl", "icon": ""},
             "localsend": {"id": "org.localsend.localsend_app", "icon": ""},
             "bitwarden": {"id": "com.bitwarden.desktop", "icon": ""},
+            "rustdesk": {"id": "com.rustdesk.RustDesk", "icon": ""},
             "roblox": {"id": "org.vinegarhq.Sober", "icon": ""},
             "ai": {"antigravity": "", "claude": "installed", "grok": "", "codex": "", "hermes": "",
                    "chatgpt": "", "opencode": "", "pi": ""},
@@ -662,6 +663,8 @@ class DesktopEntryTests(unittest.TestCase):
             ("remove-localsend", "", "Remove · LocalSend", "run-floating"),
             ("bitwarden", "", "Install · Bitwarden", "run-floating"),
             ("remove-bitwarden", "", "Remove · Bitwarden", "run-floating"),
+            ("rustdesk", "", "Install · RustDesk", "run-floating"),
+            ("remove-rustdesk", "", "Remove · RustDesk", "run-floating"),
             ("remove-game", "heroic", "Remove · Gaming", "run-floating"),
             ("xbox-cloud-gaming", "", "Xbox Cloud Gaming", "run-floating"),
             ("roblox", "", "Roblox (Sober)", "run-floating"),
@@ -1787,7 +1790,8 @@ ShellRoot {
                     panel.testMaintenance.data = Object.assign({}, originalMaintenance, {aur_supported: arch});
                     const install = panel.pages.install.filter(entry => entry.id !== "add-flathub"
                         && (entry.id !== "development" || panel.removals.mise)
-                        && (entry.id !== "tools" || panel.removals.localsend || panel.removals.bitwarden));
+                        && (entry.id !== "tools" || panel.removals.localsend || panel.removals.bitwarden
+                            || panel.removals.rustdesk));
                     const remove = panel.pages.remove;
                     root.require(remove.map(entry => entry.id).join(",") === install
                         .map(entry => "remove-" + entry.id.replace(/^install-/, "")).concat("remove-modules").join(","),
@@ -1797,11 +1801,13 @@ ShellRoot {
                 }
                 for (const localsend of [false, true]) {
                     for (const bitwarden of [false, true]) {
-                        panel.testMaintenance.data = Object.assign({}, originalMaintenance,
-                            {removals: {localsend, bitwarden}});
-                        root.require(panel.pages.remove.some(entry => entry.id === "remove-tools")
-                            === (localsend || bitwarden),
-                            "Remove Tools must be visible only when LocalSend or Bitwarden is installed");
+                        for (const rustdesk of [false, true]) {
+                            panel.testMaintenance.data = Object.assign({}, originalMaintenance,
+                                {removals: {localsend, bitwarden, rustdesk}});
+                            root.require(panel.pages.remove.some(entry => entry.id === "remove-tools")
+                                === (localsend || bitwarden || rustdesk),
+                                "Remove Tools must be visible only when LocalSend, Bitwarden or RustDesk is installed");
+                        }
                     }
                 }
                 panel.testMaintenance.data = Object.assign({}, originalMaintenance, {aur_supported: true, removals: {}});
@@ -2112,7 +2118,7 @@ ShellRoot {
                 panel.setPage("install");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "tools"));
                 root.require(panel.page === "tools" && panel.menuEntries.map(entry => entry.id).join(",")
-                    === "localsend,bitwarden", "Tools must offer LocalSend and Bitwarden");
+                    === "localsend,bitwarden,rustdesk", "Tools must offer LocalSend, Bitwarden and RustDesk");
                 root.require(!panel.pages.install.some(entry => entry.id === "localsend"),
                     "LocalSend must not appear loose in the Install root");
                 root.require(panel.pages.development.map(entry => entry.id).join(",") === "install-mise",
@@ -2126,6 +2132,11 @@ ShellRoot {
                     && bitwarden.iconNames[0] === "com.bitwarden.desktop"
                     && bitwarden.aliases.includes("Bitwarden Passwords Password Manager Contraseñas"),
                     "Bitwarden must expose its app icon and search keywords");
+                const rustdesk = panel.menuEntries.find(entry => entry.id === "rustdesk");
+                root.require(rustdesk?.label === "RustDesk" && rustdesk.desktopIds[0] === "com.rustdesk.RustDesk.desktop"
+                    && rustdesk.iconNames[0] === "com.rustdesk.RustDesk"
+                    && rustdesk.aliases.includes("RustDesk Remote Desktop Escritorio remoto Control remoto"),
+                    "RustDesk must expose its app icon and search keywords");
                 const localsend = panel.menuEntries.find(entry => entry.id === "localsend");
                 root.require(localsend?.label === "LocalSend"
                     && localsend.description === I18n.t("startmenu.localsend_menu_note")
@@ -2161,10 +2172,24 @@ ShellRoot {
                 catalog.install();
                 catalog.visible = false;
                 widget.widget.togglePanel();
+                phase = 882;
+            } else if (phase === 882 && host.isOpen && !panel.testMaintenance.loading) {
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {flatpak: true, flathub: true});
+                panel.setPage("tools");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "rustdesk"));
+                phase = 883;
+            } else if (phase === 883 && !host.isOpen) {
+                root.require(catalog.visible && catalog.flatpak && !catalog.localsend && !catalog.loading
+                    && catalog.entries.length === 1 && catalog.entries[0].name === "RustDesk"
+                    && catalog.selectedRefs[0] === "com.rustdesk.RustDesk",
+                    "RustDesk must open its fixed Flatpak catalog");
+                catalog.install();
+                catalog.visible = false;
+                widget.widget.togglePanel();
                 phase = 88;
             } else if (phase === 88 && host.isOpen && !panel.testMaintenance.loading) {
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {
-                    flatpak: true, flathub: true, removals: Object.assign({}, panel.removals, {localsend: true, bitwarden: true, mise: false})
+                    flatpak: true, flathub: true, removals: Object.assign({}, panel.removals, {localsend: true, bitwarden: true, rustdesk: true, mise: false})
                 });
                 panel.setPage("remove");
                 root.require(!panel.menuEntries.some(entry => entry.id === "remove-development"),
@@ -2174,6 +2199,8 @@ ShellRoot {
                 panel.activate(panel.menuEntries.find(entry => entry.id === "remove-tools"));
                 root.require(panel.pages["remove-tools"].some(entry => entry.id === "remove-bitwarden"
                     && entry.removalAction === "remove-bitwarden"), "Tools must offer Bitwarden removal");
+                root.require(panel.pages["remove-tools"].some(entry => entry.id === "remove-rustdesk"
+                    && entry.removalAction === "remove-rustdesk"), "Tools must offer RustDesk removal");
                 const removeLocalsend = panel.menuEntries.find(entry => entry.id === "remove-localsend");
                 root.require(panel.page === "remove-tools" && removeLocalsend?.label === "LocalSend"
                     && removeLocalsend.removalAction === "remove-localsend" && panel.interactive(removeLocalsend),
@@ -2197,6 +2224,16 @@ ShellRoot {
                 panel.activate(panel.menuEntries.find(entry => entry.id === "remove-bitwarden"));
                 phase = 901;
             } else if (phase === 901 && !host.isOpen) {
+                widget.widget.togglePanel();
+                phase = 902;
+            } else if (phase === 902 && host.isOpen && !panel.testMaintenance.loading) {
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {
+                    removals: Object.assign({}, panel.removals, {rustdesk: true})
+                });
+                panel.setPage("remove-tools");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "remove-rustdesk"));
+                phase = 903;
+            } else if (phase === 903 && !host.isOpen) {
                 widget.widget.togglePanel();
                 phase = 91;
             } else if (phase === 91 && host.isOpen && !panel.testMaintenance.loading) {

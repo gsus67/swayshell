@@ -6,6 +6,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- Instalar y Eliminar → Herramientas incluyen RustDesk (Flatpak
+  `com.rustdesk.RustDesk` de Flathub), con confirmación del comando y un aviso
+  de que por defecto usa servidores públicos de retransmisión, aunque se puede
+  usar un servidor propio.
+
 - Sistema incluye accesos al inicio de sesión automático y al montaje automático
   de discos, reutilizando la confirmación de Seguridad y la lista de Discos.
   Cortafuegos está disponible tanto en Sistema como en Seguridad.

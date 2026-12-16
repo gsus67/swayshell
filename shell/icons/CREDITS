@@ -26,6 +26,8 @@ web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/
   remove-flatpak.png -> https://flatpak.org/img/apple-touch-icon.png
   roblox.png -> https://images.rbxcdn.com/905bd722ee0a6ceda3caacde54c0b081.png
   run-exe.svg -> https://raw.githubusercontent.com/wine-mirror/wine/master/dlls/wineandroid.drv/wine.svg
+  rustdesk.png -> https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/com.rustdesk.RustDesk.png
+    RustDesk, icono oficial distribuido por Flathub; proyecto bajo AGPL-3.0.
   signal.png -> https://raw.githubusercontent.com/signalapp/Signal-Desktop/main/build/icons/png/512x512.png
   steam.png -> https://store.steampowered.com/apple-touch-icon.png
   telegram.svg -> https://telegram.org/
