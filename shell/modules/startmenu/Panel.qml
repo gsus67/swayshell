@@ -149,24 +149,25 @@ FocusScope {
     readonly property var installGames: [
         appItem("steam", "startmenu.game_steam", ["com.valvesoftware.Steam.desktop", "steam.desktop"],
             ["com.valvesoftware.Steam", "steam", maintenanceData.steam_icon ?? "", webIcon("steam")], "Steam", "steam"),
-        ...(nativeInstaller ? [appItem("lutris", "startmenu.game_lutris", ["net.lutris.Lutris.desktop", "lutris.desktop"],
-            ["net.lutris.Lutris", "lutris", webIcon("lutris")], "Lutris", "lutris")] : []),
-        appItem("battlenet", "startmenu.game_battlenet", ["net.lutris.battlenet.desktop"],
-            ["battlenet", webIcon("battlenet")], "Battle.net Blizzard Lutris"),
-        item("proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE Flathub Steam"),
-        appItem("corsair-hub", "startmenu.game_corsair_hub", [maintenanceData.corsair_hub_id],
-            [webIcon("corsair-hub")], "Corsair WebHID", "gamepad"),
-        cloudGame("xbox-cloud-gaming", "startmenu.game_xbox_cloud_gaming"),
-        cloudGame("geforce-now", "startmenu.game_geforce_now"),
         appItem("heroic", "startmenu.game_heroic",
             [...(maintenanceData.heroic ? [maintenanceData.heroic.id + ".desktop"] : []), "heroic.desktop"],
             [maintenanceData.heroic?.id ?? "", maintenanceData.heroic?.icon ?? "", webIcon("heroic")],
             "Epic Games Heroic Flatpak"),
-        Object.assign(appItem("roblox", "startmenu.game_roblox", maintenanceData.roblox ? [maintenanceData.roblox.id + ".desktop"] : [],
+        ...(nativeInstaller ? [appItem("lutris", "startmenu.game_lutris", ["net.lutris.Lutris.desktop", "lutris.desktop"],
+            ["net.lutris.Lutris", "lutris", webIcon("lutris")], "Lutris", "lutris")] : []),
+        appItem("battlenet", "startmenu.game_battlenet", ["net.lutris.battlenet.desktop"],
+            ["battlenet", webIcon("battlenet")], "Battle.net Blizzard Lutris"),
+        appItem("roblox", "startmenu.game_roblox", maintenanceData.roblox ? [maintenanceData.roblox.id + ".desktop"] : [],
             [maintenanceData.roblox?.id ?? "", maintenanceData.roblox?.icon ?? "", webIcon("roblox")], "Roblox Sober Flatpak"),
-            {description: I18n.t("startmenu.roblox_warning")})
-    ].map(entry => ["steam", "lutris", "heroic", "roblox", "corsair-hub", "xbox-cloud-gaming", "geforce-now"].includes(entry.id)
-        ? catalogEntry("gaming", entry) : entry)
+        cloudGame("xbox-cloud-gaming", "startmenu.game_xbox_cloud_gaming"),
+        cloudGame("geforce-now", "startmenu.game_geforce_now"),
+        item("proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE Flathub Steam"),
+        appItem("corsair-hub", "startmenu.game_corsair_hub", [maintenanceData.corsair_hub_id],
+            [webIcon("corsair-hub")], "Corsair WebHID", "gamepad")
+    ].map(entry => Object.assign(
+        ["steam", "lutris", "heroic", "roblox", "corsair-hub", "xbox-cloud-gaming", "geforce-now"].includes(entry.id)
+            ? catalogEntry("gaming", entry) : entry,
+        {description: I18n.t("startmenu.game_" + entry.id.replace(/-/g, "_") + "_description")}))
     readonly property var themeOptions: {
         const list = configuration.data && Array.isArray(configuration.data.themes) ? configuration.data.themes : [];
         return list.length > 0 ? list : [Theme.selectedThemeName || "retro-terminal"];
@@ -239,7 +240,8 @@ FocusScope {
                 appItem("run-exe", "startmenu.game_run_exe", [],
                     ["application-x-executable"], "exe msi GE-Proton", "run-exe"),
                 {description: I18n.t("startmenu.game_run_exe_description")})] : []),
-            item("proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE Flathub Steam")
+            Object.assign(item("proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE Flathub Steam"),
+                {description: I18n.t("startmenu.game_proton_ge_description")})
         ],
         remove: [
             item("remove-packages", "startmenu.packages", "package", "paquetes packages", true),
@@ -678,8 +680,7 @@ FocusScope {
     }
 
     function cloudGame(id: string, key: string): var {
-        return Object.assign(appItem(id, key, [maintenanceData.gaming_web_ids?.[id]], [webIcon(id)]),
-            {description: I18n.t("startmenu.cloud_gaming_compatibility")});
+        return appItem(id, key, [maintenanceData.gaming_web_ids?.[id]], [webIcon(id)]);
     }
 
     function wallpaperHasContent(state: var): bool {
