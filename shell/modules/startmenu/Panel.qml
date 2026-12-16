@@ -666,7 +666,7 @@ FocusScope {
             }));
     }
 
-    function catalogEntry(group: string, entry: var, key = entry.id): var {
+    function catalogEntry(group, entry, key = entry.id) {
         return Object.assign({}, entry, {app: group + ":" + key});
     }
 
