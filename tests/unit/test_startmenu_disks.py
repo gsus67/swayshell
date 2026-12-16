@@ -26,7 +26,7 @@ REQUIRED_KEYS = (
     "startmenu.disks_enabled", "startmenu.disks_disabled", "startmenu.disks_already",
     "startmenu.disks_not_enabled", "startmenu.disks_rejected", "startmenu.disks_failed",
     "startmenu.disks_rolled_back", "startmenu.source_fstab", "startmenu.disks_repair",
-    "startmenu.disks_repaired", "startmenu.disks_hidden_in_files",
+    "startmenu.disks_repaired", "startmenu.disks_hidden_in_files", "startmenu.disks_in_fstab",
 )
 
 
@@ -437,6 +437,12 @@ class MenuTests(DisksLayout):
             "startmenu.disks_no_uuid", "startmenu.disks_unsupported"])
         self.assertEqual([entry["actionable"] for entry in entries], [True, True, False, False, False])
         self.assertEqual([entry["repair"] for entry in entries], [False, True, False, False, False])
+
+    def test_foreign_fstab_line_has_its_own_status(self):
+        self.fstab.write_text("UUID=1234-ABCD /mnt/datos ext4 defaults 0 0\n")
+        entry = disks.entries(rows=[self.row(uuid="1234-ABCD", mountpoint="")], fstab=self.fstab)[0]
+        self.assertFalse(entry["actionable"])
+        self.assertEqual(entry["status"], "startmenu.disks_in_fstab")
 
     def test_status_key_repair_wins_over_boot(self):
         self.assertEqual(disks.status_key({"enabled": True, "repair": True}), "startmenu.disks_hidden_in_files")
