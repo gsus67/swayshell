@@ -23,6 +23,11 @@ function canonicalThemeName(value) {
     return value === "catppuccin-mocha" ? "retro-terminal" : value;
 }
 
+// Single Eleven check: presentation stays independent of palette resolution.
+function isEleven(themeName) {
+    return themeName === "eleven";
+}
+
 function backgroundMode(value) {
     return ["solid", "glass", "transparent"].includes(value);
 }

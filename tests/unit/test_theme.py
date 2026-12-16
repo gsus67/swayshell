@@ -1111,7 +1111,8 @@ ShellRoot {
             "accent": "#0067c0", "warning": "#805b00", "critical": "#b42318",
         })
         self.assertEqual((eleven["radius"], eleven["spacing"]), (8, 8))
-        self.assertEqual((eleven["font"], eleven["iconFont"]), ("JetBrainsMono Nerd Font", ""))
+        self.assertEqual((eleven["font"], eleven["iconFont"]), ("sans-serif", ""))
+        self.assertEqual((eleven["barHeight"], eleven["barStyle"]), (48, "plano"))
         self.assertEqual(eleven["shape"], {
             "switch": "pill", "controlRadius": 4, "panelRadius": 8, "borderWidth": 1, "rowStyle": "card",
         })
@@ -1125,6 +1126,139 @@ ShellRoot {
             "red": ["#b42318", "#b42318"],
             "yellow": ["#805b00", "#805b00"],
         })
+
+    def test_eleven_bar_defaults_yield_to_the_user_choice(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = {**os.environ, "HOME": directory, "XDG_CONFIG_HOME": str(root / "config"),
+                   "XDG_STATE_HOME": str(root / "state"), "XDG_RUNTIME_DIR": directory}
+            for key in ("SWAYSOCK", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):
+                env.pop(key, None)
+            config = root / "config/swayshell/config.json"
+            config.parent.mkdir(parents=True)
+
+            def resolve(raw):
+                config.write_text(json.dumps({"version": 1, **raw}), encoding="utf-8")
+                result = subprocess.run(  # noqa: S603 - fixed local CLI and test arguments
+                    [sys.executable, str(ROOT / "bin/swayshellctl"), "apply"],
+                    text=True, capture_output=True, timeout=10, env=env,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return json.loads((root / "state/swayshell/resolved.json").read_text())
+
+            for name, height in (("eleven", 48), ("cielo", 26), ("retro-terminal", 26)):
+                with self.subTest(theme=name):
+                    state = resolve({"theme": {"name": name}})
+                    self.assertEqual((state["bar"]["height"], state["bar"]["style"]), (height, "plano"))
+            state = resolve({"theme": {"name": "eleven"}, "bar": {"height": 30}, "font": "DejaVu Serif"})
+            self.assertEqual((state["bar"]["height"], state["font"]), (30, "DejaVu Serif"))
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar las medidas de la barra")
+    def test_quickshell_only_eleven_rescales_bar_text_and_icons(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    Timer {
+        interval: 50
+        running: true
+        onTriggered: {
+            const sizes = {};
+            for (const name of ["retro-terminal", "cielo", "eleven"]) {
+                for (const height of [26, 48]) {
+                    Theme.themeName = name;
+                    Theme.barHeight = height;
+                    sizes[name + "-" + height] = [Theme.eleven, Theme.barFontSize, Theme.barIconSlot,
+                        Theme.barIconCanvas, Theme.barIconInk, Theme.barStatusSlot, Theme.workspaceSlot,
+                        Theme.workspaceMarkerSize];
+                }
+            }
+            Theme.barLook = "catppuccin";
+            for (const name of ["retro-terminal", "eleven"]) {
+                Theme.themeName = name;
+                Theme.barHeight = 48;
+                sizes[name + "-catppuccin"] = [Theme.eleven, Theme.barFontSize, Theme.barIconSlot,
+                    Theme.barIconCanvas, Theme.barIconInk, Theme.barStatusSlot, Theme.workspaceSlot,
+                    Theme.workspaceMarkerSize];
+            }
+            settled.sizes = sizes;
+            settled.start();
+        }
+    }
+    // The theme file reloads asynchronously after a switch: until then
+    // FileView still returns the previous theme's text.
+    Timer {
+        id: settled
+        property var sizes
+        property int tries: 0
+        interval: 20
+        repeat: true
+        onTriggered: {
+            if (Theme.fontFamily !== "sans-serif" && ++tries < 100)
+                return;
+            const family = Theme.fontFamily;
+            Theme.configuredFont = "DejaVu Serif";
+            console.log("BAR_SIZES " + JSON.stringify({sizes: sizes, family: family, chosen: Theme.fontFamily}));
+            Qt.quit();
+        }
+    }
+}
+""", encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                env=env, capture_output=True, text=True, timeout=10,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop"):
+                self.assertNotIn(error, output)
+            report = json.loads(next(line.split("BAR_SIZES ", 1)[1]
+                                     for line in output.splitlines() if "BAR_SIZES " in line))
+            sizes = report["sizes"]
+            for name in ("retro-terminal", "cielo"):
+                self.assertEqual(sizes[f"{name}-26"], [False, 12, 27, 16, 13, 21, 19, 10])
+                self.assertEqual(sizes[f"{name}-48"], [False, 23, 27, 16, 13, 21, 19, 10])
+            self.assertEqual(sizes["eleven-26"], [True, 12, 27, 16, 13, 21, 19, 10])
+            self.assertEqual(sizes["eleven-48"], [True, 15, 41, 24, 20, 32, 29, 15])
+            self.assertEqual(sizes["retro-terminal-catppuccin"], [False, 23, 40, 40, 31, 44, 44, 0])
+            self.assertEqual(sizes["eleven-catppuccin"], [True, 23, 40, 40, 31, 44, 44, 0])
+            self.assertEqual((report["family"], report["chosen"]), ("sans-serif", "DejaVu Serif"))
+
+    @unittest.skipUnless(shutil.which("node"), "node requerido")
+    def test_proportional_theme_font_keeps_terminals_monospaced(self):
+        theme_ini = runpy.run_path(str(ROOT / "lib/swayshell/foot_theme.py"))["theme_ini"]
+        eleven = load_theme_strict("eleven")
+        self.assertIn("\nfont=JetBrainsMono Nerd Font:pixelsize=14\n", theme_ini(eleven))
+        self.assertIn("\nfont=DejaVu Sans Mono:pixelsize=14\n",
+                      theme_ini({**eleven, "font": "DejaVu Sans Mono"}))
+        script = """
+const fs = require('node:fs');
+const vm = require('node:vm');
+const terminal = vm.createContext({});
+vm.runInContext(fs.readFileSync(process.argv[1], 'utf8').replace(/^\\.pragma library/, ''), terminal);
+console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
+    terminal.command('app', 'Title', {fontFamily: fontFamily, bodyFontSize: 13})[6])));
+"""
+        result = subprocess.run(  # noqa: S603 - resolved Node and fixed local test script
+            [shutil.which("node"), "-e", script, str(ROOT / "shell/core/ThemedTerminal.js")],
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout),
+                         ["JetBrainsMono Nerd Font:pixelsize=13", "DejaVu Sans Mono:pixelsize=13"])
 
     def test_eleven_theme_text_contrast_is_readable(self):
         def luminance(color):
