@@ -133,10 +133,45 @@ class TaskbarTests(unittest.TestCase):
         self.assertTrue(data["plain"])
         self.assertTrue(data["scroll"])
         self.assertTrue(data["vertical"])
-        self.assertEqual(data["columns"], [[44, 0, 0], [32, 8, 8], [44, 2, 2]])
+        self.assertEqual(data["columns"], [[44, 0, 0], [40, 4, 4], [44, 2, 2]])
         self.assertEqual(data["row"], [0, 0])
         self.assertEqual(data["serviceItems"], 1)
         self.assertTrue(data["empty"])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_eleven_taskbar_surface_indicator_icons_menu_and_clock(self):
+        data = self.probe(ELEVEN_PROBE)
+        # Other themes keep their look and their menu below the button.
+        self.assertEqual(data["plain"], {"surface": False, "indicators": [[12, 2], [6, 2]], "menu": True,
+                                         "lines": ["14:05", ""]})
+        widget = (ROOT / "shell/modules/tasks/Widget.qml").read_text(encoding="utf-8")
+        self.assertIn("contextMenu.popup(button, at.x, at.y);", widget)
+        eleven = data["eleven"]
+        self.assertEqual(eleven["icons"], [24, 24])
+        self.assertEqual(eleven["indicators"], [[16, 3], [6, 3]])
+        self.assertTrue(eleven["under"], data)
+        self.assertEqual(eleven["surfaces"], [True, True, True])
+        self.assertEqual(eleven["menus"], {"bottom": True, "top": True, "left": True, "right": True})
+        self.assertEqual(eleven["lines"], ["14:05", "09/03/2026"])
+        self.assertTrue(eleven["dated"].startswith("14:05|") and eleven["dated"].endswith(" 9 mar"), data)
+        self.assertTrue(eleven["fits"], data)
+        self.assertEqual(data["small"], {"icons": 18, "lines": ["14:05", ""]})
+        self.assertEqual(data["vertical"], ["14:05", ""])
+        # Catppuccin with Eleven keeps the soft surface and the normal ink.
+        self.assertEqual(data["catppuccin"], {"soft": True, "ink": True, "icon": 24})
+        self.assertEqual(data["restored"], {"surface": False, "fill": True})
+        self.assertEqual(data["hosted"], ["bottom", "left"])
+        # A vertical Eleven bar narrower than the wide slot clips nothing.
+        fitted = {"width": 26, "inside": True, "menus": [True, True]}
+        self.assertEqual(data["narrow"], [fitted, fitted])
+        self.assertEqual(data["wide"], 40)
+        # The clock stacks from a 30px button on.
+        self.assertEqual(data["below"], ["14:05", ""])
+        self.assertEqual(data["threshold"], {"lines": ["14:05", "09/03/2026"], "fits": True})
+
+    def test_shell_passes_the_bar_position_to_modules(self):
+        shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
+        self.assertIn("barPosition: section.barWindow.position", shell)
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_start_menu_and_taskbar_share_pin_changes(self):
@@ -163,6 +198,9 @@ class TaskbarTests(unittest.TestCase):
             for name in ("themes", "i18n", "bin", "lib", "scripts"):
                 (base / name).symlink_to(ROOT / name, target_is_directory=True)
             (shell / "shell.qml").write_text(source, encoding="utf-8")
+            (base / "probe.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48"/></svg>',
+                encoding="utf-8")
             env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QPA_PLATFORMTHEME="generic",
                        QT_QUICK_BACKEND="software", XDG_RUNTIME_DIR=directory,
                        XDG_CACHE_HOME=directory, XDG_CONFIG_HOME=directory, XDG_STATE_HOME=directory)
@@ -407,6 +445,182 @@ ShellRoot {
     Timer {
         interval: 10000; running: true
         onTriggered: { console.error("Launch probe timed out at phase " + root.phase); Qt.quit(); }
+    }
+}
+"""
+
+
+ELEVEN_PROBE = """
+import QtQuick
+import QtQuick.Controls.Basic
+import Quickshell
+import qs.core
+import "modules/tasks" as Taskbar
+import "modules/clock" as Clock
+ShellRoot {
+    id: root
+    property var result: ({})
+    property int phase: 0
+    QtObject {
+        id: mock
+        property var items: [
+            {window: {id: 2, title: "Notes", active: true}},
+            {window: {id: 3, title: "Other"}},
+            {application: {id: "viewer.desktop", name: "Viewer"}, window: null, pinned: true}
+        ]
+        property var workspaces: [{number: 2, name: "Second"}]
+        function icon(item) {
+            return item.window?.id === 3 ? "" : Qt.resolvedUrl("../probe.svg");
+        }
+    }
+    Window {
+        visible: true; width: 500; height: 500
+        Taskbar.Widget {
+            id: widget
+            y: 200; settings: ({}); screen: ({name: "TEST"}); services: ({taskbar: mock})
+            width: implicitWidth; height: implicitHeight
+        }
+        Clock.Widget {
+            id: clock
+            y: 300; settings: ({}); screen: ({name: "TEST"}); showText: true
+            services: ({clock: {date: new Date(2026, 2, 9, 14, 5)}})
+            width: implicitWidth; height: implicitHeight
+        }
+        ModuleHost {
+            id: host
+            y: 400; screen: ({name: "TEST"}); services: ({taskbar: mock}); barPosition: "bottom"
+            entry: ({id: "tasks", name: "Tasks", widget: Qt.resolvedUrl("modules/tasks/Widget.qml"),
+                panel: "", settings: ({})})
+        }
+    }
+    function find(parent, name) {
+        if (parent.objectName === name) return parent;
+        for (const child of parent.children ?? []) {
+            const found = find(child, name);
+            if (found) return found;
+        }
+        return null;
+    }
+    function button(index) { return find(widget, "taskbarItem-" + index); }
+    function indicators() {
+        return [0, 1].map(index => {
+            const mark = find(button(index), "taskbarIndicator");
+            return [mark.width, mark.height];
+        });
+    }
+    function lines() {
+        const detail = find(clock, "detail");
+        return [find(clock, "caption").text, detail.visible ? detail.text : ""];
+    }
+    function place(position) {
+        widget.barPosition = position;
+        const item = button(0);
+        const menu = widget.contextMenu;
+        widget.showMenu(item);
+        const sized = menu.height > 26 && menu.width > 26;
+        // The offscreen screen clamps window popups: check the offset given to popup(), not menu.x/y.
+        const at = widget.lastMenuOffset;
+        const placed = position === "bottom" ? at.y + menu.implicitHeight <= 0
+            : position === "top" ? at.y >= item.height
+            : position === "left" ? at.x >= item.width : at.x + menu.implicitWidth <= 0;
+        menu.close();
+        return placed && sized;
+    }
+    // A vertical bar is Theme.barHeight wide and clips whatever is wider.
+    function narrow() {
+        return {width: widget.implicitWidth,
+            inside: [0, 1, 2].every(index => button(index).x >= 0
+                && button(index).x + button(index).width <= Theme.barHeight),
+            menus: [place("left"), place("right")]};
+    }
+    function step() {
+        if (phase === 0) {
+            Theme.themeName = "retro-terminal";
+            Theme.barHeight = 48;
+        } else if (phase === 1) {
+            widget.barPosition = "bottom";
+            widget.showMenu(button(0));
+            // A window popup's position is not settled right after popup().
+            const at = widget.lastMenuOffset;
+            const opened = widget.contextMenu.popupType === Popup.Window && widget.contextMenu.height > 26
+                && at.x === 0 && at.y === button(0).height;
+            widget.contextMenu.close();
+            result.plain = {surface: find(button(0), "taskbarSurface").visible, indicators: indicators(),
+                menu: opened, lines: lines()};
+            Theme.themeName = "eleven";
+        } else if (phase === 2) {
+            const first = button(0);
+            const mark = find(first, "taskbarIndicator");
+            const soft = find(first, "taskbarSurface");
+            result.eleven = {
+                icons: [first.iconWidth, button(1).iconWidth],
+                indicators: indicators(),
+                under: mark.y >= (first.height + 24) / 2 && mark.y + mark.height <= first.height,
+                surfaces: [Qt.colorEqual(soft.color, Theme.barSoftFill) && soft.visible && Theme.barSoftFill.a > 0,
+                    Qt.colorEqual(find(button(1), "taskbarSurface").color, Theme.clear),
+                    Qt.colorEqual(first.color, Theme.clear)],
+                lines: lines(),
+                fits: find(clock, "detail").parent.implicitHeight <= clock.height,
+                menus: {}
+            };
+            for (const position of ["bottom", "top", "left", "right"])
+                result.eleven.menus[position] = place(position);
+            clock.settings = {"show-date": true};
+        } else if (phase === 3) {
+            result.eleven.dated = lines().join("|");
+            clock.settings = {};
+            clock.vertical = true;
+            result.vertical = [clock.text, clock.detailText];
+            clock.vertical = false;
+            Theme.barHeight = 26;
+        } else if (phase === 4) {
+            result.small = {icons: button(0).iconWidth, lines: lines()};
+            Theme.barHeight = 48;
+            Theme.barLook = "catppuccin";
+        } else if (phase === 5) {
+            const first = button(0);
+            result.catppuccin = {
+                soft: Qt.colorEqual(find(first, "taskbarSurface").color, Theme.barSoftFill)
+                    && Qt.colorEqual(first.color, Theme.clear),
+                ink: Qt.colorEqual(find(first, "caption").color, Theme.barForeground),
+                icon: first.iconWidth
+            };
+            Theme.themeName = "retro-terminal";
+        } else if (phase === 6) {
+            const first = button(0);
+            result.restored = {surface: find(first, "taskbarSurface").visible,
+                fill: Qt.colorEqual(first.color, Theme.barAccentFill)};
+            const before = host.widget.barPosition;
+            host.barPosition = "left";
+            result.hosted = [before, host.widget.barPosition];
+            Theme.themeName = "eleven";
+            Theme.barLook = "swayshell";
+            Theme.barHeight = 26;
+            widget.vertical = true;
+        } else if (phase === 7) {
+            result.narrow = [narrow()];
+            Theme.barLook = "catppuccin";
+        } else if (phase === 8) {
+            result.narrow.push(narrow());
+            Theme.barLook = "swayshell";
+            Theme.barHeight = 48;
+        } else if (phase === 9) {
+            result.wide = widget.implicitWidth;
+            widget.vertical = false;
+            Theme.barHeight = 29;
+        } else if (phase === 10) {
+            result.below = lines();
+            Theme.barHeight = 30;
+        } else if (phase === 11) {
+            result.threshold = {lines: lines(), fits: find(clock, "detail").parent.implicitHeight <= clock.height};
+            console.log("TASKBAR " + JSON.stringify(result));
+            Qt.quit();
+        }
+        phase++;
+    }
+    Timer {
+        interval: 200; running: true; repeat: true
+        onTriggered: root.step()
     }
 }
 """
