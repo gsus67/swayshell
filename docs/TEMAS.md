@@ -291,6 +291,39 @@ Solo con Eleven, con cualquier `bar.look`:
   horizontal y sus botones miden al menos 30 px. Con `show-date` la fecha lleva
   el día de la semana y el mes abreviados; sin él, es la fecha numérica.
 
+### Disposición Eleven
+
+Elegir el tema `eleven` no mueve la barra. La disposición se aplica aparte, con
+cualquier tema, desde **Inicio → Apariencia → Disposición Eleven** (pide
+confirmación) o desde la terminal:
+
+```bash
+swayshellctl eleven-layout apply
+swayshellctl eleven-layout undo
+```
+
+`apply` cambia solo la barra:
+
+- posición inferior, sin margen, y fondo automático en modo y color;
+- Inicio y la barra de tareas en el centro;
+- ajustes rápidos y reloj a la derecha;
+- los demás módulos a la izquierda, conservando su orden y sus grupos de
+  módulos. Las posiciones intermedias quedan vacías y se quita `bar.groups`.
+
+**Activa la barra de tareas (`tasks`) y los ajustes rápidos
+(`quicksettings`)**, que de fábrica están desactivados. No toca el tema, el
+estilo, la altura, el acento ni la posición del menú.
+
+`undo`, o **Deshacer disposición Eleven** (sin confirmación), recupera esas
+claves de la barra y el estado de los dos módulos tal como estaban antes del
+último `apply` que cambió algo. Los cambios posteriores de tema y de otros
+módulos se conservan. La copia se guarda en
+`~/.local/state/swayshell/eleven-layout.json` y se borra al deshacer.
+
+El centro dispone de menos sitio cuanto más largo sea el lado más ocupado de la
+barra: en pantallas estrechas conviene desactivar o mover módulos de la
+izquierda.
+
 ### Menú y paneles flotantes
 
 Solo con Eleven, el menú de Inicio y los paneles flotan:

@@ -381,8 +381,10 @@ FocusScope {
             item("appearance-panels", "startmenu.appearance_panels", "background-mode", "Panels", true),
             item("appearance-theme", "startmenu.theme", "appearance", "Theme", true),
             item("appearance-fonts", "startmenu.appearance_fonts", "font", "Fonts", true),
-            item("wallpapers", "wallpaper.title", "wallpaper", "Wallpapers Backgrounds", true)
-        ],
+            item("wallpapers", "wallpaper.title", "wallpaper", "Wallpapers Backgrounds", true),
+            item("eleven-layout", "startmenu.eleven_layout", "bar-style", "Eleven layout")
+        ].concat(configuration.data?.elevenLayoutUndo
+            ? [item("eleven-layout-undo", "startmenu.eleven_layout_undo", "discard", "Undo Eleven layout")] : []),
         "appearance-bar": [
             Object.assign(item("tasks", "module.tasks.name", "application", "Taskbar windows pinned apps"), {
                 module: configuration.data?.modules?.find(entry => entry.id === "tasks")
@@ -499,7 +501,8 @@ FocusScope {
             }))
     readonly property var visibleEntries: !filtering || wallpaperInput ? menuEntries : customEntries.concat(matches)
     readonly property string armedAction: power?.armedAction ?? ""
-    readonly property bool confirming: armedAction !== ""
+    property bool elevenArmed: false
+    readonly property bool confirming: armedAction !== "" || elevenArmed
     readonly property string armedLabel: powerActions.find(action => action.id === armedAction)?.label ?? ""
     property string diskMessage: ""
     property string diskMessageOwner: ""
@@ -842,7 +845,25 @@ FocusScope {
             + (entry.divider ? Theme.menuDividerHeight : 0);
     }
 
+    // Power keeps priority when both confirmations are armed.
+    function cancelConfirmation(): void {
+        if (armedAction !== "")
+            power.cancel();
+        else
+            elevenArmed = false;
+    }
+
+    function confirmPending(): void {
+        if (armedAction !== "") {
+            power.execute(armedAction);
+        } else if (elevenArmed) {
+            elevenArmed = false;
+            appearance.saveElevenLayout("apply");
+        }
+    }
+
     function close(): void {
+        elevenArmed = false;
         closing = true;
         panel.Window.window?.close();
     }
@@ -869,6 +890,7 @@ FocusScope {
 
     function setPage(target, selection = 0) {
         search.clear();
+        elevenArmed = false;
         page = target;
         localMessage = "";
         // A disk error belongs to the disk that failed: another disk's page starts clean.
@@ -1099,7 +1121,7 @@ FocusScope {
                 return configuration.moduleMessage;
             return "startmenu.module_unavailable";
         }
-        if (level in choices)
+        if (level in choices || entry.id === "eleven-layout" || entry.id === "eleven-layout-undo")
             return !appearance ? "startmenu.appearance_unavailable" : appearance.running ? "settings.working" : "";
         if (level in defaultPages)
             return defaultsRunner.running ? "settings.working" : "";
@@ -1181,6 +1203,10 @@ FocusScope {
         const component = installableComponent(unavailableReason(entry));
         if (component) {
             maintenance.run("install-component", component);
+        } else if (entry.id === "eleven-layout") {
+            elevenArmed = true;
+        } else if (entry.id === "eleven-layout-undo") {
+            appearance.saveElevenLayout("undo");
         } else if (level in removalParents) {
             if (level === "remove-ai" || level === "remove-messaging")
                 maintenance.run(level, entry.id);
@@ -1327,7 +1353,7 @@ FocusScope {
             if (!confirming && search.preeditText)
                 return true;
             if (!event.isAutoRepeat) {
-                if (confirming) power.cancel();
+                if (confirming) cancelConfirmation();
                 else if (search.text) search.clear();
                 else if (page === "root") close();
                 else back();
@@ -1984,12 +2010,15 @@ FocusScope {
 
             Text {
                 id: confirmationText
+                readonly property bool longText: panel.armedAction === ""
                 anchors { top: parent.top; left: parent.left; right: parent.right }
-                height: Theme.menuRowHeight
+                height: longText ? Math.max(Theme.menuRowHeight, implicitHeight) : Theme.menuRowHeight
                 verticalAlignment: Text.AlignVCenter
-                text: I18n.t("startmenu.confirm_action", {action: panel.armedLabel})
+                text: longText ? I18n.t("startmenu.eleven_layout_confirm")
+                    : I18n.t("startmenu.confirm_action", {action: panel.armedLabel})
                 textFormat: Text.PlainText
-                elide: Text.ElideRight
+                wrapMode: longText ? Text.Wrap : Text.NoWrap
+                elide: longText ? Text.ElideNone : Text.ElideRight
                 color: Theme.warning
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.bodyFontSize
@@ -2000,9 +2029,11 @@ FocusScope {
                 anchors { right: parent.right; bottom: parent.bottom }
                 buttonHeight: Theme.menuRowHeight
                 active: panel.confirming
-                canConfirm: panel.confirming && panel.power.can(panel.armedAction) && !panel.power.busy
-                onCanceled: panel.power.cancel()
-                onConfirmed: panel.power.execute(panel.armedAction)
+                canConfirm: panel.armedAction !== ""
+                    ? panel.power.can(panel.armedAction) && !panel.power.busy
+                    : panel.elevenArmed && !panel.appearance?.running
+                onCanceled: panel.cancelConfirmation()
+                onConfirmed: panel.confirmPending()
             }
         }
     }
