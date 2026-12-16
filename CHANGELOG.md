@@ -6,6 +6,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- Aplicaciones empieza con «Todas las aplicaciones»: las instaladas y las del
+  catálogo en una sola lista sin repetidos, con buscador y el estado Instalada o
+  Disponible. Un clic abre o instala y el clic derecho ofrece Eliminar en las
+  aplicaciones con desinstalador. El botón «Todas las aplicaciones» del diseño
+  Eleven abre la misma vista.
+
 - Sistema → Seguridad → Discos muestra una fila por disco, identificada por su
   UUID, en lugar de varias filas por cada uno. Al abrirla están Abrir,
   Desmontar, Montar al iniciar y Mostrar en el gestor de archivos; las que no se

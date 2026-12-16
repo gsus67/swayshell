@@ -94,7 +94,7 @@ FocusScope {
                     height: parent.height
                     focusPolicy: Qt.StrongFocus
                     onActiveFocusChanged: if (activeFocus) layout.rememberFocus(allApps)
-                    onClicked: layout.controller.setPage("apps")
+                    onClicked: layout.controller.setPage("all-apps")
                     contentItem: Text {
                         text: I18n.t("startmenu.all_apps") + "  ›"
                         textFormat: Text.PlainText

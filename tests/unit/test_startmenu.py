@@ -498,6 +498,8 @@ class DesktopEntryTests(unittest.TestCase):
             "name = sys.argv[-2]\n"
             "if name == 'install-component': name = sys.argv[-1]\n"
             "if sys.argv[-3] == 'terminal': name = 'cleanup'\n"
+            f"with open({str(self.root / 'launches.log')!r}, 'a') as log:\n"
+            "    log.write(json.dumps([name, sys.argv[-1]]) + '\\n')\n"
             "args = sys.argv[sys.argv.index('--') + 1:]\n"
             "if args[0] == '/usr/bin/thunar': name = 'files'\n"
             "if name in ('mount-at-boot', 'unmount-at-boot'):\n"
@@ -710,6 +712,10 @@ class DesktopEntryTests(unittest.TestCase):
             self.assertEqual(command[command.index("--") + 1:], [
                 "/usr/bin/python3", "-B", str(menu / "maintenance.py"), entrypoint, "en", action, value,
             ])
+        # "All applications": Enter installed Lutris and its right click removed Pi a second time.
+        launches = [json.loads(line) for line in (self.root / "launches.log").read_text().splitlines()]
+        self.assertEqual(launches.count(["lutris", ""]), 1)
+        self.assertEqual(launches.count(["remove-ai", "pi"]), 2)
         arguments = json.loads((self.root / "system-information.args.json").read_text())
         information = arguments[arguments.index("--") + 1:]
         self.assertEqual(information[:5], [
@@ -760,6 +766,31 @@ ShellRoot {
             if (button)
                 return button;
         }
+        return null;
+    }
+
+    function childObject(item, name) {
+        for (let i = 0; i < item.data.length; i++)
+            if (item.data[i]?.objectName === name)
+                return item.data[i];
+        return null;
+    }
+
+    // Instantiates and selects the row of the first visible entry matching the predicate.
+    function listRow(panel, predicate) {
+        const list = findButton(panel, "menuList", "objectName");
+        const index = panel.visibleEntries.findIndex(predicate);
+        require(index >= 0, "The expected row is not listed");
+        list.positionViewAtIndex(index, 4); // ListView.Contain
+        list.forceLayout();
+        list.currentIndex = index;
+        return findButton(list.itemAtIndex(index), panel.visibleEntries[index].id, "objectName");
+    }
+
+    function removeItem(menu) {
+        for (let i = 0; i < menu.count; i++)
+            if (menu.itemAt(i).objectName === "applicationRemove")
+                return menu.itemAt(i);
         return null;
     }
 
@@ -1161,13 +1192,13 @@ ShellRoot {
 
         function verify() {
             const panel = host.panelItem;
-            if (++ticks > 340)
+            if (++ticks > 450)
                 throw new Error("timed out, menu " + host.isOpen + ", catalog " + catalog.visible
                     + " (" + catalog.catalog + ", " + catalog.entries.length + " entries, " + catalog.message + ")");
             if (phase === 0 && widget.contractValid && widget.widget.tooltip === "Menú de inicio") {
                 widget.widget.togglePanel();
                 phase++;
-            } else if (phase === 1 && host.isOpen && panel.pages.apps.length === 4 && panel.pages.modules.length) {
+            } else if (phase === 1 && host.isOpen && panel.pages.apps.length === 5 && panel.pages.modules.length) {
                 root.require(panel.categories.map(entry => entry.id).join(",") ===
                     "apps,install,remove,gaming,update,appearance,modules,system,energy", "wrong Spanish root order");
                 root.require(!panel.categories.some(entry => entry.id === "security"),
@@ -1630,7 +1661,7 @@ ShellRoot {
                     panel.activate(row);
                     phase++;
                 }
-            } else if (phase === 5 && host.isOpen && panel.pages.apps.length === 4
+            } else if (phase === 5 && host.isOpen && panel.pages.apps.length === 5
                        && panel.currentChoice("bar-position") === "left") {
                 root.require(panel.page === "root", "reopening did not reset navigation");
                 root.require(panel.categories.map(entry => entry.id).join(",") ===
@@ -2219,10 +2250,21 @@ ShellRoot {
                 phase = 58;
             } else if (phase === 58 && host.isOpen && panel.maintenanceData.terminal) {
                 root.require(!panel.categories.some(entry => entry.id === "thispc"), "Files must not be a root entry");
-                panel.setPage("apps");
-                const computer = panel.menuEntries[0];
-                root.require(computer.id === "thispc" && computer.label === "This PC",
-                    "This PC must lead Applications");
+                panel.setPage("all-apps");
+                const names = panel.menuEntries.map(entry => entry.label);
+                root.require(panel.visibleEntries.length > 0
+                    && panel.menuEntries.every(entry => entry.detail)
+                    && panel.menuEntries.some(entry => entry.detail === "Installed")
+                    && names.join() === names.slice().sort((a, b) => a.localeCompare(b, "en")).join()
+                    && new Set(panel.menuEntries.map(entry => entry.id)).size === names.length,
+                    "All applications must list every app once, sorted, with its status");
+                panel.back();
+                root.require(panel.page === "apps", "Back from All applications must return to Applications");
+                panel.setPage("apps", 1);
+                const computer = panel.menuEntries[1];
+                root.require(panel.menuEntries[0].id === "all-apps" && panel.menuEntries[0].submenu
+                    && computer.id === "thispc" && computer.label === "This PC",
+                    "All applications must lead Applications, followed by This PC");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {thunar: false});
                 root.require(!panel.interactive(computer) && panel.statusMessage.includes("Thunar")
                     && root.findButton(panel, "thispc", "objectName")?.opacity < 1,
@@ -2498,6 +2540,54 @@ ShellRoot {
                 nextAt = Date.now() + 150;
                 phase = 89;
             } else if (phase === 89 && !host.isOpen && Date.now() >= nextAt) {
+                widget.widget.togglePanel();
+                phase = 910;
+            } else if (phase === 910 && host.isOpen && !panel.testMaintenance.loading) {
+                panel.setPage("all-apps");
+                const search = root.findButton(panel, "menuSearch", "objectName");
+                search.text = "claude";
+                const claude = root.listRow(panel, entry => entry.app === "ai:claude");
+                const claudeMenu = root.childObject(claude, "applicationMenu");
+                root.require(claude.removal === null && panel.removalRow(claude.entry) === null,
+                    "An app without a supported uninstaller must not offer Remove");
+                host.click(claude, claude.width / 2, claude.height / 2, Qt.RightButton);
+                root.require(!claudeMenu.visible, "Right click without any action must not open a menu");
+                search.text = "lutris";
+                const lutris = root.listRow(panel, entry => entry.app === "gaming:lutris");
+                root.require(lutris.entry.detail === "Available" && lutris.entry.catalogAction === "install"
+                    && panel.visibleEntries.filter(entry => entry.app === "gaming:lutris").length === 1,
+                    "The All applications search must find an installable app once");
+                host.press(Qt.Key_Return);
+                phase = 911;
+            } else if (phase === 911 && !host.isOpen) {
+                widget.widget.togglePanel();
+                phase = 912;
+            } else if (phase === 912 && host.isOpen && !panel.testMaintenance.loading) {
+                panel.setPage("all-apps");
+                root.findButton(panel, "menuSearch", "objectName").text = "pi";
+                const pi = root.listRow(panel, entry => entry.app === "ai:pi");
+                host.click(pi, pi.width / 2, pi.height / 2, Qt.RightButton);
+                const menu = root.childObject(pi, "applicationMenu");
+                const remove = root.removeItem(menu);
+                root.require(menu.visible && remove?.visible && remove.enabled,
+                    "Right click must offer Remove for an app with an uninstaller");
+                remove.triggered();
+                menu.close();
+                phase = 913;
+            } else if (phase === 913 && !host.isOpen) {
+                widget.widget.togglePanel();
+                phase = 914;
+            } else if (phase === 914 && host.isOpen && !panel.testMaintenance.loading
+                    && panel.pages.apps.length === 5) {
+                // A reopened panel lists no installed application until apps.py answers.
+                panel.setPage("all-apps");
+                root.findButton(panel, "menuSearch", "objectName").text = "editor";
+                const editor = root.listRow(panel, entry => entry.id === "first.desktop");
+                root.require(editor.entry.detail === "Installed" && editor.removal === null,
+                    "An installed application outside the catalog must only open");
+                host.press(Qt.Key_Return);
+                phase = 915;
+            } else if (phase === 915 && !host.isOpen) {
                 console.log("STARTMENU_PASSED", power.executions.join(","), power.armedAction === "");
                 Qt.quit();
             }

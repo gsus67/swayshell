@@ -179,6 +179,37 @@ assert.deepEqual(Search.contextual(Search.search(appIndex, "root", "rustdesk"), 
     removing: true, isRemoval: appRemoval, state: stateOf, labels: catalogLabels, catalogRow: catalogOf,
 }).map(row => [row.id, row.catalogAction]), [["remove-rustdesk", "remove"]]);
 
+// All applications: installed apps and catalog together, one row per app, sorted by name, each with its status.
+const everything = Search.allApps(appPages.apps.map(entry => ({...entry, page: "apps"})),
+    appIndex.filter(item => item.entry.app && !appRemoval(item.entry)).map(item => item.entry), {
+        removing: false, isRemoval: appRemoval, catalogRow: catalogOf,
+        state: row => stateOf(row, {launcher: entry => entry.app !== "gaming:corsair-hub"}),
+        labels: {install: "Disponible", open: "Instalada", loading: "Cargando", installed: "Instalada"},
+    }, "es");
+assert.deepEqual(everything.map(row => [row.id, row.catalogAction, row.detail]), [
+    ["corsair-hub", "install", "Disponible"], ["gimp.desktop", undefined, "Instalada"],
+    ["rustdesk", "open", "Instalada"], ["steam", "open", "Instalada"],
+]);
+assert.ok(everything.every(row => row.divider === false && row.parentLabel === ""));
+assert.deepEqual(ids(Search.filterRows(everything, "steam", "es")), ["steam", "gimp.desktop"]);
+assert.deepEqual(ids(Search.filterRows(everything, "rust", "es")), ["rustdesk"]);
+assert.deepEqual(Search.filterRows(everything, "", "es"), []);
+// The catalog row that replaces an installed app keeps its name and keywords searchable.
+const telegramRow = {page: "install-messaging", id: "telegram", label: "Telegram", aliases: ["Telegram"],
+    app: "messaging:telegram"};
+const telegram = Search.allApps(
+    [{page: "apps", id: "telegram.desktop", label: "Telegram Desktop", aliases: ["Messenger", "chat"]}],
+    [telegramRow], {
+        removing: false, isRemoval: () => false, state: () => "installed",
+        catalogRow: row => row.page === "apps" ? telegramRow : null,
+        labels: {install: "Disponible", open: "Instalada", loading: "Cargando", installed: "Instalada"},
+    }, "es");
+assert.deepEqual(ids(telegram), ["telegram"]);
+for (const query of ["messenger", "chat", "desktop", "telegram"])
+    assert.deepEqual(ids(Search.filterRows(telegram, query, "es")), ["telegram"], query);
+assert.ok(require("node:fs").readFileSync(require("node:path").join(__dirname, "../../shell/modules/startmenu/ElevenLayout.qml"), "utf8")
+    .includes('setPage("all-apps")'));
+
 // Every bundled theme except Eleven keeps the original presentation.
 const fs = require("node:fs");
 const path = require("node:path");
