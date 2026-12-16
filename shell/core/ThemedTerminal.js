@@ -6,6 +6,7 @@ const maintenanceTitles = {
     "install-package": ["startmenu.install", "startmenu.packages"],
     "install-packages": ["startmenu.install", "startmenu.packages"],
     "install-ai": ["startmenu.install", "startmenu.ai"],
+    "open-ai": ["taskbar.open", "startmenu.ai"],
     "install-aur": ["startmenu.install", "startmenu.aur"],
     "install-default": ["startmenu.install", "startmenu.defaults"],
     "install-flatpak": ["startmenu.install", "startmenu.flatpak"],

@@ -18,7 +18,7 @@ Scope {
     function run(action: string, value: string): void {
         if (!data.foot && action !== "offer-mise")
             return;
-        const entrypoint = ["install-ai", "remove-ai", "install-mise", "update-mise", "offer-mise", "corsair-hub", "run-exe",
+        const entrypoint = ["install-ai", "remove-ai", "open-ai", "install-mise", "update-mise", "offer-mise", "corsair-hub", "run-exe",
             "register-run-exe", "unregister-run-exe",
             "xbox-cloud-gaming", "geforce-now", "heroic", "roblox", "bitwarden", "remove-bitwarden", "rustdesk", "remove-rustdesk", "localsend", "remove-localsend",
             "remove-game", "remove-mise", "remove-proton-ge", "remove-run-exe", "remove-umu-launcher", "remove-wine"].includes(action)

@@ -780,15 +780,30 @@ ShellRoot {
             "The first printable key must switch the header to search");
         for (const key of [Qt.Key_E, Qt.Key_L, Qt.Key_E, Qt.Key_G, Qt.Key_R, Qt.Key_A, Qt.Key_M])
             host.press(key);
-        const installMatch = panel.visibleEntries.findIndex(entry => entry.page === "install-messaging");
+        // Inside Remove the search only offers to remove what is installed: one row, no install twin.
         const removeMatch = panel.visibleEntries.findIndex(entry => entry.page === "remove-messaging");
-        require(installMatch >= 0 && removeMatch >= 0, "Search must find Telegram in both branches");
+        require(removeMatch >= 0 && panel.removing
+            && !panel.visibleEntries.some(entry => entry.page === "install-messaging")
+            && panel.visibleEntries.filter(entry => entry.app === "messaging:telegram").length === 1
+            && panel.visibleEntries[removeMatch].catalogAction === "remove",
+            "Search inside Remove must only offer removing Telegram");
         list.forceLayout();
-        const row = findButton(list.itemAtIndex(installMatch), "telegram", "objectName");
+        const row = findButton(list.itemAtIndex(removeMatch), "telegram", "objectName");
         const label = findButton(row, "Telegram", "text");
-        const path = findButton(row, "Instalar › Mensajería", "text");
+        const path = findButton(row, "Eliminar › Mensajería", "text");
         require(path?.visible && path.font.pixelSize < label.font.pixelSize && path.y >= label.y + label.height,
             "The result must show its original path below its label");
+        search.text = "claude";
+        require(panel.visibleEntries.length === 1 && panel.visibleEntries[0].id === "manual-claude"
+            && panel.visibleEntries[0].displayOnly
+            && panel.visibleEntries[0].detail === "Eliminar a mano (sin desinstalador compatible)",
+            "A CLI without a supported uninstaller must show an informative row inside Remove");
+        search.text = "pi";
+        require(panel.visibleEntries.some(entry => entry.id === "pi" && entry.catalogAction === "remove"),
+            "A CLI with a supported uninstaller must offer removal inside Remove");
+        search.text = "e";
+        list.currentIndex = 0;
+        require(panel.visibleEntries.length > 1, "Several removal results are needed to move the selection");
         host.press(Qt.Key_Down);
         require(list.currentIndex === 1, "Down must select the next global result");
         host.press(Qt.Key_Up);
@@ -843,6 +858,28 @@ ShellRoot {
                 "Wallpaper input must show its apply action and allow reopening the file picker: " + page);
         }
         panel.setPage("root");
+
+        // Outside Remove: one row per app; installed apps are opened, missing ones installed, nothing while loading.
+        search.text = "claude";
+        let rows = panel.visibleEntries.filter(entry => entry.app === "ai:claude");
+        require(rows.length === 1 && rows[0].catalogAction === "open" && rows[0].page === "ai",
+            "An installed CLI must be offered to open, never to reinstall");
+        search.text = "codex";
+        rows = panel.visibleEntries.filter(entry => entry.app === "ai:codex");
+        require(rows.length === 1 && rows[0].catalogAction === "install",
+            "A missing CLI must be offered to install");
+        search.text = "telegram";
+        rows = panel.visibleEntries.filter(entry => entry.app === "messaging:telegram");
+        require(rows.length === 1 && rows[0].page === "install-messaging" && rows[0].catalogAction !== "install",
+            "An installed app must not be offered to install again and appears once");
+        const probe = panel.testMaintenance.loading;
+        panel.testMaintenance.loading = true;
+        search.text = "codex";
+        rows = panel.visibleEntries.filter(entry => entry.app === "ai:codex");
+        require(rows.length === 1 && rows[0].displayOnly && !rows[0].catalogAction && !panel.interactive(rows[0]),
+            "Nothing must be offered before the installation state is known");
+        panel.testMaintenance.loading = probe;
+        search.clear();
     }
 
     function checkMouseBack(panel) {
@@ -1878,7 +1915,8 @@ ShellRoot {
                         }
                     }
                 }
-                panel.testMaintenance.data = Object.assign({}, originalMaintenance, {aur_supported: true, removals: {}});
+                // Nothing installed at all: installed AI CLIs without an uninstaller would show an informative manual row.
+                panel.testMaintenance.data = Object.assign({}, originalMaintenance, {aur_supported: true, removals: {}, ai: {}});
                 for (const section of panel.pages.remove) {
                     panel.activate(section);
                     const [empty] = panel.menuEntries;
@@ -2308,7 +2346,10 @@ ShellRoot {
                 panel.setPage("remove");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "remove-ai"));
                 root.require(panel.page === "remove-ai" && panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "pi", "Remove AI must list only installed tools with an uninstaller");
+                    "pi,manual-claude", "Remove AI must list the removable tool plus informative rows for CLIs without an uninstaller");
+                const manualClaude = panel.menuEntries.find(entry => entry.id === "manual-claude");
+                root.require(manualClaude?.displayOnly && !manualClaude.removalAction && !panel.interactive(manualClaude),
+                    "The manual-* row must not be activable as a removal");
                 phase = 92;
             } else if (phase === 92 && !panel.testMaintenance.loading) {
                 const pi = panel.menuEntries.find(entry => entry.id === "pi");
