@@ -599,9 +599,10 @@ redondeados y la barra de estado usa texto atenuado. [Preferencias de Thunar](ht
 
 La paleta se actualiza al cambiar el tema. swayshell gestiona un bloque en
 `gtk-3.0/gtk.css` y `gtk-4.0/gtk.css` bajo `${XDG_CONFIG_HOME:-$HOME/.config}`.
-Si Papirus-Dark está instalado, los `settings.ini` de GTK seleccionan ese tema.
-Si el tema incluye variantes de carpeta, swayshell selecciona un tema de
-usuario que hereda Papirus-Dark y usa el color más cercano al acento. Cuando
+Los iconos siguen el modo: si están instalados, los `settings.ini` de GTK
+seleccionan Papirus-Dark en oscuro y Papirus en claro. Si el tema incluye
+variantes de carpeta, swayshell selecciona un tema de usuario que hereda de él
+y usa el color más cercano al acento. Cuando
 `gsettings` está disponible, swayshell aplica también el tema de iconos y la
 preferencia clara u oscura de la sesión. Si `gtk-3.0` es un enlace simbólico,
 los ajustes se aplican mediante GTK 4 y `gsettings`. [Papirus Folders](https://github.com/PapirusDevelopmentTeam/papirus-folders)
