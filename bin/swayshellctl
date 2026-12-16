@@ -39,6 +39,10 @@ from swayshell.wallpapers import WallpaperError, lock_session, refresh_listener,
 
 
 TRANSACTION_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+# What the Eleven layout replaces, and the modules it turns on.
+ELEVEN_BAR_KEYS = ("position", "margin", "background", "groups", *SECTIONS)
+ELEVEN_ENABLED = ("tasks", "quicksettings")
+ELEVEN_COPY = "eleven-layout.json"
 
 
 class TransactionInterrupted(ConfigError):
@@ -337,7 +341,7 @@ def parse_setting_cli_value(label, rule, raw_value):
 
 def configuration(raw, defaults, config_dir, action, module_id=None, move=None, *,
                   safe=False, lang=None, appearance=(), toggles=(), module_settings=(),
-                  layout_edit=None, list_settings=False, screen_off=None):
+                  layout_edit=None, list_settings=False, screen_off=None, eleven=None):
     # Preserve the original defaults for settings omitted by existing files.
     defaults = {
         **defaults,
@@ -384,6 +388,13 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
             raise ConfigError(t("cli.bar_layout_members"))
         changed = persist_layout(raw, layout)
         changed.get("bar", {}).pop("groups", None)
+    if eleven is not None:
+        operation, saved = eleven
+        if operation == "apply":
+            current, _ = module_layout(validated, modules, errors, edit_groups=True)
+            changed = eleven_layout(raw, current)
+        else:
+            changed = eleven_restore(raw, saved, modules.keys() | errors.keys())
     if module_id is not None:
         requested_ids = [module_id] if isinstance(module_id, str) else module_id
         if action == "move":
@@ -468,6 +479,120 @@ def persist_layout(raw, layout):
     if not overrides:
         changed.pop("modules", None)
     return changed
+
+
+def layout_members(layout):
+    return sorted(key for groups in layout.values() for group in groups for key in group)
+
+
+def eleven_layout(raw, layout):
+    """Return a copy of raw with the bar in the Eleven arrangement; layout holds the resolved islands."""
+    members = layout_members(layout)
+    fixed = {"center": ("startmenu", "tasks"), "right": ("quicksettings", "clock")}
+    placed = {key for ids in fixed.values() for key in ids}
+    rest = [[key for key in group if key not in placed] for section in SECTIONS for group in layout[section]]
+    result = {section: [] for section in SECTIONS}
+    result["left"] = [group for group in rest if group]
+    for section, ids in fixed.items():
+        result[section] = [[key] for key in ids if key in members]
+    if layout_members(result) != members:
+        raise ConfigError(t("cli.bar_layout_members"))
+    changed = persist_layout(raw, result)
+    bar = changed.setdefault("bar", {})
+    bar.pop("groups", None)
+    bar.update(position="bottom", margin=0, background={"mode": "auto", "color": "auto"})
+    for key in ELEVEN_ENABLED:
+        if key in members:
+            changed.setdefault("modules", {}).setdefault(key, {})["enabled"] = True
+    return changed
+
+
+def eleven_snapshot(raw):
+    """Keep only what eleven_layout replaces. A key missing here was missing in raw."""
+    saved = {"version": 1, "modules": {}}
+    if "bar" in raw:
+        saved["bar"] = {key: deepcopy(raw["bar"][key]) for key in ELEVEN_BAR_KEYS if key in raw["bar"]}
+    if "layout" in raw:
+        saved["layout"] = deepcopy(raw["layout"])
+    for module_id, entry in raw.get("modules", {}).items():
+        kept = {key: entry[key] for key in eleven_module_keys(module_id) if key in entry}
+        if kept:
+            saved["modules"][module_id] = kept
+    return saved
+
+
+def eleven_module_keys(module_id):
+    return ("section", "order", "enabled") if module_id in ELEVEN_ENABLED else ("section", "order")
+
+
+def read_eleven_snapshot(path):
+    check_runtime_file(path)
+    try:
+        saved = load_json(path)
+    except FileNotFoundError as error:
+        raise ConfigError(t("cli.eleven_layout_no_undo")) from error
+    except ConfigError as error:
+        raise ConfigError(t("cli.eleven_layout_invalid")) from error
+    if not (isinstance(saved, dict) and set(saved) <= {"version", "bar", "layout", "modules"}
+            and type(saved.get("version")) is int and saved["version"] == 1
+            and isinstance(saved.get("modules"), dict)
+            and isinstance(saved.get("layout", {}), dict)
+            and isinstance(saved.get("bar", {}), dict)
+            and set(saved.get("bar", {})) <= set(ELEVEN_BAR_KEYS)
+            and all(isinstance(entry, dict) and set(entry) <= set(eleven_module_keys(module_id))
+                    for module_id, entry in saved["modules"].items())):
+        raise ConfigError(t("cli.eleven_layout_invalid"))
+    return saved
+
+
+def eleven_restore(raw, saved, known):
+    """Return a copy of raw with the saved keys back, leaving out modules that no longer exist."""
+    referenced = set(saved["modules"])
+    bar_lists = [value for key, value in saved.get("bar", {}).items() if key in (*SECTIONS, "groups")]
+    for groups in [*saved.get("layout", {}).values(), *bar_lists]:
+        if isinstance(groups, list):
+            referenced.update(key for group in groups if isinstance(group, list)
+                              for key in group if isinstance(key, str))
+    saved = remove_module_references(retire_bar_modules(saved), referenced - set(known))
+
+    changed = persist_layout(raw, saved.get("layout", {}))
+    if "layout" not in saved:
+        del changed["layout"]
+    bar = changed.get("bar", {})
+    for key in ELEVEN_BAR_KEYS:
+        bar.pop(key, None)
+    bar.update(saved.get("bar", {}))
+    if bar:
+        changed["bar"] = bar
+    elif "bar" not in saved:
+        changed.pop("bar", None)
+    modules = changed.get("modules", {})
+    for module_id in ELEVEN_ENABLED:
+        modules.get(module_id, {}).pop("enabled", None)
+    for module_id, entry in saved["modules"].items():
+        modules.setdefault(module_id, {}).update(entry)
+    modules = {module_id: entry for module_id, entry in modules.items() if entry}
+    if modules:
+        changed["modules"] = modules
+    else:
+        changed.pop("modules", None)
+    return changed
+
+
+def publish_eleven(copy_path, saved, path, runtime, config_path, changed, executable):
+    """Store the undo copy and publish; a publication that leaves config.json alone keeps the older copy."""
+    check_runtime_file(copy_path)
+    with termination_guard():
+        previous_copy = snapshot(copy_path)
+        previous_config = snapshot(config_path)
+        try:
+            atomic_json(copy_path, saved)
+            publish(path, runtime, config_path, changed, executable)
+        except BaseException:
+            # After an incomplete rollback the new copy is the only way back.
+            if snapshot(config_path) == previous_config:
+                restore(copy_path, previous_copy)
+            raise
 
 
 def move_module(raw, validated, modules, errors, module_id, section, before=None, after=None,
@@ -873,6 +998,8 @@ def parse_args():
     bar_layout = commands.add_parser("bar-layout", help=t("cli.bar_layout_help"))
     bar_layout.add_argument("previous")
     bar_layout.add_argument("next_layout")
+    eleven = commands.add_parser("eleven-layout", help=t("cli.eleven_layout_help"))
+    eleven.add_argument("operation", choices=("apply", "undo"))
     apply = commands.add_parser("apply")
     apply.add_argument(
         "--if-missing", action="store_true",
@@ -1043,6 +1170,8 @@ def execute(args, config_dir):
                               "idle": runtime["idle"],
                               "themeSource": runtime["themeSource"],
                               "themeName": runtime["themeName"], "themes": discover_themes(config_dir),
+                              "elevenLayoutUndo": (state_dir / ELEVEN_COPY).is_file()
+                              and not (state_dir / ELEVEN_COPY).is_symlink(),
                               "modules": report}, ensure_ascii=True))
         elif args.json:
             print(json.dumps(report, ensure_ascii=True))
@@ -1065,22 +1194,36 @@ def execute(args, config_dir):
         if (prepare and not migrated and valid_runtime(state_path, config_dir / "modules")
                 and config_needs_no_retirement(config_path)):
             return 0
+        eleven = None
+        copy_path = state_dir / ELEVEN_COPY
+        if args.action == "eleven-layout":
+            eleven = (args.operation, read_eleven_snapshot(copy_path) if args.operation == "undo" else None)
         try:
+            raw = read_optional(config_path, fresh)
             runtime, report, changed = configuration(
-                read_optional(config_path, fresh), defaults, config_dir, args.action,
+                raw, defaults, config_dir, args.action,
                 getattr(args, "id", None),
                 move={key: getattr(args, key) for key in
                       ("section", "before", "after", "index", "new_island", "whole_group")}
                 if args.action == "move" else None,
                 lang=lang_value, screen_off=screen_off_value,
                 appearance=appearance, toggles=toggles, module_settings=module_settings, layout_edit=layout_edit,
+                eleven=eleven,
             )
         except ConfigError as error:
             if not prepare:
                 raise
             print(t("cli.safe_start", error=plain_text(str(error), 180)), file=sys.stderr)
             runtime, report, changed = configuration(fresh, defaults, config_dir, args.action, safe=True)
-        publish(state_path, runtime, config_path, changed, executable, prepare=prepare)
+        # Applying twice changes nothing and must not replace the original copy.
+        if eleven is not None and args.operation == "apply" and changed != raw:
+            publish_eleven(copy_path, eleven_snapshot(retire_bar_modules(raw)), state_path, runtime,
+                           config_path, changed, executable)
+        else:
+            publish(state_path, runtime, config_path, changed, executable, prepare=prepare)
+        if eleven is not None and args.operation == "undo":
+            copy_path.unlink()
+            sync_directory(copy_path.parent)
         sway_colors = changed is None or any(
             key in {"theme", "theme.source", "accent", "panelMode", "font"} for key, _ in appearance
         )

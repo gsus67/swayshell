@@ -6,6 +6,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Disposición Eleven** (**Inicio → Apariencia**, o
+  `swayshellctl eleven-layout apply`): pone la barra abajo sin margen, con
+  Inicio y las tareas en el centro, los ajustes rápidos y el reloj a la derecha
+  y lo demás a la izquierda. **Activa la barra de tareas y los ajustes
+  rápidos.** El menú pide confirmación, y **Deshacer disposición Eleven** (o
+  `swayshellctl eleven-layout undo`) recupera la barra y esos dos módulos como
+  estaban. Elegir el tema `eleven` no cambia la disposición.
 - Con el tema Eleven, la barra de tareas muestra iconos de hasta 24 px, un fondo
   suave en la ventana activa y pastillas de estado, y su menú contextual se abre
   alejándose de la barra. Con `swayshell` los iconos crecen (de 20 a 24 px con
