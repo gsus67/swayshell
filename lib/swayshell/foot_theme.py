@@ -73,9 +73,13 @@ def theme_ini(palette):
     """Return the ini fragment carrying the theme for the default section.
 
     The font family falls back to the default one when the theme leaves it
-    empty, and the size stays at pixelsize=14 (see the module docstring).
+    empty or names the proportional "sans-serif", and the size stays at
+    pixelsize=14 (see the module docstring).
     """
     font = palette.get("font") or DEFAULT_FONT
+    if font == "sans-serif":
+        # A terminal needs fixed width: a theme's proportional family does not apply.
+        font = DEFAULT_FONT
     spacing = palette.get("spacing") or DEFAULT_SPACING
     lines = [HEADER.decode(),
              "# Add your own settings to ~/.config/foot/foot.ini to override these.",

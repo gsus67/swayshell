@@ -6,6 +6,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- El tema Eleven usa la fuente proporcional del sistema y una barra plana de
+  48 px, con letra e iconos a su escala. **Si ya usas Eleven y no has elegido
+  una altura propia (`bar.height`), verás crecer la barra.** Una altura o una
+  fuente que hayas elegido siguen mandando, las terminales continúan en letra
+  monoespaciada y los demás temas no cambian.
+
 - Gaming cambia de orden: Steam, Epic Games (Heroic), Lutris, Battle.net,
   Roblox, los juegos en la nube y, al final, los complementos (Proton-GE y
   Corsair Hub). Cada entrada lleva una descripción corta de qué es y para qué

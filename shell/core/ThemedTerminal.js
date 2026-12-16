@@ -68,6 +68,8 @@ function rgb(color) {
 }
 
 function command(appId, title, theme) {
+    // A terminal needs fixed width: a theme's proportional family does not apply.
+    const font = theme.fontFamily === "sans-serif" ? "JetBrainsMono Nerd Font" : theme.fontFamily;
     const colors = [theme.base, theme.critical, theme.accent, theme.warning,
         theme.accent, theme.accent, theme.accent, theme.text];
     const palette = {"background": theme.base, "foreground": theme.text,
@@ -77,7 +79,7 @@ function command(appId, title, theme) {
         palette["bright" + index] = index === 0 ? theme.muted : color;
     });
     const args = ["/usr/bin/foot", "-a", appId, "-T", title,
-        "-f", theme.fontFamily + ":pixelsize=" + theme.bodyFontSize,
+        "-f", font + ":pixelsize=" + theme.bodyFontSize,
         "-o", "locked-title=yes", "-o", "initial-color-theme=dark",
         "-o", "pad=" + theme.spacing + "x" + theme.spacing,
         "-o", "csd.preferred=client", "-o", "csd.size=" + theme.rowHeight,
