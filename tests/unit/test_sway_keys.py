@@ -85,15 +85,16 @@ class SwayKeysTests(unittest.TestCase):
                 self.assertIn(f"notify <{title}>\n", self.log.read_text())
 
     def test_clip_copies_full_screen_png_without_file_or_notification(self):
-        self.stub("wl-copy", 'printf "wl-copy <%s>\\n" "$@" >> "$LOG"\n'
-                  'printf "stdin <%s>\\n" "$(cat)" >> "$LOG"\n')
+        # grim and wl-copy run concurrently in a pipeline, so each gets its own log.
+        self.stub("wl-copy", 'printf "wl-copy <%s>\\n" "$@" >> "$LOG.wl-copy"\n'
+                  'printf "stdin <%s>\\n" "$(cat)" >> "$LOG.wl-copy"\n')
         self.stub("grim", 'printf "grim <%s>\\n" "$@" >> "$LOG"\nprintf PNGDATA\n')
         result = self.run_helper("clip")
         self.assertEqual(result.returncode, 0, result.stderr)
         log = self.log.read_text()
-        self.assertIn("grim <->\n", log)
-        self.assertIn("wl-copy <--type>\nwl-copy <image/png>\nstdin <PNGDATA>\n", log)
-        self.assertNotIn("notify", log)
+        self.assertEqual(log, "grim <->\n")
+        self.assertEqual(Path(f"{self.log}.wl-copy").read_text(),
+                         "wl-copy <--type>\nwl-copy <image/png>\nstdin <PNGDATA>\n")
         self.assertFalse((self.home / "Pictures").exists())
 
     def test_clip_without_wl_copy_exits_quietly(self):
