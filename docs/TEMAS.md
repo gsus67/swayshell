@@ -77,8 +77,10 @@ La selección responde al cambio de tema en caliente; todos los demás nombres
 conservan la presentación habitual, sin añadir campos al esquema del tema.
 La paleta y el acento siguen sus reglas de prioridad habituales.
 
-Inicio muestra búsqueda redondeada, aplicaciones ancladas, recomendaciones en
-dos columnas, categorías y un pie con avatar de inicial y menú de energía.
+Inicio muestra búsqueda redondeada, aplicaciones ancladas en páginas de tres
+filas, recomendaciones en dos columnas con subtítulo, las categorías plegadas en
+«Más opciones» y un pie con avatar de inicial y menú de energía. El detalle
+está en [Menú de inicio](STARTMENU.md#diseño-eleven).
 El botón de la barra usa el acento y reserva al menos 44 px de ancho para el clic
 (en barras verticales esa dimensión sigue el eje de la barra).
 

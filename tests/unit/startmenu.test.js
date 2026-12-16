@@ -243,3 +243,8 @@ assert.ok(service.includes('"open-ai"'));
 const eleven = fs.readFileSync(path.join(__dirname, "../../shell/modules/startmenu/ElevenLayout.qml"), "utf8");
 for (const model of ["elevenPinned", "elevenRecommended", "categories", "powerActions"]) assert.ok(eleven.includes("controller." + model));
 assert.ok(eleven.includes('controller.power?.can(entry.id)'));
+// Eleven Start: three pinned rows per page, subtitled recommendations and categories behind "More options".
+assert.ok(eleven.includes("readonly property int pinnedRows: 3"));
+assert.ok(eleven.includes('objectName: "elevenPage" + index'));
+assert.ok(eleven.includes('I18n.t("startmenu.recommended_subtitle")') && eleven.includes("subtitle:"));
+assert.ok(eleven.includes('objectName: "elevenMoreOptions"') && eleven.includes("visible: layout.moreOpen"));

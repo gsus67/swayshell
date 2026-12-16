@@ -153,8 +153,8 @@ a su sección predeterminada.
 Cada submenú de [Inicio](STARTMENU.md) muestra su título y, al escribir, la búsqueda recorre todo el árbol y muestra la ruta de cada resultado.
 
 Con el tema `eleven`, Inicio activa el **diseño Eleven**: búsqueda con lupa,
-anclados, recomendaciones en dos columnas, categorías y pie con avatar y
-energía. Reutiliza el mismo catálogo, buscador, lanzador, submenús y confirmaciones.
+anclados paginados, recomendaciones con subtítulo en dos columnas, categorías
+plegadas en «Más opciones» y pie con avatar y energía. Reutiliza el mismo catálogo, buscador, lanzador, submenús y confirmaciones.
 Las categorías conservan Actualizar y Sistema, incluido el acceso a las acciones
 de seguridad. Suspender e Hibernar solo aparecen en el desplegable si el servicio
 las permite. Un clic derecho en una aplicación (también en búsqueda o Todas las
