@@ -25,7 +25,8 @@ SWAYMSG = "/usr/bin/swaymsg"
 THUNAR_SWAY_CRITERIA = '[app_id="^[Tt]hunar$"]'
 THUNAR_OPACITY_STATE = "thunar-opacity"
 MIN_OPACITY = 0.1
-PAPIRUS_THEME = "Papirus-Dark"
+PAPIRUS_THEMES = {True: "Papirus-Dark", False: "Papirus"}  # keyed by dark mode
+PAPIRUS_GENERATED = "SwayShell-Papirus-"
 THUNAR_SETTINGS = {
     "/default-view": ("string", "ThunarIconView"),
     "/last-side-pane": ("string", "ThunarShortcutsPane"),
@@ -512,9 +513,12 @@ def ini_settings(current, dark, icon_theme):
     settings = [index for index, section in enumerate(sections)
                 if section.partition(b"\n")[0].strip() == b"[Settings]"]
     icons = re.compile(rb"^[ \t]*gtk-icon-theme-name[ \t]*=([^\r\n]*)", re.MULTILINE)
-    generated = f"SwayShell-{PAPIRUS_THEME}-".encode("ascii")
+    generated = PAPIRUS_GENERATED.encode("ascii")
+    # A plain name is ours only when no colored variant exists to tell it apart from a user's pick.
+    plain = {name.encode("ascii") for name in PAPIRUS_THEMES.values()}
+    owned = plain if icon_theme in plain else {icon_theme}
     sync_icons = icon_theme is not None and all(
-        name.strip() == icon_theme or name.strip().startswith(generated)
+        name.strip() in owned or name.strip().startswith(generated)
         for index in settings for name in icons.findall(sections[index])
     )
     items = [(b"gtk-application-prefer-dark-theme", b"1" if dark else b"0")]
@@ -580,17 +584,18 @@ def closest_folder_color(theme, accent):
     return min(distances, key=lambda color: (distances[color], color), default=None)
 
 
-def papirus_icon_theme(data, accent):
+def papirus_icon_theme(data, accent, dark):
+    base = PAPIRUS_THEMES[dark]
     roots = (data, *(Path(root) for root in (os.environ.get("XDG_DATA_DIRS") or
                                             "/usr/local/share:/usr/share").split(":") if root.startswith("/")))
-    source = next((root / "icons" / PAPIRUS_THEME for root in roots
-                   if (root / "icons" / PAPIRUS_THEME / "index.theme").is_file()), None)
+    source = next((root / "icons" / base for root in roots
+                   if (root / "icons" / base / "index.theme").is_file()), None)
     if source is None:
         return None
     try:
-        return papirus_folder_theme(data, source, accent) or PAPIRUS_THEME
+        return papirus_folder_theme(data, source, accent) or base
     except (OSError, UnicodeError):
-        return PAPIRUS_THEME
+        return base
 
 
 def papirus_folder_theme(data, source, accent):
@@ -598,7 +603,7 @@ def papirus_folder_theme(data, source, accent):
     if color is None:
         return None
     # A user theme inherits the full icon set and overrides only the colored folders.
-    name = f"SwayShell-{PAPIRUS_THEME}-{color}"
+    name = f"SwayShell-{source.name}-{color}"
     icons = data / "icons"
     destination = icons / name
     if (destination / "index.theme").is_file():
@@ -622,7 +627,7 @@ def papirus_folder_theme(data, source, accent):
                 directories.append(relative)
         if not directories:
             return None
-        index = (f"[Icon Theme]\nName={name}\nInherits={PAPIRUS_THEME}\n"
+        index = (f"[Icon Theme]\nName={name}\nInherits={source.name}\n"
                  f"Directories={','.join(directories)}\n")
         for directory in directories:
             size = directory.split("x", 1)[0]
@@ -647,9 +652,9 @@ def configure_gtk(palette, mode=None, opacity=None):
     config = xdg_dir("XDG_CONFIG_HOME", ".config").parent
     data = xdg_dir("XDG_DATA_HOME", ".local/share").parent
     dark = is_dark(palette) if mode is None else mode == "dark"
-    set_gsettings("color-scheme", "prefer-dark" if dark else "default")
+    set_gsettings("color-scheme", "prefer-dark" if dark else "prefer-light")
     try:
-        icon_theme = papirus_icon_theme(data, palette["accent"])
+        icon_theme = papirus_icon_theme(data, palette["accent"], dark)
     except (OSError, UnicodeError):
         icon_theme = None
     icon_setting = icon_theme.encode("ascii") if icon_theme else None

@@ -6,6 +6,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- Al cambiar de tema, los bordes de las ventanas toman los colores nuevos al
+  momento, sin recargar Sway; los `client.*` que redefinas después del bloque
+  gestionado se respetan. Los iconos siguen el modo: Papirus-Dark en oscuro
+  y Papirus en claro, donde además las aplicaciones GTK reciben `prefer-light`.
+  Un tema de iconos que hayas elegido se respeta, con una excepción: si Papirus
+  no tiene carpetas de color, `Papirus` o `Papirus-Dark` puestos a mano se
+  consideran de swayshell y siguen el modo.
+
 - El tema Eleven usa la fuente proporcional del sistema y una barra plana de
   48 px, con letra e iconos a su escala. **Si ya usas Eleven y no has elegido
   una altura propia (`bar.height`), verás crecer la barra.** Una altura o una

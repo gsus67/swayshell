@@ -1,0 +1,98 @@
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "lib"))
+from swayshell.sway_config import BEGIN, END
+
+
+class SwayLiveColorTests(unittest.TestCase):
+    """--colors-only recolors the running session through a fake swaymsg."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.log = self.root / "swaymsg.log"
+        self.config = self.root / "sway/config"
+        self.config.parent.mkdir()
+        self.config.write_bytes(BEGIN + b"\n" + END + b"\n")
+        self.fake_swaymsg(0)
+
+    def fake_swaymsg(self, status):
+        fake = self.root / "bin/swaymsg"
+        fake.parent.mkdir(exist_ok=True)
+        fake.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{self.log}'\necho refused >&2\nexit {status}\n")
+        fake.chmod(0o700)
+
+    def colors_only(self, *args, socket="/run/test/sway.sock"):
+        env = {"HOME": str(self.root), "XDG_CONFIG_HOME": str(self.root),
+               "XDG_STATE_HOME": str(self.root / "state"), "XDG_RUNTIME_DIR": str(self.root / "run"),
+               "PATH": f"{self.root / 'bin'}:{os.environ.get('PATH', '')}"}
+        if socket:
+            env["SWAYSOCK"] = socket
+        result = subprocess.run(  # noqa: S603 - fixed local test script and arguments
+            [sys.executable, str(ROOT / "scripts/sway-autostart.py"), "--colors-only", *args],
+            env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result
+
+    def test_new_client_colors_reach_the_running_session_without_a_reload(self):
+        self.colors_only()
+        quiet, commands = self.log.read_text().splitlines()
+        self.assertEqual(quiet, "-q")
+        written = [line for line in self.config.read_text().splitlines() if line.startswith("client.")]
+        self.assertTrue(written)
+        self.assertEqual(commands.split("; "), written)
+
+    def sent_classes(self):
+        _, commands = self.log.read_text().splitlines()
+        return [command.split()[0] for command in commands.split("; ")]
+
+    def test_a_color_redefined_after_the_block_is_not_sent(self):
+        self.config.write_bytes(BEGIN + b"\n" + END + b"\nclient.focused #111111 #222222 #333333\n")
+        self.colors_only()
+        self.assertEqual(self.sent_classes(), ["client.focused_inactive", "client.focused_tab_title",
+                                               "client.unfocused", "client.urgent"])
+
+    def test_a_color_redefined_by_a_later_include_is_not_sent(self):
+        (self.config.parent / "mine.conf").write_bytes(b"client.urgent #111111 #222222 #333333\n")
+        self.config.write_bytes(b"set $mine mine.conf\n" + BEGIN + b"\n" + END + b"\ninclude $mine\n")
+        self.colors_only()
+        self.assertNotIn("client.urgent", self.sent_classes())
+        self.assertIn("client.focused", self.sent_classes())
+
+    def test_colors_set_before_the_block_are_overridden_by_it(self):
+        self.config.write_bytes(b"client.focused #111111 #222222 #333333\n" + BEGIN + b"\n" + END + b"\n")
+        self.colors_only()
+        self.assertIn("client.focused", self.sent_classes())
+
+    def test_nothing_is_sent_without_a_sway_session(self):
+        self.colors_only(socket=None)
+        self.assertIn("client.focused ", self.config.read_text())
+        self.assertFalse(self.log.exists())
+
+    def test_a_failing_swaymsg_is_ignored_silently(self):
+        self.fake_swaymsg(1)
+        result = self.colors_only()
+        self.assertTrue(self.log.exists())
+        self.assertNotIn("refused", result.stdout + result.stderr)
+        self.assertIn("client.focused ", self.config.read_text())
+
+    def test_previews_and_other_setups_leave_the_session_alone(self):
+        for args in (("--dry-run",), ("--check",), (str(self.config),)):
+            with self.subTest(args=args):
+                self.colors_only(*args)
+                self.assertFalse(self.log.exists())
+
+    def test_a_config_without_the_managed_block_keeps_the_session_colors(self):
+        self.config.write_bytes(b"# personal\n")
+        self.colors_only()
+        self.assertFalse(self.log.exists())
+        self.assertEqual(self.config.read_bytes(), b"# personal\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

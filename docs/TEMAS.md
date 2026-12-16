@@ -184,6 +184,12 @@ Cada entrada es un par `[colorOscuro, colorClaro]` en formato `#RRGGBB`:
 }
 ```
 
+## Cambio en caliente
+
+Al cambiar de tema, los bordes de Sway se actualizan sin recargar y los iconos siguen el modo (Papirus-Dark en oscuro, Papirus en claro), salvo que hayas elegido otro tema de iconos. Los `client.*` que redefinas después del bloque gestionado se respetan. (Excepción: con un include dinámico en el config solo se comprueban los client.* del archivo principal.)
+
+Excepción: si Papirus no tiene carpetas de color, no hay forma de distinguir tu elección de la de swayshell, así que `Papirus` o `Papirus-Dark` puestos a mano se consideran de swayshell y siguen el modo.
+
 ## Terminal `foot`
 
 La terminal que se abre con el atajo del compositor (`set $term foot`) sigue el
