@@ -21,7 +21,7 @@ ConfigError = CLI["ConfigError"]
 change_appearance = CLI["change_appearance"]
 change_screen_off = CLI["change_screen_off"]
 validate_config = CLI["validate_config"]
-from swayshell.config import screen_off_minutes  # noqa: E402 - the CLI run puts lib on sys.path
+from swayshell.config import remove_module_references, screen_off_minutes  # noqa: E402 - the CLI run puts lib on sys.path
 
 
 class SettingsTests(unittest.TestCase):
@@ -112,6 +112,187 @@ class SettingsTests(unittest.TestCase):
         stale = {**previous, "left": [["startmenu", "workspaces"]]}
         self.assertNotEqual(self.save_bar_layout(stale, previous), 0)
         self.assertEqual((config.read_bytes(), state.read_bytes()), originals)
+
+    def eleven(self, operation):
+        return self.run_cli("eleven-layout", operation)[0]
+
+    def write_config(self, data):
+        path = self.root / "config/swayshell/config.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data))
+
+    def settings_data(self):
+        code, output = self.run_cli("list", "--settings")
+        self.assertEqual(code, 0, self.err.getvalue())
+        return json.loads(output)
+
+    def enabled_modules(self):
+        return {row["id"]: row["enabled"] for row in self.settings_data()["modules"]}
+
+    def test_eleven_layout_places_the_bar_and_keeps_every_module(self):
+        special = {"startmenu", "tasks", "quicksettings", "clock"}
+        self.write_config({"version": 1, "bar": {"style": "gotas", "position": "left", "margin": 6, "height": 30,
+                                                 "accent": "blue", "groups": [["cpu", "memory", "clock"]]},
+                           "modules": {"gpu": {"enabled": False}}})
+        before, enabled = self.bar_layout(), self.enabled_modules()
+
+        self.assertEqual(self.eleven("apply"), 0, self.err.getvalue())
+
+        self.assertEqual(self.config()["bar"], {
+            "style": "gotas", "position": "bottom", "margin": 0, "height": 30, "accent": "blue",
+            "background": {"mode": "auto", "color": "auto"}})
+        after = self.bar_layout()
+        self.assertEqual(after["center"], [["startmenu"], ["tasks"]])
+        self.assertEqual(after["right"], [["quicksettings"], ["clock"]])
+        self.assertEqual((after["center-left"], after["center-right"]), ([], []))
+        rest = [[key for key in island if key not in special]
+                for islands in before.values() for island in islands]
+        self.assertEqual(after["left"], [island for island in rest if island])
+
+        def members(layout):
+            return sorted(key for islands in layout.values() for island in islands for key in island)
+
+        self.assertEqual(members(after), members(before))
+        self.assertEqual(self.enabled_modules(), {**enabled, "tasks": True, "quicksettings": True})
+
+    def test_eleven_layout_undo_restores_the_previous_keys(self):
+        cases = {
+            "no config": None,
+            "layout": {"version": 1, "layout": {"left": [["startmenu", "workspaces"]], "right": [["clock"]]},
+                       "bar": {"position": "right", "background": {"mode": "glass", "color": "auto"}},
+                       "modules": {"quicksettings": {"enabled": True}}},
+            "legacy": {"version": 1, "bar": {"left": [["startmenu", "workspaces"]], "center": [["clock"]],
+                                             "right": [], "groups": [["startmenu", "workspaces"]], "margin": 8},
+                       "modules": {"cpu": {"enabled": True, "section": "left", "order": 3},
+                                   "tasks": {"enabled": False}}},
+        }
+        config = self.root / "config/swayshell/config.json"
+        for name, original in cases.items():
+            with self.subTest(case=name):
+                if original is None:
+                    config.unlink(missing_ok=True)
+                else:
+                    self.write_config(original)
+                before, enabled = self.bar_layout(), self.enabled_modules()
+                self.assertEqual(self.eleven("apply"), 0, self.err.getvalue())
+                self.assertNotEqual(self.bar_layout(), before)
+                self.assertEqual(self.eleven("undo"), 0, self.err.getvalue())
+                self.assertEqual(self.bar_layout(), before)
+                self.assertEqual(self.enabled_modules(), enabled)
+                if original is not None:
+                    self.assertEqual(self.config(), original)
+
+    def test_eleven_layout_undo_keeps_later_theme_settings_and_modules(self):
+        self.write_config({"version": 1})
+        self.assertEqual(self.eleven("apply"), 0, self.err.getvalue())
+        self.assertEqual(self.run_cli("appearance", "theme", "cielo")[0], 0, self.err.getvalue())
+        self.assertEqual(self.run_cli("apply", "--setting", "clock", "show-date", "true",
+                                      "--enable", "gpu")[0], 0, self.err.getvalue())
+
+        self.assertEqual(self.eleven("undo"), 0, self.err.getvalue())
+
+        saved = self.config()
+        self.assertEqual(saved["theme"]["name"], "cielo")
+        self.assertEqual(saved["modules"], {"clock": {"settings": {"show-date": True}}, "gpu": {"enabled": True}})
+        self.assertNotIn("position", saved.get("bar", {}))
+
+    def test_eleven_layout_applied_twice_still_undoes_to_the_original(self):
+        original = {"version": 1, "bar": {"position": "left"}}
+        self.write_config(original)
+        self.assertEqual(self.eleven("apply"), 0, self.err.getvalue())
+        self.assertEqual(self.eleven("apply"), 0, self.err.getvalue())
+        self.assertEqual(self.eleven("undo"), 0, self.err.getvalue())
+        self.assertEqual(self.config(), original)
+
+    def test_eleven_layout_undo_rejects_a_missing_or_invalid_copy(self):
+        self.write_config({"version": 1})
+        self.assertEqual(self.run_cli("apply")[0], 0, self.err.getvalue())
+        config = self.root / "config/swayshell/config.json"
+        state = self.root / "state/swayshell/resolved.json"
+        copy = self.root / "state/swayshell/eleven-layout.json"
+        originals = config.read_bytes(), state.read_bytes()
+        target = self.root / "elsewhere.json"
+        target.write_text(json.dumps({"version": 1, "modules": {}}))
+        cases = (None, "{", "[]", '{"version": 2, "modules": {}}', '{"version": 1}',
+                 '{"version": 1, "modules": {}, "theme": "cielo"}',
+                 '{"version": 1, "modules": {"clock": {"settings": {}}}}',
+                 '{"version": 1, "modules": {}, "bar": {"height": 40}}',
+                 '{"version": 1, "modules": {}, "bar": {"position": "nowhere"}}', target)
+        for content in cases:
+            with self.subTest(content=content):
+                copy.unlink(missing_ok=True)
+                if content is target:
+                    copy.symlink_to(target)
+                elif content is not None:
+                    copy.write_text(content)
+                self.assertNotEqual(self.eleven("undo"), 0)
+                self.assertTrue(self.err.getvalue())
+                self.assertEqual((config.read_bytes(), state.read_bytes()), originals)
+
+    def test_eleven_layout_keeps_the_right_copy_when_publishing_fails(self):
+        copy = self.root / "state/swayshell/eleven-layout.json"
+        self.write_config({"version": 1})
+
+        def failing(*args, **kwargs):
+            raise ConfigError("publish failed")
+
+        with patch.dict(GLOBALS, publish=failing):
+            self.assertNotEqual(self.eleven("apply"), 0)
+        self.assertFalse(copy.exists())
+        self.assertEqual(self.eleven("apply"), 0, self.err.getvalue())
+        previous = copy.read_bytes()
+        self.assertEqual(self.run_cli("appearance", "position", "top")[0], 0, self.err.getvalue())
+        with patch.dict(GLOBALS, publish=failing):
+            self.assertNotEqual(self.eleven("apply"), 0)
+            self.assertEqual(copy.read_bytes(), previous)
+            self.assertNotEqual(self.eleven("undo"), 0)
+        self.assertEqual(copy.read_bytes(), previous)
+
+    def test_eleven_layout_undo_handles_modules_removed_or_installed_later(self):
+        def install(module_id):
+            directory = self.root / "config/swayshell/modules" / module_id
+            directory.mkdir(parents=True)
+            (directory / "Widget.qml").write_text("import QtQuick\nItem {}\n")
+            (directory / "module.json").write_text(json.dumps({
+                "schema": 1, "id": module_id, "name": module_id, "widget": "Widget.qml", "network": False,
+                "defaultEnabled": False, "defaultSection": "right", "settings": {}}))
+            return directory
+
+        gone = install("gone")
+        self.write_config({"version": 1, "layout": {"left": [["startmenu", "gone"]]},
+                           "bar": {"groups": [["gone", "workspaces"]]}, "modules": {"gone": {"order": 0}}})
+        self.assertEqual(self.eleven("apply"), 0, self.err.getvalue())
+        shutil.rmtree(gone)
+        self.write_config(remove_module_references(self.config(), ["gone"]))
+        install("later")
+
+        self.assertEqual(self.eleven("undo"), 0, self.err.getvalue())
+
+        saved = self.config()
+        self.assertEqual(saved["layout"], {"left": [["startmenu"]]})
+        self.assertEqual(saved["bar"]["groups"], [["workspaces"]])
+        self.assertNotIn("gone", saved.get("modules", {}))
+        self.assertIn(["later"], self.bar_layout()["right"])
+
+    def test_eleven_layout_copy_is_private_and_reported(self):
+        copy = self.root / "state/swayshell/eleven-layout.json"
+        self.assertIs(self.settings_data()["elevenLayoutUndo"], False)
+        self.assertEqual(self.eleven("apply"), 0, self.err.getvalue())
+        self.assertEqual(copy.stat().st_mode & 0o777, 0o600)
+        self.assertIs(self.settings_data()["elevenLayoutUndo"], True)
+        self.assertEqual(self.eleven("undo"), 0, self.err.getvalue())
+        self.assertFalse(copy.exists())
+        self.assertIs(self.settings_data()["elevenLayoutUndo"], False)
+
+    def test_choosing_the_eleven_theme_leaves_the_bar_alone(self):
+        self.write_config({"version": 1, "bar": {"position": "left", "margin": 6}})
+        before = self.bar_layout()
+        self.assertEqual(self.run_cli("appearance", "theme", "eleven")[0], 0, self.err.getvalue())
+        saved = self.config()
+        self.assertEqual(saved["bar"], {"position": "left", "margin": 6})
+        self.assertNotIn("layout", saved)
+        self.assertEqual(self.bar_layout(), before)
+        self.assertFalse((self.root / "state/swayshell/eleven-layout.json").exists())
 
     def test_apply_saves_appearance_and_modules_keeping_foreign_settings(self):
         config = self.root / "config/swayshell/config.json"

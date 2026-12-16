@@ -31,6 +31,10 @@ Scope {
         run(["bar-layout", JSON.stringify(before), JSON.stringify(after)]);
     }
 
+    function saveElevenLayout(operation: string): void {
+        run(["eleven-layout", operation]);
+    }
+
     function run(args: var): void {
         if (running)
             return;

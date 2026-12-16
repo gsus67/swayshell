@@ -542,6 +542,8 @@ class DesktopEntryTests(unittest.TestCase):
             "elif len(sys.argv) == 4 and sys.argv[1] == 'bar-layout':\n"
             "    assert json.loads(sys.argv[2]) == layout\n"
             "    saved_layout.write_text(sys.argv[3])\n"
+            "elif sys.argv[1:] == ['eleven-layout', 'apply']:\n"
+            "    Path(__file__).with_name('eleven.json').write_text(json.dumps(sys.argv[1:]))\n"
             "elif sys.argv[1:] == ['apply', '--disable', 'clock']:\n"
             "    time.sleep(0.2)\n"
             "    saved.write_text(json.dumps(sys.argv[1:]))\n",
@@ -619,6 +621,7 @@ class DesktopEntryTests(unittest.TestCase):
             "    id: panel", "    id: panel\n    property alias testMaintenance: maintenance\n"
             "    property alias testShortcuts: shortcutPanel\n"
             "    property alias testDiskRunner: diskRunner\n"
+            "    property alias testConfiguration: configuration\n"
             "    property alias testWallpaperDialog: wallpaperFileDialog",
             1,
         ), encoding="utf-8")
@@ -665,6 +668,7 @@ class DesktopEntryTests(unittest.TestCase):
             ["mount-at-boot", "1234-ABCD"], ["unmount-at-boot", "1234-ABCD"],
         ])
         self.assertEqual(json.loads(cli.with_name("saved.json").read_text()), ["apply", "--disable", "clock"])
+        self.assertEqual(json.loads(cli.with_name("eleven.json").read_text()), ["eleven-layout", "apply"])
         self.assertEqual(json.loads(cli.with_name("bar-layout.json").read_text()), {
             "left": [["workspaces"]], "center-left": [], "center": [["clock"]], "center-right": [], "right": [],
         })
@@ -1053,6 +1057,8 @@ ShellRoot {
         property bool running: false
         property string messageKey: ""
         property var writes: []
+        property var elevenWrites: []
+        function saveElevenLayout(operation) { elevenWrites.push(operation); }
         function save(key, value) {
             writes.push(key + ":" + value);
             if (key === "panelMode") Theme.panelMode = value;
@@ -1672,7 +1678,7 @@ ShellRoot {
                 root.require(panel.page === "appearance" && panel.height === menuHeight && panel.width === menuWidth
                     && root.findButton(panel, "menuSearch", "objectName").visible, "Appearance changed menu geometry");
                 root.require(panel.menuEntries.map(entry => entry.label).join(",") ===
-                    "Bar,Panels,Theme,Fonts,Wallpapers", "Appearance sections are out of order");
+                    "Bar,Panels,Theme,Fonts,Wallpapers,Eleven layout", "Appearance sections are out of order");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance-bar"));
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
                     "tasks,taskbar-grouping,style,bgmode,bar-position,menu-position",
@@ -2589,6 +2595,48 @@ ShellRoot {
                 host.press(Qt.Key_Return);
                 phase = 915;
             } else if (phase === 915 && !host.isOpen) {
+                widget.widget.togglePanel();
+                phase = 916;
+            } else if (phase === 916 && host.isOpen && !panel.testMaintenance.loading
+                    && panel.testConfiguration.data) {
+                const row = id => panel.menuEntries.find(entry => entry.id === id);
+                panel.setPage("appearance");
+                root.require(row("eleven-layout") && !row("eleven-layout-undo"),
+                    "Appearance must offer the Eleven layout without undo");
+                panel.activate(row("eleven-layout"));
+                root.require(panel.confirming && !appearance.elevenWrites.length, "Eleven layout must ask first");
+                host.press(Qt.Key_Return);
+                root.require(!panel.confirming && !appearance.elevenWrites.length, "Cancel applied the layout");
+                panel.activate(row("eleven-layout"));
+                host.press(Qt.Key_Escape);
+                root.require(!panel.confirming && panel.page === "appearance" && !appearance.elevenWrites.length,
+                    "Escape must only cancel the layout");
+                panel.activate(row("eleven-layout"));
+                panel.setPage("root");
+                root.require(!panel.confirming, "Changing page must disarm the layout");
+                panel.setPage("appearance");
+                panel.activate(row("eleven-layout"));
+                host.press(Qt.Key_Right);
+                host.press(Qt.Key_Return);
+                root.require(!panel.confirming && appearance.elevenWrites.join(",") === "apply",
+                    "Confirm must apply the layout once");
+                panel.testConfiguration.data = Object.assign({}, panel.testConfiguration.data,
+                    {elevenLayoutUndo: true, themes: ["eleven"]});
+                panel.activate(row("eleven-layout-undo"));
+                root.require(!panel.confirming && appearance.elevenWrites.join(",") === "apply,undo",
+                    "Undo must run without confirmation");
+                panel.setPage("themes");
+                panel.activate(row("eleven"));
+                root.require(appearance.writes[appearance.writes.length - 1] === "theme:eleven"
+                    && appearance.elevenWrites.join(",") === "apply,undo",
+                    "Choosing the Eleven theme must not change the layout");
+                appearanceProbe.saveElevenLayout("apply");
+                panel.close();
+                phase = 917;
+            } else if (phase === 917 && !host.isOpen && appearanceProbe.messageKey !== "") {
+                // `running` stays false until Process emits started; wait for the exit result.
+                root.require(appearanceProbe.messageKey === "settings.saved",
+                    "Eleven layout command failed: " + appearanceProbe.messageKey);
                 console.log("STARTMENU_PASSED", power.executions.join(","), power.armedAction === "");
                 Qt.quit();
             }

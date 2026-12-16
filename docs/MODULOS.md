@@ -228,7 +228,9 @@ Tras editar JSON manualmente, ejecuta `bin/swayshellctl apply`.
 Abre **Inicio → Módulos → Grupos de módulos**. Los bloques Izquierda, Centro y Derecha muestran
 sus grupos con un chip por módulo. Las posiciones intermedias configuradas
 se muestran dentro del bloque Centro. Los chips atenuados permiten preparar la
-posición de módulos desactivados o no disponibles.
+posición de módulos desactivados o no disponibles. Para colocar la barra al
+estilo Eleven en un solo paso, usa la
+[disposición Eleven](TEMAS.md#disposición-eleven).
 
 - Pulsa un chip para cambiar su orden, moverlo a otro bloque, unirlo a un grupo
   existente o separarlo en un grupo propio.
