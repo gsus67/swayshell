@@ -371,7 +371,7 @@ FocusScope {
                 disk
             };
             const repairRow = disk.repair ? [Object.assign({}, base, {
-                id: "repair-" + disk.name, diskAction: "repair",
+                id: "repair-" + disk.name, diskAction: "repair", detail: "",
                 label: title + " · " + I18n.t("startmenu.disks_repair")
             })] : [];
             return [...repairRow, Object.assign({}, base, {
@@ -929,7 +929,7 @@ FocusScope {
             if (maintenance.loading) return "startmenu.maintenance_loading";
             if (maintenance.launching) return "settings.working";
             if (diskRunner.running) return "settings.working";
-            if (entry.diskAction !== "boot")
+            if (entry.diskAction !== "boot" && entry.diskAction !== "repair")
                 return entry.disk?.system ? "startmenu.disks_system_partition" : "";
             if (entry.disk && !entry.disk.actionable) return entry.disk.status;
             if (!maintenanceData.foot) return "startmenu.foot_missing";
