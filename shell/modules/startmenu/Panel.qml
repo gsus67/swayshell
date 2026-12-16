@@ -1900,9 +1900,21 @@ FocusScope {
         }
     }
 
-    TapHandler {
-        // Qt Wayland maps BTN_SIDE to BackButton and BTN_BACK to ExtraButton4.
+    // Last child, so it is hit-tested before the list, search field and rows.
+    // A TapHandler on this parent only ran after every child had passed on the press.
+    // Qt Wayland maps BTN_SIDE to BackButton and BTN_BACK to ExtraButton4;
+    // other buttons are rejected and reach the items below.
+    MouseArea {
+        objectName: "mouseBack"
+        anchors.fill: parent
         acceptedButtons: Qt.BackButton | Qt.ExtraButton4
-        onTapped: panel.back()
+        onClicked: {
+            if (panel.editingBarLayout && barLayoutEditor.item)
+                barLayoutEditor.item.back();
+            else if (panel.showingShortcuts && shortcutPanel.item)
+                shortcutPanel.item.back();
+            else
+                panel.back();
+        }
     }
 }
