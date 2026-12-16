@@ -126,7 +126,7 @@
   "display.mode_change": "Modo {mode} · clic para el siguiente",
   "display.mode_keep": "¿Mantener el modo {mode}? Se restaurará {previous} en {seconds} s.",
   "display.mode_value": "Modo {mode}",
-  "display.next_layout": "Distribución {layout} · siguiente",
+  "display.next_layout_action": "Siguiente distribución",
   "display.no_keyboard": "No se encontró ningún teclado.",
   "display.no_outputs": "No hay pantallas activas.",
   "display.open": "Pantallas y teclado · distribución {layout} · clic para abrir",
