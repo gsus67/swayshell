@@ -436,7 +436,15 @@ class DesktopEntryTests(unittest.TestCase):
         (self.root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
         menu = session / "modules/startmenu"
         shutil.copytree(MODULE, menu, ignore=shutil.ignore_patterns("__pycache__", "maintenance.py"))
-        (menu.parent / "about").symlink_to(MODULE.parent / "about", target_is_directory=True)
+        # Copy, not link: the probe exposes the shortcuts editor state.
+        about = menu.parent / "about"
+        shutil.copytree(MODULE.parent / "about", about, ignore=shutil.ignore_patterns("__pycache__"))
+        about_panel = about / "Panel.qml"
+        about_source = about_panel.read_text(encoding="utf-8")
+        about_marker = "    KeybindingsService {\n        id: keys\n    }"
+        self.assertIn(about_marker, about_source)
+        about_panel.write_text(about_source.replace(
+            about_marker, "    property alias testKeys: keys\n\n" + about_marker, 1), encoding="utf-8")
         core = session / "core"
         shutil.copytree(ROOT / "shell/core", core)
         theme = core / "Theme.qml"
@@ -594,6 +602,7 @@ class DesktopEntryTests(unittest.TestCase):
             'objectName: "menuSearch"', 'objectName: "menuSearch"\n                property string preeditText: ""',
         ).replace(
             "    id: panel", "    id: panel\n    property alias testMaintenance: maintenance\n"
+            "    property alias testShortcuts: shortcutPanel\n"
             "    property alias testWallpaperDialog: wallpaperFileDialog",
             1,
         ), encoding="utf-8")
@@ -834,6 +843,64 @@ ShellRoot {
                 "Wallpaper input must show its apply action and allow reopening the file picker: " + page);
         }
         panel.setPage("root");
+    }
+
+    function checkMouseBack(panel) {
+        const list = findButton(panel, "menuList", "objectName");
+        const search = findButton(panel, "menuSearch", "objectName");
+        const failures = [];
+        // Pages whose list may be empty in the fixture (no disks, groups hidden):
+        // only the zones that exist are required for them.
+        const mayBeEmpty = ["disks", "groups"];
+        for (const page of ["install", "security", "disks", "groups", "remove"]) {
+            panel.setPage(page);
+            panel.back();
+            const parent = panel.page;
+            for (const button of [Qt.BackButton, Qt.ExtraButton4]) {
+                for (const zone of ["search", "firstRow", "blank"]) {
+                    panel.setPage(page);
+                    list.forceLayout();
+                    let target = panel;
+                    let x = 1;
+                    let y = panel.height - 1;
+                    if (zone === "search") {
+                        target = search;
+                        x = search.width / 2;
+                        y = search.height / 2;
+                    } else if (zone === "firstRow") {
+                        target = list.itemAtIndex(0);
+                        if (!target) {
+                            // Empty-capable pages have no row; every other page must have one.
+                            if (!mayBeEmpty.includes(page))
+                                failures.push(page + ":firstRow:" + button + "->missing");
+                            continue;
+                        }
+                        x = target.width / 2;
+                        y = target.height / 2;
+                    }
+                    host.click(target, x, y, button);
+                    if (panel.page !== parent)
+                        failures.push(page + ":" + zone + ":" + button + "->" + panel.page);
+                }
+            }
+        }
+        for (const button of [Qt.BackButton, Qt.ExtraButton4]) {
+            panel.setPage("shortcuts");
+            const editor = panel.testShortcuts.item?.testKeys;
+            if (!editor) {
+                failures.push("shortcuts:editor-missing");
+                break;
+            }
+            editor.editIndex = 0;
+            host.click(panel, 1, panel.height - 1, button);
+            if (panel.page !== "shortcuts" || editor.editIndex !== -1)
+                failures.push("shortcuts:edit:" + button + "->" + panel.page + "/" + editor.editIndex);
+            host.click(panel, 1, panel.height - 1, button);
+            if (panel.page === "shortcuts")
+                failures.push("shortcuts:exit:" + button);
+        }
+        panel.setPage("root");
+        require(host.isOpen && !failures.length, "mouse back button failed: " + failures.join(" "));
     }
 
     function selectedVisible(list) {
@@ -1229,6 +1296,7 @@ ShellRoot {
                 host.click(panel, panel.width / 2, Theme.menuPadding, Qt.BackButton);
                 root.require(host.isOpen && panel.page === "root", "back gesture dismissed the root");
                 root.checkSubmenuSearch(panel);
+                root.checkMouseBack(panel);
                 panel.setPage("timezone");
                 root.require(root.searchGeometry(panel) === searchGeometry && panel.implicitHeight === normalHeight,
                     "timezone changed menu geometry");
