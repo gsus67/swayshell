@@ -420,6 +420,14 @@ terminal flotante muestra el comando y pide confirmación antes de ejecutarlo.
   Bitwarden** detecta el ámbito de usuario o sistema y pide confirmación antes
   de desinstalar. La búsqueda admite Bitwarden, Passwords, Password Manager y
   Contraseñas. Desarrollo conserva mise y se oculta en Eliminar si no está instalado.
+- **Instalar → Herramientas → RustDesk** abre el catálogo Flatpak para
+  `com.rustdesk.RustDesk` de Flathub (`app/com.rustdesk.RustDesk//stable`), con
+  `https://rustdesk.com/` como sitio oficial. Solo instala al solicitarlo y
+  confirmar el comando en el terminal flotante, que avisa de que por defecto
+  RustDesk usa servidores públicos de retransmisión y de que puedes usar un
+  servidor propio. **Eliminar → Herramientas → RustDesk** detecta el ámbito de
+  usuario o sistema y pide confirmación antes de desinstalar. La búsqueda admite
+  RustDesk, Remote Desktop y Escritorio remoto.
 - **Eliminar → AI** desinstala en el terminal flotante las herramientas CLI de
   IA compatibles instaladas con npm en `~/.local`, mostrando el
   comando completo (`npm uninstall -g --ignore-scripts`) y pidiendo confirmación
@@ -546,7 +554,7 @@ Herramientas**, usan el color de texto del tema. Los iconos a color conservan su
 paleta original. Para las entradas sin icono empaquetado, además de Gaming, AI y Mensajería, se consultan
 solo una vez por grupo: `flathub.org` y `aur.archlinux.org`
 comparten el grupo de Instalar y Eliminar. Desarrollo consulta `mise.jdx.dev`. Herramientas comparte los iconos de
-`localsend.org` y `bitwarden.com` entre Instalar y Eliminar. Los otros grupos consultan
+`localsend.org`, `bitwarden.com` y `rustdesk.com` entre Instalar y Eliminar. Los otros grupos consultan
 `www.winehq.org` (Compatibilidad) y `www.mesa3d.org` (Controladores).
 
 ## Apariencia de Thunar

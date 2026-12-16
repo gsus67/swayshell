@@ -19,7 +19,8 @@ FloatingWindow {
     readonly property var singleFlatpakApps: ({
         heroic: {labelKey: "startmenu.game_heroic", iconGroup: "gaming", summaryKey: ""},
         localsend: {labelKey: "startmenu.localsend", iconGroup: "tools", summaryKey: "startmenu.localsend_summary"},
-        bitwarden: {labelKey: "startmenu.bitwarden", iconGroup: "tools", summaryKey: "startmenu.bitwarden_summary"}
+        bitwarden: {labelKey: "startmenu.bitwarden", iconGroup: "tools", summaryKey: "startmenu.bitwarden_summary"},
+        rustdesk: {labelKey: "startmenu.rustdesk", iconGroup: "tools", summaryKey: "startmenu.rustdesk_summary"}
     })
     readonly property bool singleApp: Object.prototype.hasOwnProperty.call(singleFlatpakApps, catalog)
     readonly property bool heroic: catalog === "heroic"

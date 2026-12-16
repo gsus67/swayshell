@@ -49,6 +49,7 @@ ELEMENT = ("https://element.io/assets-32bb636196f91ed59d7a49190e26b42c/5ef25c0d3
 CANDIDATES = {
     "add-flathub": ("https://dl.flathub.org/assets/_next/public/apple-touch-icon.png",),
     "bitwarden": ("https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/com.bitwarden.desktop.png",),
+    "rustdesk": ("https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/com.rustdesk.RustDesk.png",),
     "chatgpt": ("https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/favicon-180x180.9e0103ce69.png",),
     "claude": ("https://claude.ai/images/claude_app_icon.png", "https://claude.ai/apple-touch-icon.png"),
     # The official Codex extension icon (OpenAI publishes no other standalone Codex mark): the blossom
