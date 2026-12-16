@@ -26,6 +26,7 @@ aplicaciones y anclados con el menú y la barra de tareas.
 | Estado resuelto | `~/.local/state/swayshell/resolved.json` | Modelo generado para la interfaz. |
 | Confianza | `~/.local/state/swayshell/module-trust/` | Registros y copias verificadas del contenido autorizado. |
 | Recuperación | `~/.local/state/swayshell/last-working.json` | Commit anterior, ruta del checkout y estado generado previo. |
+| Disposición Eleven | `~/.local/state/swayshell/eleven-layout.json` | Barra y módulos anteriores, para `eleven-layout undo`. |
 
 `XDG_CONFIG_HOME` y `XDG_STATE_HOME` sustituyen las bases correspondientes.
 Los catálogos de `i18n/` sirven a la CLI y a la interfaz; `themes/` contiene los
