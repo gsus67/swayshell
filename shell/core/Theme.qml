@@ -111,7 +111,9 @@ Singleton {
     readonly property real workspaceInactiveOpacity: swayLook ? 0.60 : 1
     readonly property real workspaceAbsentOpacity: swayLook ? 1 : 0.45
     readonly property string barFontFamily: fontFamily
-    readonly property int panelGap: flatBar ? 0 : spacing
+    // Eleven floats its menu and panels away from the bar, outlined in a neutral tone.
+    readonly property int panelGap: eleven ? 12 : flatBar ? 0 : spacing
+    readonly property color panelOutline: Qt.rgba(text.r, text.g, text.b, 0.16)
 
     function isPanelInset(item): bool {
         for (let ancestor = item; ancestor; ancestor = ancestor.parent) {

@@ -91,7 +91,10 @@ Scope {
             id: panel
 
             readonly property int contentInset: Theme.panelRadius > 0 ? Math.ceil(Theme.panelRadius / 2) : 0
-            readonly property var geometry: BarGeometry.panelRect(host.position, host.along, host.edge,
+            // Eleven centres along the bar instead of following the widget that opened the panel.
+            readonly property real along: !Theme.eleven ? host.along
+                : (BarGeometry.vertical(host.position) ? backdrop.height : backdrop.width) / 2
+            readonly property var geometry: BarGeometry.panelRect(host.position, along, host.edge,
                 Qt.size(backdrop.width, backdrop.height), Qt.size(implicitWidth, implicitHeight), host.centered)
             visible: host.panelItem !== null
             x: geometry.x
@@ -106,6 +109,23 @@ Scope {
                 anchors.fill: parent
                 color: Theme.panelBackground
                 radius: Theme.panelRadius
+            }
+
+            // Soft shadow made of fading rings: nothing is painted behind a translucent panel.
+            Repeater {
+                model: Theme.eleven ? 10 : 0
+
+                Rectangle {
+                    required property int index
+
+                    objectName: "panelShadow"
+                    anchors.fill: parent
+                    anchors.margins: -(index + 1)
+                    color: Theme.clear
+                    radius: Theme.panelRadius + index + 1
+                    border.width: 1
+                    border.color: Qt.rgba(0, 0, 0, 0.09 * Math.pow(1 - index / 10, 2))
+                }
             }
 
             MouseArea {
@@ -130,11 +150,12 @@ Scope {
             }
 
             Rectangle {
+                objectName: "panelOutline"
                 anchors.fill: parent
                 color: Theme.clear
                 radius: Theme.panelRadius
-                border.width: Theme.borderWidth
-                border.color: Theme.accent
+                border.width: Theme.eleven ? 1 : Theme.borderWidth
+                border.color: Theme.eleven ? Theme.panelOutline : Theme.accent
             }
         }
     }
