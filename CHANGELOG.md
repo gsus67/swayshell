@@ -8,6 +8,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Ajustes rápidos en `crystalshell`**: los seis mosaicos de Eleven en dos
+  columnas, con el icono en un círculo, y volumen y brillo en tarjetas. «No
+  molestar» aparece, pero todavía no silencia avisos en este tema. Eleven y los
+  demás temas no cambian.
+
 - **Inicio propio en `crystalshell`** (720×600): búsqueda arriba, anclados en
   seis columnas con páginas, una fila de aplicaciones recientes y las
   categorías con icono en una tira inferior, con el menú de energía al final.

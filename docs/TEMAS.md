@@ -369,8 +369,9 @@ Paleta del tema (modo claro):
 
 ### Ajustes rápidos
 
-Solo con Eleven, el panel de Ajustes rápidos cambia sus interruptores por
-mosaicos en tres columnas: **Wi-Fi**, **Bluetooth**, **Luz nocturna**,
+Con Eleven, el panel de Ajustes rápidos cambia sus interruptores por
+mosaicos en tres columnas (CrystalShell usa los mismos en dos; ver
+[su sección](#tema-crystalshell)): **Wi-Fi**, **Bluetooth**, **Luz nocturna**,
 **Sonido** (silencia la salida y muestra el volumen), **Micrófono** (lo
 silencia) y **No molestar** (ver
 [Notificaciones](NOTIFICACIONES.md#no-molestar-e-historial-tema-eleven)).
@@ -439,9 +440,9 @@ empaquetados junto a los de tus carpetas de imágenes.
 
 Se elige en **Inicio → Apariencia → Tema** o con
 `swayshellctl appearance theme crystalshell`. Define la paleta, las formas, la
-altura de la barra, unos paneles flotantes y un
-[diseño propio de Inicio](STARTMENU.md#diseño-crystal), sin cambiar la
-distribución interna de los demás paneles.
+altura de la barra, unos paneles flotantes, un
+[diseño propio de Inicio](STARTMENU.md#diseño-crystal) y los Ajustes rápidos en
+mosaicos, sin cambiar la distribución interna de los demás paneles.
 
 - Inicio y los paneles flotan a 8 px de la barra, con sombra y borde neutro.
   Se abren centrados sobre el control que los llama (en barras laterales, a su
@@ -470,6 +471,14 @@ distribución interna de los demás paneles.
 - El botón de Inicio usa el color de acento y mide al menos 40 px de ancho.
 - Ajustes rápidos muestra en un solo botón los iconos de red, volumen y batería
   disponibles; si no hay ninguno, conserva su icono general.
+- El panel de Ajustes rápidos muestra los mismos seis
+  [mosaicos que Eleven](#ajustes-rápidos) en dos columnas, con el icono en un
+  círculo que toma el color de acento cuando está activo. Volumen y brillo van
+  en sendas tarjetas. Las flechas, **Tab**, **Espacio**, **Intro** y **Escape**
+  funcionan igual, y un mosaico sin su hardware o servicio no deja hueco.
+- **«No molestar» todavía no silencia avisos en CrystalShell**: el mosaico
+  cambia de estado, pero los avisos siguen saliendo y no se guarda historial.
+  Solo tiene efecto con Eleven.
 - Elegir el tema no cambia la posición de la barra ni mueve sus módulos.
 
 | Clave del tema | Oscuro | Claro | Uso |
