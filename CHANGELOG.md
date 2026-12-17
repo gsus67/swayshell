@@ -14,6 +14,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   Inkscape, Krita, Blender, HandBrake y FFmpeg. Cada instalación se confirma en
   el terminal flotante. **Eliminar** ofrece solo lo que swayshell instaló.
 
+- **Primeros pasos** para quien llega de Windows (**Inicio → Primeros pasos**):
+  archivos, tema, Wi-Fi, instalar aplicaciones, atajos, ajustes rápidos y, si
+  existe, la máquina Windows. Se abre al iniciar sesión hasta que eliges **No
+  mostrar al iniciar sesión** (`swayshellctl set first-steps dismissed`). Para
+  añadir el arranque automático a una instalación anterior, vuelve a ejecutar
+  el instalador.
+- **Alt+Tab** y **Alt+Shift+Tab** recorren las ventanas del layout actual. El
+  instalador los añade a su bloque de Sway solo si la combinación está libre.
+- Al volver a una versión anterior, quita la clave `firstSteps` de
+  `config.json`.
+
 - **Disposición Crystal** (**Inicio → Apariencia**, o
   `swayshellctl crystal-layout apply`): barra arriba sin margen, con Inicio y
   espacios de trabajo a la izquierda y bandeja, ajustes rápidos y reloj a la

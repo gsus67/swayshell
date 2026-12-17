@@ -501,6 +501,24 @@ def change_screen_off(raw, value):
     return changed
 
 
+def change_first_steps(raw, value):
+    """Return a copy of raw with the First steps page dismissed or shown again."""
+    if value not in ("dismissed", "shown"):
+        raise ConfigError(t("config.first_steps_dismissed"))
+    changed = deepcopy(raw)
+    changed.setdefault("version", 1)
+    changed["firstSteps"] = {"dismissed": value == "dismissed"}
+    return changed
+
+
+def first_steps_dismissed(directory):
+    """Whether the user asked not to see First steps at session start."""
+    try:
+        return load_json(directory / "config.json")["firstSteps"]["dismissed"] is True
+    except (ConfigError, OSError, ValueError, TypeError, KeyError, RecursionError):
+        return False
+
+
 def background_transparency(value, key):
     if value == "auto" or (type(value) is int and 0 <= value <= 100):
         return value
@@ -593,10 +611,14 @@ def retire_bar_modules(data):
 
 def validate_config(data, defaults=None, *, named_accents=None):
     data = retire_bar_modules(data)
-    data = object_fields(data, {"version", "lang", "theme", "bar", "panels", "font", "layout", "modules", "idle", "lock", "updateChannel", "dock"},
+    data = object_fields(data, {"version", "lang", "theme", "bar", "panels", "font", "layout", "modules", "idle", "lock", "updateChannel", "dock", "firstSteps"},
                          "config")
     if type(data.get("version", 1)) is not int or data.get("version", 1) != 1:
         raise ConfigError(t("config.version"))
+    # Kept out of the runtime: saving it must not reload or close any panel.
+    first_steps = object_fields(data.get("firstSteps", {}), {"dismissed"}, "firstSteps")
+    if "dismissed" in first_steps and type(first_steps["dismissed"]) is not bool:
+        raise ConfigError(t("config.first_steps_dismissed"))
     defaults = defaults or {}
     update_channel = data.get("updateChannel", defaults.get("updateChannel", "stable"))
     if update_channel not in ("stable", "main"):
