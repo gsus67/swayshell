@@ -33,6 +33,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   plana de 30 px. Si no defines `bar.height`, la barra pasa de 26 a
   30 px; no cambia de posición ni se mueven sus módulos.
 
+- **Máquina virtual de Windows (abrir)**: al crear la máquina aparece su
+  acceso directo entre las aplicaciones. Abrirlo la arranca si está parada y
+  abre el escritorio remoto en FreeRDP; la contraseña se entrega por la entrada
+  estándar, nunca en la línea de órdenes. Mientras Windows no responda, abre el
+  visor web y avisa con una notificación. No sobrescribe un acceso directo
+  ajeno.
+
 - **Máquina virtual de Windows (crear y detener, todavía sin fila en Inicio)**:
   acciones en terminal flotante que comprueban el equipo, piden confirmación
   antes de descargar, muestran una vez el usuario y la contraseña y abren el
