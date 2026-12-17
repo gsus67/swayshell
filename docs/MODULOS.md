@@ -132,7 +132,7 @@ Con Eleven, el reloj (`clock`) usa dos líneas en barras horizontales cuyos
 botones miden al menos 30 px. La segunda línea muestra la fecha numérica aunque
 `show-date` sea `false`; con `true`, el día de la semana y el mes abreviados.
 Además, su panel muestra sobre el calendario el historial de notificaciones y
-«No molestar», si el módulo `notifications` está activo (ver
+«No molestar», si el servicio de notificaciones está activo (ver
 [Notificaciones](NOTIFICACIONES.md#no-molestar-e-historial-tema-eleven)).
 
 El ajuste `show-week-numbers` (`false` por defecto) añade al calendario el número
@@ -750,7 +750,7 @@ atención. El cheurón abre una rejilla con los iconos.
   ofrece menú, lo abre.
 - **Clic central** ejecuta la acción secundaria de la aplicación.
 - **Clic derecho** abre el menú de la aplicación dentro del mismo panel. Los
-  submenús sustituyen la vista y **Atrás** vuelve al nivel anterior.
+  submenús sustituyen la vista y **Volver** regresa al nivel anterior.
 
 Con el teclado: **Tab** y las **flechas** recorren iconos y entradas, **Intro**
 o **Espacio** los accionan, **Menú** o **Mayús+F10** abren el menú del icono,
