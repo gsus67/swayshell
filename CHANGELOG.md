@@ -17,6 +17,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 - Si ya aplicaste una disposición anterior, ejecuta `undo` antes de volver a aplicarla; así deshacer te devuelve a tu barra original.
 
+- Calidad: un `resolved.json` sin `dock` o con `dock` incompleto se regenera al
+  preparar el arranque; las clases POSIX de las reglas de SELinux ya no emiten
+  `FutureWarning`; el comentario del tema de foot aclara que tus ajustes van
+  debajo de la línea `include`; avisos S603 de las pruebas justificados.
 - **Herramientas de desarrollo** en **Instalar → Desarrollo**: Git, GCC y Make,
   Python 3 con pip, Node.js, Neovim, ripgrep, jq y GitHub CLI.
 - **Instalar → Creación y streaming**: OBS Studio, Kdenlive, Audacity, GIMP,
