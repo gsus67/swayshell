@@ -94,18 +94,23 @@ El instalador incluye siempre `bubblewrap` (`bwrap`) e `icoutils` (`icotool` y
 los iconos de programas de Windows en un entorno aislado. Si falta algún
 paquete en los repositorios, el instalador avisa y continúa.
 
+En esa misma confirmación van los iconos Papirus (`papirus-icon-theme`) y
+`tumbler` (miniaturas de las carpetas): vienen con swayshell y no forman parte
+de los grupos opcionales. Si un repositorio no los tiene, el instalador avisa y
+continúa.
+
 El instalador ofrece por separado las fuentes de iconos (`cascadia-mono-nf-fonts`
 y `google-noto-sans-symbols-2-fonts` en Fedora). Para los símbolos Unicode,
 cualquiera de `Noto Sans Symbols 2`, `Symbola` o `DejaVu Sans` cubre el requisito.
 También ofrece Chromium (si falta un
 navegador compatible), Flatpak, btop, BlueZ, luz nocturna (`gammastep` si faltan
-`wlsunset` y `gammastep`), fastfetch, fzf, el grupo Thunar, GVfs y Papirus-Dark,
+`wlsunset` y `gammastep`), fastfetch, fzf, el grupo Thunar y GVfs,
 y las aplicaciones predeterminadas Mousepad, imv y mpv.
 También ofrece `fuzzel` como lanzador de emergencia opcional (paquete `fuzzel`
 en Fedora y Arch).
 
-El grupo de Thunar ofrece además cuatro complementos opcionales con la misma
-confirmación: `tumbler` (miniaturas de las carpetas), `thunar-archive-plugin`
+El grupo de Thunar ofrece además tres complementos opcionales con la misma
+confirmación: `thunar-archive-plugin`
 (comprimir y extraer archivos desde el gestor), `file-roller` (el gestor de
 archivos comprimidos que necesita ese complemento) y `gvfs-smb` (carpetas de red
 y NAS). Los nombres de paquete coinciden en las dos distribuciones soportadas y

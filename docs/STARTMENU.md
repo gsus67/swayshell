@@ -830,7 +830,9 @@ comparten el grupo de Instalar y Eliminar. Desarrollo consulta `mise.jdx.dev`. H
 
 ## Apariencia de Thunar
 
-El instalador ofrece Thunar, GVfs y Papirus-Dark juntos.
+El instalador incluye los iconos Papirus y `tumbler` (miniaturas) con las
+dependencias base, y ofrece Thunar y GVfs como grupo opcional. **Instalar
+Thunar** desde el menú añade también los iconos y las miniaturas si faltan.
 El paquete oficial se llama `Thunar` en Fedora. [Paquete Thunar](https://packages.fedoraproject.org/pkgs/Thunar/Thunar/)
 La vista predeterminada es de iconos y el panel lateral de accesos directos
 incluye los dispositivos detectados. La barra de menú se oculta y la barra de

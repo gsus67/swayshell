@@ -836,6 +836,25 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertTrue((self.bin / "bwrap").exists())
         self.assertTrue((self.home / ".local/bin/swayshellctl").exists())
 
+    def test_missing_base_icons_and_thumbnails_do_not_stop_installation(self):
+        self.floating_terminal()
+        self.leave_only_required_foot_missing()
+        self.fake_git("git.next")
+        (self.bin / "git").unlink()
+        self.stub("rpm", 'if [[ $1 == -E ]]; then echo 45; '
+                  'elif [[ $3 == papirus-icon-theme ]]; then [[ -x $STUB_BIN/$3 ]]; '
+                  'else [[ $3 != tumbler ]]; fi\n')
+        (self.bin / "dnf").rename(self.bin / "dnf-available")
+        self.stub("dnf", 'for package in "$@"; do [[ $package != tumbler ]] || exit 1; done\n'
+                  'exec "$STUB_BIN/dnf-available" "$@"\n')
+        status, output = self.run_in_terminal(self.install_script, b"\nn\n")
+        self.assertEqual(status, 0, output)
+        self.assertIn("¿Instalar las dependencias obligatorias?", output)
+        self.assertIn("Aviso: faltan los iconos o las miniaturas: tumbler.", output)
+        self.assertIn("dnf <papirus-icon-theme>\n", self.log.read_text())
+        self.assertTrue((self.bin / "git").exists())
+        self.assertTrue((self.home / ".local/bin/swayshellctl").exists())
+
     def test_fuzzel_is_optional_and_skipped_when_already_installed(self):
         (self.bin / "fuzzel").unlink()
         for name in ("quickshell", "sway", "foot", "git"):
@@ -872,7 +891,7 @@ class InstallerPackagesTests(unittest.TestCase):
                   if line.startswith("  - ")]
         self.assertEqual(listed, [
             "Nerd Font + Noto Sans Symbols 2", "Chromium", "flatpak", "btop", "bluez", "wlsunset/gammastep",
-            "fastfetch", "fzf", "fuzzel", "Thunar + Papirus-Dark", "Mousepad", "imv", "mpv", "qrencode + wl-clipboard",
+            "fastfetch", "fzf", "fuzzel", "Thunar", "Mousepad", "imv", "mpv", "qrencode + wl-clipboard",
             "NetworkManager + iputils", "WireGuard", "firewalld", "pciutils", "fwupd", "power-profiles-daemon",
             "Podman", "brightnessctl", "WirePlumber", "polkit + udev", "swaylock + swayidle + procps-ng",
             "grim + slurp", "util-linux + util-linux + util-linux + udisks2 + xdg-utils", "libnotify",
@@ -883,7 +902,7 @@ class InstallerPackagesTests(unittest.TestCase):
         self.assertEqual(len(commands), 2)
         standard, optional = commands
         self.assertEqual(standard[:2], [str(self.bin / "sudo"), "/usr/bin/dnf"])
-        self.assertEqual(standard[standard.index("install") + 1:], ["bubblewrap", "icoutils"])
+        self.assertEqual(standard[standard.index("install") + 1:], ["papirus-icon-theme", "bubblewrap", "icoutils"])
         self.assertIn("qrencode", optional[optional.index("install") + 1:])
         self.assertEqual(optional.count("glib2"), 1)
         for package in ("util-linux", "udisks2", "xdg-utils"):
@@ -930,7 +949,7 @@ class InstallerPackagesTests(unittest.TestCase):
                     self.assertTrue((self.source / ".git").exists())
                     self.assertFalse((self.home / ".local/bin/swayshellctl").exists())
 
-    def test_yes_installs_optional_thunar_group_inside_foot(self):
+    def test_yes_installs_base_icons_and_optional_thunar_group_inside_foot(self):
         self.floating_terminal()
         self.stub_fonts("Cascadia Mono NF", "Noto Sans Symbols 2")
         for name in ("quickshell", "sway", "git", "chromium-browser", "flatpak", "btop",
@@ -943,9 +962,13 @@ class InstallerPackagesTests(unittest.TestCase):
         result = self.install("--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
         log = self.log.read_text()
-        self.assertIn("dnf <Thunar>\ndnf <gvfs>\ndnf <papirus-icon-theme>", log)
+        self.assertIn("dnf <install>\ndnf <papirus-icon-theme>\n", log)
+        self.assertIn("dnf <install>\ndnf <Thunar>\ndnf <gvfs>\n", log)
+        self.assertEqual(log.count("dnf <papirus-icon-theme>\n"), 1)
         self.assertIn("dnf <mousepad>\ndnf <imv>\ndnf <mpv>", log)
-        for package in ("install", "xdg-utils", "glib2"):
+        # "install" is the dnf subcommand: one transaction for the base extras, one for the optionals.
+        self.assertEqual(log.count("dnf <install>\n"), 2)
+        for package in ("xdg-utils", "glib2"):
             self.assertEqual(log.count(f"dnf <{package}>\n"), 1)
         self.assertTrue(log.startswith(
             'swaymsg <-q>\nswaymsg <for_window [app_id="^swayshell-maintenance$"] floating enable>\n'
