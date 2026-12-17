@@ -8,6 +8,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Herramientas de desarrollo** en **Instalar → Desarrollo**: Git, GCC y Make,
+  Python 3 con pip, Node.js, Neovim, ripgrep, jq y GitHub CLI.
+- **Instalar → Creación y streaming**: OBS Studio, Kdenlive, Audacity, GIMP,
+  Inkscape, Krita, Blender, HandBrake y FFmpeg. Cada instalación se confirma en
+  el terminal flotante. **Eliminar** ofrece solo lo que swayshell instaló.
+
 - **Disposición Crystal** (**Inicio → Apariencia**, o
   `swayshellctl crystal-layout apply`): barra arriba sin margen, con Inicio y
   espacios de trabajo a la izquierda y bandeja, ajustes rápidos y reloj a la

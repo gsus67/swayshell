@@ -252,7 +252,11 @@ detect_package_manager() {
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
             [restorecon]=policycoreutils [semanage]=policycoreutils-python-utils
             [gio]=glib2 [gsettings]=glib2 [gdbus]=glib2 [bash]=bash [podman]=podman
-            [xfreerdp]=freerdp [xfreerdp3]=freerdp [sdl-freerdp]=freerdp [sdl-freerdp3]=freerdp)
+            [xfreerdp]=freerdp [xfreerdp3]=freerdp [sdl-freerdp]=freerdp [sdl-freerdp3]=freerdp
+            # Start menu tools: mapped, never offered here. HandBrake is not in Fedora (the menu uses Flatpak).
+            [gcc]=gcc [make]=make [pip3]=python3-pip [node]=nodejs [nvim]=neovim [rg]=ripgrep [jq]=jq [gh]=gh
+            [obs]=obs-studio [kdenlive]=kdenlive [audacity]=audacity [gimp]=gimp [inkscape]=inkscape
+            [krita]=krita [blender]=blender [ghb]=HandBrake-gui [ffmpeg]=ffmpeg-free)
         # Run the system's DNF, even if the interactive PATH has a wrapper.
         manager_command=("$sudo_bin" /usr/bin/dnf --no-plugins --repo=fedora --repo=updates
             '--exclude=kernel,kernel-*' --setopt=install_weak_deps=False -y)
@@ -289,7 +293,11 @@ detect_package_manager() {
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
             [restorecon]=policycoreutils [semanage]=selinux-python
             [gio]=glib2 [gsettings]=glib2 [gdbus]=glib2 [bash]=bash [podman]=podman
-            [xfreerdp]=freerdp [xfreerdp3]=freerdp [sdl-freerdp]=freerdp [sdl-freerdp3]=freerdp)
+            [xfreerdp]=freerdp [xfreerdp3]=freerdp [sdl-freerdp]=freerdp [sdl-freerdp3]=freerdp
+            # Start menu tools: mapped, never offered here.
+            [gcc]=gcc [make]=make [pip3]=python-pip [node]=nodejs [nvim]=neovim [rg]=ripgrep [jq]=jq [gh]=github-cli
+            [obs]=obs-studio [kdenlive]=kdenlive [audacity]=audacity [gimp]=gimp [inkscape]=inkscape
+            [krita]=krita [blender]=blender [ghb]=handbrake [ffmpeg]=ffmpeg)
         manager_command=("$sudo_bin" /usr/bin/pacman -S --needed --noconfirm --)
     fi
 }

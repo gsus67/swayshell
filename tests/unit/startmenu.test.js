@@ -34,7 +34,11 @@ for (const action of ["windows-vm", "stop-windows-vm", "repair-windows-vm", "rem
     assert.equal(Requirements.actionReason(action, ready), "", action);
     assert.equal(Requirements.actionReason(action, {...ready, foot: false}), "startmenu.foot_missing", action);
 }
+assert.equal(Requirements.actionReason("tool-git", ready), "");
+assert.equal(Requirements.actionReason("tool-gimp", {...ready, foot: false}), "startmenu.foot_missing");
 assert.equal(Requirements.actionReason("task-manager", ready), null);
+for (const [removals, state] of [[{}, "missing"], [{creation: ["gimp"]}, "present"]])
+    assert.equal(Search.catalogState({app: "creation:gimp"}, {removals, launcher: () => null}), state);
 assert.equal(Requirements.actionReason("ssh-server", Object.assign({}, ready, {terminal: false})),
     "startmenu.terminal_missing");
 assert.equal(Requirements.actionReason("localsend", Object.assign({}, ready, {terminal: false})), "");

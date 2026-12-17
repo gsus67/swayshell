@@ -124,8 +124,25 @@ FocusScope {
     readonly property var removalParents: ({
         "remove-packages": "remove", "remove-web-apps": "remove", "remove-flatpak": "remove", "remove-aur": "remove",
         "remove-messaging": "remove", "remove-gaming": "remove", "remove-compatibility": "remove",
-        "remove-tools": "remove", "remove-ai": "remove", "remove-development": "remove", "remove-modules": "remove"
+        "remove-tools": "remove", "remove-ai": "remove", "remove-development": "remove", "remove-modules": "remove",
+        "remove-creation": "remove"
     })
+    // [tool, glyph] and [tool, glyph, desktop ids]; the icon of an installed app comes from its own launcher.
+    readonly property var developmentTools: [
+        ["git", "terminal"], ["toolchain", "setup"], ["python", "terminal"], ["nodejs", "terminal"],
+        ["neovim", "text-editor"], ["ripgrep", "terminal"], ["jq", "terminal"], ["gh", "terminal"]
+    ]
+    readonly property var creationTools: [
+        ["obs-studio", "video", ["com.obsproject.Studio.desktop"]],
+        ["kdenlive", "video", ["org.kde.kdenlive.desktop"]],
+        ["audacity", "audio-high", ["audacity.desktop", "org.audacityteam.Audacity.desktop"]],
+        ["gimp", "wallpaper", ["gimp.desktop", "org.gimp.GIMP.desktop"]],
+        ["inkscape", "wallpaper", ["org.inkscape.Inkscape.desktop"]],
+        ["krita", "wallpaper", ["org.kde.krita.desktop"]],
+        ["blender", "video", ["blender.desktop"]],
+        ["handbrake", "video", ["fr.handbrake.ghb.desktop", "ghb.desktop"]],
+        ["ffmpeg", "video", []]
+    ]
     property var defaultEntries: []
     property var webIcons: ({})
     property var fetchedIconGroups: ({})
@@ -225,11 +242,14 @@ FocusScope {
             item("compatibility", "startmenu.compatibility", "run-exe", "Compatibility", true),
             item("ai", "startmenu.ai", "robot", "AI", true),
             item("tools", "startmenu.tools", "tools", "Tools Herramientas", true),
-            item("development", "startmenu.development", "setup", "Development", true)
+            item("development", "startmenu.development", "setup", "Development", true),
+            item("creation", "startmenu.creation", "video", "Creation Streaming", true)
         ],
         development: [
-            appItem("install-mise", "startmenu.mise", [], [webIcon("install-mise")], "mise", "package")
+            appItem("install-mise", "startmenu.mise", [], [webIcon("install-mise")], "mise", "package"),
+            ...developmentTools.map(tool => developmentEntry(tool, false))
         ],
+        creation: creationTools.map(tool => creationEntry(tool, false)),
         tools: [
             Object.assign(localsendEntry("localsend"), {description: I18n.t("startmenu.localsend_menu_note")}),
             bitwardenEntry("bitwarden"),
@@ -263,7 +283,10 @@ FocusScope {
             item("remove-compatibility", "startmenu.compatibility", "run-exe", "Compatibility", true),
             item("remove-ai", "startmenu.ai", "robot", "AI", true),
             ...(removals.localsend || removals.bitwarden || removals.rustdesk || removals.windows_vm ? [item("remove-tools", "startmenu.tools", "tools", "Tools Herramientas", true)] : []),
-            ...(removals.mise ? [item("remove-development", "startmenu.development", "setup", "Development", true)] : []),
+            ...(removals.mise || removals.development?.length
+                ? [item("remove-development", "startmenu.development", "setup", "Development", true)] : []),
+            ...(removals.creation?.length
+                ? [item("remove-creation", "startmenu.creation", "video", "Creation Streaming", true)] : []),
             item("remove-modules", "settings.modules", "module-toggle", "Modules", true)
         ],
         "install-messaging": messagingApps,
@@ -301,8 +324,12 @@ FocusScope {
         "remove-development": removalEntries([
             ...(removals.mise ? [
                 appItem("remove-mise", "startmenu.mise", [], [webIcon("install-mise")], "mise", "package")
-            ] : [])
+            ] : []),
+            ...developmentTools.filter(tool => removals.development?.includes(tool[0]))
+                .map(tool => developmentEntry(tool, true))
         ]),
+        "remove-creation": removalEntries(creationTools.filter(tool => removals.creation?.includes(tool[0]))
+            .map(tool => creationEntry(tool, true))),
         "remove-tools": removalEntries([
             ...(removals.localsend ? [
                 Object.assign(localsendEntry("remove-localsend"), {removalAction: "remove-localsend"})
@@ -629,6 +656,27 @@ FocusScope {
             iconNames: web ? [web.source, ...names.filter(name => name !== web.source)] : names,
             webIcon: web
         });
+    }
+
+    function toolFields(name: string, removing: bool): var {
+        return {
+            tool: name, toolAction: removing ? "remove-tool" : "install-tool",
+            detail: !removing && maintenanceData.tools_installed?.includes(name) ? I18n.t("startmenu.ai_installed") : ""
+        };
+    }
+
+    function developmentEntry(tool: var, removing: bool): var {
+        const [name, glyph] = tool;
+        return Object.assign(item((removing ? "remove-tool-" : "tool-") + name,
+            "startmenu.tool_" + name.replace("-", "_"), glyph, name), toolFields(name, removing));
+    }
+
+    function creationEntry(tool: var, removing: bool): var {
+        const [name, glyph, ids] = tool;
+        const entry = Object.assign(appItem((removing ? "remove-tool-" : "tool-") + name,
+            "startmenu.tool_" + name.replace("-", "_"), ids, [], name, glyph), toolFields(name, removing));
+        // Without a launcher (FFmpeg) there is nothing to open: it stays a plain action row.
+        return ids.length ? catalogEntry("creation", entry, name) : entry;
     }
 
     function bitwardenEntry(id: string): var {
@@ -979,7 +1027,7 @@ FocusScope {
             ?? ({timezone: "update", drivers: "update",
                 "install-messaging": "install", "install-gaming": "install",
                 compatibility: "install", ai: "install",
-                development: "install", tools: "install",
+                development: "install", tools: "install", creation: "install",
                 shortcuts: "system", defaults: "system", cleanup: "system", "cleanup-cache": "cleanup",
                 security: "system", firewall: "security", disks: "security",
                 autologin: "security",
@@ -1261,6 +1309,8 @@ FocusScope {
             armedLayout = "crystal";
         } else if (entry.id === "crystal-layout-undo") {
             appearance.saveCrystalLayout("undo");
+        } else if (entry.tool) {
+            maintenance.run(entry.toolAction, entry.tool);
         } else if (level in removalParents) {
             if (level === "remove-ai" || level === "remove-messaging")
                 maintenance.run(level, entry.id);
