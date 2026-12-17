@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.core
 import qs.ui
+import "../../core/TaskbarModel.js" as TaskbarModel
 
 BarModule {
     id: widget
@@ -103,7 +104,7 @@ BarModule {
 
                 TapHandler {
                     acceptedButtons: Qt.MiddleButton
-                    onTapped: if (!widget.suppressClick) widget.taskbar?.close(button.modelData)
+                    onTapped: if (!widget.suppressClick) widget.taskbar?.secondaryActivate(button.modelData)
                 }
                 TapHandler {
                     acceptedButtons: Qt.RightButton
@@ -141,7 +142,8 @@ BarModule {
                 HoverHandler { id: titleHover }
                 PlainToolTip {
                     visible: titleHover.hovered
-                    description: button.description + "\n" + I18n.t("taskbar.menu_hint")
+                    description: button.description + "\n" + I18n.t(
+                        TaskbarModel.opensWindow(button.modelData) ? "taskbar.group_hint" : "taskbar.menu_hint")
                 }
             }
         }
