@@ -679,6 +679,7 @@ ShellRoot {
     QtObject { id: backdrop; property bool visible: host.entry !== null && host.panelItem !== null }
     Item { id: dismiss; focus: true }
     Loader { id: content; active: false }
+    QtObject { id: entrance; function play(): void {} }
 }
 ''', encoding="utf-8")
             (root / "Probe.qml").write_text('''
