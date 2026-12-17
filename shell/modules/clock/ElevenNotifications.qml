@@ -4,7 +4,7 @@ import QtQuick.Controls.Basic
 import qs.core
 import qs.ui
 
-// Eleven's notification centre; everything it shows belongs to the service and lives in memory.
+// The notification centre of Eleven and CrystalShell; everything it shows belongs to the service and lives in memory.
 Column {
     id: center
 
@@ -233,8 +233,9 @@ Column {
         }
     }
 
-    // Separates the history from the calendar below.
+    // Separates the history from the calendar below; CrystalShell uses cards instead.
     Rectangle {
+        visible: !Theme.crystal
         width: parent.width
         height: 1
         color: Theme.panelOutline
