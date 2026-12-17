@@ -145,9 +145,9 @@ la contigua.
 
 En **Barra** y **Paneles**, cada deslizador ajusta su propio nivel de
 transparencia. El cristal admite 0–80 % y el modo transparente admite 0–100 %.
-El botón **Auto** restaura el nivel del modo activo, 40 % para cristal y 70 %
-para transparente. En modo sólido, el deslizador queda oculto. Las letras,
-los iconos y los bordes conservan su opacidad.
+El botón **Auto** restaura el nivel del modo activo, 40 % para cristal (16 % con
+el tema `crystalshell`) y 70 % para transparente. En modo sólido, el deslizador
+queda oculto. Las letras, los iconos y los bordes conservan su opacidad.
 
 Cada cambio se guarda en `config.json` y se aplica al menú, a los paneles y a
 la barra. Al cambiar la paleta, swayshell actualiza el bloque de colores
