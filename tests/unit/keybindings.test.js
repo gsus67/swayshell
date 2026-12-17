@@ -76,6 +76,7 @@ const ACTIONS = {
     'exec swayshellctl move cpu right': 'move_module',
     'exec swayshellctl bar-layout left right': 'bar_layout',
     'exec swayshellctl eleven-layout apply': 'eleven_layout',
+    'exec swayshellctl crystal-layout undo': 'crystal_layout',
     'exec swayshellctl apply --if-missing': 'apply',
     'exec swayshellctl set lang es': 'set',
     'exec swayshellctl doctor': 'doctor',

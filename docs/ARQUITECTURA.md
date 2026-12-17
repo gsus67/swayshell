@@ -29,6 +29,7 @@ aplicaciones y anclados con el menú, la barra de tareas y el Dock.
 | Confianza | `~/.local/state/swayshell/module-trust/` | Registros y copias verificadas del contenido autorizado. |
 | Recuperación | `~/.local/state/swayshell/last-working.json` | Commit anterior, ruta del checkout y estado generado previo. |
 | Disposición Eleven | `~/.local/state/swayshell/eleven-layout.json` | Barra y módulos anteriores, para `eleven-layout undo`. |
+| Disposición Crystal | `~/.local/state/swayshell/crystal-layout.json` | Barra, módulos y dock anteriores, para `crystal-layout undo`. |
 
 `XDG_CONFIG_HOME` y `XDG_STATE_HOME` sustituyen las bases correspondientes.
 Los catálogos de `i18n/` sirven a la CLI y a la interfaz; `themes/` contiene los

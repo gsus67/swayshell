@@ -161,6 +161,11 @@ Eleven y la barra de tareas.
   ajustes rápidos y la bandeja del sistema, previa confirmación. **Deshacer disposición Eleven** aparece
   cuando hay una disposición anterior que recuperar. Los detalles están en
   [Temas](TEMAS.md#disposición-eleven).
+- **Disposición Crystal** pone la barra arriba, enciende el dock, los ajustes
+  rápidos y la bandeja y apaga la barra de tareas, previa confirmación.
+  **Deshacer disposición Crystal** aparece cuando hay una disposición anterior.
+  Mientras se pueda deshacer la de Eleven, las dos opciones quedan
+  desactivadas. Detalles en [Temas](TEMAS.md#disposición-crystal).
 
 En **Barra** y **Paneles**, cada deslizador ajusta su propio nivel de
 transparencia. El cristal admite 0–80 % y el modo transparente admite 0–100 %.
