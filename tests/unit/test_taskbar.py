@@ -140,7 +140,8 @@ class TaskbarTests(unittest.TestCase):
     def test_widget_actions_indicators_scroll_and_service_load(self):
         data = self.probe(PROBE)
         self.assertEqual(data["actions"], [2, "viewer.desktop", "open:viewer.desktop"])
-        self.assertEqual(data["closed"], [2])
+        self.assertEqual(data["closed"], [])
+        self.assertEqual(data["middled"], [2])
         self.assertEqual(data["pinned"], ["viewer.desktop"])
         self.assertTrue(data["menu"])
         self.assertTrue(data["menuSuppressed"])
@@ -184,6 +185,20 @@ class TaskbarTests(unittest.TestCase):
         # The clock stacks from a 30px button on.
         self.assertEqual(data["below"], ["14:05", ""])
         self.assertEqual(data["threshold"], {"lines": ["14:05", "09/03/2026"], "fits": True})
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_middle_click_opens_a_window_only_for_a_group(self):
+        data = self.probe(MIDDLE_PROBE, fake_launcher=True)
+        self.assertEqual(data, {"single": "", "unknown": "", "group": "editor.desktop"})
+
+    def test_task_surfaces_explain_the_group_clicks(self):
+        for name in ("Dock.qml", "Widget.qml"):
+            source = (ROOT / "shell/modules/tasks" / name).read_text(encoding="utf-8")
+            self.assertIn('TaskbarModel.opensWindow(button.modelData) ? "taskbar.group_hint" : "taskbar.menu_hint"',
+                          source)
+        for language in ("es", "en"):
+            messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            self.assertIn("taskbar.group_hint", messages)
 
     def test_dock_is_wired_only_when_enabled(self):
         shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
@@ -233,7 +248,8 @@ class TaskbarTests(unittest.TestCase):
     def test_dock_actions_positions_overflow_and_window_size(self):
         data = self.probe(DOCK_PROBE, files={"ProbeDockWindow.qml": floating_dock_window()})
         self.assertEqual(data["actions"], [2, "viewer.desktop"])
-        self.assertEqual(data["closed"], [2])
+        self.assertEqual(data["closed"], [])
+        self.assertEqual(data["middled"], [2])
         self.assertEqual(data["pinned"], ["viewer.desktop"])
         self.assertTrue(data["menu"])
         self.assertTrue(data["plain"])
@@ -309,6 +325,7 @@ ShellRoot {
     id: root
     property var actions: []
     property var closed: []
+    property var middled: []
     property var pinned: []
     TestCase { id: mouse; when: false }
     PlainToolTip { id: tooltip; description: "<b>Notes</b>" }
@@ -326,6 +343,7 @@ ShellRoot {
         function icon(item) { return ""; }
         function activate(item) { root.actions = root.actions.concat([item.window?.id ?? item.application.id]); }
         function close(item) { root.closed = root.closed.concat([item.window.id]); }
+        function secondaryActivate(item) { root.middled = root.middled.concat([item.window.id]); }
         function togglePinned(item) { root.pinned = root.pinned.concat([item.application.id]); }
     }
     Window {
@@ -366,7 +384,7 @@ ShellRoot {
             mouse.mouseClick(first, first.width / 2, first.height / 2, Qt.MiddleButton);
             mouse.mouseClick(second, second.width / 2, second.height / 2, Qt.RightButton);
             const indicator = find(first, "taskbarIndicator");
-            const result = {menu: menuVisible, menuSuppressed: !menu.visible, actions: root.actions, closed: root.closed, pinned: root.pinned, active: first.highlighted,
+            const result = {menu: menuVisible, menuSuppressed: !menu.visible, actions: root.actions, closed: root.closed, middled: root.middled, pinned: root.pinned, active: first.highlighted,
                 urgent: first.urgent && indicator.color.toString() === Theme.warning.toString(),
                 plain: first.description === "<b>Notes</b>" && tooltip.contentItem.text === first.description
                     && tooltip.contentItem.textFormat === Text.PlainText,
@@ -408,6 +426,7 @@ ShellRoot {
     id: root
     property var actions: []
     property var closed: []
+    property var middled: []
     property var pinned: []
     TestCase { id: mouse; when: false }
     QtObject {
@@ -423,6 +442,7 @@ ShellRoot {
         function icon(item) { return ""; }
         function activate(item) { root.actions = root.actions.concat([item.window?.id ?? item.application.id]); }
         function close(item) { root.closed = root.closed.concat([item.window.id]); }
+        function secondaryActivate(item) { root.middled = root.middled.concat([item.window.id]); }
         function togglePinned(item) { root.pinned = root.pinned.concat([item.application.id]); }
     }
     Window {
@@ -481,6 +501,7 @@ ShellRoot {
             dock.closeMenu();
             result.actions = root.actions;
             result.closed = root.closed;
+            result.middled = root.middled;
             result.pinned = root.pinned;
             result.indicators = [0, 1, 2].map(index => {
                 const mark = find(item(index), "dockIndicator");
@@ -793,6 +814,37 @@ ShellRoot {
     Timer {
         interval: 10000; running: true
         onTriggered: { console.error("Launch probe timed out at phase " + root.phase); Qt.quit(); }
+    }
+}
+"""
+
+
+MIDDLE_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    id: root
+    TaskbarService { id: taskbar }
+    function launched() {
+        return taskbar.applications.launchingEntry?.id ?? "";
+    }
+    Timer {
+        interval: 100; running: true; repeat: true
+        onTriggered: {
+            if (taskbar.applications.loading) return;
+            const app = {id: "editor.desktop", name: "Editor", path: "/success.desktop"};
+            const one = {id: 2}, two = {id: 3};
+            const result = {};
+            taskbar.secondaryActivate({application: app, window: one, windows: [one]});
+            result.single = root.launched();
+            taskbar.secondaryActivate({application: null, window: one, windows: [one, two]});
+            result.unknown = root.launched();
+            taskbar.secondaryActivate({application: app, window: one, windows: [one, two]});
+            result.group = root.launched();
+            console.log("TASKBAR " + JSON.stringify(result));
+            Qt.quit();
+        }
     }
 }
 """

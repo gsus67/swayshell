@@ -69,4 +69,20 @@ assert.equal(model.moveCommand(2, 'Notes "draft"\\archive'),
 assert.equal(model.moveCommand(2, 'a"; kill; "b'), '[con_id=2] move container to workspace ' + JSON.stringify('a"; kill; "b'));
 for (const bad of ['', 'a\nb', 'a\x00b', 'a'.repeat(129)]) assert.equal(model.moveCommand(2, bad), '');
 assert.equal(JSON.stringify([windows, catalog]), before);
+// Repeated clicks on a focused group walk its windows; creation order survives floating raises.
+const focus = (active, order = [7, 8, 9]) => model.focusTarget({window: {id: active},
+    windows: order.map(id => ({id, active: id === active}))}).id;
+assert.deepEqual([focus(7), focus(8), focus(9)], [8, 9, 7]);
+assert.equal(focus(9, [9, 7, 8]), 7);
+assert.equal(focus(7, [8, 9, 7]), 8);
+const idle = {window: {id: 8}, windows: [{id: 8}, {id: 7}]};
+assert.equal(model.focusTarget(idle), idle.window);
+const alone = {window: {id: 4, active: true}, windows: [{id: 4, active: true}]};
+assert.equal(model.focusTarget(alone), alone.window);
+assert.equal(model.focusTarget({window: {id: 3}}).id, 3);
+assert.equal(model.focusTarget({application: editor, window: null, windows: []}), null);
+assert.equal(model.opensWindow({application: editor, windows: [{id: 1}, {id: 2}]}), true);
+assert.equal(model.opensWindow({application: editor, windows: [{id: 1}]}), false);
+assert.equal(model.opensWindow({application: null, windows: [{id: 1}, {id: 2}]}), false);
+assert.equal(model.opensWindow({window: {id: 1}}), false);
 console.log('taskbar model: ok');

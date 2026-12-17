@@ -114,8 +114,13 @@ editor de grupos que los demás módulos. No cambia la barra al estar desactivad
 Muestra un botón por ventana de Sway, incluidas las flotantes y XWayland, y las
 aplicaciones ancladas de Inicio primero. Clic enfoca la ventana o lanza el
 anclado; clic central cierra esa ventana; clic derecho ancla o desancla si existe
-una entrada en el catálogo. Los anclados se comparten con Inicio y persisten
-en su archivo privado de preferencias. Los títulos se muestran como texto plano
+una entrada en el catálogo. Con las ventanas agrupadas (`taskbarGrouping`
+`combined`, el valor por defecto), un botón con varias ventanas de la misma
+aplicación pasa a la siguiente en cada clic cuando una de ellas ya tiene el
+foco. Si la aplicación está en el catálogo, el clic central abre otra ventana en
+lugar de cerrarlas; si no, las cierra. Para cerrarlas está el menú. La
+aplicación decide si admite otra ventana. Los anclados se comparten con Inicio y
+persisten en su archivo privado de preferencias. Los títulos se muestran como texto plano
 al pasar el puntero. El indicador distingue ventanas abiertas, activas y urgentes;
 el icono procede de la entrada de aplicación y del tema de iconos, con respaldo
 genérico. La rueda permite recorrer los botones que excedan `max-items`
@@ -361,7 +366,8 @@ el borde elegido, con las aplicaciones ancladas primero y después las abiertas.
 Reserva su espacio, así que no tapa las ventanas en mosaico; la pantalla completa
 lo cubre. Las acciones son las de la [barra de tareas](#barra-de-tareas-integrada):
 clic enfoca o lanza, clic central cierra y clic derecho abre el menú, que se
-despliega alejándose del borde. El título aparece al pasar el puntero, como texto
+despliega alejándose del borde. Un grupo de varias ventanas alterna entre ellas
+y abre otra con el clic central, como en la barra de tareas. El título aparece al pasar el puntero, como texto
 plano, y el indicador junto al borde distingue ventanas abiertas, activas y
 urgentes. Si no caben todas, la rueda recorre el resto. Sin ancladas ni ventanas
 abiertas, el Dock no se muestra.
