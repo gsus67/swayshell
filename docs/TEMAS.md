@@ -457,8 +457,18 @@ de los paneles ni de Inicio.
 - `barHeight: 30` y `barStyle: "plano"`. **Si no tienes una altura propia
   (`bar.height` en `config.json`), la barra crece de 26 a 30 px.** Para
   conservar la anterior, añade `"bar": {"height": 26}`.
-- El fondo automático de la barra es sólido. Si `bar.background.mode` tiene otro
-  valor, manda el tuyo.
+- El fondo automático de la barra es de cristal (`barBackgroundMode: "glass"`),
+  pero solo se aplica con `bar.background.mode: "auto"`. Con cualquier otro
+  valor manda el tuyo: la configuración predeterminada trae `solid` y las
+  antiguas pueden tener `transparent`. Para ver el cristal, ejecuta
+  `swayshellctl appearance background.mode auto`.
+- La transparencia automática en cristal es del 16 % en la barra y en los
+  paneles (otros temas usan 40 % y 20 %), para que el texto siga legible sin
+  desenfoque. Con `panels.background.mode: "auto"`, los paneles siguen a la
+  barra. Si fijas un porcentaje, manda el tuyo.
+- El botón de Inicio usa el color de acento y mide al menos 40 px de ancho.
+- Ajustes rápidos muestra en un solo botón los iconos de red, volumen y batería
+  disponibles; si no hay ninguno, conserva su icono general.
 - Elegir el tema no cambia la posición de la barra ni mueve sus módulos.
 
 | Clave del tema | Oscuro | Claro | Uso |
@@ -472,8 +482,9 @@ de los paneles ni de Inicio.
 | `critical` | `#ff9d96` | `#9a1f19` | rojo |
 
 Estos colores y los acentos con nombre alcanzan al menos 4,5:1 sobre `base` y
-`surface` opacos. Un color elegido a mano o un fondo transparente quedan fuera
-de esa medida.
+`surface` opacos, y sobre `base` con el cristal automático encima de un fondo
+blanco o negro puro. Un color o un porcentaje de transparencia elegidos a mano y
+el modo `transparent` quedan fuera de esa medida.
 
 ## Límites
 

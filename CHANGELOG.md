@@ -36,6 +36,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   flotante. Si ya están disponibles, lo indica y no pide `sudo`. Quitar →
   Compatibilidad desinstala solo FreeRDP. Todavía no crea la máquina.
 
+- **Barra de cristal en `crystalshell`**: cristal automático al 16 % (barra y
+  paneles), botón de Inicio con el color de acento y un solo botón de ajustes
+  rápidos con los iconos de red, volumen y batería. Solo se ve el cristal con
+  `swayshellctl appearance background.mode auto`; si tu configuración tiene otro
+  modo (la predeterminada trae `solid`), se respeta.
+
 ## v0.1.80
 
 - **Tema Eleven completo**: barra, Inicio, calendario, notificaciones con No

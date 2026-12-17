@@ -12,7 +12,7 @@
   "iconFont": "",
   "barHeight": 30,
   "barStyle": "plano",
-  "barBackgroundMode": "solid",
+  "barBackgroundMode": "glass",
   "shape": {
     "switch": "pill",
     "controlRadius": 10,
