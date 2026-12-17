@@ -39,6 +39,10 @@ def using_language(lang):
         _language.reset(token)
 
 
+def current_language():
+    return _language.get()
+
+
 def t(key, /, *, default=None, **args):
     message = catalog(_language.get()).get(key)
     if message is None:
