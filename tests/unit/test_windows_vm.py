@@ -1,3 +1,4 @@
+import io
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
+import maintenance
 import windows_vm
 
 LABEL = "swayshell.component=windows-vm"
@@ -24,12 +26,18 @@ def every_argv():
     return [windows_vm.pull_argv(), windows_vm.run_argv("es"), windows_vm.run_argv("en"),
             windows_vm.start_argv(), windows_vm.stop_argv(), windows_vm.rm_argv(),
             windows_vm.volume_create_argv(), windows_vm.volume_rm_argv(),
-            windows_vm.secret_create_argv(), windows_vm.secret_rm_argv()]
+            windows_vm.secret_create_argv(), windows_vm.secret_rm_argv(),
+            windows_vm.secret_show_argv(), windows_vm.image_exists_argv(), windows_vm.viewer_argv({})]
+
+
+# Prefijo con el que run y start sobreviven al cierre del terminal flotante.
+SCOPE = ["/usr/bin/systemd-run", "--user", "--scope", "--collect", "--quiet", "--"]
 
 
 class ArgvTests(unittest.TestCase):
     def test_run_argv_is_exact(self):
         self.assertEqual(windows_vm.run_argv("es"), [
+            *SCOPE,
             "/usr/bin/podman", "run", "--detach",
             "--name", "swayshell-windows",
             "--label", LABEL,
@@ -58,7 +66,7 @@ class ArgvTests(unittest.TestCase):
     def test_other_argv_are_exact(self):
         podman = "/usr/bin/podman"
         self.assertEqual(windows_vm.pull_argv(), [podman, "pull", DIGEST])
-        self.assertEqual(windows_vm.start_argv(), [podman, "start", "swayshell-windows"])
+        self.assertEqual(windows_vm.start_argv(), [*SCOPE, podman, "start", "swayshell-windows"])
         self.assertEqual(windows_vm.stop_argv(),
                          [podman, "stop", "--time", "120", "swayshell-windows"])
         self.assertEqual(windows_vm.rm_argv(), [podman, "rm", "swayshell-windows"])
@@ -290,6 +298,189 @@ class RdpReadyTests(unittest.TestCase):
             unused.bind(("127.0.0.1", 0))
             port = unused.getsockname()[1]
         self.assertFalse(windows_vm.rdp_ready(port=port, timeout=1))
+
+
+class FakePodman:
+    """Recuerda lo creado y apunta cada orden que cambia algo."""
+
+    def __init__(self):
+        self.objects = {}
+        self.password = None
+        self.image = False
+        self.changes = []
+        self.argvs = []
+        self.fail = ""
+        self.labels = {"swayshell.component": "windows-vm"}
+
+    def __call__(self, argv, **kwargs):
+        self.argvs.append(argv)
+        code, stdout = 0, ""
+        if argv[:len(SCOPE)] == SCOPE:
+            argv = argv[len(SCOPE):]
+        kind, action = argv[1], argv[2]
+        if argv[0] != windows_vm.PODMAN:
+            self.changes.append("viewer")
+        elif action == "exists":
+            found = self.image if kind == "image" else kind in self.objects
+            code = 0 if found else 1
+        elif action == "inspect" and "--showsecret" in argv:
+            stdout = f"{self.password}\n"
+        elif action == "inspect":
+            data = {"Labels": self.objects[kind]}
+            stdout = json.dumps([{"Config": data} if kind == "container" else
+                                 {"Spec": data} if kind == "secret" else data])
+        else:
+            step = f"{kind} {action}" if action == "create" else kind
+            self.changes.append(step)
+            if step == self.fail:
+                code = 125
+            elif step == "secret create":
+                self.password = kwargs["input"]
+                self.objects["secret"] = self.labels
+            elif step == "volume create":
+                self.objects["volume"] = self.labels
+            elif step == "pull":
+                self.image = True
+            elif step == "run":
+                self.objects["container"] = self.labels
+        return subprocess.CompletedProcess(argv, code, stdout=stdout, stderr="")
+
+
+class FlowTests(unittest.TestCase):
+    CREATE = ["secret create", "volume create", "pull", "run", "viewer"]
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        for patcher in (patch.dict(os.environ, {"XDG_STATE_HOME": directory.name}),
+                        patch.object(windows_vm, "reason", return_value=""),
+                        patch.object(windows_vm, "preflight", return_value=([], [])),
+                        patch("sys.stdin.isatty", return_value=True)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.podman = FakePodman()
+
+    def install(self, answer="s", ensure=lambda: 0, language="es"):
+        with patch("builtins.input", return_value=answer) as prompt, \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
+            result = windows_vm.install(ensure=ensure, language=language, runner=self.podman)
+        self.prompts = prompt.call_count
+        return result, output.getvalue()
+
+    def stop(self):
+        with patch("sys.stdout", new_callable=io.StringIO):
+            return windows_vm.stop(runner=self.podman)
+
+    def test_cancelling_creates_nothing(self):
+        result, output = self.install("n")
+        self.assertIsNone(result)
+        self.assertIn(DIGEST, output)
+        self.assertEqual(self.podman.changes, [])
+        self.assertIsNone(windows_vm.read_state())
+
+    def test_install_shows_the_password_once_and_never_in_an_argv(self):
+        result, output = self.install()
+        self.assertEqual(result, 0)
+        self.assertEqual(self.podman.changes, self.CREATE)
+        self.assertGreaterEqual(len(self.podman.password), 20)
+        self.assertEqual(output.count(self.podman.password), 1)
+        self.assertNotIn(self.podman.password, str(self.podman.argvs))
+        self.assertNotIn(self.podman.password, windows_vm.state_path().read_text())
+        self.assertTrue(windows_vm.read_state()["complete"])
+
+        self.podman.changes.clear()
+        result, output = self.install()
+        self.assertEqual((result, self.prompts), (0, 0))
+        self.assertEqual(self.podman.changes, ["start", "viewer"])
+        self.assertNotIn(self.podman.password, output)
+
+    def test_run_and_start_live_in_their_own_scope(self):
+        self.assertEqual(self.install()[0], 0)
+        self.assertEqual(self.install()[0], 0)
+        for action in ("run", "start"):
+            with self.subTest(action=action):
+                argv = next(argv for argv in self.podman.argvs if action in argv)
+                self.assertEqual(argv[:len(SCOPE) + 2], [*SCOPE, "/usr/bin/podman", action])
+                self.assertNotIn(self.podman.password, str(argv))
+
+    def test_a_failed_step_leaves_state_and_repeating_continues(self):
+        for index, step in enumerate(self.CREATE[:-1]):
+            with self.subTest(step=step):
+                self.podman = FakePodman()
+                windows_vm.state_path().unlink(missing_ok=True)
+                self.podman.fail = step
+                result, output = self.install()
+                self.assertEqual(result, 125)
+                self.assertNotIn("viewer", self.podman.changes)
+                self.assertNotIn("complete", windows_vm.read_state())
+                if self.podman.password:
+                    self.assertNotIn(self.podman.password, output)
+
+                self.podman.fail = ""
+                self.podman.changes.clear()
+                result, output = self.install()
+                self.assertEqual(result, 0)
+                self.assertEqual(self.podman.changes, self.CREATE[index:])
+                self.assertEqual(output.count(self.podman.password), 1)
+
+    def test_nothing_is_created_when_a_check_fails(self):
+        for kind in ("container", "volume", "secret"):
+            with self.subTest(foreign=kind):
+                self.podman = FakePodman()
+                self.podman.objects[kind] = {}
+                self.assertEqual(self.install()[0], 1)
+                self.assertEqual((self.podman.changes, self.prompts), ([], 0))
+        self.podman = FakePodman()
+        blocked = ([("startmenu.windows_vm_port_busy", {"port": 1})], [])
+        with patch.object(windows_vm, "preflight", return_value=blocked):
+            self.assertEqual(self.install()[0], 1)
+        self.assertIsNone(self.install(ensure=lambda: None)[0])
+        with patch.object(windows_vm, "reason", return_value="startmenu.windows_vm_kvm"):
+            self.assertEqual(self.install(ensure=lambda: self.fail("packages"))[0], 1)
+        self.assertEqual(self.podman.changes, [])
+        self.assertIsNone(windows_vm.read_state())
+
+    def test_stop_only_touches_the_own_container(self):
+        self.assertEqual(self.stop(), 0)
+        self.assertEqual(self.podman.changes, [])
+        self.podman.objects["container"] = {}
+        self.assertEqual(self.stop(), 1)
+        self.assertEqual(self.podman.changes, [])
+        self.podman.objects["container"] = self.podman.labels
+        self.assertEqual(self.stop(), 0)
+        self.assertEqual(self.podman.argvs[-1], windows_vm.stop_argv())
+
+    def test_the_viewer_outlives_the_terminal(self):
+        argv = windows_vm.viewer_argv({"WAYLAND_DISPLAY": "wayland-1", "SECRET_TOKEN": "x"})
+        self.assertEqual(argv, [
+            "/usr/bin/systemd-run", "--user", "--collect", "--expand-environment=no",
+            "-p", "Type=exec", "-p", "ExitType=cgroup", "--setenv=WAYLAND_DISPLAY=wayland-1",
+            "--", "/usr/bin/xdg-open", "http://127.0.0.1:18006/",
+        ])
+
+
+class WiringTests(unittest.TestCase):
+    def test_maintenance_dispatches_with_the_interface_language(self):
+        with patch.object(windows_vm, "run", return_value=0) as run:
+            for action in windows_vm.ACTIONS:
+                self.assertEqual(maintenance.execute(action, "value"), 2)
+                with maintenance.using_language("en"):
+                    self.assertEqual(maintenance.execute(action, ""), 0)
+                self.assertEqual(run.call_args.args, (action,))
+                self.assertEqual(run.call_args.kwargs["language"], "en")
+        with patch("os.geteuid", return_value=0), patch.object(windows_vm, "run") as run:
+            for action in windows_vm.ACTIONS:
+                self.assertEqual(maintenance.main(["run-floating", "es", action, ""]), 1)
+            run.assert_not_called()
+
+    def test_actions_open_a_floating_terminal(self):
+        service = (ROOT / "shell/core/MaintenanceService.qml").read_text(encoding="utf-8")
+        terminal = (ROOT / "shell/core/ThemedTerminal.js").read_text(encoding="utf-8")
+        for action in windows_vm.ACTIONS:
+            with self.subTest(action=action):
+                self.assertIn(f'"{action}"', service.split("? \"run-floating\"")[0])
+                self.assertIn(f'"{action}": [', terminal)
+                self.assertIn(action, maintenance.FLOATING_TOOLS)
 
 
 if __name__ == "__main__":

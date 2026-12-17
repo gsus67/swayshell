@@ -557,10 +557,24 @@ Instalar usa los orígenes configurados y los helpers instalados.
 
 ### Máquina virtual de Windows (en preparación)
 
-Todavía no crea la máquina. Por ahora existen la base en
-`shell/modules/startmenu/windows_vm.py` y el componente de paquetes
-`windows-vm`, en Instalar → Compatibilidad (terminal flotante), con estos
-límites:
+Todavía no hay filas para crearla ni detenerla. La fila de Instalar →
+Compatibilidad solo instala el componente de paquetes `windows-vm`. Las
+acciones internas `windows-vm` y `stop-windows-vm` de
+`shell/modules/startmenu/windows_vm.py` solo se ejecutan en un terminal
+flotante:
+
+- **Crear** (`windows-vm`): comprueba KVM, instala los paquetes que falten,
+  revisa memoria, disco y puertos, muestra el origen y el tamaño de la descarga
+  (unos 7,9 GB) y pide confirmación. Después crea el secreto y el volumen,
+  descarga la imagen, arranca el contenedor, muestra una vez el usuario y la
+  contraseña y abre el visor web. Si se corta, repetirla continúa donde quedó.
+  La licencia de Windows corre por tu cuenta.
+  El contenedor se crea y se vuelve a arrancar dentro de un «scope» propio
+  (`systemd-run --user --scope`): cerrar el terminal flotante no lo apaga.
+- **Detener** (`stop-windows-vm`): `podman stop` con 120 s de margen para que
+  Windows se apague.
+
+Límites:
 
 - **Requisitos**: equipo x86_64 con lectura y escritura en `/dev/kvm`, al menos
   6 GiB de memoria y 40 GiB libres (avisa por debajo de 72 GiB).
