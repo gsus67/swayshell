@@ -13,6 +13,7 @@ vivo.
 | --- | --- |
 | Barra | Espacios de trabajo por pantalla (`workspaces`), reloj con calendario (`clock`) y reordenación de módulos con el ratón. |
 | Ajustes rápidos (`quicksettings`) | Wi-Fi, Bluetooth, luz nocturna, audio (salida, entrada y fuentes por aplicación hasta 150 %), brillo, batería y acciones de sesión, según el equipo y las herramientas disponibles. |
+| Bandeja del sistema (`tray`, desactivada por defecto) | Iconos de las aplicaciones en un panel desplegable, con sus acciones y menús. |
 | Menú de inicio (`startmenu`) | Búsqueda y lanzamiento de aplicaciones, Instalar y Eliminar, Actualizar swayshell, Apariencia con fondos de escritorio y bloqueo, Módulos, Sistema y Energía. |
 | Ajustes (`settings`) | Módulos y Zona horaria desde el engranaje de la barra. |
 | Controles individuales | Audio (`audio`, con secciones Salida, Entrada y Fuentes por aplicación hasta 150 %), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`), energía (`power`) y pantallas y teclado (`display`, desactivado por defecto). El panel de red muestra el tráfico y la conexión, incluye una pantalla completa de test de velocidad en vivo (latencia sin carga y con carga, rampa de tamaños con P90 y datos del servidor, contactando la red solo al pulsar el botón), permite elegir el DNS y configurar IPv4 en Wi-Fi y Cableado. También permite gestionar y compartir el hotspot por QR. |

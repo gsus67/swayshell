@@ -41,7 +41,7 @@ from swayshell.wallpapers import WallpaperError, lock_session, refresh_listener,
 TRANSACTION_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 # What the Eleven layout replaces, and the modules it turns on.
 ELEVEN_BAR_KEYS = ("position", "margin", "background", "groups", *SECTIONS)
-ELEVEN_ENABLED = ("tasks", "quicksettings")
+ELEVEN_ENABLED = ("tasks", "quicksettings", "tray")
 ELEVEN_COPY = "eleven-layout.json"
 
 
@@ -488,7 +488,7 @@ def layout_members(layout):
 def eleven_layout(raw, layout):
     """Return a copy of raw with the bar in the Eleven arrangement; layout holds the resolved islands."""
     members = layout_members(layout)
-    fixed = {"center": ("startmenu", "tasks"), "right": ("quicksettings", "clock")}
+    fixed = {"center": ("startmenu", "tasks"), "right": ("tray", "quicksettings", "clock")}
     placed = {key for ids in fixed.values() for key in ids}
     rest = [[key for key in group if key not in placed] for section in SECTIONS for group in layout[section]]
     result = {section: [] for section in SECTIONS}

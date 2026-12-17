@@ -130,7 +130,7 @@ class SettingsTests(unittest.TestCase):
         return {row["id"]: row["enabled"] for row in self.settings_data()["modules"]}
 
     def test_eleven_layout_places_the_bar_and_keeps_every_module(self):
-        special = {"startmenu", "tasks", "quicksettings", "clock"}
+        special = {"startmenu", "tasks", "tray", "quicksettings", "clock"}
         self.write_config({"version": 1, "bar": {"style": "gotas", "position": "left", "margin": 6, "height": 30,
                                                  "accent": "blue", "groups": [["cpu", "memory", "clock"]]},
                            "modules": {"gpu": {"enabled": False}}})
@@ -143,7 +143,7 @@ class SettingsTests(unittest.TestCase):
             "background": {"mode": "auto", "color": "auto"}})
         after = self.bar_layout()
         self.assertEqual(after["center"], [["startmenu"], ["tasks"]])
-        self.assertEqual(after["right"], [["quicksettings"], ["clock"]])
+        self.assertEqual(after["right"], [["tray"], ["quicksettings"], ["clock"]])
         self.assertEqual((after["center-left"], after["center-right"]), ([], []))
         rest = [[key for key in island if key not in special]
                 for islands in before.values() for island in islands]
@@ -153,7 +153,7 @@ class SettingsTests(unittest.TestCase):
             return sorted(key for islands in layout.values() for island in islands for key in island)
 
         self.assertEqual(members(after), members(before))
-        self.assertEqual(self.enabled_modules(), {**enabled, "tasks": True, "quicksettings": True})
+        self.assertEqual(self.enabled_modules(), {**enabled, "tasks": True, "quicksettings": True, "tray": True})
 
     def test_eleven_layout_undo_restores_the_previous_keys(self):
         cases = {
@@ -165,6 +165,7 @@ class SettingsTests(unittest.TestCase):
                                              "right": [], "groups": [["startmenu", "workspaces"]], "margin": 8},
                        "modules": {"cpu": {"enabled": True, "section": "left", "order": 3},
                                    "tasks": {"enabled": False}}},
+            "tray already on": {"version": 1, "modules": {"tray": {"enabled": True}}},
         }
         config = self.root / "config/swayshell/config.json"
         for name, original in cases.items():
