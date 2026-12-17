@@ -557,9 +557,9 @@ Instalar usa los orígenes configurados y los helpers instalados.
 
 ### Máquina virtual de Windows (en preparación)
 
-Todavía no hay filas para crearla ni detenerla. La fila de Instalar →
+Todavía no hay filas para crearla, abrirla ni detenerla. La fila de Instalar →
 Compatibilidad solo instala el componente de paquetes `windows-vm`. Las
-acciones internas `windows-vm` y `stop-windows-vm` de
+acciones internas `windows-vm`, `open-windows-vm` y `stop-windows-vm` de
 `shell/modules/startmenu/windows_vm.py` solo se ejecutan en un terminal
 flotante:
 
@@ -571,6 +571,16 @@ flotante:
   La licencia de Windows corre por tu cuenta.
   El contenedor se crea y se vuelve a arrancar dentro de un «scope» propio
   (`systemd-run --user --scope`): cerrar el terminal flotante no lo apaga.
+- **Abrir** (`open-windows-vm`): arranca el contenedor en su «scope» si está
+  parado, espera hasta dos minutos a que responda RDP y abre FreeRDP. Todas las
+  opciones, contraseña incluida, se entregan por `/args-from:stdin`; solo se
+  redirigen el portapapeles y la resolución. Si Windows sigue instalándose o el
+  cliente falla en los primeros segundos, abre el visor web y avisa con una
+  notificación. Cuando todo va bien, el terminal se cierra solo.
+- **Acceso directo**: al crear la máquina se añade
+  `swayshell-windows-vm.desktop` en `~/.local/share/applications` (o en
+  `XDG_DATA_HOME`), que ejecuta «Abrir». Un archivo ajeno con ese nombre no se
+  sobrescribe. Solo una ventana a la vez puede crear o abrir la máquina.
 - **Detener** (`stop-windows-vm`): `podman stop` con 120 s de margen para que
   Windows se apague.
 
