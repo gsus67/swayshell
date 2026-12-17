@@ -420,8 +420,8 @@ el modo efectivo de la barra.
 
 `bar.background.transparency` y `panels.background.transparency` guardan
 porcentajes independientes en `config.json`. Admiten un entero de 0 a 100
-o `"auto"`. En modo cristal, Auto equivale al 40 % y el máximo aplicado es
-80 %. En modo transparente, Auto equivale al 70 % y el fondo puede llegar al
+o `"auto"`. En modo cristal, Auto equivale al 40 % (16 % con el tema
+`crystalshell`) y el máximo aplicado es 80 %. En modo transparente, Auto equivale al 70 % y el fondo puede llegar al
 100 % de transparencia. El modo sólido conserva los fondos opacos. El ajuste
 afecta a fondos de barra, paneles, tarjetas y botones. El texto, los iconos
 y los bordes conservan su opacidad. En los paneles de brillo, Bluetooth,

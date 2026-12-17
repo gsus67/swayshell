@@ -358,6 +358,9 @@ ShellRoot {
             {"mode": "transparent", "level": 25, "legacy": 1, "alpha": 0.75},
             {"mode": "glass", "legacy": 0, "alpha": 0.75},
             {"mode": "transparent", "legacy": 0.5, "alpha": 0.68},
+            {"mode": "glass", "level": "auto", "legacy": 0, "alpha": 0.84, "crystal": True},
+            {"mode": "glass", "level": 25, "legacy": 1, "alpha": 0.75, "crystal": True},
+            {"mode": "transparent", "level": "auto", "legacy": 0, "alpha": 0.72, "crystal": True},
         ]
         colors = {name: dict(zip(("r", "g", "b"), values))
                   for name, values in (("base", (0.1, 0.2, 0.3)), ("surface", (0.2, 0.3, 0.4)),
@@ -368,9 +371,9 @@ ShellRoot {
                 const vm = require('vm');
                 const {functions, expressions, alpha, colors, cases} = JSON.parse(fs.readFileSync(0, 'utf8'));
                 const Qt = {rgba: (r, g, b, a) => ({r, g, b, a})};
-                const results = cases.map(({mode, level, legacy}) => {
+                const results = cases.map(({mode, level, legacy, crystal = false}) => {
                     const ctx = vm.createContext({Qt, ...colors, effectivePanelBackgroundMode: mode,
-                                                  panelTransparency: level, panelOpacity: legacy});
+                                                  panelTransparency: level, panelOpacity: legacy, crystal});
                     vm.runInContext(functions, ctx);
                     ctx.panelAlpha = vm.runInContext(alpha, ctx);
                     return Object.values(expressions).map(expression => vm.runInContext(expression, ctx));
@@ -1291,7 +1294,7 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
         self.assertEqual((crystal["radius"], crystal["spacing"]), (14, 8))
         self.assertEqual((crystal["font"], crystal["iconFont"]), ("sans-serif", ""))
         self.assertEqual((crystal["barHeight"], crystal["barStyle"], crystal["barBackgroundMode"]),
-                         (30, "plano", "solid"))
+                         (30, "plano", "glass"))
         self.assertEqual(crystal["shape"], {
             "switch": "pill", "controlRadius": 10, "panelRadius": 16, "borderWidth": 1, "rowStyle": "card",
         })
@@ -1326,6 +1329,56 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
                 for background in ("base", "surface"):
                     with self.subTest(palette=label, color=key, background=background):
                         self.assertGreaterEqual(contrast(ink, palette[background]), 4.5)
+
+    @unittest.skipUnless(shutil.which("node"), "node requerido para evaluar el alfa de los fondos")
+    def test_crystalshell_glass_is_readable_over_white_and_black(self):
+        theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
+        limit = re.search(r"function transparencyLimit\(mode: string, panel: bool\): int (\{[^}]+\})", theme)
+        percent = re.search(r"(function transparencyPercent\([^}]+\})", theme)
+        self.assertIsNotNone(limit)
+        self.assertIsNotNone(percent)
+        functions = f"function transparencyLimit(mode, panel) {limit[1]}\n{percent[1]}"
+        result = subprocess.run(  # noqa: S603 - resolved node, fixed local expression evaluator
+            [shutil.which("node"), "-e", """
+                const vm = require('vm');
+                const functions = require('fs').readFileSync(0, 'utf8');
+                const percent = (crystal, ...args) => {
+                    const ctx = vm.createContext({crystal});
+                    vm.runInContext(functions, ctx);
+                    return ctx.transparencyPercent(...args);
+                };
+                console.log(JSON.stringify({
+                    bar: percent(true, 'glass', 'auto'), unset: percent(true, 'glass', undefined),
+                    panel: percent(true, 'glass', 'auto', 1, true), chosen: percent(true, 'glass', 40),
+                    others: [percent(false, 'glass', 'auto'), percent(false, 'glass', 'auto', 1, true)],
+                }));
+            """],
+            input=functions, text=True, capture_output=True, check=True,
+        )
+        levels = json.loads(result.stdout)
+        # Crystal lowers only the automatic value; an explicit one is kept.
+        self.assertEqual(levels, {"bar": 16, "unset": 16, "panel": 16, "chosen": 40, "others": [40, 20]})
+
+        def rgb(color):
+            return [int(color[index:index + 2], 16) / 255 for index in (1, 3, 5)]
+
+        def luminance(channels):
+            red, green, blue = (value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+                                for value in channels)
+            return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+        crystal = load_theme_strict("crystalshell")
+        alpha = 1 - levels["bar"] / 100
+        for index, (label, palette) in enumerate((("dark", crystal), ("light", crystal["light"]))):
+            inks = {key: palette[key] for key in ("text", "muted", "accent", "warning", "critical")}
+            inks.update({f"accent_{name}": pair[index] for name, pair in crystal["namedAccents"].items()})
+            # No blur: the desktop behind the glass can be anything between white and black.
+            for behind in (0, 1):
+                fill = luminance([alpha * channel + (1 - alpha) * behind for channel in rgb(palette["base"])])
+                for key, ink in inks.items():
+                    with self.subTest(palette=label, color=key, behind=behind):
+                        lighter, darker = sorted((luminance(rgb(ink)), fill), reverse=True)
+                        self.assertGreaterEqual((lighter + 0.05) / (darker + 0.05), 4.5)
 
     def test_crystalshell_bar_defaults_do_not_move_the_bar(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1374,9 +1427,12 @@ ShellRoot {
         onTriggered: {
             const report = {};
             Theme.barHeight = 30;
+            const menu = Qt.createComponent(WIDGET_URL).createObject(null,
+                {settings: {}, screen: null, services: {}});
             for (const name of ["retro-terminal", "cielo", "eleven", "crystalshell"]) {
                 Theme.themeName = name;
                 report[name] = {flags: [Theme.eleven, Theme.crystal],
+                    menu: [Qt.colorEqual(menu.contentColor, Theme.accent), menu.minimumWidth],
                     sizes: [Theme.barFontSize, Theme.barIconSlot, Theme.barIconCanvas, Theme.barIconInk,
                         Theme.barStatusSlot, Theme.workspaceSlot, Theme.workspaceMarkerSize]};
             }
@@ -1385,7 +1441,7 @@ ShellRoot {
         }
     }
 }
-""", encoding="utf-8")
+""".replace("WIDGET_URL", json.dumps((ROOT / "shell/modules/startmenu/Widget.qml").as_uri())), encoding="utf-8")
             env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
                    "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
                    "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
@@ -1402,9 +1458,13 @@ ShellRoot {
                                      for line in output.splitlines() if "CRYSTAL " in line))
             for name in ("retro-terminal", "cielo"):
                 self.assertEqual(report[name]["flags"], [False, False])
+                # Classic themes keep the start button without accent or minimum width.
+                self.assertEqual(report[name]["menu"], [False, 0])
             self.assertEqual(report["eleven"]["flags"], [True, False])
             self.assertEqual(report["crystalshell"]["flags"], [False, True])
             self.assertEqual(report["crystalshell"]["sizes"], report["cielo"]["sizes"])
+            self.assertEqual(report["eleven"]["menu"], [True, 44])
+            self.assertEqual(report["crystalshell"]["menu"], [True, 40])
 
     def test_bundled_theme_names_are_unique_and_translated(self):
         bundled = sorted(path.stem for path in (ROOT / "themes").glob("*.json"))

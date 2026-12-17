@@ -145,7 +145,8 @@ Singleton {
     }
 
     function transparencyPercent(mode, value, legacyOpacity = 1, panel = false) {
-        const defaultPercent = mode === "glass" ? (panel ? 20 : 40)
+        // Crystal keeps its glass thinner so that secondary text stays readable without blur.
+        const defaultPercent = mode === "glass" ? (crystal ? 16 : panel ? 20 : 40)
             : mode === "transparent" ? (panel ? 28 : 70) : 0;
         const requested = value === undefined ? 100 - (100 - defaultPercent) * legacyOpacity
             : value === "auto" ? defaultPercent : value;

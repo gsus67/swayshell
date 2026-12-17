@@ -591,6 +591,10 @@ ShellRoot {
         require(widget.showsStatus && icons.length === count, "iconos en la barra: " + label);
         require(Qt.colorEqual(widget.contentColor, Theme.clear), "icono genérico visible: " + label);
         const strip = icons[0].parent;
+        // Crystal sizes them like any compact bar icon; Eleven follows the control height.
+        const slot = Theme.crystal ? Theme.barIconCanvas : Math.max(12, Math.min(24, Theme.controlHeight - 8));
+        const ink = Theme.crystal ? Theme.barIconInk : Math.round(slot * 5 / 6);
+        require(icons.every(icon => icon.slotSize === slot && icon.inkSize === ink), "tamaño: " + label);
         for (let i = 1; i < icons.length; i++) {
             const before = icons[i - 1];
             require(vertical ? icons[i].x === before.x && icons[i].y > before.y
@@ -753,9 +757,20 @@ ShellRoot {
             requireStrip(1, false);
             require(statusIcons()[0].objectName === "statusNetwork" && statusIcons()[0].text === "N",
                 "icono de red por cable");
-            Theme.themeName = "retro-terminal";
+            Theme.themeName = "crystalshell";
             phase++;
         } else if (phase === 4) {
+            // Crystal shares the bar status icons; its panel keeps the classic layout.
+            requireStrip(1, false);
+            require(!find(panel.item, "elevenTiles").visible, "rejilla de Eleven en Crystal");
+            bar.item.vertical = true;
+            phase++;
+        } else if (phase === 5) {
+            requireStrip(1, true);
+            bar.item.vertical = false;
+            Theme.themeName = "retro-terminal";
+            phase++;
+        } else if (phase === 6) {
             requireClassic();
             return true;
         }

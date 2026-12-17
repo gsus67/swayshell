@@ -4,7 +4,7 @@ import qs.core
 import qs.ui
 import "../../core/HardwareModel.js" as Hardware
 
-// Eleven's single bar button: network, volume and battery, each only when present.
+// The single bar button of Eleven and Crystal: network, volume and battery, each only when present.
 Grid {
     id: strip
 
@@ -19,7 +19,10 @@ Grid {
     // Counted from the glyphs: visibility is effective and would depend on this count.
     readonly property int count: [statusNetwork.text, statusVolume.text, statusBattery.text]
         .filter(glyph => glyph !== "").length
-    readonly property int iconSize: Math.max(12, Math.min(24, Theme.controlHeight - 8))
+    // Crystal uses the sizes of the other compact bar icons.
+    readonly property int iconSize: Theme.crystal ? Theme.barIconCanvas
+        : Math.max(12, Math.min(24, Theme.controlHeight - 8))
+    readonly property int iconInk: Theme.crystal ? Theme.barIconInk : Math.round(iconSize * 5 / 6)
     readonly property string summary: {
         const parts = [];
         if (statusNetwork.text !== "")
@@ -41,7 +44,7 @@ Grid {
         color: Theme.barForeground
         monochrome: true
         slotSize: strip.iconSize
-        inkSize: Math.round(strip.iconSize * 5 / 6)
+        inkSize: strip.iconInk
     }
 
     StatusGlyph {
