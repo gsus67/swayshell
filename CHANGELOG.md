@@ -17,13 +17,20 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   disposición.
 - **Fondo nuevo** `crystalshell-1.png`, abstracto y original.
 
+- **Máquina virtual de Windows en Inicio**: la fila pasa de Compatibilidad a
+  **Instalar → Herramientas**. Instala la máquina y después la abre; con algo que
+  quitar aparecen **Detener** y **Reparar**, y se quita desde **Eliminar →
+  Herramientas**. Sin `/dev/kvm` la fila explica el motivo. Al desinstalar
+  swayshell se avisa de que la máquina y sus datos se conservan; no se ejecuta
+  Podman.
+
 - **Notificaciones y calendario en `crystalshell`**: el panel del reloj muestra
   el calendario y, debajo, el historial de avisos con **No molestar**, cada uno
   en su tarjeta. «No molestar» silencia también en este tema, con los mismos
   límites que en Eleven: historial de 50 solo en memoria y los avisos críticos
   siempre visibles. Eleven y los demás temas no cambian.
 
-- **Máquina virtual de Windows: quitar y reparar** (reparar todavía sin fila).
+- **Máquina virtual de Windows: quitar y reparar**.
   «Reparar» recrea el contenedor con la imagen fijada y los mismos datos.
   «Quitar» borra contenedor, imagen, acceso directo y certificado guardado; el
   disco y la contraseña solo con una segunda confirmación, que por defecto es
@@ -61,14 +68,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   visor web y avisa con una notificación. No sobrescribe un acceso directo
   ajeno.
 
-- **Máquina virtual de Windows (crear y detener, todavía sin fila en Inicio)**:
+- **Máquina virtual de Windows (crear y detener)**:
   acciones en terminal flotante que comprueban el equipo, piden confirmación
   antes de descargar, muestran una vez el usuario y la contraseña y abren el
   visor local. Repetir la acción continúa una instalación cortada; detener da
   120 s a Windows para apagarse. La máquina arranca en un «scope» propio de
   systemd, así que sigue encendida al cerrar el terminal.
 
-- **Máquina virtual de Windows (base, todavía sin interfaz)**: módulo con los
+- **Máquina virtual de Windows (base)**: módulo con los
   comandos de Podman sin root, puertos solo en `127.0.0.1`, comprobaciones de
   KVM, memoria, disco y puertos, y verificación de la etiqueta propia antes de
   tocar un contenedor, volumen o secreto.
@@ -77,11 +84,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   de la barra, con sombra y borde neutro, se abren junto al control que los
   llama y, si caben, dejan 8 px con los bordes de la pantalla.
 
-- **Máquina virtual de Windows (solo paquetes)**: fila en Inicio → Instalar →
-  Compatibilidad que instala Podman, FreeRDP y `xdg-utils` desde los
-  repositorios oficiales de Fedora o Arch, tras confirmar en un terminal
-  flotante. Si ya están disponibles, lo indica y no pide `sudo`. Quitar →
-  Compatibilidad desinstala solo FreeRDP. Todavía no crea la máquina.
+- **Máquina virtual de Windows (paquetes)**: fila en Inicio → Herramientas que
+  instala Podman, FreeRDP y `xdg-utils` desde los repositorios oficiales de
+  Fedora o Arch, tras confirmar en un terminal flotante. Si ya están
+  disponibles, lo indica y no pide `sudo`.
 
 - **Barra de cristal en `crystalshell`**: cristal automático al 16 % (barra y
   paneles), botón de Inicio con el color de acento y un solo botón de ajustes

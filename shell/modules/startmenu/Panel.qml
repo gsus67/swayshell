@@ -233,7 +233,12 @@ FocusScope {
         tools: [
             Object.assign(localsendEntry("localsend"), {description: I18n.t("startmenu.localsend_menu_note")}),
             bitwardenEntry("bitwarden"),
-            rustdeskEntry("rustdesk")
+            rustdeskEntry("rustdesk"),
+            ...(nativeInstaller || maintenanceData.windows_vm || removals.windows_vm ? [windowsVmRow()] : []),
+            ...(removals.windows_vm ? [
+                item("stop-windows-vm", "startmenu.stop_windows_vm", "windows-vm", "Windows VM Podman"),
+                item("repair-windows-vm", "startmenu.repair_windows_vm", "windows-vm", "Windows VM Podman")
+            ] : [])
         ],
         "install-gaming": installGames,
         ai: Object.keys(maintenanceData.ai ?? {}).filter(id => maintenanceData.ai[id] !== "startmenu.ai_installer_required"
@@ -243,9 +248,6 @@ FocusScope {
                 appItem("run-exe", "startmenu.game_run_exe", [],
                     ["application-x-executable"], "exe msi GE-Proton", "run-exe"),
                 {description: I18n.t("startmenu.game_run_exe_description")})] : []),
-            ...(nativeInstaller || maintenanceData.windows_vm ? [Object.assign(
-                appItem("windows-vm", "startmenu.windows_vm", [], ["computer"], "Windows VM RDP Podman", "package"),
-                {description: I18n.t("startmenu.windows_vm_description")})] : []),
             Object.assign(item("proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE Flathub Steam"),
                 {description: I18n.t("startmenu.game_proton_ge_description")})
         ],
@@ -260,7 +262,7 @@ FocusScope {
             item("remove-gaming", "startmenu.gaming", "gamepad", "Gaming Games", true),
             item("remove-compatibility", "startmenu.compatibility", "run-exe", "Compatibility", true),
             item("remove-ai", "startmenu.ai", "robot", "AI", true),
-            ...(removals.localsend || removals.bitwarden || removals.rustdesk ? [item("remove-tools", "startmenu.tools", "tools", "Tools Herramientas", true)] : []),
+            ...(removals.localsend || removals.bitwarden || removals.rustdesk || removals.windows_vm ? [item("remove-tools", "startmenu.tools", "tools", "Tools Herramientas", true)] : []),
             ...(removals.mise ? [item("remove-development", "startmenu.development", "setup", "Development", true)] : []),
             item("remove-modules", "settings.modules", "module-toggle", "Modules", true)
         ],
@@ -293,9 +295,6 @@ FocusScope {
             ] : []),
             ...(removals.umu_launcher ? [
                 item("remove-umu-launcher", "startmenu.game_umu_launcher", "umu-launcher", "umu-launcher")
-            ] : []),
-            ...(removals.windows_vm ? [
-                item("remove-windows-vm", "startmenu.remove_windows_vm", "package", "Windows VM Podman")
             ] : [])
         ]),
         "remove-ai": removalEntries([...(removals.ai ?? []).map(aiEntry), ...aiManualRemovals()]),
@@ -313,7 +312,10 @@ FocusScope {
             ] : []),
             ...(removals.rustdesk ? [
                 Object.assign(rustdeskEntry("remove-rustdesk"), {removalAction: "remove-rustdesk"})
-            ] : [])
+            ] : []),
+            ...(removals.windows_vm ? [catalogEntry("tools",
+                item("remove-windows-vm", "startmenu.remove_windows_vm", "windows-vm", "Windows VM Podman"),
+                "windows_vm")] : [])
         ]),
         "remove-modules": removalPicker("remove-modules", removals.modules, "module-toggle"),
         apps: [
@@ -649,6 +651,19 @@ FocusScope {
                 "localsend.desktop", "localsend_app.desktop"],
             [maintenanceData.localsend?.id ?? "", maintenanceData.localsend?.icon ?? "", webIcon("localsend")],
             "LocalSend Share Transfer LAN Flatpak"), "localsend");
+    }
+
+    function windowsVmEntry(id: string): var {
+        return catalogEntry("tools", appItem(id, "startmenu.windows_vm", ["swayshell-windows-vm.desktop"],
+            ["computer"], "Windows VM RDP Podman", "windows-vm"), "windows_vm");
+    }
+
+    // Installs (or resumes an install) until our launcher exists; then it opens the machine.
+    function windowsVmRow(): var {
+        const entry = windowsVmEntry("windows-vm");
+        return Object.assign(entry, catalogLauncher(entry)
+            ? {catalogAction: "open", detail: I18n.t("taskbar.open")}
+            : {description: I18n.t("startmenu.windows_vm_description")});
     }
 
     function removalEntries(entries: var): var {
@@ -1045,8 +1060,7 @@ FocusScope {
             "startmenu.fastfetch_missing": "fastfetch",
             "startmenu.fzf_missing": "fzf",
             "startmenu.web_browser_missing": "chromium",
-            "startmenu.firmware_missing": "fwupd",
-            "startmenu.windows_vm_missing": "windows-vm"
+            "startmenu.firmware_missing": "fwupd"
         })[reason] ?? "";
     }
 
@@ -1055,8 +1069,7 @@ FocusScope {
         const name = ({
             "startmenu.flatpak_missing": "Flatpak", "startmenu.messaging_missing": "Flatpak",
             "startmenu.fastfetch_missing": "fastfetch", "startmenu.fzf_missing": "fzf",
-            "startmenu.web_browser_missing": "Chromium", "startmenu.firmware_missing": "fwupd",
-            "startmenu.windows_vm_missing": "Podman + FreeRDP"
+            "startmenu.web_browser_missing": "Chromium", "startmenu.firmware_missing": "fwupd"
         })[reason];
         return entry.reason || (name ? I18n.t(!((entry.page ?? page) in removalParents) && installableComponent(reason)
             ? "startmenu.missing_install"
@@ -1113,6 +1126,10 @@ FocusScope {
             if (!maintenanceData.lutris) return "startmenu.lutris_missing";
             return maintenanceData.foot ? "" : "startmenu.foot_missing";
         }
+        // A missing /dev/kvm explains itself before the generic terminal checks.
+        if ((entry.id === "windows-vm" || entry.id === "repair-windows-vm")
+                && !maintenance.loading && maintenanceData.windows_vm_reason)
+            return maintenanceData.windows_vm_reason;
         const actionReason = Requirements.actionReason(entry.id,
             {loading: maintenance.loading, launching: maintenance.launching,
                 foot: maintenanceData.foot, terminal: maintenanceData.terminal});
@@ -1120,12 +1137,6 @@ FocusScope {
             return actionReason;
         if (entry.id === "install-mise")
             return maintenanceReason(entry, level);
-        if (entry.id === "windows-vm") {
-            if (maintenance.loading) return "startmenu.maintenance_loading";
-            if (maintenance.launching) return "settings.working";
-            if (!maintenanceData.windows_vm) return "startmenu.windows_vm_missing";
-            return maintenanceData.foot ? "" : "startmenu.foot_missing";
-        }
         if (["install", "install-gaming", "install-messaging", "ai", "compatibility", "gaming"].includes(level))
             return "";
         if (entry.id === "thispc" || entry.id === "task-manager") {
@@ -1325,9 +1336,6 @@ FocusScope {
             maintenance.run(entry.id, "");
         } else if (entry.id === "ssh-server") {
             maintenance.run("ssh-server", "");
-        } else if (entry.id === "windows-vm") {
-            // Ya instalado: el helper lo dice en el terminal.
-            maintenance.run("install-component", "windows-vm");
         } else if (level in defaultPages) {
             loadDefaults(level, entry.desktopId);
         } else if (level === "energy") {
