@@ -655,6 +655,51 @@ las operaciones de actualización del sistema y de Mesa. El proyecto también
 publica `mise.run` para instalaciones manuales.
 [Guía de instalación de mise](https://mise.jdx.dev/installing-mise.html#dnf).
 
+Debajo de mise hay una fila por herramienta:
+
+| Fila | Paquetes Fedora | Paquetes Arch |
+| --- | --- | --- |
+| Git | `git` | `git` |
+| Herramientas de compilación | `gcc`, `make` | `gcc`, `make` |
+| Python 3 y pip | `python3`, `python3-pip` | `python`, `python-pip` |
+| Node.js | `nodejs` | `nodejs` |
+| Neovim | `neovim` | `neovim` |
+| ripgrep | `ripgrep` | `ripgrep` |
+| jq | `jq` | `jq` |
+| GitHub CLI | `gh` | `github-cli` |
+
+Podman no tiene fila propia: el menú ya lo instala con los componentes que lo
+necesitan.
+
+### Instalar → Creación y streaming
+
+| Fila | Paquete Fedora | Paquete Arch |
+| --- | --- | --- |
+| OBS Studio | `obs-studio` | `obs-studio` |
+| Kdenlive | `kdenlive` | `kdenlive` |
+| Audacity | `audacity` | `audacity` |
+| GIMP | `gimp` | `gimp` |
+| Inkscape | `inkscape` | `inkscape` |
+| Krita | `krita` | `krita` |
+| Blender | `blender` | `blender` |
+| HandBrake | Flatpak `fr.handbrake.ghb` de Flathub | `handbrake` |
+| FFmpeg | `ffmpeg-free` | `ffmpeg` |
+
+Con la aplicación ya instalada, la fila la abre.
+
+### Instalar y quitar herramientas
+
+Cada fila abre un terminal flotante, muestra el origen y el comando y pide
+confirmación. `sudo` pide la contraseña en ese terminal; swayshell no la lee.
+Solo se usan los repositorios oficiales; la excepción es HandBrake en Fedora,
+que no lo distribuye y llega desde Flathub.
+
+swayshell anota lo que instala en `installed-tools.json`, en su directorio de
+estado. **Eliminar → Desarrollo** y **Eliminar → Creación y streaming** ofrecen
+solo eso: lo que ya estaba instalado no aparece y, si el registro falta o está
+dañado, no se quita nada. Las dependencias sin uso se retiran solo si llegaron
+con esa instalación. Si otro paquete depende de la herramienta, no se quita.
+
 ### Instalar → AI
 
 Las entradas disponibles abren el terminal flotante y preguntan «¿Instalar
