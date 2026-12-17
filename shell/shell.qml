@@ -20,6 +20,7 @@ ShellRoot {
     })
     property string loadedRevision: ""
     property string startMenuPosition: "button"
+    property var dock: ({enabled: false, position: "bottom", autohide: false})
     Binding { target: I18n; property: "language"; value: root.runtime.lang }
     readonly property var services: ({clock: minuteClock, workspaces: workspaceService, windows: windowService,
                                       taskbar: taskbarLoader.item, tray: trayLoader.item,
@@ -192,7 +193,7 @@ ShellRoot {
 
     Loader {
         id: taskbarLoader
-        active: root.runtime.modules.tasks !== undefined
+        active: root.runtime.modules.tasks !== undefined || root.dock.enabled
         sourceComponent: TaskbarService { grouping: root.runtime.bar.taskbarGrouping ?? "combined" }
     }
 
@@ -241,6 +242,8 @@ ShellRoot {
                 Theme.panelBackgroundMode = candidate.panels.background.mode;
                 Theme.panelTransparency = candidate.panels.background.transparency;
                 root.startMenuPosition = candidate.panels.startMenuPosition ?? "button";
+                if (JSON.stringify(candidate.dock) !== JSON.stringify(root.dock))
+                    root.dock = candidate.dock;
                 Theme.panelMode = candidate.bar.panelMode;
                 Theme.accentChoice = candidate.bar.accent;
                 const nextLayout = Resolved.layoutState(candidate);
@@ -368,6 +371,7 @@ ShellRoot {
             panelHost.close();
             firewallWindow.close();
             polkitAgent.dismiss();
+            for (const window of dockWindows.instances) window.closeMenu();
         }
     }
 
@@ -493,6 +497,18 @@ ShellRoot {
                 onDragStarted: panelHost.close()
             }
 
+        }
+    }
+
+    Variants {
+        id: dockWindows
+        model: root.dock.enabled ? Quickshell.screens : []
+
+        DockWindow {
+            required property var modelData
+            screen: modelData
+            taskbar: taskbarLoader.item
+            position: root.dock.position
         }
     }
 
