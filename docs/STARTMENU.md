@@ -199,6 +199,10 @@ Eleven y la barra de tareas.
   predeterminado) o centrarlo en la pantalla desde la que se abre con el botón
   o con la tecla Super. Con el estilo Eleven, la opción junto al botón deja el
   menú centrado junto a la barra, no alineado con el botón.
+- **Dock**: en **Barra**, **Activar dock** lo enciende o apaga, **Posición
+  dock** elige el borde (arriba, derecha, abajo o izquierda) y **Ocultar dock
+  automáticamente** lo esconde mientras no se usa. Se guardan en `dock.enabled`,
+  `dock.position` y `dock.autohide`.
 - **Fondos** configura las imágenes y los colores del escritorio y del bloqueo.
 - **Disposición Eleven** reorganiza la barra y activa la barra de tareas, los
   ajustes rápidos y la bandeja del sistema, previa confirmación. **Deshacer disposición Eleven** aparece

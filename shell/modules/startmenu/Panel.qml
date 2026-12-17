@@ -229,7 +229,7 @@ FocusScope {
         "appearance-fonts": "appearance", "taskbar-grouping": "appearance-bar", style: "appearance-bar", bgmode: "appearance-bar",
         "panel-bgmode": "appearance-panels", "panel-mode": "appearance-panels",
         themes: "appearance-theme", accents: "appearance-theme",
-        "shell-font": "appearance-fonts", "bar-position": "appearance-bar", "menu-position": "appearance-bar"
+        "shell-font": "appearance-fonts", "bar-position": "appearance-bar", "menu-position": "appearance-bar", "dock-position": "appearance-bar"
     })
     readonly property var fontFamilies: Icons.families.filter(family => family !== "auto" && Resolved.fontName(family))
     readonly property var backgroundModes: ["auto", "transparent", "glass", "solid"]
@@ -243,7 +243,8 @@ FocusScope {
         "shell-font": {key: "font", icon: "font", options: fontOptions(Theme.configuredFont, fontFamilies)},
         "taskbar-grouping": {key: "taskbarGrouping", icon: "application", options: ["combined", "independent"]},
         "bar-position": {key: "position", icon: "bar-style", options: Resolved.barPositions()},
-        "menu-position": {key: "panels.startMenuPosition", icon: "apps", options: ["button", "center"]}
+        "menu-position": {key: "panels.startMenuPosition", icon: "apps", options: ["button", "center"]},
+        "dock-position": {key: "dock.position", icon: "bar-style", options: Resolved.barPositions()}
     })
     readonly property var optionPages: Object.keys(choices).reduce((all, id) => {
         all[id] = choices[id].options.map(value => ({
@@ -468,7 +469,10 @@ FocusScope {
             item("style", "startmenu.bar_style", "bar-style", "Bar style flat pills", true),
             item("bgmode", "startmenu.background_mode", "background-mode", "Bar transparency glass solid", true),
             item("bar-position", "startmenu.bar_position", "bar-style", "Bar position", true),
-            item("menu-position", "startmenu.menu_position", "apps", "Start menu position", true)
+            item("menu-position", "startmenu.menu_position", "apps", "Start menu position", true),
+            dockSwitch("enabled", "Dock enable"),
+            item("dock-position", "startmenu.dock_position", "bar-style", "Dock position", true),
+            dockSwitch("autohide", "Dock auto-hide")
         ],
         "appearance-panels": [
             item("panel-bgmode", "startmenu.panel_background_mode", "background-mode", "Panel transparency glass solid", true),
@@ -938,7 +942,13 @@ FocusScope {
             "shell-font": Theme.configuredFont || "auto",
             "taskbar-grouping": bar?.taskbarGrouping ?? "combined",
             "bar-position": bar?.position ?? "top",
-            "menu-position": configuration.data?.panels?.startMenuPosition ?? "button"})[level] ?? "";
+            "menu-position": configuration.data?.panels?.startMenuPosition ?? "button",
+            "dock-position": configuration.data?.dock?.position ?? "bottom"})[level] ?? "";
+    }
+
+    function dockSwitch(key: string, aliases: string): var {
+        return Object.assign(item("dock-" + key, "startmenu.dock_" + key, "bar-style", aliases),
+            {dockKey: "dock." + key, switchOn: configuration.data?.dock?.[key] === true});
     }
 
     function fontOptions(configured: string, families: var): var {
@@ -1275,7 +1285,10 @@ FocusScope {
         if ((entry.id === "crystal-layout" || entry.id === "crystal-layout-undo")
                 && configuration.data?.elevenLayoutUndo)
             return "startmenu.crystal_layout_blocked";
-        if (level in choices || layoutEntry)
+        // A dock switch inverts the saved value, so it waits for a current snapshot.
+        if (entry.dockKey && (!configuration.data || configuration.busy || configuration.failed))
+            return configuration.busy || !configuration.failed ? "settings.working" : "settings.load_failed";
+        if (level in choices || layoutEntry || entry.dockKey)
             return !appearance ? "startmenu.appearance_unavailable" : appearance.running ? "settings.working" : "";
         if (level in defaultPages)
             return defaultsRunner.running ? "settings.working" : "";
@@ -1398,6 +1411,8 @@ FocusScope {
             armedLayout = "crystal";
         } else if (entry.id === "crystal-layout-undo") {
             appearance.saveCrystalLayout("undo");
+        } else if (entry.dockKey) {
+            appearance.save(entry.dockKey, String(!entry.switchOn));
         } else if (entry.tool) {
             maintenance.run(entry.toolAction, entry.tool);
         } else if (level in removalParents) {
@@ -1993,9 +2008,35 @@ FocusScope {
             clip: true
             spacing: panel.rowSpacing
             boundsBehavior: Flickable.StopAtBounds
-            model: panel.visibleEntries
+            property var rows: []
+            model: rows
 
             ScrollBar.vertical: ThemedScrollBar { id: menuScrollBar }
+
+            // New data rebuilds the rows and resets the index: the selected row stays selected
+            // unless the page or the search changed.
+            property string rowsKey: ""
+            function refreshRows(): void {
+                const previous = rows[currentIndex];
+                const key = panel.page + "\n" + Search.searchKey(search.text);
+                const sameList = key === rowsKey;
+                rowsKey = key;
+                rows = panel.visibleEntries;
+                if (!previous || !sameList)
+                    return;
+                const index = rows.findIndex(entry => entry.id === previous.id && entry.page === previous.page);
+                if (index >= 0) {
+                    currentIndex = index;
+                    positionViewAtIndex(index, ListView.Contain);
+                }
+            }
+
+            Component.onCompleted: refreshRows()
+
+            Connections {
+                target: panel
+                function onVisibleEntriesChanged(): void { menuList.refreshRows(); }
+            }
 
             onModelChanged: {
                 if (panel.filtering || currentIndex < 0 || currentIndex >= panel.visibleEntries.length)
@@ -2059,8 +2100,9 @@ FocusScope {
                     contextLabel: entry.parentLabel || entry.mode
                         || (!entry.current && !entry.displayOnly ? entry.description ?? "" : "")
                     unavailable: !entry.displayOnly && !!reason && reason !== "startmenu.ai_installed"
-                    switchVisible: !!entry.cacheFolder || typeof entry.module?.enabled === "boolean"
-                    switchChecked: entry.cacheFolder?.marked ?? (entry.module ? configuration.checked(entry.module) : false)
+                    switchVisible: !!entry.cacheFolder || !!entry.dockKey || typeof entry.module?.enabled === "boolean"
+                    switchChecked: entry.cacheFolder?.marked ?? entry.switchOn
+                        ?? (entry.module ? configuration.checked(entry.module) : false)
                     icon: entry.glyph ?? Icons.glyph(entry.icon ?? "")
                     iconSource: entry.appIcon || entry.iconName
                         ? apps.appIcon(entry.desktopIds ?? [], [entry.iconName ?? "", ...(entry.iconNames ?? [])],
