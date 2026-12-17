@@ -104,12 +104,13 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
             ])
 
     @unittest.skipUnless(QS, "quickshell requerido")
-    def test_eleven_tiles_and_bar_status(self):
-        for minimal in (True, False):
-            with self.subTest(minimal=minimal):
-                template = QML_ELEVEN.replace("MINIMAL", json.dumps(minimal))
-                with self.run_panel(template, "QUICK_SETTINGS_ELEVEN_PASSED", backlight_present=not minimal):
-                    pass
+    def test_eleven_and_crystal_tiles_and_bar_status(self):
+        for style in ("eleven", "crystalshell"):
+            for minimal in (True, False):
+                with self.subTest(style=style, minimal=minimal):
+                    template = QML_ELEVEN.replace("MINIMAL", json.dumps(minimal)).replace("STYLE", json.dumps(style))
+                    with self.run_panel(template, "QUICK_SETTINGS_ELEVEN_PASSED", backlight_present=not minimal):
+                        pass
 
     def test_gamma_probe_uses_real_ramps_and_releases_controls(self):
         probe = SimpleNamespace(**runpy.run_path(MODULE / "gamma_probe.py"))
@@ -435,6 +436,8 @@ import qs.core
 ShellRoot {
     id: root
     readonly property bool minimal: MINIMAL
+    readonly property string style: STYLE
+    readonly property bool crystal: style === "crystalshell"
     property bool hasNetwork: !minimal
     property bool hasWifi: !minimal
     property bool hasNightlight: !minimal
@@ -613,6 +616,8 @@ ShellRoot {
     function requireClassic() {
         require(find(panel.item, "bluetooth").visible, "interruptor clásico oculto");
         require(!find(panel.item, "elevenTiles").visible, "rejilla visible en tema clásico");
+        require(["volumeCard", "brightnessCard"].every(name => find(panel.item, name).border.width === 0
+            && find(panel.item, name).inset === 0), "tarjetas en tema clásico");
         require(!bar.item.showsStatus && statusIcons().length === 0, "tira en tema clásico");
         require(bar.item.implicitWidth === reference.implicitWidth, "ancho clásico del botón");
         require(bar.item.implicitHeight === reference.implicitHeight, "alto clásico del botón");
@@ -643,13 +648,24 @@ ShellRoot {
         };
         move("wifi", Qt.Key_Right, "bluetooth");
         move("bluetooth", Qt.Key_Left, "wifi");
-        move("nightlight", Qt.Key_Right, "sound");
-        move("bluetooth", Qt.Key_Down, "microphone");
-        move("microphone", Qt.Key_Up, "bluetooth");
-        move("nightlight", Qt.Key_Down, "dnd");
-        move("microphone", Qt.Key_Right, "dnd");
-        move("dnd", Qt.Key_Up, "nightlight");
-        move("sound", Qt.Key_Down, "sound");
+        if (crystal) {
+            move("bluetooth", Qt.Key_Right, "nightlight");
+            move("wifi", Qt.Key_Down, "nightlight");
+            move("nightlight", Qt.Key_Up, "wifi");
+            move("bluetooth", Qt.Key_Down, "sound");
+            move("sound", Qt.Key_Down, "dnd");
+            move("microphone", Qt.Key_Right, "dnd");
+            move("dnd", Qt.Key_Up, "sound");
+            move("microphone", Qt.Key_Down, "microphone");
+        } else {
+            move("nightlight", Qt.Key_Right, "sound");
+            move("bluetooth", Qt.Key_Down, "microphone");
+            move("microphone", Qt.Key_Up, "bluetooth");
+            move("nightlight", Qt.Key_Down, "dnd");
+            move("microphone", Qt.Key_Right, "dnd");
+            move("dnd", Qt.Key_Up, "nightlight");
+            move("sound", Qt.Key_Down, "sound");
+        }
         move("wifi", Qt.Key_Up, "wifi");
         move("wifi", Qt.Key_Left, "wifi");
         move("wifi", Qt.Key_Tab, "bluetooth");
@@ -739,13 +755,14 @@ ShellRoot {
                 phase++;
         } else if (phase === 1) {
             requireClassic();
-            Theme.themeName = "eleven";
+            Theme.themeName = style;
             phase++;
         } else if (phase === 2) {
             require(!bar.item.quickSettings.brightness.available, "brillo sin brightnessctl");
             require(find(panel.item, "elevenTiles").visible, "rejilla oculta");
-            require(!find(panel.item, "bluetooth").visible, "interruptor clásico en Eleven");
+            require(!find(panel.item, "bluetooth").visible, "interruptor clásico con mosaicos");
             require(JSON.stringify(shownTiles()) === '["bluetooth"]', "mosaicos: " + shownTiles());
+            require(tile("bluetooth").x === 0 && tile("bluetooth").y === 0, "hueco de un mosaico ausente");
             require(!bar.item.showsStatus && statusIcons().length === 0, "tira sin estados");
             require(Qt.colorEqual(bar.item.contentColor, Theme.barForeground), "falta el icono genérico");
             require(bar.item.implicitWidth === reference.implicitWidth, "ancho del icono genérico");
@@ -757,12 +774,13 @@ ShellRoot {
             requireStrip(1, false);
             require(statusIcons()[0].objectName === "statusNetwork" && statusIcons()[0].text === "N",
                 "icono de red por cable");
-            Theme.themeName = "crystalshell";
+            // Switch live to the other tiled theme.
+            Theme.themeName = crystal ? "eleven" : "crystalshell";
             phase++;
         } else if (phase === 4) {
-            // Crystal shares the bar status icons; its panel keeps the classic layout.
             requireStrip(1, false);
-            require(!find(panel.item, "elevenTiles").visible, "rejilla de Eleven en Crystal");
+            const grid = find(panel.item, "elevenTiles");
+            require(grid.visible && grid.columns === (Theme.crystal ? 2 : 3), "columnas: " + grid.columns);
             bar.item.vertical = true;
             phase++;
         } else if (phase === 5) {
@@ -783,24 +801,45 @@ ShellRoot {
                 phase++;
         } else if (phase === 1) {
             requireClassic();
-            Theme.themeName = "eleven";
+            Theme.themeName = style;
             phase++;
         } else if (phase === 2) {
             const grid = find(panel.item, "elevenTiles");
             require(grid.visible && shownTiles().length === 6, "mosaicos: " + shownTiles());
             for (const name of ["wifi", "bluetooth", "nightlight"])
-                require(!find(panel.item, name).visible, "interruptor clásico en Eleven: " + name);
+                require(!find(panel.item, name).visible, "interruptor clásico con mosaicos: " + name);
             const [wifi, bt, night, sound, mic, quiet] = shownTiles().map(tile);
-            require(wifi.y === bt.y && bt.y === night.y && sound.y === mic.y && sound.y > wifi.y, "filas");
-            require(wifi.x < bt.x && bt.x < night.x && sound.x === wifi.x && mic.x === bt.x, "columnas");
-            require(quiet.y === sound.y && quiet.x === night.x, "sitio de No molestar");
+            if (crystal) {
+                require(wifi.y === bt.y && night.y === sound.y && mic.y === quiet.y
+                    && night.y > wifi.y && mic.y > night.y, "filas");
+                require(wifi.x < bt.x && night.x === wifi.x && mic.x === wifi.x
+                    && sound.x === bt.x && quiet.x === bt.x, "columnas");
+            } else {
+                require(wifi.y === bt.y && bt.y === night.y && sound.y === mic.y && sound.y > wifi.y, "filas");
+                require(wifi.x < bt.x && bt.x < night.x && sound.x === wifi.x && mic.x === bt.x, "columnas");
+                require(quiet.y === sound.y && quiet.x === night.x, "sitio de No molestar");
+            }
+            const circle = item => find(item, "tileCircle");
+            require(find(wifi, "tileBackground").radius === (crystal ? Theme.controlRadius : 6), "radio");
+            if (crystal) {
+                require(circle(wifi).width === 32 && circle(wifi).height === 32 && circle(wifi).radius === 16,
+                    "círculo del icono");
+                require(!Qt.colorEqual(circle(wifi).color, circle(bt).color), "estado en el círculo");
+                require(Qt.colorEqual(find(wifi, "tileBackground").color, find(bt, "tileBackground").color),
+                    "mosaico activo relleno");
+            } else {
+                require(Qt.colorEqual(circle(wifi).color, Theme.clear), "círculo en Eleven");
+            }
+            for (const name of ["volumeCard", "brightnessCard"])
+                require(find(panel.item, name).border.width === (crystal ? 1 : 0), "tarjeta: " + name);
             require(!quiet.active && quiet.status === I18n.t("common.off"), "estado de No molestar");
             quiet.clicked();
             require(dnd.doNotDisturb && quiet.active && quiet.status === I18n.t("common.on"),
                 "No molestar sin activar");
             quiet.clicked();
             require(!dnd.doNotDisturb && !quiet.active, "No molestar sin apagar");
-            require(night.x + night.width <= grid.width && wifi.height >= 72, "tamaño de los mosaicos");
+            require([wifi, bt, night, sound, mic, quiet].every(item => item.x + item.width <= grid.width
+                && item.height >= (crystal ? 48 : 72)), "tamaño de los mosaicos");
             for (const name of ["volume", "volumeMute", "brightness", "output", "inputVolume", "inputMute",
                                 "input", "stream", "streamMute", "streamVolume", "battery"])
                 require(find(panel.item, name).visible, "control oculto: " + name);
@@ -850,6 +889,9 @@ ShellRoot {
         } else if (phase === 7) {
             requireStrip(1, false);
             require(!tile("sound").visible && !tile("microphone").visible, "mosaicos de audio sin audio");
+            // The remaining tiles close the gap: No molestar becomes the fourth one.
+            require(crystal ? tile("dnd").y === tile("nightlight").y && tile("dnd").x === tile("bluetooth").x
+                : tile("dnd").y > tile("wifi").y && tile("dnd").x === tile("wifi").x, "hueco sin audio");
             bar.item.vertical = true;
             phase++;
         } else if (phase === 8) {

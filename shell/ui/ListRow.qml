@@ -23,7 +23,9 @@ Item {
     property bool plainDetail: false
     property bool caption: !menuStyle && ((!unavailable && detail !== "") || detailIcon !== "")
     property color labelColor: caption ? Theme.muted : Theme.text
-    readonly property bool cardRow: Theme.rowStyle === "card" && !menuStyle && label !== ""
+    // A row that already sits on a card does not draw its own.
+    property bool bare: false
+    readonly property bool cardRow: Theme.rowStyle === "card" && !bare && !menuStyle && label !== ""
     opacity: unavailable ? Theme.disabledControlOpacity : 1
     implicitWidth: title.implicitWidth + subtitle.implicitWidth + leadingGlyph.implicitWidth + detailGlyph.implicitWidth + switchTrack.width + 3 * Theme.spacing
     implicitHeight: Math.max(title.implicitHeight, subtitle.implicitHeight, leadingGlyph.implicitHeight, detailGlyph.implicitHeight, switchTrack.height) + Theme.spacing
