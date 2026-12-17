@@ -18,6 +18,10 @@ class ClockPanelTests(unittest.TestCase):
         self.assertIn("active: Theme.eleven && !!calendar.services.notifications", panel)
         self.assertIn("visible: active", panel)
 
+    def test_week_numbers_are_an_opt_in_setting(self):
+        manifest = json.loads((MODULE / "module.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["settings"].get("show-week-numbers"), {"type": "bool", "default": False})
+
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_history_controls_and_classic_themes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -125,6 +129,88 @@ ShellRoot {
         keys.wait(100);
     }
 
+    function days() { return collect(panel.item, "calendarDay", []); }
+    function todays() {
+        const marked = [];
+        days().forEach((cell, index) => { if (cell.isToday) marked.push(index); });
+        return marked;
+    }
+    function weeks() {
+        return collect(panel.item, "calendarWeek", []).filter(item => item.visible).map(item => item.text).join();
+    }
+    function caption(name) { return part(name).text; }
+    function press(name, key) {
+        const button = part(name);
+        button.forceActiveFocus();
+        keys.keyClick(key);
+        keys.wait(100);
+        require(window.activeFocusItem === button, "foco perdido en " + name);
+    }
+    function verifyCalendar() {
+        const cells = days();
+        require(cells.length === 42, "celdas: " + cells.length);
+        require(cells[0].day.getMonth() === 10 && cells[0].day.getDate() === 30 && !cells[0].inMonth,
+            "primera celda");
+        require(cells[1].day.getMonth() === 11 && cells[1].day.getDate() === 1 && cells[1].inMonth,
+            "segunda celda");
+        require(todays().length === 1 && cells[todays()[0]].day.getDate() === 16, "hoy: " + todays());
+        const mark = find(cells[todays()[0]], "todayMark");
+        require(mark.visible && Qt.colorEqual(mark.color, Theme.accent), "círculo de hoy");
+        require(caption("calendarDate") === "miércoles 16 de diciembre de 2026", caption("calendarDate"));
+        require(caption("calendarMonth") === "diciembre 2026", caption("calendarMonth"));
+        require(caption("calendarWeekday") === I18n.locale.dayName(1, Locale.ShortFormat),
+            "semana desde el lunes");
+
+        const height = panel.item.implicitHeight;
+        const width = panel.item.implicitWidth;
+        press("calendarNext", Qt.Key_Space);
+        require(caption("calendarMonth") === "enero 2027", caption("calendarMonth"));
+        require(days()[0].day.getDate() === 28, "primer día de enero: " + days()[0].day.getDate());
+        require(todays().length === 0, "hoy fuera de la rejilla");
+        require(panel.item.implicitHeight === height, "alto al cambiar de mes");
+        press("calendarPrevious", Qt.Key_Space);
+        press("calendarPrevious", Qt.Key_Return);
+        require(caption("calendarMonth") === "noviembre 2026", caption("calendarMonth"));
+        require(panel.item.implicitHeight === height, "alto en noviembre");
+        press("calendarToday", Qt.Key_Return);
+        require(caption("calendarMonth") === "diciembre 2026", caption("calendarMonth"));
+
+        require(weeks() === "", "semanas sin el ajuste: " + weeks());
+        panel.item.settings = {"show-week-numbers": true};
+        keys.wait(100);
+        require(weeks() === "49,50,51,52,53,1", "semanas de diciembre: " + weeks());
+        require(panel.item.implicitWidth === width && panel.item.implicitHeight === height,
+            "tamaño con semanas");
+        press("calendarNext", Qt.Key_Space);
+        require(weeks() === "53,1,2,3,4,5", "semanas de enero: " + weeks());
+        press("calendarToday", Qt.Key_Space);
+        panel.item.settings = {};
+        keys.wait(100);
+        require(weeks() === "", "semanas tras quitar el ajuste");
+
+        I18n.language = "en";
+        keys.wait(100);
+        require(caption("calendarDate") === "Wednesday December 16, 2026", caption("calendarDate"));
+        require(days()[0].day.getDay() === 1
+            && caption("calendarWeekday") === I18n.locale.dayName(1, Locale.ShortFormat), "lunes en inglés");
+        I18n.language = "es";
+
+        // The month was chosen by hand, so it stays while the day moves on.
+        show({clock: {date: new Date(2027, 0, 1, 0, 0)}});
+        require(todays().join() === "32", "cambio de día: " + todays());
+        show(root.alone);
+    }
+    function verifyClassic() {
+        const height = panel.item.implicitHeight;
+        panel.item.settings = {"show-week-numbers": true};
+        keys.wait(100);
+        require(panel.item.implicitWidth === 280 && panel.item.implicitHeight === height,
+            Theme.themeName + " con semanas: " + panel.item.implicitHeight);
+        require(part("classicCalendar").visible && days().length === 0, "calendario de " + Theme.themeName);
+        panel.item.settings = {};
+        keys.wait(100);
+    }
+
     TestCase { id: keys; when: false }
 
     QtObject {
@@ -165,6 +251,10 @@ ShellRoot {
         require(bar.item.icon === "", "icono de silencio en tema clásico");
         center.doNotDisturb = false;
         center.clearHistory();
+        verifyClassic();
+        Theme.themeName = "cielo";
+        keys.wait(100);
+        verifyClassic();
 
         Theme.themeName = "eleven";
         keys.wait(100);
@@ -172,6 +262,8 @@ ShellRoot {
         // Eleven has its own font, so its calendar is not as tall as the classic one.
         show(root.alone);
         const calendarHeight = panel.item.implicitHeight;
+        require(!part("classicCalendar").visible, "calendario clásico en Eleven");
+        verifyCalendar();
         show(root.full);
         require(part("notificationsEmpty").visible && !part("notificationsList").visible, "estado vacío");
         require(!part("notificationsClear").interactive, "borrar todo sin avisos");
@@ -181,6 +273,8 @@ ShellRoot {
         require(list.visible && list.count === 3 && !part("notificationsEmpty").visible, "lista");
         add(20);
         require(list.height === Theme.notificationListMaxHeight, "alto máximo: " + list.height);
+        // 768 px screen - 48 px bar - 12 px gap - 8 px of inner margin.
+        require(panel.item.implicitHeight <= 700, "alto con historial: " + panel.item.implicitHeight);
 
         const dnd = part("notificationsDnd");
         dnd.forceActiveFocus();

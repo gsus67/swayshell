@@ -42,7 +42,16 @@ Item {
             }
         }
 
+        Loader {
+            objectName: "elevenCalendar"
+            width: parent.width
+            active: Theme.eleven
+            visible: active
+            sourceComponent: ElevenCalendar { panel: calendar }
+        }
+
         Item {
+            visible: !Theme.eleven
             width: parent.width
             height: previous.implicitHeight
 
@@ -79,6 +88,8 @@ Item {
         Grid {
             id: grid
 
+            objectName: "classicCalendar"
+            visible: !Theme.eleven
             width: parent.width
             columns: 7
             rowSpacing: 2
@@ -120,6 +131,7 @@ Item {
         }
 
         ListRow {
+            visible: !Theme.eleven
             width: parent.width
             label: I18n.t("clock.today")
             detail: calendar.today.toLocaleDateString(I18n.locale, I18n.t("clock.day_format"))

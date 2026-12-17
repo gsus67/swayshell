@@ -6,6 +6,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Calendario Eleven** (solo tema Eleven): el panel del reloj muestra la fecha
+  larga, botones **Hoy**, anterior y siguiente, la semana desde el lunes, seis
+  filas fijas y hoy en un círculo de acento. El ajuste `show-week-numbers` del
+  módulo `clock` (desactivado por defecto) añade los números de semana ISO 8601.
 - **No molestar e historial de notificaciones** (solo tema Eleven): el panel del
   reloj guarda en memoria hasta 50 avisos y permite quitarlos o borrarlos.
   «No molestar», también como mosaico en Ajustes rápidos, oculta los avisos no
