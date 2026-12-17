@@ -40,7 +40,7 @@ Singleton {
         "system-update": "⤒\uFE0E", "module-toggle": "⏼\uFE0E", "wallpaper": "🖼\uFE0E", "robot": "🤖",
         "firewall": "🔥\uFE0E", "vpn-active": "🔒\uFE0E", "vpn-inactive": "🔓\uFE0E",
         "profile-power-saver": "▽", "profile-balanced": "◇", "profile-performance": "△",
-        "terminal": ">_", "text-editor": "✎", "video": "▶\uFE0E", "font": "Aa",
+        "windows-vm": "⧉\uFE0E", "terminal": ">_", "text-editor": "✎", "video": "▶\uFE0E", "font": "Aa",
         "notifications": "🔔\uFE0E", "notifications-off": "🔕\uFE0E"
     })
     // Nerd Fonts v3 (stable) codepoints, written as escapes so they stay auditable:
@@ -72,7 +72,7 @@ Singleton {
         "system-update": "\uF093", "module-toggle": "\uF204", "wallpaper": "\uF03E", "robot": "\uDB81\uDEA9",
         "firewall": "\uF06D", "vpn-active": "\uF023", "vpn-inactive": "\uF09C",
         "profile-power-saver": "\uF06C", "profile-balanced": "\uF24E", "profile-performance": "\uF0E7",
-        "terminal": "\uDB80\uDD8D", "text-editor": "\uF15C", "video": "\uF03D", "font": "\uF031",
+        "windows-vm": "\uDB80\uDF79", "terminal": "\uDB80\uDD8D", "text-editor": "\uF15C", "video": "\uF03D", "font": "\uF031",
         "notifications": "\uF0F3", "notifications-off": "\uF1F6"
     })
 

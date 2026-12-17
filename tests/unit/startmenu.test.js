@@ -30,6 +30,10 @@ assert.equal(Requirements.actionReason("bitwarden", ready), "");
 assert.equal(Requirements.actionReason("bitwarden", {...ready, foot: false}), "startmenu.foot_missing");
 assert.equal(Requirements.actionReason("rustdesk", ready), "");
 assert.equal(Requirements.actionReason("remove-rustdesk", {...ready, foot: false}), "startmenu.foot_missing");
+for (const action of ["windows-vm", "stop-windows-vm", "repair-windows-vm", "remove-windows-vm"]) {
+    assert.equal(Requirements.actionReason(action, ready), "", action);
+    assert.equal(Requirements.actionReason(action, {...ready, foot: false}), "startmenu.foot_missing", action);
+}
 assert.equal(Requirements.actionReason("task-manager", ready), null);
 assert.equal(Requirements.actionReason("ssh-server", Object.assign({}, ready, {terminal: false})),
     "startmenu.terminal_missing");
@@ -120,6 +124,10 @@ const rustdesk = {id: "rustdesk", label: "RustDesk", app: "tools:rustdesk", laun
 const corsair = {id: "corsair-hub", label: "Corsair Hub", app: "gaming:corsair-hub", launchIds: ["web-corsair.desktop"]};
 for (const entry of [steam, signal, rustdesk, corsair]) assert.equal(stateOf(entry), "installed", entry.app);
 assert.equal(stateOf({...steam, launchIds: ["nope.desktop"]}), "missing");
+// Leftover Windows VM state without a launcher still offers install, which resumes and reuses the data.
+const windowsVm = {id: "windows-vm", app: "tools:windows_vm", launchIds: ["swayshell-windows-vm.desktop"]};
+assert.equal(stateOf(windowsVm, {removals: {windows_vm: true}, launcher: () => null}), "missing");
+assert.equal(stateOf(windowsVm, {removals: {windows_vm: true}, launcher: () => true}), "installed");
 assert.equal(stateOf(steam, {launcher: () => null, removals: {gaming: ["steam"]}}), "present");
 // Loading only matters when no launcher can decide: an installed launcher wins and the row is activable at once.
 assert.equal(stateOf({...steam, launchIds: ["nope.desktop"]}, {loading: true}), "loading");
