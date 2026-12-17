@@ -560,11 +560,17 @@ terminal flotante muestra el comando y pide confirmación antes de ejecutarlo.
 El terminal vuelve a verificar la selección antes de ejecutar. El submenú
 Instalar usa los orígenes configurados y los helpers instalados.
 
-### Máquina virtual de Windows (en preparación)
+### Máquina virtual de Windows
 
-Todavía no hay filas para crearla, abrirla, detenerla ni repararla. La fila de
-Instalar → Compatibilidad solo instala el componente de paquetes `windows-vm`.
-Las acciones internas `windows-vm`, `open-windows-vm`, `stop-windows-vm`,
+Está en **Instalar → Herramientas → Máquina virtual de Windows**. Antes de
+crearla, esa fila la instala; con el acceso directo creado, muestra **Abrir**.
+Cuando hay algo que quitar, el mismo submenú ofrece además **Detener** y
+**Reparar**, y **Eliminar → Herramientas** ofrece quitarla. Sin x86_64 o sin
+acceso a `/dev/kvm`, las filas de crear y reparar explican el motivo. En la
+búsqueda, una instalación cortada o con los datos conservados vuelve a ofrecer
+instalar, que continúa donde quedó.
+
+Las acciones `windows-vm`, `open-windows-vm`, `stop-windows-vm`,
 `repair-windows-vm` y `remove-windows-vm` de
 `shell/modules/startmenu/windows_vm.py` solo se ejecutan en un terminal
 flotante:
@@ -591,7 +597,7 @@ flotante:
   Windows se apague. No actúa mientras otra ventana crea o abre la máquina.
 - **Reparar** (`repair-windows-vm`): tras confirmar, recrea el contenedor con la
   imagen fijada y el mismo volumen y secreto. Sirve también para actualizar.
-- **Quitar** (`remove-windows-vm`): Quitar → Compatibilidad. La primera
+- **Quitar** (`remove-windows-vm`): Eliminar → Herramientas. La primera
   confirmación borra contenedor, imagen y acceso directo, además del certificado
   que FreeRDP guardó para `127.0.0.1:13389`. La segunda, con «no» por defecto,
   borra el volumen y el secreto; si se conservan, se conserva también el estado.
@@ -607,6 +613,9 @@ Límites:
   `sdl-freerdp3`, `xfreerdp3`, `sdl-freerdp` o `xfreerdp` en `/usr/bin`.
 - **Paquetes al quitar**: Podman, FreeRDP y `xdg-utils` no se desinstalan
   porque pueden usarlos otras aplicaciones.
+- **Al desinstalar swayshell**: `scripts/install.sh --uninstall` no ejecuta
+  Podman; si existe el estado, avisa de que la máquina y sus datos se conservan.
+  Conviene quitarla antes.
 - **Privilegios y red**: Podman sin root, red en modo usuario, sin capacidades
   adicionales. El visor web (`127.0.0.1:18006`) y RDP (`127.0.0.1:13389`) solo
   escuchan en el equipo local; el visor pide contraseña.

@@ -688,6 +688,14 @@ in_sway() {
 }
 
 if $uninstall; then
+    # Only a notice: uninstalling never runs Podman, so the virtual machine and its data stay.
+    case ${XDG_STATE_HOME:-} in
+        /*) state_home=$XDG_STATE_HOME ;;
+        *) state_home=$HOME/.local/state ;;
+    esac
+    if exists "$state_home/swayshell/windows-vm.json"; then
+        message install.windows_vm_kept >&2
+    fi
     # The active config may have changed since installation.
     sway_configs=("$sway_config")
     if [[ ! $legacy_sway_config -ef $sway_config && $legacy_sway_config != "$sway_config" ]]; then

@@ -770,6 +770,16 @@ flotante en las distribuciones compatibles. La terminal muestra el
 comando de los repositorios oficiales y pide confirmación antes de
 ejecutarlo.
 
+### Máquina virtual de Windows
+
+No es un módulo: son filas de Inicio para una herramienta bajo demanda, para
+programas de Windows que no funcionan con Wine. **Instalar → Herramientas →
+Máquina virtual de Windows** la crea con Podman sin root y FreeRDP; después la
+misma fila la abre, el submenú ofrece detenerla y repararla y **Eliminar →
+Herramientas** la quita. El disco y la contraseña solo se borran con una segunda
+confirmación. Requiere x86_64 y `/dev/kvm`; la licencia de Windows corre por tu
+cuenta. Detalles y límites en [STARTMENU.md](STARTMENU.md#máquina-virtual-de-windows).
+
 ### Ajustes rápidos (opcional)
 
 Activa `quicksettings` con `bin/swayshellctl enable quicksettings`. El icono

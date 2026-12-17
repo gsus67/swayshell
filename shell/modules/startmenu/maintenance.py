@@ -588,6 +588,7 @@ def capabilities(*, include_removals=False):
         "flatpak": available(FLATPAK),
         "umu": component_available("umu"),
         "windows_vm": component_available("windows-vm"),
+        "windows_vm_reason": windows_vm.reason(),
         "exe_handler": exe_handler.registered(),
         "lutris": available(LUTRIS),
         "thunar": available(THUNAR),

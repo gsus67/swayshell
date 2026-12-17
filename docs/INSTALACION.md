@@ -336,3 +336,8 @@ recupera los bytes originales. Para aplicar la restauración en una sesión
 abierta, ejecuta `swaymsg reload`. La desinstalación también quita los enlaces
 a este repositorio y conserva `config.json`, los módulos del usuario, el
 estado y las copias de seguridad.
+
+La máquina virtual de Windows no se toca: el instalador no ejecuta Podman, así
+que su contenedor, sus datos y su contraseña siguen ahí. Si hay algo que quitar,
+la desinstalación lo avisa. Conviene quitarla antes desde
+**Inicio → Eliminar → Herramientas**.
