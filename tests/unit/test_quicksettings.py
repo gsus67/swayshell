@@ -443,7 +443,7 @@ ShellRoot {
     property var calls: []
     property int phase: 0
     readonly property var services: ({network: network, bluetooth: bluetooth, nightlight: nightlight,
-        audio: audio, battery: battery, power: power})
+        audio: audio, battery: battery, power: power, notifications: minimal ? null : dnd})
 
     function record(call) { calls = calls.concat([call]); }
     function find(item, name) {
@@ -462,6 +462,12 @@ ShellRoot {
     }
 
     TestCase { id: keys; when: false }
+
+    QtObject {
+        id: dnd
+        property bool doNotDisturb: false
+        onDoNotDisturbChanged: root.record("dnd")
+    }
 
     QtObject {
         id: network
@@ -570,7 +576,8 @@ ShellRoot {
 
     function tile(name) { return find(panel.item, "eleven-" + name); }
     function shownTiles() {
-        return ["wifi", "bluetooth", "nightlight", "sound", "microphone"].filter(name => tile(name).visible);
+        return ["wifi", "bluetooth", "nightlight", "sound", "microphone", "dnd"]
+            .filter(name => tile(name).visible);
     }
     function top(item) { return item.mapToItem(panel.item, 0, 0).y; }
     function statusIcons() {
@@ -635,7 +642,9 @@ ShellRoot {
         move("nightlight", Qt.Key_Right, "sound");
         move("bluetooth", Qt.Key_Down, "microphone");
         move("microphone", Qt.Key_Up, "bluetooth");
-        move("nightlight", Qt.Key_Down, "microphone");
+        move("nightlight", Qt.Key_Down, "dnd");
+        move("microphone", Qt.Key_Right, "dnd");
+        move("dnd", Qt.Key_Up, "nightlight");
         move("sound", Qt.Key_Down, "sound");
         move("wifi", Qt.Key_Up, "wifi");
         move("wifi", Qt.Key_Left, "wifi");
@@ -755,12 +764,19 @@ ShellRoot {
             phase++;
         } else if (phase === 2) {
             const grid = find(panel.item, "elevenTiles");
-            require(grid.visible && shownTiles().length === 5, "mosaicos: " + shownTiles());
+            require(grid.visible && shownTiles().length === 6, "mosaicos: " + shownTiles());
             for (const name of ["wifi", "bluetooth", "nightlight"])
                 require(!find(panel.item, name).visible, "interruptor clásico en Eleven: " + name);
-            const [wifi, bt, night, sound, mic] = shownTiles().map(tile);
+            const [wifi, bt, night, sound, mic, quiet] = shownTiles().map(tile);
             require(wifi.y === bt.y && bt.y === night.y && sound.y === mic.y && sound.y > wifi.y, "filas");
             require(wifi.x < bt.x && bt.x < night.x && sound.x === wifi.x && mic.x === bt.x, "columnas");
+            require(quiet.y === sound.y && quiet.x === night.x, "sitio de No molestar");
+            require(!quiet.active && quiet.status === I18n.t("common.off"), "estado de No molestar");
+            quiet.clicked();
+            require(dnd.doNotDisturb && quiet.active && quiet.status === I18n.t("common.on"),
+                "No molestar sin activar");
+            quiet.clicked();
+            require(!dnd.doNotDisturb && !quiet.active, "No molestar sin apagar");
             require(night.x + night.width <= grid.width && wifi.height >= 72, "tamaño de los mosaicos");
             for (const name of ["volume", "volumeMute", "brightness", "output", "inputVolume", "inputMute",
                                 "input", "stream", "streamMute", "streamVolume", "battery"])

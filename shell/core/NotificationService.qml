@@ -8,9 +8,48 @@ Scope {
 
     readonly property var notifications: server.trackedNotifications.values
     readonly property int maximumVisible: 5
+    property bool doNotDisturb: false
+    // Only Eleven offers a control to turn it off, so other themes are never muted.
+    readonly property bool silenced: doNotDisturb && Theme.eleven
+    readonly property int maximumHistory: 50
+    // Memory only: nothing about past notifications reaches the disk.
+    readonly property ListModel history: ListModel {}
 
     function isCritical(notification) {
         return notification.urgency === NotificationUrgency.Critical;
+    }
+
+    // Line breaks become spaces first: plainText drops them and would join words.
+    function historyText(value: var, limit: int): string {
+        return Theme.plainText(String(value || "").replace(/[\t\r\n\u2028\u2029]+/g, " "), limit);
+    }
+
+    // Plain copies only: the notification and its actions are gone once it closes.
+    function remember(notification: var): void {
+        if (!Theme.eleven || notification.transient)
+            return;
+        forget(notification.id);
+        history.insert(0, {
+            notificationId: notification.id,
+            app: historyText(notification.appName, 80),
+            summary: historyText(notification.summary, 160),
+            body: historyText(notification.body, 500),
+            icon: String(popups.iconSource(notification.appIcon || "")),
+            critical: isCritical(notification),
+            time: Date.now()
+        });
+        if (history.count > maximumHistory)
+            history.remove(maximumHistory, history.count - maximumHistory);
+    }
+
+    function forget(notificationId: int): void {
+        for (let index = history.count - 1; index >= 0; index--)
+            if (history.get(index).notificationId === notificationId)
+                history.remove(index);
+    }
+
+    function clearHistory(): void {
+        history.clear();
     }
 
     // Critical notifications always stay; the newest normal ones fill the remaining room.
@@ -37,6 +76,8 @@ Scope {
         bodyImagesSupported: false
         onNotification: notification => {
             notification.tracked = true;
+            // Called directly: callLater would merge simultaneous notifications into one.
+            service.remember(notification);
             Qt.callLater(service.enforceLimit);
         }
     }
@@ -59,10 +100,10 @@ Scope {
                 Connections {
                     target: lifetime.modelData
                     // Replacements reuse the same object; start a fresh lifetime.
-                    function onSummaryChanged() { lifetime.restartExpiry(); }
-                    function onBodyChanged() { lifetime.restartExpiry(); }
+                    function onSummaryChanged() { lifetime.restartExpiry(); service.remember(lifetime.modelData); }
+                    function onBodyChanged() { lifetime.restartExpiry(); service.remember(lifetime.modelData); }
                     function onExpireTimeoutChanged() { lifetime.restartExpiry(); }
-                    function onUrgencyChanged() { lifetime.restartExpiry(); }
+                    function onUrgencyChanged() { lifetime.restartExpiry(); service.remember(lifetime.modelData); }
                 }
                 function restartExpiry(): void {
                     if (!critical && modelData.expireTimeout !== 0)
@@ -72,7 +113,10 @@ Scope {
         }
     }
 
+    // Do not disturb filters the popups only: enforceLimit must keep seeing every notification.
     NotificationPopups {
+        id: popups
         notifications: service.visibleNotifications()
+            .filter(notification => !service.silenced || service.isCritical(notification))
     }
 }

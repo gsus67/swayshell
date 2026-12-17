@@ -131,6 +131,9 @@ funciones (ver [Tema `eleven`](TEMAS.md#barra-de-tareas-y-reloj)).
 Con Eleven, el reloj (`clock`) usa dos líneas en barras horizontales cuyos
 botones miden al menos 30 px. La segunda línea muestra la fecha numérica aunque
 `show-date` sea `false`; con `true`, el día de la semana y el mes abreviados.
+Además, su panel muestra sobre el calendario el historial de notificaciones y
+«No molestar», si el módulo `notifications` está activo (ver
+[Notificaciones](NOTIFICACIONES.md#no-molestar-e-historial-tema-eleven)).
 
 ## Posición y orden
 

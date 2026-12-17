@@ -30,6 +30,18 @@ Item {
         anchors.margins: Theme.spacing
         spacing: Theme.spacing
 
+        // Eleven only; hidden, the loader takes no room in the column of other themes.
+        Loader {
+            objectName: "notificationCenter"
+            width: parent.width
+            active: Theme.eleven && !!calendar.services.notifications
+            visible: active
+            sourceComponent: ElevenNotifications {
+                notifications: calendar.services.notifications
+                today: calendar.today
+            }
+        }
+
         Item {
             width: parent.width
             height: previous.implicitHeight

@@ -365,14 +365,16 @@ Paleta del tema (modo claro):
 
 Solo con Eleven, el panel de Ajustes rápidos cambia sus interruptores por
 mosaicos en tres columnas: **Wi-Fi**, **Bluetooth**, **Luz nocturna**,
-**Sonido** (silencia la salida y muestra el volumen) y **Micrófono** (lo
-silencia). Debajo quedan los deslizadores de volumen y brillo y, a
-continuación, las salidas, la entrada, las fuentes de audio, la batería y los
-avisos de siempre.
+**Sonido** (silencia la salida y muestra el volumen), **Micrófono** (lo
+silencia) y **No molestar** (ver
+[Notificaciones](NOTIFICACIONES.md#no-molestar-e-historial-tema-eleven)).
+Debajo quedan los deslizadores de volumen y brillo y, a continuación, las
+salidas, la entrada, las fuentes de audio, la batería y los avisos de siempre.
 
 Cada mosaico y control aparece solo si el equipo lo tiene: sin adaptador Wi-Fi
-no hay mosaico Wi-Fi, sin salida de audio no hay mosaico de sonido, y la luz
-nocturna requiere control gamma.
+no hay mosaico Wi-Fi, sin salida de audio no hay mosaico de sonido, la luz
+nocturna requiere control gamma y «No molestar» requiere el módulo de
+notificaciones.
 
 Con el teclado:
 
@@ -387,6 +389,15 @@ batería baja sin cargador se marca en rojo. Si no hay ninguno de los tres,
 muestra el icono genérico. Los módulos `network`, `audio` y `battery` siguen
 activos: si prefieres un solo botón, desactívalos con
 `swayshellctl disable <módulo>`.
+
+### Centro de notificaciones
+
+Solo con Eleven, el panel del reloj se ensancha y muestra sobre el calendario el
+historial de avisos, el interruptor **No molestar** y el botón para borrarlo
+todo. Mientras «No molestar» está activo, el reloj de la barra muestra una
+campana tachada. Sin el módulo de notificaciones, el panel contiene solo el
+calendario. Los límites y la privacidad del historial están en
+[Notificaciones](NOTIFICACIONES.md#no-molestar-e-historial-tema-eleven).
 
 ### Fondo `assets/wallpapers/eleven-horizon.png`
 
