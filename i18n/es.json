@@ -272,6 +272,7 @@
   "clock.previous_month": "Mes anterior",
   "clock.today": "Hoy",
   "clock.tooltip_format": "dddd d 'de' MMMM 'de' yyyy",
+  "clock.week_number": "Semana {number}",
   "command.output_limit": "límite de salida",
   "command.timeout": "tiempo límite",
   "common.cancel": "Cancelar",
