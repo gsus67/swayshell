@@ -94,7 +94,7 @@ class InstallerPackagesTests(unittest.TestCase):
         for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "curl", "ping", "wg", "firewall-cmd", "lspci", "fwupdmgr",
                      "powerprofilesctl", "brightnessctl", "pipewire", "wpctl", "pkexec", "udevadm", "swaylock",
                      "swayidle", "pgrep", "grim", "slurp", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
-                     "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open"):
+                     "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open", "podman"):
             self.stub(name)
 
         self.release_assets = self.home / "release-assets"
@@ -858,7 +858,7 @@ class InstallerPackagesTests(unittest.TestCase):
         for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "ping", "wg", "firewall-cmd", "lspci", "fwupdmgr",
                      "powerprofilesctl", "brightnessctl", "wpctl", "pkexec", "udevadm", "swaylock", "swayidle",
                      "pgrep", "grim", "slurp", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
-                     "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open"):
+                     "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open", "podman"):
             (self.bin / name).unlink()
         config = self.home / ".config/swayshell/config.json"
         config.parent.mkdir(parents=True)
@@ -866,6 +866,7 @@ class InstallerPackagesTests(unittest.TestCase):
         result = self.install("--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Missing optional packages:", result.stderr)
+        self.assertIn("- Podman. Needed for the Windows virtual machine", result.stderr)
         self.assertIn("- qrencode + wl-clipboard. Generates the hotspot QR code", result.stderr)
         listed = [line.removeprefix("  - ").partition(". ")[0] for line in result.stderr.splitlines()
                   if line.startswith("  - ")]
@@ -873,7 +874,7 @@ class InstallerPackagesTests(unittest.TestCase):
             "Nerd Font + Noto Sans Symbols 2", "Chromium", "flatpak", "btop", "bluez", "wlsunset/gammastep",
             "fastfetch", "fzf", "fuzzel", "Thunar + Papirus-Dark", "Mousepad", "imv", "mpv", "qrencode + wl-clipboard",
             "NetworkManager + iputils", "WireGuard", "firewalld", "pciutils", "fwupd", "power-profiles-daemon",
-            "brightnessctl", "WirePlumber", "polkit + udev", "swaylock + swayidle + procps-ng",
+            "Podman", "brightnessctl", "WirePlumber", "polkit + udev", "swaylock + swayidle + procps-ng",
             "grim + slurp", "util-linux + util-linux + util-linux + udisks2 + xdg-utils", "libnotify",
             "xdg-mime + gio (GLib) + gsettings (GLib) + desktop-file-utils",
         ])
