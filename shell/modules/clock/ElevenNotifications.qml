@@ -87,9 +87,34 @@ Column {
         id: list
         objectName: "notificationsList"
 
+        // The first entry on screen and where it was, while new ones are being placed above it.
+        property Item anchorEntry: null
+        property real anchorOffset: 0
+
         // Keeps the focused entry in view.
         function reveal(item) {
             contentY = Math.max(0, Math.min(item.y, Math.max(contentY, item.y + item.height - height)));
+        }
+
+        // At the top the newest entry shows up; further down the reading stays where it is.
+        function keepPlace() {
+            if (contentY <= 0 || anchorEntry)
+                return;
+            for (let index = 0; index < repeater.count; index++) {
+                const item = repeater.itemAt(index);
+                if (item.y + item.height > contentY) {
+                    anchorEntry = item;
+                    anchorOffset = item.y - contentY;
+                    return;
+                }
+            }
+        }
+
+        function restorePlace() {
+            if (!anchorEntry)
+                return;
+            contentY = Math.max(0, Math.min(anchorEntry.y - anchorOffset, contentHeight - height));
+            anchorEntry = null;
         }
 
         width: parent.width
@@ -101,13 +126,20 @@ Column {
 
         ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
 
+        Connections {
+            target: center.notifications.history
+            function onRowsAboutToBeInserted() { list.keepPlace(); }
+        }
+
         Column {
             id: entries
 
             width: list.width - scrollBar.gutterWidth
             spacing: Theme.spacing
+            onPositioningComplete: list.restorePlace()
 
             Repeater {
+                id: repeater
                 model: center.notifications.history
 
                 Rectangle {

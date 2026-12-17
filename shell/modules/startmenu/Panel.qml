@@ -1528,7 +1528,8 @@ FocusScope {
 
     function handleKey(event: var): bool {
         if (homeShown) {
-            if (event.key === Qt.Key_Up || event.key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier)) {
+            if (event.key === Qt.Key_Up || event.key === Qt.Key_Backtab
+                    || event.key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier)) {
                 homeView.item?.focusLast();
                 return true;
             }

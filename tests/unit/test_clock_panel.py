@@ -334,6 +334,17 @@ ShellRoot {
         // 768 px screen - 48 px bar - 12 px gap - 8 px of inner margin.
         require(panel.item.implicitHeight <= 700, "alto con historial: " + panel.item.implicitHeight);
         verifyLayout(crystal);
+        // Further down the list a new entry does not move what is being read.
+        const reading = entryOf(removers()[10]);
+        list.contentY = reading.y;
+        keys.wait(100);
+        const seen = reading.mapToItem(list, 0, 0).y;
+        add(1);
+        require(Math.abs(reading.mapToItem(list, 0, 0).y - seen) < 0.5, "un aviso nuevo mueve la lectura");
+        // At the top the newest one shows up.
+        list.contentY = 0;
+        add(1);
+        require(list.contentY === 0, "arriba del todo no se ve el aviso nuevo");
         verifyTabOrder();
         // A new entry pushes the focused one down: it keeps the keyboard and stays in view.
         const lowest = removers()[removers().length - 1];
