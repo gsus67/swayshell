@@ -15,7 +15,28 @@ la acción indicada por la aplicación y cierran el aviso.
 Se muestran como máximo cinco avisos visibles, incluidos los críticos; al llegar otro se descarta el no crítico más antiguo, y los críticos nunca se descartan por el límite (si hay más de cinco críticos se muestran todos y las no críticas se descartan).
 Se respeta `expireTimeout` (segundos en la API de Quickshell), con cinco segundos
 por defecto. El valor cero y la urgencia crítica impiden la caducidad automática.
-No hay historial, telemetría ni un modo «no molestar» nuevo.
+No hay telemetría. El historial y el modo «No molestar» solo existen con el
+tema Eleven.
+
+## No molestar e historial (tema Eleven)
+
+El panel del reloj muestra el historial encima del calendario, del aviso más
+reciente al más antiguo, con un botón para quitar cada uno y otro para borrarlos
+todos. **No molestar** se activa desde ese panel o desde su mosaico en Ajustes
+rápidos.
+
+- Con «No molestar» no se muestran los avisos no críticos, pero quedan en el
+  historial. Los críticos se muestran siempre. También se silencian los avisos
+  de fallo del propio shell.
+- Un aviso silenciado que no caduca solo (`expireTimeout` cero) aparece al
+  desactivar «No molestar», si sigue vivo. Al cambiar a otro tema los avisos
+  vuelven a mostrarse.
+- El historial guarda hasta 50 entradas, con la aplicación (80 caracteres), el
+  resumen (160) y el cuerpo (500) como texto plano. No conserva las acciones.
+- Los avisos marcados como transitorios no se guardan. Un aviso que sustituye a
+  otro ocupa una sola entrada.
+- El historial vive solo en memoria: no se escribe en disco y se pierde al
+  reiniciar el shell.
 
 Para comprobarlo en una sesión Wayland con swayshell activo:
 

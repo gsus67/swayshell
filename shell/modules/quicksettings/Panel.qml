@@ -106,6 +106,7 @@ Item {
                 // Service state, not child visibility: that one is effective and would never turn back on.
                 visible: Theme.eleven && !!(panel.controls.wifiReady || panel.bluetooth?.available
                     || panel.controls.nightlightReady
+                    || panel.services.notifications
                     || (panel.audio?.toggleMute && (panel.controls.volumeReady || panel.controls.inputReady)))
 
                 Keys.onPressed: event => {
@@ -182,6 +183,16 @@ Item {
                     status: I18n.t(active ? "common.on" : "quicksettings.muted")
                     glyph: panel.audio?.inputIcon || Icons.glyph("microphone")
                     onRequested: panel.audio.toggleMute(panel.audio.source)
+                }
+                ElevenQuickTile {
+                    objectName: "eleven-dnd"
+                    width: tiles.tileWidth
+                    visible: !!panel.services.notifications
+                    active: panel.services.notifications?.doNotDisturb === true
+                    text: I18n.t("notifications.dnd")
+                    status: I18n.t(active ? "common.on" : "common.off")
+                    glyph: Icons.glyph(active ? "notifications-off" : "notifications")
+                    onRequested: panel.services.notifications.doNotDisturb = !panel.services.notifications.doNotDisturb
                 }
             }
 
@@ -362,7 +373,7 @@ Item {
             }
 
             ListRow {
-                visible: !panel.controls.hasControls
+                visible: !panel.controls.hasControls && !(Theme.eleven && panel.services.notifications)
                 width: parent.width
                 label: I18n.t("quicksettings.unavailable")
             }

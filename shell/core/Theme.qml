@@ -170,7 +170,9 @@ Singleton {
     readonly property int labelFontSize: 11
     readonly property int glyphMeasureSize: 64
     readonly property int rowHeight: 28
-    readonly property int clockPanelWidth: 280
+    // Eleven's clock panel also holds the notification history.
+    readonly property int clockPanelWidth: eleven ? 340 : 280
+    readonly property int notificationListMaxHeight: 220
     readonly property int audioPanelWidth: 360
     readonly property int audioPanelMaxHeight: 540
     readonly property int powerPanelWidth: 360
