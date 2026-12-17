@@ -330,6 +330,7 @@ ACTIONS = {
     "remove-windows-vm": "startmenu.remove_windows_vm",
     windows_vm.INSTALL_ACTION: "startmenu.windows_vm",
     windows_vm.STOP_ACTION: "startmenu.stop_windows_vm",
+    windows_vm.OPEN_ACTION: "startmenu.open_windows_vm",
     "mount-at-boot": "startmenu.disks_enable",
     "unmount-at-boot": "startmenu.disks_disable",
     "repair-icons": "startmenu.disks_icons",
@@ -2905,6 +2906,9 @@ def main(arguments):
                 result = 1
             if action in {"task-manager", "system-information"}:
                 return result if result >= 0 else 128 - result
+            # Sin pausa al abrir: el terminal flotante taparía el escritorio o el visor.
+            if action == windows_vm.OPEN_ACTION and result == 0:
+                return 0
             return finish_terminal(result)
     return 2
 

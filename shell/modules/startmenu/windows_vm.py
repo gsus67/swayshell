@@ -8,7 +8,9 @@ y la contraseña vive en un secreto de Podman, nunca en un argv ni en el archivo
 de estado.
 """
 
+from contextlib import contextmanager
 from pathlib import Path
+import fcntl
 import json
 import os
 import platform
@@ -18,15 +20,27 @@ import socket
 import stat
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
-from swayshell.config import atomic_json, xdg_dir
-from swayshell.i18n import confirm, t
+from swayshell.config import atomic_json, configured_language, xdg_dir
+from swayshell.i18n import confirm, t, using_language
 
 PODMAN = "/usr/bin/podman"
 INSTALL_ACTION = "windows-vm"
 STOP_ACTION = "stop-windows-vm"
-ACTIONS = (INSTALL_ACTION, STOP_ACTION)
+OPEN_ACTION = "open-windows-vm"
+ACTIONS = (INSTALL_ACTION, STOP_ACTION, OPEN_ACTION)
+FOOT = "/usr/bin/foot"
+NOTIFY = "/usr/bin/notify-send"
+MAINTENANCE = Path(__file__).resolve().with_name("maintenance.py")
+DESKTOP_ID = "swayshell-windows-vm.desktop"
+DESKTOP_MARKER = b"[Desktop Entry]\nX-Swayshell-WindowsVm=true\n"
+# Cuánto se espera al RDP antes de pasar al visor, y cada cuánto se pregunta.
+RDP_WAIT_SECONDS = 120
+RDP_POLL_SECONDS = 2
+# Un cliente que falla antes de este margen no llegó a abrir el escritorio.
+RDP_SETTLE_SECONDS = 10
 # Arch añade el sufijo 3 a los clientes de FreeRDP; Fedora no.
 RDP_CLIENTS = ("/usr/bin/sdl-freerdp3", "/usr/bin/xfreerdp3",
                "/usr/bin/sdl-freerdp", "/usr/bin/xfreerdp")
@@ -147,6 +161,62 @@ def viewer_argv(environment):
     # Unidad propia que dura lo que dure el navegador: cerrar el terminal no lo cierra.
     return [SYSTEMD_RUN, "--user", "--collect", "--expand-environment=no", "-p", "Type=exec",
             "-p", "ExitType=cgroup", *session, "--", XDG_OPEN, VIEWER_URL]
+
+
+def rdp_client():
+    """Primer cliente de FreeRDP instalado, o None."""
+    return next((path for path in RDP_CLIENTS if os.access(path, os.X_OK)), None)
+
+
+def rdp_argv(client):
+    """Las opciones, contraseña incluida, llegan solo por la entrada estándar.
+
+    El «scope» mantiene la sesión abierta al cerrarse el terminal flotante.
+    """
+    return _scoped([client, "/args-from:stdin"])
+
+
+def rdp_input(password):
+    options = (f"/v:127.0.0.1:{RDP_PORT}", f"/u:{USERNAME}", f"/p:{password}", "/cert:tofu",
+               "+clipboard", "/dynamic-resolution")
+    return "".join(f"{option}\n" for option in options)
+
+
+def desktop_path():
+    from exe_thumbnail import user_path
+
+    return user_path("XDG_DATA_HOME", ".local/share") / "applications" / DESKTOP_ID
+
+
+def desktop_entry():
+    from exe_handler import desktop_value, exec_argument
+
+    names = {}
+    for language in LANGUAGES:
+        with using_language(language):
+            names[language] = desktop_value(t("startmenu.windows_vm"))
+    script = exec_argument(Path(__file__).resolve())
+    return DESKTOP_MARKER + (
+        f"Type=Application\nName={names['es']}\nName[en]={names['en']}\n"
+        f"Exec=/usr/bin/python3 -IB {script} open\n"
+        "Terminal=false\nIcon=computer\nCategories=System;\n"
+    ).encode("utf-8")
+
+
+def write_launcher():
+    """Crea o actualiza el acceso directo propio; uno ajeno se conserva."""
+    from exe_handler import managed_file, write_file
+
+    try:
+        path = desktop_path()
+        try:
+            replace = managed_file(path, DESKTOP_MARKER)
+        except FileExistsError:
+            print(t("startmenu.windows_vm_launcher_foreign", path=path))
+            return
+        write_file(path, desktop_entry(), 0o644, replace=replace)
+    except (OSError, ValueError):
+        print(t("startmenu.windows_vm_launcher_failed"))
 
 
 def reason(machine=None, kvm=KVM):
@@ -319,12 +389,21 @@ def _step(runner, argv, **options):
     return code
 
 
-def _show_password(runner):
+def _password(runner):
+    """(código, contraseña). Con código distinto de 0 el motivo ya se mostró."""
     result = runner(secret_show_argv(), check=False, capture_output=True, text=True, timeout=30)
     password = result.stdout.rstrip("\n") if not result.returncode else ""
-    if not password:
+    # Un salto de línea añadiría opciones a la entrada de FreeRDP.
+    if not password or not password.isprintable():
         print(t("startmenu.windows_vm_password_unavailable"))
-        return result.returncode or 1
+        return result.returncode or 1, ""
+    return 0, password
+
+
+def _show_password(runner):
+    code, password = _password(runner)
+    if code:
+        return code
     print(t("startmenu.windows_vm_credentials", user=USERNAME, password=password))
     return 0
 
@@ -338,6 +417,24 @@ def _open_viewer(runner):
         pass
 
 
+@contextmanager
+def _exclusive():
+    """Una sola ventana crea o abre la máquina a la vez; da False si hay otra."""
+    path = state_path().with_suffix(".lock")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(t("startmenu.windows_vm_busy"))
+            yield False
+        else:
+            yield True
+    finally:
+        os.close(descriptor)
+
+
 def install(*, ensure, language, runner=None):
     """Crea o continúa la instalación. Devuelve None si se cancela.
 
@@ -348,6 +445,11 @@ def install(*, ensure, language, runner=None):
     if key := reason():
         print(t(key))
         return 1
+    with _exclusive() as free:
+        return _install(ensure, language, runner) if free else 1
+
+
+def _install(ensure, language, runner):
     if (result := ensure()) != 0:
         return result
     if (found := _objects(runner)) is None:
@@ -385,8 +487,78 @@ def install(*, ensure, language, runner=None):
         if code := _show_password(runner):
             return code
         write_state(complete=True)
+    write_launcher()
     _open_viewer(runner)
     return 0
+
+
+def _wait_for_rdp():
+    print(t("startmenu.windows_vm_waiting"))
+    deadline = time.monotonic() + RDP_WAIT_SECONDS
+    while not rdp_ready():
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(RDP_POLL_SECONDS)
+    return True
+
+
+def _connect(client, password, popen):
+    """False si el cliente falla antes de abrir el escritorio."""
+    print(t("startmenu.windows_vm_connecting"))
+    # Sesión y salida propias: cerrar el terminal no corta el escritorio y el
+    # registro del cliente no llega a ningún archivo.
+    process = popen(rdp_argv(client), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, start_new_session=True, text=True)
+    try:
+        with process.stdin as options:
+            options.write(rdp_input(password))
+    except BrokenPipeError:
+        pass  # El código de salida dice qué pasó.
+    try:
+        return process.wait(timeout=RDP_SETTLE_SECONDS) == 0
+    except subprocess.TimeoutExpired:
+        return True
+
+
+def _fall_back_to_viewer(runner):
+    message = t("startmenu.windows_vm_fallback", url=VIEWER_URL)
+    print(message)
+    try:
+        runner([NOTIFY, "--", t("startmenu.windows_vm"), message], check=False, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    _open_viewer(runner)
+
+
+def open_vm(*, runner=None, popen=None):
+    """Arranca la máquina si hace falta y abre su escritorio por RDP.
+
+    Si Windows todavía no responde (sigue instalándose o su usuario aún no
+    existe), abre el visor web y avisa con una notificación.
+    """
+    runner = runner or subprocess.run
+    if key := reason():
+        print(t(key))
+        return 1
+    with _exclusive() as free:
+        if not free or (found := _objects(runner)) is None:
+            return 1
+        if found["container"] == ABSENT:
+            print(t("startmenu.windows_vm_not_created"))
+            return 1
+        if (client := rdp_client()) is None:
+            print(t("startmenu.windows_vm_missing"))
+            return 1
+        if code := _step(runner, start_argv()):
+            return code
+        if _wait_for_rdp():
+            code, password = _password(runner)
+            if code:
+                return code
+            if _connect(client, password, popen or subprocess.Popen):
+                return 0
+        _fall_back_to_viewer(runner)
+        return 0
 
 
 def stop(*, runner=None):
@@ -413,4 +585,31 @@ def run(action, *, ensure, language, runner=None):
         return install(ensure=ensure, language=language, runner=runner)
     if action == STOP_ACTION:
         return stop(runner=runner)
+    if action == OPEN_ACTION:
+        return open_vm(runner=runner)
     return 2
+
+
+def open_terminal(*, execv=os.execv):
+    """Orden del acceso directo: abre la VM en un terminal flotante."""
+    language = configured_language()
+    with using_language(language):
+        title = t("startmenu.open_windows_vm")
+    # -B y no -I: maintenance.py importa sus módulos vecinos.
+    execv(FOOT, [FOOT, "-a", f"swayshell-maintenance-{OPEN_ACTION}", "-T", title,
+                 "-o", "locked-title=yes", "--", "/usr/bin/python3", "-B", str(MAINTENANCE),
+                 "run-floating", language, OPEN_ACTION, ""])
+
+
+def main(arguments):
+    if arguments != ["open"]:
+        return 2
+    try:
+        open_terminal()
+    except OSError:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

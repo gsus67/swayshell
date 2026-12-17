@@ -21,7 +21,7 @@ Scope {
         const entrypoint = ["install-ai", "remove-ai", "open-ai", "install-mise", "update-mise", "offer-mise", "corsair-hub", "run-exe",
             "register-run-exe", "unregister-run-exe",
             "xbox-cloud-gaming", "geforce-now", "heroic", "roblox", "bitwarden", "remove-bitwarden", "rustdesk", "remove-rustdesk", "localsend", "remove-localsend",
-            "remove-game", "remove-mise", "remove-proton-ge", "remove-run-exe", "remove-umu-launcher", "remove-windows-vm", "remove-wine", "windows-vm", "stop-windows-vm"].includes(action)
+            "remove-game", "remove-mise", "remove-proton-ge", "remove-run-exe", "remove-umu-launcher", "remove-windows-vm", "remove-wine", "windows-vm", "stop-windows-vm", "open-windows-vm"].includes(action)
             || (action === "install-component" && ["wireguard", "windows-vm", "umu", "exe-desktop"].includes(value))
             ? "run-floating" : "run";
         if (action === "system-information") {
