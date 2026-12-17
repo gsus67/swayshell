@@ -204,6 +204,9 @@ Eleven y la barra de tareas.
   automáticamente** lo esconde mientras no se usa. Se guardan en `dock.enabled`,
   `dock.position` y `dock.autohide`.
 - **Fondos** configura las imágenes y los colores del escritorio y del bloqueo.
+- Elegir en **Tema** `eleven` o `crystalshell` aplica también su disposición,
+  sin pedir confirmación, deshaciendo antes la del otro. Los demás temas no
+  cambian la barra, y la disposición se deshace con las opciones de abajo.
 - **Disposición Eleven** reorganiza la barra y activa la barra de tareas, los
   ajustes rápidos y la bandeja del sistema, previa confirmación. **Deshacer disposición Eleven** aparece
   cuando hay una disposición anterior que recuperar. Los detalles están en

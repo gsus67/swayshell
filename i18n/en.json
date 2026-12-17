@@ -198,6 +198,7 @@
   "cli.appearance_help": "save and apply the appearance",
   "cli.appearance_transparency_help": "for transparency, use auto or an integer from 0 to 100",
   "cli.appearance_value_required": "a value is required for {key}",
+  "cli.keep_layout_help": "when choosing a theme, leave the bar as it is",
   "cli.invalid_appearance": "Invalid or repeated value for setting {key}.",
   "cli.systemctl_unavailable": "systemctl is unavailable",
   "cli.sway_colors_failed": "The bar was updated, but writing the Sway colors failed.",

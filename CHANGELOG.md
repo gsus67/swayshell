@@ -8,6 +8,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Elegir el tema `eleven` o `crystalshell` aplica su disposición** (**Inicio →
+  Apariencia → Tema**, o `swayshellctl appearance theme <nombre>`): ordena la
+  barra y, con Crystal, enciende el dock. Si la disposición del otro tema estaba
+  aplicada, la deshace antes; si la del tema elegido ya lo estaba, no toca nada.
+  Los demás temas no cambian la barra. Se deshace con `eleven-layout undo` o
+  `crystal-layout undo`, y `--keep-layout` elige el tema sin mover nada.
 - **Inicio → Apariencia → Barra** permite activar el dock, elegir su borde y
   ocultarlo automáticamente, sin editar `config.json` a mano.
 - Los iconos Papirus y las miniaturas de Thunar (`tumbler`) se instalan con las
@@ -55,8 +61,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   espacios de trabajo a la izquierda y bandeja, ajustes rápidos y reloj a la
   derecha. Enciende el dock, los ajustes rápidos y la bandeja, y apaga la barra
   de tareas. Pide confirmación y se deshace con `crystal-layout undo`. No actúa
-  mientras se pueda deshacer la disposición Eleven. Elegir el tema no cambia la
-  disposición.
+  mientras se pueda deshacer la disposición Eleven.
 - **Fondo nuevo** `crystalshell-1.png`, abstracto y original.
 
 - **Las disposiciones Eleven y Crystal ordenan todos los módulos** de la barra,

@@ -294,9 +294,24 @@ Solo con Eleven, con cualquier `bar.look`:
 
 ### Disposición Eleven
 
-Elegir el tema `eleven` no mueve la barra. La disposición se aplica aparte, con
-cualquier tema, desde **Inicio → Apariencia → Disposición Eleven** (pide
-confirmación) o desde la terminal:
+Elegir el tema `eleven` (desde **Inicio → Apariencia** o con
+`swayshellctl appearance theme eleven`) aplica esta disposición, sin pedir
+confirmación:
+
+- si la [disposición Crystal](#disposición-crystal) estaba aplicada, primero la
+  deshace, de modo que el orden queda como el de Eleven;
+- si la disposición Eleven ya estaba aplicada, no cambia la barra ni sustituye
+  la copia con la que se deshace;
+- salir del tema no la deshace: usa `undo`.
+
+Para elegir el tema sin mover la barra:
+
+```bash
+swayshellctl appearance theme eleven --keep-layout
+```
+
+También se aplica aparte, con cualquier tema, desde **Inicio → Apariencia →
+Disposición Eleven** (pide confirmación) o desde la terminal:
 
 ```bash
 swayshellctl eleven-layout apply
@@ -487,7 +502,7 @@ mosaicos, sin cambiar la distribución interna de los demás paneles.
   [centro de notificaciones](#centro-de-notificaciones) de Eleven, cada uno en
   su tarjeta. **No molestar** silencia los avisos no críticos, desde ese panel o
   desde su mosaico.
-- Elegir el tema no cambia la posición de la barra ni mueve sus módulos.
+- Elegir el tema aplica su disposición de la barra (ver «Disposición Eleven»); con `--keep-layout` no se toca. Alternar entre Eleven y Crystal descarta los cambios manuales de orden hechos después de aplicar la disposición.
 
 | Clave del tema | Oscuro | Claro | Uso |
 | --- | --- | --- | --- |
@@ -506,9 +521,20 @@ el modo `transparent` quedan fuera de esa medida.
 
 ### Disposición Crystal
 
-Elegir el tema `crystalshell` no mueve la barra ni enciende el dock. La
-disposición se aplica aparte, con cualquier tema, desde **Inicio → Apariencia →
-Disposición Crystal** (pide confirmación) o desde la terminal:
+Elegir el tema `crystalshell` (desde **Inicio → Apariencia** o con
+`swayshellctl appearance theme crystalshell`) aplica esta disposición, dock
+incluido, sin pedir confirmación:
+
+- si la [disposición Eleven](#disposición-eleven) estaba aplicada, primero la
+  deshace, de modo que el orden queda como el de Crystal;
+- si la disposición Crystal ya estaba aplicada, no la repite ni sustituye la
+  copia con la que se deshace;
+- salir del tema no la deshace: usa `undo`.
+
+Con `swayshellctl appearance theme crystalshell --keep-layout` se elige el tema
+sin mover la barra ni encender el dock. La disposición también se aplica aparte,
+con cualquier tema, desde **Inicio → Apariencia → Disposición Crystal** (pide
+confirmación) o desde la terminal:
 
 ```bash
 swayshellctl crystal-layout apply

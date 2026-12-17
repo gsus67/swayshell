@@ -198,6 +198,7 @@
   "cli.appearance_help": "guardar y aplicar la apariencia",
   "cli.appearance_transparency_help": "para la transparencia, usa auto o un entero de 0 a 100",
   "cli.appearance_value_required": "se requiere un valor para {key}",
+  "cli.keep_layout_help": "al elegir un tema, deja la barra como está",
   "cli.invalid_appearance": "Valor inválido o repetido para el ajuste {key}.",
   "cli.systemctl_unavailable": "systemctl no está disponible",
   "cli.sway_colors_failed": "La barra se actualizó, pero falló la escritura de los colores de Sway.",
