@@ -64,8 +64,9 @@ class PreferenceTests(unittest.TestCase):
                    "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": str(root / "config"),
                    "XDG_STATE_HOME": str(root / "state")}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run([QS, "-p", str(session / "shell.qml"), "--no-color"],
-                                    capture_output=True, text=True, timeout=15, env=env)
+            result = subprocess.run(  # noqa: S603 - resolved quickshell, local probe written here
+                [QS, "-p", str(session / "shell.qml"), "--no-color"],
+                capture_output=True, text=True, timeout=15, env=env)
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
             self.assertIn("ELEVEN_OK", output)

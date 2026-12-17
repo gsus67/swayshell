@@ -723,6 +723,19 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(state["theme"]["font"], "JetBrainsMono Nerd Font")
         self.assertEqual(state["panels"], {"background": {"mode": "auto"}, "startMenuPosition": "button"})
 
+    def test_prepare_refreshes_a_runtime_without_a_complete_dock(self):
+        self.assertEqual(self.run_cli("appearance", "dock.position", "left")[0], 0, self.err.getvalue())
+        runtime = self.root / "state/swayshell/resolved.json"
+        complete = json.loads(runtime.read_text())
+        for dock in (None, {}, {"position": "left"}):
+            with self.subTest(dock=dock):
+                state = {key: value for key, value in complete.items() if key != "dock"}
+                if dock is not None:
+                    state["dock"] = dock
+                runtime.write_text(json.dumps(state))
+                self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0, self.err.getvalue())
+                self.assertEqual(json.loads(runtime.read_text())["dock"], complete["dock"])
+
     def test_start_menu_position_persists_and_rejects_other_values(self):
         runtime = self.root / "state/swayshell/resolved.json"
         for position in ("center", "button"):

@@ -71,8 +71,9 @@ class TaskbarTests(unittest.TestCase):
         self.assertTrue(all(data.values()), data)
 
     def test_javascript_model(self):
-        result = subprocess.run([shutil.which("node"), str(ROOT / "tests/unit/taskbar.test.js")],
-                                text=True, capture_output=True, timeout=10)
+        result = subprocess.run(  # noqa: S603 - resolved node, fixed local test script
+            [shutil.which("node"), str(ROOT / "tests/unit/taskbar.test.js")],
+            text=True, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_grouping_configuration(self):
@@ -269,8 +270,9 @@ class TaskbarTests(unittest.TestCase):
             for name in ("WAYLAND_DISPLAY", "SWAYSOCK", "I3SOCK"):
                 env.pop(name, None)
             try:
-                result = subprocess.run([QS, "-p", str(shell / "shell.qml"), "--no-color"],
-                                        env=env, text=True, capture_output=True, timeout=15)
+                result = subprocess.run(  # noqa: S603 - resolved quickshell, local probe written here
+                    [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                    env=env, text=True, capture_output=True, timeout=15)
             except subprocess.TimeoutExpired as error:
                 self.fail(f"Probe timed out: {error.stdout!r} {error.stderr!r}")
         output = result.stdout + result.stderr

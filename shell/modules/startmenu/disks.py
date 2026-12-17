@@ -539,7 +539,8 @@ def rule_covers(spec, point):
             return True
         return spec.endswith(TREE) and below.startswith(prefix.rstrip("/") + "/")
     try:
-        if re.fullmatch(spec, point):
+        # Python no tiene clases POSIX: escapar el «[» interior compila igual y sin FutureWarning.
+        if re.fullmatch(spec.replace("[[:", r"[\[:"), point):
             return True
     except re.error:
         pass
