@@ -52,8 +52,8 @@ class Arrangement(NamedTuple):
 
     copy: str
     position: str
-    fixed: dict  # section -> modules placed there, in order
-    rest: str  # section that receives every other module
+    order: dict  # section -> every built-in bar module, in order; each one gets its own island
+    rest: str  # side section that receives, next to the center, the modules missing from order
     enabled: tuple
     disabled: tuple
     dock: dict  # top-level dock keys it sets; empty leaves the dock alone
@@ -62,16 +62,28 @@ class Arrangement(NamedTuple):
 
 
 ARRANGEMENTS = {
+    # As in Windows 11: monitors on the left, Start and apps in the center, the tray corner on the right.
     "eleven-layout": Arrangement(
         copy="eleven-layout.json", position="bottom",
-        fixed={"center": ("startmenu", "tasks"), "right": ("tray", "quicksettings", "clock")}, rest="left",
+        order={
+            "left": ("cpu", "memory", "gpu", "temperature", "workspaces"),
+            "center": ("startmenu", "tasks"),
+            "right": ("tray", "vpn", "bluetooth", "nightlight", "display", "brightness", "audio", "network",
+                      "battery", "quicksettings", "clock", "power"),
+        },
+        rest="left",
         enabled=("tasks", "quicksettings", "tray"), disabled=(), dock={},
         invalid="cli.eleven_layout_invalid", no_undo="cli.eleven_layout_no_undo",
     ),
+    # As in macOS: the menu (with the session actions beside it) on the left, status and clock on the right.
     # The dock replaces the taskbar, which keeps a place for whoever turns it back on.
     "crystal-layout": Arrangement(
         copy="crystal-layout.json", position="top",
-        fixed={"left": ("startmenu", "workspaces", "tasks"), "right": ("tray", "quicksettings", "clock")},
+        order={
+            "left": ("startmenu", "power", "workspaces", "tasks"),
+            "right": ("cpu", "memory", "gpu", "temperature", "tray", "nightlight", "vpn", "bluetooth", "display",
+                      "brightness", "audio", "battery", "network", "quicksettings", "clock"),
+        },
         rest="right", enabled=("quicksettings", "tray"), disabled=("tasks",),
         dock={"enabled": True, "position": "bottom"},
         invalid="cli.crystal_layout_invalid", no_undo="cli.crystal_layout_no_undo",
@@ -544,12 +556,12 @@ def layout_members(layout):
 def arrange_bar(preset, raw, layout):
     """Return a copy of raw with the bar in the preset arrangement; layout holds the resolved islands."""
     members = layout_members(layout)
-    placed = {key for ids in preset.fixed.values() for key in ids}
+    placed = {key for ids in preset.order.values() for key in ids}
     rest = [[key for key in group if key not in placed] for section in SECTIONS for group in layout[section]]
-    result = {section: [] for section in SECTIONS}
-    for section, ids in preset.fixed.items():
-        result[section] = [[key] for key in ids if key in members]
-    result[preset.rest] = [group for group in rest if group] + result[preset.rest]
+    rest = [group for group in rest if group]
+    result = {section: [[key] for key in preset.order.get(section, ()) if key in members] for section in SECTIONS}
+    ordered = result[preset.rest]
+    result[preset.rest] = ordered + rest if preset.rest == "left" else rest + ordered
     if layout_members(result) != members:
         raise ConfigError(t("cli.bar_layout_members"))
     changed = persist_layout(raw, result)
