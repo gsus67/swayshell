@@ -214,6 +214,19 @@ class InstallTests(unittest.TestCase):
         ])
         self.assertFalse(self.state_path.exists())
 
+    def test_task_view_toggles_through_the_shell_and_reports_other_themes(self):
+        self.executable("quickshell", 'printf "%s\\n" "$@" > "$HOME/qs.args"\necho true\n')
+        result = self.cli("task-view")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.home / "qs.args").read_text().splitlines(), [
+            "ipc", "-p", str(ROOT / "shell/shell.qml"), "call", "swayshell", "toggleTaskView",
+        ])
+        self.executable("quickshell", "echo false\n")
+        result = self.cli("task-view")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Crystalshell", result.stderr)
+        self.assertFalse(self.state_path.exists())
+
     def test_super_release_bindings_send_startmenu_toggle_ipc(self):
         config = (ROOT / "config/sway-base.conf").read_text().splitlines()
         for key in ("Super_L", "Super_R"):
@@ -563,6 +576,9 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(installed.count(task_manager), 1)
                 self.assertLess(installed.index(files), installed.index(task_manager))
                 self.assertLess(installed.index(task_manager), installed.index(include))
+                task_view = b"bindsym Mod4+Tab exec --no-startup-id ~/.local/bin/swayshellctl task-view"
+                self.assertEqual(installed.count(task_view), 1)
+                self.assertLess(installed.index(task_view), installed.index(include))
                 self.assertLess(installed.index(include), installed.index(b"# END swayshell"))
                 keybindings.write_bytes(b"bindsym Mod4+y exec foot\n")
                 result = self.install()

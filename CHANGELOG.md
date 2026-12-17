@@ -13,6 +13,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   y la ventana no cambian de tamaño. Los demás temas no cambian y se desactiva
   con `swayshellctl appearance panels.animation false`.
 
+- Nueva **vista de tareas** en los temas `eleven` y `crystalshell`: un panel con
+  las ventanas abiertas por espacio de trabajo (icono y título, sin miniaturas).
+  Un clic enfoca la ventana y cierra el panel. Se abre y se cierra con
+  `swayshellctl task-view` o **Super+Tab**, si la combinación está libre. El
+  atajo se añade al instalar o actualizar; los demás temas no cambian.
+
 - Corregida la prueba del anfitrión de paneles, que fallaba con
   `entrance is not defined` porque su doble de `PanelWindow` no incluía la
   animación de entrada. El shell no cambia.

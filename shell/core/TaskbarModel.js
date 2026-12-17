@@ -4,22 +4,42 @@ var TREE_OUTPUT_LIMIT = 4 * 1024 * 1024;
 function windows(tree) {
     if (tree?.type !== "root") return null;
     const result = [];
-    const pending = [[tree, ""]];
+    const pending = [[tree, "", null]];
     while (pending.length) {
-        const [node, inheritedOutput] = pending.pop();
+        const [node, inheritedOutput, inheritedWorkspace] = pending.pop();
         const output = node.type === "output" ? node.name : inheritedOutput;
+        const workspace = node.type === "workspace" ? node : inheritedWorkspace;
         if ((node.type === "con" || node.type === "floating_con")
                 && (node.shell || node.app_id || node.window > 0)
                 && Number.isSafeInteger(node.id) && node.id > 0) {
             result.push({id: node.id, title: node.name ?? "",
                 appId: node.app_id || node.window_properties?.class || node.window_properties?.instance || "",
                 instance: node.window_properties?.instance ?? "", output,
+                workspace: workspace?.name ?? "", workspaceNumber: workspace?.num ?? -1,
                 active: node.focused === true, urgent: node.urgent === true});
         }
         const children = (node.nodes ?? []).concat(node.floating_nodes ?? []);
-        for (let i = children.length - 1; i >= 0; --i) pending.push([children[i], output]);
+        for (let i = children.length - 1; i >= 0; --i) pending.push([children[i], output, workspace]);
     }
     return result;
+}
+
+// Task view order: numbered workspaces, then named ones, then the scratchpad.
+function workspaceGroups(values) {
+    const groups = new Map();
+    for (const window of values) {
+        const name = window.workspace ?? "";
+        let group = groups.get(name);
+        if (!group) {
+            const scratch = name === "__i3_scratch";
+            const number = window.workspaceNumber >= 0 ? window.workspaceNumber : -1;
+            group = {name, scratch, rank: scratch ? 2 : number >= 0 ? 0 : 1, number, windows: []};
+            groups.set(name, group);
+        }
+        group.windows.push(window);
+    }
+    return [...groups.values()].sort((a, b) => a.rank - b.rank || a.number - b.number
+        || a.name.localeCompare(b.name));
 }
 
 function application(window, catalog) {
