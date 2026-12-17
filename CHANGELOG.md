@@ -10,6 +10,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   con SELinux, etiqueta un disco montado en `/mnt/<nombre>` para que Thunar
   muestre los iconos de `.exe` y las miniaturas. Ejecuta `semanage` y
   `restorecon` con `sudo` en el terminal flotante, tras confirmar.
+- Con el tema Eleven, Ajustes rápidos muestra mosaicos en tres columnas con los
+  deslizadores debajo, y su botón de la barra reúne los iconos de red, volumen y
+  batería. Los demás temas no cambian.
 - **Disposición Eleven** (**Inicio → Apariencia**, o
   `swayshellctl eleven-layout apply`): pone la barra abajo sin margen, con
   Inicio y las tareas en el centro, los ajustes rápidos y el reloj a la derecha

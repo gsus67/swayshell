@@ -29,7 +29,22 @@ Item {
             panel.brightness.dragging = false;
     }
 
+    // Eleven keeps the keyboard-focused control in view.
+    readonly property Item focusedItem: Theme.eleven ? panel.Window.activeFocusItem : null
+    onFocusedItemChanged: reveal(focusedItem)
+
+    function reveal(item) {
+        for (let ancestor = item?.parent; ancestor; ancestor = ancestor.parent) {
+            if (ancestor !== contents)
+                continue;
+            const top = item.mapToItem(contents, 0, 0).y;
+            scroll.contentY = Math.max(0, Math.min(top, Math.max(scroll.contentY, top + item.height - scroll.height)));
+            return;
+        }
+    }
+
     Flickable {
+        id: scroll
         anchors.fill: parent
         anchors.margins: Theme.spacing
         contentHeight: contents.implicitHeight
@@ -47,7 +62,8 @@ Item {
             Column {
                 width: parent.width
                 spacing: Theme.spacing
-                visible: !!(panel.controls.wifiReady || panel.bluetooth?.available || panel.controls.nightlightReady)
+                visible: !Theme.eleven
+                    && !!(panel.controls.wifiReady || panel.bluetooth?.available || panel.controls.nightlightReady)
 
                 Toggle {
                     objectName: "wifi"
@@ -75,6 +91,97 @@ Item {
                     icon: Icons.glyph("nightlight")
                     switchChecked: visible && panel.nightlight.active
                     onSwitchRequested: panel.nightlight.toggle()
+                }
+            }
+
+            // Tiles are declared one by one so that a state change never recreates the focused one.
+            Grid {
+                id: tiles
+                objectName: "elevenTiles"
+                readonly property real tileWidth: Math.floor((width - 2 * spacing) / 3)
+
+                width: parent.width
+                columns: 3
+                spacing: Theme.spacing
+                // Service state, not child visibility: that one is effective and would never turn back on.
+                visible: Theme.eleven && !!(panel.controls.wifiReady || panel.bluetooth?.available
+                    || panel.controls.nightlightReady
+                    || (panel.audio?.toggleMute && (panel.controls.volumeReady || panel.controls.inputReady)))
+
+                Keys.onPressed: event => {
+                    const shown = Array.from(tiles.children).filter(child => child.visible);
+                    const index = shown.findIndex(child => child.activeFocus);
+                    if (index < 0)
+                        return;
+                    const last = shown.length - 1;
+                    const row = tiles.columns;
+                    let target = index;
+                    if (event.key === Qt.Key_Left)
+                        target = index - 1;
+                    else if (event.key === Qt.Key_Right)
+                        target = index + 1;
+                    else if (event.key === Qt.Key_Up)
+                        target = index - row;
+                    else if (event.key === Qt.Key_Down && Math.floor(index / row) < Math.floor(last / row))
+                        target = Math.min(last, index + row);
+                    if (target === index || target < 0 || target > last)
+                        return;
+                    shown[target].forceActiveFocus(Qt.TabFocusReason);
+                    event.accepted = true;
+                }
+
+                ElevenQuickTile {
+                    objectName: "eleven-wifi"
+                    width: tiles.tileWidth
+                    visible: panel.controls.wifiReady
+                    interactive: !panel.network?.busy
+                    active: panel.network?.wifiEnabled === true
+                    text: I18n.t("network.wifi")
+                    status: I18n.t(active ? "common.on" : "common.off")
+                    glyph: Icons.glyph(active ? "wifi-high" : "wifi-off")
+                    onRequested: panel.network.setWifi(!panel.network.wifiEnabled)
+                }
+                ElevenQuickTile {
+                    objectName: "eleven-bluetooth"
+                    width: tiles.tileWidth
+                    visible: !!panel.bluetooth?.available
+                    interactive: !panel.bluetooth?.busy
+                    active: panel.bluetooth?.powered === true
+                    text: I18n.t("module.bluetooth.name")
+                    status: I18n.t(active ? "common.on" : "common.off")
+                    glyph: Icons.glyph("bluetooth")
+                    onRequested: panel.bluetooth.setPower()
+                }
+                ElevenQuickTile {
+                    objectName: "eleven-nightlight"
+                    width: tiles.tileWidth
+                    visible: panel.controls.nightlightReady
+                    interactive: !panel.controls.probingGamma
+                    active: panel.nightlight?.active === true
+                    text: I18n.t("module.nightlight.name")
+                    status: I18n.t(active ? "common.on" : "common.off")
+                    glyph: Icons.glyph("nightlight")
+                    onRequested: panel.nightlight.toggle()
+                }
+                ElevenQuickTile {
+                    objectName: "eleven-sound"
+                    width: tiles.tileWidth
+                    visible: panel.controls.volumeReady && !!panel.audio?.toggleMute
+                    active: !panel.audio?.sink?.audio?.muted
+                    text: I18n.t("quicksettings.sound")
+                    status: active ? (panel.audio?.percentage ?? 0) + "%" : I18n.t("quicksettings.muted")
+                    glyph: panel.audio?.icon || Icons.glyph("audio-high")
+                    onRequested: panel.audio.toggleMute(panel.audio.sink)
+                }
+                ElevenQuickTile {
+                    objectName: "eleven-microphone"
+                    width: tiles.tileWidth
+                    visible: panel.controls.inputReady && !!panel.audio?.toggleMute
+                    active: !panel.audio?.source?.audio?.muted
+                    text: I18n.t("quicksettings.microphone")
+                    status: I18n.t(active ? "common.on" : "quicksettings.muted")
+                    glyph: panel.audio?.inputIcon || Icons.glyph("microphone")
+                    onRequested: panel.audio.toggleMute(panel.audio.source)
                 }
             }
 
