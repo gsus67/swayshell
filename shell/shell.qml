@@ -509,6 +509,7 @@ ShellRoot {
             screen: modelData
             taskbar: taskbarLoader.item
             position: root.dock.position
+            autohide: root.dock.autohide
         }
     }
 

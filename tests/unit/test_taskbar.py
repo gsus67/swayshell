@@ -190,20 +190,33 @@ class TaskbarTests(unittest.TestCase):
         self.assertIn("model: root.dock.enabled ? Quickshell.screens : []", shell)
         self.assertIn("for (const window of dockWindows.instances) window.closeMenu();", shell)
         window = (ROOT / "shell/core/DockWindow.qml").read_text(encoding="utf-8")
-        self.assertIn("exclusiveZone: dock.thickness", window)
+        self.assertIn("exclusiveZone: dockWindow.autohide ? 0 : dock.thickness", window)
         self.assertIn("WlrLayershell.layer: WlrLayer.Top", window)
         self.assertIn("WlrLayershell.keyboardFocus: WlrKeyboardFocus.None", window)
+        # The autohide probe overrides this binding, so check it here.
+        self.assertIn("property bool pointerInside: hover.hovered", window)
+        self.assertIn("readonly property bool held: pointerInside || dock.menuOpen", window)
+        self.assertIn("autohide: root.dock.autohide", shell)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_dock_autohide_states(self):
+        data = self.probe(AUTOHIDE_PROBE, files={"ProbeDockWindow.qml": floating_dock_window()})
+        hidden = [False, "dockEdge", True]
+        shown = [True, "dockSurface", True]
+        self.assertEqual(data["states"], [
+            hidden,  # at rest
+            shown,   # pointer on the edge strip
+            shown,   # pointer just left
+            hidden,  # delay elapsed
+            shown,   # menu open without the pointer
+            hidden,  # menu closed
+            shown,   # autohide off, live
+            hidden,  # autohide on again, live
+        ])
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_dock_actions_positions_overflow_and_window_size(self):
-        # The layer-shell window becomes a normal one for the offscreen platform.
-        window = (ROOT / "shell/core/DockWindow.qml").read_text(encoding="utf-8")
-        start = window.index("    // A single anchored edge")
-        end = window.index("    implicitWidth:", start)
-        window = window[:start] + window[end:]
-        window = window.replace("import Quickshell.Wayland", "import qs.core")
-        window = window.replace("PanelWindow {", "FloatingWindow {")
-        data = self.probe(DOCK_PROBE, files={"ProbeDockWindow.qml": window})
+        data = self.probe(DOCK_PROBE, files={"ProbeDockWindow.qml": floating_dock_window()})
         self.assertEqual(data["actions"], [2, "viewer.desktop"])
         self.assertEqual(data["closed"], [2])
         self.assertEqual(data["pinned"], ["viewer.desktop"])
@@ -411,6 +424,7 @@ ShellRoot {
         screen: Quickshell.screens[0]
         taskbar: mock
         position: "bottom"
+        autohide: false
     }
     function find(parent, name) {
         if (parent.objectName === name) return parent;
@@ -475,6 +489,98 @@ ShellRoot {
             result.window = [short, limited, upright, !floating.visible];
             console.log("TASKBAR " + JSON.stringify(result));
             Qt.quit();
+        }
+    }
+}
+"""
+
+def floating_dock_window():
+    """DockWindow as a normal window, for the offscreen platform."""
+    window = (ROOT / "shell/core/DockWindow.qml").read_text(encoding="utf-8")
+    start = window.index("    // A single anchored edge")
+    end = window.index("    implicitWidth:", start)
+    window = window[:start] + window[end:]
+    window = window.replace("import Quickshell.Wayland", "import qs.core")
+    return window.replace("PanelWindow {", "FloatingWindow {")
+
+
+# Each step lasts longer than the hide delay, except the check right after leaving.
+# The pointer is set by hand: offscreen, HoverHandler does not follow synthetic moves.
+AUTOHIDE_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    id: root
+    property var states: []
+    property int step: 0
+    QtObject {
+        id: mock
+        property var items: [{window: {id: 1, title: "Notes"}, pinned: false}]
+        property var workspaces: []
+        function open(item) {}
+        function move(item, number) {}
+        function icon(item) { return ""; }
+        function activate(item) {}
+        function close(item) {}
+        function togglePinned(item) {}
+    }
+    ProbeDockWindow {
+        id: floating
+        screen: Quickshell.screens[0]
+        taskbar: mock
+        position: "bottom"
+        autohide: true
+        pointerInside: false
+    }
+    function find(parent, name) {
+        if (parent.objectName === name) return parent;
+        for (const child of parent.children ?? []) {
+            const found = find(child, name);
+            if (found) return found;
+        }
+        return null;
+    }
+    // [content drawn, item taking input, window thickness as expected]
+    function record() {
+        const dock = find(floating.contentItem, "dockContent");
+        const thickness = dock.thickness + (floating.autohide ? Theme.panelGap : 0);
+        states.push([dock.visible, floating.mask.item.objectName, floating.implicitHeight === thickness]);
+    }
+    Timer {
+        interval: 700; running: true; repeat: true
+        onTriggered: {
+            const dock = find(floating.contentItem, "dockContent");
+            switch (root.step++) {
+            case 0:
+                root.record();
+                floating.pointerInside = true;
+                root.record();
+                break;
+            case 1:
+                floating.pointerInside = false;
+                root.record();
+                break;
+            case 2:
+                root.record();
+                floating.pointerInside = true;
+                floating.pointerInside = false;
+                dock.showMenu(find(dock, "dockItem-0"));
+                break;
+            case 3:
+                root.record();
+                dock.closeMenu();
+                break;
+            case 4:
+                root.record();
+                floating.autohide = false;
+                root.record();
+                floating.autohide = true;
+                root.record();
+                console.log("TASKBAR " + JSON.stringify({states: root.states}));
+                Qt.quit();
+                break;
+            }
         }
     }
 }
