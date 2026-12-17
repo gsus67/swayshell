@@ -20,7 +20,14 @@ FocusScope {
     readonly property bool elevenLayout: Theme.eleven
     // Eleven and Crystal replace the root list with their own home view.
     readonly property bool homeLayout: Theme.eleven || Theme.crystal
-    readonly property bool homeShown: homeLayout && page === "root" && !filtering && !confirming
+    // Search palette (Crystal): this panel centred, with the search field and its results only.
+    property bool palette: false
+    readonly property var calculation: palette && !wallpaperInput ? Search.calculate(search.text) : null
+    readonly property var calculationRows: calculation === null ? [] : [{
+        id: "calc-result", page: "calc", label: calculation, parentLabel: typed, icon: "apply",
+        detail: I18n.t("startmenu.palette_copy"), calcResult: calculation
+    }]
+    readonly property bool homeShown: homeLayout && !palette && page === "root" && !filtering && !confirming
     readonly property bool elevenHome: elevenLayout && homeShown
     readonly property string homeStyle: Theme.crystal ? "crystal" : Theme.eleven ? "eleven" : ""
     readonly property var apps: services?.taskbar?.applications ?? localApps
@@ -35,7 +42,8 @@ FocusScope {
     readonly property var elevenRecommended: apps.recentIds.map(id => applicationRows.find(entry => entry.id === id))
         .filter(entry => entry && !apps.pinnedIds.includes(entry.id)).concat(applicationRows.filter(entry =>
             !apps.recentIds.includes(entry.id) && !apps.pinnedIds.includes(entry.id))).slice(0, 6)
-    onHomeStyleChanged: Qt.callLater(() => search.forceActiveFocus())
+    // The palette only exists in Crystal, so another theme falls back to the normal menu; the search field keeps focus.
+    onHomeStyleChanged: { if (homeStyle !== "crystal") palette = false; Qt.callLater(() => search.forceActiveFocus()); }
 
     readonly property var power: services?.power
     readonly property var appearance: services?.appearance
@@ -559,6 +567,7 @@ FocusScope {
                 item("wallpaper-browse", "wallpaper.browse", "folder", "Browse files"))] : [])
         ]
         : page === "all-apps" ? allAppsRows
+        : palette && page === "root" ? elevenPinned.concat(elevenRecommended)
         : (pages[page] ?? []).map(entry => Object.assign({page}, entry))
     readonly property bool removing: page === "remove" || page in removalParents
     // Installed applications and the installable catalog together; only built while its page is open.
@@ -580,7 +589,8 @@ FocusScope {
                 remove: I18n.t("startmenu.remove"), loading: I18n.t("startmenu.maintenance_loading"),
                 installed: I18n.t("startmenu.ai_installed")
             }))
-    readonly property var visibleEntries: !filtering || wallpaperInput ? menuEntries : customEntries.concat(matches)
+    readonly property var visibleEntries: !filtering || wallpaperInput ? menuEntries
+        : calculationRows.concat(customEntries, matches)
     readonly property string armedAction: power?.armedAction ?? ""
     property string armedLayout: "" // "eleven" or "crystal" while its confirmation is open
     readonly property bool confirming: armedAction !== "" || armedLayout !== ""
@@ -647,13 +657,16 @@ FocusScope {
     readonly property real rootRowsHeight: categories.reduce((total, entry) =>
         total + unscaledRowHeight(entry), (categories.length - 1) * Theme.menuRowSpacing)
     readonly property real maxHeight: (screen?.height ?? Theme.menuFallbackHeight) * Theme.menuMaxHeightRatio
-    readonly property real rowScale: Math.min(1, Math.max(0, (implicitHeight - chromeHeight) / rootRowsHeight))
+    // The palette never lists the whole root, so its rows keep their size.
+    readonly property real rowScale: palette ? 1
+        : Math.min(1, Math.max(0, (implicitHeight - chromeHeight) / rootRowsHeight))
     readonly property real rowSpacing: Theme.menuRowSpacing * rowScale
     readonly property real dividerHeight: Theme.menuDividerHeight * rowScale
 
-    implicitWidth: Math.min(Theme.crystal ? 720 : elevenLayout ? 640 : Theme.menuWidth, screen?.width ?? Theme.menuWidth)
+    implicitWidth: Math.min(palette ? 640 : Theme.crystal ? 720 : elevenLayout ? 640 : Theme.menuWidth,
+        screen?.width ?? Theme.menuWidth)
     implicitHeight: Math.min(maxHeight,
-        Theme.crystal ? 600 : elevenLayout ? 720 : Math.max(Theme.menuMinHeight, Theme.menuHeight))
+        palette ? 440 : Theme.crystal ? 600 : elevenLayout ? 720 : Math.max(Theme.menuMinHeight, Theme.menuHeight))
 
     Component.onCompleted: {
         power?.refreshHibernate();
@@ -988,6 +1001,13 @@ FocusScope {
             else
                 appearance.saveElevenLayout("apply");
         }
+    }
+
+    function openPalette(): void {
+        if (confirming)
+            cancelConfirmation();
+        palette = true;
+        setPage("root");
     }
 
     function close(): void {
@@ -1386,6 +1406,11 @@ FocusScope {
             return;
         const level = entry.page ?? page;
         localMessage = "";
+        if (entry.calcResult !== undefined) {
+            Clipboard.copy(entry.calcResult);
+            close();
+            return;
+        }
         if (level === "first-steps") {
             runFirstStep(entry);
             return;
@@ -1565,6 +1590,7 @@ FocusScope {
                 return true;
             if (!event.isAutoRepeat) {
                 if (confirming) cancelConfirmation();
+                else if (palette) close();
                 else if (search.text) search.clear();
                 else if (page === "root") close();
                 else back();
@@ -1858,7 +1884,8 @@ FocusScope {
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.bodyFontSize
                 Accessible.name: panel.page === "wallpaper-file" ? I18n.t("wallpaper.path")
-                    : panel.page === "wallpaper-color" ? I18n.t("wallpaper.color") : I18n.t("startmenu.search")
+                    : panel.page === "wallpaper-color" ? I18n.t("wallpaper.color")
+                    : I18n.t(panel.palette ? "startmenu.palette_search" : "startmenu.search")
                 onTextChanged: {
                     menuList.currentIndex = panel.visibleEntries.length > 0 ? 0 : -1;
                     menuList.positionViewAtBeginning();
