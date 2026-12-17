@@ -416,9 +416,8 @@ collect_optionals() {
     collect_optional fastfetch fastfetch
     collect_optional fzf fzf
     collect_optional fuzzel fuzzel
-    collect_optional thunar thunar:Thunar gvfs:GVfs papirus:Papirus-Dark \
-        tumbler:tumbler thunar-archive-plugin:thunar-archive-plugin file-roller:file-roller \
-        gvfs-smb:gvfs-smb
+    collect_optional thunar thunar:Thunar gvfs:GVfs \
+        thunar-archive-plugin:thunar-archive-plugin file-roller:file-roller gvfs-smb:gvfs-smb
     collect_optional mousepad mousepad:Mousepad
     collect_optional imv imv
     collect_optional mpv mpv
@@ -470,6 +469,11 @@ else
     for dependency in "${required[@]}"; do
         if ! available "$dependency"; then missing+=("$dependency"); fi
     done
+    # Icons and thumbnails ship with the base install; like the icon tools, they never block it.
+    missing_desktop_extras=()
+    for dependency in papirus tumbler; do
+        if ! available "$dependency"; then missing_desktop_extras+=("$dependency"); fi
+    done
     missing_icon_tools=()
     for dependency in bwrap icotool wrestool; do
         if ! available "$dependency"; then missing_icon_tools+=("$dependency"); fi
@@ -477,8 +481,8 @@ else
     if (( ${#missing[@]} )); then
         message install.missing_dependencies "dependencies=${missing[*]}" >&2
     fi
-    if (( ${#missing[@]} || ${#missing_icon_tools[@]} )); then
-        if ! offer_packages required "${missing[@]}" -- "${missing_icon_tools[@]}" &&
+    if (( ${#missing[@]} || ${#missing_desktop_extras[@]} || ${#missing_icon_tools[@]} )); then
+        if ! offer_packages required "${missing[@]}" -- "${missing_desktop_extras[@]}" "${missing_icon_tools[@]}" &&
             ! $dry_run && (( ${#missing[@]} )); then
             fail install.required_unavailable
         fi
@@ -487,6 +491,13 @@ else
             for dependency in "${missing[@]}"; do
                 if ! available "$dependency"; then fail install.missing_dependencies "dependencies=$dependency"; fi
             done
+            unavailable_desktop_extras=()
+            for dependency in "${missing_desktop_extras[@]}"; do
+                if ! available "$dependency"; then unavailable_desktop_extras+=("$dependency"); fi
+            done
+            if (( ${#unavailable_desktop_extras[@]} )); then
+                message install.desktop_extras_unavailable "dependencies=${unavailable_desktop_extras[*]}" >&2
+            fi
             unavailable_icon_tools=()
             for dependency in "${missing_icon_tools[@]}"; do
                 if ! available "$dependency"; then unavailable_icon_tools+=("$dependency"); fi
