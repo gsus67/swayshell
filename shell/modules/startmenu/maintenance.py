@@ -202,9 +202,7 @@ FLOATING_TOOLS = {*TOOL_FLATPAKS, *("remove-" + name for name in TOOL_FLATPAKS),
 GAMING_WEB_APPS = {"corsair-hub": CORSAIR_URL, **CLOUD_GAMES}
 GAMING_REMOVABLE = (GAMING_PACKAGES.keys() | GAMING_FLATPAKS.keys() | GAMING_FLATHUB_APPS.keys()
                     | GAMING_WEB_APPS.keys()) - {"proton-ge"}
-NATIVE_REMOVALS = {"remove-mise": "mise", "remove-umu-launcher": "umu-launcher", "remove-wine": "wine",
-                   # Solo el cliente RDP: Podman y xdg-utils pueden estar en uso por otras cosas.
-                   "remove-windows-vm": "freerdp"}
+NATIVE_REMOVALS = {"remove-mise": "mise", "remove-umu-launcher": "umu-launcher", "remove-wine": "wine"}
 FLOATING_REMOVALS = {*NATIVE_REMOVALS, "remove-game", "remove-proton-ge", "remove-run-exe"}
 CORE_MODULES = {"startmenu", "workspaces", "power", "settings", "clock", "about", "quicksettings"}
 COMPONENTS = {
@@ -331,6 +329,7 @@ ACTIONS = {
     windows_vm.INSTALL_ACTION: "startmenu.windows_vm",
     windows_vm.STOP_ACTION: "startmenu.stop_windows_vm",
     windows_vm.OPEN_ACTION: "startmenu.open_windows_vm",
+    windows_vm.REPAIR_ACTION: "startmenu.repair_windows_vm",
     "mount-at-boot": "startmenu.disks_enable",
     "unmount-at-boot": "startmenu.disks_disable",
     "repair-icons": "startmenu.disks_icons",
@@ -2652,7 +2651,8 @@ def removal_inventory():
         "proton_ge": any(gaming_removal("proton-ge", scope) for scope in FLATPAK_SCOPES),
         "run_exe": exe_thumbnail.registered(),
         "wine": NATIVE_REMOVALS["remove-wine"] in installed,
-        "windows_vm": NATIVE_REMOVALS["remove-windows-vm"] in installed,
+        # El archivo de estado significa que queda algo que quitar.
+        "windows_vm": windows_vm.read_state() is not None,
         "umu_launcher": NATIVE_REMOVALS["remove-umu-launcher"] in installed or owns_umu_zipapp(),
         "ai": [name for name in AI_TOOLS if ai_removal_command(name)],
         "mise": NATIVE_REMOVALS["remove-mise"] in installed,

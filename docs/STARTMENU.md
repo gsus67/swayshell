@@ -557,9 +557,10 @@ Instalar usa los orígenes configurados y los helpers instalados.
 
 ### Máquina virtual de Windows (en preparación)
 
-Todavía no hay filas para crearla, abrirla ni detenerla. La fila de Instalar →
-Compatibilidad solo instala el componente de paquetes `windows-vm`. Las
-acciones internas `windows-vm`, `open-windows-vm` y `stop-windows-vm` de
+Todavía no hay filas para crearla, abrirla, detenerla ni repararla. La fila de
+Instalar → Compatibilidad solo instala el componente de paquetes `windows-vm`.
+Las acciones internas `windows-vm`, `open-windows-vm`, `stop-windows-vm`,
+`repair-windows-vm` y `remove-windows-vm` de
 `shell/modules/startmenu/windows_vm.py` solo se ejecutan en un terminal
 flotante:
 
@@ -580,9 +581,16 @@ flotante:
 - **Acceso directo**: al crear la máquina se añade
   `swayshell-windows-vm.desktop` en `~/.local/share/applications` (o en
   `XDG_DATA_HOME`), que ejecuta «Abrir». Un archivo ajeno con ese nombre no se
-  sobrescribe. Solo una ventana a la vez puede crear o abrir la máquina.
+  sobrescribe. Solo una ventana a la vez puede trabajar con la máquina.
 - **Detener** (`stop-windows-vm`): `podman stop` con 120 s de margen para que
-  Windows se apague.
+  Windows se apague. No actúa mientras otra ventana crea o abre la máquina.
+- **Reparar** (`repair-windows-vm`): tras confirmar, recrea el contenedor con la
+  imagen fijada y el mismo volumen y secreto. Sirve también para actualizar.
+- **Quitar** (`remove-windows-vm`): Quitar → Compatibilidad. La primera
+  confirmación borra contenedor, imagen y acceso directo, además del certificado
+  que FreeRDP guardó para `127.0.0.1:13389`. La segunda, con «no» por defecto,
+  borra el volumen y el secreto; si se conservan, se conserva también el estado.
+  Solo se tocan los objetos de Podman con la etiqueta propia.
 
 Límites:
 
@@ -592,8 +600,8 @@ Límites:
   oficiales, con el comando visible y confirmación; `sudo` solo se usa en esa
   transacción. Se consideran instalados si existen Podman, `xdg-open` y uno de
   `sdl-freerdp3`, `xfreerdp3`, `sdl-freerdp` o `xfreerdp` en `/usr/bin`.
-- **Quitar**: Quitar → Compatibilidad desinstala solo `freerdp`. Podman y
-  `xdg-utils` se conservan porque pueden usarlos otras aplicaciones.
+- **Paquetes al quitar**: Podman, FreeRDP y `xdg-utils` no se desinstalan
+  porque pueden usarlos otras aplicaciones.
 - **Privilegios y red**: Podman sin root, red en modo usuario, sin capacidades
   adicionales. El visor web (`127.0.0.1:18006`) y RDP (`127.0.0.1:13389`) solo
   escuchan en el equipo local; el visor pide contraseña.

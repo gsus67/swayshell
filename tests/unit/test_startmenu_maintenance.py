@@ -1605,7 +1605,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                        "xbox-cloud-gaming", "geforce-now", "heroic", "roblox",
                        "localsend", "remove-localsend", "bitwarden", "remove-bitwarden",
                        "rustdesk", "remove-rustdesk", "windows-vm", "stop-windows-vm",
-                       "open-windows-vm"):
+                       "open-windows-vm", "repair-windows-vm", "remove-windows-vm"):
             for entrypoint, parent, tty, value in (
                 ("run", True, True, ""),
                 ("run-floating", False, True, ""),
