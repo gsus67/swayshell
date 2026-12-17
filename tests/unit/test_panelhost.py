@@ -39,7 +39,7 @@ def probe_host():
 
 class PanelHostTests(unittest.TestCase):
     @unittest.skipUnless(QS, "quickshell requerido para probar los paneles flotantes")
-    def test_quickshell_only_eleven_floats_panels(self):
+    def test_quickshell_only_eleven_and_crystal_float_panels(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shell = root / "shell"
@@ -79,7 +79,8 @@ ShellRoot {
     }
 
     function inspect() {
-        const found = {gap: Theme.panelGap, radius: Theme.panelRadius, shadows: 0};
+        const found = {gap: Theme.panelGap, radius: Theme.panelRadius, shadows: 0,
+            blurInset: host.panelContainer.blurInset};
         const accent = String(Theme.accent);
         for (const child of host.panelContainer.children) {
             if (child.objectName === "panelShadow")
@@ -106,12 +107,23 @@ ShellRoot {
         };
         host.startMenuPosition = "center";
         report.centered = open("startmenu", "bottom", 40, 552 - gap);
+        host.startMenuPosition = "button";
+        report.anchored = [open("test", "top", 300, 48 + gap), open("test", "bottom", 300, 552 - gap),
+                           open("test", "left", 300, 48 + gap), open("test", "right", 300, 752 - gap)];
+        report.farEnd = [open("test", "top", 790, 48 + gap), open("test", "bottom", 790, 552 - gap),
+                         open("test", "left", 590, 48 + gap), open("test", "right", 590, 752 - gap)];
+        open("test", "top", 40, 48 + gap);
+        host.panelItem.implicitWidth = 776;
+        report.tight = [host.panelContainer.x, host.panelContainer.width];
+        host.panelItem.implicitWidth = 900;
+        report.wide = [host.panelContainer.x, host.panelContainer.width];
         host.close();
         console.log("FLOATING " + name + " " + JSON.stringify(report));
     }
 
     Timer {
-        property var steps: [["eleven", "plano", 8], ["gotas", "gotas", 8], ["other", "gotas", 0]]
+        property var steps: [["eleven", "plano", 8], ["gotas", "gotas", 8], ["crystal", "plano", 16],
+                             ["other", "gotas", 0]]
         property int step: 0
         property int ticks: 0
         interval: 40
@@ -123,7 +135,8 @@ ShellRoot {
                 return;
             }
             const [name, style, radius] = steps[step];
-            Theme.themeName = name === "other" ? "retro-terminal" : "eleven";
+            Theme.themeName = name === "other" ? "retro-terminal"
+                : name === "crystal" ? "crystalshell" : "eleven";
             Theme.barStyle = style;
             // The theme file reloads asynchronously after a switch.
             if (host.backdropArea.width !== 800 || (Theme.panelRadius !== radius && ++ticks < 100))
@@ -169,8 +182,33 @@ ShellRoot {
                     outline = report["look"]["outline"]
                     self.assertEqual((outline["width"], outline["accent"]), (1, False))
                     self.assertLess(outline["spread"], 0.05)
+                    self.assertEqual(report["look"]["blurInset"], 0)
+
+            # 800x600, 48 px bar, 256x136 panel: under its control, 8 px away from bar and edges.
+            crystal = reports["crystal"]
+            self.assertEqual(crystal["look"]["gap"], 8)
+            self.assertEqual(crystal["look"]["radius"], 16)
+            self.assertEqual(crystal["top"], [8, 56, 256, 136])
+            self.assertEqual(crystal["bottom"], [8, 408, 256, 136])
+            self.assertEqual(crystal["left"], [56, 8, 256, 136])
+            self.assertEqual(crystal["right"], [488, 8, 256, 136])
+            self.assertEqual(crystal["menu"], [8, 408, 256, 136])
+            self.assertEqual(crystal["centered"], [272, 232, 256, 136])
+            self.assertEqual(crystal["anchored"], [[172, 56, 256, 136], [172, 408, 256, 136],
+                                                   [56, 232, 256, 136], [488, 232, 256, 136]])
+            self.assertEqual(crystal["farEnd"], [[536, 56, 256, 136], [536, 408, 256, 136],
+                                                 [56, 456, 256, 136], [488, 456, 256, 136]])
+            # Too wide for both margins: centred. Wider than the screen: cut to it.
+            self.assertEqual(crystal["tight"], [4, 792])
+            self.assertEqual(crystal["wide"], [0, 800])
+            self.assertGreater(crystal["look"]["shadows"], 0)
+            outline = crystal["look"]["outline"]
+            self.assertEqual((outline["width"], outline["accent"]), (1, False))
+            self.assertLess(outline["spread"], 0.05)
+            self.assertEqual(crystal["look"]["blurInset"], 5)
 
             other = reports["other"]
+            self.assertEqual(other["look"]["blurInset"], 0)
             self.assertEqual(other["look"]["gap"], 8)
             self.assertEqual(other["top"], [0, 56, 240, 120])
             self.assertEqual(other["bottom"], [0, 424, 240, 120])
@@ -206,14 +244,16 @@ ShellRoot {
         self.assertIn("color: Theme.panelBackground", panel_body)
         self.assertIn("radius: Theme.panelRadius", panel_body)
         self.assertIn("clip: Theme.panelRadius > 0", panel_body)
-        self.assertIn("border.width: Theme.eleven ? 1 : Theme.borderWidth", panel_body)
-        self.assertIn("border.color: Theme.eleven ? Theme.panelOutline : Theme.accent", panel_body)
+        self.assertIn("border.width: Theme.floatingPanels ? 1 : Theme.borderWidth", panel_body)
+        self.assertIn("border.color: Theme.floatingPanels ? Theme.panelOutline : Theme.accent", panel_body)
         blur = source[source.index("id: panelBlur"):]
         self.assertIn('WlrLayershell.namespace: "swayshell-panel-glass"', blur)
         self.assertIn("Theme.panelBlur", blur)
         self.assertIn("mask: Region {}", blur)
-        self.assertIn("implicitWidth: panel.width", blur)
-        self.assertIn("implicitHeight: panel.height", blur)
+        self.assertIn("implicitWidth: panel.width - 2 * panel.blurInset", blur)
+        self.assertIn("implicitHeight: panel.height - 2 * panel.blurInset", blur)
+        self.assertIn("left: Math.round(panel.x) + panel.blurInset", blur)
+        self.assertIn("top: Math.round(panel.y) + panel.blurInset", blur)
 
         smoke = (ROOT / "tests/smoke/shell.qml").read_text(encoding="utf-8")
         self.assertNotIn("PopupWindow", smoke)

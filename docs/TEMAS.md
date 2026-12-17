@@ -330,7 +330,7 @@ izquierda.
 
 ### Menú y paneles flotantes
 
-Solo con Eleven, el menú de Inicio y los paneles flotan:
+Con Eleven (y con CrystalShell, ver su sección), el menú de Inicio y los paneles flotan:
 
 - se centran en horizontal sobre la pantalla, en lugar de seguir al botón que
   los abre; con la barra a la izquierda o a la derecha se centran en vertical;
@@ -438,9 +438,17 @@ empaquetados junto a los de tus carpetas de imágenes.
 ## Tema `crystalshell`
 
 Se elige en **Inicio → Apariencia → Tema** o con
-`swayshellctl appearance theme crystalshell`. Es la base del tema: define la
-paleta, las formas y la altura de la barra, sin cambiar la distribución de los
-paneles ni de Inicio.
+`swayshellctl appearance theme crystalshell`. Define la paleta, las formas, la
+altura de la barra y unos paneles flotantes, sin cambiar la distribución interna
+de los paneles ni de Inicio.
+
+- Inicio y los paneles flotan a 8 px de la barra, con sombra y borde neutro.
+  Se abren centrados sobre el control que los llama (en barras laterales, a su
+  altura) y, si caben, dejan al menos 8 px con los bordes de la pantalla a lo
+  largo de la barra; si no, se centran. Con Inicio en el centro de la pantalla,
+  sigue ahí.
+- En modo cristal, el desenfoque se recoge un poco hacia dentro para que no
+  asome por las esquinas redondeadas.
 
 - Modo oscuro de forma predeterminada; `bar.panelMode: "light"` usa la paleta
   clara.
@@ -473,5 +481,6 @@ Un tema controla **colores, formas (`shape`), fuentes, radios, espaciado y
 valores por defecto de estilo/altura/opacidad**. Un tema **no** cambia la
 distribución interna de los paneles, el comportamiento de los módulos ni el
 diseño de la interfaz en QML, y nunca ejecuta código ni scripts. La excepción
-es el nombre `eleven`, que selecciona presentaciones incluidas en swayshell; el
-JSON del tema sigue sin cambiar la distribución ni ejecutar código.
+son los nombres `eleven` y `crystalshell`, que seleccionan presentaciones
+incluidas en swayshell; el JSON del tema sigue sin cambiar la distribución ni
+ejecutar código.
