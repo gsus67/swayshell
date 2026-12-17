@@ -86,6 +86,21 @@ class TaskbarTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ConfigError):
                 change_appearance({}, [("taskbarGrouping", value)])
 
+    def test_dock_configuration(self):
+        self.assertEqual(validate_config({})["dock"],
+                         {"enabled": False, "position": "bottom", "autohide": False})
+        for position in ("top", "right", "bottom", "left"):
+            raw = change_appearance({}, [("dock.position", position), ("dock.enabled", "true"),
+                                         ("dock.autohide", "false")])
+            self.assertEqual(raw["dock"], {"position": position, "enabled": True, "autohide": False})
+            self.assertEqual(validate_config(raw)["dock"], raw["dock"])
+        for key, value in (("enabled", "false"), ("autohide", None), ("position", "center"), ("size", 1)):
+            with self.subTest(key=key, value=value), self.assertRaises(ConfigError):
+                validate_config({"dock": {key: value}})
+        for value in ("si", True, None, []):
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                change_appearance({}, [("dock.enabled", value)])
+
     def test_pins_persist_in_private_configuration_and_migrate(self):
         sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
         update = runpy.run_path(str(ROOT / "shell/modules/startmenu/preferences.py"))["update"]

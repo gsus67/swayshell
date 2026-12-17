@@ -29,6 +29,7 @@ class ResolvedTests(unittest.TestCase):
     def candidate(self):
         return {"version": 1, "revision": "new", "theme": {}, "lang": "es",
                 "panels": {"background": {"mode": "auto"}}, "font": "",
+                "dock": {"enabled": False, "position": "bottom", "autohide": False},
                 "bar": {"position": "top", "height": 26, "margin": 4, "look": "swayshell", "style": "islands",
                         "opacity": 1, "panelOpacity": 1, "color": "", "iconSet": "unicode", "iconFont": "",
                         "dragReorder": True, "panelMode": "dark", "accent": "auto", "taskbarGrouping": "combined"},
@@ -53,6 +54,19 @@ class ResolvedTests(unittest.TestCase):
     def test_valid_runtime_survives(self):
         value = self.candidate()
         self.assertEqual(self.sanitize(value), value)
+
+    def test_dock_survives_and_defaults_without_discarding_the_runtime(self):
+        value = self.candidate()
+        value["dock"] = {"enabled": True, "position": "left", "autohide": True}
+        self.assertEqual(self.sanitize(value), value)
+        defaults = self.candidate()["dock"]
+        for invalid in (None, [], "true", {"enabled": "true", "position": "center", "autohide": 1}):
+            with self.subTest(dock=invalid):
+                value["dock"] = invalid
+                self.assertEqual(self.sanitize(value), self.candidate())
+        del value["dock"]
+        self.assertEqual(self.sanitize(value)["dock"], defaults)
+        self.assertNotIn("dock", self.sanitize(value, "layoutState"))
 
     def test_legacy_module_defaults_to_non_external_and_untrusted(self):
         value = self.candidate()
