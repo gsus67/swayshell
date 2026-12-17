@@ -27,7 +27,8 @@ def every_argv():
             windows_vm.start_argv(), windows_vm.stop_argv(), windows_vm.rm_argv(),
             windows_vm.volume_create_argv(), windows_vm.volume_rm_argv(),
             windows_vm.secret_create_argv(), windows_vm.secret_rm_argv(),
-            windows_vm.secret_show_argv(), windows_vm.image_exists_argv(), windows_vm.viewer_argv({})]
+            windows_vm.secret_show_argv(), windows_vm.image_exists_argv(), windows_vm.viewer_argv({}),
+            windows_vm.rdp_argv("/usr/bin/xfreerdp3")]
 
 
 # Prefijo con el que run y start sobreviven al cierre del terminal flotante.
@@ -346,13 +347,16 @@ class FakePodman:
         return subprocess.CompletedProcess(argv, code, stdout=stdout, stderr="")
 
 
-class FlowTests(unittest.TestCase):
-    CREATE = ["secret create", "volume create", "pull", "run", "viewer"]
+class FlowCase(unittest.TestCase):
+    """Entorno aislado para crear, abrir y detener con un Podman simulado."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        for patcher in (patch.dict(os.environ, {"XDG_STATE_HOME": directory.name}),
+        data = Path(directory.name) / "data"
+        self.desktop = data / "applications/swayshell-windows-vm.desktop"
+        for patcher in (patch.dict(os.environ, {"XDG_STATE_HOME": directory.name,
+                                                "XDG_DATA_HOME": str(data)}),
                         patch.object(windows_vm, "reason", return_value=""),
                         patch.object(windows_vm, "preflight", return_value=([], [])),
                         patch("sys.stdin.isatty", return_value=True)):
@@ -366,6 +370,10 @@ class FlowTests(unittest.TestCase):
             result = windows_vm.install(ensure=ensure, language=language, runner=self.podman)
         self.prompts = prompt.call_count
         return result, output.getvalue()
+
+
+class FlowTests(FlowCase):
+    CREATE = ["secret create", "volume create", "pull", "run", "viewer"]
 
     def stop(self):
         with patch("sys.stdout", new_callable=io.StringIO):
@@ -459,7 +467,142 @@ class FlowTests(unittest.TestCase):
         ])
 
 
+class FakeClient:
+    """Cliente de escritorio remoto que apunta lo que recibe por la entrada estándar."""
+
+    def __init__(self, code=None):
+        self.code = code  # None: sigue abierto pasado el margen.
+        self.argv = None
+        self.kwargs = {}
+        self.options = ""
+
+    def __call__(self, argv, **kwargs):
+        self.argv, self.kwargs = argv, kwargs
+        client = self
+
+        class Input(io.StringIO):
+            def close(self):
+                if not self.closed:
+                    client.options = self.getvalue()
+                super().close()
+
+        self.stdin = Input()
+        return self
+
+    def wait(self, timeout):
+        if self.code is None:
+            raise subprocess.TimeoutExpired(self.argv, timeout)
+        return self.code
+
+
+class OpenTests(FlowCase):
+    CLIENT = "/usr/bin/xfreerdp3"
+
+    def setUp(self):
+        super().setUp()
+        self.assertEqual(self.install()[0], 0)
+        self.podman.changes.clear()
+        self.podman.argvs.clear()
+        self.client = FakeClient()
+
+    def open(self, *, ready=True):
+        with patch.object(windows_vm, "rdp_ready", return_value=ready), \
+                patch.object(windows_vm, "rdp_client", return_value=self.CLIENT), \
+                patch.object(windows_vm, "RDP_WAIT_SECONDS", 0), \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
+            result = windows_vm.open_vm(runner=self.podman, popen=self.client)
+        return result, output.getvalue()
+
+    def test_open_starts_the_vm_and_sends_every_option_through_stdin(self):
+        result, output = self.open()
+        self.assertEqual(result, 0)
+        self.assertEqual(self.podman.changes, ["start"])
+        self.assertIn(windows_vm.start_argv(), self.podman.argvs)
+        self.assertEqual(self.client.argv, [*SCOPE, self.CLIENT, "/args-from:stdin"])
+        self.assertTrue(self.client.kwargs["start_new_session"])
+        self.assertEqual(self.client.options.splitlines(), [
+            "/v:127.0.0.1:13389", "/u:swayshell", f"/p:{self.podman.password}", "/cert:tofu",
+            "+clipboard", "/dynamic-resolution",
+        ])
+        self.assertNotIn(self.podman.password, str([self.client.argv, self.podman.argvs]))
+        self.assertNotIn(self.podman.password, output)
+
+    def test_without_rdp_it_opens_the_viewer_and_notifies(self):
+        result, output = self.open(ready=False)
+        self.assertEqual(result, 0)
+        self.assertIsNone(self.client.argv)
+        self.assertEqual(self.podman.changes, ["start", "viewer", "viewer"])
+        self.assertEqual(self.podman.argvs[-2][0], "/usr/bin/notify-send")
+        self.assertIn(windows_vm.VIEWER_URL, self.podman.argvs[-2][-1])
+        self.assertIn(windows_vm.VIEWER_URL, output)
+        self.assertNotIn(windows_vm.secret_show_argv(), self.podman.argvs)
+
+    def test_a_client_that_fails_at_once_falls_back_to_the_viewer(self):
+        self.client = FakeClient(code=131)
+        self.assertEqual(self.open()[0], 0)
+        self.assertEqual(self.podman.argvs[-1][-1], windows_vm.VIEWER_URL)
+
+    def test_open_touches_nothing_without_an_own_container(self):
+        for objects in ({}, {"container": {}}):
+            with self.subTest(objects=objects):
+                self.podman.objects = objects
+                self.assertEqual(self.open()[0], 1)
+                self.assertEqual(self.podman.changes, [])
+                self.assertIsNone(self.client.argv)
+
+    def test_a_second_window_does_nothing(self):
+        with patch("sys.stdout", new_callable=io.StringIO), windows_vm._exclusive() as free:
+            self.assertTrue(free)
+            self.assertEqual(self.open()[0], 1)
+            self.assertEqual(self.install()[0], 1)
+        self.assertEqual(self.podman.argvs, [])
+
+    def test_install_writes_the_launcher(self):
+        content = self.desktop.read_bytes()
+        self.assertTrue(content.startswith(b"[Desktop Entry]\nX-Swayshell-WindowsVm=true\n"))
+        self.assertIn(b"Icon=computer\n", content)
+        self.assertIn(b'windows_vm.py" open\n', content)
+        self.assertNotIn(self.podman.password.encode(), content)
+
+    def test_a_foreign_launcher_is_left_alone(self):
+        foreign = b"[Desktop Entry]\nName=Other\n"
+        self.desktop.write_bytes(foreign)
+        result, output = self.install()
+        self.assertEqual(result, 0)
+        self.assertEqual(self.desktop.read_bytes(), foreign)
+        self.assertIn(str(self.desktop), output)
+
+
+class LauncherTests(unittest.TestCase):
+    def test_the_launcher_opens_a_floating_terminal(self):
+        calls = []
+        with patch.object(windows_vm, "configured_language", return_value="en"):
+            windows_vm.open_terminal(execv=lambda *args: calls.append(args))
+        (program, argv), = calls
+        self.assertEqual(program, "/usr/bin/foot")
+        self.assertEqual(argv[:3], ["/usr/bin/foot", "-a", "swayshell-maintenance-open-windows-vm"])
+        self.assertEqual(argv[argv.index("--") + 1:], [
+            "/usr/bin/python3", "-B", str(windows_vm.MAINTENANCE), "run-floating", "en",
+            "open-windows-vm", "",
+        ])
+
+    def test_only_open_is_accepted(self):
+        with patch.object(windows_vm, "open_terminal") as terminal:
+            self.assertEqual(windows_vm.main(["stop"]), 2)
+        terminal.assert_not_called()
+
+
 class WiringTests(unittest.TestCase):
+    def test_a_successful_open_closes_the_terminal_without_pausing(self):
+        with patch.object(maintenance, "has_foot_parent", return_value=True), \
+                patch("sys.stdin.isatty", return_value=True), \
+                patch("os.geteuid", return_value=1000), \
+                patch.object(windows_vm, "run", return_value=0), \
+                patch("builtins.input") as prompt, \
+                patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(maintenance.main(["run-floating", "es", windows_vm.OPEN_ACTION, ""]), 0)
+        prompt.assert_not_called()
+
     def test_maintenance_dispatches_with_the_interface_language(self):
         with patch.object(windows_vm, "run", return_value=0) as run:
             for action in windows_vm.ACTIONS:
