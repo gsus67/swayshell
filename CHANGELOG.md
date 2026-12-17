@@ -12,6 +12,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `entrance is not defined` porque su doble de `PanelWindow` no incluía la
   animación de entrada. El shell no cambia.
 
+
+- En la barra de tareas y el Dock, un botón con **varias ventanas de la misma
+  aplicación** alterna entre ellas con clics repetidos, y el **clic central abre
+  otra ventana** en lugar de cerrarlas todas (si la aplicación está en el
+  catálogo). Para cerrarlas está el menú. Con una sola ventana, o con las
+  ventanas sin agrupar, los clics hacen lo mismo que antes. Vale en todos los
+  temas.
 - En los temas `eleven` y `crystalshell`, los paneles y el Dock **aparecen con un
   fundido y un desplazamiento corto** (150 ms) desde su borde. Se cierran al
   instante y los demás temas no cambian. Se desactiva con

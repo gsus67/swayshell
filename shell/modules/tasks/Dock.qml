@@ -5,6 +5,7 @@ import QtQuick.Controls.Basic as Controls
 import qs.core
 import qs.ui
 import "../../core/BarGeometry.js" as BarGeometry
+import "../../core/TaskbarModel.js" as TaskbarModel
 
 Rectangle {
     id: dock
@@ -121,7 +122,7 @@ Rectangle {
 
                 TapHandler {
                     acceptedButtons: Qt.MiddleButton
-                    onTapped: dock.taskbar?.close(button.modelData)
+                    onTapped: dock.taskbar?.secondaryActivate(button.modelData)
                 }
                 TapHandler {
                     acceptedButtons: Qt.RightButton
@@ -157,7 +158,8 @@ Rectangle {
                     x: at.x
                     y: at.y
                     visible: titleHover.hovered && !contextMenu.visible
-                    description: button.description + "\n" + I18n.t("taskbar.menu_hint")
+                    description: button.description + "\n" + I18n.t(
+                        TaskbarModel.opensWindow(button.modelData) ? "taskbar.group_hint" : "taskbar.menu_hint")
                 }
             }
         }

@@ -60,6 +60,23 @@ function items(values, catalog, pinnedIds, grouping = "independent") {
     }));
 }
 
+// A click on the focused group moves to its next window. Ids give a stable order:
+// Sway reorders floating windows in the tree when they are focused.
+function focusTarget(item) {
+    const windows = item.windows ?? [];
+    const current = windows.find(window => window.active);
+    if (!current || windows.length < 2) return item.window;
+    // Compare ids, not objects: a delegate's model data may hand out copies.
+    const ids = windows.map(window => window.id).sort((a, b) => a - b);
+    const next = ids[(ids.indexOf(current.id) + 1) % ids.length];
+    return windows.find(window => window.id === next);
+}
+
+// Middle click opens another window of a known app that already has several; otherwise it closes.
+function opensWindow(item) {
+    return !!item.application && (item.windows?.length ?? 0) > 1;
+}
+
 function moveCommand(id, workspace) {
     if (!Number.isSafeInteger(id) || id <= 0) return "";
     if (Number.isSafeInteger(workspace) && workspace > 0)

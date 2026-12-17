@@ -19,8 +19,14 @@ Scope {
     }
 
     function activate(item: var): void {
-        if (item.window) dispatch(item.window.id, "focus");
+        const target = Model.focusTarget(item);
+        if (target) dispatch(target.id, "focus");
         else if (item.application) applications.launch(item.application);
+    }
+
+    function secondaryActivate(item: var): void {
+        if (Model.opensWindow(item)) open(item);
+        else close(item);
     }
 
     function open(item: var): void {

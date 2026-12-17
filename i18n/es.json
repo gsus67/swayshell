@@ -1481,6 +1481,7 @@
   "polkit.authenticating": "Autenticando…",
   "polkit.agent_already_registered": "No se pudo registrar el agente de polkit. Si la sesión ya tiene otro agente, se conserva el existente.",
   "taskbar.menu_hint": "Clic central: cerrar · Clic derecho: menú",
+  "taskbar.group_hint": "Clic: cambiar de ventana · Clic central: nueva ventana · Clic derecho: menú",
   "tray.show_hidden": "Mostrar iconos ocultos",
   "tray.empty": "No hay iconos en la bandeja",
   "tray.back": "Volver",
