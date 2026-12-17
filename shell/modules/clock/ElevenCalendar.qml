@@ -3,7 +3,7 @@ import QtQuick
 import qs.core
 import qs.ui
 
-// Eleven's calendar; the shown month and today belong to the clock panel.
+// The calendar of Eleven and CrystalShell; the shown month and today belong to the clock panel.
 Column {
     id: view
 

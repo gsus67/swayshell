@@ -9,8 +9,8 @@ Scope {
     readonly property var notifications: server.trackedNotifications.values
     readonly property int maximumVisible: 5
     property bool doNotDisturb: false
-    // Only Eleven offers a control to turn it off, so other themes are never muted.
-    readonly property bool silenced: doNotDisturb && Theme.eleven
+    // Themes without a notification centre offer no control to turn it off, so they are never muted.
+    readonly property bool silenced: doNotDisturb && Theme.notificationCenter
     readonly property int maximumHistory: 50
     // Memory only: nothing about past notifications reaches the disk.
     readonly property ListModel history: ListModel {}
@@ -26,7 +26,7 @@ Scope {
 
     // Plain copies only: the notification and its actions are gone once it closes.
     function remember(notification: var): void {
-        if (!Theme.eleven || notification.transient)
+        if (!Theme.notificationCenter || notification.transient)
             return;
         forget(notification.id);
         history.insert(0, {
