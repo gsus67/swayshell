@@ -29,8 +29,8 @@ Consulta el [modelo de amenazas](docs/MODELO-AMENAZAS.md) y la
 ## Versiones soportadas
 
 Esta política centra las correcciones en la última versión estable publicada
-(v0.1.14 en esta revisión). No se comprometen parches retroactivos para v0.1.8
-a v0.1.13 ni versiones anteriores; actualiza antes de comprobar una regresión.
+(v0.1.99 en esta revisión). No se comprometen parches retroactivos para v0.1.98
+ni versiones anteriores; actualiza antes de comprobar una regresión.
 La rama de desarrollo permite validar cambios, pero no constituye una línea
 estable con soporte separado. No hay un calendario de mantenimiento garantizado.
 
