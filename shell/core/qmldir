@@ -49,5 +49,6 @@ SystemInfoService 1.0 SystemInfoService.qml
 WorkspaceService 1.0 WorkspaceService.qml
 WindowService 1.0 WindowService.qml
 TaskbarService 1.0 TaskbarService.qml
+DockWindow 1.0 DockWindow.qml
 
 PolkitAgentController 1.0 PolkitAgentController.qml

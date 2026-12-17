@@ -123,7 +123,7 @@ genérico. La rueda permite recorrer los botones que excedan `max-items`
 
 `TaskbarService` usa Sway IPC y `ApplicationService` para lanzar y anclar;
 `Widget.qml` conserva el contrato `BarModule` y las medidas y colores de `Theme`.
-El servicio se carga únicamente al activar el módulo.
+El servicio se carga únicamente al activar el módulo o el [Dock](#dock).
 
 El tema Eleven cambia la presentación de la barra de tareas sin añadir ni quitar
 funciones (ver [Tema `eleven`](TEMAS.md#barra-de-tareas-y-reloj)).
@@ -342,8 +342,8 @@ IPC de I3/Quickshell, sin ejecutar comandos de shell.
 
 ## Dock
 
-El Dock es opcional y no es un módulo: no ocupa una sección de la barra. De
-momento solo existe su configuración; activarlo todavía no muestra nada.
+El Dock es opcional y no es un módulo: no ocupa una sección de la barra. Está
+apagado por defecto y funciona en todos los temas, con o sin el módulo `tasks`.
 
 ```sh
 swayshellctl appearance dock.enabled true      # true o false; apagado por defecto
@@ -354,6 +354,20 @@ swayshellctl appearance dock.autohide true     # true o false; apagado por defec
 Se guarda en `config.json` como
 `"dock": {"enabled": false, "position": "bottom", "autohide": false}` y aparece
 en `swayshellctl list --settings`. Un archivo sin `dock` sigue siendo válido.
+
+Con `dock.enabled` en `true` aparece una superficie en cada pantalla, centrada en
+el borde elegido, con las aplicaciones ancladas primero y después las abiertas.
+Reserva su espacio, así que no tapa las ventanas en mosaico; la pantalla completa
+lo cubre. Las acciones son las de la [barra de tareas](#barra-de-tareas-integrada):
+clic enfoca o lanza, clic central cierra y clic derecho abre el menú, que se
+despliega alejándose del borde. El título aparece al pasar el puntero, como texto
+plano, y el indicador junto al borde distingue ventanas abiertas, activas y
+urgentes. Si no caben todas, la rueda recorre el resto. Sin ancladas ni ventanas
+abiertas, el Dock no se muestra.
+
+Dock y barra de tareas comparten los anclados (también con Inicio) y la
+agrupación de ventanas; pueden estar activos a la vez. `dock.autohide` se guarda,
+pero todavía no tiene efecto.
 
 **Volver a una versión anterior:** esa versión rechaza `dock` como campo
 desconocido. La barra arranca con el estado restaurado, pero los cambios por

@@ -431,7 +431,7 @@ class SpeedTestRuntimeTests(unittest.TestCase):
             root.mkdir()
             (root.parent / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
             (root.parent / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
-            for name in ("core", "ui"):
+            for name in ("core", "ui", "modules"):
                 (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             (root / "shell.qml").write_text(SPEED_VIEW_PROBE, encoding="utf-8")
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
@@ -494,7 +494,7 @@ class SpeedTestRuntimeTests(unittest.TestCase):
             root.mkdir()
             (root.parent / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
             (root.parent / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
-            for name in ("core", "ui"):
+            for name in ("core", "ui", "modules"):
                 (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             (root / "shell.qml").write_text(SPEED_THEME_PROBE, encoding="utf-8")
             env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
