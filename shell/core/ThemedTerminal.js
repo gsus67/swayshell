@@ -35,6 +35,7 @@ const maintenanceTitles = {
     "add-flathub": ["startmenu.add_flathub"],
     "mount-at-boot": ["startmenu.disks", "startmenu.disks_enable"],
     "unmount-at-boot": ["startmenu.disks", "startmenu.disks_disable"],
+    "repair-icons": ["startmenu.disks", "startmenu.disks_icons"],
     "shell-update": ["startmenu.update_shell"],
     "shell-update-main": ["startmenu.shell_update_main"],
     "shell-rollback": ["startmenu.shell_update_rollback"],

@@ -247,7 +247,47 @@ automático. Discos es una única entrada que también responde a la búsqueda d
 «montaje automático». Dentro hay una fila por disco (identificado por su UUID)
 que abre sus cuatro acciones: **Abrir**, **Desmontar**, **Montar al iniciar**
 (o quitarlo) y **Mostrar en el gestor de archivos**. Las que no se pueden usar
-aparecen desactivadas con el motivo. Las preferencias se guardan en `${XDG_CONFIG_HOME:-$HOME/.config}`.
+aparecen desactivadas con el motivo.
+
+En equipos con SELinux (Fedora), un disco montado en `/mnt/<nombre>` puede
+quedar sin iconos de `.exe` ni miniaturas en Thunar. En ese caso aparece además
+**Reparar iconos y miniaturas**, solo si SELinux está en Enforcing o
+Permissive, existe `/usr/sbin/semanage` y la carpeta no tiene ya la etiqueta
+`user_home_t`. En el terminal flotante consulta primero las reglas locales y
+después muestra y, tras confirmar, ejecuta:
+
+```sh
+sudo semanage fcontext -l -C -n   # consulta, antes de confirmar
+sudo semanage fcontext -a -t user_home_t "/mnt/<nombre>(/.*)?"
+sudo restorecon -R /mnt/<nombre>
+```
+
+Se detiene sin cambiar nada si la consulta falla o si alguna regla o
+equivalencia local puede afectar a `/mnt/<nombre>` o a algo dentro: `semanage`
+modificaría en silencio una regla previa o la nueva taparía una más concreta.
+Ante una expresión que no pueda descartar, también se detiene; por ejemplo, con
+cualquier regla que use `|` fuera de paréntesis o de una clase `[…]`. La carpeta
+debe ser un punto de montaje y seguir siendo el mismo disco antes de aplicar y
+al terminar; si no, no se da por reparada. Tampoco puede haber nada montado
+dentro (por ejemplo, `/dev` o `/home` enlazados en un chroot), porque
+`restorecon -R` entraría ahí: se comprueba en `/proc/self/mounts` al empezar,
+tras confirmar y justo antes de `restorecon`. Desmonta esos sistemas y repite.
+Si `restorecon` no llega a ejecutarse, falla o se interrumpe, la fila sigue
+disponible (queda una marca en
+`${XDG_STATE_HOME:-$HOME/.local/state}/swayshell/icons-repair/`) y, como la
+regla ya existe, al repetir solo ejecuta `restorecon`. Si lo que falla es añadir
+la regla, se conserva la marca que hubiera dejado una reparación anterior.
+
+La contraseña la pide `sudo` en ese terminal; no se desactiva SELinux ni se
+tocan las reglas de `sudoers`. El cambio afecta a todos los archivos del disco,
+así que un servicio del sistema que los use (web, Samba…) puede perder el
+acceso. El nombre solo admite letras, números, `_` y `-`, sin enlaces
+simbólicos. En exFAT, FAT y otros montajes que no guardan etiquetas (sin
+`seclabel`) la acción aparece desactivada. Para quitar la regla:
+`sudo semanage fcontext -d "/mnt/<nombre>(/.*)?"` y después
+`sudo restorecon -R /mnt/<nombre>`.
+
+Las preferencias se guardan en `${XDG_CONFIG_HOME:-$HOME/.config}`.
 Si el archivo está enlazado con Stow, se actualiza su destino y se conserva el enlace.
 **Sistema → Seguridad → Firewall** abre una ventana propia con el tema de los paneles para
 gestionar `firewalld` (`firewall-cmd`) o `ufw`. Puedes activarlo desde la

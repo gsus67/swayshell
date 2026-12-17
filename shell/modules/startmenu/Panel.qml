@@ -461,7 +461,8 @@ FocusScope {
     readonly property var diskPages: diskRows.reduce((all, row) => {
         all[row.id] = [["open", "startmenu.disks_open"], ["unmount", "startmenu.disks_unmount"],
             ["boot", row.disk.enabled ? "startmenu.disks_disable" : "startmenu.disks_enable"],
-            ["repair", "startmenu.disks_repair"]].map(([action, key]) => ({
+            ["repair", "startmenu.disks_repair"]].concat(typeof row.disk.icons === "string"
+                ? [["icons", "startmenu.disks_icons"]] : []).map(([action, key]) => ({
             id: action + "-" + row.id, diskAction: action, label: I18n.t(key), icon: row.icon,
             aliases: [row.label, row.disk.name, row.disk.uuid], disk: row.disk
         }));
@@ -1067,6 +1068,12 @@ FocusScope {
             if (!entry.diskAction) return "";
             if (maintenance.launching) return "settings.working";
             if (diskRunner.running) return "settings.working";
+            // A label repair does not depend on who wrote the /etc/fstab line.
+            if (entry.diskAction === "icons") {
+                if (entry.disk.icons) return entry.disk.icons;
+                if (!maintenanceData.foot) return "startmenu.foot_missing";
+                return maintenanceData.terminal ? "" : "startmenu.terminal_missing";
+            }
             if (entry.diskAction !== "boot" && entry.diskAction !== "repair") {
                 if (entry.disk.system) return "startmenu.disks_system_partition";
                 return entry.diskAction === "unmount" && !entry.disk.mountpoint ? "startmenu.disks_not_mounted" : "";
@@ -1251,7 +1258,9 @@ FocusScope {
         } else if (entry.id === "task-manager") {
             maintenance.openTaskManager();
         } else if (entry.diskAction) {
-            if (entry.diskAction === "boot" || entry.diskAction === "repair")
+            if (entry.diskAction === "icons")
+                maintenance.run("repair-icons", entry.disk.mountpoint);
+            else if (entry.diskAction === "boot" || entry.diskAction === "repair")
                 maintenance.run(entry.disk.enabled && entry.diskAction === "boot" ? "unmount-at-boot" : "mount-at-boot", entry.disk.uuid);
             else {
                 diskMessage = "";

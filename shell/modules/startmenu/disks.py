@@ -6,11 +6,13 @@ cambio guarda la copia /etc/fstab.swayshell.bak, la escritura se reemplaza de
 forma atómica y findmnt --verify valida el archivo; si falla se restaura la
 copia. Los pasos privilegiados son binarios del sistema con argumentos
 validados, ejecutados con sudo desde el terminal flotante, nunca desde el
-servicio.
+servicio. La reparación de iconos (etiqueta SELinux de un /mnt/<nombre>) sigue
+la misma regla.
 """
 
 from pathlib import Path
 import json
+import os
 import re
 import shlex
 import socket
@@ -19,6 +21,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from swayshell.config import xdg_dir
 from swayshell.i18n import confirm, t
 
 LSBLK = "/usr/bin/lsblk"
@@ -31,6 +34,15 @@ MKDIR = "/usr/bin/mkdir"
 RMDIR = "/usr/bin/rmdir"
 RM = "/usr/bin/rm"
 MOUNT = "/usr/bin/mount"
+SEMANAGE = "/usr/sbin/semanage"
+RESTORECON = "/usr/sbin/restorecon"
+SELINUX_ENFORCE = Path("/sys/fs/selinux/enforce")
+MOUNTS = Path("/proc/self/mounts")
+# Etiqueta con la que Thunar y tumbler pueden leer iconos de .exe y miniaturas.
+USER_TYPE = "user_home_t"
+# Final de una regla fcontext que abarca una carpeta y todo su contenido.
+TREE = "(/.*)?"
+REGEX_META = ".^$*+?{}[]|()\\"
 LSBLK_FIELDS = "NAME,UUID,FSTYPE,LABEL,MOUNTPOINT,SIZE,TYPE,RM"
 
 FSTAB = Path("/etc/fstab")
@@ -64,6 +76,8 @@ ACTIONS_LABELS = {
     MOUNT_AT_BOOT: "startmenu.disks_enable",
     REMOVE_AT_BOOT: "startmenu.disks_disable",
 }
+# Fuera de ACTIONS: no toca /etc/fstab y su valor es un punto de montaje, no un UUID.
+REPAIR_ICONS = "repair-icons"
 
 
 def valid_uuid(value):
@@ -219,6 +233,9 @@ def entries(*, rows=None, fstab=FSTAB, runner=None):
             enabled or (valid_uuid(uuid) and not system and valid_fstype(row.get("fstype"))
                         and uuid not in referenced))}
         entry["status"] = status_key(entry)
+        icons = icons_state(row.get("mountpoint"))
+        if icons is not None:
+            entry["icons"] = icons
         menu.append(entry)
     return menu
 
@@ -394,10 +411,289 @@ def apply(plan, runner):
     return 0
 
 
+def selinux_active(enforce=SELINUX_ENFORCE):
+    """True en Enforcing o Permissive; sin SELinux el archivo no existe."""
+    try:
+        return enforce.read_text(encoding="ascii").strip() in {"0", "1"}
+    except (OSError, UnicodeError):
+        return False
+
+
+def icon_point(value, mount_root=MOUNT_ROOT):
+    """Directorio real <mount_root>/<nombre>, sin enlaces ni metacaracteres; None si no lo es."""
+    if not isinstance(value, str) or not value:
+        return None
+    point = Path(value)
+    if str(point) != value or point.parent != mount_root or not valid_name(point.name):
+        return None
+    try:
+        real = point.is_dir() and not point.is_symlink() and os.path.realpath(point) == value
+    except OSError:
+        return None
+    return point if real else None
+
+
+def context_type(path):
+    try:
+        value = os.getxattr(path, "security.selinux", follow_symlinks=False)
+    except OSError:
+        return ""
+    fields = value.rstrip(b"\0").decode("ascii", "replace").split(":")
+    return fields[2] if len(fields) >= 3 else ""
+
+
+def stores_labels(path, mounts=MOUNTS):
+    """restorecon omite en silencio los montajes sin «seclabel» (exFAT, FAT…)."""
+    try:
+        lines = mounts.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return True
+    best, options = "", None
+    for fields in (line.split() for line in lines):
+        if len(fields) < 4:
+            continue
+        target = fields[1]
+        # El más profundo que contiene la ruta; a igualdad, el montado después.
+        if (path == target or path.startswith(target.rstrip("/") + "/")) and len(target) >= len(best):
+            best, options = target, fields[3].split(",")
+    return options is None or "seclabel" in options
+
+
+def device_id(path):
+    return os.stat(path).st_dev
+
+
+def mounted_device(value, mounts=MOUNTS, device=device_id):
+    """st_dev de lo montado justo en value; None si ahí no hay nada montado."""
+    try:
+        lines = mounts.read_text(encoding="utf-8", errors="replace").splitlines()
+        if not any(line.split()[1:2] == [value] for line in lines):
+            return None
+        return device(value)
+    except OSError:
+        return None
+
+
+def mounts_below(value, mounts=MOUNTS):
+    """¿Hay algo montado dentro de value? «restorecon -R» entraría. Si no se puede leer, sí."""
+    try:
+        lines = mounts.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return True
+    return any(fields[1].startswith(value + "/") for fields in (line.split() for line in lines) if len(fields) > 1)
+
+
+def pending_dir():
+    """Marcas de reparaciones sin terminar: la raíz puede quedar etiquetada y el resto no."""
+    return xdg_dir("XDG_STATE_HOME", ".local/state") / "icons-repair"
+
+
+def literal_prefix(spec):
+    """Texto fijo con el que empieza una expresión de semanage y si es la expresión entera."""
+    text, index = "", 0
+    while index < len(spec):
+        char = spec[index]
+        if char == "\\" and index + 1 < len(spec) and not spec[index + 1].isalnum():
+            text += spec[index + 1]
+            index += 2
+            continue
+        if char in REGEX_META:
+            # «?», «*» y «{n}» pueden anular el carácter anterior.
+            return (text[:-1] if char in "?*{" else text), False
+        text += char
+        index += 1
+    return text, True
+
+
+def top_level_alternation(spec):
+    """¿Tiene un «|» fuera de paréntesis y de clases «[…]»?"""
+    depth, in_class, index = 0, False, 0
+    while index < len(spec):
+        char = spec[index]
+        if char == "\\":
+            index += 1
+        elif in_class:
+            in_class = char != "]"
+        elif char == "[":
+            in_class = True
+            # Un «]» al principio de la clase («[]…» o «[^]…») es literal.
+            index += spec[index + 1:index + 2] == "^"
+            index += spec[index + 1:index + 2] == "]"
+        elif char in "()":
+            depth += 1 if char == "(" else -1
+        elif char == "|" and depth <= 0:
+            return True
+        index += 1
+    return False
+
+
+def rule_covers(spec, point):
+    """¿La regla puede etiquetar point o algo debajo? Ante la duda, sí."""
+    # Cada alternativa empieza distinto y queda anclada por un solo lado: no se puede descartar.
+    if top_level_alternation(spec):
+        return True
+    below = point + "/"
+    prefix, literal = literal_prefix(spec.removesuffix(TREE))
+    if literal:
+        if prefix == point or prefix.startswith(below):
+            return True
+        return spec.endswith(TREE) and below.startswith(prefix.rstrip("/") + "/")
+    try:
+        if re.fullmatch(spec, point):
+            return True
+    except re.error:
+        pass
+    return below.startswith(prefix) or prefix.startswith(below) or ("|" in spec and point in spec)
+
+
+def local_rules(output, point):
+    """(está la regla propia, líneas que chocan) de «fcontext -l -C -n»; None si no se entiende."""
+    own, conflicts = False, []
+    for line in (" ".join(raw.split()) for raw in output.splitlines()):
+        if not line:
+            continue
+        if not line.startswith("/"):
+            return None
+        if " = " in line:
+            # Equivalencia: choca si cualquiera de sus lados contiene a point o está dentro.
+            if any(side == point or side.startswith(point + "/") or point.startswith(side.rstrip("/") + "/")
+                   for side in line.split(" = ", 1)):
+                conflicts.append(line)
+            continue
+        fields = line.split(" ")
+        if len(fields) < 3:
+            return None
+        spec, kind, label = fields[0], " ".join(fields[1:-1]), fields[-1].split(":")
+        if spec == point + TREE and kind == "all files" and label[2:3] == [USER_TYPE]:
+            own = True
+        elif rule_covers(spec, point):
+            conflicts.append(line)
+    return own, conflicts
+
+
+def query_output(args, runner):
+    """Salida de una consulta sin traducir; None si falla."""
+    try:
+        result = runner(args, check=False, stdout=subprocess.PIPE, text=True,  # noqa: S603
+                        env={**os.environ, "LC_ALL": "C"})
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        return None
+    return (result.stdout or "") if succeeded(result) else None
+
+
+def icons_state(value, *, mount_root=MOUNT_ROOT, enforce=SELINUX_ENFORCE, mounts=MOUNTS,
+                semanage=SEMANAGE, context=context_type, pending=None):
+    """None: no ofrecer la reparación; "": disponible; otra cosa: motivo por el que no se puede."""
+    point = icon_point(value, mount_root)
+    if point is None or not selinux_active(enforce) or not os.access(semanage, os.X_OK):
+        return None
+    if context(point) == USER_TYPE and not ((pending or pending_dir()) / point.name).exists():
+        return None
+    return "" if stores_labels(value, mounts) else "startmenu.disks_labels_unsupported"
+
+
+def repair_icons(value, *, runner, mount_root=MOUNT_ROOT, enforce=SELINUX_ENFORCE, mounts=MOUNTS,
+                 semanage=SEMANAGE, restorecon=RESTORECON, context=context_type, device=device_id,
+                 pending=None):
+    """Etiqueta un /mnt/<nombre> como user_home_t. Devuelve None si se cancela."""
+
+    def usable():
+        return (icon_point(value, mount_root) is not None and selinux_active(enforce)
+                and os.access(semanage, os.X_OK) and os.access(restorecon, os.X_OK)
+                and stores_labels(value, mounts))
+
+    if not usable():
+        print(t("startmenu.disks_icons_rejected"))
+        return 2
+    disk = mounted_device(value, mounts, device)
+
+    def same_disk():
+        return disk is not None and mounted_device(value, mounts, device) == disk
+
+    if not same_disk():
+        print(t("startmenu.disks_icons_unmounted", name=value))
+        return 2
+
+    def nested():
+        found = mounts_below(value, mounts)
+        if found:
+            print(t("startmenu.disks_icons_nested", name=value))
+        return found
+
+    if nested():
+        return 2
+    spec = value + TREE
+    query = [SUDO, "--", semanage, "fcontext", "-l", "-C", "-n"]
+    rule = [SUDO, "--", semanage, "fcontext", "-a", "-t", USER_TYPE, spec]
+    relabel = [SUDO, "--", restorecon, "-R", value]
+    host = "".join(char for char in socket.gethostname() if char.isprintable())
+    print(t("startmenu.terminal_action", action=t("startmenu.disks_icons")))
+    print(t("startmenu.terminal_source", host=host, source=t("startmenu.source_selinux")))
+    # «semanage -a» modificaría sin avisar una regla previa: se consulta antes de proponer nada.
+    print(t("startmenu.terminal_command", command=shlex.join(query)))
+    output = query_output(query, runner)
+    found = None if output is None else local_rules(output, value)
+    if found is None:
+        print(t("startmenu.disks_icons_query_failed"))
+        return 1
+    own, conflicts = found
+    if conflicts:
+        print(t("startmenu.disks_icons_conflict", name=value))
+        for line in conflicts:
+            print("  " + "".join(char for char in line if char.isprintable()))
+        return 1
+    if own:
+        print(t("startmenu.disks_icons_rule_exists", name=value))
+    for args in ((relabel,) if own else (rule, relabel)):
+        print(t("startmenu.terminal_command", command=shlex.join(args)))
+    print(t("startmenu.disks_icons_warning", name=value))
+    if not confirm("startmenu.terminal_confirm"):
+        return None
+    # El disco puede haberse desmontado mientras la pregunta esperaba respuesta.
+    if not usable():
+        print(t("startmenu.disks_icons_rejected"))
+        return 2
+    if not same_disk():
+        print(t("startmenu.disks_icons_unmounted", name=value))
+        return 2
+    if nested():
+        return 2
+    marker = (pending or pending_dir()) / Path(value).name
+    try:
+        marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # Una marca previa es de una reparación interrumpida: no se borra si ahora falla la regla.
+        created = not marker.exists()
+        marker.touch(mode=0o600)
+    except OSError:
+        print(t("startmenu.disks_icons_state_failed"))
+        return 1
+    if not own and not succeeded(run_step(runner, rule)):
+        if created:
+            marker.unlink(missing_ok=True)
+        print(t("startmenu.disks_icons_rule_failed"))
+        return 1
+    try:
+        # Sin el disco, restorecon etiquetaría la carpeta vacía que queda debajo.
+        relabelled = same_disk() and not nested() and succeeded(run_step(runner, relabel))
+    except KeyboardInterrupt:
+        relabelled = False
+    # No basta con el código de salida: se comprueban el disco y la etiqueta.
+    if not (relabelled and same_disk() and context(Path(value)) == USER_TYPE):
+        undo = shlex.join([SUDO, "--", semanage, "fcontext", "-d", spec])
+        print(t("startmenu.disks_icons_retry_failed", name=value) if own
+              else t("startmenu.disks_icons_failed", name=value, command=undo))
+        return 1
+    marker.unlink(missing_ok=True)
+    print(t("startmenu.disks_icons_done", name=value))
+    return 0
+
+
 def run(action, value, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, staged=STAGED,
-        mount_root=MOUNT_ROOT, runner=None):
+        mount_root=MOUNT_ROOT, runner=None, selinux=None):
     """Confirma en el terminal y aplica el cambio. Devuelve None si se cancela."""
     runner = runner or subprocess.run
+    if action == REPAIR_ICONS:
+        return repair_icons(value, runner=runner, mount_root=mount_root, **(selinux or {}))
     if action == MOUNT_AT_BOOT:
         code, plan = build_enable(value, uid, gid, rows=rows, fstab=fstab, backup=backup,
                                   staged=staged, mount_root=mount_root, runner=runner)
