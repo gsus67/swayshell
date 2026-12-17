@@ -366,8 +366,20 @@ urgentes. Si no caben todas, la rueda recorre el resto. Sin ancladas ni ventanas
 abiertas, el Dock no se muestra.
 
 Dock y barra de tareas comparten los anclados (también con Inicio) y la
-agrupación de ventanas; pueden estar activos a la vez. `dock.autohide` se guarda,
-pero todavía no tiene efecto.
+agrupación de ventanas; pueden estar activos a la vez.
+
+Con `dock.autohide` en `true` el Dock no reserva espacio y las ventanas usan todo
+el que queda libre. Oculto no se dibuja y solo una franja fina en su borde recibe
+el puntero; el resto de clics llega a la aplicación de debajo. Aparece al tocar
+esa franja y se oculta, sin animación, poco después de que el puntero salga. No
+se oculta con el puntero encima ni con el menú abierto. El cambio se aplica en
+vivo. Límites:
+
+- Si comparte borde con la barra, la franja queda junto a la barra y no en el
+  borde físico de la pantalla.
+- Entre dos monitores contiguos, el borde interior no frena el puntero: hay que
+  detenerlo sobre la franja.
+- Las ventanas a pantalla completa cubren el Dock, también su franja.
 
 **Volver a una versión anterior:** esa versión rechaza `dock` como campo
 desconocido. La barra arranca con el estado restaurado, pero los cambios por
