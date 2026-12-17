@@ -36,7 +36,7 @@ BUNDLED_THEMES_DIR = Path(__file__).resolve().parents[2] / "themes"
 PALETTE_COLOR_KEYS = ("base", "surface", "text", "muted", "accent", "warning", "critical")
 APPEARANCE_KEYS = ("panelMode", "accent", "theme", "theme.source", "style", "background.mode",
                    "background.color", "background.transparency", "panels.background.mode",
-                   "panels.background.transparency", "panels.startMenuPosition", "groups", "iconFont", "font",
+                   "panels.background.transparency", "panels.startMenuPosition", "panels.animation", "groups", "iconFont", "font",
                    "position", "taskbarGrouping", "dock.enabled", "dock.position", "dock.autohide")
 BAR_POSITIONS = ("top", "right", "bottom", "left")
 PANEL_MODES = ("dark", "light")
@@ -534,7 +534,7 @@ def change_appearance(raw, fields, *, named_accents=None):
                 or (key == "panelMode" and value not in ("auto", *PANEL_MODES))
                 or (key == "panels.startMenuPosition" and value not in ("button", "center"))
                 or (key in ("position", "dock.position") and value not in BAR_POSITIONS)
-                or (key in ("dock.enabled", "dock.autohide") and value not in ("true", "false"))
+                or (key in ("dock.enabled", "dock.autohide", "panels.animation") and value not in ("true", "false"))
                 or (key == "taskbarGrouping" and value not in ("combined", "independent"))
                 or (key == "accent" and not valid_accent(value, named_accents))
                 or (key == "theme" and not valid_theme_name(value))
@@ -555,6 +555,8 @@ def change_appearance(raw, fields, *, named_accents=None):
             changed.setdefault("panels", {}).setdefault("background", {})[key.rsplit(".", 1)[1]] = value
         elif key == "panels.startMenuPosition":
             changed.setdefault("panels", {})["startMenuPosition"] = value
+        elif key == "panels.animation":
+            changed.setdefault("panels", {})["animation"] = value == "true"
         elif key.startswith("dock."):
             # Compare with the literal: bool("false") is True.
             changed.setdefault("dock", {})[key.split(".")[1]] = value if key == "dock.position" else value == "true"
@@ -698,10 +700,13 @@ def validate_config(data, defaults=None, *, named_accents=None):
         if "transparency" in background:
             background_transparency(background["transparency"], "bar.background.transparency")
         bar["background"] = background
-    panels = object_fields(data.get("panels", {}), {"background", "startMenuPosition"}, "panels")
+    panels = object_fields(data.get("panels", {}), {"background", "startMenuPosition", "animation"}, "panels")
     start_menu_position = panels.get("startMenuPosition", defaults.get("panels", {}).get("startMenuPosition", "button"))
     if start_menu_position not in ("button", "center"):
         raise ConfigError(t("config.start_menu_position"))
+    panel_animation = panels.get("animation", defaults.get("panels", {}).get("animation", True))
+    if type(panel_animation) is not bool:
+        raise ConfigError(t("config.panels_animation"))
     panel_background = {"mode": "auto", **defaults.get("panels", {}).get("background", {}),
                         **object_fields(panels.get("background", {}), {"mode", "transparency"}, "panels.background")}
     if panel_background["mode"] not in BACKGROUND_CHOICES:
@@ -784,7 +789,8 @@ def validate_config(data, defaults=None, *, named_accents=None):
         # Settings are checked during resolution so a bad module stays isolated.
         modules[module_id] = dict(entry)
     return {"version": 1, "lang": lang, "theme": theme, "bar": bar, "updateChannel": update_channel,
-            "panels": {"background": panel_background, "startMenuPosition": start_menu_position}, "font": font,
+            "panels": {"background": panel_background, "startMenuPosition": start_menu_position,
+                       "animation": panel_animation}, "font": font,
             "layout": layout, "modules": modules, "idle": {"screenOff": screen_off}, "lock": {"backend": backend},
             "dock": dock}
 

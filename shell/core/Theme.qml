@@ -18,6 +18,9 @@ Singleton {
     readonly property bool crystal: Resolved.isCrystal(selectedThemeName)
     // Themes with their own calendar and notification centre, history and Do not disturb included.
     readonly property bool notificationCenter: eleven || crystal
+    // panels.animation; only Eleven and CrystalShell animate the entrance.
+    property bool panelAnimation: true
+    readonly property bool entryAnimation: panelAnimation && (eleven || crystal)
     property string iconSet: "auto"
     // Exact installed family; bar.iconFont wins over the theme's, empty means auto.
     property string configuredIconFont: ""
