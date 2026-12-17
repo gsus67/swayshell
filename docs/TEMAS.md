@@ -451,6 +451,11 @@ campana tachada. Sin el servicio de notificaciones, el panel contiene solo el
 calendario. Los límites y la privacidad del historial están en
 [Notificaciones](NOTIFICACIONES.md#no-molestar-e-historial-eleven-y-crystalshell).
 
+Con Eleven, los avisos emergentes salen abajo a la derecha, sin tapar la barra
+(con la barra inferior quedan sobre el reloj), a la misma distancia del borde que
+los paneles flotantes y con su misma sombra. CrystalShell los mantiene arriba a
+la derecha.
+
 ### Calendario
 
 Con Eleven y CrystalShell, el panel del reloj tiene su propio calendario. De

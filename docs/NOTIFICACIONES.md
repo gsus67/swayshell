@@ -8,6 +8,8 @@ funcionando, pero no recibe notificaciones. Solo un servidor puede poseer
 daemon de notificaciones antes de iniciar swayshell.
 
 Los avisos aparecen arriba a la derecha con los colores y controles del tema.
+Con Eleven salen abajo a la derecha, sin tapar la barra (con la barra inferior
+quedan sobre el reloj), y proyectan la misma sombra que los paneles flotantes.
 Muestran resumen, cuerpo como texto plano, icono local o del tema y acciones.
 Un clic en la tarjeta o en «Cerrar» descarta el aviso; los botones ejecutan
 la acción indicada por la aplicación y cierran el aviso.
