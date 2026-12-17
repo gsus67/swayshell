@@ -29,8 +29,10 @@ Item {
             panel.brightness.dragging = false;
     }
 
-    // Eleven keeps the keyboard-focused control in view.
-    readonly property Item focusedItem: Theme.eleven ? panel.Window.activeFocusItem : null
+    // Eleven and Crystal replace the switches with the same tiles.
+    readonly property bool tileLayout: Theme.eleven || Theme.crystal
+    // Both keep the keyboard-focused control in view.
+    readonly property Item focusedItem: tileLayout ? panel.Window.activeFocusItem : null
     onFocusedItemChanged: reveal(focusedItem)
 
     function reveal(item) {
@@ -62,7 +64,7 @@ Item {
             Column {
                 width: parent.width
                 spacing: Theme.spacing
-                visible: !Theme.eleven
+                visible: !panel.tileLayout
                     && !!(panel.controls.wifiReady || panel.bluetooth?.available || panel.controls.nightlightReady)
 
                 Toggle {
@@ -98,13 +100,13 @@ Item {
             Grid {
                 id: tiles
                 objectName: "elevenTiles"
-                readonly property real tileWidth: Math.floor((width - 2 * spacing) / 3)
+                readonly property real tileWidth: Math.floor((width - (columns - 1) * spacing) / columns)
 
                 width: parent.width
-                columns: 3
+                columns: Theme.crystal ? 2 : 3
                 spacing: Theme.spacing
                 // Service state, not child visibility: that one is effective and would never turn back on.
-                visible: Theme.eleven && !!(panel.controls.wifiReady || panel.bluetooth?.available
+                visible: panel.tileLayout && !!(panel.controls.wifiReady || panel.bluetooth?.available
                     || panel.controls.nightlightReady
                     || panel.services.notifications
                     || (panel.audio?.toggleMute && (panel.controls.volumeReady || panel.controls.inputReady)))
@@ -196,12 +198,13 @@ Item {
                 }
             }
 
-            Column {
+            Card {
+                objectName: "volumeCard"
                 visible: panel.controls.volumeReady
-                width: parent.width
 
                 ListRow {
                     width: parent.width
+                    bare: Theme.crystal
                     icon: panel.audio?.icon ?? ""
                     label: I18n.t("quicksettings.volume")
                     detail: Math.round(volume.value) + "%"
@@ -222,6 +225,7 @@ Item {
                     LevelSlider {
                         id: volume
                         objectName: "volume"
+                        trackColor: Theme.crystal ? Theme.panelOutline : Theme.controlFill(volume)
                         Layout.fillWidth: true
                         Accessible.name: I18n.t("audio.output_volume")
                         value: panel.audio?.percentage ?? 0
@@ -230,12 +234,13 @@ Item {
                 }
             }
 
-            Column {
+            Card {
+                objectName: "brightnessCard"
                 visible: !!panel.brightness?.available
-                width: parent.width
 
                 ListRow {
                     width: parent.width
+                    bare: Theme.crystal
                     icon: Icons.glyph("brightness")
                     label: I18n.t("module.brightness.name")
                     detail: Math.round(brightness.position * 100) + "%"
@@ -243,6 +248,7 @@ Item {
                 LevelSlider {
                     id: brightness
                     objectName: "brightness"
+                    trackColor: Theme.crystal ? Theme.panelOutline : Theme.controlFill(brightness)
                     width: parent.width
                     Accessible.name: I18n.t("quicksettings.brightness_accessible")
                     live: false
@@ -373,7 +379,7 @@ Item {
             }
 
             ListRow {
-                visible: !panel.controls.hasControls && !(Theme.eleven && panel.services.notifications)
+                visible: !panel.controls.hasControls && !(panel.tileLayout && panel.services.notifications)
                 width: parent.width
                 label: I18n.t("quicksettings.unavailable")
             }
@@ -384,6 +390,28 @@ Item {
         width: parent.width
         switchVisible: true
         unavailable: !switchInteractive
+    }
+
+    // Crystal sets volume and brightness on their own cards; elsewhere this is a bare column.
+    component Card: Rectangle {
+        id: card
+
+        default property alias content: body.data
+        readonly property int inset: Theme.crystal ? Math.round(Theme.spacing / 2) : 0
+
+        width: parent.width
+        implicitHeight: body.implicitHeight + 2 * inset
+        color: Theme.crystal ? Theme.controlFill(card) : Theme.clear
+        radius: Theme.crystal ? Theme.controlRadius : 0
+        border.width: Theme.crystal ? 1 : 0
+        border.color: Theme.panelOutline
+
+        Column {
+            id: body
+            x: card.inset
+            y: card.inset
+            width: card.width - 2 * card.inset
+        }
     }
 
     component LevelSlider: ThemedSlider {
