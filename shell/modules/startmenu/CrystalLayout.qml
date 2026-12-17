@@ -305,7 +305,7 @@ FocusScope {
         Grid {
             id: categoryGrid
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-            columns: Math.max(1, Math.min(categories.count + 1, Math.floor(width / 72)))
+            columns: Math.max(1, Math.min(categories.count + 1, Math.floor(width / 66)))
             Repeater {
                 id: categories
                 model: layout.controller.categories.filter(entry => entry.id !== "energy")

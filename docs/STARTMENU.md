@@ -25,8 +25,8 @@ para que la raíz quepa en el 90 % de la altura de la pantalla.
 
 El buscador recibe el foco al abrir y conserva su tamaño y posición dentro
 del menú en todos los niveles. El primer nivel sigue el orden Aplicaciones,
-Instalar, Eliminar, Gaming, Actualizar, Apariencia, Módulos, Sistema y Energía
-en ambos idiomas. Los iconos
+Instalar, Eliminar, Gaming, Actualizar, Apariencia, Módulos, Sistema, Primeros
+pasos y Energía en ambos idiomas. Los iconos
 usan Nerd Fonts v3 cuando hay una fuente compatible y tienen alternativa Unicode.
 La cabecera muestra el título del submenú hasta que empiezas a escribir.
 La búsqueda recorre todo el árbol desde cualquier submenú. Las coincidencias
@@ -100,6 +100,49 @@ esa opción por desconocida. En ese caso GIO lanza desde la unidad de swayshell
 con sus restricciones y el menú registra un aviso en el diario.
 `swayshellctl doctor` avisa si falta el ejecutable. Cualquier otro error de
 lanzamiento se muestra en el menú.
+
+## Primeros pasos
+
+**Inicio → Primeros pasos** es una guía corta para quien llega de Windows. Está
+disponible en todos los temas y diseños, y siempre se puede abrir desde Inicio.
+Cada fila abre algo que ya existe:
+
+| Fila | Qué abre |
+| --- | --- |
+| Ver tus archivos | Thunar en tu equipo |
+| Cambiar el aspecto | **Apariencia → Temas** |
+| Conectarte a una red Wi-Fi | El panel del módulo de red |
+| Instalar aplicaciones | **Inicio → Instalar** |
+| Super, Alt+Tab y captura | La lista de atajos de teclado |
+| Ajustes rápidos | El panel de ajustes rápidos |
+| Abrir la máquina Windows | La [máquina virtual de Windows](#máquina-virtual-de-windows) |
+
+Alt+Tab y Alt+Shift+Tab recorren las ventanas del layout actual; consulta
+[Teclas](TECLAS.md).
+
+La fila de Windows solo aparece si la máquina ya está instalada. Si el módulo
+de red o de ajustes rápidos está apagado, la fila lleva a **Módulos** para
+activarlo. Volver desde un destino de Inicio regresa a la guía.
+
+La guía no instala nada ni pide contraseñas. Si una acción necesita un paquete,
+sigue las reglas de siempre: terminal flotante y confirmación.
+
+En cada inicio de sesión, `swayshellctl first-steps` espera al shell y abre
+Inicio en esta página. **No mostrar al iniciar sesión** lo desactiva; la elección
+se guarda como `firstSteps.dismissed` en el `config.json` de swayshell. También
+puedes cambiarla desde una terminal:
+
+```sh
+swayshellctl set first-steps dismissed
+swayshellctl set first-steps shown
+```
+
+El arranque automático lo añade el instalador a su bloque de Sway. En una
+instalación anterior, vuelve a ejecutar el instalador para añadirlo.
+
+**Volver a una versión anterior:** esa versión rechaza `firstSteps` como campo
+desconocido. Quita la clave `firstSteps` de `config.json`; mientras siga ahí,
+los cambios por CLI fallan.
 
 ## Diseño Eleven
 

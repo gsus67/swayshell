@@ -34,8 +34,16 @@ ShellRoot {
                                       vpn: vpnLoader.item,
                                       power: powerLoader.item, appearance: appearanceWriter, settingsWriter: settingsWriter,
                                       firewall: firewallWindow, lock: sessionLockScreen, packages: packageWindow,
-                                      exeSaves: exeSavesWindow})
+                                      exeSaves: exeSavesWindow,
+                                      openModule: (moduleId, output) => root.openModule(moduleId, output)})
     signal panelRequested(string moduleId, string output)
+
+    function openModule(moduleId, output) {
+        if (root.runtime.modules[moduleId] === undefined) return false;
+        // Later: opening it closes the panel that is asking.
+        Qt.callLater(() => root.panelRequested(moduleId, output));
+        return true;
+    }
 
     // Keep the shell usable when the optional notifications plugin is absent.
     Loader {
@@ -313,6 +321,18 @@ ShellRoot {
                 panelHost.close();
             else
                 open("startmenu");
+        }
+
+        // Asked once at session start; false makes the caller try again.
+        function firstSteps(): bool {
+            if (sessionLockScreen.locked || Quickshell.screens.length === 0)
+                return false;
+            if (!(panelHost.isOpen && panelHost.entry?.id === "startmenu"))
+                open("startmenu");
+            if (!(panelHost.isOpen && panelHost.entry?.id === "startmenu" && panelHost.panelItem))
+                return false;
+            panelHost.panelItem.setPage("first-steps");
+            return true;
         }
 
         function isOpen(): bool {

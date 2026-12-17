@@ -1,0 +1,324 @@
+"""First steps page: saved dismissal, session start and the Start menu rows."""
+
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "lib"))
+
+from swayshell.config import ConfigError, change_first_steps, validate_config  # noqa: E402
+
+CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
+GLOBALS = CLI["main"].__globals__
+QS = shutil.which("quickshell")
+
+
+class ConfigTests(unittest.TestCase):
+    def test_validate_config_accepts_only_a_boolean_dismissal(self):
+        for good in ({}, {"firstSteps": {}}, {"firstSteps": {"dismissed": True}},
+                     {"firstSteps": {"dismissed": False}}):
+            with self.subTest(config=good):
+                validate_config(good)
+        for bad in ({"firstSteps": 1}, {"firstSteps": {"dismissed": "yes"}},
+                    {"firstSteps": {"dismissed": 1}}, {"firstSteps": {"other": True}}):
+            with self.subTest(config=bad), self.assertRaises(ConfigError):
+                validate_config(bad)
+
+    def test_change_first_steps_keeps_the_original_untouched(self):
+        raw = {"version": 1, "bar": {"position": "top"}}
+        self.assertEqual(change_first_steps(raw, "dismissed")["firstSteps"], {"dismissed": True})
+        self.assertEqual(change_first_steps(raw, "shown")["firstSteps"], {"dismissed": False})
+        self.assertEqual(raw, {"version": 1, "bar": {"position": "top"}})
+        for value in ("", "yes", None):
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                change_first_steps(raw, value)
+
+
+class CliTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.env = {"XDG_STATE_HOME": str(self.root / "state"), "XDG_CONFIG_HOME": str(self.root / "config")}
+        self.config_path = self.root / "config/swayshell/config.json"
+
+    def run_cli(self, *args, **globals_):
+        output, self.err = StringIO(), StringIO()
+        with patch.dict(os.environ, self.env, clear=True), patch("sys.argv", ["swayshellctl", *args]), \
+                patch.dict(GLOBALS, service_active=lambda: False, revision=lambda *a: None,
+                           package_installed=lambda _: False, **globals_), \
+                patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0)), \
+                redirect_stdout(output), redirect_stderr(self.err):
+            try:
+                code = CLI["main"]()
+            except (ConfigError, SystemExit) as error:
+                self.err.write(str(error))
+                code = error.code if isinstance(error, SystemExit) and error.code else 1
+        return code, output.getvalue()
+
+    def listed(self):
+        code, output = self.run_cli("list", "--settings")
+        self.assertEqual(code, 0, self.err.getvalue())
+        return json.loads(output)["firstStepsDismissed"]
+
+    def test_dismissal_is_saved_in_config_json_and_listed(self):
+        self.assertIs(self.listed(), False)
+        self.assertEqual(self.run_cli("set", "first-steps", "dismissed")[0], 0, self.err.getvalue())
+        self.assertEqual(json.loads(self.config_path.read_text())["firstSteps"], {"dismissed": True})
+        self.assertIs(self.listed(), True)
+        # No other state file records it.
+        self.assertNotIn("firstSteps", (self.root / "state/swayshell/resolved.json").read_text())
+        self.assertEqual(self.run_cli("set", "first-steps", "shown")[0], 0, self.err.getvalue())
+        self.assertIs(self.listed(), False)
+        self.assertNotEqual(self.run_cli("set", "first-steps", "maybe")[0], 0)
+
+    def session_start(self, answers):
+        calls, waits = [], []
+
+        def shell_ipc(_executable, method, *arguments, timeout):
+            calls.append((method, arguments))
+            answer = answers.pop(0) if answers else None
+            return None if answer is None else subprocess.CompletedProcess([], 0, answer + "\n", "")
+
+        with patch("time.sleep", waits.append):
+            code, _ = self.run_cli("first-steps", shell_ipc=shell_ipc)
+        return code, calls, waits
+
+    def test_session_start_waits_for_the_shell_and_opens_the_page_once(self):
+        code, calls, waits = self.session_start([None, "false", "true", "true"])
+        self.assertEqual(code, 0, self.err.getvalue())
+        self.assertEqual(calls, [("firstSteps", ())] * 3)
+        self.assertEqual(len(waits), 2)
+        # Opening it does not dismiss it.
+        self.assertFalse(self.config_path.exists())
+
+    def test_session_start_gives_up_quietly_when_the_shell_never_answers(self):
+        code, calls, _ = self.session_start([])
+        self.assertEqual(code, 1)
+        self.assertEqual(len(calls), CLI["FIRST_STEPS_ATTEMPTS"])
+
+    def test_session_start_does_nothing_once_dismissed(self):
+        self.config_path.parent.mkdir(parents=True)
+        self.config_path.write_text(json.dumps({"firstSteps": {"dismissed": True}}))
+        code, calls, _ = self.session_start(["true"])
+        self.assertEqual((code, calls), (0, []))
+
+
+class SessionTests(unittest.TestCase):
+    def test_sway_opens_it_once_per_session_and_binds_the_window_switch(self):
+        base = (ROOT / "config/sway-base.conf").read_text().splitlines()
+        # The managed block reaches every installation. "exec", not "exec_always":
+        # reloading Sway must not bring the page back.
+        managed = (ROOT / "scripts/sway-autostart.py").read_text()
+        self.assertIn('b"exec --no-startup-id ~/.local/bin/swayshellctl first-steps"', managed)
+        self.assertIn("EXE_SAVES_STARTUP, FIRST_STEPS_STARTUP,", managed)
+        # Window switching lives with the other defaults, which only take free combinations.
+        self.assertIn('b"bindsym Mod1+Tab focus next"', managed)
+        self.assertIn('b"bindsym Mod1+Shift+Tab focus prev"', managed)
+        self.assertFalse([line for line in base if "Tab focus" in line])
+
+    def test_texts_exist_in_both_languages_without_jargon(self):
+        catalogs = {lang: json.loads((ROOT / f"i18n/{lang}.json").read_text()) for lang in ("es", "en")}
+        keys = {lang: {key for key in catalog if "first_steps" in key} for lang, catalog in catalogs.items()}
+        self.assertEqual(keys["es"], keys["en"])
+        self.assertTrue(keys["es"])
+        for lang, catalog in catalogs.items():
+            for key in keys[lang]:
+                with self.subTest(lang=lang, key=key):
+                    for word in ("Thunar", "Flatpak", "IPC", "shell", "Sway"):
+                        self.assertNotIn(word.lower(), catalog[key].lower().split())
+
+
+@unittest.skipUnless(QS, "Quickshell requerido")
+class PanelTests(unittest.TestCase):
+    def probe(self, config):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = root / "shell"
+            session.mkdir()
+            for name in ("core", "ui", "modules", "icons"):
+                (session / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            for name in ("i18n", "themes", "bin", "lib", "config"):
+                (root / name).symlink_to(ROOT / name, target_is_directory=True)
+            (session / "shell.qml").write_text(PROBE, encoding="utf-8")
+            home = root / "home-config"
+            (home / "swayshell").mkdir(parents=True)
+            (home / "swayshell/config.json").write_text(json.dumps(config))
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": str(home),
+                   "XDG_STATE_HOME": str(root / "state"),
+                   "FIRST_STEPS_DISMISSED": "1" if config.get("firstSteps", {}).get("dismissed") else ""}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run([QS, "-p", str(session / "shell.qml"), "--no-color"],
+                                    capture_output=True, text=True, timeout=30, env=env)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn("FIRST_STEPS_OK", output)
+            self.assertNotIn("TypeError", output)
+            self.assertNotIn("ReferenceError", output)
+
+    def test_page_steps_dismissal_and_navigation_in_every_theme(self):
+        self.probe({})
+
+    def test_dismissed_page_stays_reachable_without_the_dismiss_row(self):
+        self.probe({"firstSteps": {"dismissed": True}})
+
+
+PROBE = r'''
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/startmenu" as Start
+ShellRoot {
+    id: root
+    readonly property bool dismissed: Quickshell.env("FIRST_STEPS_DISMISSED") === "1"
+    property var opened: []
+    property var saved: []
+    function check(value, message) { if (!value) throw new Error(message); }
+    QtObject {
+        id: power
+        property string armedAction: ""
+        property bool busy: false
+        property string message: ""
+        property string lockReason: ""
+        function refreshHibernate() {}
+        function can(action) { return true; }
+        function needsConfirmation(action) { return action !== "lock"; }
+        function cancel() { armedAction = ""; }
+    }
+    QtObject {
+        id: writer
+        property bool running: false
+        property string messageKey: ""
+        signal finished(bool success)
+        function saveSetting(key, value) { root.saved = root.saved.concat([key + " " + value]); }
+    }
+    function openModule(moduleId, output) {
+        root.opened = root.opened.concat([moduleId + " " + output]);
+        return moduleId === "network";
+    }
+    Window {
+        id: window
+        visible: true; width: 800; height: 700
+        Start.Panel {
+            id: panel
+            width: implicitWidth; height: implicitHeight
+            settings: ({}); screen: ({name: "OUT-1", width: 800, height: 700})
+            services: ({power: power, settingsWriter: writer, openModule: root.openModule})
+        }
+    }
+    function row(id) { return panel.visibleEntries.find(entry => entry.id === id); }
+    function ids() { return panel.visibleEntries.map(entry => entry.id).join(","); }
+    function step(id) {
+        panel.setPage("first-steps");
+        const entry = row(id);
+        check(entry && panel.interactive(entry), id + " must be usable: " + (entry && panel.unavailableReason(entry)));
+        panel.activate(entry);
+    }
+    Timer {
+        running: true; interval: 100; repeat: true
+        property int phase: 0
+        property int ticks: 0
+        onTriggered: {
+            if (++ticks > 200) { console.error("FIRST_STEPS_TIMEOUT", phase, root.ids()); Qt.exit(1); return; }
+            try {
+                if (phase === 0) {
+                    // Opening Start never jumps to the page by itself: only the session start asks for it.
+                    root.check(panel.page === "root", "Start opens on its root");
+                    root.check(panel.categories.some(c => c.id === "first-steps" && c.submenu), "Category in Start");
+                    panel.setPage("first-steps");
+                    phase++;
+                } else if (phase === 1 && !panel.maintenanceData.loading && panel.maintenanceData.terminal !== undefined
+                        && (root.dismissed || root.row("step-dismiss")) && !panel.applications.loading) {
+                    // Run once: quitting is not immediate and a second pass would repeat every step.
+                    stop();
+                    panel.applications.entries = [];
+                    const base = "step-files,step-theme,step-wifi,step-apps,step-keys,step-quick";
+                    if (root.dismissed) {
+                        root.check(root.ids() === base, "Dismissed rows: " + root.ids());
+                        root.check(panel.categories.some(c => c.id === "first-steps"), "Still reachable");
+                        console.log("FIRST_STEPS_OK"); Qt.quit(); return;
+                    }
+                    root.check(root.ids() === base + ",step-dismiss", "Rows: " + root.ids());
+                    root.check(panel.visibleEntries.every(e => !e.submenu && e.label && e.description), "Short texts");
+                    root.check(panel.pageTitle !== "", "Page title");
+
+                    root.step("step-theme");
+                    root.check(panel.page === "themes", "Theme picker");
+                    panel.back();
+                    root.check(panel.page === "first-steps", "Back to the steps from themes: " + panel.page);
+                    root.step("step-apps");
+                    root.check(panel.page === "install", "Install section");
+                    panel.back();
+                    root.check(panel.page === "first-steps", "Back to the steps from install: " + panel.page);
+                    root.check(panel.visibleEntries[3].id === "step-apps", "Rows keep their place");
+                    root.step("step-keys");
+                    root.check(panel.page === "shortcuts", "Shortcut list");
+                    panel.back();
+                    root.check(panel.page === "first-steps", "Back to the steps from shortcuts: " + panel.page);
+                    panel.back();
+                    root.check(panel.page === "root", "Back to Start");
+
+                    root.step("step-wifi");
+                    root.check(root.opened.join(";") === "network OUT-1", "Wi-Fi panel: " + root.opened);
+                    root.step("step-quick");
+                    root.check(root.opened[1] === "quicksettings OUT-1", "Quick settings asked for");
+                    root.check(panel.page === "modules" && panel.statusMessage !== "",
+                        "A module that is off explains where to turn it on");
+                    panel.back();
+                    root.check(panel.page === "first-steps", "Back to the steps from modules: " + panel.page);
+
+                    panel.setPage("root");
+                    panel.activate(panel.visibleEntries.find(e => e.id === "install"));
+                    panel.back();
+                    root.check(panel.page === "root", "The normal way into Install still returns to Start");
+
+                    panel.applications.entries = [{id: "swayshell-windows-vm.desktop", name: "Windows",
+                        path: "/nonexistent", generic: "", keywords: [], icon: ""}];
+                    panel.setPage("first-steps");
+                    root.check(root.ids() === base + ",step-windows,step-dismiss", "Windows row: " + root.ids());
+                    root.check(panel.interactive(root.row("step-windows")), "Windows machine opens");
+                    panel.applications.entries = [];
+
+                    for (const theme of ["eleven", "crystalshell"]) {
+                        Theme.themeName = theme;
+                        panel.setPage("first-steps");
+                        root.check(!panel.homeShown && panel.visibleEntries.length === 7, "Page in " + theme);
+                    }
+
+                    panel.setPage("root");
+                    const field = panel.searchField;
+                    field.text = "Official Packages";
+                    const found = panel.visibleEntries.filter(e => e.id === "install-packages").length;
+                    root.check(found <= 1, "The steps must not index other pages twice: " + found);
+                    field.clear();
+
+                    panel.setPage("first-steps");
+                    writer.running = true;
+                    root.check(!panel.interactive(root.row("step-dismiss")), "No second save while writing");
+                    writer.running = false;
+                    root.step("step-dismiss");
+                    root.check(root.saved.join(";") === "first-steps dismissed", "Saved: " + root.saved);
+                    console.log("FIRST_STEPS_OK"); Qt.quit();
+                }
+            } catch (error) {
+                console.error("FIRST_STEPS_FAIL", phase, error); Qt.exit(1);
+            }
+        }
+    }
+}
+'''
+
+
+if __name__ == "__main__":
+    unittest.main()

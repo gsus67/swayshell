@@ -602,6 +602,24 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(generated, self.sway_config.read_bytes())
 
+    def test_autostart_adds_window_switching_only_on_free_combinations(self):
+        forward = b"bindsym Mod1+Tab focus next"
+        backward = b"bindsym Mod1+Shift+Tab focus prev"
+        self.sway_config.parent.mkdir(parents=True, exist_ok=True)
+        self.sway_config.write_bytes(b"# mine\n")
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        installed = self.sway_config.read_bytes().splitlines()
+        self.assertEqual((installed.count(forward), installed.count(backward)), (1, 1))
+        for combo in (b"Mod1+Tab", b"Alt+Tab"):
+            with self.subTest(combo=combo):
+                self.sway_config.write_bytes(b"bindsym " + combo + b" exec my-switcher\n")
+                result = self.install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                installed = self.sway_config.read_bytes()
+                self.assertNotIn(forward, installed)
+                self.assertIn(backward, installed)
+
     def test_autostart_preserves_the_users_task_manager_combination(self):
         generated = b"bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager"
         shortcut_file = self.sway_config.parent / "shortcuts"
@@ -1318,11 +1336,13 @@ class InstallTests(unittest.TestCase):
         prefix = "exec --no-startup-id "
         commands = [line.removeprefix(prefix) for line in self.sway_config.read_text().splitlines()
                     if line.startswith(prefix)]
-        self.assertEqual(len(commands), 2)
+        self.assertEqual(len(commands), 3)
         self.assertTrue(commands[0].startswith("systemctl --user import-environment"))
         self.assertEqual(commands[1], "~/.local/bin/swayshellctl exe-saves-startup")
+        self.assertEqual(commands[2], "~/.local/bin/swayshellctl first-steps")
         script = self.home / "autostart"
-        script.write_text("#!/bin/sh\n" + "\n".join(commands) + "\n", encoding="utf-8")
+        # Only the service commands: First steps would wait here for a shell that never answers.
+        script.write_text("#!/bin/sh\n" + "\n".join(commands[:2]) + "\n", encoding="utf-8")
         script.chmod(0o700)
         (self.home / "reset-fails").touch()
         self.env.update(WAYLAND_DISPLAY="wayland-test", SWAYSOCK="/fake/sway.sock")
