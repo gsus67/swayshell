@@ -55,6 +55,8 @@ PORTAL_ENVIRONMENT = (
     b"WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP=sway DISPLAY"
 )
 EXE_SAVES_STARTUP = b"exec --no-startup-id ~/.local/bin/swayshellctl exe-saves-startup"
+# Opens Start on the introduction until it is dismissed; only at login, not on reload.
+FIRST_STEPS_STARTUP = b"exec --no-startup-id ~/.local/bin/swayshellctl first-steps"
 # Plain Sway rejects layer_effects. Keep the optional FX commands out of the config parser.
 PANEL_BLUR_ONLY = b"exec_always --no-startup-id swaymsg -q 'layer_effects swayshell-panel-glass blur enable'"
 PANEL_BLUR = PANEL_BLUR_ONLY + b" && swaymsg -q 'blur_radius 8'"
@@ -67,7 +69,12 @@ TERMINAL_BORDER = b'for_window [app_id="^swayshell-(maintenance-[a-z-]+|task-man
 WINDOW_RULES = (FLOAT_ABOUT, FLOAT_MAINTENANCE, FLOAT_UTILITIES, TERMINAL_BORDER)
 OPEN_FILES = b"bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshellctl files"
 OPEN_TASK_MANAGER = b"bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager"
-DEFAULT_BINDINGS = {b"mod4+e": OPEN_FILES, b"control+shift+escape": OPEN_TASK_MANAGER}
+NEXT_WINDOW = b"bindsym Mod1+Tab focus next"
+PREVIOUS_WINDOW = b"bindsym Mod1+Shift+Tab focus prev"
+DEFAULT_BINDINGS = {b"mod4+e": OPEN_FILES, b"control+shift+escape": OPEN_TASK_MANAGER,
+                    b"mod1+tab": NEXT_WINDOW, b"mod1+shift+tab": PREVIOUS_WINDOW}
+# Sway accepts several names for one modifier; compare combinations by a single one.
+MODIFIER_ALIASES = {b"ctrl": b"control", b"alt": b"mod1", b"super": b"mod4", b"logo": b"mod4"}
 
 
 def client_colors(palette):
@@ -142,7 +149,8 @@ def sway_palette(config_dir):
 def with_block(content, keybindings, colors, wallpaper_lines, *, bindings, add_blur_radius=True):
     include = shlex.quote(str(keybindings))
     blur_line = PANEL_BLUR if add_blur_radius else PANEL_BLUR_ONLY
-    block = [PORTAL_ENVIRONMENT, AUTOSTART, EXE_SAVES_STARTUP, *WINDOW_RULES, blur_line]
+    block = [PORTAL_ENVIRONMENT, AUTOSTART, EXE_SAVES_STARTUP, FIRST_STEPS_STARTUP,
+             *WINDOW_RULES, blur_line]
     block.extend(bindings)
     block.extend((b"include " + os.fsencode(include), *colors, *wallpaper_lines))
     return append_block(content, BEGIN, block, END)
@@ -209,7 +217,7 @@ def missing_default_bindings(content, source, keybindings):
             combo = next((word for word in words[1:] if not word.startswith(b"--")), b"").strip(b"\"'")
             combo = re.sub(rb"\$[\w-]+", lambda match: variables.get(match[0], match[0]), combo)
             modifiers = combo.lower().split(b"+")
-            existing.add(frozenset(b"control" if part == b"ctrl" else part for part in modifiers))
+            existing.add(frozenset(MODIFIER_ALIASES.get(part, part) for part in modifiers))
     return [line for combo, line in DEFAULT_BINDINGS.items() if frozenset(combo.split(b"+")) not in existing]
 
 
