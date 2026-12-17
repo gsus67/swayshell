@@ -130,7 +130,6 @@ class SettingsTests(unittest.TestCase):
         return {row["id"]: row["enabled"] for row in self.settings_data()["modules"]}
 
     def test_eleven_layout_places_the_bar_and_keeps_every_module(self):
-        special = {"startmenu", "tasks", "tray", "quicksettings", "clock"}
         self.write_config({"version": 1, "bar": {"style": "gotas", "position": "left", "margin": 6, "height": 30,
                                                  "accent": "blue", "groups": [["cpu", "memory", "clock"]]},
                            "modules": {"gpu": {"enabled": False}}})
@@ -142,18 +141,48 @@ class SettingsTests(unittest.TestCase):
             "style": "gotas", "position": "bottom", "margin": 0, "height": 30, "accent": "blue",
             "background": {"mode": "auto", "color": "auto"}})
         after = self.bar_layout()
-        self.assertEqual(after["center"], [["startmenu"], ["tasks"]])
-        self.assertEqual(after["right"], [["tray"], ["quicksettings"], ["clock"]])
-        self.assertEqual((after["center-left"], after["center-right"]), ([], []))
-        rest = [[key for key in island if key not in special]
-                for islands in before.values() for island in islands]
-        self.assertEqual(after["left"], [island for island in rest if island])
+        self.assertEqual(after, self.islands(
+            left="cpu memory gpu temperature workspaces", center="startmenu tasks",
+            right="tray vpn bluetooth nightlight display brightness audio network battery quicksettings clock power"))
 
         def members(layout):
             return sorted(key for islands in layout.values() for island in islands for key in island)
 
         self.assertEqual(members(after), members(before))
         self.assertEqual(self.enabled_modules(), {**enabled, "tasks": True, "quicksettings": True, "tray": True})
+
+    def islands(self, **sections):
+        """A bar layout with one island per module, as a preset places the ones it knows."""
+        return {section: [[key] for key in sections.get(section.replace("-", "_"), "").split()]
+                for section in ("left", "center-left", "center", "center-right", "right")}
+
+    def test_layouts_keep_user_modules_and_their_islands_next_to_the_center(self):
+        for module_id in ("extra", "other"):
+            directory = self.root / "config/swayshell/modules" / module_id
+            directory.mkdir(parents=True)
+            (directory / "Widget.qml").write_text("import QtQuick\nItem {}\n")
+            (directory / "module.json").write_text(json.dumps({
+                "schema": 1, "id": module_id, "name": module_id, "widget": "Widget.qml", "network": False,
+                "defaultEnabled": False, "defaultSection": "center", "settings": {}}))
+        original = {"version": 1, "layout": {"left": [["extra", "clock", "other"]]}}
+        for operation, section, position in ((self.eleven, "left", -1), (self.crystal, "right", 0)):
+            with self.subTest(section=section):
+                self.write_config(original)
+                self.assertEqual(operation("apply"), 0, self.err.getvalue())
+                after = self.bar_layout()
+                self.assertEqual(after[section][position], ["extra", "other"])
+                members = [key for islands in after.values() for island in islands for key in island]
+                self.assertEqual(len(members), len(set(members)))
+                self.assertIn("clock", members)
+                self.assertEqual(operation("undo"), 0, self.err.getvalue())
+                self.assertEqual(self.config(), original)
+
+    def test_layout_presets_order_every_built_in_module_once(self):
+        retired = {"about", "settings"}  # shipped as panels, never placed on the bar
+        built_in = sorted({path.parent.name for path in (ROOT / "shell/modules").glob("*/module.json")} - retired)
+        for name, preset in GLOBALS["ARRANGEMENTS"].items():
+            with self.subTest(preset=name):
+                self.assertEqual(sorted(key for ids in preset.order.values() for key in ids), built_in)
 
     def test_eleven_layout_undo_restores_the_previous_keys(self):
         cases = {
@@ -299,7 +328,6 @@ class SettingsTests(unittest.TestCase):
         return self.run_cli("crystal-layout", operation)[0]
 
     def test_crystal_layout_places_the_bar_and_swaps_tasks_for_the_dock(self):
-        special = {"startmenu", "workspaces", "tasks", "tray", "quicksettings", "clock"}
         self.write_config({"version": 1, "bar": {"style": "gotas", "position": "left", "margin": 6, "height": 30,
                                                  "accent": "blue", "groups": [["cpu", "memory", "clock"]]},
                            "modules": {"gpu": {"enabled": False}}, "dock": {"autohide": True}})
@@ -312,12 +340,10 @@ class SettingsTests(unittest.TestCase):
             "background": {"mode": "auto", "color": "auto"}})
         self.assertEqual(self.config()["dock"], {"autohide": True, "enabled": True, "position": "bottom"})
         after = self.bar_layout()
-        self.assertEqual(after["left"], [["startmenu"], ["workspaces"], ["tasks"]])
-        self.assertEqual(after["right"][-3:], [["tray"], ["quicksettings"], ["clock"]])
-        self.assertEqual((after["center-left"], after["center"], after["center-right"]), ([], [], []))
-        rest = [[key for key in island if key not in special]
-                for islands in before.values() for island in islands]
-        self.assertEqual(after["right"][:-3], [island for island in rest if island])
+        self.assertEqual(after, self.islands(
+            left="startmenu power workspaces tasks",
+            right="cpu memory gpu temperature tray nightlight vpn bluetooth display brightness "
+                  "audio battery network quicksettings clock"))
 
         def members(layout):
             return sorted(key for islands in layout.values() for island in islands for key in island)
