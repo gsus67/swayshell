@@ -321,6 +321,16 @@ class FakePodman:
         kind, action = argv[1], argv[2]
         if argv[0] != windows_vm.PODMAN:
             self.changes.append("viewer")
+        elif "rm" in (kind, action):
+            # «podman rm NOMBRE» es del contenedor; el resto, «podman TIPO rm».
+            step = "rm" if kind == "rm" else f"{kind} rm"
+            self.changes.append(step)
+            if step == self.fail:
+                code = 125
+            elif kind == "image":
+                self.image = False
+            else:
+                self.objects.pop("container" if kind == "rm" else kind, None)
         elif action == "exists":
             found = self.image if kind == "image" else kind in self.objects
             code = 0 if found else 1
@@ -359,6 +369,7 @@ class FlowCase(unittest.TestCase):
                                                 "XDG_DATA_HOME": str(data)}),
                         patch.object(windows_vm, "reason", return_value=""),
                         patch.object(windows_vm, "preflight", return_value=([], [])),
+                        patch.object(windows_vm, "podman_installed", return_value=True),
                         patch("sys.stdin.isatty", return_value=True)):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -571,6 +582,184 @@ class OpenTests(FlowCase):
         self.assertEqual(result, 0)
         self.assertEqual(self.desktop.read_bytes(), foreign)
         self.assertIn(str(self.desktop), output)
+
+
+class RemoveTests(FlowCase):
+    def setUp(self):
+        super().setUp()
+        config = self.desktop.parents[2] / "config"
+        patcher = patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.certificate = config / "freerdp/server/127.0.0.1_13389.pem"
+        self.certificate.parent.mkdir(parents=True)
+        self.certificate.write_text("certificate")
+        self.assertEqual(self.install()[0], 0)
+        self.podman.changes.clear()
+
+    def remove(self, *answers):
+        with patch("builtins.input", side_effect=answers) as prompt, \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
+            result = windows_vm.remove(runner=self.podman)
+        self.assertEqual(prompt.call_count, len(answers))
+        return result, output.getvalue()
+
+    def repair(self, answer="s"):
+        with patch("builtins.input", return_value=answer), \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
+            result = windows_vm.repair(ensure=lambda: 0, language="es", runner=self.podman)
+        return result, output.getvalue()
+
+    def test_cancelling_removes_nothing(self):
+        self.assertIsNone(self.remove("n")[0])
+        self.assertEqual(self.podman.changes, [])
+        self.assertTrue(self.desktop.exists())
+        self.assertTrue(self.certificate.exists())
+
+    def test_data_is_kept_unless_explicitly_accepted(self):
+        for answer in ("", "n", "otra cosa"):
+            with self.subTest(answer=answer):
+                result, output = self.remove("s", answer)
+                self.assertEqual(result, 0)
+                self.assertEqual(self.podman.changes, ["stop", "rm", "image rm"])
+                self.assertEqual(set(self.podman.objects), {"volume", "secret"})
+                self.assertIsNotNone(windows_vm.read_state())
+                self.assertFalse(self.desktop.exists())
+                self.assertFalse(self.certificate.exists())
+                self.assertIn("FreeRDP", output)
+                # Reinstalar reutiliza el volumen y el secreto.
+                password = self.podman.password
+                self.podman.changes.clear()
+                self.assertEqual(self.install()[0], 0)
+                self.assertEqual(self.podman.changes, ["pull", "run", "viewer"])
+                self.assertEqual(self.podman.password, password)
+                self.podman.changes.clear()
+
+    def test_accepting_both_leaves_nothing_and_removing_twice_is_fine(self):
+        self.assertEqual(self.remove("s", "s")[0], 0)
+        self.assertEqual(self.podman.changes, ["stop", "rm", "image rm", "volume rm", "secret rm"])
+        self.assertEqual(self.podman.objects, {})
+        self.assertIsNone(windows_vm.read_state())
+        self.assertFalse(self.desktop.exists())
+        self.assertFalse(self.certificate.exists())
+        self.podman.changes.clear()
+        self.assertEqual(self.remove()[0], 0)
+        self.assertEqual(self.podman.changes, [])
+
+    def test_kept_data_can_be_deleted_later(self):
+        self.remove("s", "n")
+        self.assertEqual(self.remove("s")[0], 0)
+        self.assertEqual(self.podman.objects, {})
+        self.assertIsNone(windows_vm.read_state())
+
+    def test_foreign_objects_and_launchers_are_left_alone(self):
+        self.podman.objects = {kind: {} for kind in ("container", "volume", "secret")}
+        self.podman.image = False
+        foreign = b"[Desktop Entry]\nName=Other\n"
+        self.desktop.write_bytes(foreign)
+        self.assertEqual(self.remove()[0], 0)
+        self.assertEqual(self.podman.changes, [])
+        self.assertEqual(set(self.podman.objects), {"container", "volume", "secret"})
+        self.assertEqual(self.desktop.read_bytes(), foreign)
+
+    def test_a_failed_container_removal_keeps_the_state_and_the_data(self):
+        self.podman.fail = "rm"
+        self.assertEqual(self.remove("s")[0], 125)
+        self.assertIsNotNone(windows_vm.read_state())
+        self.assertIn("volume", self.podman.objects)
+        self.assertTrue(self.desktop.exists())
+
+    def test_only_a_pinned_previous_image_is_accepted(self):
+        old = "docker.io/dockurr/windows@sha256:" + "a" * 64
+        for image, expected in ((old, old), ("docker.io/library/alpine", None), (5, None)):
+            with self.subTest(image=image):
+                windows_vm.atomic_json(windows_vm.state_path(), {"image": image})
+                self.assertEqual(windows_vm._previous_image(), expected)
+
+    def test_repair_recreates_the_container_with_the_same_data(self):
+        result, output = self.repair()
+        self.assertEqual(result, 0)
+        self.assertEqual(self.podman.changes, ["stop", "rm", "run"])
+        self.assertIn(windows_vm.run_argv("es"), self.podman.argvs)
+        self.assertNotIn(self.podman.password, output)
+        self.assertTrue(windows_vm.read_state()["complete"])
+
+    def test_repair_changes_nothing_when_cancelled_or_the_download_fails(self):
+        self.assertIsNone(self.repair("n")[0])
+        self.podman.image = False
+        self.podman.fail = "pull"
+        self.assertEqual(self.repair()[0], 125)
+        self.assertEqual(self.podman.changes, ["pull"])
+        self.assertIn("container", self.podman.objects)
+
+    def test_a_failed_repair_remembers_the_previous_image(self):
+        old = "docker.io/dockurr/windows@sha256:" + "a" * 64
+        for step in ("rm", "run"):
+            with self.subTest(step=step):
+                self.podman.objects["container"] = self.podman.labels
+                windows_vm.atomic_json(windows_vm.state_path(), {"image": old, "complete": True})
+                self.podman.fail = step
+                self.assertEqual(self.repair()[0], 125)
+                self.assertEqual(windows_vm.read_state()["previous"], old)
+
+                # Instalar entre medias no puede olvidar la referencia.
+                self.podman.fail = ""
+                self.assertEqual(self.install()[0], 0)
+                self.assertEqual(windows_vm.read_state()["previous"], old)
+
+                self.podman.argvs.clear()
+                self.assertEqual(self.repair()[0], 0)
+                self.assertIn(windows_vm.image_rm_argv(old), self.podman.argvs)
+                self.assertNotIn("previous", windows_vm.read_state())
+
+    def test_removing_without_podman_cleans_up(self):
+        def missing(argv, **kwargs):
+            raise FileNotFoundError(argv[0])
+
+        self.podman = missing
+        with patch.object(windows_vm, "podman_installed", return_value=False):
+            self.assertIsNone(self.remove("n")[0])
+            self.assertTrue(self.desktop.exists())
+            self.assertIsNotNone(windows_vm.read_state())
+            self.assertEqual(self.remove("s")[0], 0)
+            self.assertFalse(self.desktop.exists())
+            self.assertFalse(self.certificate.exists())
+            self.assertIsNone(windows_vm.read_state())
+            # Sin acceso directo no queda nada que preguntar.
+            windows_vm.write_state()
+            self.assertEqual(self.remove()[0], 0)
+            self.assertIsNone(windows_vm.read_state())
+
+    def test_a_launcher_replaced_while_asking_is_left_alone(self):
+        foreign = b"[Desktop Entry]\nName=Other\n"
+
+        def answer(*_):
+            self.desktop.write_bytes(foreign)
+            return "s"
+
+        with patch("builtins.input", side_effect=answer), \
+                patch("sys.stdout", new_callable=io.StringIO):
+            windows_vm.remove(runner=self.podman)
+        self.assertEqual(self.desktop.read_bytes(), foreign)
+
+    def test_the_removal_question_mentions_the_certificate(self):
+        for language in windows_vm.LANGUAGES:
+            with self.subTest(language=language), windows_vm.using_language(language):
+                question = windows_vm.t("startmenu.windows_vm_remove_confirm")
+                self.assertIn("FreeRDP", question)
+
+    def test_repair_needs_the_data(self):
+        del self.podman.objects["volume"]
+        self.assertEqual(self.repair()[0], 1)
+        self.assertEqual(self.podman.changes, [])
+
+    def test_a_second_window_cannot_stop_repair_or_remove(self):
+        self.podman.argvs.clear()
+        with patch("sys.stdout", new_callable=io.StringIO), windows_vm._exclusive():
+            self.assertEqual(windows_vm.stop(runner=self.podman), 1)
+            self.assertEqual(self.repair()[0], 1)
+            self.assertEqual(self.remove()[0], 1)
+        self.assertEqual(self.podman.argvs, [])
 
 
 class LauncherTests(unittest.TestCase):

@@ -14,6 +14,7 @@ import fcntl
 import json
 import os
 import platform
+import re
 import secrets
 import shutil
 import socket
@@ -30,7 +31,9 @@ PODMAN = "/usr/bin/podman"
 INSTALL_ACTION = "windows-vm"
 STOP_ACTION = "stop-windows-vm"
 OPEN_ACTION = "open-windows-vm"
-ACTIONS = (INSTALL_ACTION, STOP_ACTION, OPEN_ACTION)
+REPAIR_ACTION = "repair-windows-vm"
+REMOVE_ACTION = "remove-windows-vm"
+ACTIONS = (INSTALL_ACTION, STOP_ACTION, OPEN_ACTION, REPAIR_ACTION, REMOVE_ACTION)
 FOOT = "/usr/bin/foot"
 NOTIFY = "/usr/bin/notify-send"
 MAINTENANCE = Path(__file__).resolve().with_name("maintenance.py")
@@ -54,6 +57,10 @@ LABEL_KEY = "swayshell.component"
 LABEL_VALUE = "windows-vm"
 LABEL = f"{LABEL_KEY}={LABEL_VALUE}"
 ABSENT = ""  # Respuesta de owned() cuando no hay ningún objeto con ese nombre.
+# Objetos de Podman que llevan la etiqueta propia.
+OBJECTS = (("container", NAME), ("volume", VOLUME), ("secret", SECRET))
+# Una imagen anterior anotada en el estado solo se borra si tiene esta forma.
+PINNED_IMAGE = re.compile(r"docker\.io/dockurr/windows@sha256:[0-9a-f]{64}")
 # Versión 6.06 fijada por contenido; se actualiza con un cambio revisado.
 IMAGE = ("docker.io/dockurr/windows@sha256:"
          "16fd7c39a3e48bb946d29c59dc6015942e5b900a1fa5d7e5552053bfc48ee2ea")
@@ -149,8 +156,13 @@ def secret_show_argv():
     return [PODMAN, "secret", "inspect", "--showsecret", "--format", "{{.SecretData}}", SECRET]
 
 
-def image_exists_argv():
-    return [PODMAN, "image", "exists", IMAGE]
+def image_exists_argv(image=IMAGE):
+    return [PODMAN, "image", "exists", image]
+
+
+def image_rm_argv(image=IMAGE):
+    # Sin «--force»: Podman la conserva si otro contenedor la usa.
+    return [PODMAN, "image", "rm", image]
 
 
 def viewer_argv(environment):
@@ -217,6 +229,28 @@ def write_launcher():
         write_file(path, desktop_entry(), 0o644, replace=replace)
     except (OSError, ValueError):
         print(t("startmenu.windows_vm_launcher_failed"))
+
+
+def certificate_path():
+    """Certificado que FreeRDP 3 guarda con /cert:tofu para nuestro puerto local."""
+    from exe_thumbnail import user_path
+
+    return user_path("XDG_CONFIG_HOME", ".config") / "freerdp/server" / f"127.0.0.1_{RDP_PORT}.pem"
+
+
+def _own_launcher():
+    """El acceso directo propio, o None si no existe o es ajeno."""
+    from exe_handler import managed_file
+
+    try:
+        path = desktop_path()
+        return path if managed_file(path, DESKTOP_MARKER) else None
+    except (OSError, ValueError):
+        return None
+
+
+def podman_installed():
+    return os.access(PODMAN, os.X_OK)
 
 
 def reason(machine=None, kvm=KVM):
@@ -306,12 +340,18 @@ def read_state(path=None):
     return data if isinstance(data, dict) else {}
 
 
-def write_state(path=None, *, complete=False):
-    """complete: la instalación terminó y la contraseña ya se mostró."""
+def write_state(path=None, *, complete=False, replaced=False):
+    """complete: la instalación terminó y la contraseña ya se mostró.
+
+    La imagen de una versión anterior se conserva en «previous» hasta que la
+    reparación ejecuta la nueva sin errores (replaced).
+    """
     # atomic_json crea el temporal con modo 0600 y reemplaza de forma atómica.
     data = {"version": 1, "image": IMAGE}
     if complete:
         data["complete"] = True
+    if not replaced and (previous := _previous_image(path)):
+        data["previous"] = previous
     atomic_json(path or state_path(), data)
 
 
@@ -371,7 +411,7 @@ def rdp_ready(*, port=RDP_PORT, timeout=3):
 def _objects(runner):
     """Qué existe ya, o None (con el motivo en pantalla) si no se puede continuar."""
     found = {}
-    for kind, name in (("container", NAME), ("volume", VOLUME), ("secret", SECRET)):
+    for kind, name in OBJECTS:
         found[kind] = owned(kind, runner=runner)
         if found[kind] is None:
             print(t("startmenu.windows_vm_podman_failed"))
@@ -562,7 +602,13 @@ def open_vm(*, runner=None, popen=None):
 
 
 def stop(*, runner=None):
-    runner = runner or subprocess.run
+    # Con el mismo bloqueo que «Abrir»: si no, este acabaría abriendo el visor
+    # de una máquina recién detenida.
+    with _exclusive() as free:
+        return _stop(runner or subprocess.run) if free else 1
+
+
+def _stop(runner):
     found = owned(runner=runner)
     if found is None:
         print(t("startmenu.windows_vm_podman_failed"))
@@ -580,6 +626,162 @@ def stop(*, runner=None):
     return 0
 
 
+def repair(*, ensure, language, runner=None):
+    """Recrea el contenedor con la imagen fijada y los mismos datos."""
+    runner = runner or subprocess.run
+    if key := reason():
+        print(t(key))
+        return 1
+    with _exclusive() as free:
+        return _repair(ensure, language, runner) if free else 1
+
+
+def _repair(ensure, language, runner):
+    if (result := ensure()) != 0:
+        return result
+    if (found := _objects(runner)) is None:
+        return 1
+    if ABSENT in (found["volume"], found["secret"]):
+        print(t("startmenu.windows_vm_not_created"))
+        return 1
+    if not confirm("startmenu.windows_vm_repair_confirm"):
+        return None
+    if _objects(runner) != found:
+        print(t("startmenu.maintenance_unavailable"))
+        return 1
+    complete = bool((read_state() or {}).get("complete"))
+    previous = _previous_image()
+    # La imagen se descarga antes de tocar nada: si falla, todo sigue como estaba.
+    if runner(image_exists_argv(), check=False).returncode and (code := _step(runner, pull_argv())):
+        return code
+    write_state(complete=complete)
+    if found["container"] != ABSENT:
+        # El resultado lo decide «rm», que no borra un contenedor en marcha.
+        runner(stop_argv(), check=False)
+        if code := _step(runner, rm_argv()):
+            return code
+    if code := _step(runner, run_argv(language)):
+        return code
+    write_state(complete=complete, replaced=True)
+    if previous:
+        runner(image_rm_argv(previous), check=False)
+    if not complete:
+        if code := _show_password(runner):
+            return code
+        write_state(complete=True)
+    write_launcher()
+    print(t("startmenu.windows_vm_repaired"))
+    return 0
+
+
+def _previous_image(path=None):
+    """Imagen de una versión anterior anotada en el estado, o None."""
+    state = read_state(path) or {}
+    for image in (state.get("previous"), state.get("image")):
+        if isinstance(image, str) and image != IMAGE and PINNED_IMAGE.fullmatch(image):
+            return image
+    return None
+
+
+def _own_objects(runner):
+    """Objetos propios que existen, o None si Podman falla. Los ajenos se ignoran."""
+    found = set()
+    for kind, name in OBJECTS:
+        answer = owned(kind, runner=runner)
+        if answer is None:
+            print(t("startmenu.windows_vm_podman_failed"))
+            return None
+        if answer is False:
+            print(t("startmenu.windows_vm_foreign", name=name))
+        elif answer is True:
+            found.add(kind)
+    return found
+
+
+def remove(*, runner=None):
+    """Quita la máquina; los datos solo con una segunda confirmación.
+
+    Devuelve None si se cancela. Podman y FreeRDP no se desinstalan.
+    """
+    runner = runner or subprocess.run
+    with _exclusive() as free:
+        return _remove(runner) if free else 1
+
+
+def _remove_launcher():
+    # Se comprueba justo antes de borrar: pudo cambiar mientras se preguntaba.
+    if path := _own_launcher():
+        path.unlink(missing_ok=True)
+
+
+def _remove_without_podman():
+    """Sin Podman solo quedan el acceso directo, el certificado y el estado."""
+    if _own_launcher() and not confirm("startmenu.windows_vm_remove_confirm"):
+        return None
+    _remove_launcher()
+    certificate_path().unlink(missing_ok=True)
+    state_path().unlink(missing_ok=True)
+    # El disco sigue en el almacén de Podman, que ya no se puede consultar.
+    print(t("startmenu.windows_vm_data_kept"))
+    return 0
+
+
+def _remove(runner):
+    if not podman_installed():
+        return _remove_without_podman()
+    if (found := _own_objects(runner)) is None:
+        return 1
+    launcher = _own_launcher()
+    if not found and launcher is None and read_state() is None:
+        print(t("startmenu.windows_vm_not_created"))
+        return 0
+    images = [image for image in (IMAGE, _previous_image())
+              if image and not runner(image_exists_argv(image), check=False).returncode]
+    if "container" in found or images or launcher:
+        if not confirm("startmenu.windows_vm_remove_confirm"):
+            return None
+        if (found := _own_objects(runner)) is None:
+            return 1
+        # El estado se mantiene mientras quede algo que quitar.
+        if read_state() is None:
+            write_state()
+        if "container" in found:
+            # El resultado lo decide «rm», que no borra un contenedor en marcha.
+            runner(stop_argv(), check=False)
+            if code := _step(runner, rm_argv()):
+                return code
+        for image in images:
+            if runner(image_rm_argv(image), check=False).returncode:
+                print(t("startmenu.windows_vm_image_kept"))
+        _remove_launcher()
+    # Sin él, una máquina nueva no choca con el certificado de la anterior.
+    certificate_path().unlink(missing_ok=True)
+    print(t("startmenu.windows_vm_packages_kept"))
+    return _remove_data(runner)
+
+
+def _remove_data(runner):
+    if (found := _own_objects(runner)) is None:
+        return 1
+    if data := found & {"volume", "secret"}:
+        # Borrar el disco no tiene vuelta atrás: solo vale un «sí» explícito.
+        answer = input(t("startmenu.windows_vm_data_confirm") + " ").strip().casefold()
+        if answer not in {"s", "si", "sí", "y", "yes"}:
+            if read_state() is None:
+                write_state()
+            print(t("startmenu.windows_vm_data_kept"))
+            return 0
+        if _own_objects(runner) != found:
+            print(t("startmenu.maintenance_unavailable"))
+            return 1
+        for kind, argv in (("volume", volume_rm_argv()), ("secret", secret_rm_argv())):
+            if kind in data and (code := _step(runner, argv)):
+                return code
+    state_path().unlink(missing_ok=True)
+    print(t("startmenu.windows_vm_removed"))
+    return 0
+
+
 def run(action, *, ensure, language, runner=None):
     if action == INSTALL_ACTION:
         return install(ensure=ensure, language=language, runner=runner)
@@ -587,6 +789,10 @@ def run(action, *, ensure, language, runner=None):
         return stop(runner=runner)
     if action == OPEN_ACTION:
         return open_vm(runner=runner)
+    if action == REPAIR_ACTION:
+        return repair(ensure=ensure, language=language, runner=runner)
+    if action == REMOVE_ACTION:
+        return remove(runner=runner)
     return 2
 
 
