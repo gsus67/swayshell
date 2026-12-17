@@ -8,6 +8,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Inicio → Apariencia → Barra** permite activar el dock, elegir su borde y
+  ocultarlo automáticamente, sin editar `config.json` a mano.
 - Los iconos Papirus y las miniaturas de Thunar (`tumbler`) se instalan con las
   dependencias base; ya no dependen del grupo opcional de Thunar. Si un
   repositorio no los ofrece, el instalador avisa y continúa.
@@ -17,6 +19,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - Los ajustes rápidos de Eleven y Crystal responden a la acción «pulsar» de los
   lectores de pantalla.
 - El Dock descuenta el margen de la barra al calcular su longitud máxima.
+- Inicio y Ajustes no aceptan cambios mientras queda pendiente una recarga de la
+  configuración, para no actuar sobre datos antiguos.
 
 - Documentación al día: versión soportada en la política de seguridad (v0.1.99),
   resumen del README con Dock, disposiciones, Primeros pasos, Desarrollo y

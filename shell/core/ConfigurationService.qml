@@ -12,7 +12,7 @@ Scope {
     property var data: null
     property bool failed: false
     readonly property bool loading: reader.running
-    readonly property bool busy: saving || loading || writer?.running === true
+    readonly property bool busy: saving || loading || reloadPending || writer?.running === true
     readonly property var changes: Model.changesFor(moduleEdits)
     readonly property bool canDiscard: !busy && changes.length > 0
     readonly property bool canApply: canDiscard && !!writer && !failed
