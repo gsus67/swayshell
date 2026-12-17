@@ -8,6 +8,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Inicio propio en `crystalshell`** (720×600): búsqueda arriba, anclados en
+  seis columnas con páginas, una fila de aplicaciones recientes y las
+  categorías con icono en una tira inferior, con el menú de energía al final.
+  En pantallas bajas muestra dos filas de anclados. Escribir desde cualquier
+  icono empieza a buscar. Eleven y los demás temas no cambian.
+
 - **Dock opcional** (apagado por defecto): apps ancladas y abiertas en una
   superficie propia en cada pantalla, en cualquiera de los cuatro bordes y sin
   necesidad del módulo `tasks`. Comparte anclados y agrupación con la barra de

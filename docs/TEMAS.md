@@ -439,8 +439,9 @@ empaquetados junto a los de tus carpetas de imágenes.
 
 Se elige en **Inicio → Apariencia → Tema** o con
 `swayshellctl appearance theme crystalshell`. Define la paleta, las formas, la
-altura de la barra y unos paneles flotantes, sin cambiar la distribución interna
-de los paneles ni de Inicio.
+altura de la barra, unos paneles flotantes y un
+[diseño propio de Inicio](STARTMENU.md#diseño-crystal), sin cambiar la
+distribución interna de los demás paneles.
 
 - Inicio y los paneles flotan a 8 px de la barra, con sombra y borde neutro.
   Se abren centrados sobre el control que los llama (en barras laterales, a su

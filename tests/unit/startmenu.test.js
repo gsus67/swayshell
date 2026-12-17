@@ -210,7 +210,7 @@ for (const query of ["messenger", "chat", "desktop", "telegram"])
 assert.ok(require("node:fs").readFileSync(require("node:path").join(__dirname, "../../shell/modules/startmenu/ElevenLayout.qml"), "utf8")
     .includes('setPage("all-apps")'));
 
-// Every bundled theme except Eleven keeps the original presentation.
+// Only Eleven answers to isEleven.
 const fs = require("node:fs");
 const path = require("node:path");
 const resolved = require("node:vm").createContext({});
