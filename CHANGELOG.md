@@ -13,6 +13,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   instante y los demás temas no cambian. Se desactiva con
   `swayshellctl appearance panels.animation false`. Una versión anterior rechaza
   `panels.animation`: bórrala de `config.json` antes de volver atrás.
+
+- Con el tema `eleven`, los avisos emergentes salen abajo a la derecha, sobre el
+  reloj de la barra, con la misma sombra que los paneles flotantes. En
+  `crystalshell` y en los demás temas siguen arriba a la derecha.
 - **Elegir el tema `eleven` o `crystalshell` aplica su disposición** (**Inicio →
   Apariencia → Tema**, o `swayshellctl appearance theme <nombre>`): ordena la
   barra y, con Crystal, enciende el dock. Si la disposición del otro tema estaba

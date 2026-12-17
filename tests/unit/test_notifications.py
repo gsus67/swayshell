@@ -62,7 +62,7 @@ class NotificationTests(unittest.TestCase):
         self.assertNotIn("Timer {", self.popups)
 
     def test_popups_use_layer_shell_and_existing_theme_controls(self):
-        for fragment in ("anchors { top: true; right: true }", "WlrLayer.Overlay",
+        for fragment in ("WlrLayer.Overlay",
                          "WlrKeyboardFocus.None", "ExclusionMode.Ignore",
                          "Theme.panelBackground", "Theme.panelRadius", "Theme.menuPadding",
                          "IconButton {", "IconImage {", "card.modelData.summary",
@@ -70,6 +70,70 @@ class NotificationTests(unittest.TestCase):
                          "card.modelData.actions", "modelData.invoke()",
                          "onClicked: card.modelData.dismiss()"):
             self.assertIn(fragment, self.popups)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_popup_position_and_shadow_per_theme_in_qml(self):
+        """Runs the popups in a fake window: PanelWindow needs a Wayland compositor."""
+        source = self.popups
+        for old, new in (("PanelWindow {", "FakeWindow {"),
+                         ("    anchors {", "    edges {"),
+                         ("    margins {", "    gutters {"),
+                         ("    WlrLayershell.layer: WlrLayer.Overlay\n", ""),
+                         ("    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None\n", "")):
+            self.assertIn(old, source)
+            source = source.replace(old, new, 1)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shutil.copytree(ROOT / "shell/core", shell / "core")
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            for name in ("i18n", "themes"):
+                (root / name).symlink_to(ROOT / name, target_is_directory=True)
+            (shell / "core/NotificationPopups.qml").write_text(source)
+            (shell / "core/FakeWindow.qml").write_text(FAKE_WINDOW)
+            with (shell / "core/qmldir").open("a") as registry:
+                registry.write("FakeWindow 1.0 FakeWindow.qml\n")
+            (shell / "shell.qml").write_text(QML_POSITION)
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
+                   "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved Quickshell, fixed local test fixture
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env,
+                capture_output=True, text=True, timeout=15,
+            )
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign"):
+            self.assertNotIn(error, output)
+        reports = {}
+        for line in output.splitlines():
+            if "POPUPS " in line:
+                name, payload = line.split("POPUPS ", 1)[1].split(" ", 1)
+                reports[name] = json.loads(payload)
+
+        # Eleven, also after coming back from another theme.
+        for name in ("eleven", "again"):
+            with self.subTest(theme=name):
+                report = reports[name]
+                self.assertEqual(report["edges"], [True, True, True])
+                # Normal: the compositor keeps the surface above the bar's reserved zone.
+                self.assertTrue(report["respectsBar"])
+                # The card sits as far from the corner as the floating panels do.
+                self.assertEqual([report["rightGap"], report["bottomGap"]], [12, 12])
+                self.assertEqual(report["shadows"], 10)
+                # Only the cards take input, not the rest of the full-height surface.
+                self.assertTrue(report["masked"])
+
+        for name in ("crystalshell", "retro-terminal"):
+            with self.subTest(theme=name):
+                report = reports[name]
+                self.assertEqual(report["edges"], [True, False, True])
+                self.assertFalse(report["respectsBar"])
+                self.assertEqual([report["topGap"], report["rightGap"]], [report["spacing"]] * 2)
+                self.assertEqual(report["shadows"], 0)
+                self.assertFalse(report["masked"])
 
     def test_untrusted_text_and_icons_cannot_fetch_remote_content(self):
         texts = re.findall(r'\bText\s*\{(.*?)\n\s*\}', self.popups, re.S)
@@ -167,6 +231,114 @@ class NotificationTests(unittest.TestCase):
             for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign"):
                 self.assertNotIn(error, output)
 
+
+FAKE_WINDOW = r'''
+import QtQuick
+
+// Stands in for PanelWindow on a 600 px tall usable area.
+Item {
+    // Grouped assignments need the static type of each group.
+    component Edges: QtObject {
+        property bool top
+        property bool bottom
+        property bool left
+        property bool right
+    }
+    component Gutters: QtObject {
+        property int top
+        property int bottom
+        property int left
+        property int right
+    }
+    component Format: QtObject { property bool opaque: true }
+    default property alias content: surface.data
+    property Edges edges: Edges {}
+    property Gutters gutters: Gutters {}
+    property Format surfaceFormat: Format {}
+    property QtObject screen: QtObject { property int height: 600 }
+    property color color
+    property var mask: null
+    property int exclusionMode
+    width: implicitWidth
+    height: edges.top && edges.bottom ? 600 - gutters.top - gutters.bottom : implicitHeight
+
+    Item {
+        id: surface
+        objectName: "surface"
+        anchors.fill: parent
+    }
+}
+'''
+
+QML_POSITION = r'''
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    function walk(item, visit) {
+        visit(item);
+        for (let index = 0; index < item.children.length; index++)
+            walk(item.children[index], visit);
+    }
+
+    // A window is needed so the column gets polished and laid out.
+    FloatingWindow {
+        implicitWidth: 800
+        implicitHeight: 600
+
+        NotificationPopups {
+            id: popups
+            notifications: [{summary: "Hola", body: "uno", appIcon: "", actions: []}]
+        }
+    }
+
+    function measure(name) {
+        let surface = null, card = null, shadows = 0;
+        walk(popups, item => {
+            if (item.objectName === "surface") surface = item;
+            if (item.objectName === "notificationCard") card = item;
+            if (item.objectName === "panelShadow") shadows++;
+        });
+        const at = card.mapToItem(surface, 0, 0);
+        console.log("POPUPS " + name + " " + JSON.stringify({
+            edges: [popups.edges.top, popups.edges.bottom, popups.edges.right],
+            respectsBar: popups.exclusionMode === ExclusionMode.Normal,
+            spacing: Theme.spacing,
+            topGap: popups.gutters.top + at.y,
+            rightGap: popups.gutters.right + surface.width - at.x - card.width,
+            bottomGap: popups.gutters.bottom + surface.height - at.y - card.height,
+            shadows: shadows,
+            masked: popups.mask !== null
+        }));
+    }
+
+    Timer {
+        property var steps: [["eleven", "eleven"], ["crystalshell", "crystalshell"],
+                             ["retro-terminal", "retro-terminal"], ["again", "eleven"]]
+        property int step: 0
+        property int ticks: 0
+        interval: 40
+        repeat: true
+        running: true
+        onTriggered: {
+            if (step === steps.length) {
+                Qt.quit();
+                return;
+            }
+            const [name, theme] = steps[step];
+            Theme.themeName = theme;
+            // The theme file reloads asynchronously after a switch.
+            if (++ticks < 10)
+                return;
+            measure(name);
+            ticks = 0;
+            step++;
+        }
+    }
+}
+'''
 
 FAKE_SERVER = r'''
 import QtQuick

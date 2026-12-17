@@ -11,6 +11,7 @@ ModuleHost 1.0 ModuleHost.qml
 BarDrag 1.0 BarDrag.qml
 DragSource 1.0 DragSource.qml
 PanelHost 1.0 PanelHost.qml
+PanelShadow 1.0 PanelShadow.qml
 NetworkService 1.0 NetworkService.qml
 NetworkMeasurements 1.0 NetworkMeasurements.qml
 SpeedTest 1.0 SpeedTest.qml

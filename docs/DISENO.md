@@ -20,6 +20,7 @@ shell/
     Theme.qml
     ModuleHost.qml
     PanelHost.qml
+    PanelShadow.qml
     LockScreen.qml
     LockBox.qml
     BarModule.qml
