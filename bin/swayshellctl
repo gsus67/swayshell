@@ -239,15 +239,14 @@ def valid_runtime(path, modules_dir):
             raise ConfigError(t("cli.runtime_structure"))
         if retire_bar_modules(data) is not data:
             return False
-        if not {"panels", "font"} <= data.keys():
+        if not {"panels", "font", "dock"} <= data.keys():
             return False
         bar = data["bar"]
         if not {"height", "margin", "position"} <= bar.keys():
             raise ConfigError(t("cli.runtime_fields"))
         config = {"version": data.get("version"), "lang": data.get("lang"), "bar": bar,
-                  "layout": data["layout"], "panels": data["panels"], "font": data["font"]}
-        if "dock" in data:
-            config["dock"] = data["dock"]
+                  "layout": data["layout"], "panels": data["panels"], "font": data["font"],
+                  "dock": data["dock"]}
         theme_obj = {}
         if "themeSource" in data and data["themeSource"] != "":
             theme_obj["source"] = data["themeSource"]
@@ -255,8 +254,10 @@ def valid_runtime(path, modules_dir):
             theme_obj["name"] = data["themeName"]
         if theme_obj:
             config["theme"] = theme_obj
-        look = validate_config(config)["bar"]["look"]
-        if bar.get("look", look) != look:
+        validated = validate_config(config)
+        look = validated["bar"]["look"]
+        # A partial dock validates thanks to defaults: the published one must be complete.
+        if bar.get("look", look) != look or data["dock"] != validated["dock"]:
             return False
         for module_id, entry in data["modules"].items():
             identifier(module_id)

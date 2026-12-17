@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shlex
 import shutil
@@ -13,6 +14,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
+import warnings
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "shell/modules/startmenu"
@@ -763,6 +765,17 @@ class StagedVerificationTests(DisksLayout):
         self.assertEqual(disks.run(disks.MOUNT_AT_BOOT, "1234-ABCD", 1000, 1000,
                                    rows=[self.row()], runner=runner, **self.paths()), 2)
         self.assertEqual(runner.calls, [])
+
+
+class RuleCoverTests(unittest.TestCase):
+    def test_posix_classes_compile_without_future_warning(self):
+        re.purge()  # A cached pattern would not warn again.
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            for spec in ("/srv/posix[[:digit:]]+", "/srv/posix[^[:space:]]*", "/srv/posix[_[:alnum:]]+"):
+                with self.subTest(spec=spec):
+                    self.assertTrue(disks.rule_covers(spec, "/srv/posix7"))
+                    self.assertFalse(disks.rule_covers(spec, "/mnt/data"))
 
 
 class IconRepairTests(DisksLayout):
