@@ -536,7 +536,8 @@ class DesktopEntryTests(unittest.TestCase):
             "layout = json.loads(saved_layout.read_text()) if saved_layout.exists() else {\n"
             "    'left': [['workspaces']], 'center-left': [], 'center': [['clock']], 'center-right': [], 'right': []}\n"
             "if sys.argv[1:] == ['list', '--settings']:\n"
-            "    print(json.dumps({'bar': {'position': 'left'}, 'barLayout': layout, 'modules': [\n"
+            "    print(json.dumps({'bar': {'position': 'left'}, 'barLayout': layout,\n"
+            "        'dock': {'enabled': True, 'autohide': True}, 'modules': [\n"
             "        {'id': 'clock', 'name': 'Reloj', 'enabled': not saved.exists()},\n"
             "        {'id': 'workspaces', 'name': 'Espacios de trabajo', 'enabled': True, 'status': 'active'}]}))\n"
             "elif len(sys.argv) == 4 and sys.argv[1] == 'bar-layout':\n"
@@ -1063,7 +1064,11 @@ ShellRoot {
         function saveCrystalLayout(operation) { crystalWrites.push(operation); }
         function save(key, value) {
             writes.push(key + ":" + value);
-            if (key === "panelMode") Theme.panelMode = value;
+            if (key === "dock.enabled" || key === "dock.autohide") {
+                const configuration = host.panelItem.testConfiguration;
+                const dock = Object.assign({}, configuration.data.dock, {[key.slice(5)]: value === "true"});
+                configuration.data = Object.assign({}, configuration.data, {dock: dock});
+            } else if (key === "panelMode") Theme.panelMode = value;
             else if (key === "accent") Theme.accentChoice = value;
             else if (key === "panels.background.mode") Theme.panelBackgroundMode = value;
             else if (key === "panels.background.transparency")
@@ -1181,6 +1186,19 @@ ShellRoot {
         property real menuHeight: 0
         property real menuWidth: 0
         property var originalZones: []
+        property int dockChecks: 0
+
+        // Runs check once, while the reload is pending; dockChecks counts the checks that passed.
+        function whileLoading(configuration, check) {
+            const handler = () => {
+                if (!configuration.loading)
+                    return;
+                configuration.loadingChanged.disconnect(handler);
+                check();
+                dockChecks++;
+            };
+            configuration.loadingChanged.connect(handler);
+        }
 
         onTriggered: {
             // QtTest key events can run a nested event loop during a step.
@@ -1693,7 +1711,8 @@ ShellRoot {
                     "Appearance sections are out of order");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance-bar"));
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "tasks,taskbar-grouping,style,bgmode,bar-position,menu-position",
+                    "tasks,taskbar-grouping,style,bgmode,bar-position,menu-position,"
+                    + "dock-enabled,dock-position,dock-autohide",
                     "Unexpected Bar entries: " + panel.menuEntries.map(entry => entry.id).join(","));
                 root.require(panel.menuEntries.find(entry => entry.id === "bar-position")?.label === "Bar position"
                     && panel.menuEntries.find(entry => entry.id === "menu-position")?.label === "Menu position",
@@ -1715,6 +1734,93 @@ ShellRoot {
                 host.startMenuPosition = "button";
                 root.require(!host.centered, "the default did not use button placement");
                 panel.back();
+                phase = 500;
+            } else if (phase === 500 && host.isOpen && !panel.testConfiguration.busy) {
+                const configuration = panel.testConfiguration;
+                const requireBlocked = (reason, state) => {
+                    const count = appearance.writes.length;
+                    for (const id of ["dock-enabled", "dock-autohide"]) {
+                        const row = panel.menuEntries.find(entry => entry.id === id);
+                        root.require(!panel.interactive(row) && panel.unavailableReason(row) === reason,
+                            "Dock switch must wait with " + state + ": " + id);
+                        panel.activate(row);
+                    }
+                    root.require(appearance.writes.length === count, "Dock switch wrote with " + state);
+                };
+                configuration.data = null;
+                configuration.failed = true;
+                requireBlocked("settings.load_failed", "a failed load");
+                configuration.failed = false;
+                requireBlocked("settings.working", "no data");
+                whileLoading(configuration, () => requireBlocked("settings.working", "a pending load"));
+                configuration.reload();
+                phase = 501;
+            } else if (phase === 501 && host.isOpen && dockChecks === 1 && !panel.testConfiguration.busy) {
+                const configuration = panel.testConfiguration;
+                configuration.data = Object.assign({}, configuration.data, {dock: {enabled: true, autohide: false}});
+                const list = root.findButton(panel, "menuList", "objectName");
+                list.currentIndex = panel.visibleEntries.findIndex(entry => entry.id === "dock-autohide");
+                const row = panel.visibleEntries[list.currentIndex];
+                root.require(row?.switchOn === false && panel.interactive(row), "Dock auto-hide must start off");
+                panel.activate(row);
+                root.require(appearance.writes.pop() === "dock.autohide:true", "A switched off row must save true");
+                root.require(panel.page === "appearance-bar", "A dock switch must not leave the Bar page");
+                const count = appearance.writes.length;
+                whileLoading(configuration, () => {
+                    for (let press = 0; press < 2; press++)
+                        panel.activate(panel.menuEntries.find(entry => entry.id === "dock-autohide"));
+                    root.require(appearance.writes.length === count, "A dock switch wrote again during the reload");
+                });
+                appearance.running = true;
+                appearance.running = false;
+                phase = 502;
+            } else if (phase === 502 && host.isOpen && dockChecks === 2 && !panel.testConfiguration.busy) {
+                const list = root.findButton(panel, "menuList", "objectName");
+                const selected = panel.visibleEntries[list.currentIndex];
+                root.require(selected?.id === "dock-autohide" && selected.switchOn === true,
+                    "The reload must keep Dock auto-hide selected and on");
+                host.press(Qt.Key_Return);
+                root.require(appearance.writes.pop() === "dock.autohide:false", "A switched on row must save false");
+                const enabled = panel.menuEntries.find(entry => entry.id === "dock-enabled");
+                root.require(enabled?.switchOn === true && panel.interactive(enabled), "The dock must start on");
+                panel.activate(enabled);
+                root.require(appearance.writes.pop() === "dock.enabled:false", "A switched on dock must save false");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "dock-position"));
+                root.require(panel.menuEntries.map(entry => entry.id).join(",") === "top,right,bottom,left",
+                    "Dock position must list all four edges");
+                panel.activate(panel.menuEntries.find(entry => entry.id === "left"));
+                root.require(appearance.writes.pop() === "dock.position:left", "The dock edge must be saved");
+                panel.back();
+                root.require(panel.page === "appearance-bar", "Back from the dock edge must return to Bar");
+                phase = 503;
+            } else if (phase === 503 && host.isOpen && !panel.testConfiguration.busy) {
+                // Moving down before a save finishes: the new data must not jump to the first row.
+                const list = root.findButton(panel, "menuList", "objectName");
+                list.currentIndex = panel.visibleEntries.findIndex(entry => entry.id === "dock-enabled");
+                host.press(Qt.Key_Return);
+                appearance.writes.pop();
+                whileLoading(panel.testConfiguration, () => {
+                    host.press(Qt.Key_Down);
+                    root.require(panel.visibleEntries[list.currentIndex]?.id === "dock-position",
+                        "Down must reach Dock position during the reload");
+                });
+                appearance.running = true;
+                appearance.running = false;
+                phase = 504;
+            } else if (phase === 504 && host.isOpen && dockChecks === 3 && !panel.testConfiguration.busy) {
+                const list = root.findButton(panel, "menuList", "objectName");
+                root.require(panel.visibleEntries[list.currentIndex]?.id === "dock-position",
+                    "The reload after a save must keep Dock position selected");
+                panel.searchField.text = "dock";
+                list.currentIndex = panel.visibleEntries.findIndex(entry => entry.id === "dock-autohide");
+                root.require(list.currentIndex > 0, "Dock auto-hide must not be the first dock result");
+                panel.activate(panel.visibleEntries[list.currentIndex]);
+                appearance.writes.pop();
+                root.require(panel.visibleEntries[list.currentIndex]?.id === "dock-autohide",
+                    "A switch in the search results must keep its row selected");
+                panel.searchField.text = "dock ";
+                root.require(list.currentIndex === 0, "A changed search must select the first result");
+                panel.searchField.text = "";
                 panel.back();
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance-panels"));
                 const transparency = root.findButton(panel, "transparencySlider", "objectName");
