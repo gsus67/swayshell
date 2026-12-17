@@ -314,15 +314,113 @@ class SettingsTests(unittest.TestCase):
         self.assertFalse(copy.exists())
         self.assertIs(self.settings_data()["elevenLayoutUndo"], False)
 
-    def test_choosing_the_eleven_theme_leaves_the_bar_alone(self):
-        self.write_config({"version": 1, "bar": {"position": "left", "margin": 6}})
-        before = self.bar_layout()
-        self.assertEqual(self.run_cli("appearance", "theme", "eleven")[0], 0, self.err.getvalue())
+    def choose_theme(self, name, *options):
+        self.assertEqual(self.run_cli("appearance", "theme", name, *options)[0], 0, self.err.getvalue())
+
+    def layout_copies(self):
+        return sorted(path.name for path in (self.root / "state/swayshell").glob("*-layout.json"))
+
+    def config_without_theme(self):
         saved = self.config()
-        self.assertEqual(saved["bar"], {"position": "left", "margin": 6})
-        self.assertNotIn("layout", saved)
-        self.assertEqual(self.bar_layout(), before)
-        self.assertFalse((self.root / "state/swayshell/eleven-layout.json").exists())
+        saved.pop("theme", None)
+        return saved
+
+    def test_choosing_a_theme_applies_its_layout(self):
+        original = {"version": 1, "bar": {"position": "left", "margin": 6}}
+        for theme, operation, copy in (("eleven", self.eleven, "eleven-layout.json"),
+                                       ("crystalshell", self.crystal, "crystal-layout.json")):
+            with self.subTest(theme=theme):
+                self.write_config(original)
+                self.assertEqual(operation("apply"), 0, self.err.getvalue())
+                expected = self.config(), self.bar_layout()
+                self.assertEqual(operation("undo"), 0, self.err.getvalue())
+
+                self.choose_theme(theme)
+
+                self.assertEqual((self.config_without_theme(), self.bar_layout()), expected)
+                self.assertEqual(self.layout_copies(), [copy])
+                self.assertEqual(operation("undo"), 0, self.err.getvalue())
+                self.assertEqual(self.config_without_theme(), original)
+
+    def test_switching_between_layout_themes_undoes_the_other_one_first(self):
+        original = {"version": 1, "bar": {"position": "left"}, "dock": {"autohide": True}}
+        self.write_config(original)
+        self.choose_theme("eleven")
+        eleven = self.bar_layout()
+
+        self.choose_theme("crystalshell")
+        self.assertEqual(self.layout_copies(), ["crystal-layout.json"])
+        self.assertEqual(self.config()["bar"]["position"], "top")
+        self.assertEqual(self.config()["dock"], {"autohide": True, "enabled": True, "position": "bottom"})
+        self.assertIs(self.enabled_modules()["tasks"], False)
+
+        self.choose_theme("eleven")
+        self.assertEqual(self.layout_copies(), ["eleven-layout.json"])
+        self.assertEqual(self.bar_layout(), eleven)
+        self.assertEqual(self.config()["dock"], {"autohide": True})
+        self.assertEqual(self.eleven("undo"), 0, self.err.getvalue())
+        self.assertEqual(self.config_without_theme(), original)
+
+    def test_choosing_the_theme_of_an_applied_layout_keeps_its_undo_copy(self):
+        for theme in ("eleven", "crystalshell"):
+            with self.subTest(theme=theme):
+                for path in (self.root / "state/swayshell").glob("*-layout.json"):
+                    path.unlink()
+                self.write_config({"version": 1})
+                self.choose_theme(theme)
+                copy = self.root / "state/swayshell" / self.layout_copies()[0]
+                previous = copy.read_bytes()
+                self.assertEqual(self.run_cli("appearance", "position", "left")[0], 0, self.err.getvalue())
+
+                self.choose_theme(theme)
+
+                self.assertEqual(self.config()["bar"]["position"], "left")
+                self.assertEqual(copy.read_bytes(), previous)
+
+    def test_choosing_the_crystal_theme_uncovers_it_from_under_eleven(self):
+        self.write_config({"version": 1})
+        self.assertEqual(self.crystal("apply"), 0, self.err.getvalue())
+        crystal = self.config()
+        self.assertEqual(self.eleven("apply"), 0, self.err.getvalue())
+
+        self.choose_theme("crystalshell")
+
+        self.assertEqual(self.config_without_theme(), crystal)
+        self.assertEqual(self.layout_copies(), ["crystal-layout.json"])
+
+    def test_other_themes_and_keep_layout_leave_the_bar_alone(self):
+        original = {"version": 1, "bar": {"position": "left", "margin": 6}}
+        for theme, *options in (("cielo",), ("eleven", "--keep-layout"), ("crystalshell", "--keep-layout")):
+            with self.subTest(theme=theme):
+                self.write_config(original)
+                self.choose_theme(theme, *options)
+                self.assertEqual(self.config_without_theme(), original)
+                self.assertEqual(self.layout_copies(), [])
+
+        self.choose_theme("eleven")
+        arranged = self.bar_layout()
+        self.choose_theme("cielo")
+        self.assertEqual(self.bar_layout(), arranged)
+        self.assertEqual(self.layout_copies(), ["eleven-layout.json"])
+
+    def test_a_failed_layout_theme_change_keeps_config_and_copies(self):
+        self.write_config({"version": 1})
+        self.choose_theme("eleven")
+        paths = [self.root / name for name in ("config/swayshell/config.json", "state/swayshell/resolved.json",
+                                               "state/swayshell/eleven-layout.json")]
+        originals = [path.read_bytes() for path in paths]
+
+        def failing(*args, **kwargs):
+            raise ConfigError("publish failed")
+
+        with patch.dict(GLOBALS, publish=failing):
+            self.assertNotEqual(self.run_cli("appearance", "theme", "crystalshell")[0], 0)
+        self.assertEqual([path.read_bytes() for path in paths], originals)
+        self.assertEqual(self.layout_copies(), ["eleven-layout.json"])
+
+        paths[2].write_text("{")
+        self.assertNotEqual(self.run_cli("appearance", "theme", "crystalshell")[0], 0)
+        self.assertEqual([path.read_bytes() for path in paths[:2]], originals[:2])
 
     def crystal(self, operation):
         return self.run_cli("crystal-layout", operation)[0]
@@ -490,17 +588,6 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(self.crystal("undo"), 0, self.err.getvalue())
         self.assertFalse(copy.exists())
         self.assertIs(self.settings_data()["crystalLayoutUndo"], False)
-
-    def test_choosing_the_crystal_theme_leaves_the_bar_alone(self):
-        self.write_config({"version": 1, "bar": {"position": "left", "margin": 6}})
-        before = self.bar_layout()
-        self.assertEqual(self.run_cli("appearance", "theme", "crystalshell")[0], 0, self.err.getvalue())
-        saved = self.config()
-        self.assertEqual(saved["bar"], {"position": "left", "margin": 6})
-        self.assertNotIn("layout", saved)
-        self.assertNotIn("dock", saved)
-        self.assertEqual(self.bar_layout(), before)
-        self.assertFalse((self.root / "state/swayshell/crystal-layout.json").exists())
 
     def test_crystal_layout_waits_while_the_eleven_copy_exists(self):
         self.write_config({"version": 1})

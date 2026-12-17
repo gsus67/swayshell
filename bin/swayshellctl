@@ -89,6 +89,8 @@ ARRANGEMENTS = {
         invalid="cli.crystal_layout_invalid", no_undo="cli.crystal_layout_no_undo",
     ),
 }
+# Choosing one of these themes also applies its bar arrangement.
+THEME_ARRANGEMENTS = {"eleven": "eleven-layout", "crystalshell": "crystal-layout"}
 
 
 class TransactionInterrupted(ConfigError):
@@ -531,6 +533,33 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
 def has_undo_copy(state_dir, name):
     path = state_dir / ARRANGEMENTS[name].copy
     return path.is_file() and not path.is_symlink()
+
+
+def arrange_for_theme(name, chosen, defaults, config_dir, state_dir):
+    """Chain the arrangement `name` onto chosen, a config that already names its theme.
+
+    Returns None when the bar stays as it is. Otherwise returns the configuration() result, the
+    (copy path, content) to keep for undo or None, and the other arrangement's spent copy or None.
+    """
+    preset = ARRANGEMENTS[name]
+    other_name = next(key for key in ARRANGEMENTS if key != name)
+    other = ARRANGEMENTS[other_name]
+    copy_path = state_dir / preset.copy
+    other_path = state_dir / other.copy
+    applied = os.path.lexists(copy_path)
+    # Eleven is always on top of Crystal: its copy means the bar is already its own.
+    if applied and name == "eleven-layout":
+        return None
+    result = spent = undo = None
+    if os.path.lexists(other_path):
+        saved = read_arrangement_snapshot(other, other_path)
+        result = configuration(chosen, defaults, config_dir, "appearance", arrangement=(other, "undo", saved))
+        chosen, spent = result[2], other_path
+    if not applied:
+        result = configuration(chosen, defaults, config_dir, "appearance", arrangement=(preset, "apply", None))
+        if result[2] != chosen:
+            undo = (copy_path, arrangement_snapshot(preset, retire_bar_modules(chosen)))
+    return None if result is None else (result, undo, spent)
 
 
 def persist_layout(raw, layout):
@@ -1106,6 +1135,7 @@ def parse_args():
     appearance = commands.add_parser("appearance", help=t("cli.appearance_help"))
     appearance.add_argument("key", choices=APPEARANCE_KEYS)
     appearance.add_argument("value", nargs="?", help=t("cli.appearance_transparency_help"))
+    appearance.add_argument("--keep-layout", action="store_true", help=t("cli.keep_layout_help"))
     for action in ("doctor", "restart"):
         commands.add_parser(action)
     commands.add_parser("files", help=t("cli.files_help"))
@@ -1312,15 +1342,26 @@ def execute(args, config_dir):
                 raise
             print(t("cli.safe_start", error=plain_text(str(error), 180)), file=sys.stderr)
             runtime, report, changed = configuration(fresh, defaults, config_dir, args.action, safe=True)
+        undo = spent = None
+        theme = None
+        if args.action == "appearance" and args.key == "theme" and not args.keep_layout:
+            theme = canonical_theme_name(args.value)
         # Applying twice changes nothing and must not replace the original copy.
         if arrangement is not None and args.operation == "apply" and changed != raw:
-            publish_arrangement(copy_path, arrangement_snapshot(preset, retire_bar_modules(raw)), state_path,
-                                runtime, config_path, changed, executable)
+            undo = (copy_path, arrangement_snapshot(preset, retire_bar_modules(raw)))
+        elif arrangement is not None and args.operation == "undo":
+            spent = copy_path
+        elif theme in THEME_ARRANGEMENTS:
+            arranged = arrange_for_theme(THEME_ARRANGEMENTS[theme], changed, defaults, config_dir, state_dir)
+            if arranged is not None:
+                (runtime, report, changed), undo, spent = arranged
+        if undo is not None:
+            publish_arrangement(*undo, state_path, runtime, config_path, changed, executable)
         else:
             publish(state_path, runtime, config_path, changed, executable, prepare=prepare)
-        if arrangement is not None and args.operation == "undo":
-            copy_path.unlink()
-            sync_directory(copy_path.parent)
+        if spent is not None:
+            spent.unlink()
+            sync_directory(spent.parent)
         sway_colors = changed is None or any(
             key in {"theme", "theme.source", "accent", "panelMode", "font"} for key, _ in appearance
         )
