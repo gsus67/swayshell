@@ -168,8 +168,8 @@ se consideran vacías. Una instalación nueva empieza con `startmenu` y `workspa
 inicial tiene fondo opaco para mantener el contraste sobre cualquier escritorio.
 El brillo y la batería se ocultan y liberan su espacio si sysfs no detecta un
 dispositivo utilizable. Los demás módulos (`gpu`, `temperature`, `vpn`,
-`quicksettings`, `tasks`, `tray` y `power`) siguen desactivados por defecto. Los
-archivos de
+`quicksettings`, `tasks`, `tray`, `power` y `systemmenu`) siguen desactivados por
+defecto. Los archivos de
 configuración existentes conservan sus posiciones y ajustes. Si un archivo
 existente omite `layout`, mantiene la base original con `workspaces` a la
 izquierda y `clock` en el centro. Los módulos sin posición se añaden por ID
@@ -572,6 +572,23 @@ sudo dnf install google-noto-sans-symbols-2-fonts google-noto-color-emoji-fonts 
 ```
 
 ## Widget y panel
+
+### Menú del sistema (solo CrystalShell)
+
+`systemmenu` es un menú compacto con icono propio, junto al botón de Inicio.
+Solo se muestra con el tema `crystalshell`; con los demás no ocupa sitio aunque
+esté activado. La [disposición Crystal](TEMAS.md#disposición-crystal) lo
+enciende, o se activa con `bin/swayshellctl enable systemmenu`. Contiene:
+
+- **Acerca de este equipo**: la información del equipo, dentro del mismo panel;
+- **Ajustes**: abre Inicio en su página **Sistema** (se oculta si `startmenu`
+  está apagado);
+- **Administrador de tareas**: abre el monitor del sistema, como en Inicio;
+- las acciones de sesión y energía del módulo `power`, con las mismas
+  confirmaciones.
+
+Escape cierra el panel, salvo en **Acerca de este equipo**, donde vuelve al
+menú, y durante una confirmación, que la cancela.
 
 ### Monitorización (opcional)
 
