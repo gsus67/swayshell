@@ -37,7 +37,7 @@ PALETTE_COLOR_KEYS = ("base", "surface", "text", "muted", "accent", "warning", "
 APPEARANCE_KEYS = ("panelMode", "accent", "theme", "theme.source", "style", "background.mode",
                    "background.color", "background.transparency", "panels.background.mode",
                    "panels.background.transparency", "panels.startMenuPosition", "groups", "iconFont", "font",
-                   "position", "taskbarGrouping")
+                   "position", "taskbarGrouping", "dock.enabled", "dock.position", "dock.autohide")
 BAR_POSITIONS = ("top", "right", "bottom", "left")
 PANEL_MODES = ("dark", "light")
 BACKGROUND_MODES = ("solid", "glass", "transparent")
@@ -515,7 +515,8 @@ def change_appearance(raw, fields, *, named_accents=None):
         if (key in seen or key not in APPEARANCE_KEYS
                 or (key == "panelMode" and value not in ("auto", *PANEL_MODES))
                 or (key == "panels.startMenuPosition" and value not in ("button", "center"))
-                or (key == "position" and value not in BAR_POSITIONS)
+                or (key in ("position", "dock.position") and value not in BAR_POSITIONS)
+                or (key in ("dock.enabled", "dock.autohide") and value not in ("true", "false"))
                 or (key == "taskbarGrouping" and value not in ("combined", "independent"))
                 or (key == "accent" and not valid_accent(value, named_accents))
                 or (key == "theme" and not valid_theme_name(value))
@@ -536,6 +537,9 @@ def change_appearance(raw, fields, *, named_accents=None):
             changed.setdefault("panels", {}).setdefault("background", {})[key.rsplit(".", 1)[1]] = value
         elif key == "panels.startMenuPosition":
             changed.setdefault("panels", {})["startMenuPosition"] = value
+        elif key.startswith("dock."):
+            # Compare with the literal: bool("false") is True.
+            changed.setdefault("dock", {})[key.split(".")[1]] = value if key == "dock.position" else value == "true"
         elif key == "font":
             changed[key] = value
         elif key.startswith("background."):
@@ -589,7 +593,7 @@ def retire_bar_modules(data):
 
 def validate_config(data, defaults=None, *, named_accents=None):
     data = retire_bar_modules(data)
-    data = object_fields(data, {"version", "lang", "theme", "bar", "panels", "font", "layout", "modules", "idle", "lock", "updateChannel"},
+    data = object_fields(data, {"version", "lang", "theme", "bar", "panels", "font", "layout", "modules", "idle", "lock", "updateChannel", "dock"},
                          "config")
     if type(data.get("version", 1)) is not int or data.get("version", 1) != 1:
         raise ConfigError(t("config.version"))
@@ -682,6 +686,16 @@ def validate_config(data, defaults=None, *, named_accents=None):
         raise ConfigError(t("config.panels_background_mode"))
     if "transparency" in panel_background:
         background_transparency(panel_background["transparency"], "panels.background.transparency")
+    default_dock = defaults.get("dock")
+    dock = {"enabled": False, "position": "bottom", "autohide": False,
+            **(default_dock if isinstance(default_dock, dict) else {}),
+            **object_fields(data.get("dock", {}), {"enabled", "position", "autohide"}, "dock")}
+    if type(dock["enabled"]) is not bool:
+        raise ConfigError(t("config.dock_enabled"))
+    if dock["position"] not in BAR_POSITIONS:
+        raise ConfigError(t("config.dock_position"))
+    if type(dock["autohide"]) is not bool:
+        raise ConfigError(t("config.dock_autohide"))
     lock = object_fields(data.get("lock", {}), {"backend"}, "lock")
     default_lock = defaults.get("lock")
     backend = lock_backend(lock.get(
@@ -749,7 +763,8 @@ def validate_config(data, defaults=None, *, named_accents=None):
         modules[module_id] = dict(entry)
     return {"version": 1, "lang": lang, "theme": theme, "bar": bar, "updateChannel": update_channel,
             "panels": {"background": panel_background, "startMenuPosition": start_menu_position}, "font": font,
-            "layout": layout, "modules": modules, "idle": {"screenOff": screen_off}, "lock": {"backend": backend}}
+            "layout": layout, "modules": modules, "idle": {"screenOff": screen_off}, "lock": {"backend": backend},
+            "dock": dock}
 
 
 def atomic_json(path, data):

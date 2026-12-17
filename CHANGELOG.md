@@ -6,6 +6,13 @@ intermedias no tienen sección propia.
 Las mejoras reducen riesgos concretos; sus límites se describen en el
 [modelo de amenazas](docs/MODELO-AMENAZAS.md).
 
+## Sin publicar
+
+- **Configuración del Dock** (todavía sin efecto visible): `dock.enabled`,
+  `dock.position` y `dock.autohide`, desde `swayshellctl appearance`. El Dock
+  está apagado por defecto. Si vuelves a una versión anterior, borra la clave
+  `dock` de `config.json` o fallarán los cambios por CLI.
+
 ## v0.1.80
 
 - **Tema Eleven completo**: barra, Inicio, calendario, notificaciones con No

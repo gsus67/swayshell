@@ -389,6 +389,7 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
         themeSource: hasThemeSource ? (source === "builtin" ? source : "swayshell") : undefined,
         themeName: hasThemeName ? (validThemeName(themeName) ? themeName : "cielo") : undefined,
         panels: validPanels ? panels : {background: {mode: "auto"}}, font: font,
+        dock: dockState(candidate.dock),
         bar: {
             position: bar.position, height: bar.height, margin: bar.margin,
             taskbarGrouping: bar.taskbarGrouping === "independent" ? "independent" : "combined",
@@ -405,6 +406,16 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
                 ? bar.color : ""
         },
         layout: layout, modules: modules
+    };
+}
+
+// A missing or invalid dock must not discard the rest of the runtime.
+function dockState(dock) {
+    const value = object(dock) ? dock : {};
+    return {
+        enabled: value.enabled === true,
+        position: barPositions().includes(value.position) ? value.position : "bottom",
+        autohide: value.autohide === true
     };
 }
 

@@ -486,6 +486,44 @@ class SettingsTests(unittest.TestCase):
         self.assertNotEqual(self.run_cli("appearance", "panels.startMenuPosition", "top")[0], 0)
         self.assertEqual(self.config()["panels"]["startMenuPosition"], "button")
 
+    def test_dock_settings_persist_publish_and_list(self):
+        runtime = self.root / "state/swayshell/resolved.json"
+        for key, text, value in (("enabled", "true", True), ("position", "left", "left"),
+                                 ("autohide", "true", True), ("enabled", "false", False),
+                                 ("autohide", "false", False)):
+            with self.subTest(key=key, text=text):
+                self.assertEqual(self.run_cli("appearance", f"dock.{key}", text)[0], 0, self.err.getvalue())
+                self.assertEqual(self.config()["dock"][key], value)
+                self.assertIs(type(self.config()["dock"][key]), type(value))
+                self.assertEqual(json.loads(runtime.read_text())["dock"][key], value)
+        _, output = self.run_cli("list", "--settings")
+        self.assertEqual(json.loads(output)["dock"], {"enabled": False, "position": "left", "autohide": False})
+
+    def test_dock_settings_reject_invalid_values_without_writing(self):
+        self.assertEqual(self.run_cli("appearance", "dock.enabled", "true")[0], 0, self.err.getvalue())
+        path = self.root / "config/swayshell/config.json"
+        before = path.read_bytes()
+        for key, value in (("dock.enabled", "si"), ("dock.enabled", "True"), ("dock.position", "center"),
+                           ("dock.autohide", "1"), ("dock.size", "1")):
+            with self.subTest(key=key, value=value):
+                self.assertNotEqual(self.run_cli("appearance", key, value)[0], 0)
+                self.assertEqual(path.read_bytes(), before)
+        for dock in ({"size": 1}, {"enabled": "false"}, {"autohide": 0}, {"position": []}, [], None):
+            with self.subTest(dock=dock):
+                path.write_text(json.dumps({"dock": dock}))
+                invalid = path.read_bytes()
+                self.assertNotEqual(self.run_cli("appearance", "dock.enabled", "true")[0], 0)
+                self.assertEqual(path.read_bytes(), invalid)
+
+    def test_config_without_dock_stays_valid_and_is_not_rewritten(self):
+        path = self.root / "config/swayshell/config.json"
+        path.parent.mkdir(parents=True)
+        path.write_text('{"version": 1}')
+        self.assertEqual(self.run_cli("apply")[0], 0, self.err.getvalue())
+        self.assertEqual(path.read_text(), '{"version": 1}')
+        runtime = json.loads((self.root / "state/swayshell/resolved.json").read_text())
+        self.assertEqual(runtime["dock"], {"enabled": False, "position": "bottom", "autohide": False})
+
     def test_color_refresh_failure_warns_after_publishing_both_files(self):
         attempts = (
             ("appearance", "accent", "#aabbcc"),
