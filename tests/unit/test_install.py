@@ -1569,8 +1569,9 @@ class InstallTests(unittest.TestCase):
                 with self.subTest(tool=tool, package=package):
                     self.assertEqual(package_map.get(tool), package)
 
-    def test_thunar_optional_packages_have_the_same_name_on_both_distributions(self):
-        expected = {"tumbler": "tumbler", "thunar-archive-plugin": "thunar-archive-plugin",
+    def test_desktop_and_thunar_packages_have_the_same_name_on_both_distributions(self):
+        expected = {"tumbler": "tumbler", "papirus": "papirus-icon-theme",
+                    "thunar-archive-plugin": "thunar-archive-plugin",
                     "file-roller": "file-roller", "gvfs-smb": "gvfs-smb"}
         for package_map in self.package_maps():
             for key, package in expected.items():
