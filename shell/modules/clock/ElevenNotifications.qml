@@ -82,137 +82,152 @@ Column {
         font.pixelSize: Theme.bodyFontSize
     }
 
-    ListView {
+    // Not a ListView: Tab follows the order of the children, and a Repeater keeps it that of the model.
+    Flickable {
         id: list
         objectName: "notificationsList"
+
+        // Keeps the focused entry in view.
+        function reveal(item) {
+            contentY = Math.max(0, Math.min(item.y, Math.max(contentY, item.y + item.height - height)));
+        }
+
         width: parent.width
         height: Math.min(contentHeight, Theme.notificationListMaxHeight)
+        contentHeight: entries.implicitHeight
         visible: center.count > 0
-        model: center.notifications.history
-        // A view with a current item focuses it when the model changes, stealing the keyboard.
-        currentIndex: -1
-        spacing: Theme.spacing
         clip: true
         boundsBehavior: Flickable.StopAtBounds
 
         ScrollBar.vertical: ThemedScrollBar { id: scrollBar }
 
-        delegate: Rectangle {
-            id: entry
-
-            required property int index
-            required property int notificationId
-            required property string app
-            required property string summary
-            required property string body
-            required property string icon
-            required property bool critical
-            required property real time
+        Column {
+            id: entries
 
             width: list.width - scrollBar.gutterWidth
-            height: details.implicitHeight + 2 * Theme.spacing
-            radius: Theme.controlRadius
-            color: Theme.clear
-            border.width: 1
-            border.color: critical ? Theme.critical : Theme.panelOutline
+            spacing: Theme.spacing
 
-            Column {
-                id: details
+            Repeater {
+                model: center.notifications.history
 
-                x: Theme.spacing
-                y: Theme.spacing
-                width: entry.width - 2 * Theme.spacing
-                spacing: 2
+                Rectangle {
+                    id: entry
 
-                Item {
-                    width: parent.width
-                    height: remove.height
+                    required property int notificationId
+                    required property string app
+                    required property string summary
+                    required property string body
+                    required property string icon
+                    required property bool critical
+                    required property real time
 
-                    IconImage {
-                        id: image
-                        anchors.left: parent.left
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 16
-                        height: 16
-                        sourceSize.width: 16
-                        sourceSize.height: 16
-                        source: entry.icon
-                        visible: status === Image.Ready
-                        fillMode: Image.PreserveAspectFit
-                    }
-                    IconGlyph {
-                        anchors.centerIn: image
-                        visible: !image.visible
-                        text: Icons.glyph("notifications")
-                        color: Theme.muted
-                        slotSize: 16
-                        monochrome: true
-                    }
-                    Text {
-                        anchors.left: image.right
-                        anchors.leftMargin: Theme.spacing / 2
-                        anchors.right: stamp.left
-                        anchors.rightMargin: Theme.spacing / 2
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: entry.app
-                        textFormat: Text.PlainText
-                        elide: Text.ElideRight
-                        color: Theme.muted
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.labelFontSize
-                    }
-                    Text {
-                        id: stamp
-                        anchors.right: remove.left
-                        anchors.rightMargin: Theme.spacing / 2
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: center.when(entry.time)
-                        textFormat: Text.PlainText
-                        color: Theme.muted
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.labelFontSize
-                    }
-                    IconButton {
-                        id: remove
-                        objectName: "notificationRemove"
-                        anchors.right: parent.right
-                        width: implicitWidth
-                        height: implicitHeight
-                        icon: Icons.glyph("discard")
-                        description: I18n.t("notifications.remove")
-                        onActiveFocusChanged: if (activeFocus) list.positionViewAtIndex(entry.index, ListView.Contain)
-                        onClicked: {
-                            // The row is about to go: keep the keyboard inside the panel.
-                            if (activeFocus)
-                                dnd.forceActiveFocus(Qt.TabFocusReason);
-                            center.notifications.forget(entry.notificationId);
+                    width: entries.width
+                    height: details.implicitHeight + 2 * Theme.spacing
+                    radius: Theme.controlRadius
+                    color: Theme.clear
+                    border.width: 1
+                    border.color: critical ? Theme.critical : Theme.panelOutline
+                    onYChanged: if (remove.activeFocus) list.reveal(entry)
+
+                    Column {
+                        id: details
+
+                        x: Theme.spacing
+                        y: Theme.spacing
+                        width: entry.width - 2 * Theme.spacing
+                        spacing: 2
+
+                        Item {
+                            width: parent.width
+                            height: remove.height
+
+                            IconImage {
+                                id: image
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 16
+                                height: 16
+                                sourceSize.width: 16
+                                sourceSize.height: 16
+                                source: entry.icon
+                                visible: status === Image.Ready
+                                fillMode: Image.PreserveAspectFit
+                            }
+                            IconGlyph {
+                                anchors.centerIn: image
+                                visible: !image.visible
+                                text: Icons.glyph("notifications")
+                                color: Theme.muted
+                                slotSize: 16
+                                monochrome: true
+                            }
+                            Text {
+                                anchors.left: image.right
+                                anchors.leftMargin: Theme.spacing / 2
+                                anchors.right: stamp.left
+                                anchors.rightMargin: Theme.spacing / 2
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: entry.app
+                                textFormat: Text.PlainText
+                                elide: Text.ElideRight
+                                color: Theme.muted
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.labelFontSize
+                            }
+                            Text {
+                                id: stamp
+                                anchors.right: remove.left
+                                anchors.rightMargin: Theme.spacing / 2
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: center.when(entry.time)
+                                textFormat: Text.PlainText
+                                color: Theme.muted
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.labelFontSize
+                            }
+                            IconButton {
+                                id: remove
+                                objectName: "notificationRemove"
+                                anchors.right: parent.right
+                                width: implicitWidth
+                                height: implicitHeight
+                                icon: Icons.glyph("discard")
+                                description: I18n.t("notifications.remove")
+                                onActiveFocusChanged: if (activeFocus) list.reveal(entry)
+                                onClicked: {
+                                    // The row is about to go: keep the keyboard inside the panel.
+                                    if (activeFocus)
+                                        dnd.forceActiveFocus(Qt.TabFocusReason);
+                                    center.notifications.forget(entry.notificationId);
+                                }
+                            }
+                        }
+                        Text {
+                            width: parent.width
+                            visible: text !== ""
+                            text: entry.summary
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                            color: Theme.text
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.bodyFontSize
+                            font.bold: true
+                        }
+                        Text {
+                            width: parent.width
+                            visible: text !== ""
+                            text: entry.body
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 3
+                            elide: Text.ElideRight
+                            color: Theme.text
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.bodyFontSize
                         }
                     }
-                }
-                Text {
-                    width: parent.width
-                    visible: text !== ""
-                    text: entry.summary
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 2
-                    elide: Text.ElideRight
-                    color: Theme.text
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.bodyFontSize
-                    font.bold: true
-                }
-                Text {
-                    width: parent.width
-                    visible: text !== ""
-                    text: entry.body
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 3
-                    elide: Text.ElideRight
-                    color: Theme.text
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.bodyFontSize
                 }
             }
         }

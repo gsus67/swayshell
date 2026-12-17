@@ -23,7 +23,8 @@ tema Eleven.
 El panel del reloj muestra el historial encima del calendario, del aviso más
 reciente al más antiguo, con un botón para quitar cada uno y otro para borrarlos
 todos. **No molestar** se activa desde ese panel o desde su mosaico en Ajustes
-rápidos.
+rápidos. **Tab** recorre los avisos de arriba abajo y la lista se desplaza hasta
+el enfocado.
 
 - Con «No molestar» no se muestran los avisos no críticos, pero quedan en el
   historial. Los críticos se muestran siempre. También se silencian los avisos

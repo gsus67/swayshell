@@ -138,8 +138,8 @@ la contigua.
   o con la tecla Super. Con el estilo Eleven, la opción junto al botón deja el
   menú centrado junto a la barra, no alineado con el botón.
 - **Fondos** configura las imágenes y los colores del escritorio y del bloqueo.
-- **Disposición Eleven** reorganiza la barra y activa la barra de tareas y los
-  ajustes rápidos, previa confirmación. **Deshacer disposición Eleven** aparece
+- **Disposición Eleven** reorganiza la barra y activa la barra de tareas, los
+  ajustes rápidos y la bandeja del sistema, previa confirmación. **Deshacer disposición Eleven** aparece
   cuando hay una disposición anterior que recuperar. Los detalles están en
   [Temas](TEMAS.md#disposición-eleven).
 

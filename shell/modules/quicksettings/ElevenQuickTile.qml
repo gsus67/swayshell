@@ -26,8 +26,14 @@ Button {
     Accessible.role: Accessible.CheckBox
     Accessible.checkable: true
     Accessible.checked: active
+    Accessible.onToggleAction: if (interactive) requested()
     Accessible.name: text
     Accessible.description: status
+
+    HoverHandler {
+        enabled: tile.interactive
+        cursorShape: Qt.PointingHandCursor
+    }
 
     background: Rectangle {
         radius: 6
