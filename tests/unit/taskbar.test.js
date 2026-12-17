@@ -85,4 +85,16 @@ assert.equal(model.opensWindow({application: editor, windows: [{id: 1}, {id: 2}]
 assert.equal(model.opensWindow({application: editor, windows: [{id: 1}]}), false);
 assert.equal(model.opensWindow({application: null, windows: [{id: 1}, {id: 2}]}), false);
 assert.equal(model.opensWindow({window: {id: 1}}), false);
+
+// Task view: windows carry their workspace; numbered first, scratchpad last.
+const space = (name, num, id) => ({type: 'workspace', name, num,
+    nodes: [{type: 'con', id, app_id: 'app' + id}]});
+const spaced = model.windows({type: 'root', nodes: [
+    {type: 'output', name: '__i3', nodes: [space('__i3_scratch', -1, 11)]},
+    {type: 'output', name: 'DP-1', nodes: [space('10', 10, 12), space('web', -1, 13), space('2', 2, 14)]}]});
+assert.deepEqual(clean(spaced.map(window => window.workspace)), ['__i3_scratch', '10', 'web', '2']);
+assert.deepEqual(clean(model.workspaceGroups(spaced).map(group => [group.name, group.scratch,
+    group.windows.map(window => window.id)])),
+[['2', false, [14]], ['10', false, [12]], ['web', false, [13]], ['__i3_scratch', true, [11]]]);
+assert.deepEqual(clean(model.workspaceGroups([])), []);
 console.log('taskbar model: ok');

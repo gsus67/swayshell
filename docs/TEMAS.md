@@ -213,6 +213,15 @@ swayshellctl appearance panels.animation false   # o true
 Una versión anterior rechaza este campo: borra `panels.animation` de
 `config.json` antes de volver atrás.
 
+## Vista de tareas
+
+Solo en `eleven` y `crystalshell`, `swayshellctl task-view` (o **Super+Tab**, si
+la combinación estaba libre al instalar o actualizar) abre un panel centrado con
+las ventanas abiertas, agrupadas por espacio de trabajo y con las apartadas al
+final. Cada ventana muestra su icono y su título; no hay miniaturas. Un clic la
+enfoca y cierra el panel. Con el teclado: flechas o Tab para elegir, Intro para
+enfocar y Escape para cerrar. Repetir la orden también lo cierra.
+
 ## Terminal `foot`
 
 La terminal que se abre con el atajo del compositor (`set $term foot`) sigue el

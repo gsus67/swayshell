@@ -216,6 +216,9 @@ Consulta [la guía para crear e instalar un módulo](docs/MODULOS.md#crear-e-ins
 con `swayshellctl files` o **Super+E** cuando Sway deja libre ese atajo.
 Si falta Thunar, la entrada permanece visible y la línea de estado indica el motivo.
 
+En `eleven` y `crystalshell`, `swayshellctl task-view` o **Super+Tab** (si está
+libre) abre la [vista de tareas](docs/TEMAS.md#vista-de-tareas).
+
 Los temas de swayshell controlan tanto la paleta de colores como las formas de
 la interfaz (radios de controles y paneles, grosor de borde, estilo de filas e
 interruptores cuadrados o en píldora mediante la clave `shape`; consulta la

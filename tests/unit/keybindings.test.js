@@ -83,6 +83,7 @@ const ACTIONS = {
     'exec swayshellctl exe-saves-startup': 'exe_saves_startup',
     'exec swayshellctl constructor': '',
     'exec --no-startup-id ~/.local/bin/swayshellctl task-manager': 'task_manager',
+    'exec --no-startup-id ~/.local/bin/swayshellctl task-view': 'task_view',
     'exec --no-startup-id ~/.local/bin/swayshellctl lock': 'lock',
     'exec quickshell ipc -p ~/.config/swayshell/app/shell/shell.qml call swayshell lock': 'lock',
     'exec qs ipc -p /tmp/shell.qml call swayshell lock': 'lock',

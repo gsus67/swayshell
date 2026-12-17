@@ -14,7 +14,8 @@ Scope {
     property real edge: 0
     property string position: "top"
     property string startMenuPosition: "button"
-    readonly property bool centered: entry?.id === "startmenu" && startMenuPosition === "center"
+    readonly property bool centered: entry?.id === "task-view"
+        || (entry?.id === "startmenu" && startMenuPosition === "center")
     readonly property bool isOpen: entry !== null && panelItem !== null
     readonly property Item panelItem: content.item as Item
     readonly property bool externalDialogOpen: panelItem?.wallpaperDialogOpen === true
@@ -54,6 +55,13 @@ Scope {
     onPanelItemChanged: {
         if (panelItem !== null)
             entrance.play();
+    }
+
+    // A panel may ask to be closed once its action is done.
+    Connections {
+        target: content.item
+        ignoreUnknownSignals: true
+        function onCloseRequested() { host.close(); }
     }
 
     Binding {

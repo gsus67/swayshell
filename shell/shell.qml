@@ -345,6 +345,17 @@ ShellRoot {
                 open("startmenu");
         }
 
+        // Only Eleven and Crystalshell have a task view; false tells the caller nothing opened.
+        function toggleTaskView(): bool {
+            const screens = Quickshell.screens;
+            if (sessionLockScreen.locked || screens.length === 0 || !(Theme.eleven || Theme.crystal))
+                return false;
+            const screen = screens.find(item => item.name === workspaceService.focusedOutput) || screens[0];
+            panelHost.toggle({id: "task-view", panel: Qt.resolvedUrl("core/TaskViewPanel.qml"), settings: {}},
+                             screen, 0, 0, root.runtime.bar.position);
+            return true;
+        }
+
         // Asked once at session start; false makes the caller try again.
         function firstSteps(): bool {
             if (sessionLockScreen.locked || Quickshell.screens.length === 0)

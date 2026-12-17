@@ -13,11 +13,13 @@ La configuración base de Sway incluye estos atajos:
 | Ctrl+Print | Copia la pantalla completa al portapapeles con grim y wl-copy |
 | Super | Abre o cierra Inicio |
 | Alt+Tab / Alt+Shift+Tab | Recorre las ventanas del layout actual, hacia delante o hacia atrás |
+| Super+Tab | Abre o cierra la vista de tareas (solo `eleven` y `crystalshell`) |
 
 Alt+Tab recorre solo el layout actual (la división, las pestañas o la pila donde
 está el foco), no todas las ventanas del espacio de trabajo. El instalador añade
 cada uno de estos dos atajos a su bloque de Sway solo si la combinación está
-libre; si ya la usas para otra cosa, se conserva la tuya.
+libre; si ya la usas para otra cosa, se conserva la tuya. Super+Tab sigue la
+misma regla.
 
 Volumen, brillo y multimedia funcionan también con la sesión bloqueada.
 Volumen y brillo repiten al mantener la tecla: Sway activa la repetición por

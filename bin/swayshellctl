@@ -1142,6 +1142,7 @@ def parse_args():
     commands.add_parser("files", help=t("cli.files_help"))
     commands.add_parser("task-manager", help=t("cli.task_manager_help"))
     commands.add_parser("startmenu", help=t("cli.startmenu_help"))
+    commands.add_parser("task-view", help=t("cli.task_view_help"))
     commands.add_parser("exe-saves-startup")
     commands.add_parser("lock", help=t("cli.lock_help"))
     commands.add_parser("screen-off", help=t("cli.screen_off_help"))
@@ -1203,6 +1204,13 @@ def execute(args, config_dir):
     }
     if args.action == "first-steps":
         return open_first_steps(executable, config_dir)
+    if args.action == "task-view":
+        result = shell_ipc(executable, "toggleTaskView", timeout=5)
+        if result is None or result.returncode != 0:
+            raise ConfigError(t("cli.task_view_ipc_failed"))
+        if result.stdout.strip() == "false":
+            raise ConfigError(t("cli.task_view_unavailable"))
+        return 0
     if args.action in launch_actions:
         result = shell_ipc(executable, *launch_actions[args.action], timeout=5)
         if result is None or result.returncode != 0:
