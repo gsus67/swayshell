@@ -1997,7 +1997,7 @@ ShellRoot {
                     "a stationary pointer stole the selection on reopen");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "install"));
                 root.require(panel.page === "install" && panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,tools,development",
+                    "install-packages,install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,tools,development,creation",
                     "wrong Install subentries");
                 for (const [index, label] of [[1, "Web apps"], [2, "Flatpak"], [3, "Messaging"]]) {
                     const row = root.findButton(panel, label);
@@ -2035,18 +2035,18 @@ ShellRoot {
                     {distribution: "arch", manager: "arch", native_installer: true, aur_supported: true,
                         flatpak: true, flathub: true, aur: true, web_browser: true});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,tools,development",
+                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,tools,development,creation",
                     "Arch with an AUR helper must keep Flatpak");
                 root.require(panel.interactive(panel.menuEntries[2]) && panel.interactive(panel.menuEntries[3]),
                     "Flatpak and AUR must both be usable on Arch when available");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {aur: false});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,tools,development"
+                    "install-packages,install-web-apps,install-flatpak,install-aur,install-messaging,install-gaming,compatibility,ai,tools,development,creation"
                     && panel.interactive(panel.menuEntries[3]), "AUR must offer setup when its helper is missing");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
                     {native_installer: false, aur_supported: false});
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
-                    "install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,tools,development",
+                    "install-web-apps,install-flatpak,install-messaging,install-gaming,compatibility,ai,tools,development,creation",
                     "systems without a native installer must hide native package and AUR entries");
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {native_installer: true});
                 host.press(Qt.Key_Escape);
@@ -2068,7 +2068,8 @@ ShellRoot {
                 for (const arch of [false, true]) {
                     panel.testMaintenance.data = Object.assign({}, originalMaintenance, {aur_supported: arch});
                     const install = panel.pages.install.filter(entry => entry.id !== "add-flathub"
-                        && (entry.id !== "development" || panel.removals.mise)
+                        && (entry.id !== "development" || panel.removals.mise || panel.removals.development?.length)
+                        && (entry.id !== "creation" || panel.removals.creation?.length)
                         && (entry.id !== "tools" || panel.removals.localsend || panel.removals.bitwarden
                             || panel.removals.rustdesk || panel.removals.windows_vm));
                     const remove = panel.pages.remove;
@@ -2414,8 +2415,9 @@ ShellRoot {
                     "Tools must offer LocalSend, Bitwarden, RustDesk and the Windows VM");
                 root.require(!panel.pages.install.some(entry => entry.id === "localsend"),
                     "LocalSend must not appear loose in the Install root");
-                root.require(panel.pages.development.map(entry => entry.id).join(",") === "install-mise",
-                    "Development must keep mise without LocalSend");
+                root.require(panel.pages.development.map(entry => entry.id).join(",")
+                    === "install-mise,tool-git,tool-toolchain,tool-python,tool-nodejs,tool-neovim,tool-ripgrep,tool-jq,tool-gh",
+                    "Development must keep mise, then the tools, without LocalSend");
                 panel.back();
                 root.require(panel.page === "install" && panel.visibleEntries[root.findButton(panel, "menuList", "objectName").currentIndex]?.id === "tools",
                     "Back from Tools must select Tools in Install");

@@ -7,7 +7,8 @@ const TERMINAL_ACTIONS = ["xbox-cloud-gaming", "geforce-now", "heroic", "roblox"
 // Returns the i18n key that disables the entry, "" when it is available and null
 // when the entry runs no terminal action. ssh-server also elevates with sudo.
 function actionReason(id, state) {
-    if (id !== "ssh-server" && !TERMINAL_ACTIONS.includes(id))
+    // "tool-<name>" rows install a development or creation tool.
+    if (id !== "ssh-server" && !TERMINAL_ACTIONS.includes(id) && !id.startsWith("tool-"))
         return null;
     if (state.loading) return "startmenu.maintenance_loading";
     if (state.launching) return "settings.working";

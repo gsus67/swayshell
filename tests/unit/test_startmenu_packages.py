@@ -1891,6 +1891,7 @@ class PackageMenuTests(unittest.TestCase):
             "ai_removal_command": lambda name: ["npm", "uninstall"] if name == "pi" else None,
             "localsend_removal": lambda _scope: None,
             "tool_removal": lambda *_args: None,
+            "removable_tools": lambda: {"gimp", "jq"},
             "removable_modules": lambda _directory: {},
         }), patch.object(self.functions["exe_thumbnail"], "registered", return_value=False), \
                 patch.object(self.functions["windows_vm"], "read_state", return_value=None):
@@ -1898,6 +1899,8 @@ class PackageMenuTests(unittest.TestCase):
         self.assertEqual(inventory["messaging"], ["telegram"])
         self.assertEqual(inventory["gaming"], ["heroic"])
         self.assertEqual(inventory["ai"], ["pi"])
+        self.assertEqual(inventory["development"], ["jq"])
+        self.assertEqual(inventory["creation"], ["gimp"])
         for key in ("packages", "user_packages", "flatpak", "aur", "mise", "umu_launcher"):
             self.assertTrue(inventory[key], key)
         for key in ("web_apps", "proton_ge", "run_exe", "wine", "windows_vm", "localsend", "bitwarden", "rustdesk", "modules"):

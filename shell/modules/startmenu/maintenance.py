@@ -33,7 +33,7 @@ import exe_thumbnail
 import windows_vm
 from webicons import CACHE_EXTENSIONS, bundled_icons, favicon, resolve_icons
 from swayshell import shell_update, vpn
-from swayshell.config import configured_language, identifier, load_json, xdg_dir
+from swayshell.config import atomic_json, configured_language, identifier, load_json, xdg_dir
 from swayshell.i18n import confirm, current_language, t, using_language
 from swayshell.manifest import MODULE_SOURCE_FILE, discover, plain_text
 from swayshell.system_information import show_system_information
@@ -137,6 +137,33 @@ RUSTDESK = "com.rustdesk.RustDesk"
 RUSTDESK_REF = f"app/{RUSTDESK}//stable"
 TOOL_FLATPAKS = {"localsend": LOCALSEND_REF, "bitwarden": BITWARDEN_REF, "rustdesk": RUSTDESK_REF}
 TOOL_WARNINGS = {"localsend": "startmenu.localsend_firewall_note", "rustdesk": "startmenu.rustdesk_relay_note"}
+# Catalog tools: {id: (executables, Fedora packages, Arch packages)}, official repositories only.
+DEVELOPMENT_TOOLS = {
+    "git": (("/usr/bin/git",), ("git",), ("git",)),
+    "toolchain": (("/usr/bin/gcc", "/usr/bin/make"), ("gcc", "make"), ("gcc", "make")),
+    "python": (("/usr/bin/python3", "/usr/bin/pip3"), ("python3", "python3-pip"), ("python", "python-pip")),
+    "nodejs": (("/usr/bin/node",), ("nodejs",), ("nodejs",)),
+    "neovim": (("/usr/bin/nvim",), ("neovim",), ("neovim",)),
+    "ripgrep": (("/usr/bin/rg",), ("ripgrep",), ("ripgrep",)),
+    "jq": (("/usr/bin/jq",), ("jq",), ("jq",)),
+    "gh": (("/usr/bin/gh",), ("gh",), ("github-cli",)),
+}
+CREATION_TOOLS = {
+    "obs-studio": (("/usr/bin/obs",), ("obs-studio",), ("obs-studio",)),
+    "kdenlive": (("/usr/bin/kdenlive",), ("kdenlive",), ("kdenlive",)),
+    "audacity": (("/usr/bin/audacity",), ("audacity",), ("audacity",)),
+    "gimp": (("/usr/bin/gimp",), ("gimp",), ("gimp",)),
+    "inkscape": (("/usr/bin/inkscape",), ("inkscape",), ("inkscape",)),
+    "krita": (("/usr/bin/krita",), ("krita",), ("krita",)),
+    "blender": (("/usr/bin/blender",), ("blender",), ("blender",)),
+    # Fedora has no official HandBrake package: see TOOL_FALLBACK_FLATPAKS.
+    "handbrake": (("/usr/bin/ghb",), (), ("handbrake",)),
+    "ffmpeg": (("/usr/bin/ffmpeg",), ("ffmpeg-free",), ("ffmpeg",)),
+}
+CATALOG_TOOLS = DEVELOPMENT_TOOLS | CREATION_TOOLS
+TOOL_FALLBACK_FLATPAKS = {"handbrake": "app/fr.handbrake.ghb//stable"}
+TOOL_ACTIONS = ("install-tool", "remove-tool")
+TOOL_RECORD_LIMIT = 1024 * 1024
 SOBER = "org.vinegarhq.Sober"
 SOBER_REF = f"app/{SOBER}//stable"
 BATTLENET = "lutris:battlenet"
@@ -298,6 +325,8 @@ ACTIONS = {
     "remove-gaming": "startmenu.gaming",
     "remove-localsend": "startmenu.localsend",
     "remove-modules": "settings.modules",
+    "install-tool": "startmenu.install",
+    "remove-tool": "startmenu.remove",
     "localsend": "startmenu.localsend",
     "bitwarden": "startmenu.bitwarden",
     "remove-bitwarden": "startmenu.bitwarden",
@@ -589,6 +618,7 @@ def capabilities(*, include_removals=False):
         "umu": component_available("umu"),
         "windows_vm": component_available("windows-vm"),
         "windows_vm_reason": windows_vm.reason(),
+        "tools_installed": installed_tools(),
         "exe_handler": exe_handler.registered(),
         "lutris": available(LUTRIS),
         "thunar": available(THUNAR),
@@ -924,9 +954,15 @@ class ArchRemovalPreviewError(Exception):
     """Pacman could not produce a removal transaction to validate."""
 
 
-def package_command(context, installing, targets, names, *, assume_yes=False, keep_dependencies=False):
+def package_command(context, installing, targets, names, *, assume_yes=False, keep_dependencies=False, only=None):
+    """only: what swayshell installed for a catalog tool; a removal may never reach beyond it."""
     backend, repos = context
-    if not targets or any(not valid_package(name, backend, installing) or name not in names for name in targets):
+
+    def valid(name):
+        # A recorded target (python3-pip) is not held back by the filter of the free package picker.
+        return (only is not None and name in targets) or valid_package(name, backend, installing)
+
+    if not targets or any(not valid(name) or name not in names for name in targets):
         return None
     if backend == DNF5:
         scope = f"--repo={','.join(repos)}" if installing else "--disable-repo=*"
@@ -941,8 +977,13 @@ def package_command(context, installing, targets, names, *, assume_yes=False, ke
             table, summary, _ = output.partition("\nTransaction Summary:\n")
             rows = (line.split(None, 1) for line in table.splitlines())
             transaction = {fields[0] for fields in rows if fields and PACKAGE_NAME.fullmatch(fields[0])}
+            if only is not None:
+                # Package rows are indented; the table and section headers are not.
+                transaction = {fields[0] for line in table.splitlines()
+                               if line.startswith(" ") and (fields := line.split())}
             if (not summary or not transaction.issuperset(targets)
-                    or any(not valid_package(name, backend, installing) for name in transaction)):
+                    or (only is not None and not transaction <= only)
+                    or any(not valid(name) for name in transaction)):
                 return None
         consent = ("--assumeyes",) if assume_yes else ()
         return [SUDO, "--", *base, "--exclude=kernel,kernel-*", *consent, operation, "--", *targets]
@@ -955,7 +996,8 @@ def package_command(context, installing, targets, names, *, assume_yes=False, ke
     if not transaction and not installing:
         raise ArchRemovalPreviewError
     if (not transaction or (not installing and not transaction.issuperset(targets))
-            or any(not valid_package(name, PACMAN, installing) for name in transaction)):
+            or (only is not None and not transaction <= only)
+            or any(not valid(name) for name in transaction)):
         return None
     consent = ("--noconfirm",) if assume_yes else ()
     return [SUDO, "--", PACMAN, operation, *consent, "--", *targets]
@@ -1333,6 +1375,182 @@ def tool_removal(name, scope):
 
 def localsend_removal(scope):
     return tool_removal("localsend", scope)
+
+
+def tool_record_path():
+    return xdg_dir("XDG_STATE_HOME", ".local/state") / "installed-tools.json"
+
+
+def owned_tools():
+    """What swayshell installed, by tool. An unreadable or unexpected record owns nothing."""
+    try:
+        descriptor = os.open(tool_record_path(), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, "rb") as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                return {}
+            raw = source.read(TOOL_RECORD_LIMIT + 1)
+        data = json.loads(raw) if len(raw) <= TOOL_RECORD_LIMIT else {}
+        entries = data["tools"].items()
+    except (OSError, ValueError, RecursionError, KeyError, TypeError, AttributeError):
+        return {}
+    owned = {}
+    for name, entry in entries:
+        if name not in CATALOG_TOOLS or not isinstance(entry, dict):
+            continue
+        if name in TOOL_FALLBACK_FLATPAKS and entry.get("flatpak") in FLATPAK_SCOPES:
+            owned[name] = {"flatpak": entry["flatpak"]}
+            continue
+        packages, added = entry.get("packages"), entry.get("added")
+        if not isinstance(packages, list) or not isinstance(added, list):
+            continue
+        # Only the packages of this tool can ever be named as removal targets.
+        allowed = {*CATALOG_TOOLS[name][1], *CATALOG_TOOLS[name][2]}
+        packages = [value for value in packages if isinstance(value, str) and value in allowed]
+        if packages:
+            owned[name] = {"packages": packages,
+                           "added": [value for value in added
+                                     if isinstance(value, str) and PACKAGE_NAME.fullmatch(value)]}
+    return owned
+
+
+def record_tool(name, entry):
+    """Store (or with None forget) what swayshell installed for a tool."""
+    owned = owned_tools()
+    if entry is None:
+        owned.pop(name, None)
+    else:
+        owned[name] = entry
+    try:
+        atomic_json(tool_record_path(), {"version": 1, "tools": owned})
+    except (OSError, ValueError):
+        print(t("startmenu.tool_record_failed"))
+
+
+def installed_package_set():
+    """Every installed package name; empty when the database cannot be read."""
+    context = package_context(False)
+    if not context:
+        return set()
+    query = (RPM, "-qa", "--qf", "%{NAME}\\n") if context[0] == DNF5 else (PACMAN, "-Qq")
+    return set(probe(*query, timeout=15).split())
+
+
+def installed_tools():
+    owned = owned_tools()
+    return [name for name, (binaries, _, _) in CATALOG_TOOLS.items()
+            if all(map(available, binaries)) or "flatpak" in owned.get(name, {})]
+
+
+def removable_tools():
+    owned = owned_tools()
+    installed = installed_package_set() if any("packages" in entry for entry in owned.values()) else set()
+    return {name for name, entry in owned.items()
+            if (tool_flatpak_removal(name, entry["flatpak"]) if "flatpak" in entry
+                else installed.intersection(entry["packages"]) - CORE_PACKAGES)}
+
+
+def tool_flatpak_removal(name, scope):
+    ref = TOOL_FALLBACK_FLATPAKS[name]
+    if not available(FLATPAK) or not probe(FLATPAK, "info", scope, "--show-ref", "--", ref):
+        return None
+    return [FLATPAK, "uninstall", scope, "--", ref]
+
+
+def tool_package_removal(name):
+    """The command that removes only what swayshell installed for this tool, or None."""
+    entry = owned_tools().get(name)
+    if not entry:
+        return None
+    if "flatpak" in entry:
+        return tool_flatpak_removal(name, entry["flatpak"])
+    context = package_context(False)
+    if not context or not available(SUDO):
+        return None
+    installed = installed_package_set()
+    targets = [value for value in entry["packages"] if value in installed and value not in CORE_PACKAGES]
+    if not targets:
+        return None
+    only = {*targets, *entry["added"]}
+    # Unused dependencies go too only if all of them came with our install; otherwise they stay.
+    return (package_command(context, False, targets, set(targets), only=only)
+            or package_command(context, False, targets, set(targets), keep_dependencies=True, only=only))
+
+
+def catalog_tool_label(name):
+    return t(f"startmenu.tool_{name.replace('-', '_')}")
+
+
+def execute_catalog_tool_flatpak(name):
+    label = catalog_tool_label(name)
+    if any(tool_flatpak_removal(name, scope) for scope in FLATPAK_SCOPES):
+        print(t("startmenu.tool_already_installed", name=label))
+        return 0
+    if (result := ensure_flathub()) != 0:
+        return result
+    scope = flathub_scope()
+    result = install_flatpak_app(TOOL_FALLBACK_FLATPAKS[name], {"name": label})
+    if result == 0:
+        record_tool(name, {"flatpak": scope})
+    return result
+
+
+def execute_catalog_tool_install(name):
+    binaries, fedora, arch = CATALOG_TOOLS[name]
+    label = catalog_tool_label(name)
+    if all(map(available, binaries)):
+        print(t("startmenu.tool_already_installed", name=label))
+        return 0
+    if name in TOOL_FALLBACK_FLATPAKS and distribution() == "fedora":
+        return execute_catalog_tool_flatpak(name)
+    context = package_context(True)
+    if context is None:
+        print(t("startmenu.official_packages_unavailable"))
+        return 1
+    if not available(SUDO):
+        print(t("startmenu.terminal_missing"))
+        return 1
+    before = installed_package_set()
+    if not before:
+        # Without the list there is no telling afterwards what was ours.
+        print(t("startmenu.packages_unavailable"))
+        return 1
+    missing = [value for value in (fedora if context[0] == DNF5 else arch) if value not in before]
+    if not missing:
+        print(t("startmenu.tool_already_installed", name=label))
+        return 0
+
+    def install_args():
+        nonlocal before
+        before = installed_package_set()
+        if package_context(True) != context or not before or before.intersection(missing):
+            return None
+        return package_command(context, True, missing, set(missing), assume_yes=True)
+
+    args = package_command(context, True, missing, set(missing), assume_yes=True)
+    result = confirm_command(args, label, package_source(context), install_args, install=True)
+    if result != 0:
+        return result
+    after = installed_package_set()
+    previous = owned_tools().get(name, {})
+    ours = {value for value in previous.get("packages", []) if value in after} | after.intersection(missing)
+    added = {value for value in previous.get("added", []) if value in after} | (after - before)
+    if ours:
+        record_tool(name, {"packages": sorted(ours), "added": sorted(added)})
+    return 0
+
+
+def execute_catalog_tool_removal(name):
+    args = tool_package_removal(name)
+    if not args:
+        raise CatalogError("startmenu.tool_not_removable")
+    scope = owned_tools()[name].get("flatpak")
+    source = ("startmenu.source_installed" if not scope else
+              "startmenu.source_flatpak_user" if scope == "--user" else "startmenu.source_flatpak_system")
+    result = confirm_command(args, f"{t('startmenu.remove')} — {catalog_tool_label(name)}", source,
+                             lambda: tool_package_removal(name))
+    if result == 0:
+        record_tool(name, None)
+    return result
 
 
 def execute_tool_install(name):
@@ -2640,7 +2858,10 @@ def removal_inventory():
     games.update(action for action, ref in (GAMING_FLATPAKS | GAMING_FLATHUB_APPS).items()
                  if action in GAMING_REMOVABLE and ref in refs)
     games.update(action for action, url in GAMING_WEB_APPS.items() if web_app_id(url) in web_apps)
+    tools = removable_tools()
     return {
+        "development": [name for name in DEVELOPMENT_TOOLS if name in tools],
+        "creation": [name for name in CREATION_TOOLS if name in tools],
         "packages": bool(installed),
         "user_packages": bool(explicit),
         "aur": bool(context and context[0] == PACMAN and foreign_package_names()),
@@ -2689,8 +2910,13 @@ def execute(action, value):
         return windows_vm.run(action, ensure=lambda: ensure_component("windows-vm"), language=current_language())
     if action in {"install-component", "install-default", "remove-modules", "remove-gaming", "add-flathub", "task-manager",
                   *FLOATING_TOOLS, *FLOATING_REMOVALS, *EXE_HANDLER_ACTIONS,
-                  *PACKAGE_ACTIONS, *CATALOG_ACTIONS, *GAMING_ACTIONS}:
+                  *PACKAGE_ACTIONS, *CATALOG_ACTIONS, *GAMING_ACTIONS, *TOOL_ACTIONS}:
         try:
+            if action in TOOL_ACTIONS:
+                if value not in CATALOG_TOOLS:
+                    return 2
+                return (execute_catalog_tool_install(value) if action == "install-tool"
+                        else execute_catalog_tool_removal(value))
             if action == "remove-game":
                 return execute_gaming_removal(value) if value in GAMING_REMOVABLE else 2
             if action == "install-component":
@@ -2875,6 +3101,11 @@ def main(arguments):
                     result = execute_ai_removal(value)
                 elif action == "install-component" and value in {"wireguard", "windows-vm", *EXE_COMPONENTS}:
                     if entrypoint != "run-floating" or not sys.stdin.isatty() or not has_foot_parent():
+                        return 2
+                    result = execute(action, value)
+                elif action in TOOL_ACTIONS:
+                    if (entrypoint != "run-floating" or value not in CATALOG_TOOLS or not sys.stdin.isatty()
+                            or not has_foot_parent()):
                         return 2
                     result = execute(action, value)
                 elif action in FLOATING_REMOVALS:
