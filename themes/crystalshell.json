@@ -1,0 +1,42 @@
+{
+  "base": "#1b1d24",
+  "surface": "#2b2e38",
+  "text": "#f3f4f8",
+  "muted": "#aab0bf",
+  "accent": "#8fb4ff",
+  "warning": "#f0c36a",
+  "critical": "#ff9d96",
+  "radius": 14,
+  "spacing": 8,
+  "font": "sans-serif",
+  "iconFont": "",
+  "barHeight": 30,
+  "barStyle": "plano",
+  "barBackgroundMode": "solid",
+  "shape": {
+    "switch": "pill",
+    "controlRadius": 10,
+    "panelRadius": 16,
+    "borderWidth": 1,
+    "rowStyle": "card"
+  },
+  "light": {
+    "base": "#eef0f5",
+    "surface": "#ffffff",
+    "text": "#1d2029",
+    "muted": "#4a5163",
+    "accent": "#304c9e",
+    "warning": "#654700",
+    "critical": "#9a1f19"
+  },
+  "namedAccents": {
+    "blue": ["#8fb4ff", "#304c9e"],
+    "brown": ["#d8b08c", "#68442c"],
+    "cyan": ["#7fd3e0", "#005563"],
+    "green": ["#8fd6a3", "#175a31"],
+    "magenta": ["#d9a5f0", "#6c3489"],
+    "orange": ["#ffb07a", "#853a0c"],
+    "red": ["#ff9d96", "#9a1f19"],
+    "yellow": ["#f0c36a", "#654700"]
+  }
+}

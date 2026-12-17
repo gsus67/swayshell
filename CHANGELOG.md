@@ -13,6 +13,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   está apagado por defecto. Si vuelves a una versión anterior, borra la clave
   `dock` de `config.json` o fallarán los cambios por CLI.
 
+- **Tema `crystalshell`** (base): paleta clara y oscura con texto a 4,5:1 o más
+  sobre el fondo opaco, esquinas amplias, interruptores redondeados y una barra
+  plana de 30 px. Si no defines `bar.height`, la barra pasa de 26 a
+  30 px; no cambia de posición ni se mueven sus módulos.
+
 ## v0.1.80
 
 - **Tema Eleven completo**: barra, Inicio, calendario, notificaciones con No
