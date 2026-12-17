@@ -13,10 +13,13 @@ QS = shutil.which("quickshell") or shutil.which("qs")
 
 
 class ClockPanelTests(unittest.TestCase):
-    def test_history_loads_only_for_eleven_with_a_service(self):
+    def test_history_loads_only_for_themes_with_a_center_and_a_service(self):
         panel = (MODULE / "Panel.qml").read_text(encoding="utf-8")
-        self.assertIn("active: Theme.eleven && !!calendar.services.notifications", panel)
-        self.assertIn("visible: active", panel)
+        self.assertIn("active: Theme.notificationCenter && (!card.history || !!calendar.services.notifications)",
+                      panel)
+        self.assertIn("visible: body.active", panel)
+        theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
+        self.assertIn("readonly property bool notificationCenter: eleven || crystal", theme)
 
     def test_week_numbers_are_an_opt_in_setting(self):
         manifest = json.loads((MODULE / "module.json").read_text(encoding="utf-8"))
@@ -247,7 +250,7 @@ ShellRoot {
     QtObject {
         id: center
         property bool doNotDisturb: false
-        readonly property bool silenced: doNotDisturb && Theme.eleven
+        readonly property bool silenced: doNotDisturb && Theme.notificationCenter
         readonly property ListModel history: ListModel {}
         function forget(notificationId) {
             for (let index = history.count - 1; index >= 0; index--)
@@ -287,17 +290,41 @@ ShellRoot {
         keys.wait(100);
         verifyClassic();
 
-        Theme.themeName = "eleven";
-        keys.wait(100);
-        require(panel.item.implicitWidth === 340, "ancho Eleven: " + panel.item.implicitWidth);
-        // Eleven has its own font, so its calendar is not as tall as the classic one.
+        verifyCenter("eleven", classicHeight);
+        verifyCenter("crystalshell", classicHeight);
+
+        panel.active = false;
+        bar.active = false;
+        keys.wait(50);
+    }
+    // Eleven puts the history above the calendar; CrystalShell below it, each on its own card.
+    function verifyLayout(crystal) {
+        const history = part("notificationCenter");
+        const calendar = part("elevenCalendar");
+        const y = item => item.mapToItem(panel.item, 0, 0).y;
+        if (crystal)
+            require(y(calendar) + calendar.height <= y(history), "el calendario no va primero");
+        else
+            require(y(history) + history.height <= y(calendar), "el historial no va primero");
+        for (const block of [history, calendar]) {
+            require(block.border.width === (crystal ? 1 : 0), "borde de la tarjeta");
+            require(Qt.colorEqual(block.color, crystal ? Theme.controlFill(block) : Theme.clear),
+                "fondo de la tarjeta");
+        }
+    }
+    function verifyCenter(style, classicHeight) {
+        const crystal = style === "crystalshell";
+        Theme.themeName = style;
         show(root.alone);
+        require(panel.item.implicitWidth === 340, "ancho de " + style + ": " + panel.item.implicitWidth);
+        // These themes have their own font, so the calendar is not as tall as the classic one.
         const calendarHeight = panel.item.implicitHeight;
-        require(!part("classicCalendar").visible, "calendario clásico en Eleven");
+        require(!part("classicCalendar").visible, "calendario clásico en " + style);
         verifyCalendar();
         show(root.full);
         require(part("notificationsEmpty").visible && !part("notificationsList").visible, "estado vacío");
         require(!part("notificationsClear").interactive, "borrar todo sin avisos");
+        verifyLayout(crystal);
 
         add(3);
         const list = part("notificationsList");
@@ -306,6 +333,7 @@ ShellRoot {
         require(list.height === Theme.notificationListMaxHeight, "alto máximo: " + list.height);
         // 768 px screen - 48 px bar - 12 px gap - 8 px of inner margin.
         require(panel.item.implicitHeight <= 700, "alto con historial: " + panel.item.implicitHeight);
+        verifyLayout(crystal);
         verifyTabOrder();
         // A new entry pushes the focused one down: it keeps the keyboard and stays in view.
         const lowest = removers()[removers().length - 1];
@@ -345,16 +373,12 @@ ShellRoot {
         require(panel.item.implicitHeight < withHistory && panel.item.implicitHeight === calendarHeight,
             "solo calendario: " + panel.item.implicitHeight);
 
-        // Back from Eleven, the classic panel is exactly what it was.
+        // Back to a classic theme, the panel is exactly what it was.
         show(root.full);
         Theme.themeName = "retro-terminal";
         keys.wait(100);
         require(panel.item.implicitWidth === 280 && panel.item.implicitHeight === classicHeight,
-            "clásico tras Eleven: " + panel.item.implicitHeight);
-
-        panel.active = false;
-        bar.active = false;
-        keys.wait(50);
+            "clásico tras " + style + ": " + panel.item.implicitHeight);
     }
 
     Timer {

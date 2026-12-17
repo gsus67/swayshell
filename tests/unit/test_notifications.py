@@ -97,7 +97,7 @@ class NotificationTests(unittest.TestCase):
     def test_history_is_bounded_and_stays_in_memory(self):
         self.assertIn("readonly property int maximumHistory: 50", self.service)
         self.assertIn("history.remove(maximumHistory, history.count - maximumHistory);", self.service)
-        self.assertIn("readonly property bool silenced: doNotDisturb && Theme.eleven", self.service)
+        self.assertIn("readonly property bool silenced: doNotDisturb && Theme.notificationCenter", self.service)
         for forbidden in ("FileView", "Process", "execDetached"):
             self.assertNotIn(forbidden, self.service)
 
@@ -205,6 +205,7 @@ ShellRoot {
     property int serial: 0
     property int phase: 0
     property int ticks: 0
+    property string style: "eleven"
     property var normal: null
     property var urgent: null
 
@@ -279,14 +280,24 @@ ShellRoot {
     function verifyThemeChange() {
         require(summaries() === "breve,urgente,normal", "la caducidad borra el historial");
         Theme.themeName = "retro-terminal";
-        require(!service.silenced, "silencio fuera de Eleven");
+        require(!service.silenced, "silencio en un tema sin centro");
         require(shown() === normal.serial + "," + urgent.serial, "popups al cambiar de tema");
         const classic = deliver({summary: "clásico"});
-        require(service.history.count === 3, "historial fuera de Eleven");
+        require(service.history.count === 3, "historial en un tema sin centro");
         require(shown().endsWith(String(classic.serial)), "aviso clásico oculto");
-        Theme.themeName = "eleven";
+        Theme.themeName = style;
         require(service.silenced && shown() === String(urgent.serial), "silencio al volver");
         service.testServer.trackedNotifications.values = [];
+    }
+
+    // Each theme with a notification centre starts from a clean service.
+    function start() {
+        Theme.themeName = style;
+        require(Theme.notificationCenter, "tema " + style);
+        service.doNotDisturb = false;
+        service.clearHistory();
+        verifyHistory();
+        startDoNotDisturb();
     }
 
     Component {
@@ -317,15 +328,17 @@ ShellRoot {
                 if (++root.ticks > 100)
                     throw new Error("Tiempo agotado en fase " + root.phase);
                 if (root.phase === 0) {
-                    Theme.themeName = "eleven";
-                    root.require(Theme.eleven, "tema");
-                    root.verifyHistory();
-                    root.startDoNotDisturb();
+                    root.start();
                     root.phase++;
                 } else if (root.phase === 1) {
                     if (root.values().length === 2) {
                         root.verifyThemeChange();
-                        root.phase++;
+                        if (root.style === "eleven") {
+                            root.style = "crystalshell";
+                            root.phase = 0;
+                        } else {
+                            root.phase++;
+                        }
                     }
                 } else {
                     console.log("NOTIFICATIONS_PASSED");

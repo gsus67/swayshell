@@ -131,12 +131,13 @@ funciones (ver [Tema `eleven`](TEMAS.md#barra-de-tareas-y-reloj)).
 Con Eleven, el reloj (`clock`) usa dos líneas en barras horizontales cuyos
 botones miden al menos 30 px. La segunda línea muestra la fecha numérica aunque
 `show-date` sea `false`; con `true`, el día de la semana y el mes abreviados.
-Además, su panel muestra sobre el calendario el historial de notificaciones y
-«No molestar», si el servicio de notificaciones está activo (ver
-[Notificaciones](NOTIFICACIONES.md#no-molestar-e-historial-tema-eleven)).
+Con Eleven y CrystalShell, su panel muestra además el historial de
+notificaciones y «No molestar», si el servicio de notificaciones está activo:
+Eleven los pone sobre el calendario y CrystalShell debajo, en una tarjeta aparte
+(ver [Notificaciones](NOTIFICACIONES.md#no-molestar-e-historial-eleven-y-crystalshell)).
 
 El ajuste `show-week-numbers` (`false` por defecto) añade al calendario el número
-de semana ISO 8601. Solo afecta al tema Eleven (ver
+de semana ISO 8601. Solo afecta a Eleven y CrystalShell (ver
 [Calendario](TEMAS.md#calendario)):
 
 ```sh
