@@ -375,6 +375,12 @@ abiertas, el Dock no se muestra.
 Dock y barra de tareas comparten los anclados (también con Inicio) y la
 agrupación de ventanas; pueden estar activos a la vez.
 
+Solo con el tema `crystalshell`, los iconos se amplían al pasar el puntero: el
+que está debajo pasa de 32 a 44 px y los vecinos crecen menos cuanto más lejos
+están, hasta dos casillas. Solo crece el dibujo: las casillas, las zonas de clic
+y la superficie del Dock no cambian de tamaño. `panels.animation false` la
+desactiva.
+
 Con `dock.autohide` en `true` el Dock no reserva espacio y las ventanas usan todo
 el que queda libre. Oculto no se dibuja y solo una franja fina en su borde recibe
 el puntero; el resto de clics llega a la aplicación de debajo. Aparece al tocar

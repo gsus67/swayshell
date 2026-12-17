@@ -23,6 +23,10 @@ Rectangle {
     property bool externalSurface: false
     // Zero keeps the theme's icon size.
     property int iconSize: 0
+    // Paint-only magnification of the content; the button keeps its size.
+    property real iconScale: 1
+    // Decodes the image this much larger, so magnified it stays sharp.
+    property real iconDetail: 1
     // Optional second line under the label.
     property string detail: ""
     readonly property bool accentFilled: highlighted && !flatControl && !externalSurface
@@ -67,6 +71,7 @@ Rectangle {
     Row {
         id: captionRow
         anchors.centerIn: parent
+        scale: button.iconScale
         spacing: button.hasIcon && button.label ? (button.compact ? Theme.barPadding / 2 : Theme.spacing / 2) : 0
 
         IconGlyph {
@@ -89,8 +94,8 @@ Rectangle {
             width: button.iconSize > 0 ? button.iconSize
                 : button.compact ? Theme.barIconInk : Math.min(16, button.labelFontSize + 3)
             height: width
-            sourceSize.width: Math.ceil(width)
-            sourceSize.height: Math.ceil(height)
+            sourceSize.width: Math.ceil(width * button.iconDetail)
+            sourceSize.height: Math.ceil(height * button.iconDetail)
             source: button.iconSource
             tone: button.iconTone
             ink: caption.color

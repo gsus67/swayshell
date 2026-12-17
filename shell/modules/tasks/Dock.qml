@@ -26,6 +26,19 @@ Rectangle {
     readonly property real length: count * slotSize + 2 * padding
     // Offset last given to the context menu.
     readonly property var lastMenuOffset: menuState.offset
+    // CrystalShell only: icons near the pointer grow; panels.animation turns it off.
+    readonly property bool magnify: Theme.crystal && Theme.panelAnimation
+    readonly property int magnifiedIconSize: 44
+    // Pointer state along the dock, in content coordinates. Apart from the
+    // handler so tests can drive it: offscreen, hover is unreliable.
+    property bool pointing: pointer.hovered
+    property real pointerAt: 0
+    // Eases the magnification in and out; following the pointer is immediate.
+    property real zoom: magnify && pointing ? 1 : 0
+    Behavior on zoom {
+        enabled: dock.magnify
+        NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+    }
 
     implicitWidth: vertical ? thickness : length
     implicitHeight: vertical ? length : thickness
@@ -76,6 +89,29 @@ Rectangle {
         contextMenu.close();
     }
 
+    // Full size under the pointer, fading to none two slots away. Slots do not
+    // move or grow, so the targets stay put and the window keeps its size.
+    function magnification(index: int): real {
+        const reach = 2 * slotSize;
+        const distance = Math.min(reach, Math.abs((index + 0.5) * slotSize - pointerAt));
+        const weight = (1 + Math.cos(Math.PI * distance / reach)) / 2;
+        return 1 + (magnifiedIconSize / iconSize - 1) * zoom * weight;
+    }
+
+    HoverHandler {
+        id: pointer
+        enabled: dock.magnify
+    }
+    // Keeps the last position while the magnification fades out.
+    Binding {
+        target: dock
+        property: "pointerAt"
+        when: pointer.hovered
+        restoreMode: Binding.RestoreNone
+        value: (dock.vertical ? pointer.point.position.y + viewport.contentY
+            : pointer.point.position.x + viewport.contentX) - dock.padding
+    }
+
     Flickable {
         id: viewport
         objectName: "dockViewport"
@@ -113,6 +149,8 @@ Rectangle {
                 height: dock.slotSize
                 externalSurface: true
                 iconSize: dock.iconSize
+                iconScale: dock.magnification(index)
+                iconDetail: dock.magnify ? dock.magnifiedIconSize / dock.iconSize : 1
                 icon: Icons.glyph("application")
                 iconSource: dock.taskbar?.icon(modelData) ?? ""
                 highlighted: modelData.active ?? modelData.window?.active === true
