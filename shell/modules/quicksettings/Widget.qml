@@ -6,8 +6,8 @@ BarModule {
 
     property bool registered: false
     readonly property var quickSettings: QuickSettings
-    // Eleven replaces the generic glyph with the status icons, when there is any to show.
-    readonly property bool showsStatus: Theme.eleven && (strip.item?.count ?? 0) > 0
+    // Eleven and Crystal replace the generic glyph with the status icons, when there is any to show.
+    readonly property bool showsStatus: (Theme.eleven || Theme.crystal) && (strip.item?.count ?? 0) > 0
     available: quickSettings.hasControls
     icon: Icons.glyph("active")
     contentColor: showsStatus ? Theme.clear : Theme.barForeground
@@ -19,7 +19,7 @@ BarModule {
     Loader {
         id: strip
         anchors.centerIn: parent
-        active: Theme.eleven
+        active: Theme.eleven || Theme.crystal
         sourceComponent: ElevenStatusIcons {
             controls: widget.quickSettings
             vertical: widget.vertical
