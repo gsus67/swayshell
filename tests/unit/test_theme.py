@@ -1588,7 +1588,7 @@ ShellRoot {
             listed = run("appearance", "theme")
             self.assertEqual(listed.returncode, 0, listed.stderr)
             self.assertEqual(listed.stdout.splitlines(), [
-                "  cielo", "  eleven", "  mi-tema", "* retro-terminal",
+                "  cielo", "  crystalshell", "  eleven", "  mi-tema", "* retro-terminal",
             ])
 
             # Activate cielo theme.
@@ -1604,7 +1604,7 @@ ShellRoot {
             listed = run("appearance", "theme")
             self.assertEqual(listed.returncode, 0, listed.stderr)
             self.assertEqual(listed.stdout.splitlines(), [
-                "* cielo", "  eleven", "  mi-tema", "  retro-terminal",
+                "* cielo", "  crystalshell", "  eleven", "  mi-tema", "  retro-terminal",
             ])
 
             # Changing theme.source preserves theme.name.
