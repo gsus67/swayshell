@@ -8,10 +8,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Notificaciones y calendario en `crystalshell`**: el panel del reloj muestra
+  el calendario y, debajo, el historial de avisos con **No molestar**, cada uno
+  en su tarjeta. «No molestar» silencia también en este tema, con los mismos
+  límites que en Eleven: historial de 50 solo en memoria y los avisos críticos
+  siempre visibles. Eleven y los demás temas no cambian.
+
 - **Ajustes rápidos en `crystalshell`**: los seis mosaicos de Eleven en dos
-  columnas, con el icono en un círculo, y volumen y brillo en tarjetas. «No
-  molestar» aparece, pero todavía no silencia avisos en este tema. Eleven y los
-  demás temas no cambian.
+  columnas, con el icono en un círculo, y volumen y brillo en tarjetas. Eleven y
+  los demás temas no cambian.
 
 - **Inicio propio en `crystalshell`** (720×600): búsqueda arriba, anclados en
   seis columnas con páginas, una fila de aplicaciones recientes y las

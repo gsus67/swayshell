@@ -374,7 +374,7 @@ mosaicos en tres columnas (CrystalShell usa los mismos en dos; ver
 [su sección](#tema-crystalshell)): **Wi-Fi**, **Bluetooth**, **Luz nocturna**,
 **Sonido** (silencia la salida y muestra el volumen), **Micrófono** (lo
 silencia) y **No molestar** (ver
-[Notificaciones](NOTIFICACIONES.md#no-molestar-e-historial-tema-eleven)).
+[Notificaciones](NOTIFICACIONES.md#no-molestar-e-historial-eleven-y-crystalshell)).
 Debajo quedan los deslizadores de volumen y brillo y, a continuación, las
 salidas, la entrada, las fuentes de audio, la batería y los avisos de siempre.
 
@@ -406,16 +406,17 @@ rejilla de iconos y sus menús. Los clics, el teclado y los límites están en
 
 ### Centro de notificaciones
 
-Solo con Eleven, el panel del reloj se ensancha y muestra sobre el calendario el
-historial de avisos, el interruptor **No molestar** y el botón para borrarlo
-todo. Mientras «No molestar» está activo, el reloj de la barra muestra una
+Con Eleven y CrystalShell, el panel del reloj se ensancha y muestra el historial
+de avisos, el interruptor **No molestar** y el botón para borrarlo todo (Eleven
+sobre el calendario y CrystalShell debajo). Mientras «No molestar» está activo, el reloj de la barra muestra una
 campana tachada. Sin el servicio de notificaciones, el panel contiene solo el
 calendario. Los límites y la privacidad del historial están en
-[Notificaciones](NOTIFICACIONES.md#no-molestar-e-historial-tema-eleven).
+[Notificaciones](NOTIFICACIONES.md#no-molestar-e-historial-eleven-y-crystalshell).
 
 ### Calendario
 
-Solo con Eleven, el panel del reloj tiene su propio calendario. De arriba abajo:
+Con Eleven y CrystalShell, el panel del reloj tiene su propio calendario. De
+arriba abajo:
 
 - la fecha larga de hoy;
 - el mes mostrado, con los botones **Hoy**, anterior y siguiente;
@@ -476,9 +477,10 @@ mosaicos, sin cambiar la distribución interna de los demás paneles.
   círculo que toma el color de acento cuando está activo. Volumen y brillo van
   en sendas tarjetas. Las flechas, **Tab**, **Espacio**, **Intro** y **Escape**
   funcionan igual, y un mosaico sin su hardware o servicio no deja hueco.
-- **«No molestar» todavía no silencia avisos en CrystalShell**: el mosaico
-  cambia de estado, pero los avisos siguen saliendo y no se guarda historial.
-  Solo tiene efecto con Eleven.
+- El panel del reloj muestra el [calendario](#calendario) y, debajo, el
+  [centro de notificaciones](#centro-de-notificaciones) de Eleven, cada uno en
+  su tarjeta. **No molestar** silencia los avisos no críticos, desde ese panel o
+  desde su mosaico.
 - Elegir el tema no cambia la posición de la barra ni mueve sus módulos.
 
 | Clave del tema | Oscuro | Claro | Uso |

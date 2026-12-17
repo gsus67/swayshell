@@ -30,28 +30,55 @@ Item {
         anchors.margins: Theme.spacing
         spacing: Theme.spacing
 
-        // Eleven only; hidden, the loader takes no room in the column of other themes.
-        Loader {
-            objectName: "notificationCenter"
-            width: parent.width
-            active: Theme.eleven && !!calendar.services.notifications
-            visible: active
-            sourceComponent: ElevenNotifications {
+        // Eleven and CrystalShell only; hidden, a block takes no room in the column of other themes.
+        // CrystalShell puts the calendar first and each block on its own card.
+        Repeater {
+            model: Theme.crystal ? ["calendar", "notifications"] : ["notifications", "calendar"]
+
+            Rectangle {
+                id: card
+
+                required property string modelData
+                readonly property bool history: modelData === "notifications"
+                readonly property int inset: Theme.crystal ? Theme.spacing : 0
+
+                objectName: history ? "notificationCenter" : "elevenCalendar"
+                width: contents.width
+                height: body.implicitHeight + 2 * inset
+                visible: body.active
+                color: Theme.crystal ? Theme.controlFill(card) : Theme.clear
+                radius: Theme.crystal ? Theme.controlRadius : 0
+                border.width: Theme.crystal ? 1 : 0
+                border.color: Theme.panelOutline
+
+                Loader {
+                    id: body
+                    x: card.inset
+                    y: card.inset
+                    width: card.width - 2 * card.inset
+                    active: Theme.notificationCenter && (!card.history || !!calendar.services.notifications)
+                    sourceComponent: card.history ? historyView : calendarView
+                }
+            }
+        }
+
+        Component {
+            id: historyView
+
+            ElevenNotifications {
                 notifications: calendar.services.notifications
                 today: calendar.today
             }
         }
 
-        Loader {
-            objectName: "elevenCalendar"
-            width: parent.width
-            active: Theme.eleven
-            visible: active
-            sourceComponent: ElevenCalendar { panel: calendar }
+        Component {
+            id: calendarView
+
+            ElevenCalendar { panel: calendar }
         }
 
         Item {
-            visible: !Theme.eleven
+            visible: !Theme.notificationCenter
             width: parent.width
             height: previous.implicitHeight
 
@@ -89,7 +116,7 @@ Item {
             id: grid
 
             objectName: "classicCalendar"
-            visible: !Theme.eleven
+            visible: !Theme.notificationCenter
             width: parent.width
             columns: 7
             rowSpacing: 2
@@ -131,7 +158,7 @@ Item {
         }
 
         ListRow {
-            visible: !Theme.eleven
+            visible: !Theme.notificationCenter
             width: parent.width
             label: I18n.t("clock.today")
             detail: calendar.today.toLocaleDateString(I18n.locale, I18n.t("clock.day_format"))

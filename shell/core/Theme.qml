@@ -16,6 +16,8 @@ Singleton {
     readonly property bool eleven: Resolved.isEleven(selectedThemeName)
     // The only CrystalShell indicator; modules read this instead of the theme name.
     readonly property bool crystal: Resolved.isCrystal(selectedThemeName)
+    // Themes with their own calendar and notification centre, history and Do not disturb included.
+    readonly property bool notificationCenter: eleven || crystal
     property string iconSet: "auto"
     // Exact installed family; bar.iconFont wins over the theme's, empty means auto.
     property string configuredIconFont: ""
@@ -174,8 +176,8 @@ Singleton {
     readonly property int labelFontSize: 11
     readonly property int glyphMeasureSize: 64
     readonly property int rowHeight: 28
-    // Eleven's clock panel also holds the notification history.
-    readonly property int clockPanelWidth: eleven ? 340 : 280
+    // With a notification centre the clock panel also holds the history.
+    readonly property int clockPanelWidth: notificationCenter ? 340 : 280
     readonly property int notificationListMaxHeight: 220
     readonly property int audioPanelWidth: 360
     readonly property int audioPanelMaxHeight: 540
