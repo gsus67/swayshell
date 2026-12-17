@@ -9,6 +9,7 @@
   "defaultEnabled": true,
   "defaultSection": "center",
   "settings": {
-    "show-date": {"type": "bool", "default": false}
+    "show-date": {"type": "bool", "default": false},
+    "show-week-numbers": {"type": "bool", "default": false}
   }
 }

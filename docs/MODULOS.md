@@ -135,6 +135,14 @@ Además, su panel muestra sobre el calendario el historial de notificaciones y
 «No molestar», si el módulo `notifications` está activo (ver
 [Notificaciones](NOTIFICACIONES.md#no-molestar-e-historial-tema-eleven)).
 
+El ajuste `show-week-numbers` (`false` por defecto) añade al calendario el número
+de semana ISO 8601. Solo afecta al tema Eleven (ver
+[Calendario](TEMAS.md#calendario)):
+
+```sh
+swayshellctl apply --setting clock show-week-numbers true
+```
+
 ## Posición y orden
 
 Cada módulo admite `section` (`left`, `center-left`, `center`, `center-right`, `right`) y `order` (entero

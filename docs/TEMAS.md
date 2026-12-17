@@ -399,6 +399,21 @@ campana tachada. Sin el módulo de notificaciones, el panel contiene solo el
 calendario. Los límites y la privacidad del historial están en
 [Notificaciones](NOTIFICACIONES.md#no-molestar-e-historial-tema-eleven).
 
+### Calendario
+
+Solo con Eleven, el panel del reloj tiene su propio calendario. De arriba abajo:
+
+- la fecha larga de hoy;
+- el mes mostrado, con los botones **Hoy**, anterior y siguiente;
+- los días de la semana, que empieza en lunes en todos los idiomas;
+- seis filas de días, para que el panel no cambie de alto al cambiar de mes. Los
+  días de otros meses se ven atenuados y hoy va dentro de un círculo del color
+  de acento.
+
+Los botones se accionan con ratón, **Espacio** o **Intro**. Con el ajuste
+[`show-week-numbers`](MODULOS.md) del módulo `clock` aparece a la izquierda el
+número de semana ISO 8601: la semana pertenece al año de su jueves.
+
 ### Fondo `assets/wallpapers/eleven-horizon.png`
 
 El esquema de un tema no incluye fondos, así que el fondo del tema Eleven
