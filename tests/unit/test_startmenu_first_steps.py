@@ -159,8 +159,9 @@ class PanelTests(unittest.TestCase):
                    "XDG_STATE_HOME": str(root / "state"),
                    "FIRST_STEPS_DISMISSED": "1" if config.get("firstSteps", {}).get("dismissed") else ""}
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run([QS, "-p", str(session / "shell.qml"), "--no-color"],
-                                    capture_output=True, text=True, timeout=30, env=env)
+            result = subprocess.run(  # noqa: S603 - resolved quickshell, local probe written here
+                [QS, "-p", str(session / "shell.qml"), "--no-color"],
+                capture_output=True, text=True, timeout=30, env=env)
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
             self.assertIn("FIRST_STEPS_OK", output)

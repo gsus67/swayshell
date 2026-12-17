@@ -82,7 +82,7 @@ def theme_ini(palette):
         font = DEFAULT_FONT
     spacing = palette.get("spacing") or DEFAULT_SPACING
     lines = [HEADER.decode(),
-             "# Add your own settings to ~/.config/foot/foot.ini to override these.",
+             "# To override these, add your settings to ~/.config/foot/foot.ini below its include line.",
              "",
              "[main]",
              f"font={font}:pixelsize={FONT_SIZE}",
