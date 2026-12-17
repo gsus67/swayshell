@@ -23,6 +23,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   KVM, memoria, disco y puertos, y verificación de la etiqueta propia antes de
   tocar un contenedor, volumen o secreto.
 
+- **Paneles flotantes en `crystalshell`**: Inicio y los paneles se separan 8 px
+  de la barra, con sombra y borde neutro, se abren junto al control que los
+  llama y, si caben, dejan 8 px con los bordes de la pantalla.
+
 ## v0.1.80
 
 - **Tema Eleven completo**: barra, Inicio, calendario, notificaciones con No
