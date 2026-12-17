@@ -8,6 +8,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- Los iconos Papirus y las miniaturas de Thunar (`tumbler`) se instalan con las
+  dependencias base; ya no dependen del grupo opcional de Thunar. Si un
+  repositorio no los ofrece, el instalador avisa y continúa.
 - El centro de notificaciones conserva la posición de lectura cuando llega un
   aviso nuevo y has bajado por la lista.
 - **Mayús+Tab** retrocede correctamente en la portada de Inicio.

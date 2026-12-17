@@ -223,8 +223,8 @@ interruptores cuadrados o en píldora mediante la clave `shape`; consulta la
 se aplica a GTK 3 y GTK 4 y cambia con el tema de Apariencia. Thunar abre en
 vista de iconos, con la barra de menú oculta, la ruta y el buscador compactos y
 una selección redondeada en el panel lateral. Los iconos siguen el modo:
-swayshell usa Papirus-Dark en oscuro y Papirus en claro si están instalados, y
-los aplica también mediante `gsettings` cuando está disponible.
+swayshell usa Papirus-Dark en oscuro y Papirus en claro (el instalador incluye
+Papirus y las miniaturas de `tumbler`), y los aplica también mediante `gsettings` cuando está disponible.
 Si el tema incluye variantes de color, swayshell usa la más cercana al acento
 mediante un tema de usuario que hereda de él. [Papirus Folders](https://github.com/PapirusDevelopmentTeam/papirus-folders)
 
