@@ -83,8 +83,40 @@ FocusScope {
         item("appearance", "startmenu.appearance", "appearance", "Appearance", true, 5),
         item("modules", "settings.modules", "setup", "Modules", true, 6),
         item("system", "startmenu.system", "system", "System", true, 7),
-        item("energy", "module.power.name", "energy", "Power Energy", true, 8)
+        item("first-steps", "startmenu.first_steps", "about", "First steps", true, 8),
+        item("energy", "module.power.name", "energy", "Power Energy", true, 9)
     ].sort((a, b) => a.order - b.order)
+    // A short guide for someone new here: every step opens something that already exists.
+    readonly property var firstStepRows: {
+        const step = (id, key, icon, english, description) => Object.assign(
+            item(id, key, icon, english), {description, detail: ">"});
+        const rows = [
+            step("step-files", "startmenu.first_steps_files", "folder", "See your files",
+                I18n.t("startmenu.first_steps_files_detail")),
+            step("step-theme", "startmenu.first_steps_theme", "palette", "Change the look",
+                I18n.t("startmenu.first_steps_theme_detail")),
+            step("step-wifi", "startmenu.first_steps_wifi", "wifi-high", "Connect to Wi-Fi",
+                I18n.t("startmenu.first_steps_wifi_detail")),
+            step("step-apps", "startmenu.first_steps_apps", "download", "Install applications",
+                I18n.t("startmenu.first_steps_apps_detail")),
+            step("step-keys", "startmenu.first_steps_keys", "keyboard", "Keyboard shortcuts",
+                I18n.t("startmenu.first_steps_keys_detail")),
+            step("step-quick", "startmenu.first_steps_quick", "setup", "Quick settings",
+                I18n.t("startmenu.first_steps_quick_detail"))
+        ];
+        // The Windows machine is only mentioned where there already is one.
+        const launcher = catalogLauncher(windowsVmEntry("windows-vm"));
+        if (launcher || removals.windows_vm)
+            rows.push(Object.assign(step("step-windows", "startmenu.first_steps_windows", "windows-vm",
+                "Open the Windows machine", I18n.t("startmenu.first_steps_windows_detail")),
+                launcher ? {catalogAction: "open", launcher} : {}));
+        if (configuration.data?.firstStepsDismissed === false)
+            rows.push(Object.assign(step("step-dismiss", "startmenu.first_steps_dismiss", "apply",
+                "Do not show at login", I18n.t("startmenu.first_steps_dismiss_detail")), {detail: ""}));
+        return rows;
+    }
+    // Where a step led, so that Back returns to the guide.
+    property var stepOrigin: null
     readonly property var powerActions: [
         item("lock", "power.lock", "locked", "Lock"),
         item("suspend", "power.suspend", "suspend", "Suspend Sleep"),
@@ -227,6 +259,7 @@ FocusScope {
         : []
     readonly property var pages: Object.assign({
         root: categories,
+        "first-steps": firstStepRows,
         install: [
             ...(nativeInstaller ? [item("install-packages", "startmenu.packages", "package", "Official Packages")] : []),
             item("install-web-apps", "startmenu.web_apps", "web", "Web apps"),
@@ -534,7 +567,8 @@ FocusScope {
     readonly property var matches: !filtering || wallpaperInput ? []
         : page === "all-apps" ? Search.filterRows(allAppsRows, search.text, I18n.selectedLanguage)
         : Search.contextual(Search.search(searchIndex, "root", search.text,
-            entry => entry.id !== "nothing-to-remove", I18n.selectedLanguage)
+            // The guide's steps lead to rows that search already finds.
+            entry => entry.id !== "nothing-to-remove" && entry.page !== "first-steps", I18n.selectedLanguage)
             .map(entry => entry.parentLabel ? entry : Object.assign(entry, {
                 parentLabel: I18n.t("startmenu.search_root_path")
             })), catalogContext(removing, {
@@ -572,6 +606,8 @@ FocusScope {
         }
         if (page === "modules" && configuration.moduleMessage)
             return I18n.t(configuration.moduleMessage);
+        if (page === "first-steps" && services?.settingsWriter?.messageKey === "settings.apply_failed")
+            return I18n.t("settings.apply_failed");
         if (page === "appearance" || page in appearanceParents)
             return I18n.t(appearance?.messageKey || (configuration.failed ? "settings.load_failed" : ""));
         if (page === "apps" || page === "all-apps") {
@@ -990,7 +1026,9 @@ FocusScope {
             defaultEntries = [];
             loadDefaults(target, "");
         }
-        if (target === "appearance" || target in appearanceParents)
+        if (target === "root" || target === "first-steps")
+            stepOrigin = null;
+        if (target === "first-steps" || target === "appearance" || target in appearanceParents)
             configuration.reload();
         // The catalog rows of "All applications" use the icons of these groups.
         if (target === "all-apps")
@@ -1021,6 +1059,11 @@ FocusScope {
             return;
         if (page === "root")
             return;
+        if (page === stepOrigin?.page) {
+            const step = stepOrigin.id;
+            setPage("first-steps", Math.max(0, firstStepRows.findIndex(entry => entry.id === step)));
+            return;
+        }
         const parent = page === "groups" ? "modules" : page in defaultPages ? "defaults"
             : page.startsWith("disk-") ? "disks" : page === "all-apps" ? "apps"
             : appearanceParents[page] ?? wallpaperPages[page] ?? removalParents[page]
@@ -1130,6 +1173,19 @@ FocusScope {
             if (!String(entry.app).startsWith("ai:") || catalogLauncher(entry))
                 return "";
             return maintenance.launching ? "settings.working" : maintenanceData.foot ? "" : "startmenu.foot_missing";
+        }
+        if (level === "first-steps") {
+            if (entry.id === "step-dismiss")
+                return services?.settingsWriter && !services.settingsWriter.running ? "" : "settings.working";
+            if (entry.id !== "step-files" && entry.id !== "step-windows")
+                return "";
+            if (maintenance.loading) return "startmenu.maintenance_loading";
+            if (maintenance.launching) return "settings.working";
+            if (entry.id === "step-files")
+                return maintenanceData.thunar ? "" : "startmenu.thunar_missing";
+            return maintenanceData.windows_vm_reason || Requirements.actionReason("windows-vm",
+                {loading: false, launching: false, foot: maintenanceData.foot,
+                    terminal: maintenanceData.terminal}) || "";
         }
         if (level in removalParents) {
             if (entry.displayOnly)
@@ -1283,11 +1339,44 @@ FocusScope {
         return "";
     }
 
+    function runFirstStep(entry: var): void {
+        const show = target => {
+            setPage(target);
+            stepOrigin = {page: target, id: entry.id};
+        };
+        if (entry.id === "step-theme") {
+            show("themes");
+        } else if (entry.id === "step-apps") {
+            show("install");
+        } else if (entry.id === "step-keys") {
+            show("shortcuts");
+        } else if (entry.id === "step-wifi" || entry.id === "step-quick") {
+            const module = entry.id === "step-wifi" ? "network" : "quicksettings";
+            if (!(services?.openModule && services.openModule(module, screen?.name ?? ""))) {
+                // Its panel is off: the module list is where it is turned on.
+                show("modules");
+                localMessage = "startmenu.first_steps_module_off";
+            }
+        } else if (entry.id === "step-dismiss") {
+            services.settingsWriter.saveSetting("first-steps", "dismissed");
+        } else if (entry.id === "step-files") {
+            maintenance.openComputer();
+        } else if (entry.launcher) {
+            apps.launch(entry.launcher, panel);
+        } else {
+            maintenance.run("windows-vm", "");
+        }
+    }
+
     function activate(entry: var): void {
         if (!entry || closing || confirming || !interactive(entry))
             return;
         const level = entry.page ?? page;
         localMessage = "";
+        if (level === "first-steps") {
+            runFirstStep(entry);
+            return;
+        }
         if (entry.catalogAction === "open") {
             openCatalogApp(entry);
             return;

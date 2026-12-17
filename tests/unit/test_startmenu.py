@@ -1208,7 +1208,7 @@ ShellRoot {
                 phase++;
             } else if (phase === 1 && host.isOpen && panel.pages.apps.length === 5 && panel.pages.modules.length) {
                 root.require(panel.categories.map(entry => entry.id).join(",") ===
-                    "apps,install,remove,gaming,update,appearance,modules,system,energy", "wrong Spanish root order");
+                    "apps,install,remove,gaming,update,appearance,modules,system,first-steps,energy", "wrong Spanish root order");
                 root.require(!panel.categories.some(entry => entry.id === "security"),
                     "Security must not be a first-level category");
                 const securityIds = ["firewall", "disks", "autologin"];
@@ -1446,22 +1446,22 @@ ShellRoot {
                 panel.setPage("root");
                 list.forceLayout();
                 root.require(list.contentHeight <= list.height + 1, "root rows do not all fit");
-                const system = root.findButton(panel, "system", "objectName");
+                const steps = root.findButton(panel, "first-steps", "objectName");
                 const energy = root.findButton(panel, "energy", "objectName");
-                const lastRowGap = energy.mapToItem(list, 0, 0).y - system.mapToItem(list, 0, system.height).y;
+                const lastRowGap = energy.mapToItem(list, 0, 0).y - steps.mapToItem(list, 0, steps.height).y;
                 const rootRowsHeight = panel.categories.length * Theme.menuRowHeight
                     + (panel.categories.length - 1) * Theme.menuRowSpacing;
                 root.require(Math.abs(lastRowGap - panel.rowSpacing) <= 1 && panel.rootRowsHeight === rootRowsHeight,
-                    "Power must follow System with standard row spacing");
-                host.move(system, system.width / 2, 1);
-                host.move(system);
-                root.require(system.selected && list.currentIndex === 7, "mouse motion did not select System");
+                    "Power must follow First steps with standard row spacing");
+                host.move(steps, steps.width / 2, 1);
+                host.move(steps);
+                root.require(steps.selected && list.currentIndex === 8, "mouse motion did not select First steps");
                 host.press(Qt.Key_Down);
-                root.require(energy.selected && !system.selected, "keyboard did not take over pointer selection");
+                root.require(energy.selected && !steps.selected, "keyboard did not take over pointer selection");
                 panel.setPage("root");
-                root.require(list.currentIndex === 0 && !system.selected, "a stationary pointer stole page selection");
-                host.move(system, system.width / 2 + 2, system.height / 2);
-                root.require(system.selected, "pointer did not take over again after moving");
+                root.require(list.currentIndex === 0 && !steps.selected, "a stationary pointer stole page selection");
+                host.move(steps, steps.width / 2 + 2, steps.height / 2);
+                root.require(steps.selected, "pointer did not take over again after moving");
                 for (const key of [Qt.Key_T, Qt.Key_E, Qt.Key_X, Qt.Key_T, Qt.Key_O])
                     host.press(key);
                 root.require(panel.matches.length === 3
@@ -1682,7 +1682,7 @@ ShellRoot {
                        && panel.currentChoice("bar-position") === "left") {
                 root.require(panel.page === "root", "reopening did not reset navigation");
                 root.require(panel.categories.map(entry => entry.id).join(",") ===
-                    "apps,install,remove,gaming,update,appearance,modules,system,energy", "wrong English root order");
+                    "apps,install,remove,gaming,update,appearance,modules,system,first-steps,energy", "wrong English root order");
                 root.require(power.hibernateChecks === 2 && panel.powerActions.some(entry => entry.id === "hibernate"),
                     "reopening did not refresh or expose supported hibernation");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance"));

@@ -26,7 +26,8 @@ sys.path.insert(0, str(ROOT / "lib"))
 from swayshell import shell_update
 from swayshell.config import (
     APPEARANCE_KEYS, ConfigError, DEFAULT_THEME, MAX_ORDER, SECTIONS, atomic_bytes, atomic_json,
-    canonical_theme_name, change_appearance, change_screen_off, configured_language, discover_themes, identifier,
+    canonical_theme_name, change_appearance, change_first_steps, change_screen_off, configured_language,
+    discover_themes, first_steps_dismissed, identifier,
     load_json, load_theme, load_theme_strict, migrate_config, remove_module_references, retire_bar_modules,
     sync_directory, validate_config, validate_layout, valid_theme_name, xdg_dir,
 )
@@ -40,6 +41,8 @@ from swayshell.wallpapers import WallpaperError, lock_session, refresh_listener,
 
 
 TRANSACTION_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+# Seconds the session start waits for the shell before giving up on First steps.
+FIRST_STEPS_ATTEMPTS = 30
 # What a bar arrangement replaces.
 LAYOUT_BAR_KEYS = ("position", "margin", "background", "groups", *SECTIONS)
 
@@ -148,6 +151,19 @@ def shell_ipc(executable, method, *arguments, timeout):
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
+
+
+def open_first_steps(executable, config_dir):
+    """Ask the shell, once it answers, to show First steps unless it was dismissed."""
+    if first_steps_dismissed(config_dir):
+        return 0
+    for attempt in range(FIRST_STEPS_ATTEMPTS):
+        if attempt:
+            time.sleep(1)
+        result = shell_ipc(executable, "firstSteps", timeout=5)
+        if result is not None and result.returncode == 0 and result.stdout.strip() == "true":
+            return 0
+    return 1
 
 
 def revision(executable, timeout):
@@ -374,7 +390,7 @@ def parse_setting_cli_value(label, rule, raw_value):
 
 def configuration(raw, defaults, config_dir, action, module_id=None, move=None, *,
                   safe=False, lang=None, appearance=(), toggles=(), module_settings=(),
-                  layout_edit=None, list_settings=False, screen_off=None, arrangement=None):
+                  layout_edit=None, list_settings=False, screen_off=None, first_steps=None, arrangement=None):
     # Preserve the original defaults for settings omitted by existing files.
     defaults = {
         **defaults,
@@ -442,6 +458,8 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
         changed = {**raw, "lang": lang} if lang is not None else deepcopy(raw)
         if screen_off is not None:
             changed = change_screen_off(changed, screen_off)
+        if first_steps is not None:
+            changed = change_first_steps(changed, first_steps)
     if toggles:
         if changed is None:
             changed = deepcopy(raw)
@@ -1070,6 +1088,8 @@ def parse_args():
     setting_commands = setting.add_subparsers(dest="key", required=True)
     setting_commands.add_parser("lang").add_argument("value", choices=LANGUAGES)
     setting_commands.add_parser("screen-off", help=t("cli.screen_off_set_help")).add_argument("value")
+    setting_commands.add_parser("first-steps").add_argument("value", choices=("dismissed", "shown"))
+    commands.add_parser("first-steps", help=t("cli.first_steps_help"))
     appearance = commands.add_parser("appearance", help=t("cli.appearance_help"))
     appearance.add_argument("key", choices=APPEARANCE_KEYS)
     appearance.add_argument("value", nargs="?", help=t("cli.appearance_transparency_help"))
@@ -1137,6 +1157,8 @@ def execute(args, config_dir):
         "startmenu": ("toggleStartMenu",),
         "task-manager": ("open", "task-manager"),
     }
+    if args.action == "first-steps":
+        return open_first_steps(executable, config_dir)
     if args.action in launch_actions:
         result = shell_ipc(executable, *launch_actions[args.action], timeout=5)
         if result is None or result.returncode != 0:
@@ -1158,6 +1180,7 @@ def execute(args, config_dir):
     appearance = toggles = module_settings = ()
     lang_value = args.value if args.action == "set" and args.key == "lang" else None
     screen_off_value = args.value if args.action == "set" and args.key == "screen-off" else None
+    first_steps_value = args.value if args.action == "set" and args.key == "first-steps" else None
     layout_edit = None
     if args.action == "bar-layout":
         try:
@@ -1227,6 +1250,7 @@ def execute(args, config_dir):
                               "themeName": runtime["themeName"], "themes": discover_themes(config_dir),
                               "elevenLayoutUndo": has_undo_copy(state_dir, "eleven-layout"),
                               "crystalLayoutUndo": has_undo_copy(state_dir, "crystal-layout"),
+                              "firstStepsDismissed": first_steps_dismissed(config_dir),
                               "modules": report}, ensure_ascii=True))
         elif args.json:
             print(json.dumps(report, ensure_ascii=True))
@@ -1266,7 +1290,7 @@ def execute(args, config_dir):
                 move={key: getattr(args, key) for key in
                       ("section", "before", "after", "index", "new_island", "whole_group")}
                 if args.action == "move" else None,
-                lang=lang_value, screen_off=screen_off_value,
+                lang=lang_value, screen_off=screen_off_value, first_steps=first_steps_value,
                 appearance=appearance, toggles=toggles, module_settings=module_settings, layout_edit=layout_edit,
                 arrangement=arrangement,
             )
