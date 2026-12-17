@@ -14,6 +14,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   límites que en Eleven: historial de 50 solo en memoria y los avisos críticos
   siempre visibles. Eleven y los demás temas no cambian.
 
+- **Máquina virtual de Windows: quitar y reparar** (reparar todavía sin fila).
+  «Reparar» recrea el contenedor con la imagen fijada y los mismos datos.
+  «Quitar» borra contenedor, imagen, acceso directo y certificado guardado; el
+  disco y la contraseña solo con una segunda confirmación, que por defecto es
+  «no». Ya no desinstala FreeRDP: Podman y FreeRDP se conservan. «Detener» no
+  actúa mientras otra ventana crea o abre la máquina.
+
 - **Ajustes rápidos en `crystalshell`**: los seis mosaicos de Eleven en dos
   columnas, con el icono en un círculo, y volumen y brillo en tarjetas. Eleven y
   los demás temas no cambian.
