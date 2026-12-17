@@ -313,7 +313,9 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
         && validBackgroundTransparency(background);
     const panels = candidate.panels;
     const panelBackground = panels?.background;
-    const validPanels = object(panels) && Object.keys(panels).every(key => ["background", "startMenuPosition"].includes(key))
+    const validPanels = object(panels)
+        && Object.keys(panels).every(key => ["background", "startMenuPosition", "animation"].includes(key))
+        && (!own(panels, "animation") || typeof panels.animation === "boolean")
         && (!own(panels, "startMenuPosition") || ["button", "center"].includes(panels.startMenuPosition))
         && object(panelBackground) && Object.keys(panelBackground).every(key => key === "mode" || key === "transparency")
         && (panelBackground.mode === "auto" || backgroundMode(panelBackground.mode))

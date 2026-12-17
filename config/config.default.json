@@ -3,7 +3,7 @@
   "updateChannel": "stable",
   "lang": "es",
   "theme": {"source": "swayshell", "name": "retro-terminal"},
-  "panels": {"background": {"mode": "auto"}, "startMenuPosition": "button"},
+  "panels": {"background": {"mode": "auto"}, "startMenuPosition": "button", "animation": true},
   "dock": {"enabled": false, "position": "bottom", "autohide": false},
   "idle": {"screenOff": 10},
   "lock": {"backend": "swaylock"},

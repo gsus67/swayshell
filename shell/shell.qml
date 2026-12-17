@@ -250,6 +250,7 @@ ShellRoot {
                 Theme.panelBackgroundMode = candidate.panels.background.mode;
                 Theme.panelTransparency = candidate.panels.background.transparency;
                 root.startMenuPosition = candidate.panels.startMenuPosition ?? "button";
+                Theme.panelAnimation = candidate.panels.animation !== false;
                 if (JSON.stringify(candidate.dock) !== JSON.stringify(root.dock))
                     root.dock = candidate.dock;
                 Theme.panelMode = candidate.bar.panelMode;

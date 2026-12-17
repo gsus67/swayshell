@@ -32,10 +32,11 @@ class ThemeTests(unittest.TestCase):
                 background = {"mode": mode, "color": color}
                 config = validate_config({"bar": {"background": background}}, defaults)
                 self.assertEqual(config["bar"]["background"], background)
-                self.assertEqual(config["panels"], {"background": {"mode": "auto"}, "startMenuPosition": "button"})
+                self.assertEqual(config["panels"], {"background": {"mode": "auto"}, "startMenuPosition": "button",
+                                                    "animation": True})
             panels = {"background": {"mode": mode}}
             self.assertEqual(validate_config({"panels": panels}, defaults)["panels"],
-                             {**panels, "startMenuPosition": "button"})
+                             {**panels, "startMenuPosition": "button", "animation": True})
         for raw in ({"theme": {"source": None}}, {"bar": {"background": None}},
                     {"bar": {"background": {"mode": "blur"}}},
                     {"bar": {"background": {"color": "#aabbcc\nexec id"}}},

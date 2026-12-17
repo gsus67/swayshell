@@ -446,6 +446,10 @@ swayshellctl appearance background.transparency 60
 swayshellctl appearance panels.background.transparency auto
 ```
 
+`panels.animation` (`true` por defecto) activa la
+[entrada de paneles y Dock](TEMAS.md#entrada-de-paneles-y-dock) de los temas
+`eleven` y `crystalshell`.
+
 Al cambiar de modo se conserva el porcentaje guardado y se aplica el límite
 del nuevo modo. Los ajustes antiguos de `bar.panelOpacity` siguen sirviendo
 como valor inicial en modos translúcidos mientras no se guarde un nivel para
