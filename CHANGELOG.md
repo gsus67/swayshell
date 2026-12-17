@@ -8,6 +8,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- Si ya aplicaste una disposición anterior, ejecuta `undo` antes de volver a aplicarla; así deshacer te devuelve a tu barra original.
+
 - **Herramientas de desarrollo** en **Instalar → Desarrollo**: Git, GCC y Make,
   Python 3 con pip, Node.js, Neovim, ripgrep, jq y GitHub CLI.
 - **Instalar → Creación y streaming**: OBS Studio, Kdenlive, Audacity, GIMP,
@@ -33,6 +35,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   mientras se pueda deshacer la disposición Eleven. Elegir el tema no cambia la
   disposición.
 - **Fondo nuevo** `crystalshell-1.png`, abstracto y original.
+
+- **Las disposiciones Eleven y Crystal ordenan todos los módulos** de la barra,
+  no solo unos pocos: Eleven como en Windows 11 (monitores y espacios de trabajo
+  a la izquierda; Inicio y tareas en el centro; iconos y reloj a la derecha) y
+  Crystal como en macOS (Inicio, menú de sesión y espacios a la izquierda;
+  monitores, estado y reloj a la derecha). Cada módulo queda por separado; los
+  que instalaste tú conservan sus grupos, junto al centro. `undo` no cambia.
 
 - **Máquina virtual de Windows en Inicio**: la fila pasa de Compatibilidad a
   **Instalar → Herramientas**. Instala la máquina y después la abre; con algo que

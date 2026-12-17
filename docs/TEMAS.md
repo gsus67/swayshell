@@ -306,10 +306,17 @@ swayshellctl eleven-layout undo
 `apply` cambia solo la barra:
 
 - posición inferior, sin margen, y fondo automático en modo y color;
-- Inicio y la barra de tareas en el centro;
-- iconos ocultos (bandeja), ajustes rápidos y reloj a la derecha;
-- los demás módulos a la izquierda, conservando su orden y sus grupos de
-  módulos. Las posiciones intermedias quedan vacías y se quita `bar.groups`.
+- todos los módulos ordenados como en Windows 11, cada uno por separado:
+
+  | Sección | Orden |
+  |---|---|
+  | Izquierda | `cpu`, `memory`, `gpu`, `temperature`, `workspaces` |
+  | Centro | `startmenu`, `tasks` |
+  | Derecha | `tray`, `vpn`, `bluetooth`, `nightlight`, `display`, `brightness`, `audio`, `network`, `battery`, `quicksettings`, `clock`, `power` |
+
+- los módulos que no salen en la tabla (los instalados por ti) a la izquierda,
+  después de los anteriores, conservando su orden y los grupos entre ellos. Las
+  posiciones intermedias quedan vacías y se quita `bar.groups`.
 
 **Activa la barra de tareas (`tasks`), los ajustes rápidos (`quicksettings`) y
 la bandeja del sistema (`tray`)**, que de fábrica están desactivados. No toca el
@@ -325,8 +332,7 @@ módulos se conservan. La copia se guarda en
 `~/.local/state/swayshell/eleven-layout.json` y se borra al deshacer.
 
 El centro dispone de menos sitio cuanto más largo sea el lado más ocupado de la
-barra: en pantallas estrechas conviene desactivar o mover módulos de la
-izquierda.
+barra: en pantallas estrechas conviene desactivar o mover módulos del lado más ocupado.
 
 ### Menú y paneles flotantes
 
@@ -512,10 +518,17 @@ swayshellctl crystal-layout undo
 `apply` cambia solo la barra, el dock y tres módulos:
 
 - barra arriba, sin margen, y fondo automático en modo y color;
-- Inicio y espacios de trabajo a la izquierda;
-- a la derecha los demás módulos, conservando su orden y sus grupos, y al final
-  iconos ocultos (bandeja), ajustes rápidos y reloj. El centro queda vacío y se
-  quita `bar.groups`;
+- todos los módulos ordenados como en macOS, cada uno por separado, con el menú
+  de sesión (`power`) junto a Inicio y el reloj en el extremo derecho:
+
+  | Sección | Orden |
+  |---|---|
+  | Izquierda | `startmenu`, `power`, `workspaces`, `tasks` |
+  | Derecha | `cpu`, `memory`, `gpu`, `temperature`, `tray`, `nightlight`, `vpn`, `bluetooth`, `display`, `brightness`, `audio`, `battery`, `network`, `quicksettings`, `clock` |
+
+- los módulos que no salen en la tabla (los instalados por ti) a la derecha,
+  antes de los anteriores, conservando su orden y los grupos entre ellos. El
+  centro queda vacío y se quita `bar.groups`;
 - **enciende el dock** abajo (`dock.enabled` y `dock.position`), los **ajustes
   rápidos** (`quicksettings`) y la **bandeja** (`tray`);
 - **apaga la barra de tareas** (`tasks`), porque el dock la sustituye. Si la
