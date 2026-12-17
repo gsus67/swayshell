@@ -790,9 +790,11 @@ Los controles aparecen según las herramientas y el hardware disponibles. El
 icono se oculta si faltan todos los controles. La luz nocturna requiere una
 salida con control gamma Wayland. El panel funciona aunque los módulos
 individuales estén desactivados. Las acciones de sesión están en la categoría
-Sistema del menú de inicio. Con el tema Eleven, el panel usa mosaicos y el
-botón muestra el estado de red, volumen y batería; ver
-[Ajustes rápidos en Eleven](TEMAS.md#ajustes-rápidos).
+Sistema del menú de inicio. Con los temas Eleven y CrystalShell, el panel usa
+mosaicos (tres columnas en Eleven y dos en CrystalShell) y el botón muestra el
+estado de red, volumen y batería; ver
+[Ajustes rápidos en Eleven](TEMAS.md#ajustes-rápidos) y el
+[tema CrystalShell](TEMAS.md#tema-crystalshell).
 
 ### Bandeja del sistema (opcional, `tray`)
 

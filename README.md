@@ -19,6 +19,11 @@ centrados. Los módulos se pueden activar, desactivar y reordenar en vivo.
 | Controles individuales | Audio (`audio`, con secciones Salida, Entrada y Fuentes por aplicación hasta 150 %), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`), energía (`power`) y pantallas y teclado (`display`, desactivado por defecto). El panel de red muestra el tráfico y la conexión, incluye una pantalla completa de test de velocidad en vivo (latencia sin carga y con carga, rampa de tamaños con P90 y datos del servidor, contactando la red solo al pulsar el botón), permite elegir el DNS y configurar IPv4 en Wi-Fi y Cableado. También permite gestionar y compartir el hotspot por QR. |
 | Monitorización | CPU (`cpu`), memoria (`memory`), GPU (`gpu`) y temperatura de CPU (`temperature`). |
 | Temas | Retro terminal (predeterminado), Cielo, [CrystalShell](docs/TEMAS.md#tema-crystalshell) y [Eleven](docs/TEMAS.md#tema-eleven), que añade paneles flotantes, mosaicos de Ajustes rápidos, calendario e historial de notificaciones. |
+| Dock (opcional, apagado por defecto) | Aplicaciones ancladas y abiertas en una franja que se coloca en cualquier borde, con ocultación automática opcional ([Dock](docs/MODULOS.md#dock)). |
+| Disposiciones | [Eleven](docs/TEMAS.md#disposición-eleven) y [Crystal](docs/TEMAS.md#disposición-crystal) reorganizan la barra cuando las aplicas y se pueden deshacer. Crystal además enciende el Dock. |
+| Primeros pasos | Guía corta en Inicio para quien llega de Windows ([Primeros pasos](docs/STARTMENU.md#primeros-pasos)). |
+| Desarrollo y creación | **Instalar → Desarrollo** (entre otras, Git, Python, Node.js y Neovim) e **Instalar → Creación y streaming** (entre otras, OBS Studio, Kdenlive y GIMP). |
+| Máquina virtual de Windows | **Instalar → Herramientas**, para programas que no funcionan con Wine. Requiere x86_64 y `/dev/kvm`; la licencia de Windows corre por tu cuenta ([detalles](docs/STARTMENU.md#máquina-virtual-de-windows)). |
 
 El test del panel de red mide descargas y subidas de 100 kB, 1 MB, 10 MB,
 25 MB y 50 MB. El recuento muestra
@@ -204,14 +209,6 @@ Para crear uno propio, ejecuta `swayshellctl module new saludo`, edita la
 carpeta y compruébala con `swayshellctl module validate saludo`. Puedes
 publicarla en Git e instalarla desde la URL HTTPS del repositorio.
 Consulta [la guía para crear e instalar un módulo](docs/MODULOS.md#crear-e-instalar-un-módulo).
-
-## Hoja de ruta
-
-**PLANIFICADO.** Estas ampliaciones están pendientes de implementación.
-
-- Organizar el menú de inicio por categorías.
-- Unificar el tema y la apariencia de la barra, los paneles y los menús.
-- Incorporar una sección Gaming con vías oficiales de instalación.
 
 ## Documentación
 
