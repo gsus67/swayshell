@@ -28,6 +28,11 @@ function isEleven(themeName) {
     return themeName === "eleven";
 }
 
+// Single CrystalShell check, same rule as above.
+function isCrystal(themeName) {
+    return themeName === "crystalshell";
+}
+
 function backgroundMode(value) {
     return ["solid", "glass", "transparent"].includes(value);
 }

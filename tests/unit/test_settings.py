@@ -463,7 +463,7 @@ class SettingsTests(unittest.TestCase):
                     _, output = self.run_cli("list", "--settings")
                     settings = json.loads(output)
                     self.assertEqual(settings["themeName"], active)
-                    self.assertEqual(settings["themes"], ["cielo", "eleven", "retro-terminal"])
+                    self.assertEqual(settings["themes"], ["cielo", "crystalshell", "eleven", "retro-terminal"])
 
     def test_prepare_refreshes_a_runtime_written_before_the_appearance_update(self):
         self.assertEqual(self.run_cli("appearance", "theme", "cielo")[0], 0)
