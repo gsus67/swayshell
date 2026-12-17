@@ -8,6 +8,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- Corregida la prueba del anfitrión de paneles, que fallaba con
+  `entrance is not defined` porque su doble de `PanelWindow` no incluía la
+  animación de entrada. El shell no cambia.
+
 - En los temas `eleven` y `crystalshell`, los paneles y el Dock **aparecen con un
   fundido y un desplazamiento corto** (150 ms) desde su borde. Se cierran al
   instante y los demás temas no cambian. Se desactiva con
