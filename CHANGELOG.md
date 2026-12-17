@@ -1,11 +1,17 @@
 # Historial de cambios
 
-Resumen de las etiquetas locales v0.1.8–v0.1.14 y del código correspondiente.
+Resumen de las etiquetas locales v0.1.8–v0.1.14 y v0.1.80 y del código
+correspondiente. v0.1.80 reúne los cambios posteriores a v0.1.14; las etiquetas
+intermedias no tienen sección propia.
 Las mejoras reducen riesgos concretos; sus límites se describen en el
 [modelo de amenazas](docs/MODELO-AMENAZAS.md).
 
-## Sin publicar
+## v0.1.80
 
+- **Tema Eleven completo**: barra, Inicio, calendario, notificaciones con No
+  molestar y bandeja. En el historial, **Tab** recorre los avisos de arriba
+  abajo; los mosaicos de Ajustes rápidos muestran el puntero de mano y admiten
+  la acción accesible de conmutar.
 - **Bandeja del sistema** (`tray`, desactivada por defecto): un cheurón en la
   barra abre una rejilla con los iconos de las aplicaciones, con clic, clic
   central, menú contextual con submenús y manejo con el teclado. Solo aparece

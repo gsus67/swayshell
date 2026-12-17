@@ -92,18 +92,49 @@ ShellRoot {
         const y = item => item.mapToItem(panel.item, 0, 0).y;
         return collect(panel.item, "notificationRemove", []).sort((a, b) => y(a) - y(b));
     }
-    function noticeOf(item) {
+    function entryOf(item) {
         while (item.notificationId === undefined)
             item = item.parent;
-        return item.notificationId;
+        return item;
     }
+    function noticeOf(item) { return entryOf(item).notificationId; }
     function kept(notificationId) {
         for (let index = 0; index < center.history.count; index++)
             if (center.history.get(index).notificationId === notificationId)
                 return true;
         return false;
     }
+    function fullyShown(item) {
+        const list = part("notificationsList");
+        const entry = entryOf(item);
+        const top = entry.mapToItem(list, 0, 0).y;
+        return top >= -0.5 && top + entry.height <= list.height + 0.5;
+    }
+    // Tab follows the visual order, and the focused entry is never left out of view.
+    function verifyTabOrder() {
+        const expected = removers();
+        require(expected.length === center.history.count, "botones de quitar: " + expected.length);
+        expected[0].forceActiveFocus(Qt.TabFocusReason);
+        for (let index = 0; index < expected.length; index++) {
+            if (index > 0)
+                keys.keyClick(Qt.Key_Tab);
+            require(window.activeFocusItem === expected[index],
+                "Tab en el aviso " + index + " de " + expected.length);
+            require(fullyShown(expected[index]), "aviso enfocado fuera de vista: " + index);
+        }
+        for (let index = expected.length - 2; index >= 0; index--) {
+            keys.keyClick(Qt.Key_Tab, Qt.ShiftModifier);
+            require(window.activeFocusItem === expected[index], "Mayús+Tab en el aviso " + index);
+            require(fullyShown(expected[index]), "aviso enfocado fuera de vista: " + index);
+        }
+    }
     function verifyArrivals() {
+        add(3);
+        add(1);
+        verifyTabOrder();
+        center.clearHistory();
+        keys.wait(100);
+
         add(3);
         const target = removers()[1];
         const notice = noticeOf(target);
@@ -270,11 +301,18 @@ ShellRoot {
 
         add(3);
         const list = part("notificationsList");
-        require(list.visible && list.count === 3 && !part("notificationsEmpty").visible, "lista");
+        require(list.visible && removers().length === 3 && !part("notificationsEmpty").visible, "lista");
         add(20);
         require(list.height === Theme.notificationListMaxHeight, "alto máximo: " + list.height);
         // 768 px screen - 48 px bar - 12 px gap - 8 px of inner margin.
         require(panel.item.implicitHeight <= 700, "alto con historial: " + panel.item.implicitHeight);
+        verifyTabOrder();
+        // A new entry pushes the focused one down: it keeps the keyboard and stays in view.
+        const lowest = removers()[removers().length - 1];
+        lowest.forceActiveFocus(Qt.TabFocusReason);
+        add(1);
+        require(window.activeFocusItem === lowest, "un aviso nuevo roba el foco con la lista llena");
+        require(fullyShown(lowest), "un aviso nuevo saca de la vista al enfocado");
 
         const dnd = part("notificationsDnd");
         dnd.forceActiveFocus();
