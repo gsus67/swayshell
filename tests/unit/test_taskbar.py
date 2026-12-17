@@ -184,6 +184,38 @@ class TaskbarTests(unittest.TestCase):
         self.assertEqual(data["below"], ["14:05", ""])
         self.assertEqual(data["threshold"], {"lines": ["14:05", "09/03/2026"], "fits": True})
 
+    def test_dock_is_wired_only_when_enabled(self):
+        shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
+        self.assertIn("active: root.runtime.modules.tasks !== undefined || root.dock.enabled", shell)
+        self.assertIn("model: root.dock.enabled ? Quickshell.screens : []", shell)
+        self.assertIn("for (const window of dockWindows.instances) window.closeMenu();", shell)
+        window = (ROOT / "shell/core/DockWindow.qml").read_text(encoding="utf-8")
+        self.assertIn("exclusiveZone: dock.thickness", window)
+        self.assertIn("WlrLayershell.layer: WlrLayer.Top", window)
+        self.assertIn("WlrLayershell.keyboardFocus: WlrKeyboardFocus.None", window)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_dock_actions_positions_overflow_and_window_size(self):
+        # The layer-shell window becomes a normal one for the offscreen platform.
+        window = (ROOT / "shell/core/DockWindow.qml").read_text(encoding="utf-8")
+        start = window.index("    // A single anchored edge")
+        end = window.index("    implicitWidth:", start)
+        window = window[:start] + window[end:]
+        window = window.replace("import Quickshell.Wayland", "import qs.core")
+        window = window.replace("PanelWindow {", "FloatingWindow {")
+        data = self.probe(DOCK_PROBE, files={"ProbeDockWindow.qml": window})
+        self.assertEqual(data["actions"], [2, "viewer.desktop"])
+        self.assertEqual(data["closed"], [2])
+        self.assertEqual(data["pinned"], ["viewer.desktop"])
+        self.assertTrue(data["menu"])
+        self.assertTrue(data["plain"])
+        self.assertEqual(data["indicators"], [[16, 3, True], [6, 3, False], [6, 3, True]])
+        for position in ("top", "right", "bottom", "left"):
+            with self.subTest(position=position):
+                self.assertEqual(data["positions"][position], [True, True, True])
+        self.assertTrue(data["overflow"], data)
+        self.assertEqual(data["window"], [True] * 4)
+
     def test_shell_passes_the_bar_position_to_modules(self):
         shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
         self.assertIn("barPosition: section.barWindow.position", shell)
@@ -197,7 +229,7 @@ class TaskbarTests(unittest.TestCase):
         data = self.probe(LAUNCH_ORIGIN_PROBE, fake_launcher=True)
         self.assertEqual(data["checks"], [True] * 9)
 
-    def probe(self, source, fake_launcher=False):
+    def probe(self, source, fake_launcher=False, files=None):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             shell = base / "shell"
@@ -213,6 +245,8 @@ class TaskbarTests(unittest.TestCase):
             for name in ("themes", "i18n", "bin", "lib", "scripts"):
                 (base / name).symlink_to(ROOT / name, target_is_directory=True)
             (shell / "shell.qml").write_text(source, encoding="utf-8")
+            for name, content in (files or {}).items():
+                (shell / name).write_text(content, encoding="utf-8")
             (base / "probe.svg").write_text(
                 '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48"/></svg>',
                 encoding="utf-8")
@@ -328,6 +362,117 @@ ShellRoot {
             result.serviceItems = actual.items.length;
             mock.items = [];
             result.empty = !widget.available;
+            console.log("TASKBAR " + JSON.stringify(result));
+            Qt.quit();
+        }
+    }
+}
+"""
+
+DOCK_PROBE = """
+import QtQuick
+import QtTest
+import Quickshell
+import qs.core
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var actions: []
+    property var closed: []
+    property var pinned: []
+    TestCase { id: mouse; when: false }
+    QtObject {
+        id: mock
+        property var items: [
+            {window: {id: 2, title: "<b>Notes</b>", active: true, urgent: true}, pinned: false},
+            {application: {id: "viewer.desktop", name: "Viewer"}, window: null, pinned: true},
+            {window: {id: 3, title: "Other"}, pinned: false}
+        ]
+        property var workspaces: [{number: 2, name: "Second"}]
+        function open(item) {}
+        function move(item, number) {}
+        function icon(item) { return ""; }
+        function activate(item) { root.actions = root.actions.concat([item.window?.id ?? item.application.id]); }
+        function close(item) { root.closed = root.closed.concat([item.window.id]); }
+        function togglePinned(item) { root.pinned = root.pinned.concat([item.application.id]); }
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Taskbar.Dock {
+            id: dock
+            x: 200; y: 200
+            taskbar: mock
+            width: implicitWidth
+            height: implicitHeight
+        }
+    }
+    ProbeDockWindow {
+        id: floating
+        screen: Quickshell.screens[0]
+        taskbar: mock
+        position: "bottom"
+    }
+    function find(parent, name) {
+        if (parent.objectName === name) return parent;
+        for (const child of parent.children ?? []) {
+            const found = find(child, name);
+            if (found) return found;
+        }
+        return null;
+    }
+    function item(index) { return find(dock, "dockItem-" + index); }
+    function place(position) {
+        dock.position = position;
+        const vertical = position === "left" || position === "right";
+        const sized = dock.width === (vertical ? dock.thickness : dock.length)
+            && dock.height === (vertical ? dock.length : dock.thickness);
+        const ordered = vertical ? item(1).y === dock.slotSize && item(1).x === 0
+            : item(1).x === dock.slotSize && item(1).y === 0;
+        dock.showMenu(item(0));
+        const at = dock.lastMenuOffset;
+        const menu = dock.contextMenu;
+        const away = position === "bottom" ? at.y + menu.implicitHeight <= 0
+            : position === "top" ? at.y >= item(0).height
+            : position === "left" ? at.x >= item(0).width : at.x + menu.implicitWidth <= 0;
+        dock.closeMenu();
+        return [sized, ordered, away];
+    }
+    Timer {
+        interval: 200; running: true
+        onTriggered: {
+            const first = item(0);
+            const second = item(1);
+            first.clicked();
+            second.clicked();
+            mouse.mouseClick(first, first.width / 2, first.height / 2, Qt.MiddleButton);
+            mouse.mouseClick(second, second.width / 2, second.height / 2, Qt.RightButton);
+            const result = {menu: dock.contextMenu.visible, plain: first.description === "<b>Notes</b>"};
+            dock.contextMenu.itemAt(1).triggered();
+            dock.closeMenu();
+            result.actions = root.actions;
+            result.closed = root.closed;
+            result.pinned = root.pinned;
+            result.indicators = [0, 1, 2].map(index => {
+                const mark = find(item(index), "dockIndicator");
+                return [mark.width, mark.height, mark.visible];
+            });
+            result.positions = {};
+            for (const position of ["top", "right", "bottom", "left"])
+                result.positions[position] = place(position);
+            dock.position = "bottom";
+            dock.width = 100;
+            const viewport = find(dock, "dockViewport");
+            result.overflow = viewport.contentWidth > viewport.width;
+
+            const short = floating.visible && floating.implicitWidth === dock.length
+                && floating.implicitHeight === dock.thickness;
+            mock.items = Array.from({length: 40}, (_, index) => ({window: {id: index + 1, title: "w"}}));
+            const limited = floating.implicitWidth === floating.maxLength && floating.maxLength < dock.length;
+            floating.position = "left";
+            const upright = floating.implicitWidth === dock.thickness
+                && floating.implicitHeight === floating.maxLength;
+            mock.items = [];
+            result.window = [short, limited, upright, !floating.visible];
             console.log("TASKBAR " + JSON.stringify(result));
             Qt.quit();
         }

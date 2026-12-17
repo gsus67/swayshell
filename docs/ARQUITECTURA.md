@@ -11,11 +11,13 @@ La CLI genera `resolved.json` y coordina su aplicación con la interfaz por IPC.
 widgets y `PanelHost.qml` sus paneles mediante cargadores. `shell/core/` reúne
 servicios compartidos y `shell/ui/` los controles visuales. Los módulos integrados
 viven en `shell/modules/<id>/` y declaran sus archivos en `module.json`.
+`DockWindow.qml` crea la ventana del Dock opcional en cada pantalla y carga
+`shell/modules/tasks/Dock.qml`.
 La validación del contrato visual no confina el código cargado.
 
 El menú está en `shell/modules/startmenu/`; sus acciones de mantenimiento se
 implementan en `maintenance.py`. `TaskbarService.qml` comparte el modelo de
-aplicaciones y anclados con el menú y la barra de tareas.
+aplicaciones y anclados con el menú, la barra de tareas y el Dock.
 
 ## Datos y estado
 

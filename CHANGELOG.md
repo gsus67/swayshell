@@ -8,10 +8,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Configuración del Dock** (todavía sin efecto visible): `dock.enabled`,
-  `dock.position` y `dock.autohide`, desde `swayshellctl appearance`. El Dock
-  está apagado por defecto. Si vuelves a una versión anterior, borra la clave
-  `dock` de `config.json` o fallarán los cambios por CLI.
+- **Dock opcional** (apagado por defecto): apps ancladas y abiertas en una
+  superficie propia en cada pantalla, en cualquiera de los cuatro bordes y sin
+  necesidad del módulo `tasks`. Comparte anclados y agrupación con la barra de
+  tareas, y los anclados también con Inicio. Se configura con `dock.enabled` y
+  `dock.position` desde `swayshellctl appearance`; `dock.autohide` se guarda,
+  pero todavía no tiene efecto. Si vuelves a una versión anterior, borra la
+  clave `dock` de `config.json` o fallarán los cambios por CLI.
 
 - **Tema `crystalshell`** (base): paleta clara y oscura con texto a 4,5:1 o más
   sobre el fondo opaco, esquinas amplias, interruptores redondeados y una barra
