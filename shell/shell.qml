@@ -530,6 +530,7 @@ ShellRoot {
             taskbar: taskbarLoader.item
             position: root.dock.position
             autohide: root.dock.autohide
+            barMargin: Theme.flatBar ? 0 : root.runtime.bar.margin
         }
     }
 

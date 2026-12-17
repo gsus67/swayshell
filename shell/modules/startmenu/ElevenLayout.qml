@@ -89,6 +89,7 @@ FocusScope {
         switch (event.key) {
         case Qt.Key_Escape: event.accepted = controller.handleKey(event); break;
         case Qt.Key_Tab: moveFocus(event.modifiers & Qt.ShiftModifier ? -1 : 1); event.accepted = true; break;
+        case Qt.Key_Backtab: moveFocus(-1); event.accepted = true; break;
         case Qt.Key_Left: moveFocus(-1); event.accepted = true; break;
         case Qt.Key_Right: moveFocus(1); event.accepted = true; break;
         case Qt.Key_Up:
