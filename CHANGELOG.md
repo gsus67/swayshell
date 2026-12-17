@@ -6,6 +6,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **No molestar e historial de notificaciones** (solo tema Eleven): el panel del
+  reloj guarda en memoria hasta 50 avisos y permite quitarlos o borrarlos.
+  «No molestar», también como mosaico en Ajustes rápidos, oculta los avisos no
+  críticos; el reloj de la barra muestra entonces una campana tachada.
 - **Reparar iconos y miniaturas** (**Sistema → Seguridad → Discos**): en equipos
   con SELinux, etiqueta un disco montado en `/mnt/<nombre>` para que Thunar
   muestre los iconos de `.exe` y las miniaturas. Ejecuta `semanage` y
