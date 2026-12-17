@@ -162,7 +162,8 @@ se consideran vacías. Una instalación nueva empieza con `startmenu` y `workspa
 inicial tiene fondo opaco para mantener el contraste sobre cualquier escritorio.
 El brillo y la batería se ocultan y liberan su espacio si sysfs no detecta un
 dispositivo utilizable. Los demás módulos (`gpu`, `temperature`, `vpn`,
-`quicksettings` y `power`) siguen desactivados por defecto. Los archivos de
+`quicksettings`, `tasks`, `tray` y `power`) siguen desactivados por defecto. Los
+archivos de
 configuración existentes conservan sus posiciones y ajustes. Si un archivo
 existente omite `layout`, mantiene la base original con `workspaces` a la
 izquierda y `clock` en el centro. Los módulos sin posición se añaden por ID
@@ -736,6 +737,29 @@ individuales estén desactivados. Las acciones de sesión están en la categorí
 Sistema del menú de inicio. Con el tema Eleven, el panel usa mosaicos y el
 botón muestra el estado de red, volumen y batería; ver
 [Ajustes rápidos en Eleven](TEMAS.md#ajustes-rápidos).
+
+### Bandeja del sistema (opcional, `tray`)
+
+Actívala con `swayshellctl enable tray`; también la activa la
+[Disposición Eleven](TEMAS.md#disposición-eleven). La barra muestra un cheurón
+**Mostrar iconos ocultos** solo cuando alguna aplicación publica un icono en la
+bandeja (protocolo StatusNotifierItem), y lo marca en color de aviso si una pide
+atención. El cheurón abre una rejilla con los iconos.
+
+- **Clic izquierdo** activa la aplicación y cierra el panel. Si el icono solo
+  ofrece menú, lo abre.
+- **Clic central** ejecuta la acción secundaria de la aplicación.
+- **Clic derecho** abre el menú de la aplicación dentro del mismo panel. Los
+  submenús sustituyen la vista y **Atrás** vuelve al nivel anterior.
+
+Con el teclado: **Tab** y las **flechas** recorren iconos y entradas, **Intro**
+o **Espacio** los accionan, **Menú** o **Mayús+F10** abren el menú del icono,
+**Retroceso** vuelve atrás y **Escape** cierra el panel.
+
+Límites: la rueda sobre un icono no hace nada, los iconos no se pueden fijar en
+la barra y el clic derecho no tiene efecto en las aplicaciones que no publican
+su menú por `dbusmenu`. Mientras el módulo está desactivado, swayshell no
+registra la bandeja.
 
 ### Acerca de y atajos (opcional, `about`)
 

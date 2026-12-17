@@ -43,7 +43,7 @@ class LayoutTests(unittest.TestCase):
         enabled = {row["id"] for row in report if row.get("enabled")}
         self.assertEqual(enabled, set(expected_order))
         disabled = set(self.modules) - set(expected_order)
-        self.assertTrue({"gpu", "power", "quicksettings", "tasks", "temperature", "vpn"} <= disabled)
+        self.assertTrue({"gpu", "power", "quicksettings", "tasks", "temperature", "tray", "vpn"} <= disabled)
         for row in report:
             if row["id"] in disabled:
                 self.assertIs(row.get("enabled"), False)

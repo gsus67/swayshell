@@ -306,16 +306,19 @@ swayshellctl eleven-layout undo
 
 - posición inferior, sin margen, y fondo automático en modo y color;
 - Inicio y la barra de tareas en el centro;
-- ajustes rápidos y reloj a la derecha;
+- iconos ocultos (bandeja), ajustes rápidos y reloj a la derecha;
 - los demás módulos a la izquierda, conservando su orden y sus grupos de
   módulos. Las posiciones intermedias quedan vacías y se quita `bar.groups`.
 
-**Activa la barra de tareas (`tasks`) y los ajustes rápidos
-(`quicksettings`)**, que de fábrica están desactivados. No toca el tema, el
-estilo, la altura, el acento ni la posición del menú.
+**Activa la barra de tareas (`tasks`), los ajustes rápidos (`quicksettings`) y
+la bandeja del sistema (`tray`)**, que de fábrica están desactivados. No toca el
+tema, el estilo, la altura, el acento ni la posición del menú. Si ya habías
+aplicado la disposición antes de que incluyera la bandeja, actívala con
+`swayshellctl enable tray` en lugar de repetir `apply`, que sustituiría la copia
+con la que se deshace; `undo` con esa copia antigua deja `tray` desactivado.
 
 `undo`, o **Deshacer disposición Eleven** (sin confirmación), recupera esas
-claves de la barra y el estado de los dos módulos tal como estaban antes del
+claves de la barra y el estado de los tres módulos tal como estaban antes del
 último `apply` que cambió algo. Los cambios posteriores de tema y de otros
 módulos se conservan. La copia se guarda en
 `~/.local/state/swayshell/eleven-layout.json` y se borra al deshacer.
@@ -389,6 +392,13 @@ batería baja sin cargador se marca en rojo. Si no hay ninguno de los tres,
 muestra el icono genérico. Los módulos `network`, `audio` y `battery` siguen
 activos: si prefieres un solo botón, desactívalos con
 `swayshellctl disable <módulo>`.
+
+### Iconos ocultos
+
+Con el módulo `tray` activo, el cheurón junto a Ajustes rápidos aparece cuando
+hay iconos de bandeja y abre un panel centrado como los demás de Eleven, con la
+rejilla de iconos y sus menús. Los clics, el teclado y los límites están en
+[Bandeja del sistema](MODULOS.md#bandeja-del-sistema-opcional-tray).
 
 ### Centro de notificaciones
 

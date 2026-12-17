@@ -6,6 +6,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Bandeja del sistema** (`tray`, desactivada por defecto): un cheurón en la
+  barra abre una rejilla con los iconos de las aplicaciones, con clic, clic
+  central, menú contextual con submenús y manejo con el teclado. Solo aparece
+  cuando hay iconos.
 - **Calendario Eleven** (solo tema Eleven): el panel del reloj muestra la fecha
   larga, botones **Hoy**, anterior y siguiente, la semana desde el lunes, seis
   filas fijas y hoy en un círculo de acento. El ajuste `show-week-numbers` del
@@ -23,11 +27,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   batería. Los demás temas no cambian.
 - **Disposición Eleven** (**Inicio → Apariencia**, o
   `swayshellctl eleven-layout apply`): pone la barra abajo sin margen, con
-  Inicio y las tareas en el centro, los ajustes rápidos y el reloj a la derecha
-  y lo demás a la izquierda. **Activa la barra de tareas y los ajustes
-  rápidos.** El menú pide confirmación, y **Deshacer disposición Eleven** (o
-  `swayshellctl eleven-layout undo`) recupera la barra y esos dos módulos como
-  estaban. Elegir el tema `eleven` no cambia la disposición.
+  Inicio y las tareas en el centro, la bandeja, los ajustes rápidos y el reloj a
+  la derecha y lo demás a la izquierda. **Activa la barra de tareas, los ajustes
+  rápidos y la bandeja.** El menú pide confirmación, y **Deshacer disposición
+  Eleven** (o `swayshellctl eleven-layout undo`) recupera la barra y esos tres
+  módulos como estaban. Elegir el tema `eleven` no cambia la disposición.
 - Con el tema Eleven, la barra de tareas muestra iconos de hasta 24 px, un fondo
   suave en la ventana activa y pastillas de estado, y su menú contextual se abre
   alejándose de la barra. Con `swayshell` los iconos crecen (de 20 a 24 px con
