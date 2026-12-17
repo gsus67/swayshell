@@ -726,6 +726,22 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(calls.count("--user disable --now swayshell.service"), 1)
         self.assertNotIn("--user start swayshell.service", calls)
 
+    def test_uninstall_warns_about_the_windows_vm_without_running_podman(self):
+        self.executable("podman", 'printf "%s\\n" "$*" >> "$HOME/podman.log"\n')
+        self.assertEqual(self.install().returncode, 0)
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Windows", result.stdout + result.stderr)
+
+        self.assertEqual(self.install().returncode, 0)
+        state = self.state_home / "swayshell/windows-vm.json"
+        state.write_text("{}", encoding="utf-8")
+        result = self.install("--uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Windows", result.stderr)
+        self.assertEqual(state.read_text(encoding="utf-8"), "{}")
+        self.assertFalse((self.home / "podman.log").exists())
+
     def test_uninstall_removes_generated_sway_config(self):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -104,17 +104,22 @@ class PackageMenuTests(unittest.TestCase):
         panel = (root / "shell/modules/startmenu/Panel.qml").read_text(encoding="utf-8")
         service = (root / "shell/core/MaintenanceService.qml").read_text(encoding="utf-8")
         terminal = (root / "shell/core/ThemedTerminal.js").read_text(encoding="utf-8")
-        for fragment in ('appItem("windows-vm"', 'item("remove-windows-vm"',
-                         '"startmenu.windows_vm_missing": "windows-vm"',
-                         'maintenance.run("install-component", "windows-vm")'):
+        for fragment in ('windowsVmEntry("windows-vm")', 'item("stop-windows-vm"', 'item("repair-windows-vm"',
+                         'item("remove-windows-vm"', '["swayshell-windows-vm.desktop"]',
+                         "maintenanceData.windows_vm_reason"):
             self.assertIn(fragment, panel)
+        backend = root / "shell/modules/startmenu"
+        self.assertIn('DESKTOP_ID = "swayshell-windows-vm.desktop"',
+                      (backend / "windows_vm.py").read_text(encoding="utf-8"))
+        self.assertIn('"windows_vm_reason": windows_vm.reason()',
+                      (backend / "maintenance.py").read_text(encoding="utf-8"))
         self.assertIn('"remove-windows-vm"', service)
         self.assertIn('["wireguard", "windows-vm", "umu", "exe-desktop"]', service)
         self.assertIn('"remove-windows-vm": ["startmenu.remove", "startmenu.remove_windows_vm"]', terminal)
         for language in ("es", "en"):
             keys = (root / f"i18n/{language}.json").read_text(encoding="utf-8")
-            for name in ("windows_vm", "windows_vm_description", "windows_vm_missing",
-                         "windows_vm_installed", "remove_windows_vm"):
+            for name in ("windows_vm", "windows_vm_description", "windows_vm_missing", "windows_vm_installed",
+                         "stop_windows_vm", "repair_windows_vm", "remove_windows_vm"):
                 self.assertIn(f'"startmenu.{name}":', keys)
 
     def test_fedora_only_uses_enabled_verified_stable_repositories(self):

@@ -2070,7 +2070,7 @@ ShellRoot {
                     const install = panel.pages.install.filter(entry => entry.id !== "add-flathub"
                         && (entry.id !== "development" || panel.removals.mise)
                         && (entry.id !== "tools" || panel.removals.localsend || panel.removals.bitwarden
-                            || panel.removals.rustdesk));
+                            || panel.removals.rustdesk || panel.removals.windows_vm));
                     const remove = panel.pages.remove;
                     root.require(remove.map(entry => entry.id).join(",") === install
                         .map(entry => "remove-" + entry.id.replace(/^install-/, "")).concat("remove-modules").join(","),
@@ -2410,7 +2410,8 @@ ShellRoot {
                 panel.setPage("install");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "tools"));
                 root.require(panel.page === "tools" && panel.menuEntries.map(entry => entry.id).join(",")
-                    === "localsend,bitwarden,rustdesk", "Tools must offer LocalSend, Bitwarden and RustDesk");
+                    === "localsend,bitwarden,rustdesk,windows-vm",
+                    "Tools must offer LocalSend, Bitwarden, RustDesk and the Windows VM");
                 root.require(!panel.pages.install.some(entry => entry.id === "localsend"),
                     "LocalSend must not appear loose in the Install root");
                 root.require(panel.pages.development.map(entry => entry.id).join(",") === "install-mise",
@@ -2435,6 +2436,32 @@ ShellRoot {
                     && localsend.desktopIds[0] === "org.localsend.localsend_app.desktop"
                     && localsend.iconNames[0] === "org.localsend.localsend_app",
                     "LocalSend must show its firewall note and app icon in Install → Tools");
+                const toolsData = panel.maintenanceData;
+                const vm = () => panel.pages.tools.find(entry => entry.id === "windows-vm");
+                root.require(vm().label === "Windows virtual machine" && !vm().catalogAction
+                    && vm().description === I18n.t("startmenu.windows_vm_description")
+                    && vm().desktopIds[0] === "swayshell-windows-vm.desktop" && panel.interactive(vm()),
+                    "Without a virtual machine the row must offer to install it");
+                panel.testMaintenance.data = Object.assign({}, toolsData,
+                    {removals: Object.assign({}, panel.removals, {windows_vm: true})});
+                root.require(panel.pages.tools.map(entry => entry.id).join(",")
+                    === "localsend,bitwarden,rustdesk,windows-vm,stop-windows-vm,repair-windows-vm",
+                    "With something to remove, Tools must offer stopping and repairing");
+                root.require(panel.pages.remove.some(entry => entry.id === "remove-tools")
+                    && panel.pages["remove-tools"].some(entry => entry.id === "remove-windows-vm"
+                        && entry.app === "tools:windows_vm"),
+                    "Remove → Tools must offer the Windows VM");
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
+                    {windows_vm_reason: "startmenu.windows_vm_kvm"});
+                for (const id of ["windows-vm", "stop-windows-vm", "repair-windows-vm"]) {
+                    const row = panel.pages.tools.find(entry => entry.id === id);
+                    root.require(panel.interactive(row) === (id === "stop-windows-vm")
+                        && panel.reasonText(row) === (id === "stop-windows-vm" ? "" : I18n.t("startmenu.windows_vm_kvm")),
+                        "Without KVM only stopping must stay available: " + id);
+                }
+                panel.testMaintenance.data = Object.assign({}, toolsData, {native_installer: false});
+                root.require(!vm(), "Without a native installer or existing state the row must be hidden");
+                panel.testMaintenance.data = toolsData;
                 panel.activate(localsend);
                 phase = 87;
             } else if (phase === 87 && !host.isOpen) {

@@ -21,6 +21,7 @@ intérprete puede superar las comprobaciones locales descritas.
 | Módulos externos | Confirmación explícita del contenido, hash y copia verificada antes de habilitar. | Se ejecutan con la autoridad del proceso. Las capacidades declaradas no son permisos impuestos ni aislamiento. |
 | Paquete descargado por el menú | Ausencia del verificador o fallo de firma bloquean antes de privilegios; revalidación de identidad y metadatos. | Depende de la confianza del verificador y del gestor. No se fija aquí una identidad independiente de editor. |
 | Instalación y retirada | Rechazo temprano de root, comprobaciones de enlaces y pertenencia de archivos. | Ejecutar un script ya manipulado sigue implicando confiar en él. La pertenencia no equivale a una transacción de todo el sistema. |
+| Máquina virtual de Windows | Podman sin root y sin capacidades añadidas; visor y RDP solo en `127.0.0.1`; visor con contraseña; contraseña como secreto de Podman; solo se tocan objetos con la etiqueta propia; imagen fijada por digest. | La imagen es de terceros y descarga Windows por su cuenta: el digest fija el contenido, no la confianza. Otro proceso de tu usuario puede leer el secreto. Desinstalar swayshell conserva la máquina y sus datos. |
 | Recuperación | Checkpoint, bloqueo, restauración del commit y del estado generado. | No revierte efectos externos, paquetes instalados o datos que el código autorizado haya cambiado. |
 
 Un módulo autorizado puede acceder a archivos y credenciales legibles, procesos,
