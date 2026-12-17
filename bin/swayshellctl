@@ -66,7 +66,8 @@ ARRANGEMENTS = {
     "eleven-layout": Arrangement(
         copy="eleven-layout.json", position="bottom",
         order={
-            "left": ("cpu", "memory", "gpu", "temperature", "workspaces"),
+            # systemmenu is CrystalShell's; here it only keeps a place and stays off.
+            "left": ("cpu", "memory", "gpu", "temperature", "workspaces", "systemmenu"),
             "center": ("startmenu", "tasks"),
             "right": ("tray", "vpn", "bluetooth", "nightlight", "display", "brightness", "audio", "network",
                       "battery", "quicksettings", "clock", "power"),
@@ -80,11 +81,11 @@ ARRANGEMENTS = {
     "crystal-layout": Arrangement(
         copy="crystal-layout.json", position="top",
         order={
-            "left": ("startmenu", "power", "workspaces", "tasks"),
+            "left": ("startmenu", "systemmenu", "power", "workspaces", "tasks"),
             "right": ("cpu", "memory", "gpu", "temperature", "tray", "nightlight", "vpn", "bluetooth", "display",
                       "brightness", "audio", "battery", "network", "quicksettings", "clock"),
         },
-        rest="right", enabled=("quicksettings", "tray"), disabled=("tasks",),
+        rest="right", enabled=("systemmenu", "quicksettings", "tray"), disabled=("tasks",),
         dock={"enabled": True, "position": "bottom"},
         invalid="cli.crystal_layout_invalid", no_undo="cli.crystal_layout_no_undo",
     ),
