@@ -29,6 +29,7 @@ Button {
     Accessible.role: Accessible.CheckBox
     Accessible.checkable: true
     Accessible.checked: active
+    Accessible.onPressAction: if (interactive) requested()
     Accessible.onToggleAction: if (interactive) requested()
     Accessible.name: text
     Accessible.description: status

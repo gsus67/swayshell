@@ -10,6 +10,8 @@ PanelWindow {
     required property var taskbar
     required property string position
     required property bool autohide
+    // Distance of the bar from the screen edge.
+    property int barMargin: 0
     // Apart from held so tests can drive it: offscreen, hover is unreliable.
     property bool pointerInside: hover.hovered
     // The pointer or an open menu keeps an autohidden dock on screen.
@@ -24,7 +26,7 @@ PanelWindow {
     readonly property int thickness: dock.thickness + gap
     // Leaves room at both ends for a bar on a perpendicular edge.
     readonly property real maxLength: screen
-        ? (dock.vertical ? screen.height : screen.width) - 2 * (Theme.barHeight + Theme.spacing)
+        ? (dock.vertical ? screen.height : screen.width) - 2 * (Theme.barHeight + barMargin + Theme.spacing)
         : dock.length
     readonly property real length: Math.min(dock.length, maxLength)
 

@@ -8,6 +8,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- El centro de notificaciones conserva la posición de lectura cuando llega un
+  aviso nuevo y has bajado por la lista.
+- **Mayús+Tab** retrocede correctamente en la portada de Inicio.
+- Los ajustes rápidos de Eleven y Crystal responden a la acción «pulsar» de los
+  lectores de pantalla.
+- El Dock descuenta el margen de la barra al calcular su longitud máxima.
+
 - Si ya aplicaste una disposición anterior, ejecuta `undo` antes de volver a aplicarla; así deshacer te devuelve a tu barra original.
 
 - **Herramientas de desarrollo** en **Instalar → Desarrollo**: Git, GCC y Make,
