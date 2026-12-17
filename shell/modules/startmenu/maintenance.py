@@ -30,6 +30,7 @@ from default_apps import RECOMMENDED, set_recommended, xdg_environment
 import disks
 import exe_handler
 import exe_thumbnail
+import windows_vm
 from webicons import CACHE_EXTENSIONS, bundled_icons, favicon, resolve_icons
 from swayshell import shell_update, vpn
 from swayshell.config import configured_language, identifier, load_json, xdg_dir
@@ -201,7 +202,9 @@ FLOATING_TOOLS = {*TOOL_FLATPAKS, *("remove-" + name for name in TOOL_FLATPAKS)}
 GAMING_WEB_APPS = {"corsair-hub": CORSAIR_URL, **CLOUD_GAMES}
 GAMING_REMOVABLE = (GAMING_PACKAGES.keys() | GAMING_FLATPAKS.keys() | GAMING_FLATHUB_APPS.keys()
                     | GAMING_WEB_APPS.keys()) - {"proton-ge"}
-NATIVE_REMOVALS = {"remove-mise": "mise", "remove-umu-launcher": "umu-launcher", "remove-wine": "wine"}
+NATIVE_REMOVALS = {"remove-mise": "mise", "remove-umu-launcher": "umu-launcher", "remove-wine": "wine",
+                   # Solo el cliente RDP: Podman y xdg-utils pueden estar en uso por otras cosas.
+                   "remove-windows-vm": "freerdp"}
 FLOATING_REMOVALS = {*NATIVE_REMOVALS, "remove-game", "remove-proton-ge", "remove-run-exe"}
 CORE_MODULES = {"startmenu", "workspaces", "power", "settings", "clock", "about", "quicksettings"}
 COMPONENTS = {
@@ -222,6 +225,7 @@ COMPONENTS = {
     "npm": (NPM, "npm", ("npm",)),
     "curl": (CURL, "curl", ("curl",)),
     "yay": (AUR_HELPERS[1], "yay", ("yay",)),
+    "windows-vm": (windows_vm.PODMAN, "Podman + FreeRDP", ("podman", "freerdp", "xdg-utils")),
     **{binary: (f"/usr/bin/{binary}", name, (binary, "xdg-utils"))
        for binary, name, _ in RECOMMENDED.values()},
 }
@@ -323,6 +327,7 @@ ACTIONS = {
     "unregister-run-exe": "startmenu.unregister_run_exe",
     "remove-umu-launcher": "startmenu.game_umu_launcher",
     "remove-wine": "startmenu.remove_wine",
+    "remove-windows-vm": "startmenu.remove_windows_vm",
     "mount-at-boot": "startmenu.disks_enable",
     "unmount-at-boot": "startmenu.disks_disable",
     "repair-icons": "startmenu.disks_icons",
@@ -580,6 +585,7 @@ def capabilities(*, include_removals=False):
         "flathub": bool(flathub),
         "flatpak": available(FLATPAK),
         "umu": component_available("umu"),
+        "windows_vm": component_available("windows-vm"),
         "exe_handler": exe_handler.registered(),
         "lutris": available(LUTRIS),
         "thunar": available(THUNAR),
@@ -722,6 +728,9 @@ def component_available(component):
         return all(map(available, (exe_thumbnail.WRESTOOL, exe_thumbnail.ICOTOOL, exe_thumbnail.BWRAP)))
     if component == "wireguard":
         return available(vpn.WG) and vpn.wireguard_supported()
+    if component == "windows-vm":
+        return (available(windows_vm.PODMAN) and available("/usr/bin/xdg-open")
+                and any(map(available, windows_vm.RDP_CLIENTS)))
     binary, _, packages = COMPONENTS[component]
     return available(binary) and ("xdg-utils" not in packages or available("/usr/bin/xdg-mime"))
 
@@ -2640,6 +2649,7 @@ def removal_inventory():
         "proton_ge": any(gaming_removal("proton-ge", scope) for scope in FLATPAK_SCOPES),
         "run_exe": exe_thumbnail.registered(),
         "wine": NATIVE_REMOVALS["remove-wine"] in installed,
+        "windows_vm": NATIVE_REMOVALS["remove-windows-vm"] in installed,
         "umu_launcher": NATIVE_REMOVALS["remove-umu-launcher"] in installed or owns_umu_zipapp(),
         "ai": [name for name in AI_TOOLS if ai_removal_command(name)],
         "mise": NATIVE_REMOVALS["remove-mise"] in installed,
@@ -2678,7 +2688,10 @@ def execute(action, value):
             if action == "install-component":
                 if value not in COMPONENTS:
                     return 2
-                if value in EXE_COMPONENTS:
+                if value == "windows-vm" and component_available(value):
+                    print(t("startmenu.windows_vm_installed"))
+                    return 0
+                if value in {"windows-vm", *EXE_COMPONENTS}:
                     return ensure_component(value)
                 context = package_context(True)
                 source = package_source(context) if context else "startmenu.source_local"
@@ -2852,7 +2865,7 @@ def main(arguments):
                             or value not in AI_TOOLS or AI_TOOLS[value][1] != "npm"):
                         return 2
                     result = execute_ai_removal(value)
-                elif action == "install-component" and value in {"wireguard", *EXE_COMPONENTS}:
+                elif action == "install-component" and value in {"wireguard", "windows-vm", *EXE_COMPONENTS}:
                     if entrypoint != "run-floating" or not sys.stdin.isatty() or not has_foot_parent():
                         return 2
                     result = execute(action, value)

@@ -161,6 +161,7 @@ class VpnTests(unittest.TestCase):
             patch("subprocess.run", return_value=subprocess.CompletedProcess(command, 0)) as launch,
         ):
             self.assertEqual(entrypoint(["run", *args]), 2)
+            self.assertEqual(entrypoint(["run", "en", "install-component", "windows-vm"]), 2)
             with patch("builtins.input", return_value="n"):
                 self.assertEqual(entrypoint(["run-floating", *args]), 0)
             self.assertIn(" ".join(command), " ".join(str(call) for call in output.call_args_list))
