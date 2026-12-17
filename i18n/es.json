@@ -1407,6 +1407,7 @@
   "config.dock_enabled": "dock.enabled debe ser true o false",
   "config.dock_position": "dock.position debe ser top, right, bottom o left",
   "config.dock_autohide": "dock.autohide debe ser true o false",
+  "dock.title": "Dock",
   "startmenu.disks_open": "Abrir",
   "startmenu.disks_unmount": "Desmontar",
   "startmenu.disks_not_mounted": "Este disco no está montado.",

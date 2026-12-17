@@ -338,7 +338,7 @@ ShellRoot {
             root = Path(directory) / "shell"
             root.mkdir()
             (root.parent / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
-            for name in ("core", "ui"):
+            for name in ("core", "ui", "modules"):
                 (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             (root / "shell.qml").write_text('''
 import QtQuick
