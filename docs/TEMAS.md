@@ -17,6 +17,7 @@ Temas incluidos:
 - `retro-terminal` (Retro terminal, predeterminado)
 - `cielo` (tema claro-oscuro de superficies planas con acento azul, interruptores redondeados y tarjetas)
 - `eleven` (Eleven, tema claro de superficies planas con acento azul, interruptores redondeados y tarjetas; activa también el diseño Eleven de Inicio, los paneles flotantes, la barra de tareas y el reloj, los mosaicos de Ajustes rápidos, las notificaciones y el calendario; ver [Tema `eleven`](#tema-eleven))
+- `crystalshell` (CrystalShell, tema claro-oscuro con acento azul, esquinas amplias, interruptores redondeados y tarjetas; ver [Tema `crystalshell`](#tema-crystalshell))
 
 Si el tema configurado en `config.json` no existe, es un enlace simbólico (se
 rechaza con `O_NOFOLLOW`), supera los 64 KiB, tiene un nombre inválido o falla
@@ -433,6 +434,38 @@ El esquema de un tema no incluye fondos, así que el fondo del tema Eleven
 de fondos y se documenta su procedencia en `assets/wallpapers/CREDITS`. Para
 usarlo, elígelo en **Inicio → Apariencia → Fondos**, donde aparecen los fondos
 empaquetados junto a los de tus carpetas de imágenes.
+
+## Tema `crystalshell`
+
+Se elige en **Inicio → Apariencia → Tema** o con
+`swayshellctl appearance theme crystalshell`. Es la base del tema: define la
+paleta, las formas y la altura de la barra, sin cambiar la distribución de los
+paneles ni de Inicio.
+
+- Modo oscuro de forma predeterminada; `bar.panelMode: "light"` usa la paleta
+  clara.
+- Fuente `sans-serif`, radio 14, radio de controles 10, radio de paneles 16,
+  borde de 1 px, interruptores redondeados y filas en tarjeta.
+- `barHeight: 30` y `barStyle: "plano"`. **Si no tienes una altura propia
+  (`bar.height` en `config.json`), la barra crece de 26 a 30 px.** Para
+  conservar la anterior, añade `"bar": {"height": 26}`.
+- El fondo automático de la barra es sólido. Si `bar.background.mode` tiene otro
+  valor, manda el tuyo.
+- Elegir el tema no cambia la posición de la barra ni mueve sus módulos.
+
+| Clave del tema | Oscuro | Claro | Uso |
+| --- | --- | --- | --- |
+| `base` | `#1b1d24` | `#eef0f5` | fondo de ventana |
+| `surface` | `#2b2e38` | `#ffffff` | tarjetas |
+| `text` | `#f3f4f8` | `#1d2029` | texto principal |
+| `muted` | `#aab0bf` | `#4a5163` | texto secundario |
+| `accent` | `#8fb4ff` | `#304c9e` | acento |
+| `warning` | `#f0c36a` | `#654700` | amarillo |
+| `critical` | `#ff9d96` | `#9a1f19` | rojo |
+
+Estos colores y los acentos con nombre alcanzan al menos 4,5:1 sobre `base` y
+`surface` opacos. Un color elegido a mano o un fondo transparente quedan fuera
+de esa medida.
 
 ## Límites
 
