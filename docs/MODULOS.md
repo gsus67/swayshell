@@ -340,6 +340,25 @@ Los workspaces con nombre como `2: web` ocupan el botón fijo de su número.
 El clic activa el workspace existente o crea el número ausente mediante el
 IPC de I3/Quickshell, sin ejecutar comandos de shell.
 
+## Dock
+
+El Dock es opcional y no es un módulo: no ocupa una sección de la barra. De
+momento solo existe su configuración; activarlo todavía no muestra nada.
+
+```sh
+swayshellctl appearance dock.enabled true      # true o false; apagado por defecto
+swayshellctl appearance dock.position left     # top, right, bottom (por defecto) o left
+swayshellctl appearance dock.autohide true     # true o false; apagado por defecto
+```
+
+Se guarda en `config.json` como
+`"dock": {"enabled": false, "position": "bottom", "autohide": false}` y aparece
+en `swayshellctl list --settings`. Un archivo sin `dock` sigue siendo válido.
+
+**Volver a una versión anterior:** esa versión rechaza `dock` como campo
+desconocido. La barra arranca con el estado restaurado, pero los cambios por
+CLI fallan hasta que borres la clave `dock` de `config.json`.
+
 ## Panel de Ajustes
 
 El módulo `settings` viene activado y abre el panel desde el engranaje de la

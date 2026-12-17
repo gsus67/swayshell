@@ -187,6 +187,8 @@ def valid_runtime(path, modules_dir):
             raise ConfigError(t("cli.runtime_fields"))
         config = {"version": data.get("version"), "lang": data.get("lang"), "bar": bar,
                   "layout": data["layout"], "panels": data["panels"], "font": data["font"]}
+        if "dock" in data:
+            config["dock"] = data["dock"]
         theme_obj = {}
         if "themeSource" in data and data["themeSource"] != "":
             theme_obj["source"] = data["themeSource"]
@@ -1167,7 +1169,7 @@ def execute(args, config_dir):
             print(json.dumps({"bar": runtime["bar"], "barStyleChoice": raw.get("bar", {}).get("style", "auto"),
                               "barLayout": runtime["barLayout"],
                               "panels": runtime["panels"], "font": runtime["font"],
-                              "idle": runtime["idle"],
+                              "idle": runtime["idle"], "dock": runtime["dock"],
                               "themeSource": runtime["themeSource"],
                               "themeName": runtime["themeName"], "themes": discover_themes(config_dir),
                               "elevenLayoutUndo": (state_dir / ELEVEN_COPY).is_file()
