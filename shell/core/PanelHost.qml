@@ -91,9 +91,21 @@ Scope {
             id: panel
 
             readonly property int contentInset: Theme.panelRadius > 0 ? Math.ceil(Theme.panelRadius / 2) : 0
-            // Eleven centres along the bar instead of following the widget that opened the panel.
-            readonly property real along: !Theme.eleven ? host.along
-                : (BarGeometry.vertical(host.position) ? backdrop.height : backdrop.width) / 2
+            // Crystal's rounded corners would show the square blur surface; it is pulled inside them.
+            readonly property int blurInset: Theme.crystal ? Math.ceil(Theme.panelRadius * 0.3) : 0
+            // Eleven centres along the bar. Crystal stays under the widget that opened the panel,
+            // 8 px away from the screen edges, or centred when there is no room for that margin.
+            readonly property real along: {
+                const side = BarGeometry.vertical(host.position);
+                const extent = side ? backdrop.height : backdrop.width;
+                if (Theme.eleven)
+                    return extent / 2;
+                if (!Theme.crystal)
+                    return host.along;
+                const half = Math.min(side ? implicitHeight : implicitWidth, extent) / 2;
+                const margin = Math.min(8, extent / 2 - half);
+                return Math.max(half + margin, Math.min(host.along, extent - half - margin));
+            }
             readonly property var geometry: BarGeometry.panelRect(host.position, along, host.edge,
                 Qt.size(backdrop.width, backdrop.height), Qt.size(implicitWidth, implicitHeight), host.centered)
             visible: host.panelItem !== null
@@ -113,7 +125,7 @@ Scope {
 
             // Soft shadow made of fading rings: nothing is painted behind a translucent panel.
             Repeater {
-                model: Theme.eleven ? 10 : 0
+                model: Theme.floatingPanels ? 10 : 0
 
                 Rectangle {
                     required property int index
@@ -154,8 +166,8 @@ Scope {
                 anchors.fill: parent
                 color: Theme.clear
                 radius: Theme.panelRadius
-                border.width: Theme.eleven ? 1 : Theme.borderWidth
-                border.color: Theme.eleven ? Theme.panelOutline : Theme.accent
+                border.width: Theme.floatingPanels ? 1 : Theme.borderWidth
+                border.color: Theme.floatingPanels ? Theme.panelOutline : Theme.accent
             }
         }
     }
@@ -164,12 +176,12 @@ Scope {
     PanelWindow {
         id: panelBlur
         screen: host.targetScreen
-        visible: backdrop.visible && panel.width > 0 && panel.height > 0
+        visible: backdrop.visible && panel.width > 2 * panel.blurInset && panel.height > 2 * panel.blurInset
             && Theme.panelBlur && Boolean(Quickshell.env("SWAYSOCK"))
         anchors { top: true; left: true }
-        margins { top: Math.round(panel.y); left: Math.round(panel.x) }
-        implicitWidth: panel.width
-        implicitHeight: panel.height
+        margins { top: Math.round(panel.y) + panel.blurInset; left: Math.round(panel.x) + panel.blurInset }
+        implicitWidth: panel.width - 2 * panel.blurInset
+        implicitHeight: panel.height - 2 * panel.blurInset
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.layer: WlrLayer.Top
         WlrLayershell.namespace: "swayshell-panel-glass"
