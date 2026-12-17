@@ -21,7 +21,7 @@ Singleton {
         "network-offline": "X", "wifi-off": "W0", "wifi-unavailable": "W?", "locked": "✱", "active": "●",
         "network-qr": "▞", "network-measure": "◴",
         "microphone": "◉", "microphone-muted": "M0",
-        "previous": "<", "next": ">",
+        "previous": "<", "next": ">", "chevron-up": "▴", "chevron-down": "▾",
         "battery": "▰", "battery-empty": "▱", "battery-low": "B1", "battery-medium": "B2", "battery-high": "B3", "battery-charging": "↯", "brightness": "☀︎", "bluetooth": "BT", "nightlight": "◐", "power": "⏻",
         "brightness-low": "☼", "brightness-medium": "✸", "brightness-high": "✹",
         "cpu": "▣", "memory": "▥", "gpu": "◫", "temperature": "♨︎",
@@ -53,7 +53,7 @@ Singleton {
         "network-offline": "󰲛", "wifi-off": "󰤭", "wifi-unavailable": "󰤮", "locked": "󰌾", "active": "●",
         "network-qr": "", "network-measure": "󰓅",
         "microphone": "󰍬", "microphone-muted": "󰍭",
-        "previous": "‹", "next": "›",
+        "previous": "‹", "next": "›", "chevron-up": "\uF077", "chevron-down": "\uF078",
         "battery": "\uDB80\uDC79", "battery-empty": "\uDB80\uDC8E", "battery-low": "\uDB80\uDC7B", "battery-medium": "\uDB80\uDC7E", "battery-high": "\uDB80\uDC81", "battery-charging": "\uDB80\uDC84", "brightness": "󰃠", "bluetooth": "", "nightlight": "󰖔", "power": "󰐥",
         "brightness-low": "\uDB80\uDCDD", "brightness-medium": "\uDB80\uDCDE", "brightness-high": "\uDB80\uDCDF",
         "cpu": "\uDB80\uDF5B", "memory": "\uF2DB", "gpu": "\uDB82\uDCAE", "temperature": "",
@@ -111,7 +111,8 @@ Singleton {
 
     function moduleGlyph(id: string): string {
         const names = {startmenu: "apps", workspaces: "bar-style", clock: "timezone",
-            audio: "audio-high", network: "wifi-high", quicksettings: "setup", vpn: "vpn-inactive"};
+            audio: "audio-high", network: "wifi-high", quicksettings: "setup", vpn: "vpn-inactive",
+            tray: "chevron-up"};
         const name = Object.prototype.hasOwnProperty.call(names, id) ? names[id] : id;
         return glyph(name) || glyph("module-toggle");
     }

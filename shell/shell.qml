@@ -22,7 +22,7 @@ ShellRoot {
     property string startMenuPosition: "button"
     Binding { target: I18n; property: "language"; value: root.runtime.lang }
     readonly property var services: ({clock: minuteClock, workspaces: workspaceService, windows: windowService,
-                                      taskbar: taskbarLoader.item,
+                                      taskbar: taskbarLoader.item, tray: trayLoader.item,
                                       audio: audioLoader.item, network: networkService,
                                       notifications: notificationLoader.item,
                                       cpu: cpuLoader.item, memory: memoryLoader.item,
@@ -194,6 +194,13 @@ ShellRoot {
         id: taskbarLoader
         active: root.runtime.modules.tasks !== undefined
         sourceComponent: TaskbarService { grouping: root.runtime.bar.taskbarGrouping ?? "combined" }
+    }
+
+    // Loaded by URL so that nothing registers on D-Bus unless the module is enabled.
+    Loader {
+        id: trayLoader
+        active: root.runtime.modules.tray !== undefined
+        source: Qt.resolvedUrl("core/TrayService.qml")
     }
 
     SystemClock {
