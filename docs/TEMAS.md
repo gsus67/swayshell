@@ -16,7 +16,7 @@ Temas incluidos:
 
 - `retro-terminal` (Retro terminal, predeterminado)
 - `cielo` (tema claro-oscuro de superficies planas con acento azul, interruptores redondeados y tarjetas)
-- `eleven` (Eleven, tema claro de superficies planas con acento azul, interruptores redondeados y tarjetas; activa también el diseño Eleven de Inicio)
+- `eleven` (Eleven, tema claro de superficies planas con acento azul, interruptores redondeados y tarjetas; activa también el diseño Eleven de Inicio, los paneles flotantes, la barra de tareas y el reloj, los mosaicos de Ajustes rápidos, las notificaciones y el calendario; ver [Tema `eleven`](#tema-eleven))
 
 Si el tema configurado en `config.json` no existe, es un enlace simbólico (se
 rechaza con `O_NOFOLLOW`), supera los 64 KiB, tiene un nombre inválido o falla
@@ -340,6 +340,8 @@ Solo con Eleven, el menú de Inicio y los paneles flotan:
 El ajuste **Posición menú** se conserva: `button` deja Inicio junto a la barra,
 centrado como los paneles, y `center` lo pone en el centro de la pantalla.
 
+### Paleta
+
 Paleta del tema (modo claro):
 
 | Clave del tema | Valor | Uso |
@@ -376,7 +378,7 @@ salidas, la entrada, las fuentes de audio, la batería y los avisos de siempre.
 
 Cada mosaico y control aparece solo si el equipo lo tiene: sin adaptador Wi-Fi
 no hay mosaico Wi-Fi, sin salida de audio no hay mosaico de sonido, la luz
-nocturna requiere control gamma y «No molestar» requiere el módulo de
+nocturna requiere control gamma y «No molestar» requiere el servicio de
 notificaciones.
 
 Con el teclado:
@@ -405,7 +407,7 @@ rejilla de iconos y sus menús. Los clics, el teclado y los límites están en
 Solo con Eleven, el panel del reloj se ensancha y muestra sobre el calendario el
 historial de avisos, el interruptor **No molestar** y el botón para borrarlo
 todo. Mientras «No molestar» está activo, el reloj de la barra muestra una
-campana tachada. Sin el módulo de notificaciones, el panel contiene solo el
+campana tachada. Sin el servicio de notificaciones, el panel contiene solo el
 calendario. Los límites y la privacidad del historial están en
 [Notificaciones](NOTIFICACIONES.md#no-molestar-e-historial-tema-eleven).
 
@@ -437,4 +439,6 @@ empaquetados junto a los de tus carpetas de imágenes.
 Un tema controla **colores, formas (`shape`), fuentes, radios, espaciado y
 valores por defecto de estilo/altura/opacidad**. Un tema **no** cambia la
 distribución interna de los paneles, el comportamiento de los módulos ni el
-diseño de la interfaz en QML, y nunca ejecuta código ni scripts.
+diseño de la interfaz en QML, y nunca ejecuta código ni scripts. La excepción
+es el nombre `eleven`, que selecciona presentaciones incluidas en swayshell; el
+JSON del tema sigue sin cambiar la distribución ni ejecutar código.

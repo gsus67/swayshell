@@ -650,6 +650,13 @@ ShellRoot {
         move("wifi", Qt.Key_Left, "wifi");
         move("wifi", Qt.Key_Tab, "bluetooth");
 
+        const toggle = () => {
+            const before = calls.length;
+            tile("wifi").Accessible.toggleAction();
+            return calls.length - before;
+        };
+        require(toggle() === 1, "toggle accesible: " + calls);
+
         const volume = find(panel.item, "volume");
         volume.forceActiveFocus();
         require(press(Qt.Key_Right) === 1 && volume.activeFocus, "el deslizador pierde sus flechas");
@@ -660,6 +667,7 @@ ShellRoot {
         require(wifi.enabled && wifi.activeFocus && wifi.opacity < 1, "mosaico ocupado sin foco");
         require(press(Qt.Key_Return) === 0 && press(Qt.Key_Space) === 0, "mosaico ocupado actúa: " + calls);
         require(wifi.activeFocus, "mosaico ocupado pierde el foco");
+        require(toggle() === 0, "toggle accesible en mosaico ocupado: " + calls);
         network.busy = false;
     }
     function checkScroll() {

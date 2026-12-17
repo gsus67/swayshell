@@ -4,8 +4,8 @@ swayshell es un shell de escritorio modular para Sway en Fedora, antes llamado
 `sway-bar`. Toda la interfaz, desde la barra hasta los paneles desplegables,
 está hecha con Quickshell. Con la barra en la parte superior, cada panel se
 abre debajo del icono que lo activa. Si colocas la barra abajo, el panel se
-abre hacia arriba. Los módulos se pueden activar, desactivar y reordenar en
-vivo.
+abre hacia arriba. Con el tema Eleven, en cambio, los paneles se abren
+centrados. Los módulos se pueden activar, desactivar y reordenar en vivo.
 
 ## Qué incluye
 
@@ -18,6 +18,7 @@ vivo.
 | Ajustes (`settings`) | Módulos y Zona horaria desde el engranaje de la barra. |
 | Controles individuales | Audio (`audio`, con secciones Salida, Entrada y Fuentes por aplicación hasta 150 %), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`), energía (`power`) y pantallas y teclado (`display`, desactivado por defecto). El panel de red muestra el tráfico y la conexión, incluye una pantalla completa de test de velocidad en vivo (latencia sin carga y con carga, rampa de tamaños con P90 y datos del servidor, contactando la red solo al pulsar el botón), permite elegir el DNS y configurar IPv4 en Wi-Fi y Cableado. También permite gestionar y compartir el hotspot por QR. |
 | Monitorización | CPU (`cpu`), memoria (`memory`), GPU (`gpu`) y temperatura de CPU (`temperature`). |
+| Temas | Retro terminal (predeterminado), Cielo y [Eleven](docs/TEMAS.md#tema-eleven), que añade paneles flotantes, mosaicos de Ajustes rápidos, calendario e historial de notificaciones. |
 
 El test del panel de red mide descargas y subidas de 100 kB, 1 MB, 10 MB,
 25 MB y 50 MB. El recuento muestra
@@ -239,7 +240,7 @@ mediante un tema de usuario que hereda de él. [Papirus Folders](https://github.
 - [Diseño y arquitectura de swayshell](docs/DISENO.md)
 - [Integración continua y PR de parche](docs/CI.md)
 - [Política de seguridad, reportes y versiones soportadas](SECURITY.md)
-- [Historial de v0.1.8 a v0.1.14](CHANGELOG.md)
+- [Historial de v0.1.8 a v0.1.80](CHANGELOG.md)
 - [Cómo contribuir y ejecutar comprobaciones](CONTRIBUTING.md)
 - [Arquitectura y flujo de datos](docs/ARQUITECTURA.md)
 - [Modelo de amenazas y límites de los controles](docs/MODELO-AMENAZAS.md)
