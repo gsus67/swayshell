@@ -1059,6 +1059,8 @@ ShellRoot {
         property var writes: []
         property var elevenWrites: []
         function saveElevenLayout(operation) { elevenWrites.push(operation); }
+        property var crystalWrites: []
+        function saveCrystalLayout(operation) { crystalWrites.push(operation); }
         function save(key, value) {
             writes.push(key + ":" + value);
             if (key === "panelMode") Theme.panelMode = value;
@@ -1687,7 +1689,8 @@ ShellRoot {
                 root.require(panel.page === "appearance" && panel.height === menuHeight && panel.width === menuWidth
                     && root.findButton(panel, "menuSearch", "objectName").visible, "Appearance changed menu geometry");
                 root.require(panel.menuEntries.map(entry => entry.label).join(",") ===
-                    "Bar,Panels,Theme,Fonts,Wallpapers,Eleven layout", "Appearance sections are out of order");
+                    "Bar,Panels,Theme,Fonts,Wallpapers,Eleven layout,Crystal layout",
+                    "Appearance sections are out of order");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance-bar"));
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
                     "tasks,taskbar-grouping,style,bgmode,bar-position,menu-position",
@@ -2629,6 +2632,25 @@ ShellRoot {
                 host.press(Qt.Key_Return);
                 root.require(!panel.confirming && appearance.elevenWrites.join(",") === "apply",
                     "Confirm must apply the layout once");
+                root.require(row("crystal-layout") && !row("crystal-layout-undo"),
+                    "Appearance must offer the Crystal layout without undo");
+                panel.activate(row("crystal-layout"));
+                root.require(panel.confirming && !appearance.crystalWrites.length, "Crystal layout must ask first");
+                host.press(Qt.Key_Right);
+                host.press(Qt.Key_Return);
+                root.require(!panel.confirming && appearance.crystalWrites.join(",") === "apply"
+                    && appearance.elevenWrites.join(",") === "apply", "Confirm must apply only Crystal");
+                panel.testConfiguration.data = Object.assign({}, panel.testConfiguration.data,
+                    {crystalLayoutUndo: true});
+                panel.activate(row("crystal-layout-undo"));
+                root.require(!panel.confirming && appearance.crystalWrites.join(",") === "apply,undo",
+                    "Crystal undo must run without confirmation");
+                panel.testConfiguration.data = Object.assign({}, panel.testConfiguration.data,
+                    {elevenLayoutUndo: true});
+                panel.activate(row("crystal-layout"));
+                panel.activate(row("crystal-layout-undo"));
+                root.require(!panel.confirming && appearance.crystalWrites.join(",") === "apply,undo",
+                    "Crystal must wait for the Eleven undo");
                 panel.testConfiguration.data = Object.assign({}, panel.testConfiguration.data,
                     {elevenLayoutUndo: true, themes: ["eleven"]});
                 panel.activate(row("eleven-layout-undo"));

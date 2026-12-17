@@ -8,6 +8,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Disposición Crystal** (**Inicio → Apariencia**, o
+  `swayshellctl crystal-layout apply`): barra arriba sin margen, con Inicio y
+  espacios de trabajo a la izquierda y bandeja, ajustes rápidos y reloj a la
+  derecha. Enciende el dock, los ajustes rápidos y la bandeja, y apaga la barra
+  de tareas. Pide confirmación y se deshace con `crystal-layout undo`. No actúa
+  mientras se pueda deshacer la disposición Eleven. Elegir el tema no cambia la
+  disposición.
+- **Fondo nuevo** `crystalshell-1.png`, abstracto y original.
+
 - **Notificaciones y calendario en `crystalshell`**: el panel del reloj muestra
   el calendario y, debajo, el historial de avisos con **No molestar**, cada uno
   en su tarjeta. «No molestar» silencia también en este tema, con los mismos

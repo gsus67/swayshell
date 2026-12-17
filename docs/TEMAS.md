@@ -498,6 +498,49 @@ Estos colores y los acentos con nombre alcanzan al menos 4,5:1 sobre `base` y
 blanco o negro puro. Un color o un porcentaje de transparencia elegidos a mano y
 el modo `transparent` quedan fuera de esa medida.
 
+### Disposición Crystal
+
+Elegir el tema `crystalshell` no mueve la barra ni enciende el dock. La
+disposición se aplica aparte, con cualquier tema, desde **Inicio → Apariencia →
+Disposición Crystal** (pide confirmación) o desde la terminal:
+
+```bash
+swayshellctl crystal-layout apply
+swayshellctl crystal-layout undo
+```
+
+`apply` cambia solo la barra, el dock y tres módulos:
+
+- barra arriba, sin margen, y fondo automático en modo y color;
+- Inicio y espacios de trabajo a la izquierda;
+- a la derecha los demás módulos, conservando su orden y sus grupos, y al final
+  iconos ocultos (bandeja), ajustes rápidos y reloj. El centro queda vacío y se
+  quita `bar.groups`;
+- **enciende el dock** abajo (`dock.enabled` y `dock.position`), los **ajustes
+  rápidos** (`quicksettings`) y la **bandeja** (`tray`);
+- **apaga la barra de tareas** (`tasks`), porque el dock la sustituye. Si la
+  vuelves a encender, aparece junto a los espacios de trabajo.
+
+No toca el tema, el estilo, la altura, el acento, `dock.autohide` ni la
+posición del menú.
+
+`undo`, o **Deshacer disposición Crystal** (sin confirmación), recupera esas
+claves de la barra, del dock y de los tres módulos tal como estaban antes del
+último `apply` que cambió algo. Los cambios posteriores de tema y de otros
+módulos se conservan. La copia se guarda en
+`~/.local/state/swayshell/crystal-layout.json` y se borra al deshacer.
+
+Mientras exista la copia de la [disposición Eleven](#disposición-eleven),
+`crystal-layout` se niega a aplicar y a deshacer: ejecuta antes
+`swayshellctl eleven-layout undo`. Así las dos se deshacen siempre en orden.
+
+### Fondo `assets/wallpapers/crystalshell-1.png`
+
+Fondo abstracto original de 2560×1440 (degradado con láminas translúcidas),
+dibujado por `scripts/make-crystal-wallpaper.py` y sin metadatos. Elegir el tema
+no lo pone: se elige en **Inicio → Apariencia → Fondos**. Su procedencia está en
+`assets/wallpapers/CREDITS`.
+
 ## Límites
 
 Un tema controla **colores, formas (`shape`), fuentes, radios, espaciado y
