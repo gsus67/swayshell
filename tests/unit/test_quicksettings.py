@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import os
@@ -42,19 +43,22 @@ class QuickSettingsTests(unittest.TestCase):
         for name in ("audio", "network", "battery", "brightness", "bluetooth", "nightlight", "power"):
             self.assertNotIn(name, runtime["modules"])
 
-    @unittest.skipUnless(QS, "quickshell requerido")
-    def test_panel_interaction_visibility_and_shared_lifetime(self):
+    @contextlib.contextmanager
+    def run_panel(self, template, passed, backlight_present=True):
+        """Run a probe against a private copy of the module; yields the fixture directory."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "quick settings"
             root.mkdir()
-            (root.parent / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            for name in ("i18n", "themes"):
+                (root.parent / name).symlink_to(ROOT / name, target_is_directory=True)
             for name in ("core", "ui"):
                 (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             mod = root / "modules/quicksettings"
             shutil.copytree(MODULE, mod)
             (mod / "gamma_probe.py").write_text("raise SystemExit(0)\n")
+            # The path is always redirected; without the fake there is no brightness control.
             backlight = root / "brightnessctl"
-            backlight.write_text(f"""#!{sys.executable}
+            script = f"""#!{sys.executable}
 from pathlib import Path
 import json
 import sys
@@ -66,14 +70,16 @@ if args[-2:-1] == ["set"]:
     path.write_text(json.dumps(args))
 target = int(json.loads(path.read_text())[-1][:-1]) if path.exists() else 42
 print(f"test_backlight,backlight,{{target}},{{target}}%,100")
-""")
-            backlight.chmod(0o700)
+"""
+            if backlight_present:
+                backlight.write_text(script)
+                backlight.chmod(0o700)
             component = mod / "Backlight.qml"
             component.write_text(component.read_text()
                                  .replace('"/usr/bin/brightnessctl"', json.dumps(str(backlight)))
                                  .replace("interval: 10000", "interval: 100"))
             shell = root / "shell.qml"
-            shell.write_text(QML_PANEL.replace("WIDGET_URL", json.dumps((mod / "Widget.qml").as_uri()))
+            shell.write_text(template.replace("WIDGET_URL", json.dumps((mod / "Widget.qml").as_uri()))
                              .replace("PANEL_URL", json.dumps((mod / "Panel.qml").as_uri())))
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
@@ -85,12 +91,25 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
-            self.assertIn("QUICK_SETTINGS_PASSED", output)
+            self.assertIn(passed, output)
             for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign"):
                 self.assertNotIn(error, output)
+            yield root
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_panel_interaction_visibility_and_shared_lifetime(self):
+        with self.run_panel(QML_PANEL, "QUICK_SETTINGS_PASSED") as root:
             self.assertEqual(json.loads((root / "brightness-write.json").read_text()), [
                 "--machine-readable", "--class=backlight", "--device", "test_backlight", "--min-value=1", "set", "1%",
             ])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_eleven_tiles_and_bar_status(self):
+        for minimal in (True, False):
+            with self.subTest(minimal=minimal):
+                template = QML_ELEVEN.replace("MINIMAL", json.dumps(minimal))
+                with self.run_panel(template, "QUICK_SETTINGS_ELEVEN_PASSED", backlight_present=not minimal):
+                    pass
 
     def test_gamma_probe_uses_real_ramps_and_releases_controls(self):
         probe = SimpleNamespace(**runpy.run_path(MODULE / "gamma_probe.py"))
@@ -401,6 +420,409 @@ ShellRoot {
             });
             phase++;
         }
+    }
+}
+'''
+
+
+QML_ELEVEN = r'''
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtTest
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    readonly property bool minimal: MINIMAL
+    property bool hasNetwork: !minimal
+    property bool hasWifi: !minimal
+    property bool hasNightlight: !minimal
+    property bool hasSound: !minimal
+    property bool hasBattery: !minimal
+    property var calls: []
+    property int phase: 0
+    readonly property var services: ({network: network, bluetooth: bluetooth, nightlight: nightlight,
+        audio: audio, battery: battery, power: power})
+
+    function record(call) { calls = calls.concat([call]); }
+    function find(item, name) {
+        if (item.objectName === name)
+            return item;
+        for (const child of item.children) {
+            const match = find(child, name);
+            if (match)
+                return match;
+        }
+        return null;
+    }
+    function require(condition, message) {
+        if (!condition)
+            throw new Error(message + " (fase " + phase + ")");
+    }
+
+    TestCase { id: keys; when: false }
+
+    QtObject {
+        id: network
+        property bool moduleEnabled: true
+        property bool available: root.hasNetwork
+        property bool hasWifi: root.hasWifi
+        property bool wifiEnabled: true
+        property bool busy: false
+        property string error: ""
+        property string icon: "N"
+        property string status: "Casa"
+        function setWifi(value) { wifiEnabled = value; root.record("wifi"); }
+    }
+    QtObject {
+        id: bluetooth
+        property bool available: true
+        property bool powered: false
+        property bool busy: false
+        property string message: ""
+        function setPower() { powered = !powered; root.record("bluetooth"); }
+    }
+    QtObject {
+        id: nightlight
+        property bool available: root.hasNightlight
+        property bool active: false
+        function toggle() { active = !active; root.record("nightlight"); }
+    }
+    QtObject {
+        id: audio
+        readonly property QtObject device: QtObject {
+            property string name: "usb"
+            property string description: "USB"
+            property bool ready: true
+            readonly property QtObject audio: QtObject {
+                property real volume: 0.42
+                property bool muted: false
+            }
+        }
+        readonly property QtObject mic: QtObject {
+            property string name: "usb_mic"
+            property string description: "Mic USB"
+            property bool ready: true
+            readonly property QtObject audio: QtObject {
+                property real volume: 0.55
+                property bool muted: false
+            }
+        }
+        readonly property QtObject appStream: QtObject {
+            property string name: "firefox"
+            property bool ready: true
+            property var properties: ({"application.name": "Firefox"})
+            property var audio: ({volume: 0.8, muted: false})
+        }
+        readonly property var outputs: root.hasSound ? [device] : []
+        readonly property var inputs: root.hasSound ? [mic] : []
+        readonly property var streams: root.hasSound ? [appStream] : []
+        readonly property var sink: root.hasSound ? device : null
+        readonly property var source: root.hasSound ? mic : null
+        property real streamMaxVolume: 1.5
+        readonly property bool sinkReady: root.hasSound
+        readonly property bool sourceReady: root.hasSound
+        property int percentage: 42
+        property int inputPercentage: 55
+        property string icon: "V"
+        property string inputIcon: "M"
+        function setVolume(node, value) { root.record("volume:" + node.name); }
+        function toggleMute(node) { node.audio.muted = !node.audio.muted; root.record("mute:" + node.name); }
+        function select(node, input) {}
+        function nodeLabel(node) { return node.description; }
+        function streamLabel(node) { return node.name; }
+        function streamIcon(node) { return ""; }
+    }
+    QtObject {
+        id: battery
+        property bool available: root.hasBattery
+        property int percent: 72
+        property var entries: [{charging: true, status: "Charging"}]
+    }
+    QtObject {
+        id: power
+        function can(action) { return true; }
+    }
+
+    Window {
+        id: window
+        visible: true
+        width: 390
+        height: 700
+        Loader {
+            id: panel
+            width: 390
+            height: 440
+        }
+        Loader {
+            id: bar
+            y: 450
+            Component.onCompleted: setSource(WIDGET_URL, {settings: {}, screen: null, services: root.services})
+        }
+        BarModule {
+            id: reference
+            y: 600
+            settings: ({}); screen: null; services: ({})
+            icon: Icons.glyph("active")
+        }
+    }
+
+    function tile(name) { return find(panel.item, "eleven-" + name); }
+    function shownTiles() {
+        return ["wifi", "bluetooth", "nightlight", "sound", "microphone"].filter(name => tile(name).visible);
+    }
+    function top(item) { return item.mapToItem(panel.item, 0, 0).y; }
+    function statusIcons() {
+        return ["statusNetwork", "statusVolume", "statusBattery"].map(name => find(bar.item, name))
+            .filter(icon => icon && icon.visible);
+    }
+    function requireStrip(count, vertical) {
+        const widget = bar.item;
+        const icons = statusIcons();
+        const label = count + (vertical ? " vertical" : " horizontal");
+        require(widget.showsStatus && icons.length === count, "iconos en la barra: " + label);
+        require(Qt.colorEqual(widget.contentColor, Theme.clear), "icono genérico visible: " + label);
+        const strip = icons[0].parent;
+        for (let i = 1; i < icons.length; i++) {
+            const before = icons[i - 1];
+            require(vertical ? icons[i].x === before.x && icons[i].y > before.y
+                : icons[i].y === before.y && icons[i].x > before.x, "orientación: " + label);
+        }
+        if (vertical) {
+            require(widget.implicitHeight === strip.height + 2 * Theme.barPadding, "alto: " + label);
+            require(strip.width === icons[0].width, "columnas vacías: " + label);
+        } else {
+            require(widget.implicitWidth === Math.max(44, strip.width + 2 * Theme.barPadding), "ancho: " + label);
+            require(widget.implicitHeight === Theme.controlHeight, "alto: " + label);
+            const last = icons[icons.length - 1];
+            require(strip.width === last.x + last.width, "columnas vacías: " + label);
+        }
+    }
+    function requireClassic() {
+        require(find(panel.item, "bluetooth").visible, "interruptor clásico oculto");
+        require(!find(panel.item, "elevenTiles").visible, "rejilla visible en tema clásico");
+        require(!bar.item.showsStatus && statusIcons().length === 0, "tira en tema clásico");
+        require(bar.item.implicitWidth === reference.implicitWidth, "ancho clásico del botón");
+        require(bar.item.implicitHeight === reference.implicitHeight, "alto clásico del botón");
+        require(bar.item.tooltip === I18n.t("module.quicksettings.name"), "descripción clásica");
+    }
+
+    function press(key) {
+        const before = calls.length;
+        keys.keyClick(key);
+        return calls.length - before;
+    }
+    function checkKeyboard() {
+        for (const name of shownTiles()) {
+            const item = tile(name);
+            item.forceActiveFocus();
+            for (const key of [Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter]) {
+                // Switching the night light off starts a new gamma probe: the tile is busy meanwhile.
+                for (let tries = 0; tries < 60 && !item.interactive; tries++)
+                    keys.wait(50);
+                require(press(key) === 1, "tecla " + key + " en " + name + ": " + calls);
+                require(item.activeFocus, "foco perdido en " + name);
+            }
+        }
+        const move = (from, key, to) => {
+            tile(from).forceActiveFocus();
+            keys.keyClick(key);
+            require(tile(to).activeFocus, "flecha " + key + " desde " + from + " hacia " + to);
+        };
+        move("wifi", Qt.Key_Right, "bluetooth");
+        move("bluetooth", Qt.Key_Left, "wifi");
+        move("nightlight", Qt.Key_Right, "sound");
+        move("bluetooth", Qt.Key_Down, "microphone");
+        move("microphone", Qt.Key_Up, "bluetooth");
+        move("nightlight", Qt.Key_Down, "microphone");
+        move("sound", Qt.Key_Down, "sound");
+        move("wifi", Qt.Key_Up, "wifi");
+        move("wifi", Qt.Key_Left, "wifi");
+        move("wifi", Qt.Key_Tab, "bluetooth");
+
+        const volume = find(panel.item, "volume");
+        volume.forceActiveFocus();
+        require(press(Qt.Key_Right) === 1 && volume.activeFocus, "el deslizador pierde sus flechas");
+
+        network.busy = true;
+        const wifi = tile("wifi");
+        wifi.forceActiveFocus();
+        require(wifi.enabled && wifi.activeFocus && wifi.opacity < 1, "mosaico ocupado sin foco");
+        require(press(Qt.Key_Return) === 0 && press(Qt.Key_Space) === 0, "mosaico ocupado actúa: " + calls);
+        require(wifi.activeFocus, "mosaico ocupado pierde el foco");
+        network.busy = false;
+    }
+    function checkScroll() {
+        let view = find(panel.item, "elevenTiles");
+        while (view.contentY === undefined)
+            view = view.parent;
+        const low = find(panel.item, "streamVolume");
+        low.forceActiveFocus();
+        const y = low.mapToItem(view, 0, 0).y;
+        require(view.contentY > 0 && y >= 0 && y + low.height <= view.height + 1, "no desplaza al foco: " + y);
+        tile("wifi").forceActiveFocus();
+        require(view.contentY === 0, "no vuelve arriba: " + view.contentY);
+    }
+
+    Timer {
+        interval: 50
+        running: true
+        repeat: true
+        property int ticks: 0
+        property var unloading: null
+        onTriggered: {
+            if (++ticks > 160) {
+                console.error("Tiempo agotado en fase " + root.phase);
+                Qt.exit(2);
+                return;
+            }
+            // keys.* spins the event loop: stop so this handler is not re-entered midway.
+            running = false;
+            try {
+                // Exit only once the singleton has let go of the mocks: engine teardown would
+                // otherwise re-evaluate its bindings against half-destroyed objects.
+                if (unloading) {
+                    if (!unloading.running) {
+                        console.log("QUICK_SETTINGS_ELEVEN_PASSED");
+                        Qt.exit(0);
+                        return;
+                    }
+                } else if (root.minimal ? root.verifyMinimal() : root.verifyFull()) {
+                    unloading = bar.item.quickSettings;
+                    panel.active = false;
+                    bar.active = false;
+                }
+            } catch (error) {
+                console.error(error);
+                Qt.exit(1);
+                return;
+            }
+            running = true;
+        }
+    }
+
+    function ready() {
+        const settings = bar.item?.quickSettings;
+        if (!settings?.brightness || settings.widgets !== 1)
+            return false;
+        if (!minimal && (!settings.brightness.available || !settings.nightlightReady || settings.probingGamma))
+            return false;
+        panel.setSource(PANEL_URL, {settings: {}, screen: null, services: root.services});
+        return true;
+    }
+
+    function verifyMinimal() {
+        if (phase === 0) {
+            if (ready())
+                phase++;
+        } else if (phase === 1) {
+            requireClassic();
+            Theme.themeName = "eleven";
+            phase++;
+        } else if (phase === 2) {
+            require(!bar.item.quickSettings.brightness.available, "brillo sin brightnessctl");
+            require(find(panel.item, "elevenTiles").visible, "rejilla oculta");
+            require(!find(panel.item, "bluetooth").visible, "interruptor clásico en Eleven");
+            require(JSON.stringify(shownTiles()) === '["bluetooth"]', "mosaicos: " + shownTiles());
+            require(!bar.item.showsStatus && statusIcons().length === 0, "tira sin estados");
+            require(Qt.colorEqual(bar.item.contentColor, Theme.barForeground), "falta el icono genérico");
+            require(bar.item.implicitWidth === reference.implicitWidth, "ancho del icono genérico");
+            require(bar.item.tooltip === I18n.t("module.quicksettings.name"), "descripción genérica");
+            hasNetwork = true;
+            phase++;
+        } else if (phase === 3) {
+            require(!tile("wifi").visible, "mosaico Wi-Fi sin adaptador");
+            requireStrip(1, false);
+            require(statusIcons()[0].objectName === "statusNetwork" && statusIcons()[0].text === "N",
+                "icono de red por cable");
+            Theme.themeName = "retro-terminal";
+            phase++;
+        } else if (phase === 4) {
+            requireClassic();
+            return true;
+        }
+        return false;
+    }
+
+    function verifyFull() {
+        if (phase === 0) {
+            if (ready())
+                phase++;
+        } else if (phase === 1) {
+            requireClassic();
+            Theme.themeName = "eleven";
+            phase++;
+        } else if (phase === 2) {
+            const grid = find(panel.item, "elevenTiles");
+            require(grid.visible && shownTiles().length === 5, "mosaicos: " + shownTiles());
+            for (const name of ["wifi", "bluetooth", "nightlight"])
+                require(!find(panel.item, name).visible, "interruptor clásico en Eleven: " + name);
+            const [wifi, bt, night, sound, mic] = shownTiles().map(tile);
+            require(wifi.y === bt.y && bt.y === night.y && sound.y === mic.y && sound.y > wifi.y, "filas");
+            require(wifi.x < bt.x && bt.x < night.x && sound.x === wifi.x && mic.x === bt.x, "columnas");
+            require(night.x + night.width <= grid.width && wifi.height >= 72, "tamaño de los mosaicos");
+            for (const name of ["volume", "volumeMute", "brightness", "output", "inputVolume", "inputMute",
+                                "input", "stream", "streamMute", "streamVolume", "battery"])
+                require(find(panel.item, name).visible, "control oculto: " + name);
+            require(top(find(panel.item, "volume")) >= top(grid) + grid.height, "volumen sobre la rejilla");
+            require(top(find(panel.item, "brightness")) > top(find(panel.item, "volume")), "orden de deslizadores");
+            for (const name of ["output", "inputVolume", "stream", "battery"])
+                require(top(find(panel.item, name)) > top(find(panel.item, "brightness")),
+                    "sección sobre los deslizadores: " + name);
+
+            require(wifi.active && wifi.status === I18n.t("common.on"), "estado Wi-Fi");
+            require(!bt.active && bt.status === I18n.t("common.off"), "estado Bluetooth");
+            require(sound.active && sound.status === "42%", "estado del sonido");
+            require(mic.active && mic.status === I18n.t("common.on"), "estado del micrófono");
+            sound.clicked();
+            mic.clicked();
+            require(!sound.active && sound.status === I18n.t("quicksettings.muted"), "sonido silenciado");
+            require(!mic.active && mic.status === I18n.t("quicksettings.muted"), "micrófono silenciado");
+            require(bar.item.tooltip.includes(I18n.t("quicksettings.muted")), "descripción sin silencio");
+            sound.clicked();
+            mic.clicked();
+
+            requireStrip(3, false);
+            for (const part of ["Casa", "42%", I18n.t("quicksettings.battery", {value: "72%"})])
+                require(bar.item.tooltip.includes(part), "descripción: " + bar.item.tooltip);
+            require(Qt.colorEqual(statusIcons()[2].color, Theme.barForeground), "batería normal");
+            checkKeyboard();
+            checkScroll();
+            battery.percent = 10;
+            battery.entries = [{charging: false, status: "Discharging"}];
+            phase++;
+        } else if (phase === 3) {
+            require(Qt.colorEqual(statusIcons()[2].color, Theme.critical), "batería crítica");
+            bar.item.vertical = true;
+            phase++;
+        } else if (phase === 4) {
+            requireStrip(3, true);
+            hasBattery = false;
+            phase++;
+        } else if (phase === 5) {
+            requireStrip(2, true);
+            bar.item.vertical = false;
+            phase++;
+        } else if (phase === 6) {
+            requireStrip(2, false);
+            hasSound = false;
+            phase++;
+        } else if (phase === 7) {
+            requireStrip(1, false);
+            require(!tile("sound").visible && !tile("microphone").visible, "mosaicos de audio sin audio");
+            bar.item.vertical = true;
+            phase++;
+        } else if (phase === 8) {
+            requireStrip(1, true);
+            bar.item.vertical = false;
+            Theme.themeName = "retro-terminal";
+            phase++;
+        } else if (phase === 9) {
+            requireClassic();
+            return true;
+        }
+        return false;
     }
 }
 '''

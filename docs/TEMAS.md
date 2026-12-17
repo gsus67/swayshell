@@ -361,6 +361,33 @@ Paleta del tema (modo claro):
 - Todos los colores de texto del tema superan el contraste 4,5:1 sobre `base`
   y `surface` (ver `tests/unit/test_theme.py`).
 
+### Ajustes rápidos
+
+Solo con Eleven, el panel de Ajustes rápidos cambia sus interruptores por
+mosaicos en tres columnas: **Wi-Fi**, **Bluetooth**, **Luz nocturna**,
+**Sonido** (silencia la salida y muestra el volumen) y **Micrófono** (lo
+silencia). Debajo quedan los deslizadores de volumen y brillo y, a
+continuación, las salidas, la entrada, las fuentes de audio, la batería y los
+avisos de siempre.
+
+Cada mosaico y control aparece solo si el equipo lo tiene: sin adaptador Wi-Fi
+no hay mosaico Wi-Fi, sin salida de audio no hay mosaico de sonido, y la luz
+nocturna requiere control gamma.
+
+Con el teclado:
+
+- **Tab** recorre los controles y el panel se desplaza hasta el enfocado;
+- las **flechas** se mueven entre mosaicos (en los deslizadores siguen
+  cambiando el valor);
+- **Espacio** o **Intro** accionan el mosaico;
+- **Escape** cierra el panel.
+
+El botón de la barra reúne los iconos de red, volumen y batería disponibles; la
+batería baja sin cargador se marca en rojo. Si no hay ninguno de los tres,
+muestra el icono genérico. Los módulos `network`, `audio` y `battery` siguen
+activos: si prefieres un solo botón, desactívalos con
+`swayshellctl disable <módulo>`.
+
 ### Fondo `assets/wallpapers/eleven-horizon.png`
 
 El esquema de un tema no incluye fondos, así que el fondo del tema Eleven
