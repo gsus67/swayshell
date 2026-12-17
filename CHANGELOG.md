@@ -30,6 +30,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   de la barra, con sombra y borde neutro, se abren junto al control que los
   llama y, si caben, dejan 8 px con los bordes de la pantalla.
 
+- **Máquina virtual de Windows (solo paquetes)**: fila en Inicio → Instalar →
+  Compatibilidad que instala Podman, FreeRDP y `xdg-utils` desde los
+  repositorios oficiales de Fedora o Arch, tras confirmar en un terminal
+  flotante. Si ya están disponibles, lo indica y no pide `sudo`. Quitar →
+  Compatibilidad desinstala solo FreeRDP. Todavía no crea la máquina.
+
 ## v0.1.80
 
 - **Tema Eleven completo**: barra, Inicio, calendario, notificaciones con No
