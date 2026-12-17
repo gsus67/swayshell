@@ -34,7 +34,7 @@ import windows_vm
 from webicons import CACHE_EXTENSIONS, bundled_icons, favicon, resolve_icons
 from swayshell import shell_update, vpn
 from swayshell.config import configured_language, identifier, load_json, xdg_dir
-from swayshell.i18n import confirm, t, using_language
+from swayshell.i18n import confirm, current_language, t, using_language
 from swayshell.manifest import MODULE_SOURCE_FILE, discover, plain_text
 from swayshell.system_information import show_system_information
 from swayshell.task_manager import palette_from_argument, run_btop
@@ -198,7 +198,7 @@ GAMING_ACTIONS = ("steam", "lutris", "battlenet", "run-exe", "proton-ge", "corsa
 FLOATING_GAMES = {"run-exe", "corsair-hub", *CLOUD_GAMES, *GAMING_FLATHUB_APPS}
 EXE_HANDLER_ACTIONS = {"register-run-exe", "unregister-run-exe"}
 EXE_COMPONENTS = {"umu", "exe-desktop"}
-FLOATING_TOOLS = {*TOOL_FLATPAKS, *("remove-" + name for name in TOOL_FLATPAKS)}
+FLOATING_TOOLS = {*TOOL_FLATPAKS, *("remove-" + name for name in TOOL_FLATPAKS), *windows_vm.ACTIONS}
 GAMING_WEB_APPS = {"corsair-hub": CORSAIR_URL, **CLOUD_GAMES}
 GAMING_REMOVABLE = (GAMING_PACKAGES.keys() | GAMING_FLATPAKS.keys() | GAMING_FLATHUB_APPS.keys()
                     | GAMING_WEB_APPS.keys()) - {"proton-ge"}
@@ -328,6 +328,8 @@ ACTIONS = {
     "remove-umu-launcher": "startmenu.game_umu_launcher",
     "remove-wine": "startmenu.remove_wine",
     "remove-windows-vm": "startmenu.remove_windows_vm",
+    windows_vm.INSTALL_ACTION: "startmenu.windows_vm",
+    windows_vm.STOP_ACTION: "startmenu.stop_windows_vm",
     "mount-at-boot": "startmenu.disks_enable",
     "unmount-at-boot": "startmenu.disks_disable",
     "repair-icons": "startmenu.disks_icons",
@@ -2679,6 +2681,10 @@ def execute(action, value):
         return execute_ssh_server(value)
     if action in disks.ACTIONS or action == disks.REPAIR_ICONS:
         return disks.run(action, value, os.getuid(), os.getgid())
+    if action in windows_vm.ACTIONS:
+        if value:
+            return 2
+        return windows_vm.run(action, ensure=lambda: ensure_component("windows-vm"), language=current_language())
     if action in {"install-component", "install-default", "remove-modules", "remove-gaming", "add-flathub", "task-manager",
                   *FLOATING_TOOLS, *FLOATING_REMOVALS, *EXE_HANDLER_ACTIONS,
                   *PACKAGE_ACTIONS, *CATALOG_ACTIONS, *GAMING_ACTIONS}:

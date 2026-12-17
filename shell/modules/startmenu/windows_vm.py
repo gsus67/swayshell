@@ -1,16 +1,18 @@
 """Máquina virtual de Windows con Podman sin root (dockurr/windows).
 
-Este módulo solo construye argv y lee archivos; nada privilegiado. reason() y
-read_state() no ejecutan Podman: se llaman desde swayshell.service, donde
-NoNewPrivileges impide newuidmap y ProtectSystem=strict deja el almacén de
-Podman en solo lectura. Todo se publica en 127.0.0.1 y la contraseña vive en
-un secreto de Podman, nunca en un argv ni en el archivo de estado.
+Nada de este módulo es privilegiado. reason() y read_state() no ejecutan Podman:
+se llaman desde swayshell.service, donde NoNewPrivileges impide newuidmap y
+ProtectSystem=strict deja el almacén de Podman en solo lectura. run() sí lo
+ejecuta y solo se llama desde el terminal flotante. Todo se publica en 127.0.0.1
+y la contraseña vive en un secreto de Podman, nunca en un argv ni en el archivo
+de estado.
 """
 
 from pathlib import Path
 import json
 import os
 import platform
+import secrets
 import shutil
 import socket
 import stat
@@ -19,8 +21,12 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 from swayshell.config import atomic_json, xdg_dir
+from swayshell.i18n import confirm, t
 
 PODMAN = "/usr/bin/podman"
+INSTALL_ACTION = "windows-vm"
+STOP_ACTION = "stop-windows-vm"
+ACTIONS = (INSTALL_ACTION, STOP_ACTION)
 # Arch añade el sufijo 3 a los clientes de FreeRDP; Fedora no.
 RDP_CLIENTS = ("/usr/bin/sdl-freerdp3", "/usr/bin/xfreerdp3",
                "/usr/bin/sdl-freerdp", "/usr/bin/xfreerdp")
@@ -42,6 +48,7 @@ USERNAME = "swayshell"
 WEB_PORT = 18006
 RDP_PORT = 13389
 PORTS = (WEB_PORT, RDP_PORT)
+VIEWER_URL = f"http://127.0.0.1:{WEB_PORT}/"
 PUBLISH = (f"127.0.0.1:{WEB_PORT}:8006/tcp", f"127.0.0.1:{RDP_PORT}:3389/tcp")
 # Margen para que Windows se apague antes de que Podman mate el contenedor.
 STOP_SECONDS = "120"
@@ -55,7 +62,8 @@ ENVIRONMENT = {
     "USERNAME": USERNAME,
 }
 LANGUAGES = {"es": "Spanish", "en": "English"}
-RESOURCES = {"RAM_SIZE": f"{RAM_GIB}G", "CPU_CORES": "2", "DISK_SIZE": "64G"}
+DISK_GIB = 64  # Disco disperso: solo ocupa lo que Windows escribe.
+RESOURCES = {"RAM_SIZE": f"{RAM_GIB}G", "CPU_CORES": "2", "DISK_SIZE": f"{DISK_GIB}G"}
 
 GIB = 1024 ** 3
 MIN_RAM_GIB = 6  # La memoria de la VM más un margen para el equipo anfitrión.
@@ -65,6 +73,17 @@ STATE_LIMIT = 65536
 # TPKT + petición de conexión X.224 + negociación RDP (TLS o CredSSP).
 CONNECTION_REQUEST = bytes.fromhex("030000130ee000000000000100080003000000")
 TPKT_VERSION = b"\x03\x00"
+
+
+def _scoped(argv):
+    """Ejecuta la orden en un «scope» propio de systemd.
+
+    El terminal flotante es un servicio transitorio y al cerrarlo systemd mata
+    todo su cgroup, incluidos conmon y el contenedor que Podman deje en él.
+    """
+    from disk_actions import SYSTEMD_RUN
+
+    return [SYSTEMD_RUN, "--user", "--scope", "--collect", "--quiet", "--", *argv]
 
 
 def pull_argv():
@@ -80,11 +99,11 @@ def run_argv(language):
     argv += ["--volume", f"{VOLUME}:/storage", "--secret", f"{SECRET},type=env,target=PASSWORD"]
     for key, value in environment.items():
         argv += ["--env", f"{key}={value}"]
-    return argv + ["--stop-timeout", STOP_SECONDS, IMAGE]
+    return _scoped(argv + ["--stop-timeout", STOP_SECONDS, IMAGE])
 
 
 def start_argv():
-    return [PODMAN, "start", NAME]
+    return _scoped([PODMAN, "start", NAME])
 
 
 def stop_argv():
@@ -110,6 +129,24 @@ def secret_create_argv():
 
 def secret_rm_argv():
     return [PODMAN, "secret", "rm", SECRET]
+
+
+def secret_show_argv():
+    return [PODMAN, "secret", "inspect", "--showsecret", "--format", "{{.SecretData}}", SECRET]
+
+
+def image_exists_argv():
+    return [PODMAN, "image", "exists", IMAGE]
+
+
+def viewer_argv(environment):
+    # Se importa aquí: solo lo necesita el terminal, no quien consulta reason().
+    from disk_actions import SESSION_VARIABLES, SYSTEMD_RUN, XDG_OPEN
+
+    session = [f"--setenv={key}={environment[key]}" for key in SESSION_VARIABLES if environment.get(key)]
+    # Unidad propia que dura lo que dure el navegador: cerrar el terminal no lo cierra.
+    return [SYSTEMD_RUN, "--user", "--collect", "--expand-environment=no", "-p", "Type=exec",
+            "-p", "ExitType=cgroup", *session, "--", XDG_OPEN, VIEWER_URL]
 
 
 def reason(machine=None, kvm=KVM):
@@ -199,9 +236,13 @@ def read_state(path=None):
     return data if isinstance(data, dict) else {}
 
 
-def write_state(path=None):
+def write_state(path=None, *, complete=False):
+    """complete: la instalación terminó y la contraseña ya se mostró."""
     # atomic_json crea el temporal con modo 0600 y reemplaza de forma atómica.
-    atomic_json(path or state_path(), {"version": 1, "image": IMAGE})
+    data = {"version": 1, "image": IMAGE}
+    if complete:
+        data["complete"] = True
+    atomic_json(path or state_path(), data)
 
 
 def owned(kind="container", *, runner=None):
@@ -255,3 +296,121 @@ def rdp_ready(*, port=RDP_PORT, timeout=3):
     except OSError:
         return False
     return answer == TPKT_VERSION
+
+
+def _objects(runner):
+    """Qué existe ya, o None (con el motivo en pantalla) si no se puede continuar."""
+    found = {}
+    for kind, name in (("container", NAME), ("volume", VOLUME), ("secret", SECRET)):
+        found[kind] = owned(kind, runner=runner)
+        if found[kind] is None:
+            print(t("startmenu.windows_vm_podman_failed"))
+            return None
+        if found[kind] is False:
+            print(t("startmenu.windows_vm_foreign", name=name))
+            return None
+    return found
+
+
+def _step(runner, argv, **options):
+    code = runner(argv, check=False, **options).returncode
+    if code:
+        print(t("startmenu.windows_vm_failed"))
+    return code
+
+
+def _show_password(runner):
+    result = runner(secret_show_argv(), check=False, capture_output=True, text=True, timeout=30)
+    password = result.stdout.rstrip("\n") if not result.returncode else ""
+    if not password:
+        print(t("startmenu.windows_vm_password_unavailable"))
+        return result.returncode or 1
+    print(t("startmenu.windows_vm_credentials", user=USERNAME, password=password))
+    return 0
+
+
+def _open_viewer(runner):
+    # La dirección se muestra siempre, por si no se puede abrir el navegador.
+    print(t("startmenu.windows_vm_viewer", url=VIEWER_URL))
+    try:
+        runner(viewer_argv(os.environ), check=False, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def install(*, ensure, language, runner=None):
+    """Crea o continúa la instalación. Devuelve None si se cancela.
+
+    ensure instala los paquetes que falten. Cada paso comprueba antes lo que ya
+    existe, así que repetir la acción retoma una instalación cortada.
+    """
+    runner = runner or subprocess.run
+    if key := reason():
+        print(t(key))
+        return 1
+    if (result := ensure()) != 0:
+        return result
+    if (found := _objects(runner)) is None:
+        return 1
+    if found["container"] == ABSENT:
+        blockers, warnings = preflight()
+        for key, params in blockers + warnings:
+            print(t(key, **params))
+        if blockers:
+            return 1
+        print(t("startmenu.windows_vm_summary", image=IMAGE, ram=RAM_GIB, disk=DISK_GIB))
+        if not confirm("startmenu.windows_vm_confirm"):
+            return None
+        # Otra terminal pudo crear algo mientras se esperaba la respuesta.
+        if _objects(runner) != found:
+            print(t("startmenu.maintenance_unavailable"))
+            return 1
+        # El estado va primero: si algo falla después, queda constancia para quitarlo.
+        write_state()
+        if found["secret"] == ABSENT and (code := _step(
+                runner, secret_create_argv(), input=secrets.token_urlsafe(18), text=True)):
+            return code
+        if found["volume"] == ABSENT and (code := _step(runner, volume_create_argv())):
+            return code
+        if runner(image_exists_argv(), check=False).returncode and (code := _step(runner, pull_argv())):
+            return code
+        if code := _step(runner, run_argv(language)):
+            return code
+    else:
+        if read_state() is None:
+            write_state()
+        if code := _step(runner, start_argv()):
+            return code
+    if not (read_state() or {}).get("complete"):
+        if code := _show_password(runner):
+            return code
+        write_state(complete=True)
+    _open_viewer(runner)
+    return 0
+
+
+def stop(*, runner=None):
+    runner = runner or subprocess.run
+    found = owned(runner=runner)
+    if found is None:
+        print(t("startmenu.windows_vm_podman_failed"))
+        return 1
+    if found is False:
+        print(t("startmenu.windows_vm_foreign", name=NAME))
+        return 1
+    if found == ABSENT:
+        print(t("startmenu.windows_vm_not_created"))
+        return 0
+    print(t("startmenu.windows_vm_stopping"))
+    if code := _step(runner, stop_argv()):
+        return code
+    print(t("startmenu.windows_vm_stopped"))
+    return 0
+
+
+def run(action, *, ensure, language, runner=None):
+    if action == INSTALL_ACTION:
+        return install(ensure=ensure, language=language, runner=runner)
+    if action == STOP_ACTION:
+        return stop(runner=runner)
+    return 2

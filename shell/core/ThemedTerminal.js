@@ -32,6 +32,8 @@ const maintenanceTitles = {
     "remove-user-packages": ["startmenu.remove", "startmenu.user_packages"],
     "remove-web-apps": ["startmenu.remove", "startmenu.web_apps"],
     "remove-windows-vm": ["startmenu.remove", "startmenu.remove_windows_vm"],
+    "windows-vm": ["startmenu.install", "startmenu.windows_vm"],
+    "stop-windows-vm": ["startmenu.stop_windows_vm"],
     "remove-wine": ["startmenu.remove", "startmenu.remove_wine"],
     "add-flathub": ["startmenu.add_flathub"],
     "mount-at-boot": ["startmenu.disks", "startmenu.disks_enable"],

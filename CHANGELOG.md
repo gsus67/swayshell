@@ -28,6 +28,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   plana de 30 px. Si no defines `bar.height`, la barra pasa de 26 a
   30 px; no cambia de posición ni se mueven sus módulos.
 
+- **Máquina virtual de Windows (crear y detener, todavía sin fila en Inicio)**:
+  acciones en terminal flotante que comprueban el equipo, piden confirmación
+  antes de descargar, muestran una vez el usuario y la contraseña y abren el
+  visor local. Repetir la acción continúa una instalación cortada; detener da
+  120 s a Windows para apagarse. La máquina arranca en un «scope» propio de
+  systemd, así que sigue encendida al cerrar el terminal.
+
 - **Máquina virtual de Windows (base, todavía sin interfaz)**: módulo con los
   comandos de Podman sin root, puertos solo en `127.0.0.1`, comprobaciones de
   KVM, memoria, disco y puertos, y verificación de la etiqueta propia antes de
