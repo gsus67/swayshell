@@ -21,6 +21,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 from swayshell.config import atomic_json, xdg_dir
 
 PODMAN = "/usr/bin/podman"
+# Arch añade el sufijo 3 a los clientes de FreeRDP; Fedora no.
+RDP_CLIENTS = ("/usr/bin/sdl-freerdp3", "/usr/bin/xfreerdp3",
+               "/usr/bin/sdl-freerdp", "/usr/bin/xfreerdp")
 KVM = Path("/dev/kvm")
 MEMINFO = Path("/proc/meminfo")
 
