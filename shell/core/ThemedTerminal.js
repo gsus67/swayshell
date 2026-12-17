@@ -35,6 +35,7 @@ const maintenanceTitles = {
     "windows-vm": ["startmenu.install", "startmenu.windows_vm"],
     "stop-windows-vm": ["startmenu.stop_windows_vm"],
     "open-windows-vm": ["startmenu.open_windows_vm"],
+    "repair-windows-vm": ["startmenu.repair_windows_vm"],
     "remove-wine": ["startmenu.remove", "startmenu.remove_wine"],
     "add-flathub": ["startmenu.add_flathub"],
     "mount-at-boot": ["startmenu.disks", "startmenu.disks_enable"],

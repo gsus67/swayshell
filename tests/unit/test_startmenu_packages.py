@@ -1887,7 +1887,8 @@ class PackageMenuTests(unittest.TestCase):
             "localsend_removal": lambda _scope: None,
             "tool_removal": lambda *_args: None,
             "removable_modules": lambda _directory: {},
-        }), patch.object(self.functions["exe_thumbnail"], "registered", return_value=False):
+        }), patch.object(self.functions["exe_thumbnail"], "registered", return_value=False), \
+                patch.object(self.functions["windows_vm"], "read_state", return_value=None):
             inventory = self.helper["removal_inventory"]()
         self.assertEqual(inventory["messaging"], ["telegram"])
         self.assertEqual(inventory["gaming"], ["heroic"])

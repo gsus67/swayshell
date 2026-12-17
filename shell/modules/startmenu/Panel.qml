@@ -295,7 +295,7 @@ FocusScope {
                 item("remove-umu-launcher", "startmenu.game_umu_launcher", "umu-launcher", "umu-launcher")
             ] : []),
             ...(removals.windows_vm ? [
-                item("remove-windows-vm", "startmenu.remove_windows_vm", "package", "Windows VM FreeRDP")
+                item("remove-windows-vm", "startmenu.remove_windows_vm", "package", "Windows VM Podman")
             ] : [])
         ]),
         "remove-ai": removalEntries([...(removals.ai ?? []).map(aiEntry), ...aiManualRemovals()]),
