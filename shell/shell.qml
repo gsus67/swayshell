@@ -35,8 +35,28 @@ ShellRoot {
                                       power: powerLoader.item, appearance: appearanceWriter, settingsWriter: settingsWriter,
                                       firewall: firewallWindow, lock: sessionLockScreen, packages: packageWindow,
                                       exeSaves: exeSavesWindow,
-                                      openModule: (moduleId, output) => root.openModule(moduleId, output)})
+                                      openModule: (moduleId, output) => root.openModule(moduleId, output),
+                                      openTaskManager: () => root.openTaskManager(),
+                                      startMenuEnabled: root.runtime.modules.startmenu !== undefined,
+                                      openStartPage: (page, output) => root.openStartPage(page, output)})
     signal panelRequested(string moduleId, string output)
+
+    // Both run later: they close or replace the panel that is asking.
+    function openTaskManager() {
+        Qt.callLater(() => {
+            panelHost.close();
+            sessionMaintenance.openTaskManager();
+        });
+    }
+
+    function openStartPage(page, output) {
+        if (root.runtime.modules.startmenu === undefined) return;
+        Qt.callLater(() => {
+            root.panelRequested("startmenu", output);
+            if (panelHost.entry?.id === "startmenu" && panelHost.panelItem)
+                panelHost.panelItem.setPage(page);
+        });
+    }
 
     function openModule(moduleId, output) {
         if (root.runtime.modules[moduleId] === undefined) return false;
@@ -140,6 +160,7 @@ ShellRoot {
     Loader {
         id: powerLoader
         active: root.runtime.modules.power !== undefined || root.runtime.modules.startmenu !== undefined
+            || root.runtime.modules.systemmenu !== undefined
         sourceComponent: PowerService {
             lockScreen: sessionLockScreen
         }

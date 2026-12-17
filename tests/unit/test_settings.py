@@ -69,7 +69,7 @@ class SettingsTests(unittest.TestCase):
         code, output = self.run_cli("list", "--settings")
         self.assertEqual(code, 0, self.err.getvalue())
         layout = json.loads(output)["barLayout"]
-        self.assertEqual(layout["left"], [["startmenu", "workspaces"], ["tasks"]])
+        self.assertEqual(layout["left"], [["startmenu", "workspaces"], ["systemmenu"], ["tasks"]])
         self.assertEqual(layout["center"], [["clock"]])
 
     def bar_layout(self):
@@ -86,7 +86,7 @@ class SettingsTests(unittest.TestCase):
         state = self.root / "state/swayshell/resolved.json"
         initial_runtime = json.loads(state.read_text())["layout"]
         after = json.loads(json.dumps(before))
-        after["left"] = [["startmenu"], ["tasks"]]
+        after["left"] = [["startmenu"], ["systemmenu"], ["tasks"]]
         after["center"] = [["brightness"], ["nightlight"], ["clock", "workspaces"]]
 
         self.assertEqual(self.save_bar_layout(before, after), 0, self.err.getvalue())
@@ -142,7 +142,7 @@ class SettingsTests(unittest.TestCase):
             "background": {"mode": "auto", "color": "auto"}})
         after = self.bar_layout()
         self.assertEqual(after, self.islands(
-            left="cpu memory gpu temperature workspaces", center="startmenu tasks",
+            left="cpu memory gpu temperature workspaces systemmenu", center="startmenu tasks",
             right="tray vpn bluetooth nightlight display brightness audio network battery quicksettings clock power"))
 
         def members(layout):
@@ -439,7 +439,7 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(self.config()["dock"], {"autohide": True, "enabled": True, "position": "bottom"})
         after = self.bar_layout()
         self.assertEqual(after, self.islands(
-            left="startmenu power workspaces tasks",
+            left="startmenu systemmenu power workspaces tasks",
             right="cpu memory gpu temperature tray nightlight vpn bluetooth display brightness "
                   "audio battery network quicksettings clock"))
 
@@ -447,7 +447,8 @@ class SettingsTests(unittest.TestCase):
             return sorted(key for islands in layout.values() for island in islands for key in island)
 
         self.assertEqual(members(after), members(before))
-        self.assertEqual(self.enabled_modules(), {**enabled, "tasks": False, "quicksettings": True, "tray": True})
+        self.assertEqual(self.enabled_modules(),
+                         {**enabled, "tasks": False, "quicksettings": True, "tray": True, "systemmenu": True})
 
     def test_crystal_layout_undo_restores_the_previous_keys(self):
         cases = {

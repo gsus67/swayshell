@@ -563,22 +563,25 @@ swayshellctl crystal-layout apply
 swayshellctl crystal-layout undo
 ```
 
-`apply` cambia solo la barra, el dock y tres módulos:
+`apply` cambia solo la barra, el dock y cuatro módulos:
 
 - barra arriba, sin margen, y fondo automático en modo y color;
-- todos los módulos ordenados como en macOS, cada uno por separado, con el menú
-  de sesión (`power`) junto a Inicio y el reloj en el extremo derecho:
+- todos los módulos ordenados como en macOS, cada uno por separado, con el
+  [menú del sistema](MODULOS.md#menú-del-sistema-solo-crystalshell)
+  (`systemmenu`) y el de sesión (`power`) junto a Inicio y el reloj en el extremo
+  derecho:
 
   | Sección | Orden |
   |---|---|
-  | Izquierda | `startmenu`, `power`, `workspaces`, `tasks` |
+  | Izquierda | `startmenu`, `systemmenu`, `power`, `workspaces`, `tasks` |
   | Derecha | `cpu`, `memory`, `gpu`, `temperature`, `tray`, `nightlight`, `vpn`, `bluetooth`, `display`, `brightness`, `audio`, `battery`, `network`, `quicksettings`, `clock` |
 
 - los módulos que no salen en la tabla (los instalados por ti) a la derecha,
   antes de los anteriores, conservando su orden y los grupos entre ellos. El
   centro queda vacío y se quita `bar.groups`;
-- **enciende el dock** abajo (`dock.enabled` y `dock.position`), los **ajustes
-  rápidos** (`quicksettings`) y la **bandeja** (`tray`);
+- **enciende el dock** abajo (`dock.enabled` y `dock.position`), el **menú del
+  sistema** (`systemmenu`), los **ajustes rápidos** (`quicksettings`) y la
+  **bandeja** (`tray`);
 - **apaga la barra de tareas** (`tasks`), porque el dock la sustituye. Si la
   vuelves a encender, aparece junto a los espacios de trabajo.
 
@@ -586,10 +589,12 @@ No toca el tema, el estilo, la altura, el acento, `dock.autohide` ni la
 posición del menú.
 
 `undo`, o **Deshacer disposición Crystal** (sin confirmación), recupera esas
-claves de la barra, del dock y de los tres módulos tal como estaban antes del
+claves de la barra, del dock y de los cuatro módulos tal como estaban antes del
 último `apply` que cambió algo. Los cambios posteriores de tema y de otros
 módulos se conservan. La copia se guarda en
-`~/.local/state/swayshell/crystal-layout.json` y se borra al deshacer.
+`~/.local/state/swayshell/crystal-layout.json` y se borra al deshacer. Si ya
+habías aplicado la disposición antes de que incluyera el menú del sistema,
+actívalo con `swayshellctl enable systemmenu`.
 
 Mientras exista la copia de la [disposición Eleven](#disposición-eleven),
 `crystal-layout` se niega a aplicar y a deshacer: ejecuta antes

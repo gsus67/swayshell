@@ -485,6 +485,8 @@
   "module.power.name": "Power",
   "module.quicksettings.name": "Quick settings",
   "module.startmenu.name": "Start menu",
+  "module.systemmenu.name": "System menu",
+  "systemmenu.about": "About this computer",
   "module.temperature.name": "CPU temperature",
   "module.tray.name": "System tray",
   "module.workspaces.name": "Workspaces",

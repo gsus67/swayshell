@@ -19,6 +19,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   catálogo). Para cerrarlas está el menú. Con una sola ventana, o con las
   ventanas sin agrupar, los clics hacen lo mismo que antes. Vale en todos los
   temas.
+
+- En `crystalshell`, **menú del sistema** (`systemmenu`) junto a Inicio, con icono
+  propio: Acerca de este equipo, Ajustes (Inicio → Sistema), Administrador de
+  tareas y las acciones de energía. La disposición Crystal lo enciende; si ya la
+  tenías aplicada, usa `swayshellctl enable systemmenu`. En los demás temas no
+  se muestra. Antes de volver a una versión anterior, ejecuta
+  `swayshellctl crystal-layout undo`.
 - En los temas `eleven` y `crystalshell`, los paneles y el Dock **aparecen con un
   fundido y un desplazamiento corto** (150 ms) desde su borde. Se cierran al
   instante y los demás temas no cambian. Se desactiva con

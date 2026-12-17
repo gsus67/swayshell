@@ -41,7 +41,8 @@ Singleton {
         "firewall": "🔥\uFE0E", "vpn-active": "🔒\uFE0E", "vpn-inactive": "🔓\uFE0E",
         "profile-power-saver": "▽", "profile-balanced": "◇", "profile-performance": "△",
         "windows-vm": "⧉\uFE0E", "terminal": ">_", "text-editor": "✎", "video": "▶\uFE0E", "font": "Aa",
-        "notifications": "🔔\uFE0E", "notifications-off": "🔕\uFE0E"
+        "notifications": "🔔\uFE0E", "notifications-off": "🔕\uFE0E",
+        "system-menu": "◈"
     })
     // Nerd Fonts v3 (stable) codepoints, written as escapes so they stay auditable:
     // Font Awesome 4 (U+F000-F2E0) and Material Design (U+F0001-F1AF0, as surrogate pairs).
@@ -73,7 +74,8 @@ Singleton {
         "firewall": "\uF06D", "vpn-active": "\uF023", "vpn-inactive": "\uF09C",
         "profile-power-saver": "\uF06C", "profile-balanced": "\uF24E", "profile-performance": "\uF0E7",
         "windows-vm": "\uDB80\uDF79", "terminal": "\uDB80\uDD8D", "text-editor": "\uF15C", "video": "\uF03D", "font": "\uF031",
-        "notifications": "\uF0F3", "notifications-off": "\uF1F6"
+        "notifications": "\uF0F3", "notifications-off": "\uF1F6",
+        "system-menu": "◈"
     })
 
     function findNerdFont(preferred: string, installed: var): string {
