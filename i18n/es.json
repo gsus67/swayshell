@@ -1372,6 +1372,7 @@
   "startmenu.preferences_failed": "No se pudieron guardar las preferencias de Inicio.",
   "startmenu.more_options": "Más opciones",
   "startmenu.pinned_page": "Anclados: página {page} de {total}",
+  "startmenu.recent": "Recientes",
   "startmenu.recommended_subtitle": "Lo último que abriste y otras aplicaciones del equipo.",
   "startmenu.recommended_recent": "Abierta hace poco",
   "startmenu.recommended_app": "Aplicación instalada",

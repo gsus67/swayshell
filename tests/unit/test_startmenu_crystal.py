@@ -1,0 +1,251 @@
+"""The live Crystal home view of Start."""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+QS = shutil.which("quickshell")
+
+
+class CrystalLayoutTests(unittest.TestCase):
+    @unittest.skipUnless(QS, "Quickshell requerido")
+    def test_live_layout_keyboard_shared_actions_sizes_and_theme_change(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            session = root / "shell"
+            session.mkdir()
+            for name in ("core", "ui", "modules", "icons"):
+                (session / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            for name in ("i18n", "themes", "bin", "lib"):
+                (root / name).symlink_to(ROOT / name, target_is_directory=True)
+            (session / "shell.qml").write_text(PROBE, encoding="utf-8")
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": str(root / "config"),
+                   "XDG_STATE_HOME": str(root / "state")}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run([QS, "-p", str(session / "shell.qml"), "--no-color"],
+                                    capture_output=True, text=True, timeout=15, env=env)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn("CRYSTAL_OK", output)
+            self.assertNotIn("TypeError", output)
+            self.assertNotIn("ReferenceError", output)
+
+
+PROBE = r'''
+import QtQuick
+import QtTest
+import Quickshell
+import qs.core
+import "modules/startmenu" as Start
+ShellRoot {
+    id: root
+    function check(value, message) { if (!value) throw new Error(message); }
+    TestCase { id: keys; when: false }
+    function find(item, name) {
+        if (item.objectName === name)
+            return item;
+        for (const child of item.children) {
+            const found = find(child, name);
+            if (found)
+                return found;
+        }
+        return null;
+    }
+    QtObject {
+        id: power
+        property string armedAction: ""
+        property bool busy: false
+        property string message: ""
+        property string lockReason: ""
+        function refreshHibernate() {}
+        function can(action) { return action !== "hibernate" && action !== "suspend"; }
+        function needsConfirmation(action) { return action !== "lock"; }
+        function arm(action) { armedAction = action; }
+        function cancel() { armedAction = ""; }
+    }
+    Start.Widget {
+        id: widget
+        visible: false
+        settings: ({}); screen: null; services: ({})
+    }
+    Window {
+        id: window
+        visible: true; width: 800; height: 700
+        Start.Panel {
+            id: panel
+            width: implicitWidth; height: implicitHeight
+            settings: ({}); screen: ({width: 800, height: 700}); services: ({power})
+        }
+    }
+    property bool preferencesReady: false
+    Connections {
+        target: panel.applications
+        function onPreferencesChanged() { root.preferencesReady = true; }
+    }
+    Timer {
+        running: true; interval: 100; repeat: true
+        property int phase: 0
+        property int ticks: 0
+        onTriggered: {
+            if (++ticks > 70) { console.error("CRYSTAL_TIMEOUT", phase); Qt.exit(1); return; }
+            // keys.* spins the event loop: stop so this handler is not re-entered midway.
+            running = false;
+            try {
+                if (phase === 0) {
+                    root.check(!panel.homeLayout, "Default must use original layout");
+                    Theme.themeName = "crystalshell";
+                    phase++;
+                } else if (phase === 1 && panel.homeShown && panel.applications.entries.length
+                        && root.preferencesReady && !panel.applications.loading) {
+                    const loader = root.find(panel, "crystalView");
+                    root.check(loader?.item, "Crystal view must load");
+                    root.check(!panel.elevenLayout && !panel.elevenHome, "Crystal is not Eleven");
+                    root.check(panel.implicitWidth === 720 && panel.implicitHeight === 600, "Crystal size");
+                    root.check(widget.implicitWidth >= 40 && widget.contentColor === Theme.accent, "Accent and click width");
+                    const powerButton = loader.item.controls().slice(-1)[0];
+                    root.check(powerButton.objectName === "crystalPower", "Power closes the strip");
+                    powerButton.forceActiveFocus();
+                    keys.keyClick(Qt.Key_Return);
+                    root.check(loader.item.energyMenu.visible, "Keyboard opens power menu");
+                    root.check(loader.item.energyMenu.count === 4, "Unavailable sleep actions hidden");
+                    keys.keyClick(Qt.Key_Escape);
+                    root.check(!loader.item.energyMenu.visible, "Escape closes power menu");
+                    const strip = loader.item.controls().map(c => c.objectName);
+                    root.check(panel.categories.filter(c => c.id !== "energy")
+                        .every(c => strip.includes("crystal-" + c.id)), "Every category is in the strip");
+                    root.check(panel.pages.system.some(c => c.id === "security" && c.submenu), "Security submenu retained in System");
+                    root.check(["firewall", "disks", "autologin"].every(id =>
+                        panel.pages.security.some(c => c.id === id)), "Security actions retained");
+                    panel.applications.preferences = {pinned: [panel.applications.entries[0].id], recent: [panel.applications.entries[1]?.id]};
+                    root.check(panel.elevenPinned.length === 1, "Shared pins");
+                    panel.handleKey({key: Qt.Key_Down, isAutoRepeat: false});
+                    root.check(loader.item.focusedControl?.objectName === "crystalAllApps", "Search down focuses button");
+                    keys.keyClick(Qt.Key_Return);
+                    root.check(panel.page === "all-apps", "Enter opens All applications");
+                    const target = panel.visibleEntries.find(row => row.page === "apps");
+                    root.check(!panel.homeShown && target, "All applications lists installed apps");
+                    const field = panel.searchField;
+                    field.text = "zzzz-no-such-app";
+                    root.check(panel.visibleEntries.length === 0, "All applications search can be empty");
+                    field.text = target.label;
+                    root.check(panel.visibleEntries.some(row => row.id === target.id), "All applications search finds an app");
+                    field.clear();
+                    panel.back();
+                    panel.setPage("root");
+                    panel.activate(Object.assign({page: "energy"}, panel.powerActions.find(c => c.id === "reboot")));
+                    root.check(panel.confirming, "Shared power confirmation");
+                    panel.handleKey({key: Qt.Key_Escape, isAutoRepeat: false});
+                    root.check(!panel.confirming, "Escape cancels power confirmation");
+                    const view = loader.item;
+                    panel.applications.entries = Array.from({length: 30}, (_, i) => ({
+                        id: "app" + i + ".desktop", name: "App " + i, path: "/nonexistent",
+                        generic: "Editor", keywords: [], icon: ""
+                    }));
+                    panel.applications.preferences = {pinned: panel.applications.entries.slice(0, 20).map(e => e.id),
+                        recent: ["app25.desktop", "app26.desktop", "app0.desktop"]};
+                    const names = () => view.controls().map(c => c.objectName);
+                    const control = name => view.controls().find(c => c.objectName === name);
+                    root.check(view.columns === 6 && view.pinnedRows === 3 && view.pageCount === 2,
+                        "Six columns, three pinned rows per page");
+                    root.check(names().includes("crystalPage1"), "Pager is reachable by keyboard");
+                    root.check(view.recentRows.map(e => e.id).join() === "app25.desktop,app26.desktop",
+                        "Recent row skips pinned apps");
+                    const tiles = () => view.controls().filter(c => c.objectName.startsWith("crystal-app")
+                        && c.objectName.endsWith(".desktop"));
+                    root.check(tiles().length === view.pageSize, "First page is full");
+                    const first = tiles()[0];
+                    first.forceActiveFocus();
+                    root.check(first.activeFocus && view.focusedControl === first, "First pinned app takes focus");
+                    keys.keyClick(Qt.Key_PageDown);
+                    root.check(view.pinnedPage === 1, "PageDown turns the page");
+                    root.check(view.focusedControl?.objectName === "crystal-app" + view.pageSize + ".desktop"
+                        && view.focusedControl.activeFocus, "Focus follows to the new page");
+                    keys.keyClick(Qt.Key_PageUp);
+                    root.check(view.pinnedPage === 0, "PageUp goes back");
+
+                    panel.searchField.forceActiveFocus();
+                    keys.keyClick(Qt.Key_PageDown);
+                    root.check(view.pinnedPage === 1 && panel.searchField.activeFocus,
+                        "PageDown from search turns the page");
+                    keys.keyClick(Qt.Key_PageUp);
+                    root.check(view.pinnedPage === 0, "PageUp from search goes back");
+
+                    const dot = control("crystalPage1");
+                    dot.forceActiveFocus();
+                    keys.keyClick(Qt.Key_Return);
+                    root.check(view.pinnedPage === 1 && dot.Accessible.checked
+                        && !control("crystalPage0").Accessible.checked, "Page dot activates and is checked");
+                    control("crystalPage0").forceActiveFocus();
+                    keys.keyClick(Qt.Key_Return);
+                    root.check(view.pinnedPage === 0, "First dot returns");
+
+                    const press = (from, key, expected, message) => {
+                        from.forceActiveFocus();
+                        keys.keyClick(key);
+                        root.check(view.focusedControl === expected && expected.activeFocus,
+                            message + ": " + view.focusedControl?.objectName);
+                    };
+                    const recent = () => view.controls().filter(c => c.objectName.startsWith("crystal-recent-"));
+                    press(tiles()[0], Qt.Key_Right, tiles()[1], "Right moves along the row");
+                    press(tiles()[1], Qt.Key_Left, tiles()[0], "Left moves back");
+                    press(tiles()[0], Qt.Key_Down, tiles()[view.columns], "Down moves by row");
+                    press(tiles()[view.pageSize - view.columns], Qt.Key_Down, control("crystalPage0"),
+                        "Last pinned row goes down to the dots");
+                    press(control("crystalPage1"), Qt.Key_Down, recent()[1], "Dots go down to Recent");
+                    press(recent()[0], Qt.Key_Down, control("crystal-apps"), "Recent goes down to the strip");
+                    press(control("crystal-apps"), Qt.Key_Up, recent()[0], "The strip goes up to Recent");
+                    press(control("crystalPower"), Qt.Key_Down, control("crystalAllApps"), "Down wraps to the top");
+                    press(control("crystalPower"), Qt.Key_Tab, control("crystalAllApps"), "Tab wraps to the top");
+                    control("crystalAllApps").forceActiveFocus();
+                    keys.keyClick(Qt.Key_Up);
+                    root.check(panel.searchField.activeFocus, "Up from the header returns to search");
+
+                    tiles()[0].forceActiveFocus();
+                    keys.keyClick("a");
+                    root.check(panel.searchField.text === "a" && panel.searchField.activeFocus && !panel.homeShown,
+                        "Typing on a tile starts a search");
+                    panel.searchField.clear();
+                    root.check(panel.homeShown, "Clearing the search returns home");
+
+                    // Screens of 1366x768 and 1024x600: the menu fits and nothing needs scrolling.
+                    panel.screen = {width: 1366, height: 768};
+                    phase++;
+                } else if (phase === 2) {
+                    const view = root.find(panel, "crystalView").item;
+                    const scroll = root.find(view, "crystalScroll");
+                    root.check(panel.implicitHeight === 600 && view.pinnedRows === 3
+                        && scroll.contentHeight <= scroll.height, "1366x768 fits three rows");
+                    panel.screen = {width: 1024, height: 600};
+                    phase++;
+                } else if (phase === 3) {
+                    const view = root.find(panel, "crystalView").item;
+                    const scroll = root.find(view, "crystalScroll");
+                    root.check(panel.implicitHeight <= 600 && view.pinnedRows === 2
+                        && scroll.contentHeight <= scroll.height, "1024x600 fits two rows");
+                    const power = view.controls().slice(-1)[0];
+                    root.check(power.mapToItem(view, 0, power.height).y <= view.height + 0.5, "The strip stays inside");
+                    panel.screen = {width: 800, height: 700};
+                    Theme.themeName = "eleven";
+                    phase++;
+                } else if (phase === 4) {
+                    root.check(panel.elevenHome && root.find(panel, "elevenView")?.item
+                        && !root.find(panel, "crystalView"), "Switching to Eleven rebuilds the view");
+                    root.check(panel.searchField.activeFocus, "The search keeps the keyboard");
+                    Theme.themeName = "cielo";
+                    phase++;
+                } else if (phase === 5) {
+                    root.check(!panel.homeLayout && !panel.homeShown, "Theme changes restore original view");
+                    root.check(panel.implicitWidth === Theme.menuWidth, "Original width restored");
+                    console.log("CRYSTAL_OK"); Qt.quit();
+                }
+                running = true;
+            } catch (error) { console.error(error); Qt.exit(1); }
+        }
+    }
+}
+'''

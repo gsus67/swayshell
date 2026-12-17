@@ -120,6 +120,25 @@ Tab y las flechas izquierda y derecha recorren los controles visibles en ese
 orden. Arriba y abajo se mueven por filas y, al salir de una sección, entran en
 la contigua.
 
+## Diseño Crystal
+
+Solo con `theme.name: "crystalshell"`, la primera pantalla de Inicio mide
+720×600 (o lo que permita la pantalla) y se organiza así:
+
+1. **Buscador**, arriba.
+2. **Anclados**: rejilla de seis columnas en páginas de tres filas (dos si la
+   pantalla es baja, como 1024×600), con el botón **Todas las aplicaciones** en
+   la cabecera. Los puntos, AvPág y RePág cambian de página; el clic derecho
+   ancla o desancla.
+3. **Recientes**: una fila con las últimas aplicaciones abiertas que no estén
+   ancladas.
+4. **Categorías** con icono en una tira inferior que no se desplaza. La última,
+   **Energía**, abre el menú de energía.
+
+Tab y las flechas recorren los controles, Escape cierra y escribir desde
+cualquiera de ellos empieza una búsqueda. Comparte anclados y recientes con
+Eleven y la barra de tareas.
+
 ## Apariencia
 
 - **Barra** permite elegir el estilo, el modo de transparencia y su nivel.

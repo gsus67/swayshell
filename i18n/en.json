@@ -1372,6 +1372,7 @@
   "startmenu.preferences_failed": "Could not save Start preferences.",
   "startmenu.more_options": "More options",
   "startmenu.pinned_page": "Pinned: page {page} of {total}",
+  "startmenu.recent": "Recent",
   "startmenu.recommended_subtitle": "What you opened lately and other apps on this computer.",
   "startmenu.recommended_recent": "Recently opened",
   "startmenu.recommended_app": "Installed app",

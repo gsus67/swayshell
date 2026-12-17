@@ -18,11 +18,15 @@ FocusScope {
     required property var services
 
     readonly property bool elevenLayout: Theme.eleven
-    readonly property bool elevenHome: elevenLayout && page === "root" && !filtering && !confirming
+    // Eleven and Crystal replace the root list with their own home view.
+    readonly property bool homeLayout: Theme.eleven || Theme.crystal
+    readonly property bool homeShown: homeLayout && page === "root" && !filtering && !confirming
+    readonly property bool elevenHome: elevenLayout && homeShown
+    readonly property string homeStyle: Theme.crystal ? "crystal" : Theme.eleven ? "eleven" : ""
     readonly property var apps: services?.taskbar?.applications ?? localApps
     readonly property var applications: apps
     readonly property alias searchField: search
-    // Installed applications, shared by the Applications page, "All applications" and Eleven.
+    // Installed applications, shared by the Applications page, "All applications" and the home views.
     readonly property var applicationRows: apps.entries.map(entry => ({
         page: "apps", id: entry.id, label: entry.name, path: entry.path, aliases: [entry.generic, ...entry.keywords],
         icon: "application", iconName: entry.icon, appIcon: true, themeFirst: true
@@ -31,7 +35,7 @@ FocusScope {
     readonly property var elevenRecommended: apps.recentIds.map(id => applicationRows.find(entry => entry.id === id))
         .filter(entry => entry && !apps.pinnedIds.includes(entry.id)).concat(applicationRows.filter(entry =>
             !apps.recentIds.includes(entry.id) && !apps.pinnedIds.includes(entry.id))).slice(0, 6)
-    onElevenLayoutChanged: Qt.callLater(() => search.forceActiveFocus())
+    onHomeStyleChanged: Qt.callLater(() => search.forceActiveFocus())
 
     readonly property var power: services?.power
     readonly property var appearance: services?.appearance
@@ -575,8 +579,9 @@ FocusScope {
     readonly property real rowSpacing: Theme.menuRowSpacing * rowScale
     readonly property real dividerHeight: Theme.menuDividerHeight * rowScale
 
-    implicitWidth: Math.min(elevenLayout ? 640 : Theme.menuWidth, screen?.width ?? Theme.menuWidth)
-    implicitHeight: Math.min(maxHeight, elevenLayout ? 720 : Math.max(Theme.menuMinHeight, Theme.menuHeight))
+    implicitWidth: Math.min(Theme.crystal ? 720 : elevenLayout ? 640 : Theme.menuWidth, screen?.width ?? Theme.menuWidth)
+    implicitHeight: Math.min(maxHeight,
+        Theme.crystal ? 600 : elevenLayout ? 720 : Math.max(Theme.menuMinHeight, Theme.menuHeight))
 
     Component.onCompleted: {
         power?.refreshHibernate();
@@ -1358,19 +1363,19 @@ FocusScope {
     }
 
     function handleKey(event: var): bool {
-        if (elevenHome) {
+        if (homeShown) {
             if (event.key === Qt.Key_Up || event.key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier)) {
-                elevenView.item?.focusLast();
+                homeView.item?.focusLast();
                 return true;
             }
             if (event.key === Qt.Key_Down || event.key === Qt.Key_Tab) {
-                elevenView.item?.focusFirst();
+                homeView.item?.focusFirst();
                 return true;
             }
             if (event.key === Qt.Key_Left || event.key === Qt.Key_Right)
                 return false;
             if (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) {
-                elevenView.item?.showPage(elevenView.item.pinnedPage + (event.key === Qt.Key_PageUp ? -1 : 1));
+                homeView.item?.showPage(homeView.item.pinnedPage + (event.key === Qt.Key_PageUp ? -1 : 1));
                 return true;
             }
         }
@@ -1424,7 +1429,7 @@ FocusScope {
         : confirming ? [confirmation.focusedButton]
         : transparencySlider.visible && transparencySlider.focus ? [transparencySlider]
         : autoTransparency.visible && autoTransparency.focus ? [autoTransparency]
-        : elevenHome && elevenView.item?.activeFocus ? [elevenView.item] : [search]
+        : homeShown && homeView.item?.activeFocus ? [homeView.item] : [search]
     Keys.onPressed: event => { if (confirming) event.accepted = handleKey(event); }
 
     Window {
@@ -1452,7 +1457,7 @@ FocusScope {
 
     ApplicationService {
         id: localApps
-        preferencesEnabled: panel.elevenLayout && !panel.services?.taskbar
+        preferencesEnabled: panel.homeLayout && !panel.services?.taskbar
     }
 
     Connections {
@@ -1629,7 +1634,7 @@ FocusScope {
             height: Theme.menuHeaderHeight
             visible: !panel.confirming
             color: Theme.clear
-            radius: panel.elevenLayout ? height / 2 : Theme.controlRadius
+            radius: panel.homeLayout ? height / 2 : Theme.controlRadius
             border.color: Theme.accent
             border.width: Theme.borderWidth
 
@@ -1647,7 +1652,7 @@ FocusScope {
             }
 
             IconGlyph {
-                visible: panel.elevenLayout
+                visible: panel.homeLayout
                 anchors { left: parent.left; leftMargin: Theme.menuRowInset; verticalCenter: parent.verticalCenter }
                 text: "⌕"
                 color: Theme.muted
@@ -1658,7 +1663,7 @@ FocusScope {
                 id: search
                 objectName: "menuSearch"
                 anchors.fill: parent
-                anchors.leftMargin: Theme.menuRowInset + (panel.elevenLayout ? 28 : 0)
+                anchors.leftMargin: Theme.menuRowInset + (panel.homeLayout ? 28 : 0)
                 anchors.rightMargin: Theme.menuRowInset
                 verticalAlignment: TextInput.AlignVCenter
                 clip: true
@@ -1819,7 +1824,7 @@ FocusScope {
             anchors { top: wallpaperSummary.bottom; left: parent.left; right: parent.right; bottom: status.top }
             anchors.topMargin: Theme.menuSectionSpacing
             anchors.bottomMargin: status.height > 0 && count > 0 ? panel.rowSpacing : 0
-            visible: !panel.confirming && !panel.editingBarLayout && !panel.elevenHome && panel.page !== "autologin"
+            visible: !panel.confirming && !panel.editingBarLayout && !panel.homeShown && panel.page !== "autologin"
             clip: true
             spacing: panel.rowSpacing
             boundsBehavior: Flickable.StopAtBounds
@@ -1941,7 +1946,7 @@ FocusScope {
                         radius: Theme.controlRadius
                         color: row.selected ? Theme.surfaceGlass : Theme.clear
                     }
-                    readonly property bool pinnable: panel.elevenLayout && (row.entry.page === "apps" || !!row.entry.appId)
+                    readonly property bool pinnable: panel.homeLayout && (row.entry.page === "apps" || !!row.entry.appId)
                         && !["thispc", "all-apps"].includes(row.entry.appId ?? row.entry.id)
                     readonly property var removal: panel.page === "all-apps" ? panel.removalRow(entry) : null
                     Menu {
@@ -1982,14 +1987,16 @@ FocusScope {
         }
 
         Loader {
-            id: elevenView
-            objectName: "elevenView"
+            id: homeView
+            objectName: Theme.crystal ? "crystalView" : "elevenView"
             anchors { top: header.bottom; left: parent.left; right: parent.right; bottom: parent.bottom }
             anchors.topMargin: Theme.menuSectionSpacing
-            active: panel.elevenLayout
-            visible: panel.elevenHome
-            sourceComponent: ElevenLayout { controller: panel }
+            active: panel.homeLayout
+            visible: panel.homeShown
+            sourceComponent: Theme.crystal ? crystalHome : elevenHomeView
         }
+        Component { id: elevenHomeView; ElevenLayout { controller: panel } }
+        Component { id: crystalHome; CrystalLayout { controller: panel } }
 
         Loader {
             id: barLayoutEditor
