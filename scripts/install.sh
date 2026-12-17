@@ -250,6 +250,7 @@ detect_package_manager() {
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [swaylock]=swaylock
             [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
+            [restorecon]=policycoreutils [semanage]=policycoreutils-python-utils
             [gio]=glib2 [gsettings]=glib2 [gdbus]=glib2 [bash]=bash)
         # Run the system's DNF, even if the interactive PATH has a wrapper.
         manager_command=("$sudo_bin" /usr/bin/dnf --no-plugins --repo=fedora --repo=updates
@@ -268,6 +269,7 @@ detect_package_manager() {
     elif has_command pacman && [[ -n $translator ]] && sudo_bin=$(type -P sudo) &&
         "$translator" -B "$root/shell/modules/startmenu/maintenance.py" installer-arch; then
         [[ $sudo_bin = /* ]] || sudo_bin=$PWD/$sudo_bin
+        # The SELinux tools come from the AUR on Arch; they are mapped but never offered.
         packages=([quickshell]=quickshell [sway]=sway [swaybg]=swaybg [foot]=foot [git]=git [python3]=python
             [nerd-font]=ttf-nerd-fonts-symbols-mono [symbols-font]=noto-fonts
             [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [nightlight]=gammastep
@@ -284,6 +286,7 @@ detect_package_manager() {
             [wg]=wireguard-tools [wpctl]=wireplumber [pipewire]=pipewire [swaylock]=swaylock
             [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
+            [restorecon]=policycoreutils [semanage]=selinux-python
             [gio]=glib2 [gsettings]=glib2 [gdbus]=glib2 [bash]=bash)
         manager_command=("$sudo_bin" /usr/bin/pacman -S --needed --noconfirm --)
     fi
