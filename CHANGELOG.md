@@ -6,6 +6,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Reparar iconos y miniaturas** (**Sistema → Seguridad → Discos**): en equipos
+  con SELinux, etiqueta un disco montado en `/mnt/<nombre>` para que Thunar
+  muestre los iconos de `.exe` y las miniaturas. Ejecuta `semanage` y
+  `restorecon` con `sudo` en el terminal flotante, tras confirmar.
 - **Disposición Eleven** (**Inicio → Apariencia**, o
   `swayshellctl eleven-layout apply`): pone la barra abajo sin margen, con
   Inicio y las tareas en el centro, los ajustes rápidos y el reloj a la derecha

@@ -325,6 +325,7 @@ ACTIONS = {
     "remove-wine": "startmenu.remove_wine",
     "mount-at-boot": "startmenu.disks_enable",
     "unmount-at-boot": "startmenu.disks_disable",
+    "repair-icons": "startmenu.disks_icons",
 }
 
 
@@ -2666,7 +2667,7 @@ def execute(action, value):
                                   rollback=action == "shell-rollback")
     if action == "ssh-server":
         return execute_ssh_server(value)
-    if action in disks.ACTIONS:
+    if action in disks.ACTIONS or action == disks.REPAIR_ICONS:
         return disks.run(action, value, os.getuid(), os.getgid())
     if action in {"install-component", "install-default", "remove-modules", "remove-gaming", "add-flathub", "task-manager",
                   *FLOATING_TOOLS, *FLOATING_REMOVALS, *EXE_HANDLER_ACTIONS,

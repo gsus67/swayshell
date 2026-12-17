@@ -1352,6 +1352,15 @@ ShellRoot {
                 root.require(actionNames() === "open,unmount,boot,repair"
                     && panel.unavailableReason(Object.assign({page: diskId}, actions()[3])) === "",
                     "A hidden disk must offer to show itself");
+                const hidden = panel.testMaintenance.data;
+                for (const reason of ["", "startmenu.disks_labels_unsupported"]) {
+                    panel.testMaintenance.data = Object.assign({}, hidden,
+                        {disks: [Object.assign({}, hidden.disks[0], {icons: reason})]});
+                    root.require(actionNames() === "open,unmount,boot,repair,icons"
+                        && panel.unavailableReason(Object.assign({page: diskId}, actions()[4])) === reason,
+                        "The label repair row must follow the probe: " + actionNames());
+                }
+                panel.testMaintenance.data = hidden;
                 const reasons = () => actions()
                     .map(entry => panel.unavailableReason(Object.assign({page: diskId}, entry))).join(",");
                 const loadingReason = "startmenu.maintenance_loading";

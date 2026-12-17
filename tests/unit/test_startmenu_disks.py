@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shlex
 import shutil
 import sys
 import subprocess
@@ -762,6 +763,315 @@ class StagedVerificationTests(DisksLayout):
         self.assertEqual(disks.run(disks.MOUNT_AT_BOOT, "1234-ABCD", 1000, 1000,
                                    rows=[self.row()], runner=runner, **self.paths()), 2)
         self.assertEqual(runner.calls, [])
+
+
+class IconRepairTests(DisksLayout):
+    """«Reparar iconos y miniaturas»: etiqueta SELinux de un directorio de /mnt."""
+
+    def setUp(self):
+        super().setUp()
+        self.point = self.mount_root / "datos"
+        self.point.mkdir()
+        self.enforce = self.directory / "enforce"
+        self.enforce.write_text("1")
+        self.mounts = self.directory / "mounts"
+        self.mounts.write_text(f"/dev/sda1 {self.point} ext4 rw,seclabel 0 0\n")
+        self.tool = self.directory / "tool"
+        self.tool.write_text("")
+        self.tool.chmod(0o755)
+        self.label = "unlabeled_t"
+        self.relabelled = "user_home_t"
+        self.failing = ""
+        self.calls = []
+        self.local = ""
+        self.device_number = 64
+        self.pending = self.directory / "pending"
+        self.during_rule = None
+        self.during_relabel = None
+
+    def context(self, path):
+        return self.label
+
+    def selinux(self):
+        return {"enforce": self.enforce, "mounts": self.mounts, "context": self.context,
+                "semanage": str(self.tool), "restorecon": str(self.tool),
+                "device": lambda path: self.device_number, "pending": self.pending}
+
+    def command(self, *args):
+        return [disks.SUDO, "--", str(self.tool), *args]
+
+    def query(self):
+        return self.command("fcontext", "-l", "-C", "-n")
+
+    def add(self):
+        return self.command("fcontext", "-a", "-t", "user_home_t", f"{self.point}(/.*)?")
+
+    def relabel(self):
+        return self.command("-R", str(self.point))
+
+    def undo(self):
+        return shlex.join(self.command("fcontext", "-d", f"{self.point}(/.*)?"))
+
+    def local_rule(self, spec, kind="all files", label="user_home_t"):
+        return f"{spec:<50} {kind:<18} system_u:object_r:{label}:s0 \n"
+
+    def unmount(self):
+        self.mounts.write_text("/dev/sda2 / ext4 rw,seclabel 0 0\n")
+
+    def runner(self, args, check=False, **kwargs):
+        self.calls.append(list(args))
+        step = "query" if "-l" in args else "rule" if "-a" in args else "relabel"
+        if step == self.failing:
+            return SimpleNamespace(returncode=1, stdout="")
+        if step == "query":
+            return SimpleNamespace(returncode=0, stdout=self.local)
+        if step == "rule" and self.during_rule:
+            self.during_rule()
+        if step == "relabel":
+            self.label = self.relabelled
+            if self.during_relabel:
+                self.during_relabel()
+        return SimpleNamespace(returncode=0)
+
+    def state(self, **changes):
+        options = {key: value for key, value in self.selinux().items() if key not in ("restorecon", "device")}
+        options.update(changes)
+        return disks.icons_state(str(self.point), mount_root=self.mount_root, **options)
+
+    def repair(self, value=None, answer="y", waiting=None):
+        def reply(*_args):
+            if waiting:
+                waiting()
+            return answer
+
+        with patch("builtins.input", side_effect=reply):
+            with patch("sys.stdout", new_callable=io.StringIO) as out:
+                code = disks.run(disks.REPAIR_ICONS, str(self.point) if value is None else value, 1000, 1000,
+                                 mount_root=self.mount_root, runner=self.runner, selinux=self.selinux())
+        return code, out.getvalue()
+
+    def test_state_offers_the_row_only_with_selinux_semanage_and_a_wrong_label(self):
+        for mode in ("0", "1\n"):
+            self.enforce.write_text(mode)
+            self.assertEqual(self.state(), "")
+        self.assertIsNone(self.state(enforce=self.directory / "absent"))
+        self.assertIsNone(self.state(semanage=str(self.directory / "absent")))
+        self.label = "user_home_t"
+        self.assertIsNone(self.state())
+
+    def test_state_explains_filesystems_without_labels(self):
+        self.mounts.write_text(f"/dev/sda1 / ext4 rw,seclabel 0 0\n/dev/sdb1 {self.point} exfat rw 0 0\n")
+        self.assertEqual(self.state(), "startmenu.disks_labels_unsupported")
+        self.assertEqual(self.repair()[0], 2)
+        self.assertEqual(self.calls, [])
+
+    def test_only_a_real_direct_child_of_the_mount_root_is_accepted(self):
+        (self.mount_root / "enlace").symlink_to(self.point, target_is_directory=True)
+        (self.mount_root / "archivo").write_text("")
+        (self.mount_root / "a.b").mkdir()
+        (self.mount_root / "con espacio").mkdir()
+        (self.point / "sub").mkdir()
+        root = str(self.mount_root)
+        for value in ("", root, f"{root}/", f"{root}/..", f"{root}/.", f"{root}/enlace", f"{root}/archivo",
+                      f"{root}/a.b", f"{root}/con espacio", f"{root}/ausente", f"{root}/datos/", f"{root}/datos/sub",
+                      f"{root}/datos;id", f"{root}/datos\n", "datos", str(self.directory)):
+            with self.subTest(value=value):
+                self.assertIsNone(disks.icon_point(value, self.mount_root))
+                self.assertEqual(self.repair(value)[0], 2)
+        self.assertIsNone(disks.icon_point(None, self.mount_root))
+        self.assertEqual(self.calls, [])
+        self.assertEqual(disks.icon_point(str(self.point), self.mount_root), self.point)
+
+    def test_a_symlinked_mount_root_is_rejected(self):
+        alias = self.directory / "alias"
+        alias.symlink_to(self.mount_root, target_is_directory=True)
+        self.assertIsNone(disks.icon_point(str(alias / "datos"), alias))
+
+    def test_repair_queries_local_rules_then_shows_and_runs_the_two_sudo_commands(self):
+        code, out = self.repair()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.calls, [self.query(), self.add(), self.relabel()])
+        for call in self.calls:
+            self.assertIn(shlex.join(call), out)
+        self.assertIn(disks.t("startmenu.disks_icons_warning", name=str(self.point)), out)
+        self.assertIn(disks.t("startmenu.disks_icons_done", name=str(self.point)), out)
+        self.assertFalse((self.pending / "datos").exists())
+
+    def test_real_binaries_are_absolute_system_paths(self):
+        self.assertEqual((disks.SEMANAGE, disks.RESTORECON, disks.SUDO),
+                         ("/usr/sbin/semanage", "/usr/sbin/restorecon", "/usr/bin/sudo"))
+
+    def test_cancelling_changes_nothing(self):
+        self.assertIsNone(self.repair(answer="n")[0])
+        self.assertEqual(self.calls, [self.query()])
+        self.assertFalse(self.pending.exists())
+
+    def test_failures_are_reported(self):
+        for failing, relabelled, calls, key in (
+                ("rule", "user_home_t", 2, "startmenu.disks_icons_rule_failed"),
+                ("relabel", "user_home_t", 3, "startmenu.disks_icons_failed"),
+                ("", "unlabeled_t", 3, "startmenu.disks_icons_failed")):
+            with self.subTest(failing=failing, relabelled=relabelled):
+                self.failing, self.relabelled, self.calls, self.label = failing, relabelled, [], "unlabeled_t"
+                code, out = self.repair()
+                self.assertEqual((code, len(self.calls)), (1, calls))
+                self.assertIn(disks.t(key, name=str(self.point), command=self.undo()), out)
+
+    def test_a_previous_local_rule_or_subrule_stops_before_any_change(self):
+        point = str(self.point)
+        for line in (
+                self.local_rule(f"{point}(/.*)?", label="httpd_sys_content_t"),
+                self.local_rule(f"{point}(/.*)?", kind="regular file"),
+                self.local_rule(point, label="samba_share_t"),
+                self.local_rule(f"{point}/web(/.*)?", label="httpd_sys_content_t"),
+                self.local_rule(f"{point}/a.txt"),
+                self.local_rule(f"{self.mount_root}(/.*)?"),
+                self.local_rule(f"{self.mount_root}/[^/]+/cache(/.*)?"),
+                self.local_rule(f"{self.mount_root}/(datos|otro)(/.*)?"),
+                self.local_rule(f"{self.mount_root}/datosx?"),
+                self.local_rule(f"/srv/a|{self.mount_root}/[^/]+/web(/.*)?"),
+                self.local_rule(f"{self.mount_root}/foo|{self.mount_root}/dat[o]s/x"),
+                f"{point} = /home\n",
+                f"{point}/sub = /var/www\n",
+                f"/srv/copia = {point}\n",
+                f"{self.mount_root} = /home\n"):
+            with self.subTest(line=line):
+                # La regla propia no basta para seguir si además hay otra.
+                self.local, self.calls = self.local_rule(f"{point}(/.*)?") + line, []
+                code, out = self.repair()
+                self.assertEqual((code, self.calls), (1, [self.query()]))
+                self.assertIn(disks.t("startmenu.disks_icons_conflict", name=point), out)
+                self.assertIn(" ".join(line.split()), out)
+
+    def test_rules_for_other_paths_do_not_block_the_repair(self):
+        root = self.mount_root
+        self.local = "".join(self.local_rule(spec) for spec in (
+            f"{root}/datos2(/.*)?", f"{root}/dat(/.*)?", f"{root}/otro/datos(/.*)?", f"{root}/datos-viejos",
+            "/srv/web(/.*)?", "/srv/(a|b)(/.*)?", "/srv/[]|]x", "/srv/a\\|b")) + (
+            f"/srv/a = /var/www\n{root}/datos2 = /home\n")
+        self.assertEqual(self.repair()[0], 0)
+        self.assertEqual(self.calls, [self.query(), self.add(), self.relabel()])
+
+    def test_a_failed_or_unreadable_query_stops_before_any_change(self):
+        for failing, local in (("query", ""), ("", "salida inesperada\n")):
+            with self.subTest(failing=failing, local=local):
+                self.failing, self.local, self.calls = failing, local, []
+                code, out = self.repair()
+                self.assertEqual((code, self.calls), (1, [self.query()]))
+                self.assertIn(disks.t("startmenu.disks_icons_query_failed"), out)
+
+    def test_an_unmounted_folder_or_another_disk_is_never_changed(self):
+        unmounted = disks.t("startmenu.disks_icons_unmounted", name=str(self.point))
+        self.unmount()
+        code, out = self.repair()
+        self.assertEqual((code, self.calls), (2, []))
+        self.assertIn(unmounted, out)
+        for change in (self.unmount, lambda: setattr(self, "device_number", 65)):
+            with self.subTest(change=change):
+                self.mounts.write_text(f"/dev/sda1 {self.point} ext4 rw,seclabel 0 0\n")
+                self.calls, self.device_number = [], 64
+                code, out = self.repair(waiting=change)
+                self.assertEqual((code, self.calls), (2, [self.query()]))
+                self.assertIn(unmounted, out)
+
+    def mount_inside(self, target="chroot/dev"):
+        with self.mounts.open("a", encoding="utf-8") as mounts:
+            mounts.write(f"devtmpfs {self.point}/{target} devtmpfs rw,seclabel 0 0\n")
+
+    def test_a_filesystem_mounted_inside_stops_before_any_command(self):
+        for target in ("chroot/dev", "home", "con\\040espacio"):
+            with self.subTest(target=target):
+                self.mounts.write_text(f"/dev/sda1 {self.point} ext4 rw,seclabel 0 0\n")
+                self.mount_inside(target)
+                code, out = self.repair()
+                self.assertEqual((code, self.calls), (2, []))
+                self.assertIn(disks.t("startmenu.disks_icons_nested", name=str(self.point)), out)
+                self.assertFalse(self.pending.exists())
+
+    def test_a_sibling_mount_with_the_same_prefix_does_not_block_the_repair(self):
+        with self.mounts.open("a", encoding="utf-8") as mounts:
+            mounts.write(f"/dev/sdb1 {self.point}2/x ext4 rw,seclabel 0 0\n")
+        self.assertEqual(self.repair()[0], 0)
+
+    def test_a_mount_that_appears_while_confirming_stops_before_any_change(self):
+        code, out = self.repair(waiting=self.mount_inside)
+        self.assertEqual((code, self.calls), (2, [self.query()]))
+        self.assertIn(disks.t("startmenu.disks_icons_nested", name=str(self.point)), out)
+        self.assertFalse(self.pending.exists())
+
+    def test_a_mount_that_appears_before_restorecon_prevents_it(self):
+        self.during_rule = self.mount_inside
+        code, out = self.repair()
+        self.assertEqual((code, self.calls), (1, [self.query(), self.add()]))
+        self.assertIn(disks.t("startmenu.disks_icons_nested", name=str(self.point)), out)
+        self.assertIn(disks.t("startmenu.disks_icons_failed", name=str(self.point), command=self.undo()), out)
+        self.assertTrue((self.pending / "datos").exists())
+
+    def test_a_failed_rule_keeps_the_mark_of_an_earlier_interrupted_repair(self):
+        self.failing = "rule"
+        self.assertEqual(self.repair()[0], 1)
+        self.assertFalse((self.pending / "datos").exists())
+        (self.pending / "datos").touch()
+        self.assertEqual(self.repair()[0], 1)
+        self.assertTrue((self.pending / "datos").exists())
+
+    def test_unmounting_during_restorecon_is_not_reported_as_repaired(self):
+        self.during_relabel = self.unmount
+        code, out = self.repair()
+        self.assertEqual(code, 1)
+        self.assertNotIn(disks.t("startmenu.disks_icons_done", name=str(self.point)), out)
+        self.assertIn(disks.t("startmenu.disks_icons_failed", name=str(self.point), command=self.undo()), out)
+        self.assertTrue((self.pending / "datos").exists())
+
+    def test_an_interrupted_restorecon_keeps_the_row_and_retries_only_restorecon(self):
+        def interrupt():
+            raise KeyboardInterrupt
+
+        # La raíz ya quedó etiquetada, pero el recorrido no terminó.
+        self.during_relabel = interrupt
+        code, out = self.repair()
+        self.assertEqual((code, self.label), (1, "user_home_t"))
+        self.assertIn(disks.t("startmenu.disks_icons_failed", name=str(self.point), command=self.undo()), out)
+        self.assertEqual(self.state(), "")
+        self.during_relabel, self.calls = None, []
+        self.local = self.local_rule(f"{self.point}(/.*)?")
+        code, out = self.repair()
+        self.assertEqual((code, self.calls), (0, [self.query(), self.relabel()]))
+        self.assertIn(disks.t("startmenu.disks_icons_rule_exists", name=str(self.point)), out)
+        self.assertNotIn(shlex.join(self.add()), out)
+        self.assertIsNone(self.state())
+
+    def test_an_existing_rule_with_an_unchanged_label_only_runs_restorecon(self):
+        self.local = self.local_rule(f"{self.point}(/.*)?")
+        self.relabelled = "unlabeled_t"
+        code, out = self.repair()
+        self.assertEqual((code, self.calls), (1, [self.query(), self.relabel()]))
+        self.assertIn(disks.t("startmenu.disks_icons_retry_failed", name=str(self.point)), out)
+        self.assertNotIn(self.undo(), out)
+        self.assertEqual(self.state(), "")
+
+    def test_entries_add_the_row_state_only_when_it_applies(self):
+        rows = [self.row(mountpoint=str(self.point)), self.row(mountpoint="")]
+        with patch.object(disks, "icons_state", side_effect=["", None]):
+            entries = disks.entries(rows=rows, fstab=self.fstab)
+        self.assertEqual(entries[0]["icons"], "")
+        self.assertNotIn("icons", entries[1])
+
+    def test_action_reaches_the_terminal_and_has_both_translations(self):
+        helper = runpy.run_path(str(MODULE / "maintenance.py"))
+        self.assertEqual(helper["ACTIONS"][disks.REPAIR_ICONS], "startmenu.disks_icons")
+        with patch.object(disks, "run", return_value=0) as run:
+            self.assertEqual(helper["execute"](disks.REPAIR_ICONS, "/mnt/datos"), 0)
+            run.assert_called_once_with(disks.REPAIR_ICONS, "/mnt/datos", os.getuid(), os.getgid())
+        self.assertIn(f'"{disks.REPAIR_ICONS}": ["startmenu.disks", "startmenu.disks_icons"]',
+                      (ROOT / "shell/core/ThemedTerminal.js").read_text(encoding="utf-8"))
+        keys = ["startmenu.source_selinux", "startmenu.disks_labels_unsupported"] + [
+            "startmenu.disks_icons" + suffix
+            for suffix in ("", "_warning", "_done", "_rejected", "_rule_failed", "_failed", "_query_failed",
+                           "_conflict", "_rule_exists", "_retry_failed", "_unmounted", "_state_failed", "_nested")]
+        for language in ("es", "en"):
+            strings = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            self.assertEqual([key for key in keys if not strings.get(key)], [], language)
 
 
 if __name__ == "__main__":
