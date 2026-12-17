@@ -245,6 +245,20 @@ class TaskbarTests(unittest.TestCase):
                 self.assertEqual(data[name]["end"], [1, 0])
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_dock_magnifies_icons_only_on_crystal_with_animations(self):
+        data = self.probe(ZOOM_PROBE)
+        for name in ("bottom", "left"):
+            with self.subTest(position=name):
+                # [drawn icon size per entry, decoded image size]
+                sizes, decoded = data[name]["over"]
+                self.assertEqual(sizes, [32, 38, 44, 38, 32])
+                self.assertEqual(decoded, 44)
+                self.assertEqual(data[name]["left"], [[32] * 5, 44])
+        for name in ("disabled", "eleven", "other"):
+            with self.subTest(still=name):
+                self.assertEqual(data[name]["over"], [[32] * 5, 32])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_dock_actions_positions_overflow_and_window_size(self):
         data = self.probe(DOCK_PROBE, files={"ProbeDockWindow.qml": floating_dock_window()})
         self.assertEqual(data["actions"], [2, "viewer.desktop"])
@@ -590,6 +604,95 @@ ShellRoot {
             root.report[name].end = root.state();
             floating.pointerInside = false;
             root.revealing = false;
+            root.step++;
+        }
+    }
+}
+"""
+
+
+# The pointer is set by hand, as in AUTOHIDE_PROBE.
+ZOOM_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/tasks" as Taskbar
+ShellRoot {
+    id: root
+    property var report: ({})
+    property var steps: [["bottom", "crystalshell", true, "bottom"], ["left", "crystalshell", true, "left"],
+                         ["disabled", "crystalshell", false, "bottom"], ["eleven", "eleven", true, "bottom"],
+                         ["other", "retro-terminal", true, "bottom"]]
+    property int step: 0
+    property int phase: 0
+    QtObject {
+        id: mock
+        property var items: Array.from({length: 5}, (_, index) => ({window: {id: index + 1, title: "w"}}))
+        property var workspaces: []
+        function icon(item) { return Qt.resolvedUrl("../probe.svg"); }
+    }
+    Window {
+        visible: true; width: 600; height: 600
+        Taskbar.Dock {
+            id: dock
+            x: 100; y: 100
+            taskbar: mock
+            width: implicitWidth
+            height: implicitHeight
+        }
+    }
+    function find(parent, name) {
+        if (parent.objectName === name) return parent;
+        for (const child of parent.children ?? []) {
+            const found = find(child, name);
+            if (found) return found;
+        }
+        return null;
+    }
+    function image(parent) {
+        if (parent.sourceSize !== undefined) return parent;
+        for (const child of parent.children ?? []) {
+            const found = image(child);
+            if (found) return found;
+        }
+        return null;
+    }
+    // Size on screen of the icon of one entry.
+    function drawn(index) {
+        const icon = image(find(dock, "dockItem-" + index));
+        return Math.round(icon.mapToItem(dock, icon.width, 0).x - icon.mapToItem(dock, 0, 0).x);
+    }
+    function state() {
+        return [[0, 1, 2, 3, 4].map(drawn), image(find(dock, "dockItem-2")).sourceSize.width];
+    }
+    // Longer than the zoom transition.
+    Timer {
+        interval: 300; running: true; repeat: true
+        onTriggered: {
+            if (root.step === root.steps.length) {
+                console.log("TASKBAR " + JSON.stringify(root.report));
+                Qt.quit();
+                return;
+            }
+            const [name, theme, enabled, position] = root.steps[root.step];
+            if (root.phase === 0) {
+                Theme.themeName = theme;
+                Theme.panelAnimation = enabled;
+                dock.position = position;
+                // Centre of the third slot.
+                dock.pointerAt = 2.5 * dock.slotSize;
+                dock.pointing = true;
+                root.phase = 1;
+                return;
+            }
+            if (root.phase === 1) {
+                root.report[name] = {over: root.state()};
+                dock.pointing = false;
+                root.phase = 2;
+                return;
+            }
+            root.report[name].left = root.state();
+            root.phase = 0;
             root.step++;
         }
     }
