@@ -54,6 +54,69 @@ class PackageMenuTests(unittest.TestCase):
                     run.reset_mock()
             self.assertEqual(self.helper["main"](["run", "es", "install-component", "--repo=third-party"]), 2)
 
+    def test_windows_vm_requires_podman_xdg_open_and_one_freerdp_client(self):
+        base = {"/usr/bin/podman", "/usr/bin/xdg-open"}
+        clients = ["/usr/bin/" + name for name in ("sdl-freerdp3", "xfreerdp3", "sdl-freerdp", "xfreerdp")]
+        cases = [(base | {client}, True) for client in clients]
+        cases += [(base, False), (base | {"/usr/bin/wlfreerdp"}, False),
+                  ({"/usr/bin/podman", clients[0]}, False), ({"/usr/bin/xdg-open", clients[0]}, False)]
+        for present, expected in cases:
+            with self.subTest(present=sorted(present)), \
+                    patch.dict(self.functions, {"available": lambda path: path in present}):
+                self.assertIs(self.helper["component_available"]("windows-vm"), expected)
+
+    def test_windows_vm_installs_only_official_packages_and_skips_sudo_when_present(self):
+        packages = ["podman", "freerdp", "xdg-utils"]
+        for context, expected in (
+            (FEDORA, ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", "--repo=fedora,updates",
+                      "--exclude=kernel,kernel-*", "--assumeyes", "install", "--", *packages]),
+            (ARCH, ["/usr/bin/sudo", "--", "/usr/bin/pacman", "-S", "--noconfirm", "--", *packages]),
+        ):
+            with self.subTest(backend=context[0]), patch.dict(self.functions, {
+                "available": lambda path: path == "/usr/bin/sudo",
+                "package_context": lambda _installing: context,
+                "probe": lambda *_args, **_kwargs: "\n".join(packages),
+            }):
+                self.assertEqual(self.helper["component_command"]("windows-vm"), expected)
+
+        present = {"/usr/bin/sudo", "/usr/bin/podman", "/usr/bin/xdg-open", "/usr/bin/xfreerdp"}
+        with patch.dict(self.functions, {"available": lambda path: path in present}), \
+                patch("subprocess.run") as run:
+            self.assertIsNone(self.helper["component_command"]("windows-vm"))
+            self.assertEqual(self.helper["ensure_component"]("windows-vm"), 0)
+            run.assert_not_called()
+
+        with patch.dict(self.functions, {"available": lambda path: path in present,
+                                         "has_foot_parent": lambda: True}), \
+                patch("os.geteuid", return_value=1000), \
+                patch("sys.stdin.isatty", return_value=True), \
+                patch("builtins.input", return_value=""), \
+                patch("sys.stdout", new_callable=io.StringIO) as output, \
+                patch("subprocess.run") as run:
+            args = ["en", "install-component", "windows-vm"]
+            self.assertEqual(self.helper["main"](["run", *args]), 2)
+            self.assertEqual(self.helper["main"](["run-floating", *args]), 0)
+            self.assertIn("already installed", output.getvalue())
+            run.assert_not_called()
+
+    def test_windows_vm_is_wired_into_the_menu_in_both_languages(self):
+        root = Path(__file__).resolve().parents[2]
+        panel = (root / "shell/modules/startmenu/Panel.qml").read_text(encoding="utf-8")
+        service = (root / "shell/core/MaintenanceService.qml").read_text(encoding="utf-8")
+        terminal = (root / "shell/core/ThemedTerminal.js").read_text(encoding="utf-8")
+        for fragment in ('appItem("windows-vm"', 'item("remove-windows-vm"',
+                         '"startmenu.windows_vm_missing": "windows-vm"',
+                         'maintenance.run("install-component", "windows-vm")'):
+            self.assertIn(fragment, panel)
+        self.assertIn('"remove-windows-vm"', service)
+        self.assertIn('["wireguard", "windows-vm", "umu", "exe-desktop"]', service)
+        self.assertIn('"remove-windows-vm": ["startmenu.remove", "startmenu.remove_windows_vm"]', terminal)
+        for language in ("es", "en"):
+            keys = (root / f"i18n/{language}.json").read_text(encoding="utf-8")
+            for name in ("windows_vm", "windows_vm_description", "windows_vm_missing",
+                         "windows_vm_installed", "remove_windows_vm"):
+                self.assertIn(f'"startmenu.{name}":', keys)
+
     def test_fedora_only_uses_enabled_verified_stable_repositories(self):
         official = {
             "enabled": "1", "pkg_gpgcheck": "1", "sslverify": "1",
@@ -1831,7 +1894,7 @@ class PackageMenuTests(unittest.TestCase):
         self.assertEqual(inventory["ai"], ["pi"])
         for key in ("packages", "user_packages", "flatpak", "aur", "mise", "umu_launcher"):
             self.assertTrue(inventory[key], key)
-        for key in ("web_apps", "proton_ge", "run_exe", "wine", "localsend", "bitwarden", "rustdesk", "modules"):
+        for key in ("web_apps", "proton_ge", "run_exe", "wine", "windows_vm", "localsend", "bitwarden", "rustdesk", "modules"):
             self.assertFalse(inventory[key], key)
 
     def test_native_removals_require_visible_confirmation_and_recheck(self):

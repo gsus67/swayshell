@@ -239,6 +239,9 @@ FocusScope {
                 appItem("run-exe", "startmenu.game_run_exe", [],
                     ["application-x-executable"], "exe msi GE-Proton", "run-exe"),
                 {description: I18n.t("startmenu.game_run_exe_description")})] : []),
+            ...(nativeInstaller || maintenanceData.windows_vm ? [Object.assign(
+                appItem("windows-vm", "startmenu.windows_vm", [], ["computer"], "Windows VM RDP Podman", "package"),
+                {description: I18n.t("startmenu.windows_vm_description")})] : []),
             Object.assign(item("proton-ge", "startmenu.game_proton_ge", "proton-ge", "Proton-GE Flathub Steam"),
                 {description: I18n.t("startmenu.game_proton_ge_description")})
         ],
@@ -286,6 +289,9 @@ FocusScope {
             ] : []),
             ...(removals.umu_launcher ? [
                 item("remove-umu-launcher", "startmenu.game_umu_launcher", "umu-launcher", "umu-launcher")
+            ] : []),
+            ...(removals.windows_vm ? [
+                item("remove-windows-vm", "startmenu.remove_windows_vm", "package", "Windows VM FreeRDP")
             ] : [])
         ]),
         "remove-ai": removalEntries([...(removals.ai ?? []).map(aiEntry), ...aiManualRemovals()]),
@@ -1027,7 +1033,8 @@ FocusScope {
             "startmenu.fastfetch_missing": "fastfetch",
             "startmenu.fzf_missing": "fzf",
             "startmenu.web_browser_missing": "chromium",
-            "startmenu.firmware_missing": "fwupd"
+            "startmenu.firmware_missing": "fwupd",
+            "startmenu.windows_vm_missing": "windows-vm"
         })[reason] ?? "";
     }
 
@@ -1036,7 +1043,8 @@ FocusScope {
         const name = ({
             "startmenu.flatpak_missing": "Flatpak", "startmenu.messaging_missing": "Flatpak",
             "startmenu.fastfetch_missing": "fastfetch", "startmenu.fzf_missing": "fzf",
-            "startmenu.web_browser_missing": "Chromium", "startmenu.firmware_missing": "fwupd"
+            "startmenu.web_browser_missing": "Chromium", "startmenu.firmware_missing": "fwupd",
+            "startmenu.windows_vm_missing": "Podman + FreeRDP"
         })[reason];
         return entry.reason || (name ? I18n.t(!((entry.page ?? page) in removalParents) && installableComponent(reason)
             ? "startmenu.missing_install"
@@ -1100,6 +1108,12 @@ FocusScope {
             return actionReason;
         if (entry.id === "install-mise")
             return maintenanceReason(entry, level);
+        if (entry.id === "windows-vm") {
+            if (maintenance.loading) return "startmenu.maintenance_loading";
+            if (maintenance.launching) return "settings.working";
+            if (!maintenanceData.windows_vm) return "startmenu.windows_vm_missing";
+            return maintenanceData.foot ? "" : "startmenu.foot_missing";
+        }
         if (["install", "install-gaming", "install-messaging", "ai", "compatibility", "gaming"].includes(level))
             return "";
         if (entry.id === "thispc" || entry.id === "task-manager") {
@@ -1289,6 +1303,9 @@ FocusScope {
             maintenance.run(entry.id, "");
         } else if (entry.id === "ssh-server") {
             maintenance.run("ssh-server", "");
+        } else if (entry.id === "windows-vm") {
+            // Ya instalado: el helper lo dice en el terminal.
+            maintenance.run("install-component", "windows-vm");
         } else if (level in defaultPages) {
             loadDefaults(level, entry.desktopId);
         } else if (level === "energy") {

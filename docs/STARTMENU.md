@@ -538,11 +538,19 @@ Instalar usa los orígenes configurados y los helpers instalados.
 
 ### Máquina virtual de Windows (en preparación)
 
-Todavía no aparece en Inicio ni instala nada. Por ahora existe la base en
-`shell/modules/startmenu/windows_vm.py`, con estos límites:
+Todavía no crea la máquina. Por ahora existen la base en
+`shell/modules/startmenu/windows_vm.py` y el componente de paquetes
+`windows-vm`, en Instalar → Compatibilidad (terminal flotante), con estos
+límites:
 
 - **Requisitos**: equipo x86_64 con lectura y escritura en `/dev/kvm`, al menos
   6 GiB de memoria y 40 GiB libres (avisa por debajo de 72 GiB).
+- **Paquetes**: `podman`, `freerdp` y `xdg-utils` desde los repositorios
+  oficiales, con el comando visible y confirmación; `sudo` solo se usa en esa
+  transacción. Se consideran instalados si existen Podman, `xdg-open` y uno de
+  `sdl-freerdp3`, `xfreerdp3`, `sdl-freerdp` o `xfreerdp` en `/usr/bin`.
+- **Quitar**: Quitar → Compatibilidad desinstala solo `freerdp`. Podman y
+  `xdg-utils` se conservan porque pueden usarlos otras aplicaciones.
 - **Privilegios y red**: Podman sin root, red en modo usuario, sin capacidades
   adicionales. El visor web (`127.0.0.1:18006`) y RDP (`127.0.0.1:13389`) solo
   escuchan en el equipo local; el visor pide contraseña.
