@@ -8,6 +8,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- Con el tema `crystalshell`, los iconos del Dock **se amplían al pasar el
+  puntero**: de 32 a 44 px el que está debajo y menos los vecinos. Las casillas
+  y la ventana no cambian de tamaño. Los demás temas no cambian y se desactiva
+  con `swayshellctl appearance panels.animation false`.
+
 - Corregida la prueba del anfitrión de paneles, que fallaba con
   `entrance is not defined` porque su doble de `PanelWindow` no incluía la
   animación de entrada. El shell no cambia.

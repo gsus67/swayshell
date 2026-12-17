@@ -201,6 +201,9 @@ El Dock lo hace al mostrarse y cada vez que vuelve si se oculta solo. Cerrar es
 inmediato. El desenfoque del panel no se desplaza: se ve desde el principio en
 la posición final.
 
+La misma opción gobierna la [ampliación de iconos del Dock](MODULOS.md#dock) de
+`crystalshell`.
+
 Está activado por defecto y se guarda en `panels.animation`:
 
 ```sh
