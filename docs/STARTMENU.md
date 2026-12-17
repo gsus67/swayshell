@@ -536,6 +536,22 @@ terminal flotante muestra el comando y pide confirmación antes de ejecutarlo.
 El terminal vuelve a verificar la selección antes de ejecutar. El submenú
 Instalar usa los orígenes configurados y los helpers instalados.
 
+### Máquina virtual de Windows (en preparación)
+
+Todavía no aparece en Inicio ni instala nada. Por ahora existe la base en
+`shell/modules/startmenu/windows_vm.py`, con estos límites:
+
+- **Requisitos**: equipo x86_64 con lectura y escritura en `/dev/kvm`, al menos
+  6 GiB de memoria y 40 GiB libres (avisa por debajo de 72 GiB).
+- **Privilegios y red**: Podman sin root, red en modo usuario, sin capacidades
+  adicionales. El visor web (`127.0.0.1:18006`) y RDP (`127.0.0.1:13389`) solo
+  escuchan en el equipo local; el visor pide contraseña.
+- **Datos**: volumen `swayshell-windows-data`, sin carpetas compartidas. La
+  contraseña se guarda como secreto de Podman, no en el archivo de estado
+  (`windows-vm.json`, en el directorio de estado de swayshell).
+- **Imagen**: `dockurr/windows` de terceros, fijada por digest. El digest fija
+  el contenido, no garantiza que sea de confianza.
+
 ### Aplicaciones predeterminadas
 
 En **Sistema → Predeterminadas** puedes elegir el navegador, el gestor de

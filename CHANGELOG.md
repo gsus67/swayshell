@@ -18,6 +18,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   plana de 30 px. Si no defines `bar.height`, la barra pasa de 26 a
   30 px; no cambia de posición ni se mueven sus módulos.
 
+- **Máquina virtual de Windows (base, todavía sin interfaz)**: módulo con los
+  comandos de Podman sin root, puertos solo en `127.0.0.1`, comprobaciones de
+  KVM, memoria, disco y puertos, y verificación de la etiqueta propia antes de
+  tocar un contenedor, volumen o secreto.
+
 ## v0.1.80
 
 - **Tema Eleven completo**: barra, Inicio, calendario, notificaciones con No
