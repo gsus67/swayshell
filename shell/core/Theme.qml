@@ -14,6 +14,8 @@ Singleton {
     readonly property string selectedThemeName: Resolved.canonicalThemeName(themeName)
     // The only Eleven indicator; modules read this instead of the theme name.
     readonly property bool eleven: Resolved.isEleven(selectedThemeName)
+    // The only CrystalShell indicator; modules read this instead of the theme name.
+    readonly property bool crystal: Resolved.isCrystal(selectedThemeName)
     property string iconSet: "auto"
     // Exact installed family; bar.iconFont wins over the theme's, empty means auto.
     property string configuredIconFont: ""

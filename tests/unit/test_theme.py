@@ -1279,10 +1279,137 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
                     with self.subTest(palette=label, color=key, background=background):
                         self.assertGreaterEqual(contrast(palette[key], palette[background]), 4.5)
 
+    def test_crystalshell_theme_validates_and_matches_spec(self):
+        crystal = load_theme_strict("crystalshell")
+        dark = {"base": "#1b1d24", "surface": "#2b2e38", "text": "#f3f4f8", "muted": "#aab0bf",
+                "accent": "#8fb4ff", "warning": "#f0c36a", "critical": "#ff9d96"}
+        self.assertEqual({key: crystal[key] for key in dark}, dark)
+        self.assertEqual(crystal["light"], {
+            "base": "#eef0f5", "surface": "#ffffff", "text": "#1d2029", "muted": "#4a5163",
+            "accent": "#304c9e", "warning": "#654700", "critical": "#9a1f19",
+        })
+        self.assertEqual((crystal["radius"], crystal["spacing"]), (14, 8))
+        self.assertEqual((crystal["font"], crystal["iconFont"]), ("sans-serif", ""))
+        self.assertEqual((crystal["barHeight"], crystal["barStyle"], crystal["barBackgroundMode"]),
+                         (30, "plano", "solid"))
+        self.assertEqual(crystal["shape"], {
+            "switch": "pill", "controlRadius": 10, "panelRadius": 16, "borderWidth": 1, "rowStyle": "card",
+        })
+        self.assertEqual(crystal["namedAccents"], {
+            "blue": ["#8fb4ff", "#304c9e"],
+            "brown": ["#d8b08c", "#68442c"],
+            "cyan": ["#7fd3e0", "#005563"],
+            "green": ["#8fd6a3", "#175a31"],
+            "magenta": ["#d9a5f0", "#6c3489"],
+            "orange": ["#ffb07a", "#853a0c"],
+            "red": ["#ff9d96", "#9a1f19"],
+            "yellow": ["#f0c36a", "#654700"],
+        })
+
+    def test_crystalshell_theme_text_contrast_is_readable(self):
+        def luminance(color):
+            channels = (int(color[index:index + 2], 16) / 255 for index in (1, 3, 5))
+            linear = (value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+                      for value in channels)
+            red, green, blue = linear
+            return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+        def contrast(first, second):
+            lighter, darker = sorted((luminance(first), luminance(second)), reverse=True)
+            return (lighter + 0.05) / (darker + 0.05)
+
+        crystal = load_theme_strict("crystalshell")
+        for index, (label, palette) in enumerate((("dark", crystal), ("light", crystal["light"]))):
+            inks = {key: palette[key] for key in ("text", "muted", "accent", "warning", "critical")}
+            inks.update({f"accent_{name}": pair[index] for name, pair in crystal["namedAccents"].items()})
+            for key, ink in inks.items():
+                for background in ("base", "surface"):
+                    with self.subTest(palette=label, color=key, background=background):
+                        self.assertGreaterEqual(contrast(ink, palette[background]), 4.5)
+
+    def test_crystalshell_bar_defaults_do_not_move_the_bar(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = {**os.environ, "HOME": directory, "XDG_CONFIG_HOME": str(root / "config"),
+                   "XDG_STATE_HOME": str(root / "state"), "XDG_RUNTIME_DIR": directory}
+            for key in ("SWAYSOCK", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):
+                env.pop(key, None)
+            config = root / "config/swayshell/config.json"
+            config.parent.mkdir(parents=True)
+
+            def resolve(raw):
+                config.write_text(json.dumps({"version": 1, **raw}), encoding="utf-8")
+                result = subprocess.run(  # noqa: S603 - fixed local CLI and test arguments
+                    [sys.executable, str(ROOT / "bin/swayshellctl"), "apply"],
+                    text=True, capture_output=True, timeout=10, env=env,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return json.loads((root / "state/swayshell/resolved.json").read_text(encoding="utf-8"))
+
+            cielo = resolve({"theme": {"name": "cielo"}})["bar"]
+            crystal = resolve({"theme": {"name": "crystalshell"}})["bar"]
+            self.assertEqual((crystal["height"], crystal["style"]), (30, "plano"))
+            self.assertEqual((crystal["position"], crystal["margin"]), (cielo["position"], cielo["margin"]))
+            chosen = resolve({"theme": {"name": "crystalshell"}, "bar": {"height": 26}})["bar"]
+            self.assertEqual(chosen["height"], 26)
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar el indicador del tema")
+    def test_quickshell_crystal_flag_keeps_the_common_bar_sizes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    Timer {
+        interval: 50
+        running: true
+        onTriggered: {
+            const report = {};
+            Theme.barHeight = 30;
+            for (const name of ["retro-terminal", "cielo", "eleven", "crystalshell"]) {
+                Theme.themeName = name;
+                report[name] = {flags: [Theme.eleven, Theme.crystal],
+                    sizes: [Theme.barFontSize, Theme.barIconSlot, Theme.barIconCanvas, Theme.barIconInk,
+                        Theme.barStatusSlot, Theme.workspaceSlot, Theme.workspaceMarkerSize]};
+            }
+            console.log("CRYSTAL " + JSON.stringify(report));
+            Qt.quit();
+        }
+    }
+}
+""", encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                env=env, capture_output=True, text=True, timeout=10,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop"):
+                self.assertNotIn(error, output)
+            report = json.loads(next(line.split("CRYSTAL ", 1)[1]
+                                     for line in output.splitlines() if "CRYSTAL " in line))
+            for name in ("retro-terminal", "cielo"):
+                self.assertEqual(report[name]["flags"], [False, False])
+            self.assertEqual(report["eleven"]["flags"], [True, False])
+            self.assertEqual(report["crystalshell"]["flags"], [False, True])
+            self.assertEqual(report["crystalshell"]["sizes"], report["cielo"]["sizes"])
+
     def test_bundled_theme_names_are_unique_and_translated(self):
         bundled = sorted(path.stem for path in (ROOT / "themes").glob("*.json"))
         self.assertEqual(bundled, sorted(set(bundled)))
-        self.assertEqual(bundled, ["cielo", "eleven", "retro-terminal"])
+        self.assertEqual(bundled, ["cielo", "crystalshell", "eleven", "retro-terminal"])
         for name in bundled:
             self.assertTrue(valid_theme_name(name))
         accents = {theme: list(load_theme_strict(theme)["namedAccents"]) for theme in bundled}
@@ -1314,7 +1441,7 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
             (user_themes / "Bad_Name.json").write_text(json.dumps(base_theme), encoding="utf-8")
 
             found = discover_themes(config_dir)
-            self.assertEqual(found, ["cielo", "eleven", "mi-tema", "retro-terminal"])
+            self.assertEqual(found, ["cielo", "crystalshell", "eleven", "mi-tema", "retro-terminal"])
             self.assertEqual(find_theme_path("cielo", config_dir), user_themes / "cielo.json")
             self.assertEqual(find_theme_path("retro-terminal", config_dir), ROOT / "themes/retro-terminal.json")
 
