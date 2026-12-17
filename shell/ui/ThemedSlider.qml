@@ -4,6 +4,8 @@ import qs.core
 
 Slider {
     id: slider
+    // A slider on a card needs a track that differs from the card fill.
+    property color trackColor: Theme.controlFill(slider)
     implicitHeight: Theme.sliderHeight
     leftPadding: Theme.spacing
     rightPadding: Theme.spacing
@@ -19,7 +21,7 @@ Slider {
         y: (slider.height - height) / 2
         width: slider.availableWidth
         height: Theme.sliderTrackHeight
-        color: Theme.controlFill(slider)
+        color: slider.trackColor
         radius: Theme.controlRadius
 
         Rectangle {
