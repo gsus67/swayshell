@@ -1,6 +1,11 @@
 {
   "notifications.title": "Notification",
   "notifications.close": "Close",
+  "notifications.center": "Notifications",
+  "notifications.dnd": "Do not disturb",
+  "notifications.clear_all": "Clear all",
+  "notifications.empty": "No notifications",
+  "notifications.remove": "Remove from history",
   "install.invalid_home": "HOME must be an absolute path other than /.",
   "install.invalid_destination": "Invalid destination: {path}",
   "install.destination_outside_home": "Destination outside HOME: {path} -> {resolved}",
