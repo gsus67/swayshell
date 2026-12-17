@@ -20,7 +20,7 @@ centrados. Los módulos se pueden activar, desactivar y reordenar en vivo.
 | Monitorización | CPU (`cpu`), memoria (`memory`), GPU (`gpu`) y temperatura de CPU (`temperature`). |
 | Temas | Retro terminal (predeterminado), Cielo, [CrystalShell](docs/TEMAS.md#tema-crystalshell) y [Eleven](docs/TEMAS.md#tema-eleven), que añade paneles flotantes, mosaicos de Ajustes rápidos, calendario e historial de notificaciones. |
 | Dock (opcional, apagado por defecto) | Aplicaciones ancladas y abiertas en una franja que se coloca en cualquier borde, con ocultación automática opcional ([Dock](docs/MODULOS.md#dock)). |
-| Disposiciones | [Eleven](docs/TEMAS.md#disposición-eleven) y [Crystal](docs/TEMAS.md#disposición-crystal) reorganizan la barra cuando las aplicas y se pueden deshacer. Crystal además enciende el Dock. |
+| Disposiciones | [Eleven](docs/TEMAS.md#disposición-eleven) y [Crystal](docs/TEMAS.md#disposición-crystal) reorganizan la barra al elegir su tema o al aplicarlas, y se pueden deshacer. Crystal además enciende el Dock. |
 | Primeros pasos | Guía corta en Inicio para quien llega de Windows ([Primeros pasos](docs/STARTMENU.md#primeros-pasos)). |
 | Desarrollo y creación | **Instalar → Desarrollo** (entre otras, Git, Python, Node.js y Neovim) e **Instalar → Creación y streaming** (entre otras, OBS Studio, Kdenlive y GIMP). |
 | Máquina virtual de Windows | **Instalar → Herramientas**, para programas que no funcionan con Wine. Requiere x86_64 y `/dev/kvm`; la licencia de Windows corre por tu cuenta ([detalles](docs/STARTMENU.md#máquina-virtual-de-windows)). |
