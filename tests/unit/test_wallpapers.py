@@ -211,6 +211,7 @@ class WallpaperTests(unittest.TestCase):
             (directory / "unsupported.txt").write_text("skip")
         items = bg.catalog(self.home, self.assets, self.library)
         self.assertEqual({item["name"] for item in items}, {
+            "crystalshell-1.png",
             "eleven-horizon.png",
             "swayshell-aurora-acantilado.jpeg",
             "swayshell-aurora-fiordo.jpeg",
