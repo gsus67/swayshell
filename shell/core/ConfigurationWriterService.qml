@@ -35,6 +35,10 @@ Scope {
         run(["eleven-layout", operation]);
     }
 
+    function saveCrystalLayout(operation: string): void {
+        run(["crystal-layout", operation]);
+    }
+
     function run(args: var): void {
         if (running)
             return;

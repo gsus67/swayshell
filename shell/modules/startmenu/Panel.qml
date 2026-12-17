@@ -394,7 +394,10 @@ FocusScope {
             item("wallpapers", "wallpaper.title", "wallpaper", "Wallpapers Backgrounds", true),
             item("eleven-layout", "startmenu.eleven_layout", "bar-style", "Eleven layout")
         ].concat(configuration.data?.elevenLayoutUndo
-            ? [item("eleven-layout-undo", "startmenu.eleven_layout_undo", "discard", "Undo Eleven layout")] : []),
+            ? [item("eleven-layout-undo", "startmenu.eleven_layout_undo", "discard", "Undo Eleven layout")] : [],
+            [item("crystal-layout", "startmenu.crystal_layout", "bar-style", "Crystal layout dock")],
+            configuration.data?.crystalLayoutUndo
+            ? [item("crystal-layout-undo", "startmenu.crystal_layout_undo", "discard", "Undo Crystal layout")] : []),
         "appearance-bar": [
             Object.assign(item("tasks", "module.tasks.name", "application", "Taskbar windows pinned apps"), {
                 module: configuration.data?.modules?.find(entry => entry.id === "tasks")
@@ -512,8 +515,8 @@ FocusScope {
             }))
     readonly property var visibleEntries: !filtering || wallpaperInput ? menuEntries : customEntries.concat(matches)
     readonly property string armedAction: power?.armedAction ?? ""
-    property bool elevenArmed: false
-    readonly property bool confirming: armedAction !== "" || elevenArmed
+    property string armedLayout: "" // "eleven" or "crystal" while its confirmation is open
+    readonly property bool confirming: armedAction !== "" || armedLayout !== ""
     readonly property string armedLabel: powerActions.find(action => action.id === armedAction)?.label ?? ""
     property string diskMessage: ""
     property string diskMessageOwner: ""
@@ -862,20 +865,24 @@ FocusScope {
         if (armedAction !== "")
             power.cancel();
         else
-            elevenArmed = false;
+            armedLayout = "";
     }
 
     function confirmPending(): void {
         if (armedAction !== "") {
             power.execute(armedAction);
-        } else if (elevenArmed) {
-            elevenArmed = false;
-            appearance.saveElevenLayout("apply");
+        } else if (armedLayout !== "") {
+            const layout = armedLayout;
+            armedLayout = "";
+            if (layout === "crystal")
+                appearance.saveCrystalLayout("apply");
+            else
+                appearance.saveElevenLayout("apply");
         }
     }
 
     function close(): void {
-        elevenArmed = false;
+        armedLayout = "";
         closing = true;
         panel.Window.window?.close();
     }
@@ -902,7 +909,7 @@ FocusScope {
 
     function setPage(target, selection = 0) {
         search.clear();
-        elevenArmed = false;
+        armedLayout = "";
         page = target;
         localMessage = "";
         // A disk error belongs to the disk that failed: another disk's page starts clean.
@@ -1147,7 +1154,13 @@ FocusScope {
                 return configuration.moduleMessage;
             return "startmenu.module_unavailable";
         }
-        if (level in choices || entry.id === "eleven-layout" || entry.id === "eleven-layout-undo")
+        const layoutEntry = ["eleven-layout", "eleven-layout-undo", "crystal-layout", "crystal-layout-undo"]
+            .includes(entry.id);
+        // The command refuses Crystal while Eleven can still be undone; say why here.
+        if ((entry.id === "crystal-layout" || entry.id === "crystal-layout-undo")
+                && configuration.data?.elevenLayoutUndo)
+            return "startmenu.crystal_layout_blocked";
+        if (level in choices || layoutEntry)
             return !appearance ? "startmenu.appearance_unavailable" : appearance.running ? "settings.working" : "";
         if (level in defaultPages)
             return defaultsRunner.running ? "settings.working" : "";
@@ -1230,9 +1243,13 @@ FocusScope {
         if (component) {
             maintenance.run("install-component", component);
         } else if (entry.id === "eleven-layout") {
-            elevenArmed = true;
+            armedLayout = "eleven";
         } else if (entry.id === "eleven-layout-undo") {
             appearance.saveElevenLayout("undo");
+        } else if (entry.id === "crystal-layout") {
+            armedLayout = "crystal";
+        } else if (entry.id === "crystal-layout-undo") {
+            appearance.saveCrystalLayout("undo");
         } else if (level in removalParents) {
             if (level === "remove-ai" || level === "remove-messaging")
                 maintenance.run(level, entry.id);
@@ -2047,8 +2064,9 @@ FocusScope {
                 anchors { top: parent.top; left: parent.left; right: parent.right }
                 height: longText ? Math.max(Theme.menuRowHeight, implicitHeight) : Theme.menuRowHeight
                 verticalAlignment: Text.AlignVCenter
-                text: longText ? I18n.t("startmenu.eleven_layout_confirm")
-                    : I18n.t("startmenu.confirm_action", {action: panel.armedLabel})
+                text: !longText ? I18n.t("startmenu.confirm_action", {action: panel.armedLabel})
+                    : panel.armedLayout === "crystal" ? I18n.t("startmenu.crystal_layout_confirm")
+                    : I18n.t("startmenu.eleven_layout_confirm")
                 textFormat: Text.PlainText
                 wrapMode: longText ? Text.Wrap : Text.NoWrap
                 elide: longText ? Text.ElideNone : Text.ElideRight
@@ -2064,7 +2082,7 @@ FocusScope {
                 active: panel.confirming
                 canConfirm: panel.armedAction !== ""
                     ? panel.power.can(panel.armedAction) && !panel.power.busy
-                    : panel.elevenArmed && !panel.appearance?.running
+                    : panel.armedLayout !== "" && !panel.appearance?.running
                 onCanceled: panel.cancelConfirmation()
                 onConfirmed: panel.confirmPending()
             }
