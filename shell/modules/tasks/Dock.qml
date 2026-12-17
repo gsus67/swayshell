@@ -13,6 +13,7 @@ Rectangle {
     // Screen edge the dock sits on: top, right, bottom or left.
     property string position: "bottom"
     readonly property alias contextMenu: contextMenu
+    readonly property bool menuOpen: contextMenu.visible
     readonly property var entries: taskbar?.items ?? []
     readonly property int count: entries.length
     readonly property bool vertical: BarGeometry.vertical(position)
