@@ -218,6 +218,122 @@ ShellRoot {
             self.assertEqual(other["look"]["shadows"], 0)
             self.assertEqual((other["look"]["outline"]["width"], other["look"]["outline"]["accent"]), (1, True))
 
+    @unittest.skipUnless(QS, "quickshell requerido para probar la entrada de los paneles")
+    def test_quickshell_panels_animate_in_only_on_eleven_and_crystal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (shell / "ProbeHost.qml").write_text(probe_host(), encoding="utf-8")
+            (shell / "TestPanel.qml").write_text("""
+import QtQuick
+
+Item {
+    required property var settings
+    required property var screen
+    required property var services
+    implicitWidth: 240
+    implicitHeight: 120
+}
+""", encoding="utf-8")
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    property var report: ({})
+
+    ProbeHost { id: host; services: ({}) }
+
+    // [opacity, shift from the final spot along x, along y, geometry x, geometry y]
+    function state() {
+        const box = host.panelContainer;
+        const drawn = box.mapToItem(box.parent, 0, 0);
+        return [box.opacity, drawn.x - box.x, drawn.y - box.y, box.x, box.y];
+    }
+
+    function open(position, along, edge) {
+        host.close();
+        host.toggle({id: "test", panel: Qt.resolvedUrl("TestPanel.qml"), settings: {}},
+                    Quickshell.screens[0], along, edge, position);
+    }
+
+    Timer {
+        property var steps: [
+            ["eleven", "eleven", true, "top"], ["crystal", "crystalshell", true, "bottom"],
+            ["left", "eleven", true, "left"], ["right", "crystalshell", true, "right"],
+            ["disabled", "eleven", false, "top"], ["other", "retro-terminal", true, "top"]]
+        property int step: 0
+        property int phase: 0
+        interval: 300
+        repeat: true
+        running: true
+        onTriggered: {
+            if (step === steps.length) {
+                console.log("ENTRY " + JSON.stringify(root.report));
+                Qt.quit();
+                return;
+            }
+            const [name, theme, enabled, position] = steps[step];
+            if (phase === 0) {
+                // The theme file reloads asynchronously: open on the next tick.
+                Theme.themeName = theme;
+                Theme.panelAnimation = enabled;
+                phase = 1;
+            } else if (phase === 1) {
+                root.open(position, 40, position === "bottom" ? 500 : position === "right" ? 700 : 60);
+                root.report[name] = {start: root.state()};
+                phase = 2;
+            } else {
+                root.report[name].end = root.state();
+                host.close();
+                // Leaving is immediate: the panel is unloaded in the same call.
+                root.report[name].unloaded = host.panelItem === null && !host.panelContainer.visible;
+                phase = 0;
+                step++;
+            }
+        }
+    }
+}
+""", encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
+                   "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                env=env, capture_output=True, text=True, timeout=15,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop"):
+                self.assertNotIn(error, output)
+            report = json.loads(next(line.split("ENTRY ", 1)[1]
+                                     for line in output.splitlines() if "ENTRY " in line))
+            # Sign of the first offset along x and y: every panel comes out of its bar.
+            directions = {"eleven": (0, -1), "crystal": (0, 1), "left": (-1, 0), "right": (1, 0)}
+            for name, expected in directions.items():
+                with self.subTest(animated=name):
+                    start, end = report[name]["start"], report[name]["end"]
+                    self.assertLess(start[0], 1)
+                    signs = tuple((value > 0) - (value < 0) for value in start[1:3])
+                    self.assertEqual(signs, expected)
+                    self.assertEqual(end[:3], [1, 0, 0])
+                    # The geometry itself never moves, so the blur surface stays put.
+                    self.assertEqual(start[3:], end[3:])
+                    self.assertTrue(report[name]["unloaded"])
+            for name in ("disabled", "other"):
+                with self.subTest(still=name):
+                    self.assertEqual(report[name]["start"][:3], [1, 0, 0])
+                    self.assertTrue(report[name]["unloaded"])
+
     def test_startmenu_functions_with_defaults_have_no_type_annotations(self):
         panel = (ROOT / "shell/modules/startmenu/Panel.qml").read_text(encoding="utf-8")
         signatures = re.findall(r"\bfunction\s+\w+\s*\([^)]*\)\s*(?::\s*\w+)?", panel)

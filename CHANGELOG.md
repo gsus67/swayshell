@@ -8,6 +8,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- En los temas `eleven` y `crystalshell`, los paneles y el Dock **aparecen con un
+  fundido y un desplazamiento corto** (150 ms) desde su borde. Se cierran al
+  instante y los demás temas no cambian. Se desactiva con
+  `swayshellctl appearance panels.animation false`. Una versión anterior rechaza
+  `panels.animation`: bórrala de `config.json` antes de volver atrás.
 - **Elegir el tema `eleven` o `crystalshell` aplica su disposición** (**Inicio →
   Apariencia → Tema**, o `swayshellctl appearance theme <nombre>`): ordena la
   barra y, con Crystal, enciende el dock. Si la disposición del otro tema estaba

@@ -216,6 +216,20 @@ class TaskbarTests(unittest.TestCase):
         ])
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_dock_animates_in_only_on_eleven_and_crystal(self):
+        data = self.probe(ENTRY_PROBE, files={"ProbeDockWindow.qml": floating_dock_window()})
+        for name in ("eleven", "crystalshell"):
+            with self.subTest(theme=name):
+                opacity, shift = data[name]["start"]
+                self.assertLess(opacity, 1)
+                self.assertGreater(shift, 0)
+                self.assertEqual(data[name]["end"], [1, 0])
+        for name in ("disabled", "other"):
+            with self.subTest(still=name):
+                self.assertEqual(data[name]["start"], [1, 0])
+                self.assertEqual(data[name]["end"], [1, 0])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_dock_actions_positions_overflow_and_window_size(self):
         data = self.probe(DOCK_PROBE, files={"ProbeDockWindow.qml": floating_dock_window()})
         self.assertEqual(data["actions"], [2, "viewer.desktop"])
@@ -495,6 +509,72 @@ ShellRoot {
     }
 }
 """
+
+ENTRY_PROBE = """
+import QtQuick
+import Quickshell
+import qs.core
+ShellRoot {
+    id: root
+    property var report: ({})
+    property var steps: [["eleven", "eleven", true], ["crystalshell", "crystalshell", true],
+                         ["disabled", "eleven", false], ["other", "retro-terminal", true]]
+    property int step: 0
+    property bool revealing: false
+    QtObject {
+        id: mock
+        property var items: [{window: {id: 1, title: "Notes"}, pinned: false}]
+        property var workspaces: []
+        function icon(item) { return ""; }
+    }
+    ProbeDockWindow {
+        id: floating
+        screen: Quickshell.screens[0]
+        taskbar: mock
+        position: "bottom"
+        autohide: true
+        pointerInside: false
+    }
+    function find(parent, name) {
+        if (parent.objectName === name) return parent;
+        for (const child of parent.children ?? []) {
+            const found = find(child, name);
+            if (found) return found;
+        }
+        return null;
+    }
+    // [opacity, downward shift from the final spot]
+    function state() {
+        const dock = find(floating.contentItem, "dockContent");
+        return [dock.opacity, dock.mapToItem(dock.parent, 0, 0).y - dock.y];
+    }
+    // Long enough for the dock to hide again between themes.
+    Timer {
+        interval: 700; running: true; repeat: true
+        onTriggered: {
+            if (root.step === root.steps.length) {
+                console.log("TASKBAR " + JSON.stringify(root.report));
+                Qt.quit();
+                return;
+            }
+            const [name, theme, enabled] = root.steps[root.step];
+            if (!root.revealing) {
+                Theme.themeName = theme;
+                Theme.panelAnimation = enabled;
+                floating.pointerInside = true;
+                root.report[name] = {start: root.state()};
+                root.revealing = true;
+                return;
+            }
+            root.report[name].end = root.state();
+            floating.pointerInside = false;
+            root.revealing = false;
+            root.step++;
+        }
+    }
+}
+"""
+
 
 def floating_dock_window():
     """DockWindow as a normal window, for the offscreen platform."""

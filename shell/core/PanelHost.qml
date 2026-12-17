@@ -51,6 +51,11 @@ Scope {
             panelItem.settings = nextEntry.settings;
     }
 
+    onPanelItemChanged: {
+        if (panelItem !== null)
+            entrance.play();
+    }
+
     Binding {
         target: content.item
         property: "services"
@@ -116,6 +121,12 @@ Scope {
             implicitWidth: host.panelItem ? host.panelItem.implicitWidth + 2 * contentInset : 0
             implicitHeight: host.panelItem ? host.panelItem.implicitHeight + 2 * contentInset : 0
             Keys.onEscapePressed: host.close()
+            // Only the drawing moves: x and y, and with them the blur surface, stay put.
+            opacity: entrance.progress
+            transform: EntryMotion {
+                id: entrance
+                edge: host.position
+            }
 
             Rectangle {
                 anchors.fill: parent

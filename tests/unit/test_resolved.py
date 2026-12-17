@@ -117,6 +117,16 @@ class ResolvedTests(unittest.TestCase):
         self.assertIsNone(self.sanitize({**value, "font": "<b>Bad</b>"}))
         self.assertIsNone(self.sanitize({**value, "panels": {"background": {"mode": "blur"}}}))
 
+    def test_panel_animation_survives_and_requires_a_boolean(self):
+        value = self.candidate()
+        for enabled in (True, False):
+            value["panels"]["animation"] = enabled
+            self.assertEqual(self.sanitize(value), value)
+        for invalid in (None, 0, "false"):
+            with self.subTest(animation=invalid):
+                value["panels"]["animation"] = invalid
+                self.assertIsNone(self.sanitize(value))
+
     def test_unknown_theme_source_falls_back_without_discarding_the_runtime(self):
         for source in ("legacy", "", "../builtin"):
             with self.subTest(source=source):

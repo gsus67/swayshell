@@ -1196,6 +1196,7 @@
   "startmenu.dock_position": "Dock position",
   "startmenu.dock_autohide": "Auto-hide dock",
   "config.start_menu_position": "panels.startMenuPosition must be button or center",
+  "config.panels_animation": "panels.animation must be true or false",
   "startmenu.catalog_refresh": "Refresh",
   "startmenu.game_corsair_hub": "Corsair Hub",
   "startmenu.game_xbox_cloud_gaming": "Xbox Cloud Gaming",

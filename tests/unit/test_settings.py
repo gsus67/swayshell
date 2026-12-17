@@ -808,7 +808,8 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(self.run_cli("apply", "--if-missing")[0], 0, self.err.getvalue())
         state = json.loads(runtime.read_text())
         self.assertEqual(state["theme"]["font"], "JetBrainsMono Nerd Font")
-        self.assertEqual(state["panels"], {"background": {"mode": "auto"}, "startMenuPosition": "button"})
+        self.assertEqual(state["panels"], {"background": {"mode": "auto"}, "startMenuPosition": "button",
+                                           "animation": True})
 
     def test_prepare_refreshes_a_runtime_without_a_complete_dock(self):
         self.assertEqual(self.run_cli("appearance", "dock.position", "left")[0], 0, self.err.getvalue())
@@ -831,6 +832,18 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(json.loads(runtime.read_text())["panels"]["startMenuPosition"], position)
         self.assertNotEqual(self.run_cli("appearance", "panels.startMenuPosition", "top")[0], 0)
         self.assertEqual(self.config()["panels"]["startMenuPosition"], "button")
+
+    def test_panel_animation_is_on_by_default_persists_and_rejects_other_values(self):
+        runtime = self.root / "state/swayshell/resolved.json"
+        self.assertEqual(self.run_cli("apply")[0], 0, self.err.getvalue())
+        self.assertIs(json.loads(runtime.read_text())["panels"]["animation"], True)
+        for text, value in (("false", False), ("true", True)):
+            with self.subTest(text=text):
+                self.assertEqual(self.run_cli("appearance", "panels.animation", text)[0], 0, self.err.getvalue())
+                self.assertIs(self.config()["panels"]["animation"], value)
+                self.assertIs(json.loads(runtime.read_text())["panels"]["animation"], value)
+        self.assertNotEqual(self.run_cli("appearance", "panels.animation", "1")[0], 0)
+        self.assertIs(self.config()["panels"]["animation"], True)
 
     def test_dock_settings_persist_publish_and_list(self):
         runtime = self.root / "state/swayshell/resolved.json"

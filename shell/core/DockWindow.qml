@@ -30,6 +30,17 @@ PanelWindow {
         : dock.length
     readonly property real length: Math.min(dock.length, maxLength)
 
+    // On screen with something in it: at start and each time an autohidden dock returns.
+    readonly property bool presented: dock.count > 0 && shown
+    onPresentedChanged: {
+        if (presented)
+            entrance.play();
+    }
+    Component.onCompleted: {
+        if (presented)
+            entrance.play();
+    }
+
     function closeMenu(): void {
         dock.closeMenu();
     }
@@ -98,6 +109,11 @@ PanelWindow {
             width: parent.width - (vertical ? dockWindow.gap : 0)
             height: parent.height - (vertical ? 0 : dockWindow.gap)
             visible: dockWindow.shown
+            opacity: entrance.progress
+            transform: EntryMotion {
+                id: entrance
+                edge: dockWindow.position
+            }
             taskbar: dockWindow.taskbar
             position: dockWindow.position
         }
