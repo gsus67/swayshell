@@ -15,6 +15,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   lectores de pantalla.
 - El Dock descuenta el margen de la barra al calcular su longitud máxima.
 
+- Documentación al día: versión soportada en la política de seguridad (v0.1.99),
+  resumen del README con Dock, disposiciones, Primeros pasos, Desarrollo y
+  creación y máquina virtual de Windows (sustituye a una hoja de ruta ya
+  cumplida) y Ajustes rápidos de CrystalShell en la guía de módulos.
+
 - Si ya aplicaste una disposición anterior, ejecuta `undo` antes de volver a aplicarla; así deshacer te devuelve a tu barra original.
 
 - **Herramientas de desarrollo** en **Instalar → Desarrollo**: Git, GCC y Make,
