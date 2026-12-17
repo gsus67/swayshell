@@ -251,7 +251,7 @@ detect_package_manager() {
             [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
             [restorecon]=policycoreutils [semanage]=policycoreutils-python-utils
-            [gio]=glib2 [gsettings]=glib2 [gdbus]=glib2 [bash]=bash)
+            [gio]=glib2 [gsettings]=glib2 [gdbus]=glib2 [bash]=bash [podman]=podman)
         # Run the system's DNF, even if the interactive PATH has a wrapper.
         manager_command=("$sudo_bin" /usr/bin/dnf --no-plugins --repo=fedora --repo=updates
             '--exclude=kernel,kernel-*' --setopt=install_weak_deps=False -y)
@@ -287,7 +287,7 @@ detect_package_manager() {
             [grim]=grim [slurp]=slurp [swayidle]=swayidle [pgrep]=procps-ng [notify-send]=libnotify [bwrap]=bubblewrap
             [icotool]=icoutils [wrestool]=icoutils [update-desktop-database]=desktop-file-utils
             [restorecon]=policycoreutils [semanage]=selinux-python
-            [gio]=glib2 [gsettings]=glib2 [gdbus]=glib2 [bash]=bash)
+            [gio]=glib2 [gsettings]=glib2 [gdbus]=glib2 [bash]=bash [podman]=podman)
         manager_command=("$sudo_bin" /usr/bin/pacman -S --needed --noconfirm --)
     fi
 }
@@ -419,6 +419,7 @@ collect_optionals() {
     collect_optional drivers lspci:pciutils
     collect_optional firmware fwupdmgr:fwupd
     collect_optional power powerprofilesctl:power-profiles-daemon
+    collect_optional windows_vm podman:Podman
     collect_optional brightness brightnessctl
     collect_optional audio pipewire:PipeWire wpctl:WirePlumber
     collect_optional privileges pkexec:polkit udevadm:udev
