@@ -470,6 +470,64 @@ class SettingsTests(unittest.TestCase):
                 # The next layout starts from no copy, as Crystal waits while Eleven's exists.
                 (self.root / f"state/swayshell/{layout}.json").unlink()
 
+    def discover_without(self, *ids, broken=False):
+        """A `discover` that lacks `ids`: absent, or listed in errors as a module with a broken manifest."""
+        discover = GLOBALS["discover"]
+
+        def patched(*args, **kwargs):
+            modules, errors = discover(*args, **kwargs)
+            lost = {key: modules[key] for key in ids if key in modules}
+            return ({key: value for key, value in modules.items() if key not in ids},
+                    {**errors, **({key: "manifiesto roto" for key in lost} if broken else {})})
+
+        return patched
+
+    def test_layout_tiles_does_not_drop_the_switch_of_a_retired_tile_whose_manifest_is_broken(self):
+        for layout in ("eleven-layout", "crystal-layout"):
+            with self.subTest(layout=layout):
+                copy, config, state = self.layout_with_stale_tiles_off(layout)
+                originals = [path.read_bytes() for path in (copy, config, state)]
+
+                with patch.dict(GLOBALS, discover=self.discover_without("battery", broken=True)):
+                    self.assertNotEqual(self.run_cli(layout, "tiles")[0], 0)
+                self.assertIn("manifiesto roto", self.err.getvalue())
+                self.assertNotIn("módulos vueltos a activar", self.err.getvalue())
+                # Nothing was rewritten: the copy still remembers both switches for the next run or the undo.
+                self.assertEqual([path.read_bytes() for path in (copy, config, state)], originals)
+
+                self.assertEqual(self.run_cli(layout, "tiles")[0], 0, self.err.getvalue())
+                self.assertIn("battery, brightness", self.err.getvalue())
+                self.assertEqual(self.config()["modules"]["battery"], {"enabled": True})
+
+    def test_layout_tiles_reports_only_the_retired_tiles_it_turned_back_on(self):
+        for layout in ("eleven-layout", "crystal-layout"):
+            with self.subTest(layout=layout):
+                self.layout_with_stale_tiles_off(layout)
+                # The copy remembers battery and brightness on, but battery is already on in the config
+                # (a config that still names a module this install lacks is rejected as a whole, so the
+                # case cannot be built with an absent module): only brightness is turned back on.
+                config = self.config()
+                config["modules"]["battery"] = {"enabled": True}
+                self.write_config(config)
+                self.assertEqual(self.run_cli(layout, "tiles")[0], 0, self.err.getvalue())
+                self.assertIn("brightness", self.err.getvalue())
+                self.assertNotIn("battery", self.err.getvalue())
+                modules = self.config()["modules"]
+                self.assertEqual(modules["brightness"], {"enabled": True})
+                self.assertEqual(modules["battery"], {"enabled": True})
+
+    def test_an_unknown_module_is_only_skipped_by_layout_tiles(self):
+        # The optional toggles belong to `tiles`: anywhere else a module that is not there is an error.
+        self.write_config({"version": 1})
+        for module in ("battery", "network"):
+            for action in ("enable", "disable"):
+                for broken in (False, True):
+                    with self.subTest(module=module, action=action, broken=broken), \
+                            patch.dict(GLOBALS, discover=self.discover_without(module, broken=broken)):
+                        self.assertNotEqual(self.run_cli(action, module)[0], 0)
+                        self.assertIn(module, self.err.getvalue())
+        self.assertEqual(self.config(), {"version": 1})
+
     def test_layout_undo_rejects_a_non_boolean_switch_of_a_retired_tile(self):
         original = {"version": 1, "modules": {key: {"enabled": True} for key in self.tiles_off}}
         for layout in ("eleven-layout", "crystal-layout"):

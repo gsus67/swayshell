@@ -36,8 +36,10 @@ Item {
     readonly property bool looseNetworkOff: !panel.services?.network?.moduleEnabled
     readonly property bool looseBluetoothOff: !panel.services?.bluetooth
     // The Wi-Fi and Bluetooth lists scroll past this height: three plain rows, plus what the taller row of
-    // a connected network or device (its «Connected» line) takes over a plain one.
+    // a connected network or device (its «Connected» line) takes over a plain one, plus the two gaps the
+    // list leaves between its three rows.
     readonly property int listMaxHeight: 3 * Theme.rowHeight + Math.max(0, Theme.menuDetailHeight - Theme.rowHeight)
+        + 2 * Math.round(Theme.spacing / 2)
 
     // The paired devices are only read on demand, and only while the list that shows them can appear
     // (the loose Bluetooth module is off, which already reads them itself otherwise): ask for them when

@@ -27,8 +27,36 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   3. Para quien **ya tenía la disposición aplicada**: `swayshellctl eleven-layout
      tiles` y `swayshellctl crystal-layout tiles` aplican solo ese paso, sin
      repetir `apply` ni tocar el resto de la barra (ver `docs/TEMAS.md`).
+     `crystal-layout tiles` se rechaza mientras exista la copia de Eleven (primero
+     `eleven-layout undo`). Si `battery` o `brightness` tienen el manifiesto roto,
+     `tiles` falla sin escribir nada (la copia conserva sus interruptores); solo
+     avisa de los módulos que realmente reactivó.
   4. El menú de Inicio de Eleven se ancla a la esquina izquierda de la pantalla
      (abajo con la barra abajo, arriba con la barra arriba).
+
+- **`swayshellctl`: mensajes, ayuda y validación revisados.**
+  1. `first-steps` explica por qué falla (sin Quickshell o sin respuesta del
+     shell); `restart` traduce el error de systemd y limita la espera;
+     `installer-preview` avisa si no hay pantalla gráfica en vez de volcar el
+     error de Qt.
+  2. `appearance` y `apply --appearance` validan el valor (por ejemplo
+     `theme.source`) antes de guardarlo y distinguen ajuste desconocido, valor
+     inválido y ajuste repetido; los avisos de ID inválido muestran el valor.
+  3. `module trust` distingue un ID no instalado de una ruta; `module install
+     --enable` muestra el bloque informativo una sola vez; `module remove`
+     acepta `--yes`. Los módulos externos pendientes de autorización dejan de
+     repetirse tras `appearance`/`set`/`apply --appearance` (`list` y `doctor`
+     los siguen mostrando).
+  4. La ayuda usa metavariables y textos en el idioma elegido (sin `value`,
+     `operation` ni `show program's version…`) y describe `set lang|first-steps`,
+     `enable`, `disable`, `bar-layout`, `exe-icons`, `update --yes`,
+     `move --before/--after/--index`, `list --json` y los ajustes de
+     `apply --appearance`.
+  5. Los avisos de paquetes opcionales aceptan `wlsunset` o `gammastep` (basta
+     uno); el desenfoque de las ventanas del shell solo se pide en SwayFX
+     (se detecta una vez con un `swaymsg` sin efecto); el catálogo en español
+     traduce Kernel, Hardware, Ping, Jitter, Hotspot, Web apps, Gaming,
+     Firmware, Auto y Retro terminal.
 
 - **Instalador (ventana): cuatro correcciones de la revisión de seguridad.**
   1. La ventana ahora **muestra los paquetes obligatorios que faltan** (sway,

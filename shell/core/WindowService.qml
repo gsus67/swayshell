@@ -6,9 +6,34 @@ import qs.core
 
 // Publish plain open-window data and keep Wayland/Sway toplevel operations inside the service.
 Scope {
+    id: service
+
+    // Plain Sway rejects "blur" and logs an error for every window; only SwayFX implements it.
+    // A criteria that matches no window is a no-op on SwayFX and a parse error on plain Sway,
+    // so one harmless probe tells them apart without telemetry.
+    property bool blurSupported: false
+
+    LocalRunner {
+        id: blurProbe
+        executable: "/usr/bin/swaymsg"
+        outputLimit: 4096
+        onCheckedChanged: if (exists) run(["--raw", "[con_id=0] blur disable"])
+        onFinished: (code, data) => {
+            try {
+                const reply = JSON.parse(data);
+                service.blurSupported = Array.isArray(reply) && reply.length > 0
+                    && reply.every(entry => entry?.parse_error !== true);
+            } catch (error) {
+                service.blurSupported = false;
+            }
+        }
+    }
+
     I3IpcListener {
         subscriptions: ["window"]
         onIpcEvent: event => {
+            if (!service.blurSupported)
+                return;
             let payload;
             try {
                 payload = JSON.parse(event.data);

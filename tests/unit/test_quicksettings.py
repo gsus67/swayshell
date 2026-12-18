@@ -140,6 +140,32 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
         self.assertRegex(source, r"HoverHandler \{\s*enabled: row\.switchInteractive \|\| row\.actionable\s*"
                                  r"cursorShape: Qt\.PointingHandCursor\s*\}")
 
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_list_row_hover_highlights_only_rows_that_can_act(self):
+        # A real pointer over real rows: a row that keeps the focus highlight without being able to act
+        # (a connected network, a busy service) must not light up under the pointer, as a row that can does.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "probe"
+            root.mkdir()
+            for name in ("i18n", "themes"):
+                (root.parent / name).symlink_to(ROOT / name, target_is_directory=True)
+            for name in ("core", "ui"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            (root / "shell.qml").write_text(QML_LIST_ROW_HOVER)
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved Quickshell, fixed local test fixture
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
+                capture_output=True, text=True, timeout=12,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn("LIST_ROW_HOVER_PASSED", output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign"):
+                self.assertNotIn(error, output)
+
     def test_gamma_probe_uses_real_ramps_and_releases_controls(self):
         probe = SimpleNamespace(**runpy.run_path(MODULE / "gamma_probe.py"))
 
@@ -705,15 +731,43 @@ ShellRoot {
         require(foreign.contentY === 0, "el panel desplaza un Flickable ajeno: " + foreign.contentY);
         foreign.destroy();
     }
+    function relayout(scroll) {
+        const column = scroll.contentItem.children.find(child => typeof child.forceLayout === "function");
+        require(column, "no hay columna de filas");
+        column.forceLayout();
+    }
+    // The first three rows of a list fit whole inside its viewport, which shows them from the top.
+    function threeRowsFit(scroll, rowName, name, connected) {
+        relayout(scroll);
+        const rows = findAll(scroll, rowName);
+        const where = name + (connected ? " con la fila conectada primero" : " sin fila conectada");
+        require(rows.length >= 3, where + ": filas: " + rows.length);
+        require(rows[0].height === (connected ? Theme.menuDetailHeight : rows[0].implicitHeight),
+            where + ": alto de la primera fila: " + rows[0].height);
+        require(scroll.contentY === 0, where + ": desplazada: " + scroll.contentY);
+        const bottom = rows[2].mapToItem(scroll, 0, 0).y + rows[2].height;
+        require(bottom <= scroll.height, where + ": la tercera fila queda cortada " + (bottom - scroll.height) + " px");
+    }
     // The lists stay short and scroll, so the sliders below them remain in view.
     function checkListHeights() {
         for (const name of ["wifiScroll", "bluetoothScroll"]) {
             const scroll = find(panel.item, name);
             require(scroll.height <= panel.item.listMaxHeight, name + " alto: " + scroll.height);
         }
-        // Three plain rows fit, and the taller row of a connected network or device is counted too.
-        require(panel.item.listMaxHeight >= 3 * Theme.rowHeight + Theme.menuDetailHeight - Theme.rowHeight,
-            "alto máximo de las listas: " + panel.item.listMaxHeight);
+        // The first three rows show whole, with the taller row of a connected network or device first and
+        // without it: the gaps between the rows count too, or the third one is cut by what they add up to.
+        const wifiData = network.networks;
+        const deviceData = bluetooth.devices;
+        for (const connected of [true, false]) {
+            network.networks = wifiData.map(item => Object.assign({}, item, {active: connected && item.active}));
+            bluetooth.devices = deviceData.map(item => Object.assign({}, item, {connected: connected && item.connected}));
+            threeRowsFit(find(panel.item, "wifiScroll"), "wifiNetwork", "Wi-Fi", connected);
+            threeRowsFit(find(panel.item, "bluetoothScroll"), "bluetoothDevice", "Bluetooth", connected);
+        }
+        network.networks = wifiData;
+        bluetooth.devices = deviceData;
+        for (const name of ["wifiScroll", "bluetoothScroll"])
+            relayout(find(panel.item, name));
         const wifi = find(panel.item, "wifiScroll");
         require(wifi.contentHeight > wifi.height, "la lista Wi-Fi no desplaza");
         require(top(find(panel.item, "volume")) > top(find(panel.item, "wifiList")) + wifi.height,
@@ -1252,6 +1306,120 @@ ShellRoot {
             return true;
         }
         return false;
+    }
+}
+'''
+
+QML_LIST_ROW_HOVER = r'''
+import QtQuick
+import QtTest
+import Quickshell
+import qs.core
+import qs.ui
+
+ShellRoot {
+    id: root
+
+    function require(condition, message) {
+        if (!condition)
+            throw new Error(message);
+    }
+
+    TestCase { id: pointer; when: false }
+
+    Window {
+        id: win
+        visible: true
+        width: 320
+        height: 300
+        Column {
+            Repeater {
+                model: 4
+                ListRow {
+                    required property int index
+                    objectName: "row" + index
+                    width: 320
+                    height: 60
+                    label: "Fila " + index
+                    // 0 acts on a click, 1 keeps the focus highlight without acting, 2 is a switch, 3 is plain.
+                    actionable: index === 0
+                    focusHighlight: index === 1
+                    switchVisible: index === 2
+                    switchInteractive: index === 2
+                    activeFocusOnTab: true
+                }
+            }
+        }
+    }
+
+    function find(item, name) {
+        if (item.objectName === name)
+            return item;
+        for (const child of item.children) {
+            const match = find(child, name);
+            if (match)
+                return match;
+        }
+        return null;
+    }
+    function row(index) { return find(win.contentItem, "row" + index); }
+    function over(index) {
+        const item = row(index);
+        pointer.mouseMove(item, item.width / 2, item.height / 2);
+    }
+
+    function verify() {
+        const rows = [0, 1, 2, 3].map(row);
+        require(rows.every(item => item && item.height === 60), "filas: " + rows);
+        // The pointer sits outside every row first: nothing is highlighted.
+        pointer.mouseMove(win.contentItem, 5, 290);
+        require(rows.every(item => !item.highlighted), "resaltada sin puntero");
+        // The pointer really tracks: the row that acts lights up.
+        over(0);
+        require(rows[0].highlighted, "la fila accionable no se resalta al pasar el puntero");
+        require(!rows[1].highlighted && !rows[2].highlighted && !rows[3].highlighted, "resaltan otras filas");
+        // A row that only keeps the focus highlight, or is plain, does not.
+        over(1);
+        require(!rows[0].highlighted, "la fila accionable sigue resaltada fuera del puntero");
+        require(!rows[1].highlighted, "la fila con foco no accionable se resalta al pasar el puntero");
+        over(3);
+        require(!rows[3].highlighted, "una fila simple se resalta al pasar el puntero");
+        over(2);
+        require(rows[2].highlighted, "la fila con interruptor no se resalta al pasar el puntero");
+        // The keyboard focus still marks the row that cannot act, and the plain one stays unmarked.
+        over(3);
+        rows[1].forceActiveFocus();
+        require(rows[1].activeFocus && rows[1].highlighted, "la fila con foco no accionable pierde el resalte del foco");
+        rows[3].forceActiveFocus();
+        require(rows[3].activeFocus && !rows[3].highlighted && !rows[1].highlighted, "resalte de foco en una fila simple");
+        pointer.mouseMove(win.contentItem, 5, 290);
+        return true;
+    }
+
+    Timer {
+        interval: 100
+        running: true
+        repeat: true
+        property int ticks: 0
+        onTriggered: {
+            if (++ticks > 60) {
+                console.error("Tiempo agotado");
+                Qt.exit(2);
+                return;
+            }
+            if (!win.visible || ticks < 3)
+                return;
+            // pointer.* spins the event loop: do not re-enter.
+            running = false;
+            try {
+                root.verify();
+                console.log("LIST_ROW_HOVER_PASSED");
+                Qt.exit(0);
+            } catch (error) {
+                console.error(error);
+                Qt.exit(1);
+            }
+        }
     }
 }
 '''
