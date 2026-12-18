@@ -27,6 +27,28 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   teclado. El cheurón aparece con iconos de bandeja o con módulos guardados y
   pasa al final de los módulos, justo antes de los ajustes rápidos, en las
   disposiciones Eleven y CrystalShell y entre los módulos sin posición.
+
+- Miniaturas de `.exe` en Thunar con **SELinux en modo estricto** (Fedora): si
+  el servicio de miniaturas está confinado y no puede generarlas, ahora se
+  guardan en `~/.cache/thumbnails` desde tu propio usuario al abrir un `.exe`, o
+  con el nuevo `swayshellctl exe-icons [DIR]` para una carpeta. La extracción
+  sigue aislada como antes y la política de SELinux no cambia. Límites: solo se
+  rellenan los tamaños `normal` y `large` (no `x-large` ni `xx-large`; un icono
+  que solo exista por encima de 128 px va únicamente a `large`), y en las rutas
+  alcanzadas por un enlace simbólico el gestor no muestra esas miniaturas,
+  porque navega una URI distinta. Una miniatura vigente escrita por otro
+  gestor (Nautilus) se respeta y no se sobrescribe, un `.exe` sin icono no se
+  reintenta hasta que cambie, y los archivos temporales de la extracción se
+  borran aunque venza el tiempo límite. Correcciones de revisión: un `.exe`
+  cuyo último fotograma del icono es ilegible ya no se marca como «sin icono»
+  si `icotool` dejó fotogramas válidos (decide solo lo que se pudo leer); una
+  miniatura ajena vigente de un tamaño no se sobrescribe aunque falte la del
+  otro (solo se genera la que falta); `docs/STARTMENU.md` aclara que una
+  miniatura ajena con la fecha en segundos enteros, válida para GIO y Nautilus,
+  puede no ser reconocida por tumbler/Thunar si el archivo tiene
+  microsegundos; y se corrige el texto de profundidad de la búsqueda de
+  `exe-icons` (carpeta de partida más dos niveles de subcarpetas).
+
 - Con el tema `crystalshell`, los iconos del Dock **se amplían al pasar el
   puntero**: de 32 a 44 px el que está debajo y menos los vecinos. Las casillas
   y la ventana no cambian de tamaño. Los demás temas no cambian y se desactiva
