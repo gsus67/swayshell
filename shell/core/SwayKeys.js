@@ -16,7 +16,7 @@ var SWAY_BINDING_FLAGS = ["--release", "--locked", "--inhibited", "--whole-windo
 var SWAYSHELL_ACTIONS = {
     list: "list", enable: "enable", disable: "disable", move: "move_module", "bar-layout": "bar_layout",
     "eleven-layout": "eleven_layout", "crystal-layout": "crystal_layout", apply: "apply", set: "set", appearance: "appearance", doctor: "doctor", restart: "restart",
-    files: "files", "task-manager": "task_manager", startmenu: "startmenu",
+    files: "files", "task-manager": "task_manager", startmenu: "startmenu", search: "search",
     "task-view": "task_view",
     "exe-saves-startup": "exe_saves_startup", lock: "lock", module: "module"
 };

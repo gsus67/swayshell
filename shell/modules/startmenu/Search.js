@@ -155,5 +155,69 @@ function catalogState(entry, env) {
     return listed ? "present" : "missing";
 }
 
+// Simple calculations: + - * / ^ and parentheses, with "." or "," decimals. Parsed by hand, never evaluated
+// as code. Returns the result as text, or null when the text is not an operation with a finite result.
+function calculate(text) {
+    const source = String(text).trim().replace(/\s*=$/, "").replace(/×/g, "*").replace(/÷/g, "/");
+    if (source.length > 100)
+        return null;
+    const comma = source.includes(",");
+    const pattern = /\s*(\d+(?:[.,]\d+)?|[-+*\/^()])/y;
+    const tokens = [];
+    while (pattern.lastIndex < source.length) {
+        const match = pattern.exec(source);
+        if (!match)
+            return null;
+        tokens.push(match[1]);
+    }
+    let at = 0;
+    let operations = 0;
+
+    function binary(operators, operand, apply) {
+        let value = operand();
+        while (operators.includes(tokens[at])) {
+            const operator = tokens[at++];
+            operations++;
+            value = apply(operator, value, operand());
+        }
+        return value;
+    }
+
+    function sum() {
+        return binary(["+", "-"], product, (operator, a, b) => operator === "+" ? a + b : a - b);
+    }
+
+    function product() {
+        return binary(["*", "/"], signed, (operator, a, b) => operator === "*" ? a * b : a / b);
+    }
+
+    function signed() {
+        if (tokens[at] === "-" || tokens[at] === "+")
+            return tokens[at++] === "-" ? -signed() : signed();
+        const base = primary();
+        if (tokens[at] !== "^")
+            return base;
+        at++;
+        operations++;
+        return Math.pow(base, signed());
+    }
+
+    function primary() {
+        const token = tokens[at++];
+        if (token === "(") {
+            const value = sum();
+            return tokens[at++] === ")" ? value : NaN;
+        }
+        return /^\d/.test(token ?? "") ? Number(token.replace(",", ".")) : NaN;
+    }
+
+    const value = sum();
+    if (at !== tokens.length || operations === 0 || !Number.isFinite(value))
+        return null;
+    // Exact integers stay as they are; 15 digits hide binary rounding noise (0.1+0.2) in the rest.
+    const result = String(Number.isSafeInteger(value) ? value : Number(value.toPrecision(15)));
+    return comma ? result.replace(".", ",") : result;
+}
+
 if (typeof module !== "undefined")
-    module.exports = {allApps, catalogState, contextual, filterRows, indexMenu, search, searchKey};
+    module.exports = {allApps, calculate, catalogState, contextual, filterRows, indexMenu, search, searchKey};

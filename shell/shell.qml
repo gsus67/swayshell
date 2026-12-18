@@ -356,6 +356,20 @@ ShellRoot {
             return true;
         }
 
+        // The centred search palette of crystalshell: the Start panel without its home view.
+        function toggleSearch(): void {
+            if (sessionLockScreen.locked || !Theme.crystal)
+                return;
+            if (panelHost.isOpen && panelHost.entry?.id === "startmenu" && panelHost.panelItem.palette) {
+                panelHost.close();
+                return;
+            }
+            if (!(panelHost.isOpen && panelHost.entry?.id === "startmenu"))
+                open("startmenu");
+            if (panelHost.isOpen && panelHost.entry?.id === "startmenu")
+                panelHost.panelItem.openPalette();
+        }
+
         // Asked once at session start; false makes the caller try again.
         function firstSteps(): bool {
             if (sessionLockScreen.locked || Quickshell.screens.length === 0)

@@ -70,10 +70,12 @@ WINDOW_RULES = (FLOAT_ABOUT, FLOAT_MAINTENANCE, FLOAT_UTILITIES, TERMINAL_BORDER
 OPEN_FILES = b"bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshellctl files"
 OPEN_TASK_MANAGER = b"bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager"
 OPEN_TASK_VIEW = b"bindsym Mod4+Tab exec --no-startup-id ~/.local/bin/swayshellctl task-view"
+# The search palette of crystalshell; the command does nothing with other themes.
+OPEN_SEARCH = b"bindsym Mod4+p exec --no-startup-id ~/.local/bin/swayshellctl search"
 NEXT_WINDOW = b"bindsym Mod1+Tab focus next"
 PREVIOUS_WINDOW = b"bindsym Mod1+Shift+Tab focus prev"
 DEFAULT_BINDINGS = {b"mod4+e": OPEN_FILES, b"control+shift+escape": OPEN_TASK_MANAGER,
-                    b"mod4+tab": OPEN_TASK_VIEW,
+                    b"mod4+tab": OPEN_TASK_VIEW, b"mod4+p": OPEN_SEARCH,
                     b"mod1+tab": NEXT_WINDOW, b"mod1+shift+tab": PREVIOUS_WINDOW}
 # Sway accepts several names for one modifier; compare combinations by a single one.
 MODIFIER_ALIASES = {b"ctrl": b"control", b"alt": b"mod1", b"super": b"mod4", b"logo": b"mod4"}

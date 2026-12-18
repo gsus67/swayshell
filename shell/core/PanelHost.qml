@@ -14,8 +14,9 @@ Scope {
     property real edge: 0
     property string position: "top"
     property string startMenuPosition: "button"
+    // The search palette is always centred, wherever the Start menu opens.
     readonly property bool centered: entry?.id === "task-view"
-        || (entry?.id === "startmenu" && startMenuPosition === "center")
+        || (entry?.id === "startmenu" && (startMenuPosition === "center" || panelItem?.palette === true))
     readonly property bool isOpen: entry !== null && panelItem !== null
     readonly property Item panelItem: content.item as Item
     readonly property bool externalDialogOpen: panelItem?.wallpaperDialogOpen === true
