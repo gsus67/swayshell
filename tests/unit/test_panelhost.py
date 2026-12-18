@@ -565,6 +565,13 @@ ShellRoot {
                 with self.subTest(immediate=name):
                     self.assertEqual((report[name]["loaded"], report[name]["window"]), (False, False))
 
+    def test_pinned_start_relies_on_centered_alone_for_the_menu_position(self):
+        source = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
+        # startMenuPosition only admits "button" and "center", and "center" is already part of `centered`.
+        self.assertIn('readonly property bool pinnedStart: Theme.eleven && shownId === "startmenu" && !centered\n',
+                      source)
+        self.assertNotIn('startMenuPosition === "button"', source)
+
     def test_startmenu_functions_with_defaults_have_no_type_annotations(self):
         panel = (ROOT / "shell/modules/startmenu/Panel.qml").read_text(encoding="utf-8")
         signatures = re.findall(r"\bfunction\s+\w+\s*\([^)]*\)\s*(?::\s*\w+)?", panel)

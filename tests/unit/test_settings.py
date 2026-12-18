@@ -433,6 +433,64 @@ class SettingsTests(unittest.TestCase):
                 self.assertNotEqual(self.run_cli(layout, "tiles")[0], 0)
                 self.assertEqual(config_path.read_bytes(), before)
 
+    def test_layout_tiles_without_an_applied_arrangement_names_its_own_operation(self):
+        self.write_config({"version": 1})
+        for layout in ("eleven-layout", "crystal-layout"):
+            with self.subTest(layout=layout):
+                self.assertNotEqual(self.run_cli(layout, "tiles")[0], 0)
+                self.assertIn("aplícala primero", self.err.getvalue())
+                self.assertNotIn("disposición anterior", self.err.getvalue())
+                # Undoing nothing keeps its own message.
+                self.assertNotEqual(self.run_cli(layout, "undo")[0], 0)
+                self.assertIn("no hay una disposición anterior que recuperar", self.err.getvalue())
+
+    def test_layout_tiles_skips_a_tile_module_that_is_not_installed_as_apply_does(self):
+        discover = GLOBALS["discover"]
+
+        def without_bluetooth(*args, **kwargs):
+            modules, errors = discover(*args, **kwargs)
+            return {key: value for key, value in modules.items() if key != "bluetooth"}, errors
+
+        for layout in ("eleven-layout", "crystal-layout"):
+            with self.subTest(layout=layout), patch.dict(GLOBALS, discover=without_bluetooth):
+                self.write_config({"version": 1})
+                self.assertEqual(self.run_cli(layout, "apply")[0], 0, self.err.getvalue())
+                self.assertNotIn("bluetooth", self.config().get("modules", {}))
+                config = self.config()
+                for key in ("network", "nightlight", "audio"):
+                    config["modules"][key] = {"enabled": True}
+                self.write_config(config)
+
+                self.assertEqual(self.run_cli(layout, "tiles")[0], 0, self.err.getvalue())
+
+                modules = self.config()["modules"]
+                self.assertEqual({key: modules[key] for key in ("network", "nightlight", "audio")},
+                                 {key: {"enabled": False} for key in ("network", "nightlight", "audio")})
+                self.assertNotIn("bluetooth", modules)
+                # The next layout starts from no copy, as Crystal waits while Eleven's exists.
+                (self.root / f"state/swayshell/{layout}.json").unlink()
+
+    def test_layout_undo_rejects_a_non_boolean_switch_of_a_retired_tile(self):
+        original = {"version": 1, "modules": {key: {"enabled": True} for key in self.tiles_off}}
+        for layout in ("eleven-layout", "crystal-layout"):
+            for value in ("yes", 1, None, [], {}):
+                with self.subTest(layout=layout, value=value):
+                    shutil.rmtree(self.root / "state", ignore_errors=True)
+                    copy = self.root / f"state/swayshell/{layout}.json"
+                    self.write_config(original)
+                    self.assertEqual(self.run_cli(layout, "apply")[0], 0, self.err.getvalue())
+                    saved = json.loads(copy.read_text())
+                    saved["modules"]["battery"] = {"enabled": value}
+                    copy.write_text(json.dumps(saved))
+                    config_path = self.root / "config/swayshell/config.json"
+                    before = config_path.read_bytes()
+
+                    # The validation rejects it, as for any other key a copy cannot hold; nothing is undone.
+                    self.assertNotEqual(self.run_cli(layout, "undo")[0], 0)
+                    self.assertIn("la copia de la disposición anterior no es válida", self.err.getvalue())
+                    self.assertTrue(copy.exists())
+                    self.assertEqual(config_path.read_bytes(), before)
+
     def test_eleven_layout_applied_twice_still_undoes_to_the_original(self):
         original = {"version": 1, "bar": {"position": "left"}}
         self.write_config(original)
@@ -823,7 +881,8 @@ class SettingsTests(unittest.TestCase):
             return [path.read_bytes() for path in (config, state, *copies)]
 
         originals = contents()
-        for operation in ("apply", "undo"):
+        # `tiles` rewrites Crystal's copy, so it waits too: it is not an exception to the order.
+        for operation in ("apply", "undo", "tiles"):
             with self.subTest(operation=operation):
                 self.assertNotEqual(self.crystal(operation), 0)
                 self.assertIn("eleven-layout undo", self.err.getvalue())

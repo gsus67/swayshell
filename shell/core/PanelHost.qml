@@ -24,7 +24,6 @@ Scope {
     // Eleven's Start menu hugs the left corner of the screen, wherever its button sits on a horizontal
     // bar: at the bottom-left with a bottom bar (like Windows), at the top-left under a top bar.
     readonly property bool pinnedStart: Theme.eleven && shownId === "startmenu" && !centered
-        && startMenuPosition === "button"
     readonly property bool isOpen: entry !== null && panelItem !== null
     readonly property Item panelItem: content.item as Item
     readonly property bool externalDialogOpen: panelItem?.wallpaperDialogOpen === true
@@ -153,8 +152,8 @@ Scope {
             // Crystal's rounded corners would show the square blur surface; it is pulled inside them.
             readonly property int blurInset: Theme.crystal ? Math.ceil(Theme.panelRadius * 0.3) : 0
             // Eleven centres along the bar, except its Start menu on a horizontal bar, which geometry
-            // pins to the left screen corner (pinnedStart). Crystal stays under the widget that opened the panel,
-            // 8 px away from the screen edges, or centred when there is no room for that margin.
+            // pins to the left screen corner (pinnedStart). Crystal stays under the widget that opened the
+            // panel, 8 px away from the screen edges, or centred when there is no room for that margin.
             readonly property real along: {
                 const side = BarGeometry.vertical(host.position);
                 const extent = side ? backdrop.height : backdrop.width;

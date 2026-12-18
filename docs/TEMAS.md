@@ -382,8 +382,9 @@ dispositivos Bluetooth emparejados; mantener también los módulos sueltos dupli
 los controles. Esas listas no dependen del tema sino del módulo suelto: cada una
 aparece solo mientras su módulo (`network` o `bluetooth`) está apagado, también con
 el tema clásico, donde el panel las muestra con el mismo foco de teclado que con
-los mosaicos; con el módulo suelto activo no se listan, para no duplicarlo. No apaga `battery` (es la única interfaz de los perfiles de
-energía) ni `brightness`.
+los mosaicos; con el módulo suelto activo no se listan, para no duplicarlo. No
+apaga `battery` (es la única interfaz de los perfiles de energía) ni
+`brightness`.
 
 **Si ya habías aplicado la disposición antes de este cambio**, elegir de nuevo el
 tema no quita los módulos duplicados, porque la disposición ya está aplicada y su
@@ -442,8 +443,8 @@ El ajuste **Posición menú** se conserva: `button` deja Inicio junto a la barra
 `center` lo pone en el centro de la pantalla. Con `button` y la barra arriba o
 abajo, Inicio no se centra como los demás paneles: se ancla a la esquina izquierda
 de la pantalla (abajo con la barra abajo, arriba con la barra arriba), a 12 px
-del borde, sin alinearse con el botón. Con la barra a la
-izquierda o a la derecha se centra en vertical como los paneles.
+del borde, sin alinearse con el botón. Con la barra a la izquierda o a la
+derecha se centra en vertical como los paneles.
 
 ### Paleta
 
@@ -671,8 +672,10 @@ habías aplicado la disposición antes de que incluyera el menú del sistema,
 actívalo con `swayshellctl enable systemmenu`.
 
 Mientras exista la copia de la [disposición Eleven](#disposición-eleven),
-`crystal-layout` se niega a aplicar y a deshacer: ejecuta antes
-`swayshellctl eleven-layout undo`. Así las dos se deshacen siempre en orden.
+`crystal-layout` se niega a aplicar, a deshacer y también a ejecutar `tiles`
+(que reescribe la copia de Crystal con lo que la configuración dice ahora, cambios
+de Eleven incluidos): ejecuta antes `swayshellctl eleven-layout undo`. Así las dos
+se deshacen siempre en orden, con Eleven encima de Crystal.
 
 ### Fondo `assets/wallpapers/crystalshell-1.png`
 

@@ -415,7 +415,7 @@ def parse_setting_cli_value(label, rule, raw_value):
 def configuration(raw, defaults, config_dir, action, module_id=None, move=None, *,
                   safe=False, lang=None, appearance=(), toggles=(), module_settings=(),
                   layout_edit=None, list_settings=False, screen_off=None, first_steps=None, arrangement=None,
-                  overflow=None):
+                  overflow=None, optional_toggles=()):
     # Preserve the original defaults for settings omitted by existing files.
     defaults = {
         **defaults,
@@ -501,6 +501,9 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
         changed.setdefault("version", 1)
         for value, enabled in toggles:
             identifier(value)
+            if value not in modules and value in optional_toggles:
+                # As `apply` does: a module this install does not have is not there to turn off.
+                continue
             if value not in modules:
                 raise ConfigError(f'{value}: {errors.get(value, t("resolve.unknown_module"))}')
             if enabled and modules[value].get("external") and not modules[value].get("trusted"):
@@ -704,11 +707,12 @@ def discard_retired_tile_switches(saved):
 
     The rest of their entry stays; an entry left empty goes. A switch that was on is remembered in
     `reenable`: the intermediate version that wrote it also turned the module off in the config.
-    Anything else is left for the caller's validation to reject.
+    Only a boolean switch is dropped: a value that is not one stays in the entry, and the caller's
+    validation rejects the copy, like any other key it does not know.
     """
     modules, reenable = {}, []
     for module_id, entry in saved["modules"].items():
-        if module_id in RETIRED_TILES and isinstance(entry, dict) and "enabled" in entry:
+        if module_id in RETIRED_TILES and isinstance(entry, dict) and isinstance(entry.get("enabled"), bool):
             if entry["enabled"] is True:
                 reenable.append(module_id)
             entry = {key: value for key, value in entry.items() if key != "enabled"}
@@ -740,12 +744,13 @@ def report_restored_tiles(saved):
         print(t("cli.layout_switches_restored", ids=", ".join(saved.restored)), file=sys.stderr)
 
 
-def read_arrangement_snapshot(preset, path):
+def read_arrangement_snapshot(preset, path, missing=None):
+    """The saved copy at path; `missing` is the message key when there is none (default: nothing to undo)."""
     check_runtime_file(path)
     try:
         saved = load_json(path)
     except FileNotFoundError as error:
-        raise ConfigError(t(preset.no_undo)) from error
+        raise ConfigError(t(missing or preset.no_undo)) from error
     except ConfigError as error:
         raise ConfigError(t(preset.invalid)) from error
     if isinstance(saved, dict) and isinstance(saved.get("modules"), dict):
@@ -1494,12 +1499,16 @@ def execute(args, config_dir):
         arrangement = saved = None
         preset = ARRANGEMENTS.get(args.action)
         if preset is not None:
-            # Two undo copies only unwind in order: while Eleven's exists, Crystal waits.
-            if (args.action == "crystal-layout" and args.operation != "tiles"
+            # Two undo copies only unwind in order: while Eleven's exists, Crystal waits. That includes
+            # `tiles`, which rewrites Crystal's copy with what the config says now, Eleven's changes included.
+            if (args.action == "crystal-layout"
                     and os.path.lexists(state_dir / ARRANGEMENTS["eleven-layout"].copy)):
                 raise ConfigError(t("cli.crystal_layout_eleven_first"))
             copy_path = state_dir / preset.copy
-            saved = read_arrangement_snapshot(preset, copy_path) if args.operation in ("undo", "tiles") else None
+            saved = None
+            if args.operation in ("undo", "tiles"):
+                saved = read_arrangement_snapshot(
+                    preset, copy_path, "cli.layout_tiles_no_arrangement" if args.operation == "tiles" else None)
             if args.operation == "tiles":
                 # Only the loose modules the quicksettings panel replaces: the rest of the saved
                 # arrangement is neither applied again nor touched.
@@ -1522,6 +1531,8 @@ def execute(args, config_dir):
                 appearance=appearance, toggles=toggles, module_settings=module_settings, layout_edit=layout_edit,
                 arrangement=arrangement,
                 overflow=(args.operation, args.module) if args.action == "overflow" else None,
+                optional_toggles=(*QUICKSETTINGS_TILES, *RETIRED_TILES)
+                if preset is not None and args.operation == "tiles" else (),
             )
         except ConfigError as error:
             if not prepare:

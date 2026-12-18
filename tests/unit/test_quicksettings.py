@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -111,6 +112,33 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
                     template = QML_ELEVEN.replace("MINIMAL", json.dumps(minimal)).replace("STYLE", json.dumps(style))
                     with self.run_panel(template, "QUICK_SETTINGS_ELEVEN_PASSED", backlight_present=not minimal):
                         pass
+
+    def test_list_rows_answer_enter_ignore_key_repeat_and_set_height_and_role(self):
+        source = (MODULE / "Panel.qml").read_text(encoding="utf-8")
+        for key in ("Return", "Enter", "Space"):
+            with self.subTest(key=key):
+                handlers = re.findall(rf"Keys\.on{key}Pressed: event => \{{ if \(!event\.isAutoRepeat\) \w+\(\); \}}",
+                                      source)
+                self.assertEqual(len(handlers), 2, "una fila Wi-Fi y una Bluetooth")
+        self.assertNotRegex(source, r"Keys\.on(Return|Enter|Space)Pressed: \w+\(\)")
+        self.assertEqual(source.count("Accessible.role: joinable ? Accessible.Button : Accessible.StaticText"), 2)
+        self.assertNotRegex(source, r"Accessible\.role: Accessible\.Button")
+        self.assertEqual(source.count('height: contextLabel !== "" ? Theme.menuDetailHeight : implicitHeight'), 2)
+        self.assertIn("Theme.menuDetailHeight", re.search(r"listMaxHeight: [^\n]*", source).group(0))
+
+    def test_panel_reveal_only_scrolls_flickables_between_the_control_and_its_contents(self):
+        source = (MODULE / "Panel.qml").read_text(encoding="utf-8")
+        body = source[source.index("    function reveal(item)"):source.index("    // Whether the keyboard focus sits")]
+        self.assertIn("lists.push(ancestor)", body)
+        self.assertLess(body.index("if (ancestor === contents)"), body.index("scrollInto(list, item)"))
+        self.assertNotRegex(body, r"\n            if \(ancestor\.contentItem[^\n]*\n\s*scrollInto\(ancestor")
+
+    def test_list_row_tracks_the_hover_of_a_row_that_becomes_actionable_later(self):
+        source = (ROOT / "shell/ui/ListRow.qml").read_text(encoding="utf-8")
+        # The tracking handler is always on: one that is switched on later waits for the next pointer move.
+        self.assertIn("HoverHandler { id: hover }", source)
+        self.assertRegex(source, r"HoverHandler \{\s*enabled: row\.switchInteractive \|\| row\.actionable\s*"
+                                 r"cursorShape: Qt\.PointingHandCursor\s*\}")
 
     def test_gamma_probe_uses_real_ramps_and_releases_controls(self):
         probe = SimpleNamespace(**runpy.run_path(MODULE / "gamma_probe.py"))
@@ -630,6 +658,12 @@ ShellRoot {
         require(rows.length === 5 && rows[0].label === "Casa" && rows[1].label === "Vecino", "filas Wi-Fi: " + rows.length);
         // Only a saved profile that is not already active can be joined.
         require(!rows[0].joinable && !rows[1].joinable && rows[2].joinable && !rows[3].joinable, "filas unibles");
+        // The «Connected» line takes the taller row; the others keep their own height.
+        require(rows[0].height === Theme.menuDetailHeight && rows[1].height === rows[1].implicitHeight
+            && rows[0].height > rows[1].height, "alto de las filas Wi-Fi: " + rows[0].height + " " + rows[1].height);
+        // Only a row that can be joined is announced as a button.
+        require(rows[2].Accessible.role === Accessible.Button && rows[1].Accessible.role === Accessible.StaticText
+            && rows[0].Accessible.role === Accessible.StaticText, "rol de las filas Wi-Fi");
         const before = calls.length;
         rows[0].connect();
         rows[1].connect();
@@ -647,21 +681,39 @@ ShellRoot {
 
         const devices = findAll(btList, "bluetoothDevice");
         require(devices.length === 4 && devices[0].label === "Auriculares", "filas Bluetooth: " + devices.length);
+        require(devices[0].height === Theme.menuDetailHeight && devices[1].height === devices[1].implicitHeight
+            && devices[0].height > devices[1].height, "alto de las filas Bluetooth: " + devices[0].height);
+        require(devices[1].Accessible.role === Accessible.Button, "rol de un dispositivo disponible");
         devices[1].toggle();
         require(calls[calls.length - 1] === "device:BB", "dispositivo Bluetooth: " + calls);
         bluetooth.busy = true;
-        require(!devices[1].joinable, "dispositivo ocupado");
+        require(!devices[1].joinable && devices[1].Accessible.role === Accessible.StaticText, "dispositivo ocupado");
         devices[1].toggle();
         require(calls[calls.length - 1] === "device:BB" && calls.filter(call => call === "device:BB").length === 1,
             "dispositivo ocupado actúa: " + calls);
         bluetooth.busy = false;
+        checkRevealStaysInside();
+    }
+    // The panel only scrolls what it owns: a control outside its contents, in a Flickable of its own, is left alone.
+    function checkRevealStaysInside() {
+        const foreign = Qt.createQmlObject(
+            "import QtQuick; Flickable { visible: false; width: 50; height: 20; contentHeight: 300; "
+            + "Item { objectName: 'far'; y: 200; width: 10; height: 10 } }", panel);
+        const far = find(foreign, "far");
+        require(far !== null, "no se creó el control ajeno");
+        panel.item.reveal(far);
+        require(foreign.contentY === 0, "el panel desplaza un Flickable ajeno: " + foreign.contentY);
+        foreign.destroy();
     }
     // The lists stay short and scroll, so the sliders below them remain in view.
     function checkListHeights() {
         for (const name of ["wifiScroll", "bluetoothScroll"]) {
             const scroll = find(panel.item, name);
-            require(scroll.height <= 3 * Theme.rowHeight, name + " alto: " + scroll.height);
+            require(scroll.height <= panel.item.listMaxHeight, name + " alto: " + scroll.height);
         }
+        // Three plain rows fit, and the taller row of a connected network or device is counted too.
+        require(panel.item.listMaxHeight >= 3 * Theme.rowHeight + Theme.menuDetailHeight - Theme.rowHeight,
+            "alto máximo de las listas: " + panel.item.listMaxHeight);
         const wifi = find(panel.item, "wifiScroll");
         require(wifi.contentHeight > wifi.height, "la lista Wi-Fi no desplaza");
         require(top(find(panel.item, "volume")) > top(find(panel.item, "wifiList")) + wifi.height,

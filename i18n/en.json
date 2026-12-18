@@ -988,6 +988,7 @@
   "cli.crystal_layout_invalid": "the saved previous layout is invalid",
   "cli.crystal_layout_no_undo": "there is no previous layout to restore",
   "cli.layout_switches_restored": "modules turned back on because the previous copy had them on: {ids}",
+  "cli.layout_tiles_no_arrangement": "there is no applied layout whose loose modules could be turned off: apply it first",
   "cli.crystal_layout_eleven_first": "undo the Eleven layout first: swayshellctl eleven-layout undo",
   "cli.overflow_help": "keep bar modules behind the tray arrow",
   "cli.overflow_add_help": "move a module to the arrow (enables the tray)",

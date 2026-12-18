@@ -35,8 +35,9 @@ Item {
     // show when that module is off (the Eleven/Crystal layout turns them off), or they would duplicate it.
     readonly property bool looseNetworkOff: !panel.services?.network?.moduleEnabled
     readonly property bool looseBluetoothOff: !panel.services?.bluetooth
-    // The Wi-Fi and Bluetooth lists scroll past this height (three rows).
-    readonly property int listMaxHeight: 3 * Theme.rowHeight
+    // The Wi-Fi and Bluetooth lists scroll past this height: three plain rows, plus what the taller row of
+    // a connected network or device (its «Connected» line) takes over a plain one.
+    readonly property int listMaxHeight: 3 * Theme.rowHeight + Math.max(0, Theme.menuDetailHeight - Theme.rowHeight)
 
     // The paired devices are only read on demand, and only while the list that shows them can appear
     // (the loose Bluetooth module is off, which already reads them itself otherwise): ask for them when
@@ -62,14 +63,19 @@ Item {
 
     // A row of the Wi-Fi or Bluetooth list sits in that list's own Flickable, inside the panel's:
     // the list scrolls first, then the panel brings the visible row into view.
+    // Only a control inside this panel's contents moves anything: the focus can sit on another part of the
+    // window, and a Flickable out there is not this panel's to scroll.
     function reveal(item) {
+        const lists = [];
         for (let ancestor = item?.parent; ancestor; ancestor = ancestor.parent) {
             if (ancestor === contents) {
+                for (const list of lists)
+                    scrollInto(list, item);
                 scrollInto(scroll, item);
                 return;
             }
             if (ancestor.contentItem && ancestor.contentY !== undefined)
-                scrollInto(ancestor, item);
+                lists.push(ancestor);
         }
     }
 
@@ -351,6 +357,8 @@ Item {
 
                                 objectName: "wifiNetwork"
                                 width: wifiRows.width
+                                // The «Connected» line needs the taller row, as in the network panel.
+                                height: contextLabel !== "" ? Theme.menuDetailHeight : implicitHeight
                                 label: Theme.plainText(modelData.ssid, 80)
                                 contextLabel: modelData.active ? I18n.t("common.connected") : ""
                                 icon: panel.network?.wifiSignalIcon(modelData.signal) ?? ""
@@ -363,11 +371,14 @@ Item {
                                 // keyboard focus highlight stays on the focused row even when it cannot.
                                 actionable: joinable
                                 focusHighlight: true
-                                Accessible.role: Accessible.Button
+                                // A network that cannot be joined is plain text, not a button that does nothing.
+                                Accessible.role: joinable ? Accessible.Button : Accessible.StaticText
                                 Accessible.name: label
                                 Accessible.onPressAction: connect()
-                                Keys.onReturnPressed: connect()
-                                Keys.onSpacePressed: connect()
+                                // Holding the key down does not join again and again.
+                                Keys.onReturnPressed: event => { if (!event.isAutoRepeat) connect(); }
+                                Keys.onEnterPressed: event => { if (!event.isAutoRepeat) connect(); }
+                                Keys.onSpacePressed: event => { if (!event.isAutoRepeat) connect(); }
 
                                 function connect(): void {
                                     if (joinable)
@@ -445,6 +456,8 @@ Item {
 
                                 objectName: "bluetoothDevice"
                                 width: bluetoothRows.width
+                                // The «Connected» line needs the taller row, as in the network panel.
+                                height: contextLabel !== "" ? Theme.menuDetailHeight : implicitHeight
                                 label: Theme.plainText(modelData.name, 80)
                                 contextLabel: modelData.connected ? I18n.t("common.connected") : ""
                                 icon: Icons.glyph("bluetooth")
@@ -456,11 +469,14 @@ Item {
                                 // keyboard focus highlight stays on the focused row even when it cannot.
                                 actionable: joinable
                                 focusHighlight: true
-                                Accessible.role: Accessible.Button
+                                // A device that cannot act now is plain text, not a button that does nothing.
+                                Accessible.role: joinable ? Accessible.Button : Accessible.StaticText
                                 Accessible.name: label
                                 Accessible.onPressAction: toggle()
-                                Keys.onReturnPressed: toggle()
-                                Keys.onSpacePressed: toggle()
+                                // Holding the key down does not toggle again and again.
+                                Keys.onReturnPressed: event => { if (!event.isAutoRepeat) toggle(); }
+                                Keys.onEnterPressed: event => { if (!event.isAutoRepeat) toggle(); }
+                                Keys.onSpacePressed: event => { if (!event.isAutoRepeat) toggle(); }
 
                                 function toggle(): void {
                                     if (joinable)

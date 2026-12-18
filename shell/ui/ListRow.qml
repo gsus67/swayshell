@@ -57,8 +57,12 @@ Item {
         border.width: row.cardRow || ((row.actionable || row.focusHighlight) && row.activeFocus) ? Theme.borderWidth : 0
         border.color: row.highlighted ? Theme.accent : Theme.muted
     }
+    // Always on, so the hover state is current when the row becomes actionable under a resting pointer
+    // (a handler that is switched on only starts to track at the next pointer move); `highlighted`
+    // already needs actionable, switchInteractive or focusHighlight.
+    HoverHandler { id: hover }
+    // Only a row that can act takes the hand cursor.
     HoverHandler {
-        id: hover
         enabled: row.switchInteractive || row.actionable
         cursorShape: Qt.PointingHandCursor
     }

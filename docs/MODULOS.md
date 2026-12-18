@@ -828,9 +828,9 @@ clic conecta un perfil guardado o (des)conecta el dispositivo, y la fila enfocad
 resalta). Cada lista sigue al módulo suelto, no al tema: aparece solo mientras
 `network` o `bluetooth` están apagados, con cualquier tema incluido el clásico, y
 no se muestra con el módulo suelto activo para no duplicarlo. El panel solo pide los
-dispositivos Bluetooth cuando esa lista puede mostrarse. Las acciones de sesión están en la categoría
-Sistema del menú de inicio. Con los temas Eleven y CrystalShell, el panel usa
-mosaicos (tres columnas en Eleven y dos en CrystalShell) y el botón muestra el
+dispositivos Bluetooth cuando esa lista puede mostrarse. Las acciones de sesión
+están en la categoría Sistema del menú de inicio. Con los temas Eleven y
+CrystalShell, el panel usa mosaicos (tres columnas en Eleven y dos en CrystalShell) y el botón muestra el
 estado de red, volumen y batería; ver
 [Ajustes rápidos en Eleven](TEMAS.md#ajustes-rápidos) y el
 [tema CrystalShell](TEMAS.md#tema-crystalshell).
