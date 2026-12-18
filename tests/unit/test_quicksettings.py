@@ -187,7 +187,9 @@ ShellRoot {
         property bool powered: false
         property bool busy: false
         property string message: ""
+        property var devices: []
         function setPower() { powered = !powered; root.record("bluetooth"); }
+        function refreshDevices() {}
     }
     QtObject {
         id: nightlight
@@ -482,7 +484,12 @@ ShellRoot {
         property string error: ""
         property string icon: "N"
         property string status: "Casa"
+        property var networks: []
+        property var wifiProfiles: []
         function setWifi(value) { wifiEnabled = value; root.record("wifi"); }
+        function refresh(scan) { root.record("refresh:" + scan); }
+        function connectProfile(uuid) { root.record("connect:" + uuid); }
+        function wifiSignalIcon(signal) { return "S"; }
     }
     QtObject {
         id: bluetooth
@@ -490,7 +497,11 @@ ShellRoot {
         property bool powered: false
         property bool busy: false
         property string message: ""
+        property var devices: []
+        property int refreshes: 0
         function setPower() { powered = !powered; root.record("bluetooth"); }
+        function refreshDevices() { refreshes++; }
+        function toggleDevice(address) { root.record("device:" + address); }
     }
     QtObject {
         id: nightlight
@@ -583,6 +594,76 @@ ShellRoot {
             .filter(name => tile(name).visible);
     }
     function top(item) { return item.mapToItem(panel.item, 0, 0).y; }
+    function findAll(item, name, found = []) {
+        if (item.objectName === name)
+            found.push(item);
+        for (const child of item.children)
+            findAll(child, name, found);
+        return found;
+    }
+    // Fill both lists; the rows exist as soon as the models change.
+    function checkLists() {
+        network.networks = [
+            {ssid: "Casa", signal: 80, secured: true, active: true},
+            {ssid: "Vecino", signal: 60, secured: true, active: false},
+            {ssid: "Cafe", signal: 50, secured: false, active: false},
+            {ssid: "Hotel", signal: 40, secured: false, active: false},
+            {ssid: "Bar", signal: 30, secured: false, active: false},
+        ];
+        network.wifiProfiles = [{name: "Casa", uuid: "u-casa"}, {name: "Cafe", uuid: "u-cafe"}];
+        bluetooth.devices = [
+            {name: "Auriculares", address: "AA", connected: true},
+            {name: "Raton", address: "BB", connected: false},
+            {name: "Teclado", address: "CC", connected: false},
+            {name: "Mando", address: "DD", connected: false},
+        ];
+        bluetooth.powered = true;
+        require(bluetooth.refreshes >= 1, "el panel no pide los dispositivos al abrir: " + bluetooth.refreshes);
+        const wifiList = find(panel.item, "wifiList");
+        const btList = find(panel.item, "bluetoothList");
+        require(wifiList.visible && btList.visible, "listas ocultas con mosaicos");
+
+        const rows = findAll(wifiList, "wifiNetwork");
+        require(rows.length === 5 && rows[0].label === "Casa" && rows[1].label === "Vecino", "filas Wi-Fi: " + rows.length);
+        // Only a saved profile that is not already active can be joined.
+        require(!rows[0].joinable && !rows[1].joinable && rows[2].joinable && !rows[3].joinable, "filas unibles");
+        const before = calls.length;
+        rows[0].connect();
+        rows[1].connect();
+        rows[3].connect();
+        require(calls.length === before, "conecta sin perfil guardado o ya activa: " + calls);
+        rows[2].connect();
+        require(calls.length === before + 1 && calls[before] === "connect:u-cafe", "conexión al perfil: " + calls);
+        find(panel.item, "wifiRefresh").clicked();
+        require(calls[calls.length - 1] === "refresh:true", "actualizar Wi-Fi: " + calls);
+        network.busy = true;
+        require(!find(panel.item, "wifiRefresh").interactive && !rows[2].joinable, "Wi-Fi ocupado");
+        rows[2].connect();
+        require(calls[calls.length - 1] === "refresh:true", "conecta con la red ocupada: " + calls);
+        network.busy = false;
+
+        const devices = findAll(btList, "bluetoothDevice");
+        require(devices.length === 4 && devices[0].label === "Auriculares", "filas Bluetooth: " + devices.length);
+        devices[1].toggle();
+        require(calls[calls.length - 1] === "device:BB", "dispositivo Bluetooth: " + calls);
+        bluetooth.busy = true;
+        require(!devices[1].joinable, "dispositivo ocupado");
+        devices[1].toggle();
+        require(calls[calls.length - 1] === "device:BB" && calls.filter(call => call === "device:BB").length === 1,
+            "dispositivo ocupado actúa: " + calls);
+        bluetooth.busy = false;
+    }
+    // The lists stay short and scroll, so the sliders below them remain in view.
+    function checkListHeights() {
+        for (const name of ["wifiScroll", "bluetoothScroll"]) {
+            const scroll = find(panel.item, name);
+            require(scroll.height <= 3 * Theme.rowHeight, name + " alto: " + scroll.height);
+        }
+        const wifi = find(panel.item, "wifiScroll");
+        require(wifi.contentHeight > wifi.height, "la lista Wi-Fi no desplaza");
+        require(top(find(panel.item, "volume")) > top(find(panel.item, "wifiList")) + wifi.height,
+            "el volumen queda sobre la lista");
+    }
     function statusIcons() {
         return ["statusNetwork", "statusVolume", "statusBattery"].map(name => find(bar.item, name))
             .filter(icon => icon && icon.visible);
@@ -761,6 +842,7 @@ ShellRoot {
             require(!bar.item.quickSettings.brightness.available, "brillo sin brightnessctl");
             require(find(panel.item, "elevenTiles").visible, "rejilla oculta");
             require(!find(panel.item, "bluetooth").visible, "interruptor clásico con mosaicos");
+            require(bluetooth.refreshes >= 1, "el panel no pide los dispositivos al abrir");
             require(JSON.stringify(shownTiles()) === '["bluetooth"]', "mosaicos: " + shownTiles());
             require(tile("bluetooth").x === 0 && tile("bluetooth").y === 0, "hueco de un mosaico ausente");
             require(!bar.item.showsStatus && statusIcons().length === 0, "tira sin estados");
@@ -867,10 +949,12 @@ ShellRoot {
             require(Qt.colorEqual(statusIcons()[2].color, Theme.barForeground), "batería normal");
             checkKeyboard();
             checkScroll();
+            checkLists();
             battery.percent = 10;
             battery.entries = [{charging: false, status: "Discharging"}];
             phase++;
         } else if (phase === 3) {
+            checkListHeights();
             require(Qt.colorEqual(statusIcons()[2].color, Theme.critical), "batería crítica");
             bar.item.vertical = true;
             phase++;
@@ -901,6 +985,11 @@ ShellRoot {
             phase++;
         } else if (phase === 9) {
             requireClassic();
+            // The loose Wi-Fi and Bluetooth modules stay active there: no duplicate lists.
+            require(!find(panel.item, "wifiList").visible && !find(panel.item, "bluetoothList").visible,
+                "listas duplicadas en el tema clásico");
+            require(find(panel.item, "wifiNetwork") === null && find(panel.item, "bluetoothDevice") === null,
+                "filas en el tema clásico");
             return true;
         }
         return false;

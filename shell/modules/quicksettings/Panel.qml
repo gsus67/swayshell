@@ -31,6 +31,17 @@ Item {
 
     // Eleven and Crystal replace the switches with the same tiles.
     readonly property bool tileLayout: Theme.eleven || Theme.crystal
+    // The Wi-Fi and Bluetooth lists scroll past this height (three rows).
+    readonly property int listMaxHeight: 3 * Theme.rowHeight
+
+    // The paired devices are only read on demand: ask for them when the panel opens and whenever
+    // the service behind it changes, as the Bluetooth panel does.
+    function refreshBluetooth(): void {
+        if (panel.bluetooth?.refreshDevices)
+            panel.bluetooth.refreshDevices();
+    }
+    onBluetoothChanged: refreshBluetooth()
+    Component.onCompleted: refreshBluetooth()
     // Both keep the keyboard-focused control in view.
     readonly property Item focusedItem: tileLayout ? panel.Window.activeFocusItem : null
     onFocusedItemChanged: reveal(focusedItem)
@@ -199,12 +210,15 @@ Item {
             }
 
             // The switches and tiles only turn the radios on and off: the networks and the paired
-            // devices are listed here, so connecting does not need the loose modules.
+            // devices are listed here, so connecting does not need the loose modules. Only the tile
+            // layout lists them: elsewhere the loose Wi-Fi and Bluetooth modules stay active and would
+            // duplicate the lists.
             Column {
                 id: wifiList
                 objectName: "wifiList"
-                readonly property bool shown: panel.controls.wifiReady && panel.network.wifiEnabled
-                readonly property var visibleNetworks: shown ? (panel.network.networks ?? []).slice(0, 8) : []
+                readonly property bool shown: panel.tileLayout && panel.controls.wifiReady
+                    && panel.network?.wifiEnabled === true
+                readonly property var visibleNetworks: shown ? (panel.network?.networks ?? []).slice(0, 8) : []
 
                 width: parent.width
                 spacing: Math.round(Theme.spacing / 2)
@@ -224,45 +238,64 @@ Item {
                         Layout.alignment: Qt.AlignVCenter
                         icon: Icons.glyph("wifi-high")
                         description: I18n.t("network.refresh")
-                        interactive: !panel.network.busy
+                        interactive: !panel.network?.busy
                         opacity: interactive ? 1 : Theme.disabledControlOpacity
-                        onClicked: panel.network.refresh(true)
+                        onClicked: panel.network?.refresh(true)
                     }
                 }
-                Repeater {
-                    model: wifiList.visibleNetworks
-                    ListRow {
-                        id: accessPoint
+                // A few rows at a time, so the volume and brightness cards stay in view.
+                Flickable {
+                    objectName: "wifiScroll"
+                    width: parent.width
+                    height: Math.min(wifiRows.implicitHeight, panel.listMaxHeight)
+                    contentHeight: wifiRows.implicitHeight
+                    boundsBehavior: Flickable.StopAtBounds
+                    clip: true
 
-                        required property var modelData
-                        // Only a saved profile can be joined from here; there is no password prompt.
-                        readonly property var profile: panel.network.wifiProfiles.find(item => item.name === modelData.ssid) ?? null
-                        readonly property bool joinable: !modelData.active && profile !== null && !panel.network.busy
+                    ScrollBar.vertical: ThemedScrollBar { id: wifiBar }
 
-                        objectName: "wifiNetwork"
-                        width: contents.width
-                        label: Theme.plainText(modelData.ssid, 80)
-                        contextLabel: modelData.active ? I18n.t("common.connected") : ""
-                        icon: panel.network.wifiSignalIcon(modelData.signal)
-                        detailIcon: modelData.secured ? Icons.glyph("locked") : ""
-                        caption: false
-                        activeFocusOnTab: joinable
-                        Accessible.role: Accessible.Button
-                        Accessible.name: label
-                        Accessible.onPressAction: connect()
-                        Keys.onReturnPressed: connect()
-                        Keys.onSpacePressed: connect()
+                    Column {
+                        id: wifiRows
 
-                        function connect(): void {
-                            if (joinable)
-                                panel.network.connectProfile(profile.uuid);
+                        width: parent.width - wifiBar.gutterWidth
+                        spacing: Math.round(Theme.spacing / 2)
+
+                        Repeater {
+                            model: wifiList.visibleNetworks
+                            ListRow {
+                                id: accessPoint
+
+                                required property var modelData
+                                // Only a saved profile can be joined from here; there is no password prompt.
+                                readonly property var profile: (panel.network?.wifiProfiles ?? []).find(item => item.name === modelData.ssid) ?? null
+                                readonly property bool joinable: !modelData.active && profile !== null && !panel.network?.busy
+
+                                objectName: "wifiNetwork"
+                                width: wifiRows.width
+                                label: Theme.plainText(modelData.ssid, 80)
+                                contextLabel: modelData.active ? I18n.t("common.connected") : ""
+                                icon: panel.network?.wifiSignalIcon(modelData.signal) ?? ""
+                                detailIcon: modelData.secured ? Icons.glyph("locked") : ""
+                                caption: false
+                                activeFocusOnTab: joinable
+                                Accessible.role: Accessible.Button
+                                Accessible.name: label
+                                Accessible.onPressAction: connect()
+                                Keys.onReturnPressed: connect()
+                                Keys.onSpacePressed: connect()
+
+                                function connect(): void {
+                                    if (joinable)
+                                        panel.network?.connectProfile(profile.uuid);
+                                }
+
+                                HoverHandler {
+                                    enabled: accessPoint.joinable
+                                    cursorShape: Qt.PointingHandCursor
+                                }
+                                TapHandler { onTapped: accessPoint.connect() }
+                            }
                         }
-
-                        HoverHandler {
-                            enabled: accessPoint.joinable
-                            cursorShape: Qt.PointingHandCursor
-                        }
-                        TapHandler { onTapped: accessPoint.connect() }
                     }
                 }
             }
@@ -270,8 +303,8 @@ Item {
             Column {
                 id: bluetoothList
                 objectName: "bluetoothList"
-                readonly property bool shown: !!panel.bluetooth?.available && panel.bluetooth.powered
-                    && panel.bluetooth.devices.length > 0
+                readonly property bool shown: panel.tileLayout && !!panel.bluetooth?.available
+                    && panel.bluetooth.powered && (panel.bluetooth.devices?.length ?? 0) > 0
 
                 width: parent.width
                 spacing: Math.round(Theme.spacing / 2)
@@ -282,37 +315,55 @@ Item {
                     label: I18n.t("bluetooth.paired")
                     caption: true
                 }
-                Repeater {
-                    model: bluetoothList.shown ? panel.bluetooth.devices : []
-                    ListRow {
-                        id: device
+                Flickable {
+                    objectName: "bluetoothScroll"
+                    width: parent.width
+                    height: Math.min(bluetoothRows.implicitHeight, panel.listMaxHeight)
+                    contentHeight: bluetoothRows.implicitHeight
+                    boundsBehavior: Flickable.StopAtBounds
+                    clip: true
 
-                        required property var modelData
-                        readonly property bool joinable: !panel.bluetooth.busy
+                    ScrollBar.vertical: ThemedScrollBar { id: bluetoothBar }
 
-                        objectName: "bluetoothDevice"
-                        width: contents.width
-                        label: Theme.plainText(modelData.name, 80)
-                        contextLabel: modelData.connected ? I18n.t("common.connected") : ""
-                        icon: Icons.glyph("bluetooth")
-                        caption: false
-                        activeFocusOnTab: joinable
-                        Accessible.role: Accessible.Button
-                        Accessible.name: label
-                        Accessible.onPressAction: toggle()
-                        Keys.onReturnPressed: toggle()
-                        Keys.onSpacePressed: toggle()
+                    Column {
+                        id: bluetoothRows
 
-                        function toggle(): void {
-                            if (joinable)
-                                panel.bluetooth.toggleDevice(modelData.address);
+                        width: parent.width - bluetoothBar.gutterWidth
+                        spacing: Math.round(Theme.spacing / 2)
+
+                        Repeater {
+                            model: bluetoothList.shown ? (panel.bluetooth?.devices ?? []) : []
+                            ListRow {
+                                id: device
+
+                                required property var modelData
+                                readonly property bool joinable: !panel.bluetooth?.busy
+
+                                objectName: "bluetoothDevice"
+                                width: bluetoothRows.width
+                                label: Theme.plainText(modelData.name, 80)
+                                contextLabel: modelData.connected ? I18n.t("common.connected") : ""
+                                icon: Icons.glyph("bluetooth")
+                                caption: false
+                                activeFocusOnTab: joinable
+                                Accessible.role: Accessible.Button
+                                Accessible.name: label
+                                Accessible.onPressAction: toggle()
+                                Keys.onReturnPressed: toggle()
+                                Keys.onSpacePressed: toggle()
+
+                                function toggle(): void {
+                                    if (joinable)
+                                        panel.bluetooth?.toggleDevice(modelData.address);
+                                }
+
+                                HoverHandler {
+                                    enabled: device.joinable
+                                    cursorShape: Qt.PointingHandCursor
+                                }
+                                TapHandler { onTapped: device.toggle() }
+                            }
                         }
-
-                        HoverHandler {
-                            enabled: device.joinable
-                            cursorShape: Qt.PointingHandCursor
-                        }
-                        TapHandler { onTapped: device.toggle() }
                     }
                 }
             }
