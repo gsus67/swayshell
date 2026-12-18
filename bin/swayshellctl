@@ -1183,6 +1183,8 @@ def parse_args():
     commands.add_parser("task-view", help=t("cli.task_view_help"))
     commands.add_parser("search", help=t("cli.search_help"))
     commands.add_parser("exe-saves-startup")
+    icons = commands.add_parser("exe-icons", help=t("cli.exe_icons_help"))
+    icons.add_argument("directory", nargs="?", default=".", metavar="DIR")
     commands.add_parser("lock", help=t("cli.lock_help"))
     commands.add_parser("screen-off", help=t("cli.screen_off_help"))
     module = commands.add_parser("module", help=t("cli.module_help"))
@@ -1219,7 +1221,39 @@ def main():
         return execute(args, config_dir)
 
 
+def exe_icons(directory):
+    """Seed file manager thumbnails for the programs in a folder, one sandboxed process each."""
+    modules = ROOT / "shell/modules/startmenu"
+    sys.path.append(str(modules))
+    import exe_thumbnail
+
+    try:
+        programs, truncated = exe_thumbnail.find_programs(Path(os.path.abspath(directory)))
+    except OSError as error:
+        raise ConfigError(t("cli.exe_icons_unreadable")) from error
+    if not programs:
+        print(t("cli.exe_icons_none"))
+        return 0
+    tools = (exe_thumbnail.BWRAP, exe_thumbnail.WRESTOOL, exe_thumbnail.ICOTOOL)
+    if not all(os.access(tool, os.X_OK) for tool in tools):
+        raise ConfigError(t("cli.exe_icons_missing"))
+    done = 0
+    for program in programs:
+        try:
+            done += exe_thumbnail.run_extractor(
+                modules / "exe_thumbnail.py", ["cache", str(program)], 15,
+            ).returncode == 0
+        except subprocess.TimeoutExpired:
+            pass
+    print(t("cli.exe_icons_result", done=done, failed=len(programs) - done))
+    if truncated:
+        print(t("cli.exe_icons_limit", limit=exe_thumbnail.MAX_PROGRAMS))
+    return 0 if done else 1
+
+
 def execute(args, config_dir):
+    if args.action == "exe-icons":
+        return exe_icons(args.directory)
     if args.action == "update":
         return shell_update.update(ROOT, assume_yes=args.yes, channel=args.channel, rollback=args.rollback)
     if args.action == "exe-saves-startup":
