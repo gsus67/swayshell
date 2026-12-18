@@ -110,6 +110,15 @@ scripts/install.sh --dry-run
 scripts/install.sh
 ```
 
+Si lanzas el instalador desde una terminal dentro de una sesión Wayland, pide
+primero la contraseña de `sudo` **en la terminal**, instala lo mínimo y abre una
+ventana que pregunta idioma, tema, módulos y paquetes opcionales, y muestra el
+avance. Sin sesión gráfica, con `--yes` o `--dry-run`, si la ventana no puede
+abrirse o si la cierras antes de pulsar Instalar, sigue en modo texto como
+siempre. Cerrarla durante la instalación no la detiene. Para ver la ventana con
+datos de demostración, sin instalar nada: `swayshellctl installer-preview`.
+Detalles en la [guía de instalación](docs/INSTALACION.md#instalador-gráfico).
+
 El instalador enlaza `swayshellctl` en `~/.local/bin`, habilita la unidad de
 usuario `swayshell.service` y añade a la configuración personal de Sway el
 bloque que la inicia con el entorno de la sesión. Las instalaciones nuevas

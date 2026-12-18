@@ -5,8 +5,8 @@ from pathlib import Path
 
 SHELL = Path(__file__).resolve().parents[2] / "shell"
 IMPORT = re.compile(r"^[ \t]*\.?import[ \t]+Quickshell(?:\.[A-Za-z0-9_]+)*(?=[ \t;\r\n]|$)")
-# Only the main shell and standalone Polkit agent are entry points outside core.
-ENTRY_POINTS = {SHELL / "shell.qml", SHELL / "polkit.qml"}
+# Only the main shell, the standalone Polkit agent and the installer window are entry points outside core.
+ENTRY_POINTS = {SHELL / "shell.qml", SHELL / "polkit.qml", SHELL / "installer" / "installer.qml"}
 
 
 class QuickshellImportsTest(unittest.TestCase):
