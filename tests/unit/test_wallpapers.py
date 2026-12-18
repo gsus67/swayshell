@@ -544,15 +544,29 @@ class WallpaperTests(unittest.TestCase):
             with self.assertRaisesRegex(bg.WallpaperError, "screen_off_failed"):
                 bg.turn_screen_off()
         run.assert_called_once()
-        for environment in ({"WAYLAND_DISPLAY": "", "SWAYSOCK": "sway.sock"},
-                            {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": ""}):
+        # A missing session variable is not a missing tool: each message names what is absent.
+        for environment, key in (({"WAYLAND_DISPLAY": "", "SWAYSOCK": "sway.sock"}, "session_no_wayland_display"),
+                                 ({"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": ""}, "session_no_sway_socket"),
+                                 ({"WAYLAND_DISPLAY": "", "SWAYSOCK": ""}, "session_none")):
             with self.subTest(environment=environment), patch.dict(os.environ, environment), \
-                    self.assertRaisesRegex(bg.WallpaperError, "screen_off_tools_missing"):
+                    self.assertRaises(bg.WallpaperError) as caught:
                 bg.turn_screen_off()
-        with patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "sway.sock"}), \
-                patch("swayshell.wallpapers.executable", return_value=None), \
-                self.assertRaisesRegex(bg.WallpaperError, "screen_off_tools_missing"):
-            bg.turn_screen_off()
+            self.assertEqual(str(caught.exception), "wallpaper." + key)
+        for environment in ({"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "sway.sock"},
+                            {"WAYLAND_DISPLAY": "", "SWAYSOCK": ""}):
+            with self.subTest(tools_missing=environment), patch.dict(os.environ, environment), \
+                    patch("swayshell.wallpapers.executable", return_value=None), \
+                    self.assertRaises(bg.WallpaperError) as caught:
+                bg.turn_screen_off()
+            self.assertEqual(str(caught.exception), "wallpaper.screen_off_tools_missing")
+        for missing in ("swayidle", "swaymsg"):
+            with self.subTest(missing=missing), \
+                    patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "sway.sock"}), \
+                    patch("swayshell.wallpapers.executable",
+                          side_effect=lambda name: None if name == missing else f"/usr/bin/{name}"), \
+                    self.assertRaises(bg.WallpaperError) as caught:
+                bg.turn_screen_off()
+            self.assertEqual(str(caught.exception), "wallpaper.screen_off_tools_missing")
 
     @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
     def test_screen_off_listener_arguments_turn_the_display_off_and_wake_it_back(self, _):

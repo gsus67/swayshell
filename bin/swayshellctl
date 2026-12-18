@@ -329,7 +329,10 @@ def publish(path, runtime, config_path, updated_config, executable, *, prepare=F
     current_revision = None if prepare else revision(executable, 0.5)
     live = current_revision is not None
     if not prepare and not live and (os.environ.get("SWAYSOCK") or service_active()):
-        raise ConfigError(t("cli.ipc_unavailable"))
+        # Without WAYLAND_DISPLAY (a plain SSH login) quickshell reports "No running instances" even
+        # though the bar runs: say so instead of blaming the bar.
+        raise ConfigError(t("cli.ipc_unavailable" if os.environ.get("WAYLAND_DISPLAY")
+                            else "cli.ipc_unavailable_no_display"))
     check_runtime_file(path)
     previous = snapshot(path)
     previous_config = snapshot(config_path) if updated_config is not None else None
@@ -426,7 +429,7 @@ def parse_setting_cli_value(label, rule, raw_value):
 def configuration(raw, defaults, config_dir, action, module_id=None, move=None, *,
                   safe=False, lang=None, appearance=(), toggles=(), module_settings=(),
                   layout_edit=None, list_settings=False, screen_off=None, first_steps=None, arrangement=None,
-                  overflow=None, optional_toggles=(), skipped=None):
+                  overflow=None, optional_toggles=()):
     # Preserve the original defaults for settings omitted by existing files.
     defaults = {
         **defaults,
@@ -515,8 +518,8 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
             if value not in modules and value in optional_toggles and (not enabled or value not in errors):
                 # As `apply` does: a module this install does not have is not there to turn off. One whose
                 # manifest is broken is there: turning it on fails below instead of being dropped.
-                if skipped is not None:
-                    skipped.append(value)
+                # A retired tile restored by an undo cannot get here: its config entry names the module,
+                # and resolve() rejects a config that names one this install lacks.
                 continue
             if value not in modules:
                 raise ConfigError(f'{value}: {errors.get(value, t("resolve.unknown_module"))}')
@@ -1226,8 +1229,11 @@ def module_remove(raw_id, config_dir, state_dir, executable, *, yes=False):
 
 
 def parse_args():
-    def entero(text):  # the name shows in argparse's error: "valor inválido para el tipo entero"
+    def integer(text):
         return int(text)
+
+    # argparse puts the callable's name in its error ("invalid <name> value"): take it from the catalog.
+    integer.__name__ = t("cli.type_integer")
 
     def choices_of(group):
         # Shown in usage and in "required" errors instead of the internal destination name.
@@ -1260,7 +1266,7 @@ def parse_args():
     placement = move.add_mutually_exclusive_group()
     placement.add_argument("--before", metavar=id_metavar, help=t("cli.move_before_help"))
     placement.add_argument("--after", metavar=id_metavar, help=t("cli.move_after_help"))
-    placement.add_argument("--index", type=entero, metavar="N", help=t("cli.move_index_help"))
+    placement.add_argument("--index", type=integer, metavar="N", help=t("cli.move_index_help"))
     move.add_argument("--new-island", action="store_true",
                       help=t("cli.move_help"))
     move.add_argument("--group", dest="whole_group", action="store_true", help=t("cli.move_group_help"))
@@ -1307,7 +1313,8 @@ def parse_args():
     commands.add_parser("first-steps", help=t("cli.first_steps_help"))
     appearance = commands.add_parser("appearance", help=t("cli.appearance_help"))
     choice_argument(appearance, "key", APPEARANCE_KEYS, help=t("cli.appearance_key_help"))
-    appearance.add_argument("value", nargs="?", metavar=value_metavar, help=t("cli.appearance_value_help"))
+    appearance.add_argument("value", nargs="?", metavar=value_metavar,
+                            help=f'{t("cli.appearance_value_help")}; {t("cli.appearance_transparency_help")}')
     appearance.add_argument("--keep-layout", action="store_true", help=t("cli.keep_layout_help"))
     commands.add_parser("doctor", help=t("cli.doctor_help"))
     commands.add_parser("restart", help=t("cli.restart_help"))
@@ -1466,8 +1473,8 @@ def execute(args, config_dir):
                 raise ConfigError(t("cli.bar_layout_json", which=t(f"cli.bar_layout_{label}"),
                                     line=error.lineno, column=error.colno)) from error
             except (ValueError, RecursionError) as error:
-                raise ConfigError(t("cli.bar_layout_json", which=t(f"cli.bar_layout_{label}"),
-                                    line=1, column=1)) from error
+                # No position is known here (too deep or an unreadable number): do not invent one.
+                raise ConfigError(t("cli.bar_layout_json_unknown", which=t(f"cli.bar_layout_{label}"))) from error
         edits = []
         for label, layout in zip(("previous", "next"), layouts):
             try:
@@ -1492,7 +1499,8 @@ def execute(args, config_dir):
         systemctl = shutil.which("systemctl")
         if systemctl is None:
             raise ConfigError(t("cli.systemctl_unavailable"))
-        # The error of systemctl comes in the language of the system: report it translated instead.
+        # The error of systemctl comes in the language of the system: keep the translated message
+        # first and add that text, stripped of control characters, as the detail.
         try:
             result = subprocess.run(  # noqa: S603 - executable resolved on PATH, fixed service
                 [systemctl, "--user", "restart", "swayshell.service"], check=False,
@@ -1501,6 +1509,9 @@ def execute(args, config_dir):
         except subprocess.TimeoutExpired as error:
             raise ConfigError(t("cli.restart_timeout")) from error
         if result.returncode != 0:
+            detail = plain_text(" ".join((result.stderr or "").split()), 300)
+            if detail:
+                raise ConfigError(t("cli.restart_failed_detail", detail=detail))
             raise ConfigError(t("cli.restart_failed"))
         return 0
     if args.action == "module":
@@ -1594,7 +1605,6 @@ def execute(args, config_dir):
                 toggles = [(key, False) for key in QUICKSETTINGS_TILES]
             else:
                 arrangement = (preset, args.operation, saved)
-        skipped = []
         try:
             raw = read_optional(config_path, fresh)
             if preset is not None and args.operation == "tiles" and isinstance(raw.get("modules"), dict):
@@ -1613,11 +1623,7 @@ def execute(args, config_dir):
                 overflow=(args.operation, args.module) if args.action == "overflow" else None,
                 optional_toggles=(*QUICKSETTINGS_TILES, *RETIRED_TILES)
                 if preset is not None and args.operation == "tiles" else (),
-                skipped=skipped,
             )
-            if skipped and getattr(saved, "restored", None):
-                # Only the switches really applied are reported: a module this install lacks was skipped.
-                saved.restored = [key for key in saved.restored if key not in skipped]
         except ConfigError as error:
             if not prepare:
                 raise

@@ -20,7 +20,7 @@ Scope {
     property string shownId: ""
     // The search palette is always centred, wherever the Start menu opens.
     readonly property bool centered: shownId === "task-view"
-        || (shownId === "startmenu" && (startMenuPosition === "center" || panelItem?.palette === true))
+        || (shownId === "startmenu" && (startMenuPosition === "center" || panelItem?.searchPalette === true))
     // Eleven's Start menu hugs the left corner of the screen, wherever its button sits on a horizontal
     // bar: at the bottom-left with a bottom bar (like Windows), at the top-left under a top bar.
     readonly property bool pinnedStart: Theme.eleven && shownId === "startmenu" && !centered

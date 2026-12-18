@@ -482,6 +482,22 @@ class SettingsTests(unittest.TestCase):
 
         return patched
 
+    def test_layout_tiles_rejects_the_whole_run_when_a_retired_tile_module_is_absent(self):
+        # A retired tile that comes back leaves its switch in the config, and `resolve` refuses a config that names
+        # a module nobody discovered. So an absent module can never be skipped quietly: the run fails as a whole,
+        # before anything is written (this is why the code that filtered "skipped" tiles was removed as unreachable).
+        for layout in ("eleven-layout", "crystal-layout"):
+            with self.subTest(layout=layout):
+                copy, config, state = self.layout_with_stale_tiles_off(layout)
+                originals = [path.read_bytes() for path in (copy, config, state)]
+
+                with patch.dict(GLOBALS, discover=self.discover_without("battery")):
+                    self.assertNotEqual(self.run_cli(layout, "tiles")[0], 0)
+                self.assertIn("módulo desconocido: battery", self.err.getvalue())
+                self.assertNotIn("módulos vueltos a activar", self.err.getvalue())
+                self.assertNotIn("battery, brightness", self.err.getvalue())
+                self.assertEqual([path.read_bytes() for path in (copy, config, state)], originals)
+
     def test_layout_tiles_does_not_drop_the_switch_of_a_retired_tile_whose_manifest_is_broken(self):
         for layout in ("eleven-layout", "crystal-layout"):
             with self.subTest(layout=layout):

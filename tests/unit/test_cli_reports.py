@@ -1,5 +1,6 @@
 """swayshellctl: messages, help and validation reported in review (B1-B12) and the V-items of the shell."""
 
+import argparse
 import json
 import os
 import re
@@ -16,7 +17,8 @@ ROOT = Path(__file__).resolve().parents[2]
 CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
 GLOBALS = CLI["publish"].__globals__
 ConfigError = CLI["ConfigError"]
-from swayshell.i18n import using_language  # noqa: E402 - the CLI run puts lib on sys.path
+from swayshell.config import screen_off_minutes  # noqa: E402 - the CLI run puts lib on sys.path
+from swayshell.i18n import using_language  # noqa: E402
 
 LOCKED = subprocess.CompletedProcess([], 0)
 
@@ -82,14 +84,34 @@ class CliReportTests(unittest.TestCase):
         self.assertEqual(code, 0, self.err.getvalue())
 
     # B2
-    def test_restart_failure_is_reported_in_the_selected_language_without_the_dbus_text(self):
-        failed = subprocess.CompletedProcess([], 1, stdout="", stderr="Failed to connect to bus: No medium found")
+    def test_restart_failure_is_reported_in_the_selected_language_with_the_systemctl_detail(self):
+        stderr = "Failed to connect to bus:\n\tNo medium found\x1b\x07"
+        failed = subprocess.CompletedProcess([], 1, stdout="", stderr=stderr)
+        code, _ = self.run_cli("restart", which=lambda _name: "/usr/bin/systemctl", run=lambda *a, **k: failed)
+        self.assertEqual(code, 1)
+        message = self.err.getvalue()
+        # Translated message first, then the systemctl text on one line and without control characters.
+        self.assertIn("No se pudo reiniciar swayshell.service: Failed to connect to bus: No medium found", message)
+        self.assertNotIn("\x1b", message)
+        self.assertNotIn("\x07", message)
+        self.assertEqual(self.calls[-1].kwargs["stdin"], subprocess.DEVNULL)
+        self.assertTrue(self.calls[-1].kwargs["capture_output"])
+        self.assertEqual(self.calls[-1].kwargs["timeout"], 60)
+        self.assertEqual(self.calls[-1].args[0][1:], ["--user", "restart", "swayshell.service"])
+        self.write_config({"lang": "en"})
+        with using_language("en"):
+            code, _ = self.run_cli("restart", which=lambda _name: "/usr/bin/systemctl", run=lambda *a, **k: failed)
+        self.assertEqual(code, 1)
+        self.assertIn("Could not restart swayshell.service: Failed to connect to bus: No medium found",
+                      self.err.getvalue())
+        self.assertNotIn("No se pudo", self.err.getvalue())
+
+    def test_restart_failure_without_stderr_keeps_the_plain_message(self):
+        failed = subprocess.CompletedProcess([], 1, stdout="", stderr="  \n ")
         code, _ = self.run_cli("restart", which=lambda _name: "/usr/bin/systemctl", run=lambda *a, **k: failed)
         self.assertEqual(code, 1)
         self.assertIn("No se pudo reiniciar swayshell.service", self.err.getvalue())
-        self.assertNotIn("Failed to connect", self.err.getvalue())
-        self.assertEqual(self.calls[-1].kwargs["stdin"], subprocess.DEVNULL)
-        self.assertTrue(self.calls[-1].kwargs["capture_output"])
+        self.assertNotIn("swayshell.service:", self.err.getvalue())
 
     def test_restart_timeout_and_success(self):
         def hang(*args, **kwargs):
@@ -172,7 +194,8 @@ class CliReportTests(unittest.TestCase):
                 text = self.help_of(*command)
                 self.assertIsNone(internal.search(text), text)
                 self.assertNotIn("show program", text)
-                self.assertNotIn("never", text)
+                # "never" is a literal value of screen-off: it may only appear as that accepted literal.
+                self.assertNotIn("never", text.replace("nunca o never", ""))
         self.assertIn("{left,center-left,center,center-right,right}", self.help_of("move"))
         self.assertIn("{apply,undo,tiles}", self.help_of("crystal-layout"))
 
@@ -197,7 +220,7 @@ class CliReportTests(unittest.TestCase):
 
     def test_argparse_version_help_and_screen_off_help_are_spanish(self):
         self.assertNotIn("version number", self.help_of())
-        self.assertIn("nunca (0)", self.help_of("set", "screen-off"))
+        self.assertIn("nunca o never (0)", self.help_of("set", "screen-off"))
 
     # B12
     def test_messages_are_capitalised_and_say_what_failed(self):
@@ -230,13 +253,7 @@ class CliReportTests(unittest.TestCase):
         self.assertIn("'3'", self.err.getvalue())
         self.assertIn("minúsculas", self.err.getvalue())
 
-    # V2
-    def test_blur_is_only_sent_after_swayfx_was_detected(self):
-        source = (ROOT / "shell/core/WindowService.qml").read_text(encoding="utf-8")
-        self.assertRegex(source, r"property bool blurSupported: false")
-        self.assertRegex(source, r"parse_error")
-        guard = source.index("if (!service.blurSupported)")
-        self.assertLess(guard, source.index('I3.dispatch("[con_id="'))
+    # V2: the blur probe is exercised by behaviour in tests/unit/test_window_blur.py
 
     # V4
     def test_default_theme_never_shows_the_loose_modules_and_the_tiles_together(self):
@@ -259,6 +276,176 @@ class CliReportTests(unittest.TestCase):
         _, output = self.run_cli("list", installed=lambda _name: False)
         self.assertIn("wlsunset", output)
         self.assertIn("gammastep", output)
+
+    # Items of the second review: each test fails if the behaviour it names is removed or inverted.
+    def make_external_module(self):
+        module = self.root / "config/swayshell/modules/probemod"
+        module.mkdir(parents=True)
+        (module / "module.json").write_text(json.dumps({
+            "schema": 1, "id": "probemod", "name": "Probe", "widget": "Widget.qml", "network": False,
+            "defaultEnabled": False, "defaultSection": "right",
+        }))
+        (module / "Widget.qml").write_text("import QtQuick\nimport qs.core\nBarModule {}\n")
+
+    def test_the_pending_authorization_notice_depends_on_what_the_command_changes(self):
+        unrelated = CLI["unrelated_to_modules"]
+        base = {"if_missing": False, "appearance": [], "enable": [], "disable": [], "setting": []}
+
+        def case(action, **changes):
+            return argparse.Namespace(action=action, **{**base, **changes})
+
+        style = [("style", "plano")]
+        for args in (case("appearance"), case("set"), case("apply", appearance=style)):
+            with self.subTest(action=args.action, appearance=args.appearance):
+                self.assertTrue(unrelated(args))
+        for args in (case("enable"), case("disable"), case("list"), case("move"), case("apply"),
+                     case("apply", appearance=style, enable=["clock"]),
+                     case("apply", appearance=style, disable=["clock"]),
+                     case("apply", appearance=style, setting=[("clock", "key", "value")]),
+                     case("apply", appearance=style, if_missing=True),
+                     case("apply", enable=["clock"])):
+            with self.subTest(action=args.action, changes={k: v for k, v in vars(args).items() if v}):
+                self.assertFalse(unrelated(args))
+
+    def test_the_pending_authorization_notice_is_shown_after_module_changes_only(self):
+        self.make_external_module()
+        for command in (("enable", "clock"), ("disable", "clock"), ("apply",),
+                        ("apply", "--enable", "clock"),
+                        ("apply", "--appearance", "style", "plano", "--enable", "clock"),
+                        ("apply", "--appearance", "style", "gotas", "--disable", "clock")):
+            with self.subTest(command=command):
+                code, output = self.run_cli(*command)
+                self.assertEqual(code, 0, self.err.getvalue())
+                self.assertIn("probemod", output)
+        for command in (("set", "lang", "es"), ("appearance", "style", "gotas"),
+                        ("apply", "--appearance", "style", "plano")):
+            with self.subTest(command=command):
+                code, output = self.run_cli(*command)
+                self.assertEqual(code, 0, self.err.getvalue())
+                self.assertNotIn("probemod", output + self.err.getvalue())
+
+    def test_the_integer_type_name_in_argparse_errors_follows_the_language(self):
+        code, _ = self.run_cli("move", "clock", "left", "--index", "abc")
+        self.assertEqual(code, 2)
+        self.assertIn("valor inválido para el tipo entero: 'abc'", self.err.getvalue())
+        self.write_config({"lang": "en"})
+        code, _ = self.run_cli("move", "clock", "left", "--index", "abc")
+        self.assertEqual(code, 2)
+        self.assertIn("invalid integer value: 'abc'", self.err.getvalue())
+        self.assertNotIn("entero", self.err.getvalue())
+
+    def test_a_group_of_subcommands_is_named_by_its_choices_in_the_required_error(self):
+        # The internal destination (operation, key, module_action, action) must not leak into the message.
+        top = "update,list,enable,disable,move,bar-layout,overflow,"
+        for arguments, choices, internal in (
+            (("overflow",), "{add,remove,list}", "operation"),
+            (("set",), "{lang,screen-off,first-steps}", "key"),
+            (("module",), "{install,update,validate,trust,new,remove}", "module_action"),
+            ((), "{" + top, "action"),
+        ):
+            with self.subTest(arguments=arguments):
+                code, _ = self.run_cli(*arguments)
+                self.assertEqual(code, 2)
+                required = next(line for line in self.err.getvalue().splitlines() if "requieren" in line)
+                self.assertIn(choices, required)
+                self.assertNotRegex(required, r"\b" + internal + r"\b")
+        # The top-level list names every command, the last ones included.
+        code, _ = self.run_cli()
+        required = next(line for line in self.err.getvalue().splitlines() if "requieren" in line)
+        for name in ("crystal-layout", "set", "first-steps", "appearance", "doctor", "restart", "module"):
+            self.assertIn(name, required)
+
+    def test_first_steps_needs_both_a_clean_exit_and_the_true_answer(self):
+        def answers(returncode, stdout):
+            return lambda *a, **k: subprocess.CompletedProcess([], returncode, stdout=stdout, stderr="")
+
+        for returncode, stdout in ((0, "false\n"), (0, ""), (0, "true false"), (1, "true\n"), (2, "true")):
+            with self.subTest(returncode=returncode, stdout=stdout):
+                with patch.dict(GLOBALS, FIRST_STEPS_ATTEMPTS=1):
+                    code, _ = self.run_cli("first-steps", which=lambda _name: "/usr/bin/quickshell",
+                                           patches={"shell_ipc": answers(returncode, stdout)})
+                self.assertEqual(code, 1)
+                self.assertIn("no responde", self.err.getvalue())
+        # A shell that answers late is still reached, and the wait between attempts is one second.
+        replies = iter((subprocess.CompletedProcess([], 1, stdout="", stderr=""),
+                        subprocess.CompletedProcess([], 0, stdout=" true \n", stderr="")))
+        with patch.dict(GLOBALS, FIRST_STEPS_ATTEMPTS=3), patch("time.sleep") as sleeping:
+            code, _ = self.run_cli("first-steps", which=lambda _name: "/usr/bin/quickshell",
+                                   patches={"shell_ipc": lambda *a, **k: next(replies)})
+        self.assertEqual(code, 0, self.err.getvalue())
+        sleeping.assert_called_once_with(1)
+
+    def test_a_bar_layout_that_cannot_be_read_gives_no_invented_position(self):
+        for label, arguments in (("anterior", ("[" * 200000, "{}")), ("nueva", ("{}", "[" * 200000))):
+            with self.subTest(label=label):
+                code, _ = self.run_cli("bar-layout", *arguments)
+                self.assertEqual(code, 1)
+                self.assertIn(f"La distribución {label} de la barra no es un JSON válido.", self.err.getvalue())
+                self.assertNotIn("línea", self.err.getvalue())
+                self.assertNotIn("columna", self.err.getvalue())
+        # A syntax error does know where it is.
+        code, _ = self.run_cli("bar-layout", "{}", "[1,")
+        self.assertRegex(self.err.getvalue(), r"\(línea \d+, columna \d+\)")
+        self.write_config({"lang": "en"})
+        code, _ = self.run_cli("bar-layout", "{}", "[" * 200000)
+        self.assertEqual(code, 1)
+        self.assertIn("The new bar layout is not valid JSON.", self.err.getvalue())
+        self.assertNotIn("line", self.err.getvalue())
+
+    def test_an_invalid_bar_layout_repeats_what_is_wrong_with_it(self):
+        with self.assertRaises(ConfigError) as expected:
+            CLI["validate_layout"]([])
+        detail = str(expected.exception)
+        self.assertTrue(detail)
+        for label, arguments in (("anterior", ("[]", "{}")), ("nueva", ("{}", "[]"))):
+            with self.subTest(label=label):
+                code, _ = self.run_cli("bar-layout", *arguments)
+                self.assertEqual(code, 1)
+                self.assertIn(f"La distribución {label} de la barra no es válida: {detail[:160]}",
+                              self.err.getvalue())
+
+    def test_apply_help_describes_enable_and_disable_in_both_languages(self):
+        catalogs = {language: json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+                    for language in ("es", "en")}
+        for language, catalog in catalogs.items():
+            if language == "en":
+                self.write_config({"lang": "en"})
+            text = self.help_of("apply")
+            for option, key in (("--enable", "cli.apply_enable_help"), ("--disable", "cli.apply_disable_help")):
+                with self.subTest(language=language, option=option):
+                    self.assertTrue(catalog[key])
+                    self.assertRegex(text, re.escape(option) + r"( \S+)?\s+" + re.escape(catalog[key]))
+
+    def test_screen_off_help_names_both_literals_and_appearance_help_the_transparency_values(self):
+        self.assertIn("nunca o never (0)", self.help_of("set", "screen-off"))
+        self.assertIn("para la transparencia, usa auto o un entero de 0 a 100", self.help_of("appearance"))
+        self.write_config({"lang": "en"})
+        self.assertIn("never or nunca (0)", self.help_of("set", "screen-off"))
+        self.assertIn("for transparency, use auto or an integer from 0 to 100", self.help_of("appearance"))
+        # The literals really are accepted.
+        for literal in ("never", "nunca", "0"):
+            with self.subTest(literal=literal):
+                self.assertEqual(screen_off_minutes(literal), 0)
+
+    def test_the_ipc_error_names_wayland_display_only_when_it_is_missing(self):
+        # Quickshell is expected to answer (the service is active) but the IPC does not.
+        patches = {"service_active": lambda: True, "revision": lambda *a: None}
+        which = lambda _name: "/usr/bin/quickshell"  # noqa: E731
+        code, _ = self.run_cli("appearance", "style", "gotas", patches=patches, which=which,
+                               env={"SWAYSOCK": "/run/sway.sock"})
+        self.assertEqual(code, 1)
+        self.assertIn("WAYLAND_DISPLAY", self.err.getvalue())
+        self.assertIn("No se aplicaron cambios", self.err.getvalue())
+        code, _ = self.run_cli("appearance", "style", "gotas", patches=patches, which=which,
+                               env={"WAYLAND_DISPLAY": "wayland-1"})
+        self.assertEqual(code, 1)
+        self.assertNotIn("WAYLAND_DISPLAY", self.err.getvalue())
+        self.assertIn("No se aplicaron cambios", self.err.getvalue())
+        self.write_config({"lang": "en"})
+        code, _ = self.run_cli("appearance", "style", "gotas", patches=patches, which=which, env={})
+        self.assertEqual(code, 1)
+        self.assertIn("WAYLAND_DISPLAY variable is not set", self.err.getvalue())
+        self.assertIn("No changes were applied", self.err.getvalue())
 
     # V6
     def test_spanish_catalog_translates_needless_english_labels(self):

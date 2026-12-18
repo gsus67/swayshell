@@ -21,13 +21,14 @@ FocusScope {
     // Eleven and Crystal replace the root list with their own home view.
     readonly property bool homeLayout: Theme.eleven || Theme.crystal
     // Search palette (Crystal): this panel centred, with the search field and its results only.
-    property bool palette: false
-    readonly property var calculation: palette && !wallpaperInput ? Search.calculate(search.text) : null
+    // Not called `palette`: that name belongs to the Qt Quick Controls palette and warns "Member palette ... overrides".
+    property bool searchPalette: false
+    readonly property var calculation: searchPalette && !wallpaperInput ? Search.calculate(search.text) : null
     readonly property var calculationRows: calculation === null ? [] : [{
         id: "calc-result", page: "calc", label: calculation, parentLabel: typed, icon: "apply",
         detail: I18n.t("startmenu.palette_copy"), calcResult: calculation
     }]
-    readonly property bool homeShown: homeLayout && !palette && page === "root" && !filtering && !confirming
+    readonly property bool homeShown: homeLayout && !searchPalette && page === "root" && !filtering && !confirming
     readonly property bool elevenHome: elevenLayout && homeShown
     readonly property string homeStyle: Theme.crystal ? "crystal" : Theme.eleven ? "eleven" : ""
     readonly property var apps: services?.taskbar?.applications ?? localApps
@@ -43,7 +44,7 @@ FocusScope {
         .filter(entry => entry && !apps.pinnedIds.includes(entry.id)).concat(applicationRows.filter(entry =>
             !apps.recentIds.includes(entry.id) && !apps.pinnedIds.includes(entry.id))).slice(0, 6)
     // The palette only exists in Crystal, so another theme falls back to the normal menu; the search field keeps focus.
-    onHomeStyleChanged: { if (homeStyle !== "crystal") palette = false; Qt.callLater(() => search.forceActiveFocus()); }
+    onHomeStyleChanged: { if (homeStyle !== "crystal") searchPalette = false; Qt.callLater(() => search.forceActiveFocus()); }
 
     readonly property var power: services?.power
     readonly property var appearance: services?.appearance
@@ -567,7 +568,7 @@ FocusScope {
                 item("wallpaper-browse", "wallpaper.browse", "folder", "Browse files"))] : [])
         ]
         : page === "all-apps" ? allAppsRows
-        : palette && page === "root" ? elevenPinned.concat(elevenRecommended)
+        : searchPalette && page === "root" ? elevenPinned.concat(elevenRecommended)
         : (pages[page] ?? []).map(entry => Object.assign({page}, entry))
     readonly property bool removing: page === "remove" || page in removalParents
     // Installed applications and the installable catalog together; only built while its page is open.
@@ -658,15 +659,15 @@ FocusScope {
         total + unscaledRowHeight(entry), (categories.length - 1) * Theme.menuRowSpacing)
     readonly property real maxHeight: (screen?.height ?? Theme.menuFallbackHeight) * Theme.menuMaxHeightRatio
     // The palette never lists the whole root, so its rows keep their size.
-    readonly property real rowScale: palette ? 1
+    readonly property real rowScale: searchPalette ? 1
         : Math.min(1, Math.max(0, (implicitHeight - chromeHeight) / rootRowsHeight))
     readonly property real rowSpacing: Theme.menuRowSpacing * rowScale
     readonly property real dividerHeight: Theme.menuDividerHeight * rowScale
 
-    implicitWidth: Math.min(palette ? 640 : Theme.crystal ? 720 : elevenLayout ? 640 : Theme.menuWidth,
+    implicitWidth: Math.min(searchPalette ? 640 : Theme.crystal ? 720 : elevenLayout ? 640 : Theme.menuWidth,
         screen?.width ?? Theme.menuWidth)
     implicitHeight: Math.min(maxHeight,
-        palette ? 440 : Theme.crystal ? 600 : elevenLayout ? 720 : Math.max(Theme.menuMinHeight, Theme.menuHeight))
+        searchPalette ? 440 : Theme.crystal ? 600 : elevenLayout ? 720 : Math.max(Theme.menuMinHeight, Theme.menuHeight))
 
     Component.onCompleted: {
         power?.refreshHibernate();
@@ -1006,7 +1007,7 @@ FocusScope {
     function openPalette(): void {
         if (confirming)
             cancelConfirmation();
-        palette = true;
+        searchPalette = true;
         setPage("root");
     }
 
@@ -1590,7 +1591,7 @@ FocusScope {
                 return true;
             if (!event.isAutoRepeat) {
                 if (confirming) cancelConfirmation();
-                else if (palette) close();
+                else if (searchPalette) close();
                 else if (search.text) search.clear();
                 else if (page === "root") close();
                 else back();
@@ -1885,7 +1886,7 @@ FocusScope {
                 font.pixelSize: Theme.bodyFontSize
                 Accessible.name: panel.page === "wallpaper-file" ? I18n.t("wallpaper.path")
                     : panel.page === "wallpaper-color" ? I18n.t("wallpaper.color")
-                    : I18n.t(panel.palette ? "startmenu.palette_search" : "startmenu.search")
+                    : I18n.t(panel.searchPalette ? "startmenu.palette_search" : "startmenu.search")
                 onTextChanged: {
                     menuList.currentIndex = panel.visibleEntries.length > 0 ? 0 : -1;
                     menuList.positionViewAtBeginning();

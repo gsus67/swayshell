@@ -58,6 +58,49 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
      traduce Kernel, Hardware, Ping, Jitter, Hotspot, Web apps, Gaming,
      Firmware, Auto y Retro terminal.
 
+- **`swayshellctl`, desenfoque y paleta de búsqueda: segunda revisión.**
+  1. **Desenfoque (`WindowService.qml`)**: la sonda de SwayFX usa un criterio
+     que no coincide con ninguna ventana (`[con_mark="__swayshell_probe__"] blur
+     disable`). SwayFX responde sin `parse_error` y Sway normal con
+     `parse_error: true`; antes `[con_id=0]` o un `blur disable` sin criterio
+     tocaban algo real. Una respuesta ilegible, vacía o con errores deja el
+     desenfoque apagado. Al terminar la sonda con éxito se **reaplica el
+     desenfoque a las ventanas ya abiertas** (administrador de tareas e
+     información del sistema, vía `get_tree`). La prueba de texto se sustituye
+     por `tests/unit/test_window_blur.py`, que ejecuta el servicio en Quickshell
+     con un `swaymsg` simulado (SwayFX, Sway normal, JSON inválido, lista
+     vacía, errores mezclados y árbol inválido).
+  2. **Ayuda y errores de `argparse`**: el nombre del tipo entero sale del
+     catálogo (`cli.type_integer`: «entero» / «integer»), así que `move --index
+     abc` ya no mezcla idiomas. La ayuda de `set screen-off` menciona `nunca` y
+     `never`, y la de `appearance` explica la transparencia
+     (`cli.appearance_transparency_help`, antes sin usar).
+  3. **`restart`** añade al mensaje el texto de `systemctl` (una línea, sin
+     caracteres de control; `cli.restart_failed_detail`) y conserva el mensaje
+     simple si no hay detalle. Las distribuciones de `bar-layout` ilegibles por
+     profundidad o por un número enorme ya no inventan «línea 1, columna 1»
+     (`cli.bar_layout_json_unknown`). Se elimina el filtro `skipped` de
+     `configuration()`, que no se podía alcanzar: `resolve` rechaza antes una
+     configuración que nombre un módulo ausente.
+  4. **IPC no disponible**: si `WAYLAND_DISPLAY` no está definida (por ejemplo
+     por SSH) el error lo dice (`cli.ipc_unavailable_no_display`).
+  5. **`screen-off` y bloqueo**: `turn_screen_off` distingue «faltan
+     `swayidle`/`swaymsg`» de «no hay sesión de Sway» y nombra la variable que
+     falta (`WAYLAND_DISPLAY`, `SWAYSOCK` o ambas); lo mismo en
+     `lock_session_fallback` y `swaylock_dependencies`, cuyo aviso de
+     `systemd-run` queda aparte. Claves nuevas: `wallpaper.session_*`.
+  6. **Pruebas nuevas** para mutantes que sobrevivían: aviso de autorización
+     pendiente (`unrelated_to_modules` y `enable`, `disable`, `apply`,
+     `apply --enable/--disable`, `set`), lista de subcomandos en los errores
+     de «faltan argumentos», `first-steps` (exige código 0 y `true`), detalle de
+     `bar_layout_invalid`, ayuda de `apply --enable/--disable`, validación
+     previa de `appearance` (`tests/unit/test_appearance_validation.py`), el
+     recorte `[:80]` de los ID inválidos y `layout tiles` con un módulo ausente.
+  7. **Menú de Inicio**: la propiedad `palette` del panel pasa a
+     `searchPalette` para evitar el aviso «Member palette … overrides»; el
+     aspecto no cambia. `toggleSearch` sigue sin avisar fuera de Crystalshell
+     (queda documentado en `shell/shell.qml` y fijado por una prueba).
+
 - **Instalador (ventana): cuatro correcciones de la revisión de seguridad.**
   1. La ventana ahora **muestra los paquetes obligatorios que faltan** (sway,
      swaybg, foot, git, papirus, tumbler, bubblewrap, icoutils…) en una sección

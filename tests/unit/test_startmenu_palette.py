@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -17,7 +18,42 @@ class SearchPaletteTests(unittest.TestCase):
         handler = shell[shell.index("function toggleSearch()"):shell.index("function firstSteps()")]
         self.assertIn("sessionLockScreen.locked || !Theme.crystal", handler)
         host = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
-        self.assertIn("panelItem?.palette === true", host)
+        self.assertIn("panelItem?.searchPalette === true", host)
+
+    def test_the_panel_does_not_declare_a_member_called_palette(self):
+        # `palette` belongs to Qt Quick Controls: declaring it prints "Member palette ... overrides" at start.
+        declaration = re.compile(r"^\s*(?:readonly\s+)?property\s+\w+\s+palette\s*:", re.MULTILINE)
+        for path in ("shell/modules/startmenu/Panel.qml", "shell/modules/quicksettings/Panel.qml"):
+            with self.subTest(path=path):
+                self.assertIsNone(declaration.search((ROOT / path).read_text(encoding="utf-8")))
+        panel = (ROOT / "shell/modules/startmenu/Panel.qml").read_text(encoding="utf-8")
+        self.assertIn("property bool searchPalette: false", panel)
+        for path in ("shell/shell.qml", "shell/core/PanelHost.qml", "shell/modules/startmenu/Panel.qml"):
+            with self.subTest(path=path):
+                self.assertNotRegex((ROOT / path).read_text(encoding="utf-8"),
+                                    r"(?:panelItem\??|panel)\.palette\b")
+
+    def test_search_outside_crystal_returns_silently_before_opening_anything(self):
+        # Pins the current behaviour: `toggleSearch` stays void (no answer for the CLI) and its guard
+        # returns before the Start panel is opened or closed.
+        shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
+        start = shell.index("function toggleSearch()")
+        handler = shell[start:shell.index("function firstSteps()")]
+        self.assertTrue(handler.startswith("function toggleSearch(): void {"), handler[:60])
+        guard = "if (sessionLockScreen.locked || !Theme.crystal)\n                return;\n"
+        self.assertIn(guard, handler)
+        before_guard = handler[:handler.index(guard)]
+        for action in ("open(", "close(", "openPalette(", "return true", "return false"):
+            self.assertNotIn(action, before_guard)
+        after_guard = handler[handler.index(guard) + len(guard):]
+        self.assertNotIn("return true", after_guard)
+        self.assertNotIn("return false", after_guard)
+        comment = shell[shell.rindex("\n\n", 0, start):start]
+        self.assertIn("without telling the caller", comment)
+        # The CLI counts any answer of the IPC call as done for `search`, unlike `task-view`.
+        cli = (ROOT / "bin/swayshellctl").read_text(encoding="utf-8")
+        self.assertIn('"search": ("toggleSearch",)', cli)
+        self.assertEqual(cli.count('result.stdout.strip() == "false"'), 1)
 
     def test_managed_shortcut_is_free_in_the_base_config(self):
         base = (ROOT / "config/sway-base.conf").read_text(encoding="utf-8")
@@ -94,7 +130,7 @@ ShellRoot {
                 if (panel.applications.loading || !panel.applications.entries.length)
                     return;
                 running = false;
-                root.check(panel.palette && !panel.homeShown, "Palette replaces the Crystal home view");
+                root.check(panel.searchPalette && !panel.homeShown, "Palette replaces the Crystal home view");
                 root.check(panel.implicitWidth === 640 && panel.implicitHeight === 440, "Palette size");
                 panel.applications.entries = [{id: "zeta.desktop", name: "Zeta Editor", path: "/nonexistent",
                     generic: "Editor", keywords: [], icon: ""}];
@@ -112,7 +148,7 @@ ShellRoot {
                 root.check(panel.interactive(result), "Result can be activated");
                 field.text = I18n.t("startmenu.appearance");
                 panel.activate(panel.visibleEntries.find(e => e.id === "appearance"));
-                root.check(panel.page === "appearance" && panel.palette, "A submenu opens inside the palette");
+                root.check(panel.page === "appearance" && panel.searchPalette, "A submenu opens inside the palette");
                 field.text = "2+2";
                 root.key(Qt.Key_Escape);
                 root.check(panel.closing, "Escape closes at once");
@@ -125,7 +161,7 @@ ShellRoot {
                 root.check(Quickshell.clipboardText === "4", "The result is in the clipboard");
                 panel.closing = false;
                 Theme.themeName = "swayshell";
-                root.check(!panel.palette, "Leaving Crystal resets the palette");
+                root.check(!panel.searchPalette, "Leaving Crystal resets the palette");
                 field.text = "";
                 field.text = "2+2";
                 root.check(!panel.visibleEntries.some(e => e.calcResult !== undefined),

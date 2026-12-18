@@ -9,22 +9,77 @@ Scope {
     id: service
 
     // Plain Sway rejects "blur" and logs an error for every window; only SwayFX implements it.
-    // A criteria that matches no window is a no-op on SwayFX and a parse error on plain Sway,
-    // so one harmless probe tells them apart without telemetry.
+    // A non-empty criteria that matches no window ("No matching node", no parse_error) is a no-op
+    // on SwayFX, while plain Sway answers an unknown command with parse_error:true, so one harmless
+    // probe tells them apart without telemetry. An empty criteria such as [con_id=0] is itself a
+    // parse error on both, and a command without criteria would act on every window.
     property bool blurSupported: false
+    readonly property var blurApps: ["swayshell-task-manager", "swayshell-system-information"]
 
+    function blurCommand(id: int): string {
+        return "[con_id=" + id + "] blur " + (Theme.panelBlur ? "enable" : "disable");
+    }
+
+    // Collect the con_id of every already-open window of ours from a get_tree reply.
+    function blurTargets(tree: var): var {
+        const found = [];
+        const pending = [tree];
+        while (pending.length > 0) {
+            const node = pending.pop();
+            if (!node || typeof node !== "object")
+                continue;
+            if (Number.isSafeInteger(node.id) && service.blurApps.includes(node.app_id))
+                found.push(node.id);
+            for (const key of ["nodes", "floating_nodes"]) {
+                const children = node[key];
+                if (Array.isArray(children))
+                    for (let i = 0; i < children.length; ++i)
+                        pending.push(children[i]);
+            }
+        }
+        return found;
+    }
+
+    function blurExisting(data: string): void {
+        let tree;
+        try {
+            tree = JSON.parse(data);
+        } catch (error) {
+            return;
+        }
+        const targets = blurTargets(tree);
+        for (let i = 0; i < targets.length; ++i)
+            I3.dispatch(blurCommand(targets[i]));
+    }
+
+    // One bounded swaymsg child: first the probe and then, on SwayFX only, a get_tree listing of the
+    // windows that were already open, because those never raised a "new" event for the listener below.
     LocalRunner {
         id: blurProbe
+        property bool listing: false
         executable: "/usr/bin/swaymsg"
-        outputLimit: 4096
-        onCheckedChanged: if (exists) run(["--raw", "[con_id=0] blur disable"])
+        outputLimit: 4194304
+        onCheckedChanged: if (exists) run(["--raw", "[con_mark=\"__swayshell_probe__\"] blur disable"])
         onFinished: (code, data) => {
+            if (listing) {
+                listing = false;
+                if (service.blurSupported)
+                    service.blurExisting(data);
+                return;
+            }
+            let supported = false;
             try {
                 const reply = JSON.parse(data);
-                service.blurSupported = Array.isArray(reply) && reply.length > 0
+                supported = Array.isArray(reply) && reply.length > 0
                     && reply.every(entry => entry?.parse_error !== true);
             } catch (error) {
-                service.blurSupported = false;
+                supported = false;
+            }
+            service.blurSupported = supported;
+            if (supported) {
+                listing = true;
+                if (!run(["--raw", "-t", "get_tree"]))
+                    listing = false;
             }
         }
     }
@@ -42,9 +97,9 @@ Scope {
             }
             const window = payload?.container;
             if (payload?.change !== "new" || !Number.isSafeInteger(window?.id)
-                    || !["swayshell-task-manager", "swayshell-system-information"].includes(window.app_id))
+                    || !service.blurApps.includes(window.app_id))
                 return;
-            I3.dispatch("[con_id=" + window.id + "] blur " + (Theme.panelBlur ? "enable" : "disable"));
+            I3.dispatch(service.blurCommand(window.id));
         }
     }
 
