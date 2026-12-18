@@ -39,7 +39,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   porque navega una URI distinta. Una miniatura vigente escrita por otro
   gestor (Nautilus) se respeta y no se sobrescribe, un `.exe` sin icono no se
   reintenta hasta que cambie, y los archivos temporales de la extracción se
-  borran aunque venza el tiempo límite.
+  borran aunque venza el tiempo límite. Correcciones de revisión: un `.exe`
+  cuyo último fotograma del icono es ilegible ya no se marca como «sin icono»
+  si `icotool` dejó fotogramas válidos (decide solo lo que se pudo leer); una
+  miniatura ajena vigente de un tamaño no se sobrescribe aunque falte la del
+  otro (solo se genera la que falta); `docs/STARTMENU.md` aclara que una
+  miniatura ajena con la fecha en segundos enteros, válida para GIO y Nautilus,
+  puede no ser reconocida por tumbler/Thunar si el archivo tiene
+  microsegundos; y se corrige el texto de profundidad de la búsqueda de
+  `exe-icons` (carpeta de partida más dos niveles de subcarpetas).
 
 - Con el tema `crystalshell`, los iconos del Dock **se amplían al pasar el
   puntero**: de 32 a 44 px el que está debajo y menos los vecinos. Las casillas

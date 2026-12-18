@@ -976,7 +976,12 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   - La fecha de modificación se escribe en segundos enteros (formato de GIO y
     Nautilus) cuando el archivo no tiene microsegundos; si los tiene, se escribe
     `segundos.microsegundos`, que solo respetan tumbler y Thunar (GIO la daría
-    por no válida y la regeneraría por su cuenta).
+    por no válida y la regeneraría por su cuenta). Al revés, una miniatura
+    ajena con la fecha en segundos enteros para un archivo con microsegundos se
+    da por vigente aquí y vale para GIO y Nautilus, pero tumbler/Thunar puede no
+    reconocerla como válida.
+  - Una miniatura vigente se respeta por tamaño: si solo existe la de `large`,
+    no se toca y únicamente se genera la de `normal` que falte (y al revés).
   - Pendiente: al abrir un `.exe` por primera vez se hacen dos extracciones
     aisladas seguidas (icono del acceso y caché de miniaturas); no se han
     unificado.

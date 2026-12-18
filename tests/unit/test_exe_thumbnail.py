@@ -402,6 +402,76 @@ class ExeThumbnailTests(unittest.TestCase):
             self.assertEqual(run.call_count, 2)
         self.assertTrue(normal.exists())
 
+    def test_current_thumbnail_of_one_size_is_kept_while_the_other_is_made(self):
+        thumbnails, program = self.seed_environment()
+        uri = exe_thumbnail.file_uri(program)
+        # Another file manager's large/ for this exact version; its image differs from ours.
+        theirs = with_text(png(200), {"Thumb::URI": uri, "Thumb::MTime": "1700000000"})
+        large = thumbnails / "large" / digest_name(uri)
+        large.parent.mkdir(parents=True)
+        large.write_bytes(theirs)
+        with patch.object(exe_thumbnail.subprocess, "run", side_effect=self.renderer) as run:
+            self.assertEqual(exe_thumbnail.cache_thumbnail(program), 0)
+            run.assert_called_once()
+            self.assertEqual(large.read_bytes(), theirs)
+            normal = thumbnails / "normal" / digest_name(uri)
+            self.assertTrue(normal.exists())
+            self.assertEqual(text_chunks(normal.read_bytes())["Thumb::URI"], uri)
+            # Now both are current: nothing is rendered again.
+            self.assertEqual(exe_thumbnail.cache_thumbnail(program), 0)
+            run.assert_called_once()
+            # The same holds the other way round: a stale large/ is replaced, a current normal/ is not.
+            large.write_bytes(with_text(png(200), {"Thumb::URI": uri, "Thumb::MTime": "1"}))
+            normal.write_bytes(with_text(png(40), {"Thumb::URI": uri, "Thumb::MTime": "1700000000"}))
+            kept = normal.read_bytes()
+            self.assertEqual(exe_thumbnail.cache_thumbnail(program), 0)
+            self.assertEqual(normal.read_bytes(), kept)
+            self.assertNotEqual(large.read_bytes(), theirs)
+            self.assertTrue(large.read_bytes().endswith(png(256)[33:]))
+
+    def test_unreadable_last_frame_does_not_make_the_icon_count_as_missing(self):
+        work = self.root / "work"
+        work.mkdir()
+        ico = struct.pack("<HHH", 0, 1, 3)
+
+        def run(command, *, stdout=None, **options):
+            if command[0] == exe_thumbnail.WRESTOOL:
+                stdout.write(ico)
+                return subprocess.CompletedProcess(command, 0)
+            # icotool writes the readable frames, then fails on the last one.
+            self.assertFalse(options.get("check"))
+            (work / "resources_1_16x16x32.png").write_bytes(png(16))
+            (work / "resources_2_48x48x32.png").write_bytes(png(48))
+            (work / "resources_3_256x256x32.png").write_bytes(b"cut")
+            return subprocess.CompletedProcess(command, 1)
+
+        stdout = self.root / "stdout"
+        for cache, expected in ((True, struct.pack(">I", len(png(48))) + png(48) + png(48)),
+                                (False, png(48))):
+            with self.subTest(cache=cache), patch.object(exe_thumbnail, "WORK", work), \
+                    patch.object(exe_thumbnail.subprocess, "run", side_effect=run), \
+                    patch.object(exe_thumbnail.sys, "stdout", create=True) as out:
+                out.buffer = stdout.open("wb")
+                try:
+                    self.assertEqual(exe_thumbnail.extract_icon(cache=cache), 0)
+                finally:
+                    out.buffer.close()
+                self.assertEqual(stdout.read_bytes(), expected)
+        # With no readable frame at all the program really has no icon.
+        for broken in work.glob("*_[12]_*.png"):
+            broken.unlink()
+
+        def only_broken(command, *, stdout=None, **options):
+            if command[0] == exe_thumbnail.WRESTOOL:
+                stdout.write(ico)
+            else:
+                (work / "resources_3_256x256x32.png").write_bytes(b"cut")
+            return subprocess.CompletedProcess(command, 0 if command[0] == exe_thumbnail.WRESTOOL else 1)
+
+        with patch.object(exe_thumbnail, "WORK", work), \
+                patch.object(exe_thumbnail.subprocess, "run", side_effect=only_broken):
+            self.assertEqual(exe_thumbnail.extract_icon(), exe_thumbnail.NO_ICON)
+
     def test_damaged_png_is_never_written(self):
         thumbnails, program = self.seed_environment()
         destination = self.root / "cache/thumbnail.png"

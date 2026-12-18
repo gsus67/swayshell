@@ -27,6 +27,8 @@ PNG_HEADER = 33
 CACHE_SIZES = (("normal", 128), ("large", 256))
 # The folder itself plus two levels of subfolders.
 MAX_DEPTH = 3
+# Writable scratch folder of the sandbox.
+WORK = Path("/work")
 MAX_PROGRAMS = 500
 # Only the chunks that draw the image survive: anything else a program embeds is dropped.
 KEPT_CHUNKS = (b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEND")
@@ -166,7 +168,8 @@ def read_frames(folder):
 
 def extract_icon(*, cache=False):
     """Run inside a namespace with no writable host paths."""
-    icon = Path("/work/resources.ico")
+    work = WORK
+    icon = work / "resources.ico"
     try:
         with icon.open("wb") as output:
             subprocess.run(  # noqa: S603 - fixed command in the sandbox
@@ -180,14 +183,16 @@ def extract_icon(*, cache=False):
         reserved, kind, count = struct.unpack("<HHH", header)
         if reserved or kind != 1 or not 1 <= count <= 64:
             return NO_ICON
+        # No check: icotool exits non-zero on an unreadable frame yet leaves the good ones it
+        # already wrote, so only the valid frames found afterwards decide the outcome.
         subprocess.run(  # noqa: S603 - fixed command in the sandbox
-            [ICOTOOL, "--extract", "--icon", "--output=/work", "--", str(icon)],
-            stderr=subprocess.DEVNULL, check=True, timeout=3,
+            [ICOTOOL, "--extract", "--icon", f"--output={work}", "--", str(icon)],
+            stderr=subprocess.DEVNULL, check=False, timeout=3,
         )
     except subprocess.CalledProcessError:
-        # The tools rejected this program: the same file fails the same way next time.
+        # wrestool rejected this program: the same file fails the same way next time.
         return NO_ICON
-    images = read_frames(Path("/work"))
+    images = read_frames(work)
     if not images:
         return NO_ICON
     if cache:
@@ -368,8 +373,9 @@ def cache_thumbnail(source):
     root = user_path("XDG_CACHE_HOME", ".cache") / "thumbnails"
     failed = root.joinpath(*FAILED_FOLDER)
     name = thumbnail_name(uri)
-    if (cached(root / CACHE_SIZES[1][0], name, uri, mtimes, info.st_size, large_only=True)
-            or all(cached(root / folder, name, uri, mtimes, info.st_size) for folder, _ in CACHE_SIZES)):
+    # A current thumbnail is kept whoever wrote it, size by size: only a missing or stale one is made.
+    current = {folder: cached(root / folder, name, uri, mtimes, info.st_size) for folder, _ in CACHE_SIZES}
+    if cached(root / CACHE_SIZES[1][0], name, uri, mtimes, info.st_size, large_only=True) or all(current.values()):
         return 0
     # A program without an icon is not tried again until it changes.
     if cached(failed, name, uri, mtimes, info.st_size):
@@ -390,14 +396,14 @@ def cache_thumbnail(source):
     if not normal:
         tags += large_only
     for (folder, _), image in zip(CACHE_SIZES, (normal, large), strict=True):
-        if image:
+        if image and not current[folder]:
             with absolute_directory(root / folder, create=True) as parent:
                 atomic_write(parent, name, image[:PNG_HEADER] + tags + image[PNG_HEADER:])
     return 0
 
 
 def find_programs(root, *, limit=MAX_PROGRAMS):
-    """Regular .exe files at most MAX_DEPTH levels below root, never following links."""
+    """Regular .exe files in root and in up to two levels of subfolders, never following links."""
     from local_files import absolute_directory
 
     found, level = [], [root]
