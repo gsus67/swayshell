@@ -398,6 +398,11 @@ y además guarda en la copia el interruptor anterior de los que tuvieran
 no hay una disposición aplicada. Para volver a verlos en la barra:
 `swayshellctl enable <módulo>`.
 
+Con `eleven-layout tiles` y `crystal-layout tiles`, `undo` solo restaura los tiles
+que tenían `enabled: true` explícito antes de ejecutar `tiles` (según la copia).
+Un tile que ya tenía `enabled: false` explícito antes de `tiles` no queda en la
+copia, y `undo` lo deja en su valor por defecto del módulo, no en `false`.
+
 `undo`, o **Deshacer disposición Eleven** (sin confirmación), recupera esas
 claves de la barra y el estado de los siete módulos tal como estaban antes del
 último `apply` que cambió algo. Los cambios posteriores de tema y de otros

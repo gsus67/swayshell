@@ -664,6 +664,37 @@ ShellRoot {
         require(top(find(panel.item, "volume")) > top(find(panel.item, "wifiList")) + wifi.height,
             "el volumen queda sobre la lista");
     }
+    // A row past the third one, reached with the keyboard, is scrolled into view in its own list and
+    // in the panel: Enter would otherwise act on a row nobody can see.
+    function checkListFocusScroll() {
+        network.wifiProfiles = [...network.wifiProfiles, {name: "Bar", uuid: "u-bar"}];
+        const wifiRow = findAll(find(panel.item, "wifiList"), "wifiNetwork")[4];
+        const deviceRow = findAll(find(panel.item, "bluetoothList"), "bluetoothDevice")[3];
+        require(wifiRow.label === "Bar" && wifiRow.joinable && wifiRow.activeFocusOnTab, "fila Wi-Fi enfocable");
+        require(deviceRow.label === "Mando" && deviceRow.activeFocusOnTab, "fila Bluetooth enfocable");
+        let outer = find(panel.item, "elevenTiles");
+        while (outer.contentY === undefined)
+            outer = outer.parent;
+        const cases = [[find(panel.item, "wifiScroll"), wifiRow], [find(panel.item, "bluetoothScroll"), deviceRow]];
+        for (const [inner, row] of cases) {
+            require(inner.contentY === 0 && row.mapToItem(inner, 0, 0).y > inner.height, "la fila ya se veía: " + row.label);
+            row.forceActiveFocus();
+            const y = row.mapToItem(inner, 0, 0).y;
+            require(inner.contentY > 0 && y >= 0 && y + row.height <= inner.height + 1,
+                "no desplaza la lista al foco " + row.label + ": " + y);
+            const outerY = row.mapToItem(outer, 0, 0).y;
+            require(outerY >= 0 && outerY + row.height <= outer.height + 1,
+                "no desplaza el panel al foco " + row.label + ": " + outerY);
+        }
+        // Back to the first row: the list returns to the top.
+        findAll(find(panel.item, "bluetoothList"), "bluetoothDevice")[0].forceActiveFocus();
+        require(cases[1][0].contentY === 0, "la lista no vuelve arriba: " + cases[1][0].contentY);
+        // The panel is not recreated between phases: leave the lists and the panel at the top so a
+        // later phase (the classic theme one) starts from the same scroll state.
+        for (const [inner] of cases)
+            inner.contentY = 0;
+        outer.contentY = 0;
+    }
     function statusIcons() {
         return ["statusNetwork", "statusVolume", "statusBattery"].map(name => find(bar.item, name))
             .filter(icon => icon && icon.visible);
@@ -963,6 +994,7 @@ ShellRoot {
             phase++;
         } else if (phase === 3) {
             checkListHeights();
+            checkListFocusScroll();
             require(Qt.colorEqual(statusIcons()[2].color, Theme.critical), "batería crítica");
             bar.item.vertical = true;
             phase++;
@@ -1001,6 +1033,21 @@ ShellRoot {
                 "listas ocultas con el módulo suelto apagado en el tema clásico");
             require(findAll(panel.item, "wifiNetwork").length === 5
                 && findAll(panel.item, "bluetoothDevice").length === 4, "filas en el tema clásico");
+            // Keyboard focus on a row past the third one scrolls its list and the panel here too.
+            const classicWifiRow = findAll(find(panel.item, "wifiList"), "wifiNetwork")[4];
+            const classicWifiScroll = find(panel.item, "wifiScroll");
+            let classicOuter = classicWifiScroll.parent;
+            while (classicOuter.contentY === undefined)
+                classicOuter = classicOuter.parent;
+            require(classicWifiScroll.contentY === 0 && classicWifiRow.mapToItem(classicWifiScroll, 0, 0).y > classicWifiScroll.height,
+                "la fila Wi-Fi ya se veía en el tema clásico");
+            classicWifiRow.forceActiveFocus();
+            const classicY = classicWifiRow.mapToItem(classicWifiScroll, 0, 0).y;
+            require(classicWifiScroll.contentY > 0 && classicY >= 0 && classicY + classicWifiRow.height <= classicWifiScroll.height + 1,
+                "no desplaza la lista al foco en el tema clásico: " + classicY);
+            const classicOuterY = classicWifiRow.mapToItem(classicOuter, 0, 0).y;
+            require(classicOuterY >= 0 && classicOuterY + classicWifiRow.height <= classicOuter.height + 1,
+                "no desplaza el panel al foco en el tema clásico: " + classicOuterY);
             // The loose modules are active again: no duplicate lists, whatever the theme.
             panel.item.services = panelServices(true);
             phase++;

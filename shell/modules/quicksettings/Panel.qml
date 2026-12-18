@@ -46,17 +46,27 @@ Item {
     }
     onBluetoothChanged: refreshBluetooth()
     Component.onCompleted: refreshBluetooth()
-    // Both keep the keyboard-focused control in view.
-    readonly property Item focusedItem: tileLayout ? panel.Window.activeFocusItem : null
+    // Both keep the keyboard-focused control in view, whatever the theme: the Wi-Fi and Bluetooth
+    // lists follow the loose modules, so they can show up with the classic theme too.
+    readonly property Item focusedItem: panel.Window.activeFocusItem
     onFocusedItemChanged: reveal(focusedItem)
 
+    // Scrolls view just enough to show item, which lives in view.contentItem.
+    function scrollInto(view: var, item: var): void {
+        const top = item.mapToItem(view.contentItem, 0, 0).y;
+        view.contentY = Math.max(0, Math.min(top, Math.max(view.contentY, top + item.height - view.height)));
+    }
+
+    // A row of the Wi-Fi or Bluetooth list sits in that list's own Flickable, inside the panel's:
+    // the list scrolls first, then the panel brings the visible row into view.
     function reveal(item) {
         for (let ancestor = item?.parent; ancestor; ancestor = ancestor.parent) {
-            if (ancestor !== contents)
-                continue;
-            const top = item.mapToItem(contents, 0, 0).y;
-            scroll.contentY = Math.max(0, Math.min(top, Math.max(scroll.contentY, top + item.height - scroll.height)));
-            return;
+            if (ancestor === contents) {
+                scrollInto(scroll, item);
+                return;
+            }
+            if (ancestor !== scroll && ancestor.contentItem && ancestor.contentY !== undefined)
+                scrollInto(ancestor, item);
         }
     }
 

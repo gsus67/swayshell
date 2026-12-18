@@ -49,6 +49,9 @@ LAYOUT_BAR_KEYS = ("position", "margin", "background", "groups", *SECTIONS)
 
 # Modules the quicksettings panel already shows as tiles; the arrangements turn the loose ones off.
 QUICKSETTINGS_TILES = ("network", "bluetooth", "nightlight", "audio")
+# Loose modules an unpublished intermediate version also treated as tiles; a copy it wrote may still
+# carry their old `enabled` switch, which is dropped when the copy is read.
+RETIRED_TILES = ("battery", "brightness")
 
 
 class Arrangement(NamedTuple):
@@ -680,6 +683,23 @@ def arrangement_module_keys(preset, module_id):
     return ("section", "order", "enabled") if toggled else ("section", "order")
 
 
+def discard_retired_tile_switches(preset, saved):
+    """The copy without the `enabled` switch of modules that are no longer tiles (battery, brightness).
+
+    The rest of their entry stays; an entry left empty goes. Anything else is left for the caller's
+    validation to reject.
+    """
+    modules = {}
+    for module_id, entry in saved["modules"].items():
+        if (module_id in RETIRED_TILES and module_id not in (*preset.enabled, *preset.disabled)
+                and isinstance(entry, dict) and "enabled" in entry):
+            entry = {key: value for key, value in entry.items() if key != "enabled"}
+            if not entry:
+                continue
+        modules[module_id] = entry
+    return {**saved, "modules": modules}
+
+
 def read_arrangement_snapshot(preset, path):
     check_runtime_file(path)
     try:
@@ -688,6 +708,8 @@ def read_arrangement_snapshot(preset, path):
         raise ConfigError(t(preset.no_undo)) from error
     except ConfigError as error:
         raise ConfigError(t(preset.invalid)) from error
+    if isinstance(saved, dict) and isinstance(saved.get("modules"), dict):
+        saved = discard_retired_tile_switches(preset, saved)
     top_keys = {"version", "bar", "layout", "modules"} | ({"dock"} if preset.dock else set())
     if not (isinstance(saved, dict) and set(saved) <= top_keys
             and type(saved.get("version")) is int and saved["version"] == 1

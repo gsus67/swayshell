@@ -265,6 +265,52 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(self.eleven("undo"), 0, self.err.getvalue())
         self.assertEqual(self.config(), original)
 
+    def stale_tile_switches(self, copy):
+        """Add to an undo copy the old switch of battery and brightness, as an unpublished version saved it."""
+        saved = json.loads(copy.read_text())
+        saved["modules"]["battery"] = {"enabled": True}
+        saved["modules"]["brightness"] = {"enabled": True}
+        copy.write_text(json.dumps(saved))
+
+    def test_layout_undo_ignores_switches_of_modules_that_are_no_longer_tiles(self):
+        original = {"version": 1, "modules": {key: {"enabled": True} for key in self.tiles_off}}
+        for layout in ("eleven-layout", "crystal-layout"):
+            with self.subTest(layout=layout):
+                self.write_config(original)
+                self.assertEqual(self.run_cli(layout, "apply")[0], 0, self.err.getvalue())
+                copy = self.root / f"state/swayshell/{layout}.json"
+                self.stale_tile_switches(copy)
+                self.assertEqual(self.run_cli(layout, "undo")[0], 0, self.err.getvalue())
+                self.assertEqual(self.config(), original)
+                self.assertFalse(copy.exists())
+
+    def test_eleven_layout_tiles_drops_switches_of_modules_that_are_no_longer_tiles(self):
+        original = {"version": 1, "modules": {key: {"enabled": True} for key in self.tiles_off}}
+        self.write_config(original)
+        self.assertEqual(self.eleven("apply"), 0, self.err.getvalue())
+        copy = self.root / "state/swayshell/eleven-layout.json"
+        self.stale_tile_switches(copy)
+        # The tiles are on again, so this step has something to turn off and rewrites the copy.
+        config = self.config()
+        config["modules"].update({key: {"enabled": True} for key in self.tiles_off})
+        self.write_config(config)
+        self.assertEqual(self.eleven("tiles"), 0, self.err.getvalue())
+        cleaned = json.loads(copy.read_text())["modules"]
+        self.assertNotIn("battery", cleaned)
+        self.assertNotIn("brightness", cleaned)
+        self.assertEqual(self.eleven("undo"), 0, self.err.getvalue())
+        self.assertEqual(self.config(), original)
+
+    def test_layout_undo_still_rejects_an_enabled_switch_on_a_module_it_never_toggled(self):
+        self.write_config({"version": 1})
+        self.assertEqual(self.eleven("apply"), 0, self.err.getvalue())
+        copy = self.root / "state/swayshell/eleven-layout.json"
+        saved = json.loads(copy.read_text())
+        saved["modules"]["cpu"] = {"enabled": True}
+        copy.write_text(json.dumps(saved))
+        self.assertNotEqual(self.eleven("undo"), 0)
+        self.assertTrue(copy.exists())
+
     def test_layout_tiles_needs_an_applied_arrangement_and_leaves_the_config_alone(self):
         self.write_config({"version": 1})
         config_path = self.root / "config/swayshell/config.json"
