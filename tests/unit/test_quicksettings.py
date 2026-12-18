@@ -447,6 +447,7 @@ ShellRoot {
     property bool hasBattery: !minimal
     property var calls: []
     property int phase: 0
+    property int refreshed: 0
     readonly property var services: ({network: network, bluetooth: bluetooth, nightlight: nightlight,
         audio: audio, battery: battery, power: power, notifications: minimal ? null : dnd})
 
@@ -666,25 +667,33 @@ ShellRoot {
     }
     // A row past the third one, reached with the keyboard, is scrolled into view in its own list and
     // in the panel: Enter would otherwise act on a row nobody can see.
-    function checkListFocusScroll() {
-        network.wifiProfiles = [...network.wifiProfiles, {name: "Bar", uuid: "u-bar"}];
+    // `where` names the theme in the messages. The Wi-Fi and Bluetooth lists go through the same checks
+    // in every theme, so the tiled and the classic phases both call this.
+    function checkListFocusScroll(where) {
+        if (!network.wifiProfiles.some(profile => profile.name === "Bar"))
+            network.wifiProfiles = [...network.wifiProfiles, {name: "Bar", uuid: "u-bar"}];
         const wifiRow = findAll(find(panel.item, "wifiList"), "wifiNetwork")[4];
         const deviceRow = findAll(find(panel.item, "bluetoothList"), "bluetoothDevice")[3];
-        require(wifiRow.label === "Bar" && wifiRow.joinable && wifiRow.activeFocusOnTab, "fila Wi-Fi enfocable");
-        require(deviceRow.label === "Mando" && deviceRow.activeFocusOnTab, "fila Bluetooth enfocable");
-        let outer = find(panel.item, "elevenTiles");
+        require(wifiRow.label === "Bar" && wifiRow.joinable && wifiRow.activeFocusOnTab, "fila Wi-Fi enfocable " + where);
+        require(deviceRow.label === "Mando" && deviceRow.activeFocusOnTab, "fila Bluetooth enfocable " + where);
+        // The panel's own scroll: the first Flickable above the lists.
+        let outer = find(panel.item, "wifiScroll").parent;
         while (outer.contentY === undefined)
             outer = outer.parent;
+        require(outer.contentY === 0, "el panel no parte arriba " + where + ": " + outer.contentY);
         const cases = [[find(panel.item, "wifiScroll"), wifiRow], [find(panel.item, "bluetoothScroll"), deviceRow]];
         for (const [inner, row] of cases) {
-            require(inner.contentY === 0 && row.mapToItem(inner, 0, 0).y > inner.height, "la fila ya se veía: " + row.label);
+            require(inner.contentY === 0 && row.mapToItem(inner, 0, 0).y > inner.height,
+                "la fila ya se veía " + where + ": " + row.label);
+            require(!row.highlighted, "la fila resaltada sin foco " + where + ": " + row.label);
             row.forceActiveFocus();
+            require(row.activeFocus && row.highlighted, "la fila con foco no se resalta " + where + ": " + row.label);
             const y = row.mapToItem(inner, 0, 0).y;
             require(inner.contentY > 0 && y >= 0 && y + row.height <= inner.height + 1,
-                "no desplaza la lista al foco " + row.label + ": " + y);
+                "no desplaza la lista al foco " + where + ": " + row.label + " " + y);
             const outerY = row.mapToItem(outer, 0, 0).y;
             require(outerY >= 0 && outerY + row.height <= outer.height + 1,
-                "no desplaza el panel al foco " + row.label + ": " + outerY);
+                "no desplaza el panel al foco " + where + ": " + row.label + " " + outerY);
         }
         // Back to the first row: the list returns to the top.
         findAll(find(panel.item, "bluetoothList"), "bluetoothDevice")[0].forceActiveFocus();
@@ -861,9 +870,13 @@ ShellRoot {
         return true;
     }
 
-    // What the panel sees of the loose Wi-Fi and Bluetooth modules (the shell passes the same map to
-    // every module): off like in the Eleven/Crystal layout, or still active. The bar keeps the mocks
-    // above so the shared controls keep their data either way.
+    // What the panel sees of the loose Wi-Fi and Bluetooth modules: off like in the Eleven/Crystal
+    // layout, or still active.
+    // LIMIT OF THIS HARNESS: in the shell the panel and the shared controls (QuickSettings) get the same
+    // map, so with the loose module off the controls load their own service. Here the controls keep the
+    // bar's map, with the mocks, so they have data either way, and only the panel sees this one. The
+    // panel's own conditions (looseNetworkOff, looseBluetoothOff, the Bluetooth refresh) are tested
+    // faithfully; what is not is the controls switching to a service of their own when the module is off.
     function panelServices(loose) {
         return Object.assign({}, services, {network: loose ? network : {moduleEnabled: false},
                                             bluetooth: loose ? bluetooth : null});
@@ -994,7 +1007,7 @@ ShellRoot {
             phase++;
         } else if (phase === 3) {
             checkListHeights();
-            checkListFocusScroll();
+            checkListFocusScroll("en un tema con mosaicos");
             require(Qt.colorEqual(statusIcons()[2].color, Theme.critical), "batería crítica");
             bar.item.vertical = true;
             phase++;
@@ -1034,21 +1047,9 @@ ShellRoot {
             require(findAll(panel.item, "wifiNetwork").length === 5
                 && findAll(panel.item, "bluetoothDevice").length === 4, "filas en el tema clásico");
             // Keyboard focus on a row past the third one scrolls its list and the panel here too.
-            const classicWifiRow = findAll(find(panel.item, "wifiList"), "wifiNetwork")[4];
-            const classicWifiScroll = find(panel.item, "wifiScroll");
-            let classicOuter = classicWifiScroll.parent;
-            while (classicOuter.contentY === undefined)
-                classicOuter = classicOuter.parent;
-            require(classicWifiScroll.contentY === 0 && classicWifiRow.mapToItem(classicWifiScroll, 0, 0).y > classicWifiScroll.height,
-                "la fila Wi-Fi ya se veía en el tema clásico");
-            classicWifiRow.forceActiveFocus();
-            const classicY = classicWifiRow.mapToItem(classicWifiScroll, 0, 0).y;
-            require(classicWifiScroll.contentY > 0 && classicY >= 0 && classicY + classicWifiRow.height <= classicWifiScroll.height + 1,
-                "no desplaza la lista al foco en el tema clásico: " + classicY);
-            const classicOuterY = classicWifiRow.mapToItem(classicOuter, 0, 0).y;
-            require(classicOuterY >= 0 && classicOuterY + classicWifiRow.height <= classicOuter.height + 1,
-                "no desplaza el panel al foco en el tema clásico: " + classicOuterY);
+            checkListFocusScroll("en el tema clásico");
             // The loose modules are active again: no duplicate lists, whatever the theme.
+            refreshed = bluetooth.refreshes;
             panel.item.services = panelServices(true);
             phase++;
         } else if (phase === 10) {
@@ -1057,6 +1058,8 @@ ShellRoot {
                 "listas duplicadas con el módulo suelto activo en el tema clásico");
             require(find(panel.item, "wifiNetwork") === null && find(panel.item, "bluetoothDevice") === null,
                 "filas con el módulo suelto activo en el tema clásico");
+            // The loose Bluetooth module reads the devices itself: the panel does not ask again.
+            require(bluetooth.refreshes === refreshed, "el panel pide dispositivos con el módulo suelto activo");
             Theme.themeName = crystal ? "crystalshell" : "eleven";
             phase++;
         } else if (phase === 11) {
@@ -1071,6 +1074,9 @@ ShellRoot {
         } else if (phase === 12) {
             require(find(panel.item, "wifiList").visible && find(panel.item, "bluetoothList").visible,
                 "listas ocultas con el módulo suelto apagado en un tema con mosaicos");
+            require(findAll(panel.item, "wifiNetwork").length === 5
+                && findAll(panel.item, "bluetoothDevice").length === 4, "filas en un tema con mosaicos");
+            require(bluetooth.refreshes > refreshed, "el panel no pide dispositivos al apagarse el módulo suelto");
             return true;
         }
         return false;

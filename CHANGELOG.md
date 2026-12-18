@@ -9,15 +9,20 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 - **Ajustes rápidos y disposiciones Eleven/Crystal: sin controles duplicados.**
-  1. El panel de ajustes rápidos (solo con Eleven y CrystalShell) **lista las
-     redes Wi-Fi y los dispositivos Bluetooth emparejados**: conectar a un perfil
-     guardado o (des)conectar un dispositivo ya no exige los módulos sueltos. Cada
-     lista muestra tres filas y se desplaza, para que volumen y brillo sigan a la
-     vista; en los demás temas no aparecen, porque allí los módulos sueltos siguen
-     activos. El panel pide los dispositivos Bluetooth al abrirse.
+  1. El panel de ajustes rápidos **lista las redes Wi-Fi y los dispositivos
+     Bluetooth emparejados**: conectar a un perfil guardado o (des)conectar un
+     dispositivo ya no exige los módulos sueltos. Cada lista muestra tres filas y se
+     desplaza, para que volumen y brillo sigan a la vista, y la fila con el foco del
+     teclado se resalta. Las listas siguen al módulo suelto, no al tema: aparecen
+     solo mientras `network` o `bluetooth` están apagados (también con el tema
+     clásico) y no se muestran con el módulo suelto activo, para no duplicarlo. El
+     panel pide los dispositivos Bluetooth al abrirse, solo cuando esa lista puede
+     mostrarse.
   2. Las disposiciones **Eleven y Crystal apagan** `network`, `bluetooth`,
      `nightlight` y `audio` (los incluye el panel). No tocan `battery` (perfiles
-     de energía) ni `brightness`. `undo` los devuelve; los avisos de confirmación
+     de energía) ni `brightness`. `undo` los devuelve (y reactiva `battery` y
+     `brightness` si una copia de una versión intermedia los tenía activos y la
+     configuración los dejó apagados, avisando de ello); los avisos de confirmación
      (es/en) lo mencionan.
   3. Para quien **ya tenía la disposición aplicada**: `swayshellctl eleven-layout
      tiles` y `swayshellctl crystal-layout tiles` aplican solo ese paso, sin

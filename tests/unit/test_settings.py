@@ -284,6 +284,57 @@ class SettingsTests(unittest.TestCase):
                 self.assertEqual(self.config(), original)
                 self.assertFalse(copy.exists())
 
+    def test_layout_undo_turns_back_on_retired_tiles_the_copy_had_on_and_the_config_left_off(self):
+        original = {"version": 1, "modules": {key: {"enabled": True} for key in self.tiles_off}}
+        for layout in ("eleven-layout", "crystal-layout"):
+            with self.subTest(layout=layout):
+                self.write_config(original)
+                self.assertEqual(self.run_cli(layout, "apply")[0], 0, self.err.getvalue())
+                copy = self.root / f"state/swayshell/{layout}.json"
+                self.stale_tile_switches(copy)
+                # What the intermediate version left behind: both modules off for good.
+                config = self.config()
+                config["modules"].update({"battery": {"enabled": False}, "brightness": {"enabled": False}})
+                self.write_config(config)
+
+                self.assertEqual(self.run_cli(layout, "undo")[0], 0, self.err.getvalue())
+
+                self.assertEqual(self.config(), {**original, "modules": {
+                    **original["modules"], "battery": {"enabled": True}, "brightness": {"enabled": True}}})
+                self.assertIn("battery, brightness", self.err.getvalue())
+                self.assertFalse(copy.exists())
+
+    def test_layout_undo_leaves_a_retired_tile_alone_when_the_copy_did_not_have_it_on(self):
+        self.write_config({"version": 1})
+        self.assertEqual(self.eleven("apply"), 0, self.err.getvalue())
+        copy = self.root / "state/swayshell/eleven-layout.json"
+        saved = json.loads(copy.read_text())
+        saved["modules"]["battery"] = {"enabled": False}
+        copy.write_text(json.dumps(saved))
+        config = self.config()
+        config["modules"]["battery"] = {"enabled": False}
+        config["modules"]["brightness"] = {"enabled": False}
+        self.write_config(config)
+
+        self.assertEqual(self.eleven("undo"), 0, self.err.getvalue())
+
+        self.assertEqual(self.config()["modules"], {"battery": {"enabled": False}, "brightness": {"enabled": False}})
+
+    def test_eleven_layout_tiles_turns_back_on_retired_tiles_the_copy_had_on(self):
+        self.write_config({"version": 1, "modules": {key: {"enabled": True} for key in self.tiles_off}})
+        self.assertEqual(self.eleven("apply"), 0, self.err.getvalue())
+        copy = self.root / "state/swayshell/eleven-layout.json"
+        self.stale_tile_switches(copy)
+        config = self.config()
+        config["modules"].update({"battery": {"enabled": False}, "brightness": {"enabled": False}})
+        self.write_config(config)
+
+        self.assertEqual(self.eleven("tiles"), 0, self.err.getvalue())
+
+        modules = self.config()["modules"]
+        self.assertEqual(modules["battery"], {"enabled": True})
+        self.assertEqual(modules["brightness"], {"enabled": True})
+
     def test_eleven_layout_tiles_drops_switches_of_modules_that_are_no_longer_tiles(self):
         original = {"version": 1, "modules": {key: {"enabled": True} for key in self.tiles_off}}
         self.write_config(original)

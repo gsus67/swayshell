@@ -469,6 +469,10 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
             changed = arrange_bar(preset, raw, current)
         else:
             changed = restore_arrangement(preset, raw, saved, modules.keys() | errors.keys())
+            # An intermediate version left battery and brightness off: bring back those the copy had on.
+            reenabled = reenable_retired_tiles(saved, changed.get("modules", {}))
+            if reenabled is not None:
+                changed["modules"] = reenabled
     if overflow is not None:
         operation, target_id = overflow
         changed = change_overflow(raw, validated["bar"]["overflow"], modules, errors, operation, target_id)
@@ -571,6 +575,7 @@ def arrange_for_theme(name, chosen, defaults, config_dir, state_dir):
         saved = read_arrangement_snapshot(other, other_path)
         result = configuration(chosen, defaults, config_dir, "appearance", arrangement=(other, "undo", saved))
         chosen, spent = result[2], other_path
+        report_restored_tiles(saved)
     if not applied:
         result = configuration(chosen, defaults, config_dir, "appearance", arrangement=(preset, "apply", None))
         if result[2] != chosen:
@@ -683,21 +688,56 @@ def arrangement_module_keys(preset, module_id):
     return ("section", "order", "enabled") if toggled else ("section", "order")
 
 
-def discard_retired_tile_switches(preset, saved):
+class ArrangementCopy(dict):
+    """An undo copy as read. `reenable` lists the retired tiles whose saved switch was on;
+    `restored` collects the ones the caller then turned back on in the current config."""
+
+    reenable = ()
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.restored = []
+
+
+def discard_retired_tile_switches(saved):
     """The copy without the `enabled` switch of modules that are no longer tiles (battery, brightness).
 
-    The rest of their entry stays; an entry left empty goes. Anything else is left for the caller's
-    validation to reject.
+    The rest of their entry stays; an entry left empty goes. A switch that was on is remembered in
+    `reenable`: the intermediate version that wrote it also turned the module off in the config.
+    Anything else is left for the caller's validation to reject.
     """
-    modules = {}
+    modules, reenable = {}, []
     for module_id, entry in saved["modules"].items():
-        if (module_id in RETIRED_TILES and module_id not in (*preset.enabled, *preset.disabled)
-                and isinstance(entry, dict) and "enabled" in entry):
+        if module_id in RETIRED_TILES and isinstance(entry, dict) and "enabled" in entry:
+            if entry["enabled"] is True:
+                reenable.append(module_id)
             entry = {key: value for key, value in entry.items() if key != "enabled"}
             if not entry:
                 continue
         modules[module_id] = entry
-    return {**saved, "modules": modules}
+    result = ArrangementCopy({**saved, "modules": modules})
+    result.reenable = tuple(reenable)
+    return result
+
+
+def reenable_retired_tiles(saved, modules):
+    """Return modules with the retired tiles the copy had on switched back on; None if nothing changes.
+
+    Only a module the current config switches off is touched: if it is on or unset there is nothing
+    to restore. The ids go to saved.restored so that the caller can say so.
+    """
+    result = None
+    for module_id in getattr(saved, "reenable", ()):
+        entry = modules.get(module_id)
+        if isinstance(entry, dict) and entry.get("enabled") is False:
+            result = {**(result or modules), module_id: {**entry, "enabled": True}}
+            saved.restored.append(module_id)
+    return result
+
+
+def report_restored_tiles(saved):
+    if getattr(saved, "restored", None):
+        print(t("cli.layout_switches_restored", ids=", ".join(saved.restored)), file=sys.stderr)
 
 
 def read_arrangement_snapshot(preset, path):
@@ -709,7 +749,7 @@ def read_arrangement_snapshot(preset, path):
     except ConfigError as error:
         raise ConfigError(t(preset.invalid)) from error
     if isinstance(saved, dict) and isinstance(saved.get("modules"), dict):
-        saved = discard_retired_tile_switches(preset, saved)
+        saved = discard_retired_tile_switches(saved)
     top_keys = {"version", "bar", "layout", "modules"} | ({"dock"} if preset.dock else set())
     if not (isinstance(saved, dict) and set(saved) <= top_keys
             and type(saved.get("version")) is int and saved["version"] == 1
@@ -1451,7 +1491,7 @@ def execute(args, config_dir):
         if (prepare and not migrated and valid_runtime(state_path, config_dir / "modules")
                 and config_needs_no_retirement(config_path)):
             return 0
-        arrangement = None
+        arrangement = saved = None
         preset = ARRANGEMENTS.get(args.action)
         if preset is not None:
             # Two undo copies only unwind in order: while Eleven's exists, Crystal waits.
@@ -1468,6 +1508,10 @@ def execute(args, config_dir):
                 arrangement = (preset, args.operation, saved)
         try:
             raw = read_optional(config_path, fresh)
+            if preset is not None and args.operation == "tiles" and isinstance(raw.get("modules"), dict):
+                # The copy may remember battery or brightness on, which an intermediate version left off.
+                reenable_retired_tiles(saved, raw["modules"])
+                toggles = [*toggles, *((key, True) for key in saved.restored)]
             runtime, report, changed = configuration(
                 raw, defaults, config_dir, args.action,
                 getattr(args, "id", None),
@@ -1508,6 +1552,7 @@ def execute(args, config_dir):
         if spent is not None:
             spent.unlink()
             sync_directory(spent.parent)
+        report_restored_tiles(saved)
         sway_colors = changed is None or any(
             key in {"theme", "theme.source", "accent", "panelMode", "font"} for key, _ in appearance
         )

@@ -18,6 +18,10 @@ Item {
     property bool switchVisible: false
     property bool switchChecked: false
     property bool switchInteractive: false
+    // The whole row acts on Enter or a click, as a list entry does without a switch: it gets the same
+    // hover and keyboard-focus highlight.
+    property bool actionable: false
+    readonly property bool highlighted: (switchInteractive || actionable) && (hover.hovered || activeFocus)
     signal switchRequested()
     property bool menuStyle: false
     property bool plainDetail: false
@@ -46,14 +50,13 @@ Item {
         anchors.fill: parent
         z: -1
         radius: Theme.controlRadius
-        color: row.cardRow || (row.switchInteractive && (hover.hovered || row.activeFocus))
-            ? Theme.controlFill(row) : Theme.clear
-        border.width: row.cardRow ? Theme.borderWidth : 0
-        border.color: row.switchInteractive && (hover.hovered || row.activeFocus) ? Theme.accent : Theme.muted
+        color: row.cardRow || row.highlighted ? Theme.controlFill(row) : Theme.clear
+        border.width: row.cardRow || (row.highlighted && row.activeFocus) ? Theme.borderWidth : 0
+        border.color: row.highlighted ? Theme.accent : Theme.muted
     }
     HoverHandler {
         id: hover
-        enabled: row.switchInteractive
+        enabled: row.switchInteractive || row.actionable
         cursorShape: Qt.PointingHandCursor
     }
     TapHandler {

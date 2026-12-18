@@ -987,6 +987,7 @@
   "cli.crystal_layout_help": "aplicar o deshacer la disposición Crystal de la barra; tiles apaga solo los módulos sueltos que los ajustes rápidos ya incluyen",
   "cli.crystal_layout_invalid": "la copia de la disposición anterior no es válida",
   "cli.crystal_layout_no_undo": "no hay una disposición anterior que recuperar",
+  "cli.layout_switches_restored": "módulos vueltos a activar porque la copia anterior los tenía activos: {ids}",
   "cli.crystal_layout_eleven_first": "deshaz primero la disposición Eleven: swayshellctl eleven-layout undo",
   "cli.overflow_help": "guardar módulos de la barra en la flecha de la bandeja",
   "cli.overflow_add_help": "mover un módulo a la flecha (activa la bandeja)",

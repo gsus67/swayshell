@@ -379,7 +379,10 @@ con la que se deshace; `undo` con esa copia antigua deja `tray` desactivado.
 (Wi-Fi), `bluetooth`, `nightlight` (luz nocturna) y `audio` (sonido). Con el tema
 Eleven, ese panel muestra sus mosaicos y, debajo, la lista de redes Wi-Fi y de
 dispositivos Bluetooth emparejados; mantener también los módulos sueltos duplicaba
-los controles. No apaga `battery` (es la única interfaz de los perfiles de
+los controles. Esas listas no dependen del tema sino del módulo suelto: cada una
+aparece solo mientras su módulo (`network` o `bluetooth`) está apagado, también con
+el tema clásico, donde el panel las muestra con el mismo foco de teclado que con
+los mosaicos; con el módulo suelto activo no se listan, para no duplicarlo. No apaga `battery` (es la única interfaz de los perfiles de
 energía) ni `brightness`.
 
 **Si ya habías aplicado la disposición antes de este cambio**, elegir de nuevo el
@@ -398,10 +401,19 @@ y además guarda en la copia el interruptor anterior de los que tuvieran
 no hay una disposición aplicada. Para volver a verlos en la barra:
 `swayshellctl enable <módulo>`.
 
-Con `eleven-layout tiles` y `crystal-layout tiles`, `undo` solo restaura los tiles
-que tenían `enabled: true` explícito antes de ejecutar `tiles` (según la copia).
-Un tile que ya tenía `enabled: false` explícito antes de `tiles` no queda en la
-copia, y `undo` lo deja en su valor por defecto del módulo, no en `false`.
+Con `eleven-layout tiles` y `crystal-layout tiles`, `undo` solo restaura los
+módulos sueltos que tenían `enabled: true` explícito antes de ejecutar `tiles`
+(según la copia). Un módulo suelto que ya tenía `enabled: false` explícito antes de
+`tiles` no queda en la copia, y `undo` lo deja en su valor por defecto del módulo,
+no en `false`. Ese efecto no requiere haber ejecutado `tiles`: ocurre con cualquier
+copia que no registrara ese interruptor, por ejemplo una guardada por una versión
+anterior; `undo` borra siempre el `enabled` de los módulos que la disposición
+toca y solo repone el que la copia recuerda.
+
+Una copia escrita por una versión intermedia puede recordar también `enabled: true`
+para `battery` y `brightness`, que esa versión dejó apagados en la configuración.
+`undo` (y `tiles`) los vuelve a activar si siguen en `enabled: false`, y avisa de
+cuáles ha reactivado; si ya estaban activos o sin interruptor no los toca.
 
 `undo`, o **Deshacer disposición Eleven** (sin confirmación), recupera esas
 claves de la barra y el estado de los siete módulos tal como estaban antes del

@@ -38,15 +38,18 @@ Item {
     // The Wi-Fi and Bluetooth lists scroll past this height (three rows).
     readonly property int listMaxHeight: 3 * Theme.rowHeight
 
-    // The paired devices are only read on demand: ask for them when the panel opens and whenever
-    // the service behind it changes, as the Bluetooth panel does.
+    // The paired devices are only read on demand, and only while the list that shows them can appear
+    // (the loose Bluetooth module is off, which already reads them itself otherwise): ask for them when
+    // the panel opens and whenever the service behind it or that condition changes, as the Bluetooth
+    // panel does.
     function refreshBluetooth(): void {
-        if (panel.bluetooth?.refreshDevices)
+        if (panel.looseBluetoothOff && panel.bluetooth?.refreshDevices)
             panel.bluetooth.refreshDevices();
     }
     onBluetoothChanged: refreshBluetooth()
+    onLooseBluetoothOffChanged: refreshBluetooth()
     Component.onCompleted: refreshBluetooth()
-    // Both keep the keyboard-focused control in view, whatever the theme: the Wi-Fi and Bluetooth
+    // The panel keeps the keyboard-focused control in view with any theme: the Wi-Fi and Bluetooth
     // lists follow the loose modules, so they can show up with the classic theme too.
     readonly property Item focusedItem: panel.Window.activeFocusItem
     onFocusedItemChanged: reveal(focusedItem)
@@ -65,7 +68,7 @@ Item {
                 scrollInto(scroll, item);
                 return;
             }
-            if (ancestor !== scroll && ancestor.contentItem && ancestor.contentY !== undefined)
+            if (ancestor.contentItem && ancestor.contentY !== undefined)
                 scrollInto(ancestor, item);
         }
     }
@@ -275,7 +278,26 @@ Item {
                         spacing: Math.round(Theme.spacing / 2)
 
                         Repeater {
+                            id: wifiRepeater
+
+                            // A scan that changes some signal assigns the whole list again and the rows are
+                            // rebuilt: the row with the focus is put back on the same network.
+                            property string focusedSsid: ""
+
                             model: wifiList.visibleNetworks
+                            onItemRemoved: (index, item) => {
+                                if (item.activeFocus) {
+                                    focusedSsid = item.modelData.ssid;
+                                    Qt.callLater(() => wifiRepeater.focusedSsid = "");
+                                }
+                            }
+                            onItemAdded: (index, item) => {
+                                if (focusedSsid !== "" && item.modelData.ssid === focusedSsid) {
+                                    focusedSsid = "";
+                                    item.forceActiveFocus();
+                                }
+                            }
+
                             ListRow {
                                 id: accessPoint
 
@@ -292,6 +314,8 @@ Item {
                                 detailIcon: modelData.secured ? Icons.glyph("locked") : ""
                                 caption: false
                                 activeFocusOnTab: joinable
+                                // Hover and keyboard focus highlight the row that Enter will join.
+                                actionable: joinable
                                 Accessible.role: Accessible.Button
                                 Accessible.name: label
                                 Accessible.onPressAction: connect()
@@ -303,10 +327,6 @@ Item {
                                         panel.network?.connectProfile(profile.uuid);
                                 }
 
-                                HoverHandler {
-                                    enabled: accessPoint.joinable
-                                    cursorShape: Qt.PointingHandCursor
-                                }
                                 TapHandler { onTapped: accessPoint.connect() }
                             }
                         }
@@ -346,7 +366,25 @@ Item {
                         spacing: Math.round(Theme.spacing / 2)
 
                         Repeater {
+                            id: bluetoothRepeater
+
+                            // Same as the Wi-Fi rows: a refresh that changes a device rebuilds them.
+                            property string focusedAddress: ""
+
                             model: bluetoothList.shown ? (panel.bluetooth?.devices ?? []) : []
+                            onItemRemoved: (index, item) => {
+                                if (item.activeFocus) {
+                                    focusedAddress = item.modelData.address;
+                                    Qt.callLater(() => bluetoothRepeater.focusedAddress = "");
+                                }
+                            }
+                            onItemAdded: (index, item) => {
+                                if (focusedAddress !== "" && item.modelData.address === focusedAddress) {
+                                    focusedAddress = "";
+                                    item.forceActiveFocus();
+                                }
+                            }
+
                             ListRow {
                                 id: device
 
@@ -360,6 +398,8 @@ Item {
                                 icon: Icons.glyph("bluetooth")
                                 caption: false
                                 activeFocusOnTab: joinable
+                                // Hover and keyboard focus highlight the row that Enter will toggle.
+                                actionable: joinable
                                 Accessible.role: Accessible.Button
                                 Accessible.name: label
                                 Accessible.onPressAction: toggle()
@@ -371,10 +411,6 @@ Item {
                                         panel.bluetooth?.toggleDevice(modelData.address);
                                 }
 
-                                HoverHandler {
-                                    enabled: device.joinable
-                                    cursorShape: Qt.PointingHandCursor
-                                }
                                 TapHandler { onTapped: device.toggle() }
                             }
                         }
