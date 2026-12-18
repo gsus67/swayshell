@@ -463,7 +463,8 @@ rejilla de iconos y sus menús. Los clics, el teclado y los límites están en
 ### Centro de notificaciones
 
 Con Eleven y CrystalShell, el panel del reloj se ensancha y muestra el historial
-de avisos, el interruptor **No molestar** y el botón para borrarlo todo (Eleven
+de avisos agrupado por aplicación (grupos plegables, cada uno con su botón de
+borrado), el interruptor **No molestar** y el botón para borrarlo todo (Eleven
 sobre el calendario y CrystalShell debajo). Mientras «No molestar» está activo, el reloj de la barra muestra una
 campana tachada. Sin el servicio de notificaciones, el panel contiene solo el
 calendario. Los límites y la privacidad del historial están en

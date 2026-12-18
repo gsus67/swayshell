@@ -177,13 +177,14 @@ class NotificationTests(unittest.TestCase):
     def test_history_view_is_plain_text_and_translated(self):
         view = (ROOT / "shell/modules/clock/ElevenNotifications.qml").read_text()
         texts = re.findall(r'\bText\s*\{(.*?)\n\s*\}', view, re.S)
-        self.assertEqual(len(texts), 6)
+        self.assertEqual(len(texts), 7)
         for text in texts:
             self.assertIn("textFormat: Text.PlainText", text)
         self.assertNotIn("import Quickshell", view)
         keys = set(re.findall(r'I18n.t\("(notifications\.[^"]+)"', view))
         self.assertEqual(keys, {f"notifications.{name}"
-                                for name in ("center", "dnd", "clear_all", "empty", "remove")})
+                                for name in ("center", "dnd", "clear_all", "empty", "remove", "remove_group",
+                                             "unknown_app", "group_expanded", "group_collapsed")})
         for language in ("es", "en"):
             catalog = json.loads((ROOT / f"i18n/{language}.json").read_text())
             for key in keys:
@@ -423,6 +424,8 @@ ShellRoot {
         require(service.history.count === 3, "transitorio guardado");
         service.forget(second.serial);
         require(summaries() === "c,Nuevo", "quitar: " + summaries());
+        service.forgetApp("Correo");
+        require(summaries() === "c", "quitar el grupo: " + summaries());
         service.clearHistory();
         require(service.history.count === 0, "borrar todo");
 

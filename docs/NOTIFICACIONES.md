@@ -23,10 +23,15 @@ temas Eleven y CrystalShell.
 ## No molestar e historial (Eleven y CrystalShell)
 
 El panel del reloj muestra el historial (encima del calendario con Eleven,
-debajo y en su propia tarjeta con CrystalShell), del aviso más reciente al más
-antiguo, con un botón para quitar cada uno y otro para borrarlos todos. **No molestar** se activa desde ese panel o desde su mosaico en Ajustes
-rápidos. **Tab** recorre los avisos de arriba abajo y la lista se desplaza hasta
-el enfocado.
+debajo y en su propia tarjeta con CrystalShell), **agrupado por aplicación**:
+primero la del aviso más reciente y, dentro de cada grupo, del más reciente al
+más antiguo. Cada cabecera muestra el icono, el nombre y el número de avisos; un
+clic en ella (o **Intro** y **Espacio**) pliega o despliega el grupo, y su botón
+lo borra entero. Cada aviso tiene además su botón para quitarlo, y otro arriba
+los borra todos. Los grupos aparecen desplegados y el plegado se recuerda solo
+mientras el panel está abierto. **No molestar** se activa desde ese panel o desde
+su mosaico en Ajustes rápidos. **Tab** recorre cabeceras y avisos de arriba
+abajo y la lista se desplaza hasta el enfocado.
 
 - Con «No molestar» no se muestran los avisos no críticos, pero quedan en el
   historial. Los críticos se muestran siempre. También se silencian los avisos

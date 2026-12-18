@@ -14,6 +14,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   volver a abrir uno en ese momento invierte la animación. El Dock y los demás
   temas no cambian, y `panels.animation false` la desactiva.
 
+- El historial de avisos de los temas `eleven` y `crystalshell` **agrupa las
+  notificaciones por aplicación**, con su icono, nombre y contador. Un clic en
+  la cabecera (o Intro y Espacio) pliega o despliega el grupo, y cada grupo
+  tiene un botón para borrarlo entero. Las ventanas emergentes no cambian.
+
 - Con el tema `crystalshell`, los iconos del Dock **se amplían al pasar el
   puntero**: de 32 a 44 px el que está debajo y menos los vecinos. Las casillas
   y la ventana no cambian de tamaño. Los demás temas no cambian y se desactiva
