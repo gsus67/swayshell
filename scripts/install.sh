@@ -575,16 +575,16 @@ discard_typed_input() {
         "$translator" -I -B -c 'import sys, termios; termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)' \
             2>/dev/null && return 0
     fi
-    local discard
+    local _
     while read -r -t 0 2>/dev/null; do
-        read -r -n 1 -t 0.05 discard 2>/dev/null || break
+        read -r -n 1 -t 0.05 _ 2>/dev/null || break
     done
     return 0
 }
 
 start_installer_ui() {
     local sudo_bin dependency attempt index rule_mark marked label
-    local -a needed=() options=() shown=()
+    local -a needed=() options=()
     local -A listed=()
     sudo_bin=$(type -P sudo) || return 0
     [[ ${XDG_RUNTIME_DIR:-} == /* && -d $XDG_RUNTIME_DIR && -O $XDG_RUNTIME_DIR ]] || return 0
