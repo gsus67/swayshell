@@ -47,6 +47,10 @@ FIRST_STEPS_ATTEMPTS = 30
 LAYOUT_BAR_KEYS = ("position", "margin", "background", "groups", *SECTIONS)
 
 
+# Modules the quicksettings panel already shows as tiles; the arrangements turn the loose ones off.
+QUICKSETTINGS_TILES = ("network", "bluetooth", "nightlight", "audio", "brightness", "battery")
+
+
 class Arrangement(NamedTuple):
     """A bar arrangement that can be applied and undone."""
 
@@ -73,7 +77,7 @@ ARRANGEMENTS = {
                       "tray", "quicksettings", "clock", "power"),
         },
         rest="left",
-        enabled=("tasks", "quicksettings", "tray"), disabled=(), dock={},
+        enabled=("tasks", "quicksettings", "tray"), disabled=QUICKSETTINGS_TILES, dock={},
         invalid="cli.eleven_layout_invalid", no_undo="cli.eleven_layout_no_undo",
     ),
     # As in macOS: the menu (with the session actions beside it) on the left, status and clock on the right.
@@ -85,7 +89,8 @@ ARRANGEMENTS = {
             "right": ("cpu", "memory", "gpu", "temperature", "nightlight", "vpn", "bluetooth", "display",
                       "brightness", "audio", "battery", "network", "tray", "quicksettings", "clock"),
         },
-        rest="right", enabled=("systemmenu", "quicksettings", "tray"), disabled=("tasks",),
+        rest="right", enabled=("systemmenu", "quicksettings", "tray"),
+        disabled=("tasks", *QUICKSETTINGS_TILES),
         dock={"enabled": True, "position": "bottom"},
         invalid="cli.crystal_layout_invalid", no_undo="cli.crystal_layout_no_undo",
     ),

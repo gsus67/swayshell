@@ -129,6 +129,9 @@ class SettingsTests(unittest.TestCase):
     def enabled_modules(self):
         return {row["id"]: row["enabled"] for row in self.settings_data()["modules"]}
 
+    # The quicksettings panel already shows these as tiles, so the layouts turn the loose modules off.
+    tiles_off = dict.fromkeys(("network", "bluetooth", "nightlight", "audio", "brightness", "battery"), False)
+
     def test_eleven_layout_places_the_bar_and_keeps_every_module(self):
         self.write_config({"version": 1, "bar": {"style": "gotas", "position": "left", "margin": 6, "height": 30,
                                                  "accent": "blue", "groups": [["cpu", "memory", "clock"]]},
@@ -149,7 +152,8 @@ class SettingsTests(unittest.TestCase):
             return sorted(key for islands in layout.values() for island in islands for key in island)
 
         self.assertEqual(members(after), members(before))
-        self.assertEqual(self.enabled_modules(), {**enabled, "tasks": True, "quicksettings": True, "tray": True})
+        self.assertEqual(self.enabled_modules(),
+                         {**enabled, **self.tiles_off, "tasks": True, "quicksettings": True, "tray": True})
 
     def islands(self, **sections):
         """A bar layout with one island per module, as a preset places the ones it knows."""
@@ -461,7 +465,8 @@ class SettingsTests(unittest.TestCase):
 
         self.assertEqual(members(after), members(before))
         self.assertEqual(self.enabled_modules(),
-                         {**enabled, "tasks": False, "quicksettings": True, "tray": True, "systemmenu": True})
+                         {**enabled, **self.tiles_off, "tasks": False, "quicksettings": True, "tray": True,
+                          "systemmenu": True})
 
     def test_crystal_layout_undo_restores_the_previous_keys(self):
         cases = {
