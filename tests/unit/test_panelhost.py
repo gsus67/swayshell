@@ -293,7 +293,7 @@ ShellRoot {
             } else {
                 root.report[name].end = root.state();
                 host.close();
-                // Leaving is immediate: the panel is unloaded in the same call.
+                // Without animation the panel is unloaded in the same call.
                 root.report[name].unloaded = host.panelItem === null && !host.panelContainer.visible;
                 phase = 0;
                 step++;
@@ -328,11 +328,228 @@ ShellRoot {
                     self.assertEqual(end[:3], [1, 0, 0])
                     # The geometry itself never moves, so the blur surface stays put.
                     self.assertEqual(start[3:], end[3:])
-                    self.assertTrue(report[name]["unloaded"])
+                    # Animated panels stay loaded until they have left.
+                    self.assertFalse(report[name]["unloaded"])
             for name in ("disabled", "other"):
                 with self.subTest(still=name):
                     self.assertEqual(report[name]["start"][:3], [1, 0, 0])
                     self.assertTrue(report[name]["unloaded"])
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar la salida de los paneles")
+    def test_quickshell_panels_animate_out_before_unloading(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            # The probe needs the window and the animation, which have no public handle.
+            host = probe_host().replace(
+                "    readonly property Item panelItem:",
+                "    readonly property var window: backdrop\n"
+                "    readonly property var motion: entrance\n"
+                "    readonly property Item panelItem:",
+            )
+            (shell / "ProbeHost.qml").write_text(host, encoding="utf-8")
+            (shell / "TestPanel.qml").write_text("""
+import QtQuick
+
+Item {
+    required property var settings
+    required property var screen
+    required property var services
+    property int presses: 0
+    implicitWidth: 240
+    implicitHeight: 120
+    Keys.onPressed: presses++
+}
+""", encoding="utf-8")
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    property var report: ({})
+    property var item: null
+    property int hides: 0
+    property int step: 0
+
+    ProbeHost { id: host; services: ({}) }
+
+    Connections {
+        target: host.window
+        function onVisibleChanged() {
+            if (!host.window.visible)
+                root.hides++;
+        }
+    }
+
+    function open(id) {
+        host.toggle({id: id, panel: Qt.resolvedUrl("TestPanel.qml"), settings: {}},
+                    Quickshell.screens[0], 40, 60, "top");
+    }
+
+    // [opacity, shift from the final spot along x, along y, geometry x, geometry y]
+    function state() {
+        const box = host.panelContainer;
+        const drawn = box.mapToItem(box.parent, 0, 0);
+        return [box.opacity, drawn.x - box.x, drawn.y - box.y, box.x, box.y];
+    }
+
+    function now() {
+        return {open: host.isOpen, entry: host.entry?.id ?? null, loaded: host.panelItem !== null,
+            visible: host.panelContainer.visible, window: host.window.visible, drawn: state()};
+    }
+
+    property var steps: [
+        [400, () => Theme.themeName = "eleven"],
+        [400, () => open("a")],
+        [400, () => {
+            report.opened = now();
+            host.press(Qt.Key_A);
+            report.keysOpen = host.panelItem.presses;
+            item = host.panelItem;
+            // A slow exit leaves room to look at it half way.
+            host.motion.animation.duration = 1000;
+            host.close();
+            report.leaving = now();
+            report.leaving.same = host.panelItem === item;
+            host.press(Qt.Key_B);
+            report.keysLeaving = item.presses;
+        }],
+        [500, () => {
+            // Closing again, as IPC may, neither snaps nor restarts the exit.
+            host.close();
+            host.press(Qt.Key_Escape);
+            report.midway = now();
+        }],
+        [900, () => {
+            report.left = now();
+            // Still slow: the next steps leave each entrance time to finish.
+            open("a");
+        }],
+        [1300, () => host.close()],
+        [500, () => {
+            item = host.panelItem;
+            report.turning = now();
+            hides = 0;
+            open("a");
+            report.reopened = now();
+            report.reopened.fresh = host.panelItem !== item;
+            host.press(Qt.Key_C);
+            report.keysReopened = host.panelItem.presses;
+        }],
+        [1300, () => {
+            report.settled = now();
+            report.hides = hides;
+            host.close();
+        }],
+        [500, () => {
+            host.motion.animation.duration = 150;
+            open("b");
+            report.switched = now();
+        }],
+        [400, () => {
+            report.switchedEnd = now();
+            host.startMenuPosition = "center";
+            open("startmenu");
+        }],
+        [400, () => {
+            report.centered = now();
+            host.motion.animation.duration = 1000;
+            host.close();
+        }],
+        [500, () => {
+            report.centeredLeaving = now();
+            host.unload();
+            report.unloaded = now();
+        }],
+        [100, () => {
+            Theme.panelAnimation = false;
+            open("a");
+            host.close();
+            report.still = now();
+            console.log("EXIT " + JSON.stringify(report));
+            Qt.quit();
+        }]
+    ]
+
+    Timer {
+        running: true
+        interval: root.steps[0][0]
+        onTriggered: {
+            root.steps[root.step][1]();
+            if (++root.step < root.steps.length) {
+                interval = root.steps[root.step][0];
+                restart();
+            }
+        }
+    }
+}
+""", encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
+                   "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+                [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                env=env, capture_output=True, text=True, timeout=25,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("WARN scene", "ReferenceError", "TypeError", "Binding loop"):
+                self.assertNotIn(error, output)
+            report = json.loads(next(line.split("EXIT ", 1)[1]
+                                     for line in output.splitlines() if "EXIT " in line))
+
+            opened = report["opened"]
+            self.assertEqual(opened["drawn"][:3], [1, 0, 0])
+            self.assertEqual(report["keysOpen"], 1)
+
+            # Closed for the shell at once, but still drawn and without the keyboard.
+            leaving = report["leaving"]
+            self.assertEqual((leaving["open"], leaving["entry"]), (False, None))
+            self.assertEqual((leaving["loaded"], leaving["visible"], leaving["window"], leaving["same"]),
+                             (True, True, True, True))
+            self.assertEqual(report["keysLeaving"], 1)
+
+            # The entrance backwards: fading and returning to its edge.
+            midway = report["midway"]
+            opacity, shift_x, shift_y = midway["drawn"][:3]
+            self.assertTrue(0 < opacity < 1, opacity)
+            self.assertEqual(shift_x, 0)
+            self.assertLess(shift_y, 0)
+            self.assertEqual(midway["drawn"][3:], opened["drawn"][3:])
+
+            left = report["left"]
+            self.assertEqual((left["loaded"], left["visible"], left["window"]), (False, False, False))
+
+            # Reopening turns the fade around without unmapping the window.
+            reopened = report["reopened"]
+            self.assertEqual((reopened["open"], reopened["window"], reopened["fresh"]), (True, True, True))
+            self.assertAlmostEqual(reopened["drawn"][0], report["turning"]["drawn"][0])
+            self.assertGreater(reopened["drawn"][0], 0)
+            self.assertEqual(report["keysReopened"], 1)
+            settled = report["settled"]
+            self.assertEqual((settled["open"], settled["loaded"], settled["drawn"][:3]), (True, True, [1, 0, 0]))
+            self.assertEqual(report["hides"], 0)
+
+            # Another panel replaces the leaving one and enters from the start.
+            self.assertEqual(report["switched"]["entry"], "b")
+            self.assertLess(report["switched"]["drawn"][0], 0.05)
+            self.assertEqual(report["switchedEnd"]["drawn"][:3], [1, 0, 0])
+
+            # A centred panel leaves from where it was.
+            self.assertEqual(report["centeredLeaving"]["drawn"][3:], report["centered"]["drawn"][3:])
+
+            for name in ("unloaded", "still"):
+                with self.subTest(immediate=name):
+                    self.assertEqual((report[name]["loaded"], report[name]["window"]), (False, False))
 
     def test_startmenu_functions_with_defaults_have_no_type_annotations(self):
         panel = (ROOT / "shell/modules/startmenu/Panel.qml").read_text(encoding="utf-8")

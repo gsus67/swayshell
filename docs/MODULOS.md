@@ -459,8 +459,8 @@ swayshellctl appearance panels.background.transparency auto
 ```
 
 `panels.animation` (`true` por defecto) activa la
-[entrada de paneles y Dock](TEMAS.md#entrada-de-paneles-y-dock) de los temas
-`eleven` y `crystalshell`.
+[entrada y salida de paneles y Dock](TEMAS.md#entrada-y-salida-de-paneles-y-dock)
+de los temas `eleven` y `crystalshell`.
 
 Al cambiar de modo se conserva el porcentaje guardado y se aplica el límite
 del nuevo modo. Los ajustes antiguos de `bar.panelOpacity` siguen sirviendo
@@ -1074,7 +1074,9 @@ Para abrir un panel, añade `"panel": "Panel.qml"` al manifiesto. El botón
 estándar emite `togglePanel()`; un widget con interacción propia puede emitir
 la misma señal. `Panel.qml` tiene una raíz `Item` con dimensiones implícitas
 y propiedades `required property var settings`, `screen` y `services`.
-`PanelHost` controla el posicionamiento, el cierre y el foco.
+`PanelHost` controla el posicionamiento, el cierre y el foco. Con
+[animación de salida](TEMAS.md#entrada-y-salida-de-paneles-y-dock), un panel
+cerrado sigue cargado hasta 150 ms, sin teclado ni ratón.
 
 Para mostrar texto externo usa `Text.PlainText` y pásalo por
 `Theme.plainText(texto, límite)`. `IconButton` y `ListRow` ya lo hacen.

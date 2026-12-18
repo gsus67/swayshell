@@ -193,13 +193,19 @@ Al cambiar de tema, los bordes de Sway se actualizan sin recargar y los iconos s
 
 Excepción: si Papirus no tiene carpetas de color, no hay forma de distinguir tu elección de la de swayshell, así que `Papirus` o `Papirus-Dark` puestos a mano se consideran de swayshell y siguen el modo.
 
-## Entrada de paneles y Dock
+## Entrada y salida de paneles y Dock
 
 Solo en `eleven` y `crystalshell`, los paneles (Inicio incluido) y el Dock
 aparecen con un fundido y un desplazamiento de 12 px desde su borde, en 150 ms.
-El Dock lo hace al mostrarse y cada vez que vuelve si se oculta solo. Cerrar es
-inmediato. El desenfoque del panel no se desplaza: se ve desde el principio en
-la posición final.
+El Dock lo hace al mostrarse y cada vez que vuelve si se oculta solo.
+
+Los paneles se cierran igual, al revés. Durante esos 150 ms ya cuentan como
+cerrados (`swayshellctl` lo ve así) y no reciben teclado ni ratón; si se vuelve a
+abrir el mismo, la animación se invierte sin desaparecer. Abrir otro panel o
+cambiar la disposición lo quita al instante. El Dock se oculta sin animación.
+
+El desenfoque del panel no se desplaza: se ve en la posición final desde que
+empieza la entrada hasta que termina la salida.
 
 La misma opción gobierna la [ampliación de iconos del Dock](MODULOS.md#dock) de
 `crystalshell`.

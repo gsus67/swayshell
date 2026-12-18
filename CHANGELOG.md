@@ -8,6 +8,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- En los temas `eleven` y `crystalshell`, los paneles ahora también **se cierran
+  con animación**: el fundido y el desplazamiento de la entrada, al revés, en
+  150 ms. Mientras salen ya cuentan como cerrados y no reciben teclado ni ratón;
+  volver a abrir uno en ese momento invierte la animación. El Dock y los demás
+  temas no cambian, y `panels.animation false` la desactiva.
+
 - Con el tema `crystalshell`, los iconos del Dock **se amplían al pasar el
   puntero**: de 32 a 44 px el que está debajo y menos los vecinos. Las casillas
   y la ventana no cambian de tamaño. Los demás temas no cambian y se desactiva
@@ -43,8 +49,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   se muestra. Antes de volver a una versión anterior, ejecuta
   `swayshellctl crystal-layout undo`.
 - En los temas `eleven` y `crystalshell`, los paneles y el Dock **aparecen con un
-  fundido y un desplazamiento corto** (150 ms) desde su borde. Se cierran al
-  instante y los demás temas no cambian. Se desactiva con
+  fundido y un desplazamiento corto** (150 ms) desde su borde. Los demás temas
+  no cambian. Se desactiva con
   `swayshellctl appearance panels.animation false`. Una versión anterior rechaza
   `panels.animation`: bórrala de `config.json` antes de volver atrás.
 
