@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+"""Protocolo por archivos entre scripts/install.sh y la ventana del instalador."""
+
+import argparse
+from collections import deque
+import fcntl
+import os
+from pathlib import Path
+import re
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+
+from swayshell.config import (
+    ConfigError, atomic_json, canonical_theme_name, configured_language, discover_themes, load_json,
+    load_theme_strict, xdg_dir,
+)
+from swayshell.i18n import LANGUAGES, t
+
+QML = ROOT / "shell/installer/installer.qml"
+STEPS = ("assistant", "dependencies", "optional", "files", "service")
+# Modules the shell cannot be used without; they are not offered as optional.
+ESSENTIAL_MODULES = ("settings", "workspaces")
+DEMO_OPTIONAL = (
+    "btop|btop|install.optional_btop",
+    "mousepad|mousepad:Mousepad|install.optional_mousepad",
+    "imv|imv|install.optional_imv",
+)
+# Seconds without answers before the installer gives up on the window (text mode follows).
+ANSWER_TIMEOUT = 600
+ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def read_object(path):
+    try:
+        data = load_json(path)
+    except (ConfigError, OSError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def update(directory, step=None, status=None, **fields):
+    """Merge changes into state.json; readers always see a complete file."""
+    directory = Path(directory)
+    with open(directory / ".lock", "ab") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = read_object(directory / "state.json")
+        steps = state.get("steps") or dict.fromkeys(STEPS, "pending")
+        if step is not None:
+            steps[step] = status
+        state.update(fields)
+        if state.get("phase") == "error":
+            steps = {key: "error" if value == "running" else value for key, value in steps.items()}
+        state["steps"] = steps
+        weight = sum({"done": 1.0, "running": 0.5}.get(value, 0) for value in steps.values())
+        state["percent"] = 100 if state.get("phase") == "done" else int(100 * weight / len(STEPS))
+        atomic_json(directory / "state.json", state)
+    return state
+
+
+def module_enabled(manifest, overrides, bundled):
+    for source in (overrides, bundled):
+        entry = source.get(manifest["id"]) if isinstance(source, dict) else None
+        if isinstance(entry, dict) and "enabled" in entry:
+            return entry["enabled"] is True
+    return manifest.get("defaultEnabled") is True
+
+
+def build_catalog(config_dir, optional=(), tty_login=False):
+    """What the window offers: everything read-only from the current configuration."""
+    bundled = read_object(ROOT / "config/config.default.json")
+    raw = read_object(Path(config_dir) / "config.json")
+    theme = raw.get("theme", bundled["theme"])
+    name = theme.get("name") if isinstance(theme, dict) else theme
+    themes = []
+    for identifier in discover_themes(config_dir):
+        palette = load_theme_strict(identifier, config_dir)
+        # CSS #RRGGBBAA is read by QML as #AARRGGBB, so only the colour is kept.
+        themes.append({"id": identifier, **{key: str(palette[key])[:7] for key in
+                      ("base", "surface", "text", "muted", "accent", "critical") if key in palette}})
+    modules = []
+    for path in sorted((ROOT / "shell/modules").glob("*/module.json")):
+        manifest = load_json(path)
+        if manifest["id"] not in ESSENTIAL_MODULES:
+            modules.append({"id": manifest["id"], "nameKey": manifest["nameKey"],
+                            "enabled": module_enabled(manifest, raw.get("modules"), bundled["modules"])})
+    packages = []
+    for spec in optional:
+        keys, label, reason = spec.split("|", 2)
+        label = " + ".join(part.split(":", 1)[-1] for part in label.split(" + "))
+        packages.append({"id": keys, "name": label, "reason": reason})
+    language = re.split(r"[_@.-]", os.environ.get("LANG", ""), maxsplit=1)[0]
+    return {
+        "lang": configured_language(Path(config_dir), fallback=language),
+        "theme": canonical_theme_name(name) if isinstance(name, str) else "",
+        "themes": themes, "modules": modules, "optional": packages, "ttyLogin": bool(tty_login),
+    }
+
+
+def resolve_answers(data, catalog):
+    """Validate the window's answers against the catalog.
+
+    Only an exact action "install" installs; anything else is a cancellation. Missing or
+    invalid fields fall back to conservative values: no optional package, no console login.
+    """
+    data = data if isinstance(data, dict) else {}
+    lang = data.get("lang")
+    theme = data.get("theme")
+    modules = data.get("modules") if isinstance(data.get("modules"), dict) else {}
+    optional = data.get("optional")
+    optional = optional if isinstance(optional, list) else []
+    return {
+        "action": "install" if data.get("action") == "install" else "cancel",
+        "lang": lang if lang in LANGUAGES else catalog["lang"],
+        # Empty means unchanged: applying a theme may also rearrange the bar.
+        "theme": theme if theme != catalog["theme"]
+                 and any(theme == item["id"] for item in catalog["themes"]) else "",
+        "tty": "1" if catalog["ttyLogin"] and data.get("ttyLogin") is True else "0",
+        "optional": " ".join(item["id"] for item in catalog["optional"] if item["id"] in optional),
+        "enable": " ".join(item["id"] for item in catalog["modules"]
+                           if not item["enabled"] and modules.get(item["id"]) is True),
+        "disable": " ".join(item["id"] for item in catalog["modules"]
+                            if item["enabled"] and modules.get(item["id"]) is False),
+    }
+
+
+def process_alive(pid):
+    try:
+        status = Path(f"/proc/{int(pid)}/stat").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return status.rpartition(")")[2].split()[0] != "Z"
+
+
+def wait_answers(directory, catalog, alive, timeout):
+    """Return the answers, or None if the window went away or nobody answered in time."""
+    path = Path(directory) / "answers.json"
+    deadline = time.monotonic() + timeout
+    while True:
+        # Check the window first: it may answer and close between both checks.
+        running = alive()
+        if path.exists():
+            return resolve_answers(read_object(path), catalog)
+        if not running:
+            return None
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.1)
+
+
+def open_log(log_path):
+    """The private log file, or None if it cannot be used: the installation does not depend on it."""
+    try:
+        descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        return None  # A link, a read-only disk...
+    try:
+        os.fchmod(descriptor, 0o600)  # An existing log may have had other permissions.
+        return os.fdopen(descriptor, "wb")
+    except OSError:
+        os.close(descriptor)
+        return None
+
+
+def relay(directory, log_path, source=0, output=1):
+    """Copy the installer output to the terminal and the log, and keep its tail in state.json.
+
+    Nothing that fails here may stop the copy: the installer writes into this pipe and
+    would die of SIGPIPE half way through the installation.
+    """
+    log = open_log(log_path)
+    tail = deque(maxlen=40)
+    partial = b""
+    published = 0.0
+    pending = False
+    try:
+        while True:
+            ready = select.select([source], [], [], 0.3)[0]
+            chunk = os.read(source, 4096) if ready else None
+            if chunk:
+                try:
+                    os.write(output, chunk)
+                except OSError:
+                    pass  # The terminal was closed; the log and the window go on.
+                if log is not None:
+                    try:
+                        log.write(chunk)
+                        log.flush()
+                    except (OSError, ValueError):
+                        log = None  # Disk full or similar: keep copying without the log.
+                lines = (partial + chunk).replace(b"\r", b"\n").split(b"\n")
+                partial = lines.pop()[-1000:]
+                for line in lines:
+                    text = ANSI.sub("", line.decode("utf-8", "replace")).rstrip()
+                    if text:
+                        tail.append(text[:200])
+                pending = True
+            if pending and (chunk == b"" or chunk is None or time.monotonic() - published > 0.3):
+                try:
+                    update(directory, log=list(tail))
+                except (OSError, ConfigError):
+                    pass  # The private directory is gone once the installer ends.
+                published = time.monotonic()
+                pending = False
+            if chunk == b"":
+                return
+    finally:
+        if log is not None:
+            try:
+                log.close()
+            except OSError:
+                pass
+
+
+def preview():
+    """Open the window with demonstration data. Nothing is installed or configured."""
+    executable = shutil.which("quickshell")
+    if not executable:
+        print(t("install.ui_quickshell_missing"), file=sys.stderr)
+        return 1
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or None
+    delay = 0.4 if os.environ.get("SWAYSHELL_INSTALLER_AUTO") else 1.2
+    with tempfile.TemporaryDirectory(prefix="swayshell-installer.", dir=runtime) as directory:
+        catalog = build_catalog(xdg_dir("XDG_CONFIG_HOME", ".config"), DEMO_OPTIONAL, tty_login=True)
+        atomic_json(Path(directory) / "catalog.json", catalog)
+        update(directory, "assistant", "done", phase="questions")
+        window = subprocess.Popen(  # noqa: S603 - resolved executable and bundled QML
+            [executable, "--no-color", "-p", str(QML)],
+            env={**os.environ, "SWAYSHELL_INSTALLER_DIR": directory},
+        )
+        try:
+            answers = wait_answers(directory, catalog, lambda: window.poll() is None, ANSWER_TIMEOUT)
+            if answers is None or answers["action"] == "cancel":
+                update(directory, phase="cancelled")
+                return window.wait(timeout=10)
+            log = []
+            update(directory, phase="install")
+            for step in STEPS[1:]:
+                update(directory, step, "running", password=step == "dependencies")
+                time.sleep(delay)
+                log.append(f"demo: {step}")
+                update(directory, step, "done", password=False, log=log)
+            update(directory, phase="done", logPath="~/.local/state/swayshell/install.log")
+            return window.wait()
+        finally:
+            if window.poll() is None:
+                window.terminate()
+                window.wait(timeout=10)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    catalog = commands.add_parser("catalog")
+    catalog.add_argument("directory")
+    catalog.add_argument("--tty-login", action="store_true")
+    catalog.add_argument("--optional", action="append", default=[])
+    step = commands.add_parser("step")
+    step.add_argument("directory")
+    step.add_argument("step", choices=STEPS)
+    step.add_argument("status", choices=("running", "done"))
+    setter = commands.add_parser("set")
+    setter.add_argument("directory")
+    setter.add_argument("key", choices=("phase", "password", "error", "logPath"))
+    setter.add_argument("value")
+    wait = commands.add_parser("wait")
+    wait.add_argument("directory")
+    wait.add_argument("pid", type=int)
+    copy = commands.add_parser("relay")
+    copy.add_argument("directory")
+    copy.add_argument("log")
+    commands.add_parser("preview")
+    args = parser.parse_args(argv)
+    if args.command == "preview":
+        return preview()
+    directory = Path(args.directory)
+    if args.command == "catalog":
+        data = build_catalog(xdg_dir("XDG_CONFIG_HOME", ".config"), args.optional, args.tty_login)
+        atomic_json(directory / "catalog.json", data)
+        update(directory, "assistant", "done", phase="questions")
+    elif args.command == "step":
+        update(directory, args.step, args.status, password=False)
+    elif args.command == "set":
+        update(directory, **{args.key: args.value == "1" if args.key == "password" else args.value})
+    elif args.command == "wait":
+        try:
+            timeout = float(os.environ.get("SWAYSHELL_INSTALLER_TIMEOUT", ANSWER_TIMEOUT))
+        except ValueError:
+            timeout = ANSWER_TIMEOUT
+        answers = wait_answers(directory, read_object(directory / "catalog.json"),
+                               lambda: process_alive(args.pid), timeout)
+        if answers is None:
+            return 3
+        for key, value in answers.items():
+            print(f"{key}={value}")
+    else:
+        # Ctrl+C ends the installer; the relay still writes its last messages.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        relay(directory, args.log)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

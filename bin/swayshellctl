@@ -1187,6 +1187,7 @@ def parse_args():
     icons.add_argument("directory", nargs="?", default=".", metavar="DIR")
     commands.add_parser("lock", help=t("cli.lock_help"))
     commands.add_parser("screen-off", help=t("cli.screen_off_help"))
+    commands.add_parser("installer-preview", help=t("cli.installer_preview_help"))
     module = commands.add_parser("module", help=t("cli.module_help"))
     module_commands = module.add_subparsers(dest="module_action", required=True)
     install_cmd = module_commands.add_parser("install", help=t("cli.module_install_help"))
@@ -1256,6 +1257,10 @@ def execute(args, config_dir):
         return exe_icons(args.directory)
     if args.action == "update":
         return shell_update.update(ROOT, assume_yes=args.yes, channel=args.channel, rollback=args.rollback)
+    if args.action == "installer-preview":
+        return subprocess.run(  # noqa: S603 - fixed bundled helper, without a shell
+            [sys.executable, "-B", str(ROOT / "scripts/installer_ui.py"), "preview"], check=False,
+        ).returncode
     if args.action == "exe-saves-startup":
         script = ROOT / "shell/modules/startmenu/exe_saves.py"
         return subprocess.run(  # noqa: S603 - fixed bundled helper, without a shell

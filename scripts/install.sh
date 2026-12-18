@@ -22,6 +22,8 @@ message() {
         case $1 in
             install.missing_dependencies) printf 'Faltan dependencias obligatorias: %s\n' "${2#*=}" ;;
             install.required_prompt) printf '¿Instalar las dependencias obligatorias? [S/n]\n' ;;
+            install.ui_dependencies_prompt)
+                printf 'La ventana del instalador necesita estos programas: %s. ¿Instalarlos ahora? [S/n]\n' "${2#*=}" ;;
             install.package_command) printf 'Comando de instalación:\n' ;;
             install.package_terminal_title) printf 'Instalar · swayshell\n' ;;
             install.package_manager_missing) printf 'Instala las dependencias desde los repositorios oficiales del sistema.\n' ;;
@@ -77,6 +79,18 @@ dry_run=false
 yes=false
 no_reload=false
 sway_options=()
+# Optional installer window: gui turns true once the user presses Install in it.
+gui=false
+ui_dir=
+ui_pid=
+relay_pid=
+ui_lang=
+ui_theme=
+ui_tty=0
+ui_optional=
+ui_enable=
+ui_disable=
+temporary=
 for argument in "$@"; do
     case $argument in
         --uninstall) uninstall=true ;;
@@ -304,7 +318,7 @@ detect_package_manager() {
 
 confirm_default_yes() {
     local answer
-    message "$1" >&2
+    message "$@" >&2
     if [[ -t 0 ]]; then
         IFS= read -r answer || return 1
     else
@@ -342,8 +356,16 @@ offer_packages() (
     printf '%q ' "${manager_command[@]}" "${targets[@]}" >&2
     printf '\n' >&2
     if $dry_run; then return 0; fi
-    if [[ $kind == required ]] && ! $yes && ! confirm_default_yes install.required_prompt; then return 1; fi
-    if [[ -S ${SWAYSOCK:-} ]] && has_command foot && has_command swaymsg &&
+    # Pressing Install in the window already confirmed the required packages.
+    if [[ $kind == required ]] && ! $yes && ! $gui && ! confirm_default_yes install.required_prompt; then return 1; fi
+    if $gui && ! "${manager_command[0]}" -n -v 2>/dev/null; then
+        # The password is typed in the terminal; the window only says so.
+        ui_set password 1
+        "${manager_command[0]}" -v || true
+        if "${manager_command[0]}" -n -v 2>/dev/null; then ui_set password 0; fi
+    fi
+    # With the installer window everything stays in the terminal that already has sudo.
+    if [[ $kind != assistant ]] && ! $gui && [[ -S ${SWAYSOCK:-} ]] && has_command foot && has_command swaymsg &&
         swaymsg -q 'for_window [app_id="^swayshell-maintenance$"] floating enable'; then
         terminal=(foot -T "$(message install.package_terminal_title)" -o locked-title=yes -a swayshell-maintenance --)
     elif [[ ! -t 0 ]]; then
@@ -382,17 +404,19 @@ offer_packages() (
 )
 
 collect_optional() {
-    local feature=$1 entry key name names=
+    local feature=$1 entry key name names='' keys=''
     shift
     for entry in "$@"; do
         key=${entry%%:*}
         if available "$key"; then continue; fi
         name=${entry#*:}
         names+=${names:+" + "}$name
+        keys+=${keys:+ }$key
         optional_dependencies+=("$key")
     done
     if [[ -n $names ]]; then
         optional_names+=("$names")
+        optional_keys+=("$keys")
         optional_reasons+=("install.optional_$feature")
     fi
 }
@@ -400,6 +424,7 @@ collect_optional() {
 collect_optionals() {
     optional_dependencies=()
     optional_names=()
+    optional_keys=()
     optional_reasons=()
     collect_optional fonts 'nerd-font:Nerd Font' 'symbols-font:Noto Sans Symbols 2'
     # These package names and RPM probes belong to the Fedora adapter.
@@ -455,11 +480,187 @@ seed_default_app() {
     fi
 }
 
+# Installer window (scripts/installer_ui.py). Every failure here leaves the text install as it was.
+installer_ui() {
+    "$translator" -I -B "$root/scripts/installer_ui.py" "$@"
+}
+
+ui_step() {
+    if $gui; then installer_ui step "$ui_dir" "$1" "$2" || true; fi
+}
+
+ui_set() {
+    if [[ -n $ui_dir ]]; then installer_ui set "$ui_dir" "$1" "$2" || true; fi
+}
+
+stop_installer_ui() {
+    if [[ -n $ui_pid ]]; then kill "$ui_pid" 2>/dev/null || true; fi
+    if [[ -n $ui_dir ]]; then rm -rf -- "$ui_dir"; fi
+    ui_pid=
+    ui_dir=
+    # The window's signal handling must not outlive the window.
+    trap - INT TERM
+}
+
+# The installer writes into the relay's pipe; if the relay fails, keep draining it
+# (to the terminal if possible) so that the installation is not killed by SIGPIPE.
+relay_output() {
+    installer_ui relay "$ui_dir" "$log_file" >&3 2>&4 || cat >&3 2>/dev/null || cat >/dev/null
+}
+
+on_exit() {
+    local status=$? attempt
+    set +e
+    if [[ -n $temporary ]]; then rm -f -- "$temporary"; fi
+    if $gui; then
+        # Close the pipe to the relay so that the log is complete before the final state.
+        exec >&3 2>&4 3>&- 4>&-
+        for (( attempt = 0; attempt < 20; attempt++ )); do
+            kill -0 "$relay_pid" 2>/dev/null || break
+            sleep 0.1
+        done
+        if (( status == 0 )); then
+            ui_set phase "done"
+        else
+            ui_set error "$status"
+            ui_set phase error
+        fi
+        # The window keeps the final screen once it has read it.
+        for (( attempt = 0; attempt < 50; attempt++ )); do
+            if [[ -e $ui_dir/seen ]] || ! kill -0 "$ui_pid" 2>/dev/null; then break; fi
+            sleep 0.1
+        done
+        ui_pid=
+    fi
+    stop_installer_ui
+}
+trap on_exit EXIT
+
+start_installer_ui() {
+    local sudo_bin dependency attempt index rule_mark marked
+    local -a needed=() options=()
+    sudo_bin=$(type -P sudo) || return 0
+    [[ ${XDG_RUNTIME_DIR:-} == /* && -d $XDG_RUNTIME_DIR && -O $XDG_RUNTIME_DIR ]] || return 0
+    for dependency in quickshell python3; do
+        if ! available "$dependency"; then needed+=("$dependency"); fi
+    done
+    if (( ${#needed[@]} )); then
+        # Nothing is installed before the window exists unless the user agrees; otherwise, text mode.
+        confirm_default_yes install.ui_dependencies_prompt "dependencies=${needed[*]}" || return 0
+        "$sudo_bin" -v || return 0
+        offer_packages assistant "${needed[@]}" -- || return 0
+    fi
+    if ! python_available; then
+        translator=
+        return 0
+    fi
+    quickshell --version >/dev/null 2>&1 || return 0
+    ui_dir=$(mktemp -d -- "$XDG_RUNTIME_DIR/swayshell-installer.XXXXXXXX") || return 0
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    collect_optionals
+    for index in "${!optional_names[@]}"; do
+        options+=(--optional "${optional_keys[index]}|${optional_names[index]}|${optional_reasons[index]}")
+    done
+    if ! systemctl is-active --quiet display-manager.service; then options+=(--tty-login); fi
+    if ! installer_ui catalog "$ui_dir" "${options[@]}"; then
+        stop_installer_ui
+        return 0
+    fi
+    if [[ -S ${SWAYSOCK:-} ]] && has_command swaymsg; then
+        # Sway keeps every for_window rule it receives: add this one once per Sway session.
+        rule_mark=$XDG_RUNTIME_DIR/swayshell-installer-rule
+        { read -r marked <"$rule_mark"; } 2>/dev/null || marked=
+        if [[ $marked != "$SWAYSOCK" ]] &&
+            swaymsg -q 'for_window [title="^swayshell-installer$"] floating enable, move position center'; then
+            { printf '%s\n' "$SWAYSOCK" >"$rule_mark"; } 2>/dev/null || true
+        fi
+    fi
+    # Ignored signals: Ctrl+C or a closed terminal are for the installer, not for its window.
+    (
+        trap '' HUP INT
+        SWAYSHELL_INSTALLER_DIR=$ui_dir exec quickshell --no-color -p "$root/shell/installer/installer.qml"
+    ) </dev/null >"$ui_dir/window.log" 2>&1 &
+    ui_pid=$!
+    for (( attempt = 0; attempt < 100; attempt++ )); do
+        if [[ -e $ui_dir/ready ]]; then return 0; fi
+        kill -0 "$ui_pid" 2>/dev/null || break
+        sleep 0.1
+    done
+    stop_installer_ui
+}
+
+ask_installer_ui() {
+    local answers key value action='' state_home log_file
+    message install.ui_continue >&2
+    if ! answers=$(installer_ui wait "$ui_dir" "$ui_pid"); then
+        # The window was closed: go on in text mode.
+        stop_installer_ui
+        return 0
+    fi
+    while IFS='=' read -r key value; do
+        case $key in
+            action) action=$value ;;
+            lang) ui_lang=$value ;;
+            theme) ui_theme=$value ;;
+            tty) ui_tty=$value ;;
+            optional) ui_optional=$value ;;
+            enable) ui_enable=$value ;;
+            disable) ui_disable=$value ;;
+        esac
+    done <<<"$answers"
+    if [[ $action != install ]]; then
+        ui_set phase cancelled
+        message install.ui_cancelled >&2
+        exit 1
+    fi
+    check_destinations
+    case ${XDG_STATE_HOME:-} in
+        /*) state_home=$XDG_STATE_HOME ;;
+        *) state_home=$HOME/.local/state ;;
+    esac
+    log_file=$state_home/swayshell/install.log
+    mkdir -p -- "$state_home/swayshell" || true
+    if [[ -L $log_file ]] || ! : >>"$log_file"; then
+        # Outside ui_dir: the window still shows this path after the installer removes its directory.
+        log_file=$(mktemp -- "$XDG_RUNTIME_DIR/swayshell-install-log.XXXXXXXX") || log_file=$ui_dir/install.log
+    fi
+    exec 3>&1 4>&2
+    exec > >(relay_output) 2>&1
+    relay_pid=$!
+    gui=true
+    ui_set logPath "$log_file"
+    ui_set phase install
+    ui_step dependencies running
+}
+
+# The same commands the user would run; nothing is written here directly.
+apply_installer_answers() {
+    local -a ids=()
+    "$root/bin/swayshellctl" set lang "$ui_lang" || message install.ui_apply_failed >&2
+    if [[ -n $ui_theme ]]; then
+        "$root/bin/swayshellctl" appearance theme "$ui_theme" || message install.ui_apply_failed >&2
+    fi
+    if [[ -n $ui_enable ]]; then
+        read -ra ids <<<"$ui_enable"
+        "$root/bin/swayshellctl" enable "${ids[@]}" || message install.ui_apply_failed >&2
+    fi
+    if [[ -n $ui_disable ]]; then
+        read -ra ids <<<"$ui_disable"
+        "$root/bin/swayshellctl" disable "${ids[@]}" || message install.ui_apply_failed >&2
+    fi
+}
+
 if ! has_command systemctl; then fail install.missing_dependencies dependencies=systemctl; fi
 
 if $uninstall; then
     if [[ -z $translator ]]; then fail install.python_required; fi
 else
+    # Only for an interactive run in a Wayland session; otherwise nothing changes.
+    if ! $yes && ! $dry_run && [[ -n ${WAYLAND_DISPLAY:-} && -t 0 && -t 2 ]]; then
+        start_installer_ui
+        if [[ -n $ui_pid ]]; then ask_installer_ui; fi
+    fi
     required=(quickshell sway swaybg foot python3)
     if [[ -e $root/.git ]]; then required+=(git); fi
     if has_command rpm && [[ $(rpm -E %fedora 2>/dev/null) =~ ^[0-9]+$ ]]; then
@@ -509,6 +710,8 @@ else
     fi
     if [[ -z $translator ]]; then exit 0; fi
 
+    ui_step dependencies "done"
+    ui_step optional running
     check_destinations
 
     # Keep the dry-run summary of tools used by the terminal and its pickers.
@@ -531,8 +734,9 @@ from swayshell.config import configured_language
 print(configured_language(fallback=re.split(r"[_@.-]", os.environ.get("LANG", ""), maxsplit=1)[0]))
 ' "$root/lib")
     fi
+    if $gui; then seed_language=$ui_lang; fi
     if ! available mise; then
-        if ! $dry_run && ! $yes && { [[ -t 0 ]] || ( : </dev/tty ) 2>/dev/null; } &&
+        if ! $dry_run && ! $yes && ! $gui && { [[ -t 0 ]] || ( : </dev/tty ) 2>/dev/null; } &&
             [[ -S ${SWAYSOCK:-} ]] && has_command foot && has_command swaymsg &&
             swaymsg -q 'for_window [app_id="^swayshell-maintenance$"] floating enable'; then
             foot -T "$(message startmenu.install) · mise" -o locked-title=yes -a swayshell-maintenance -- \
@@ -543,7 +747,18 @@ print(configured_language(fallback=re.split(r"[_@.-]", os.environ.get("LANG", ""
         fi
     fi
     collect_optionals
-    if (( ${#optional_dependencies[@]} )); then
+    if $gui; then
+        # Only the packages left switched on in the window.
+        chosen=()
+        for dependency in "${optional_dependencies[@]}"; do
+            if [[ " $ui_optional " == *" $dependency "* ]]; then chosen+=("$dependency"); fi
+        done
+        if (( ${#chosen[@]} )); then
+            offer_packages optional "${chosen[@]}" || message install.optional_batch_failed "status=$?" >&2
+            collect_optionals
+            show_optionals install.optional_unavailable
+        fi
+    elif (( ${#optional_dependencies[@]} )); then
         message install.optional_list_title >&2
         show_optionals install.optional_offer
         if $dry_run || $yes || confirm_default_yes install.optional_batch_prompt; then
@@ -558,6 +773,8 @@ print(configured_language(fallback=re.split(r"[_@.-]", os.environ.get("LANG", ""
         seed_default_app imv imv images
         seed_default_app mpv mpv video
     fi
+    ui_step optional "done"
+    ui_step files running
 fi
 
 case ${XDG_CONFIG_HOME:-} in
@@ -825,11 +1042,13 @@ if $dry_run; then
 fi
 
 profile=$(login_profile)
-if [[ -z $profile ]] || ! offer_tty_login; then
+if $gui; then
+    # The window already asked.
+    if [[ $ui_tty != 1 ]]; then profile=; fi
+elif [[ -z $profile ]] || ! offer_tty_login; then
     profile=
-else
-    edit_login "$profile" --check
 fi
+if [[ -n $profile ]]; then edit_login "$profile" --check; fi
 
 # Check the manager before making changes, even when installing outside Sway.
 systemctl --user show-environment >/dev/null
@@ -849,11 +1068,10 @@ ensure_directory "$unit_dir"
 if ! exists "$portal_config"; then
     ensure_directory "${portal_config%/*}"
     temporary=$(mktemp -- "${portal_config%/*}/.sway-portals.conf.XXXXXXXX")
-    trap 'rm -f -- "$temporary"' EXIT
     install -m 600 -- "$root/config/sway-portals.conf" "$temporary"
     ln -T -- "$temporary" "$portal_config" || exists "$portal_config"
     rm -f -- "$temporary"
-    trap - EXIT
+    temporary=
 fi
 if ! "$translator" -IB "$root/shell/modules/startmenu/exe_handler.py" install; then
     message install.default_app_failed "name=Proton" >&2
@@ -895,22 +1113,23 @@ done
 
 if ! cmp -s -- "$root/systemd/$unit" "$unit_path"; then
     temporary=$(mktemp -- "$unit_dir/.swayshell.service.XXXXXXXX")
-    trap 'rm -f -- "$temporary"' EXIT
     install -m 644 -- "$root/systemd/$unit" "$temporary"
     mv -fT -- "$temporary" "$unit_path"
-    trap - EXIT
+    temporary=
 fi
 if ! cmp -s -- "$root/systemd/$polkit_unit" "$polkit_unit_path"; then
     temporary=$(mktemp -- "$unit_dir/.swayshell-polkit.service.XXXXXXXX")
-    trap 'rm -f -- "$temporary"' EXIT
     install -m 644 -- "$root/systemd/$polkit_unit" "$temporary"
     mv -fT -- "$temporary" "$polkit_unit_path"
-    trap - EXIT
+    temporary=
 fi
+ui_step files "done"
+ui_step service running
 systemctl --user daemon-reload
 systemctl --user enable "$polkit_unit"
 systemctl --user enable "$unit"
 if [[ -n $profile ]]; then edit_login "$profile"; fi
+if $gui; then apply_installer_answers; fi
 
 if in_sway; then
     systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK
@@ -931,6 +1150,7 @@ if in_sway; then
 else
     message install.next_login
 fi
+ui_step service "done"
 if [[ :$PATH: != *":${cli%/*}:"* ]]; then
     message install.cli_path "path=${cli%/*}" >&2
 fi

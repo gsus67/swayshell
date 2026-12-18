@@ -49,6 +49,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   microsegundos; y se corrige el texto de profundidad de la búsqueda de
   `exe-icons` (carpeta de partida más dos niveles de subcarpetas).
 
+
+- **Instalador gráfico**: en una sesión Wayland, `scripts/install.sh` abre una
+  ventana centrada que pregunta idioma, tema, módulos y paquetes opcionales y
+  muestra el avance, el registro y los errores. La contraseña de `sudo` se sigue
+  escribiendo en la terminal. Sin sesión gráfica, con `--yes`, o si la ventana
+  falla o se cierra, la instalación sigue en modo texto.
+  `swayshellctl installer-preview` la abre con datos de demostración.
 - Con el tema `crystalshell`, los iconos del Dock **se amplían al pasar el
   puntero**: de 32 a 44 px el que está debajo y menos los vecinos. Las casillas
   y la ventana no cambian de tamaño. Los demás temas no cambian y se desactiva
