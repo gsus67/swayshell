@@ -8,6 +8,28 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Instalador (ventana): cuatro correcciones de la revisión de seguridad.**
+  1. La ventana ahora **muestra los paquetes obligatorios que faltan** (sway,
+     swaybg, foot, git, papirus, tumbler, bubblewrap, icoutils…) en una sección
+     informativa, ya marcada y no seleccionable, con un aviso de que se
+     instalarán al pulsar Instalar. Antes se instalaban con `--noconfirm` sin
+     que la ventana los hubiera mencionado. Claves i18n nuevas:
+     `installer.required` e `installer.required_hint` (es/en).
+  2. Si la ventana se cierra o vence el plazo y el instalador sigue en modo
+     texto, **se vacía antes la entrada de la terminal**: las teclas pulsadas
+     mientras la ventana estaba abierta (un Intro, por ejemplo) ya no responden
+     «sí» solas a las preguntas `[S/n]`.
+  3. Al terminar, tras el `swaymsg reload` (que descarta las reglas `for_window`
+     añadidas por IPC), **se borra el marcador** de `XDG_RUNTIME_DIR`; si se
+     vuelve a lanzar el instalador en la misma sesión de Sway, la ventana vuelve
+     a quedar flotante y centrada.
+  4. Pruebas nuevas en `tests/unit/test_installer.py`: confirmación y rechazo de
+     instalar quickshell/python3 para la ventana, plazo agotado
+     (`SWAYSHELL_INSTALLER_TIMEOUT=0`) y ventana cerrada con vuelta limpia al
+     modo texto, regla `for_window` añadida una sola vez por sesión (y otra vez
+     tras el reload), lista de obligatorios en el catálogo y lectura repetida de
+     `answers.json` tras borrarlo.
+
 - En los temas `eleven` y `crystalshell`, los paneles ahora también **se cierran
   con animación**: el fundido y el desplazamiento de la entrada, al revés, en
   150 ms. Mientras salen ya cuentan como cerrados y no reciben teclado ni ratón;
@@ -49,6 +71,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   microsegundos; y se corrige el texto de profundidad de la búsqueda de
   `exe-icons` (carpeta de partida más dos niveles de subcarpetas).
 
+
+- **Instalador gráfico**: en una sesión Wayland, `scripts/install.sh` abre una
+  ventana centrada que pregunta idioma, tema, módulos y paquetes opcionales y
+  muestra el avance, el registro y los errores. La contraseña de `sudo` se sigue
+  escribiendo en la terminal. Sin sesión gráfica, con `--yes`, o si la ventana
+  falla o se cierra, la instalación sigue en modo texto.
+  `swayshellctl installer-preview` la abre con datos de demostración.
 - Con el tema `crystalshell`, los iconos del Dock **se amplían al pasar el
   puntero**: de 32 a 44 px el que está debajo y menos los vecinos. Las casillas
   y la ventana no cambian de tamaño. Los demás temas no cambian y se desactiva

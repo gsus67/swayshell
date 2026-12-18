@@ -137,6 +137,29 @@ son los de Fedora y Arch):
 | Bloqueo | `swaylock`, `swayidle`, `procps-ng` | Pantalla de bloqueo |
 | Escritorio | `libnotify`, `glib2`, `desktop-file-utils` | Notificaciones y lanzamiento de aplicaciones |
 
+### Instalador gráfico
+
+`scripts/install.sh` sigue siendo quien instala; la ventana es opcional. Se abre
+solo con `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, `sudo`, la entrada y la salida de
+errores conectadas a una terminal, sin `--yes`, `--dry-run` ni `--uninstall`.
+
+1. `sudo -v` pide la contraseña en la terminal. swayshell no la lee, no la guarda
+   y no la teclea. Después se instalan `quickshell` y `python3` si faltan.
+2. La ventana pregunta idioma, tema, módulos, paquetes opcionales y, sin gestor
+   de inicio de sesión, si Sway arranca al entrar en la consola. «Instalar»
+   confirma también las dependencias obligatorias. Sin respuesta en 10 minutos se
+   usan los valores por defecto; «Cancelar» termina sin instalar.
+3. Los paquetes elegidos y los archivos se instalan como en modo texto. Si `sudo`
+   caduca, la ventana pide que escribas la contraseña en la terminal.
+4. Idioma, tema y módulos se aplican al final con `swayshellctl set lang`,
+   `appearance theme`, `enable` y `disable`.
+
+La comunicación es por archivos (`state.json`, `answers.json`) en un directorio
+privado bajo `XDG_RUNTIME_DIR`, que se borra al terminar; no hay sockets ni red.
+La salida queda además en
+`${XDG_STATE_HOME:-$HOME/.local/state}/swayshell/install.log` (permisos 0600).
+`swayshellctl installer-preview` abre la ventana con datos de demostración.
+
 ### Backend de bloqueo
 
 En `${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/config.json`, `lock.backend`
