@@ -457,6 +457,36 @@ ShellRoot {
                     }
 
                     Heading {
+                        visible: (root.catalog.required || []).length > 0
+                        text: root.tr("installer.required")
+                        color: root.ink
+                    }
+                    Text {
+                        visible: (root.catalog.required || []).length > 0
+                        width: form.width
+                        text: root.tr("installer.required_hint")
+                        textFormat: Text.PlainText
+                        wrapMode: Text.WordWrap
+                        color: root.ink
+                        opacity: 0.65
+                        font.pixelSize: 11
+                    }
+                    // Informative: these are installed when Install is pressed, so they are shown first.
+                    Repeater {
+                        model: root.catalog.required || []
+                        Toggle {
+                            required property var modelData
+                            width: form.width
+                            text: modelData.name
+                            enabled: false
+                            checked: true
+                            ink: root.ink
+                            accent: root.accent
+                            edge: root.edge
+                        }
+                    }
+
+                    Heading {
                         visible: (root.catalog.optional || []).length > 0
                         text: root.tr("installer.optional")
                         color: root.ink

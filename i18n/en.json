@@ -391,6 +391,8 @@
   "installer.language": "Language",
   "installer.theme": "Theme",
   "installer.modules": "Modules",
+  "installer.required": "Required packages",
+  "installer.required_hint": "They will be installed when you press Install, with no further questions. They cannot be switched off.",
   "installer.optional": "Optional packages",
   "installer.login": "Login",
   "installer.tty_login": "Start Sway when logging in on the console (there is no display manager)",

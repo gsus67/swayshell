@@ -391,6 +391,8 @@
   "installer.language": "Idioma",
   "installer.theme": "Tema",
   "installer.modules": "Módulos",
+  "installer.required": "Paquetes obligatorios",
+  "installer.required_hint": "Se instalarán al pulsar Instalar, sin más preguntas. No se pueden desmarcar.",
   "installer.optional": "Paquetes opcionales",
   "installer.login": "Inicio de sesión",
   "installer.tty_login": "Iniciar Sway al entrar en la consola (no hay gestor de inicio de sesión)",

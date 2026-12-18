@@ -34,6 +34,7 @@ DEMO_OPTIONAL = (
     "mousepad|mousepad:Mousepad|install.optional_mousepad",
     "imv|imv|install.optional_imv",
 )
+DEMO_REQUIRED = ("foot|foot", "papirus|papirus-icon-theme")
 # Seconds without answers before the installer gives up on the window (text mode follows).
 ANSWER_TIMEOUT = 600
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f]")
@@ -74,7 +75,7 @@ def module_enabled(manifest, overrides, bundled):
     return manifest.get("defaultEnabled") is True
 
 
-def build_catalog(config_dir, optional=(), tty_login=False):
+def build_catalog(config_dir, optional=(), tty_login=False, required=()):
     """What the window offers: everything read-only from the current configuration."""
     bundled = read_object(ROOT / "config/config.default.json")
     raw = read_object(Path(config_dir) / "config.json")
@@ -97,11 +98,14 @@ def build_catalog(config_dir, optional=(), tty_login=False):
         keys, label, reason = spec.split("|", 2)
         label = " + ".join(part.split(":", 1)[-1] for part in label.split(" + "))
         packages.append({"id": keys, "name": label, "reason": reason})
+    # Informative only: these are installed when the user presses Install, so the window shows them first.
+    needed = [{"id": key, "name": name} for key, name in (spec.split("|", 1) for spec in required if "|" in spec)]
     language = re.split(r"[_@.-]", os.environ.get("LANG", ""), maxsplit=1)[0]
     return {
         "lang": configured_language(Path(config_dir), fallback=language),
         "theme": canonical_theme_name(name) if isinstance(name, str) else "",
-        "themes": themes, "modules": modules, "optional": packages, "ttyLogin": bool(tty_login),
+        "themes": themes, "modules": modules, "optional": packages,
+        "required": needed, "ttyLogin": bool(tty_login),
     }
 
 
@@ -148,7 +152,9 @@ def wait_answers(directory, catalog, alive, timeout):
         # Check the window first: it may answer and close between both checks.
         running = alive()
         if path.exists():
-            return resolve_answers(read_object(path), catalog)
+            answers = resolve_answers(read_object(path), catalog)
+            path.unlink(missing_ok=True)  # Each answer is consumed only once.
+            return answers
         if not running:
             return None
         if time.monotonic() >= deadline:
@@ -229,7 +235,8 @@ def preview():
     runtime = os.environ.get("XDG_RUNTIME_DIR") or None
     delay = 0.4 if os.environ.get("SWAYSHELL_INSTALLER_AUTO") else 1.2
     with tempfile.TemporaryDirectory(prefix="swayshell-installer.", dir=runtime) as directory:
-        catalog = build_catalog(xdg_dir("XDG_CONFIG_HOME", ".config"), DEMO_OPTIONAL, tty_login=True)
+        catalog = build_catalog(xdg_dir("XDG_CONFIG_HOME", ".config"), DEMO_OPTIONAL, tty_login=True,
+                                 required=DEMO_REQUIRED)
         atomic_json(Path(directory) / "catalog.json", catalog)
         update(directory, "assistant", "done", phase="questions")
         window = subprocess.Popen(  # noqa: S603 - resolved executable and bundled QML
@@ -263,6 +270,7 @@ def main(argv=None):
     catalog.add_argument("directory")
     catalog.add_argument("--tty-login", action="store_true")
     catalog.add_argument("--optional", action="append", default=[])
+    catalog.add_argument("--required", action="append", default=[])
     step = commands.add_parser("step")
     step.add_argument("directory")
     step.add_argument("step", choices=STEPS)
@@ -283,7 +291,7 @@ def main(argv=None):
         return preview()
     directory = Path(args.directory)
     if args.command == "catalog":
-        data = build_catalog(xdg_dir("XDG_CONFIG_HOME", ".config"), args.optional, args.tty_login)
+        data = build_catalog(xdg_dir("XDG_CONFIG_HOME", ".config"), args.optional, args.tty_login, args.required)
         atomic_json(directory / "catalog.json", data)
         update(directory, "assistant", "done", phase="questions")
     elif args.command == "step":

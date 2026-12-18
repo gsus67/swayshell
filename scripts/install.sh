@@ -536,9 +536,56 @@ on_exit() {
 }
 trap on_exit EXIT
 
+collect_required() {
+    local dependency
+    required=(quickshell sway swaybg foot python3)
+    if [[ -e $root/.git ]]; then required+=(git); fi
+    if has_command rpm && [[ $(rpm -E %fedora 2>/dev/null) =~ ^[0-9]+$ ]]; then
+        required+=(python3-gobject-base glib2)
+    fi
+    missing=()
+    for dependency in "${required[@]}"; do
+        if ! available "$dependency"; then missing+=("$dependency"); fi
+    done
+    # Icons and thumbnails ship with the base install; like the icon tools, they never block it.
+    missing_desktop_extras=()
+    for dependency in papirus tumbler; do
+        if ! available "$dependency"; then missing_desktop_extras+=("$dependency"); fi
+    done
+    missing_icon_tools=()
+    for dependency in bwrap icotool wrestool; do
+        if ! available "$dependency"; then missing_icon_tools+=("$dependency"); fi
+    done
+}
+
+# The package each missing required program comes from, as the window shows it.
+required_label() {
+    case $1 in
+        papirus) printf 'papirus-icon-theme\n' ;;
+        bwrap) printf 'bubblewrap\n' ;;
+        icotool|wrestool) printf 'icoutils\n' ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+
+# Keys typed while the window was open must not answer the text prompts that follow.
+discard_typed_input() {
+    [[ -t 0 ]] || return 0
+    if [[ -n $translator ]]; then
+        "$translator" -I -B -c 'import sys, termios; termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)' \
+            2>/dev/null && return 0
+    fi
+    local discard
+    while read -r -t 0 2>/dev/null; do
+        read -r -n 1 -t 0.05 discard 2>/dev/null || break
+    done
+    return 0
+}
+
 start_installer_ui() {
-    local sudo_bin dependency attempt index rule_mark marked
-    local -a needed=() options=()
+    local sudo_bin dependency attempt index rule_mark marked label
+    local -a needed=() options=() shown=()
+    local -A listed=()
     sudo_bin=$(type -P sudo) || return 0
     [[ ${XDG_RUNTIME_DIR:-} == /* && -d $XDG_RUNTIME_DIR && -O $XDG_RUNTIME_DIR ]] || return 0
     for dependency in quickshell python3; do
@@ -561,6 +608,15 @@ start_installer_ui() {
     collect_optionals
     for index in "${!optional_names[@]}"; do
         options+=(--optional "${optional_keys[index]}|${optional_names[index]}|${optional_reasons[index]}")
+    done
+    # Pressing Install installs the missing required packages: the window lists them before that.
+    collect_required
+    for dependency in "${missing[@]}" "${missing_desktop_extras[@]}" "${missing_icon_tools[@]}"; do
+        label=$(required_label "$dependency")
+        if [[ -z ${listed[$label]:-} ]]; then
+            listed[$label]=1
+            options+=(--required "$dependency|$label")
+        fi
     done
     if ! systemctl is-active --quiet display-manager.service; then options+=(--tty-login); fi
     if ! installer_ui catalog "$ui_dir" "${options[@]}"; then
@@ -588,14 +644,17 @@ start_installer_ui() {
         sleep 0.1
     done
     stop_installer_ui
+    discard_typed_input
 }
 
 ask_installer_ui() {
     local answers key value action='' state_home log_file
     message install.ui_continue >&2
     if ! answers=$(installer_ui wait "$ui_dir" "$ui_pid"); then
-        # The window was closed: go on in text mode.
+        # The window was closed or nobody answered in time: go on in text mode, with a clean input
+        # so that keys typed meanwhile cannot answer the prompts that accept by default.
         stop_installer_ui
+        discard_typed_input
         return 0
     fi
     while IFS='=' read -r key value; do
@@ -661,24 +720,7 @@ else
         start_installer_ui
         if [[ -n $ui_pid ]]; then ask_installer_ui; fi
     fi
-    required=(quickshell sway swaybg foot python3)
-    if [[ -e $root/.git ]]; then required+=(git); fi
-    if has_command rpm && [[ $(rpm -E %fedora 2>/dev/null) =~ ^[0-9]+$ ]]; then
-        required+=(python3-gobject-base glib2)
-    fi
-    missing=()
-    for dependency in "${required[@]}"; do
-        if ! available "$dependency"; then missing+=("$dependency"); fi
-    done
-    # Icons and thumbnails ship with the base install; like the icon tools, they never block it.
-    missing_desktop_extras=()
-    for dependency in papirus tumbler; do
-        if ! available "$dependency"; then missing_desktop_extras+=("$dependency"); fi
-    done
-    missing_icon_tools=()
-    for dependency in bwrap icotool wrestool; do
-        if ! available "$dependency"; then missing_icon_tools+=("$dependency"); fi
-    done
+    collect_required
     if (( ${#missing[@]} )); then
         message install.missing_dependencies "dependencies=${missing[*]}" >&2
     fi
@@ -1141,8 +1183,14 @@ if in_sway; then
     else
         systemctl --user start "$unit"
     fi
-    if ! $no_reload && ! swaymsg reload >/dev/null 2>&1; then
-        message install.reload_failed >&2
+    if ! $no_reload; then
+        if swaymsg reload >/dev/null 2>&1; then
+            # A reload discards the for_window rules added over IPC: forget the marker (see
+            # start_installer_ui) so that running the installer again in this session adds the rule again.
+            if [[ ${XDG_RUNTIME_DIR:-} == /* ]]; then rm -f -- "$XDG_RUNTIME_DIR/swayshell-installer-rule"; fi
+        else
+            message install.reload_failed >&2
+        fi
     fi
     if command -v pgrep >/dev/null && pgrep -u "$EUID" -x waybar >/dev/null; then
         message install.waybar_running >&2

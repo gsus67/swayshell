@@ -3,9 +3,11 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import runpy
 import select
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -86,6 +88,21 @@ class InstallerProtocolTests(unittest.TestCase):
         (self.directory / "answers.json").write_text("not json", encoding="utf-8")
         self.assertEqual(wait(self.directory, CATALOG, lambda: True, 0)["action"], "cancel")
 
+    def test_answers_are_consumed_once_and_waiting_again_is_harmless(self):
+        wait = HELPER["wait_answers"]
+        HELPER["atomic_json"](self.directory / "answers.json", {"action": "install"})
+        self.assertEqual(wait(self.directory, CATALOG, lambda: True, 0)["action"], "install")
+        self.assertFalse((self.directory / "answers.json").exists())
+        # Waiting a second time finds nothing (and the missing file breaks nothing).
+        self.assertIsNone(wait(self.directory, CATALOG, lambda: True, 0))
+        self.assertIsNone(wait(self.directory, CATALOG, lambda: False, 60))
+        HELPER["atomic_json"](self.directory / "catalog.json", CATALOG)
+        HELPER["atomic_json"](self.directory / "answers.json", {"action": "install"})
+        timeout = {"SWAYSHELL_INSTALLER_TIMEOUT": "0"}
+        for expected in (0, 3):
+            result = self.helper("wait", str(self.directory), str(os.getpid()), **timeout)
+            self.assertEqual(result.returncode, expected, result.stderr)
+
     def test_wait_command_reports_answers_timeout_and_closed_window(self):
         HELPER["atomic_json"](self.directory / "catalog.json", CATALOG)
         timeout = {"SWAYSHELL_INSTALLER_TIMEOUT": "0"}
@@ -143,6 +160,21 @@ class InstallerProtocolTests(unittest.TestCase):
         self.assertIn(catalog["theme"], [item["id"] for item in catalog["themes"]])
         self.assertEqual(catalog["optional"],
                          [{"id": "gvfs thunar", "name": "Thunar + GVfs", "reason": "install.optional_thunar"}])
+        self.assertEqual(catalog["required"], [])
+
+    def test_catalog_lists_the_required_packages_without_making_them_selectable(self):
+        catalog = HELPER["build_catalog"](self.directory, required=["papirus|papirus-icon-theme", "foot|foot", "bad"])
+        self.assertEqual(catalog["required"], [{"id": "papirus", "name": "papirus-icon-theme"},
+                                               {"id": "foot", "name": "foot"}])
+        # The answers can neither add nor remove them.
+        answers = HELPER["resolve_answers"]({"action": "install", "optional": ["papirus"]}, catalog)
+        self.assertEqual(answers["optional"], "")
+        result = self.helper("catalog", str(self.directory), "--required", "bwrap|bubblewrap",
+                             XDG_CONFIG_HOME=str(self.directory / "config"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads((self.directory / "catalog.json").read_text())["required"],
+                         [{"id": "bwrap", "name": "bubblewrap"}])
+        self.assertIn("installer.required", (ROOT / "shell/installer/installer.qml").read_text())
 
 
 class InstallScriptWindowTests(unittest.TestCase):
@@ -182,6 +214,7 @@ class InstallScriptWindowTests(unittest.TestCase):
             '[ "$1" = --version ] && exit 0\n'
             'case "$*" in *installer.qml*) ;; *) exit 1 ;; esac\n'
             'directory=$SWAYSHELL_INSTALLER_DIR\n'
+            'cp "$directory/catalog.json" "$HOME/catalog.json"\n'
             f"printf '%s' '{json.dumps(answers)}' > \"$directory/answers.json\"\n"
             ': > "$directory/ready"\n'
             'i=0\n'
@@ -193,7 +226,42 @@ class InstallScriptWindowTests(unittest.TestCase):
             'done\n'
         ))
 
-    def install_in_terminal(self, keys=b""):
+    def silent_window(self, close=False):
+        """A window that never answers: it stays open until the installer removes its directory, or closes."""
+        self.executable("quickshell", (
+            '[ "$1" = --version ] && exit 0\n'
+            'case "$*" in *installer.qml*) ;; *) exit 1 ;; esac\n'
+            'directory=$SWAYSHELL_INSTALLER_DIR\n'
+            ': > "$directory/ready"\n'
+            + ('exit 0\n' if close else
+               'i=0\nwhile [ "$i" -lt 600 ] && [ -d "$directory" ]; do sleep 0.1; i=$((i + 1)); done\n')
+        ))
+
+    def hide_system_tools(self, *names):
+        """Put a PATH in front of the system's one in which these programs do not exist."""
+        shadow = self.home / "shadow"
+        shadow.mkdir()
+        seen = set(names)
+        for directory in os.defpath.split(os.pathsep):
+            if not os.path.isdir(directory):
+                continue
+            for entry in os.scandir(directory):
+                if entry.name not in seen:
+                    seen.add(entry.name)
+                    (shadow / entry.name).symlink_to(os.path.join(directory, entry.name))
+        self.env["PATH"] = f"{self.tools}{os.pathsep}{shadow}"
+
+    def sudo_calls(self):
+        log = self.home / "sudo.log"
+        return log.read_text().splitlines() if log.exists() else []
+
+    def assert_prompts_were_really_answered(self, output):
+        self.assertIn("[S/n]", output)
+        # Our reply is typed only after a prompt shows up; anything else that followed it was buffered input.
+        self.assertEqual(re.findall(r"\[S/n\]\r\n(?!n\r\n)", output), [], output)
+
+    def install_in_terminal(self, keys=b"", replies=()):
+        """Run the installer in a terminal; each [S/n] prompt gets the next reply (the last one repeats)."""
         master, terminal = pty.openpty()
         self.addCleanup(os.close, master)
         process = subprocess.Popen(  # noqa: S603 - local installer with fake tools
@@ -204,6 +272,8 @@ class InstallScriptWindowTests(unittest.TestCase):
         os.write(master, keys)
         output = bytearray()
         deadline = time.monotonic() + 60
+        asked = 0
+        answered = 0
         while time.monotonic() < deadline:
             if select.select([master], [], [], 0.1)[0]:
                 try:
@@ -213,6 +283,10 @@ class InstallScriptWindowTests(unittest.TestCase):
                 if not chunk:
                     break
                 output += chunk
+                if replies and len(output) > answered and bytes(output).rstrip().endswith(b"[S/n]"):
+                    answered = len(output)
+                    os.write(master, replies[min(asked, len(replies) - 1)])
+                    asked += 1
             elif process.poll() is not None:
                 break
         try:
@@ -240,6 +314,103 @@ class InstallScriptWindowTests(unittest.TestCase):
         self.assertFalse((self.home / "sudo.log").exists())
         self.assertFalse((self.config / "swayshell").exists())
         self.assertEqual(list(self.runtime.iterdir()), [])
+
+    def test_missing_window_programs_are_only_installed_if_the_user_agrees(self):
+        self.env["WAYLAND_DISPLAY"] = "wayland-test"
+        self.hide_system_tools("quickshell")
+        code, output = self.install_in_terminal(replies=[b"n\n"])
+        self.assertIn("necesita estos programas: quickshell", output)
+        # Rejected: no password is asked for, and the text install goes on (and stops at the
+        # required quickshell, which is not installed either).
+        self.assertNotIn("-v", self.sudo_calls())
+        self.assertEqual(code, 1, output)
+        self.assertIn("Instala las dependencias obligatorias", output)
+        self.assertEqual(list(self.runtime.iterdir()), [])
+
+    def test_accepting_the_window_programs_asks_for_the_password_first(self):
+        self.env["WAYLAND_DISPLAY"] = "wayland-test"
+        self.hide_system_tools("quickshell")
+        code, output = self.install_in_terminal(replies=[b"\n", b"n\n"])
+        self.assertIn("necesita estos programas: quickshell", output)
+        self.assertEqual(self.sudo_calls()[0], "-v")
+        # The fake sudo installs nothing, so quickshell is still missing for the text install.
+        self.assertEqual(code, 1, output)
+        self.assertEqual(list(self.runtime.iterdir()), [])
+
+    def test_window_lists_the_required_packages_before_installing_anything(self):
+        self.env["WAYLAND_DISPLAY"] = "wayland-test"
+        # Neither the package databases nor the programs have the icon and thumbnail packages.
+        self.executable("pacman", "exit 1\n")
+        self.executable("rpm", "exit 1\n")
+        self.window({"action": "cancel"})
+        code, output = self.install_in_terminal()
+        self.assertEqual(code, 1, output)
+        required = json.loads((self.home / "catalog.json").read_text(encoding="utf-8"))["required"]
+        names = [item["name"] for item in required]
+        self.assertIn("papirus-icon-theme", names)
+        self.assertIn("tumbler", names)
+        self.assertEqual(len(names), len(set(names)), names)
+        # Showing them installs nothing.
+        self.assertEqual(self.sudo_calls(), [])
+
+    def test_no_answer_in_time_goes_on_in_text_mode_without_buffered_keys(self):
+        self.env["WAYLAND_DISPLAY"] = "wayland-test"
+        self.env["SWAYSHELL_INSTALLER_TIMEOUT"] = "0"
+        self.hide_system_tools("btop", "fastfetch", "fzf", "mousepad", "imv", "mpv")
+        self.silent_window()
+        # Keys typed while the window is open (an Enter accepts every [S/n]) must not answer for the user.
+        code, output = self.install_in_terminal(keys=b"\n" * 5, replies=[b"n\n"])
+        self.assertIn("Continúa en la ventana del instalador", output)
+        self.assertEqual(code, 0, output)
+        self.assert_prompts_were_really_answered(output)
+        self.assertEqual(self.sudo_calls(), [])
+        self.assertEqual(list(self.runtime.iterdir()), [])
+
+    def test_closed_window_goes_on_in_text_mode_without_buffered_keys(self):
+        self.env["WAYLAND_DISPLAY"] = "wayland-test"
+        self.hide_system_tools("btop", "fastfetch", "fzf", "mousepad", "imv", "mpv")
+        self.silent_window(close=True)
+        code, output = self.install_in_terminal(keys=b"\n" * 5, replies=[b"n\n"])
+        self.assertIn("Continúa en la ventana del instalador", output)
+        self.assertEqual(code, 0, output)
+        self.assert_prompts_were_really_answered(output)
+        self.assertEqual(self.sudo_calls(), [])
+        self.assertEqual(list(self.runtime.iterdir()), [])
+
+    def sway_session(self):
+        """A Sway socket for the installer and a swaymsg that records what it is told."""
+        sock = socket.socket(socket.AF_UNIX)
+        self.addCleanup(sock.close)
+        sock.bind(str(self.home / "sway.sock"))
+        self.env["SWAYSOCK"] = str(self.home / "sway.sock")
+        self.env["WAYLAND_DISPLAY"] = "wayland-test"
+        self.executable("swaymsg", 'printf "%s\\n" "$*" >> "$HOME/swaymsg.log"\n')
+
+    def swaymsg_calls(self):
+        log = self.home / "swaymsg.log"
+        return log.read_text().splitlines() if log.exists() else []
+
+    def test_window_rule_is_added_once_per_sway_session_and_again_after_the_reload(self):
+        self.sway_session()
+        marker = self.runtime / "swayshell-installer-rule"
+
+        def rules():
+            return [call for call in self.swaymsg_calls() if "swayshell-installer$" in call]
+
+        self.window({"action": "cancel"})
+        for _ in range(2):
+            self.assertEqual(self.install_in_terminal()[0], 1)
+        self.assertEqual(len(rules()), 1, self.swaymsg_calls())
+        self.assertEqual(marker.read_text().strip(), self.env["SWAYSOCK"])
+        # A complete install ends with a reload, which discards the rule: the marker goes with it.
+        self.window({"action": "install", "lang": "en", "optional": [], "ttyLogin": False})
+        code, output = self.install_in_terminal()
+        self.assertEqual(code, 0, output)
+        self.assertIn("reload", self.swaymsg_calls())
+        self.assertFalse(marker.exists())
+        self.window({"action": "cancel"})
+        self.assertEqual(self.install_in_terminal()[0], 1)
+        self.assertEqual(len(rules()), 2, self.swaymsg_calls())
 
     def test_window_answers_drive_the_install(self):
         self.env["WAYLAND_DISPLAY"] = "wayland-test"
