@@ -982,6 +982,10 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
     reconocerla como válida.
   - Una miniatura vigente se respeta por tamaño: si solo existe la de `large`,
     no se toca y únicamente se genera la de `normal` que falte (y al revés).
+  - Pendiente: si la `large` ajena está vigente y el icono extraído no tiene
+    ningún tamaño de 128 px o menos, no se escribe nada en `normal` y la
+    extracción se repite en cada apertura del `.exe` (solo coste de CPU/E-S,
+    no afecta a la correctitud).
   - Pendiente: al abrir un `.exe` por primera vez se hacen dos extracciones
     aisladas seguidas (icono del acceso y caché de miniaturas); no se han
     unificado.
