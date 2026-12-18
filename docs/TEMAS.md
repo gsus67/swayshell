@@ -375,8 +375,31 @@ aplicado la disposición antes de que incluyera la bandeja, actívala con
 `swayshellctl enable tray` en lugar de repetir `apply`, que sustituiría la copia
 con la que se deshace; `undo` con esa copia antigua deja `tray` desactivado.
 
+**Apaga los módulos sueltos que el panel de ajustes rápidos ya integra**: `network`
+(Wi-Fi), `bluetooth`, `nightlight` (luz nocturna) y `audio` (sonido). Con el tema
+Eleven, ese panel muestra sus mosaicos y, debajo, la lista de redes Wi-Fi y de
+dispositivos Bluetooth emparejados; mantener también los módulos sueltos duplicaba
+los controles. No apaga `battery` (es la única interfaz de los perfiles de
+energía) ni `brightness`.
+
+**Si ya habías aplicado la disposición antes de este cambio**, elegir de nuevo el
+tema no quita los módulos duplicados, porque la disposición ya está aplicada y su
+copia se conserva. Aplica solo ese paso, sin repetir `apply` ni tocar el resto de
+la barra:
+
+```bash
+swayshellctl eleven-layout tiles
+```
+
+Hace lo mismo que `swayshellctl disable network bluetooth nightlight audio`
+(puedes usar este comando, o `disable <módulo>` solo para los que quieras apagar),
+y además guarda en la copia el interruptor anterior de los que tuvieran
+`enabled: true` explícito, para que `undo` los devuelva. Falla sin cambiar nada si
+no hay una disposición aplicada. Para volver a verlos en la barra:
+`swayshellctl enable <módulo>`.
+
 `undo`, o **Deshacer disposición Eleven** (sin confirmación), recupera esas
-claves de la barra y el estado de los tres módulos tal como estaban antes del
+claves de la barra y el estado de los siete módulos tal como estaban antes del
 último `apply` que cambió algo. Los cambios posteriores de tema y de otros
 módulos se conservan. La copia se guarda en
 `~/.local/state/swayshell/eleven-layout.json` y se borra al deshacer.
@@ -583,7 +606,7 @@ swayshellctl crystal-layout apply
 swayshellctl crystal-layout undo
 ```
 
-`apply` cambia solo la barra, el dock y cuatro módulos:
+`apply` cambia solo la barra, el dock y ocho módulos:
 
 - barra arriba, sin margen, y fondo automático en modo y color;
 - todos los módulos ordenados como en macOS, cada uno por separado, con el
@@ -603,13 +626,19 @@ swayshellctl crystal-layout undo
   sistema** (`systemmenu`), los **ajustes rápidos** (`quicksettings`) y la
   **bandeja** (`tray`);
 - **apaga la barra de tareas** (`tasks`), porque el dock la sustituye. Si la
-  vuelves a encender, aparece junto a los espacios de trabajo.
+  vuelves a encender, aparece junto a los espacios de trabajo;
+- **apaga los módulos sueltos que los ajustes rápidos ya integran**: `network`
+  (Wi-Fi), `bluetooth`, `nightlight` y `audio`. No apaga `battery` ni
+  `brightness`. Si ya habías aplicado la disposición antes de este cambio, aplica
+  solo este paso con `swayshellctl crystal-layout tiles` (sin repetir `apply`; ver
+  [Disposición Eleven](#disposición-eleven)); falla sin cambiar nada si no hay una
+  disposición aplicada.
 
 No toca el tema, el estilo, la altura, el acento, `dock.autohide` ni la
 posición del menú.
 
 `undo`, o **Deshacer disposición Crystal** (sin confirmación), recupera esas
-claves de la barra, del dock y de los cuatro módulos tal como estaban antes del
+claves de la barra, del dock y de los ocho módulos tal como estaban antes del
 último `apply` que cambió algo. Los cambios posteriores de tema y de otros
 módulos se conservan. La copia se guarda en
 `~/.local/state/swayshell/crystal-layout.json` y se borra al deshacer. Si ya

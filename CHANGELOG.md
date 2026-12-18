@@ -8,6 +8,23 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Ajustes rápidos y disposiciones Eleven/Crystal: sin controles duplicados.**
+  1. El panel de ajustes rápidos (solo con Eleven y CrystalShell) **lista las
+     redes Wi-Fi y los dispositivos Bluetooth emparejados**: conectar a un perfil
+     guardado o (des)conectar un dispositivo ya no exige los módulos sueltos. Cada
+     lista muestra tres filas y se desplaza, para que volumen y brillo sigan a la
+     vista; en los demás temas no aparecen, porque allí los módulos sueltos siguen
+     activos. El panel pide los dispositivos Bluetooth al abrirse.
+  2. Las disposiciones **Eleven y Crystal apagan** `network`, `bluetooth`,
+     `nightlight` y `audio` (los incluye el panel). No tocan `battery` (perfiles
+     de energía) ni `brightness`. `undo` los devuelve; los avisos de confirmación
+     (es/en) lo mencionan.
+  3. Para quien **ya tenía la disposición aplicada**: `swayshellctl eleven-layout
+     tiles` y `swayshellctl crystal-layout tiles` aplican solo ese paso, sin
+     repetir `apply` ni tocar el resto de la barra (ver `docs/TEMAS.md`).
+  4. El menú de Inicio de Eleven se ancla a la esquina izquierda de la pantalla
+     (abajo con la barra abajo, arriba con la barra arriba).
+
 - **Instalador (ventana): cuatro correcciones de la revisión de seguridad.**
   1. La ventana ahora **muestra los paquetes obligatorios que faltan** (sway,
      swaybg, foot, git, papirus, tumbler, bubblewrap, icoutils…) en una sección

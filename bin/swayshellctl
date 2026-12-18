@@ -48,7 +48,7 @@ LAYOUT_BAR_KEYS = ("position", "margin", "background", "groups", *SECTIONS)
 
 
 # Modules the quicksettings panel already shows as tiles; the arrangements turn the loose ones off.
-QUICKSETTINGS_TILES = ("network", "bluetooth", "nightlight", "audio", "brightness", "battery")
+QUICKSETTINGS_TILES = ("network", "bluetooth", "nightlight", "audio")
 
 
 class Arrangement(NamedTuple):
@@ -661,6 +661,20 @@ def arrangement_snapshot(preset, raw):
     return saved
 
 
+def tiles_snapshot(saved, raw):
+    """The undo copy of an arrangement applied before the tiles were turned off, plus their old switches.
+
+    A tile that raw already switches off is left out: nothing says whether the user or an earlier
+    run of this step did it, and undoing then returns it to its default.
+    """
+    result = deepcopy(saved)
+    for module_id in QUICKSETTINGS_TILES:
+        enabled = raw.get("modules", {}).get(module_id, {}).get("enabled")
+        if enabled is not None and enabled is not False and "enabled" not in result["modules"].get(module_id, {}):
+            result["modules"].setdefault(module_id, {})["enabled"] = enabled
+    return result
+
+
 def arrangement_module_keys(preset, module_id):
     toggled = module_id in (*preset.enabled, *preset.disabled)
     return ("section", "order", "enabled") if toggled else ("section", "order")
@@ -1156,9 +1170,9 @@ def parse_args():
     overflow_commands.add_parser("remove", help=t("cli.overflow_remove_help")).add_argument("module")
     overflow_commands.add_parser("list", help=t("cli.overflow_list_help"))
     eleven = commands.add_parser("eleven-layout", help=t("cli.eleven_layout_help"))
-    eleven.add_argument("operation", choices=("apply", "undo"))
+    eleven.add_argument("operation", choices=("apply", "undo", "tiles"))
     crystal = commands.add_parser("crystal-layout", help=t("cli.crystal_layout_help"))
-    crystal.add_argument("operation", choices=("apply", "undo"))
+    crystal.add_argument("operation", choices=("apply", "undo", "tiles"))
     apply = commands.add_parser("apply")
     apply.add_argument(
         "--if-missing", action="store_true",
@@ -1419,11 +1433,17 @@ def execute(args, config_dir):
         preset = ARRANGEMENTS.get(args.action)
         if preset is not None:
             # Two undo copies only unwind in order: while Eleven's exists, Crystal waits.
-            if args.action == "crystal-layout" and os.path.lexists(state_dir / ARRANGEMENTS["eleven-layout"].copy):
+            if (args.action == "crystal-layout" and args.operation != "tiles"
+                    and os.path.lexists(state_dir / ARRANGEMENTS["eleven-layout"].copy)):
                 raise ConfigError(t("cli.crystal_layout_eleven_first"))
             copy_path = state_dir / preset.copy
-            saved = read_arrangement_snapshot(preset, copy_path) if args.operation == "undo" else None
-            arrangement = (preset, args.operation, saved)
+            saved = read_arrangement_snapshot(preset, copy_path) if args.operation in ("undo", "tiles") else None
+            if args.operation == "tiles":
+                # Only the loose modules the quicksettings panel replaces: the rest of the saved
+                # arrangement is neither applied again nor touched.
+                toggles = [(key, False) for key in QUICKSETTINGS_TILES]
+            else:
+                arrangement = (preset, args.operation, saved)
         try:
             raw = read_optional(config_path, fresh)
             runtime, report, changed = configuration(
@@ -1447,7 +1467,10 @@ def execute(args, config_dir):
         if args.action == "appearance" and args.key == "theme" and not args.keep_layout:
             theme = canonical_theme_name(args.value)
         # Applying twice changes nothing and must not replace the original copy.
-        if (arrangement is not None and args.operation == "apply" and changed != raw
+        if preset is not None and args.operation == "tiles":
+            if changed != raw:
+                undo = (copy_path, tiles_snapshot(saved, retire_bar_modules(raw)))
+        elif (arrangement is not None and args.operation == "apply" and changed != raw
                 and not os.path.lexists(copy_path)):
             undo = (copy_path, arrangement_snapshot(preset, retire_bar_modules(raw)))
         elif arrangement is not None and args.operation == "undo":

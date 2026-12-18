@@ -130,7 +130,7 @@ class SettingsTests(unittest.TestCase):
         return {row["id"]: row["enabled"] for row in self.settings_data()["modules"]}
 
     # The quicksettings panel already shows these as tiles, so the layouts turn the loose modules off.
-    tiles_off = dict.fromkeys(("network", "bluetooth", "nightlight", "audio", "brightness", "battery"), False)
+    tiles_off = dict.fromkeys(("network", "bluetooth", "nightlight", "audio"), False)
 
     def test_eleven_layout_places_the_bar_and_keeps_every_module(self):
         self.write_config({"version": 1, "bar": {"style": "gotas", "position": "left", "margin": 6, "height": 30,
@@ -229,6 +229,50 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(saved["theme"]["name"], "cielo")
         self.assertEqual(saved["modules"], {"clock": {"settings": {"show-date": True}}, "gpu": {"enabled": True}})
         self.assertNotIn("position", saved.get("bar", {}))
+
+    def test_eleven_layout_tiles_migrates_an_arrangement_applied_before_them(self):
+        original = {"version": 1, "modules": {key: {"enabled": True} for key in self.tiles_off}}
+        self.write_config(original)
+        self.assertEqual(self.eleven("apply"), 0, self.err.getvalue())
+        # What an older apply left: the tiles untouched, and a copy that does not know them.
+        copy = self.root / "state/swayshell/eleven-layout.json"
+        config_path = self.root / "config/swayshell/config.json"
+        config = self.config()
+        for key in self.tiles_off:
+            config["modules"][key] = {"enabled": True}
+        config_path.write_text(json.dumps(config))
+        saved = json.loads(copy.read_text())
+        for key in ("network", "bluetooth", "nightlight", "audio"):
+            saved["modules"].pop(key, None)
+        copy.write_text(json.dumps(saved))
+        layout, enabled = self.bar_layout(), self.enabled_modules()
+        self.assertTrue(all(enabled[key] for key in self.tiles_off))
+
+        self.assertEqual(self.eleven("tiles"), 0, self.err.getvalue())
+
+        self.assertEqual(self.bar_layout(), layout)
+        self.assertEqual(self.enabled_modules(), {**enabled, **self.tiles_off})
+        migrated = self.config()
+        self.assertEqual({key: value for key, value in migrated.items() if key != "modules"},
+                         {key: value for key, value in config.items() if key != "modules"})
+        self.assertEqual({key: value for key, value in migrated["modules"].items() if key not in self.tiles_off},
+                         {key: value for key, value in config["modules"].items() if key not in self.tiles_off})
+        # Running it again changes nothing, and the old switch of a tile is kept for the undo.
+        again = config_path.read_bytes()
+        self.assertEqual(self.eleven("tiles"), 0, self.err.getvalue())
+        self.assertEqual(config_path.read_bytes(), again)
+        self.assertEqual(json.loads(copy.read_text())["modules"].get("audio"), {"enabled": True})
+        self.assertEqual(self.eleven("undo"), 0, self.err.getvalue())
+        self.assertEqual(self.config(), original)
+
+    def test_layout_tiles_needs_an_applied_arrangement_and_leaves_the_config_alone(self):
+        self.write_config({"version": 1})
+        config_path = self.root / "config/swayshell/config.json"
+        before = config_path.read_bytes()
+        for layout in ("eleven-layout", "crystal-layout"):
+            with self.subTest(layout=layout):
+                self.assertNotEqual(self.run_cli(layout, "tiles")[0], 0)
+                self.assertEqual(config_path.read_bytes(), before)
 
     def test_eleven_layout_applied_twice_still_undoes_to_the_original(self):
         original = {"version": 1, "bar": {"position": "left"}}
