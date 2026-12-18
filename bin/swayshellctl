@@ -36,7 +36,7 @@ from swayshell.manifest import (
     MODULE_SOURCE_FILE, authorize_module, clone_module, discover, install_module_tree, plain_text,
     module_fingerprint, read_module_source, revoke_trust, setting_value, validate_module_source,
 )
-from swayshell.resolve import module_layout, resolve
+from swayshell.resolve import module_layout, resolve, unlisted_order
 from swayshell.wallpapers import WallpaperError, lock_session, refresh_listener, turn_screen_off
 
 
@@ -69,8 +69,8 @@ ARRANGEMENTS = {
             # systemmenu is CrystalShell's; here it only keeps a place and stays off.
             "left": ("cpu", "memory", "gpu", "temperature", "workspaces", "systemmenu"),
             "center": ("startmenu", "tasks"),
-            "right": ("tray", "vpn", "bluetooth", "nightlight", "display", "brightness", "audio", "network",
-                      "battery", "quicksettings", "clock", "power"),
+            "right": ("vpn", "bluetooth", "nightlight", "display", "brightness", "audio", "network", "battery",
+                      "tray", "quicksettings", "clock", "power"),
         },
         rest="left",
         enabled=("tasks", "quicksettings", "tray"), disabled=(), dock={},
@@ -82,8 +82,8 @@ ARRANGEMENTS = {
         copy="crystal-layout.json", position="top",
         order={
             "left": ("startmenu", "systemmenu", "power", "workspaces", "tasks"),
-            "right": ("cpu", "memory", "gpu", "temperature", "tray", "nightlight", "vpn", "bluetooth", "display",
-                      "brightness", "audio", "battery", "network", "quicksettings", "clock"),
+            "right": ("cpu", "memory", "gpu", "temperature", "nightlight", "vpn", "bluetooth", "display",
+                      "brightness", "audio", "battery", "network", "tray", "quicksettings", "clock"),
         },
         rest="right", enabled=("systemmenu", "quicksettings", "tray"), disabled=("tasks",),
         dock={"enabled": True, "position": "bottom"},
@@ -406,7 +406,8 @@ def parse_setting_cli_value(label, rule, raw_value):
 
 def configuration(raw, defaults, config_dir, action, module_id=None, move=None, *,
                   safe=False, lang=None, appearance=(), toggles=(), module_settings=(),
-                  layout_edit=None, list_settings=False, screen_off=None, first_steps=None, arrangement=None):
+                  layout_edit=None, list_settings=False, screen_off=None, first_steps=None, arrangement=None,
+                  overflow=None):
     # Preserve the original defaults for settings omitted by existing files.
     defaults = {
         **defaults,
@@ -460,6 +461,12 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
             changed = arrange_bar(preset, raw, current)
         else:
             changed = restore_arrangement(preset, raw, saved, modules.keys() | errors.keys())
+    if overflow is not None:
+        operation, target_id = overflow
+        changed = change_overflow(raw, validated["bar"]["overflow"], modules, errors, operation, target_id)
+        if operation == "add":
+            # Without the chevron the module would stay on the bar.
+            toggles = [("tray", True)]
     if module_id is not None:
         requested_ids = [module_id] if isinstance(module_id, str) else module_id
         if action == "move":
@@ -561,6 +568,31 @@ def arrange_for_theme(name, chosen, defaults, config_dir, state_dir):
         if result[2] != chosen:
             undo = (copy_path, arrangement_snapshot(preset, retire_bar_modules(chosen)))
     return None if result is None else (result, undo, spent)
+
+
+def change_overflow(raw, current, modules, errors, operation, module_id):
+    """Return a copy of raw with module_id moved behind the tray chevron, or back to the bar."""
+    identifier(module_id)
+    if module_id == "tray":
+        raise ConfigError(t("cli.overflow_tray"))
+    # A module that is gone can still be taken out of the list.
+    if module_id not in modules and (operation == "add" or module_id not in current):
+        raise ConfigError(f'{module_id}: {errors.get(module_id, t("resolve.unknown_module"))}')
+    members = list(current)
+    if operation == "add" and module_id not in members:
+        members.append(module_id)
+    elif operation == "remove" and module_id in members:
+        members.remove(module_id)
+    changed = deepcopy(raw)
+    changed.setdefault("version", 1)
+    bar = changed.setdefault("bar", {})
+    if members:
+        bar["overflow"] = members
+    else:
+        bar.pop("overflow", None)
+        if not bar:
+            del changed["bar"]
+    return changed
 
 
 def persist_layout(raw, layout):
@@ -792,7 +824,8 @@ def move_module(raw, validated, modules, errors, module_id, section, before=None
     explicit = raw.get("layout", {section: raw.get("bar", {}).get(section, []) for section in SECTIONS})
     listed = {key for group in explicit.values() for members in group for key in members}
     pinned = {key for key, entry in raw.get("modules", {}).items() if "section" in entry or "order" in entry}
-    for key in sorted(known, reverse=True):
+    # Last unlisted first: only then does each removed module fall back into the same slot.
+    for key in sorted(known, key=unlisted_order, reverse=True):
         if key in listed or key in pinned or key in moving:
             continue
         trial = {name: [[member for member in group if member != key] for group in groups]
@@ -1112,6 +1145,11 @@ def parse_args():
     bar_layout = commands.add_parser("bar-layout", help=t("cli.bar_layout_help"))
     bar_layout.add_argument("previous")
     bar_layout.add_argument("next_layout")
+    overflow = commands.add_parser("overflow", help=t("cli.overflow_help"))
+    overflow_commands = overflow.add_subparsers(dest="operation", required=True)
+    overflow_commands.add_parser("add", help=t("cli.overflow_add_help")).add_argument("module")
+    overflow_commands.add_parser("remove", help=t("cli.overflow_remove_help")).add_argument("module")
+    overflow_commands.add_parser("list", help=t("cli.overflow_list_help"))
     eleven = commands.add_parser("eleven-layout", help=t("cli.eleven_layout_help"))
     eleven.add_argument("operation", choices=("apply", "undo"))
     crystal = commands.add_parser("crystal-layout", help=t("cli.crystal_layout_help"))
@@ -1312,6 +1350,12 @@ def execute(args, config_dir):
             status_output(report, all_modules=True)
         return 0
 
+    if args.action == "overflow" and args.operation == "list":
+        runtime, _, _ = configuration(read_optional(config_path, fresh), defaults, config_dir, "list")
+        for listed_id in runtime["bar"]["overflow"]:
+            print(listed_id)
+        return 0
+
     prepare = args.action == "apply" and args.if_missing
     if prepare and os.environ.get("WAYLAND_DISPLAY") and Path(os.environ.get("SWAYSOCK", "")).is_socket():
         try:
@@ -1347,6 +1391,7 @@ def execute(args, config_dir):
                 lang=lang_value, screen_off=screen_off_value, first_steps=first_steps_value,
                 appearance=appearance, toggles=toggles, module_settings=module_settings, layout_edit=layout_edit,
                 arrangement=arrangement,
+                overflow=(args.operation, args.module) if args.action == "overflow" else None,
             )
         except ConfigError as error:
             if not prepare:
@@ -1358,7 +1403,8 @@ def execute(args, config_dir):
         if args.action == "appearance" and args.key == "theme" and not args.keep_layout:
             theme = canonical_theme_name(args.value)
         # Applying twice changes nothing and must not replace the original copy.
-        if arrangement is not None and args.operation == "apply" and changed != raw:
+        if (arrangement is not None and args.operation == "apply" and changed != raw
+                and not os.path.lexists(copy_path)):
             undo = (copy_path, arrangement_snapshot(preset, retire_bar_modules(raw)))
         elif arrangement is not None and args.operation == "undo":
             spent = copy_path

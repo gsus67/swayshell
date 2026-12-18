@@ -423,6 +423,16 @@ def bar_groups(value):
     return value
 
 
+def bar_overflow(value):
+    """Modules kept behind the tray chevron instead of on the bar; the chevron itself cannot be one."""
+    if not isinstance(value, list) or len(value) > 64:
+        raise ConfigError(t("config.bar_overflow"))
+    ids = [identifier(module_id) for module_id in value]
+    if len(ids) != len(set(ids)) or "tray" in ids:
+        raise ConfigError(t("config.bar_overflow"))
+    return ids
+
+
 def validate_layout(value, defaults=None):
     requested = object_fields(value, set(SECTIONS), "layout")
     layout = {}
@@ -603,6 +613,10 @@ def remove_module_references(data, module_ids):
     if isinstance(data.get("bar"), dict):
         cleaned["bar"] = {key: clean_groups(value) if key in (*SECTIONS, "groups") else value
                           for key, value in data["bar"].items()}
+        overflow = data["bar"].get("overflow")
+        if isinstance(overflow, list):
+            cleaned["bar"]["overflow"] = [item for item in overflow
+                                          if not isinstance(item, str) or item not in targets]
     return data if cleaned == data else cleaned
 
 
@@ -655,7 +669,8 @@ def validate_config(data, defaults=None, *, named_accents=None):
         theme = identifier(theme)
     bar = {"position": "top", "height": 26, "margin": 4, "look": "swayshell", "style": "islands",
            "opacity": 1.0, "panelOpacity": 1.0, "iconSet": "auto", "iconFont": "",
-           "dragReorder": True, "panelMode": "dark", "accent": "auto", "taskbarGrouping": "combined"}
+           "dragReorder": True, "panelMode": "dark", "accent": "auto", "taskbarGrouping": "combined",
+           "overflow": []}
     default_bar = defaults.get("bar", {})
     if "look" not in default_bar and ({"color", "opacity"} & default_bar.keys()
                                       or default_bar.get("style") in ("islands", "flat")):
@@ -679,6 +694,7 @@ def validate_config(data, defaults=None, *, named_accents=None):
     bar.update(requested_bar)
     if bar["position"] not in BAR_POSITIONS:
         raise ConfigError(t("config.bar_position"))
+    bar["overflow"] = bar_overflow(bar["overflow"])
     if not isinstance(bar["look"], str):
         raise ConfigError(t("config.bar_look"))
     if bar["look"] not in ("swayshell", "catppuccin"):

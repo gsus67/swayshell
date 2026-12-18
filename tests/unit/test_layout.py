@@ -467,6 +467,7 @@ import QtQuick
 import Quickshell
 import qs.core as Core
 import "core/DragModel.js" as DragModel
+import "core/Resolved.js" as Resolved
 ShellRoot {
     id: root
     property var runtime: ({modules: {clock: {id: "clock"}, workspaces: {id: "workspaces"}, extra: {id: "extra"}}})

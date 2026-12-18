@@ -19,6 +19,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   la cabecera (o Intro y Espacio) pliega o despliega el grupo, y cada grupo
   tiene un botón para borrarlo entero. Las ventanas emergentes no cambian.
 
+
+- **Desbordamiento de la barra**: cualquier módulo puede moverse a la flecha de
+  la bandeja y volver a su sitio, desde el editor de la barra o con
+  `swayshellctl overflow add|remove|list` (se guarda en `bar.overflow`). Dentro
+  del panel conserva icono, estado, clic y panel propio, y se recorre con el
+  teclado. El cheurón aparece con iconos de bandeja o con módulos guardados y
+  pasa al final de los módulos, justo antes de los ajustes rápidos, en las
+  disposiciones Eleven y CrystalShell y entre los módulos sin posición.
 - Con el tema `crystalshell`, los iconos del Dock **se amplían al pasar el
   puntero**: de 32 a 44 px el que está debajo y menos los vecinos. Las casillas
   y la ventana no cambian de tamaño. Los demás temas no cambian y se desactiva

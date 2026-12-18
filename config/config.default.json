@@ -15,6 +15,7 @@
     "style": "plano",
     "background": {"mode": "solid", "color": "auto"},
     "groups": [],
+    "overflow": [],
     "iconSet": "auto",
     "panelOpacity": 1.0,
     "panelMode": "dark",

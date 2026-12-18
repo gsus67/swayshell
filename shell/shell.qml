@@ -18,6 +18,7 @@ ShellRoot {
         layout: Resolved.emptyLayout(),
         modules: {}
     })
+    readonly property var overflowEntries: Resolved.overflowEntries(root.runtime)
     property string loadedRevision: ""
     property string startMenuPosition: "button"
     property var dock: ({enabled: false, position: "bottom", autohide: false})
@@ -38,6 +39,7 @@ ShellRoot {
                                       openModule: (moduleId, output) => root.openModule(moduleId, output),
                                       openTaskManager: () => root.openTaskManager(),
                                       startMenuEnabled: root.runtime.modules.startmenu !== undefined,
+                                      overflow: root.overflowEntries,
                                       openStartPage: (page, output) => root.openStartPage(page, output)})
     signal panelRequested(string moduleId, string output)
 
@@ -589,8 +591,9 @@ ShellRoot {
         required property var output
         required property var barWindow
         readonly property var entries: {
-            const groups = Theme.flatBar && islands.length
-                ? [islands.reduce((all, group) => all.concat(group), [])] : islands;
+            const shown = Resolved.barIslands(islands, Resolved.overflowIds(root.runtime));
+            const groups = Theme.flatBar && shown.length
+                ? [shown.reduce((all, group) => all.concat(group), [])] : shown;
             return groups.map(group => group.map(id => root.runtime.modules[id]));
         }
         readonly property bool vertical: barWindow.vertical
@@ -786,7 +789,8 @@ ShellRoot {
                             moduleId: module.entry.id
                         }
 
-                        onPanelRequested: {
+                        // Opens the panel of an entry under this module: its own, or one kept behind it.
+                        function present(target: var): void {
                             // A drag (or the click that ends one) must not open the panel.
                             if (module.suppressClick)
                                 return;
@@ -797,16 +801,26 @@ ShellRoot {
                             const extent = bar.vertical ? module.screen.width : module.screen.height;
                             const inset = thickness + bar.outerMargin + Theme.panelGap;
                             const trailing = bar.position === "right" || bar.position === "bottom";
-                            panelHost.toggle(module.entry, module.screen, along,
+                            panelHost.toggle(target, module.screen, along,
                                              trailing ? extent - inset : inset, bar.position);
                         }
+
+                        onPanelRequested: module.present(module.entry)
 
                         Connections {
                             target: root
 
                             function onPanelRequested(moduleId, output) {
-                                if (module.entry.id === moduleId && module.screen.name === output)
+                                if (module.screen.name !== output)
+                                    return;
+                                if (module.entry.id === moduleId) {
                                     module.openPanel();
+                                } else if (module.entry.id === "tray" && module.visible
+                                        && Resolved.overflowIds(root.runtime).includes(moduleId)) {
+                                    const hidden = root.runtime.modules[moduleId];
+                                    if (hidden.panel !== "")
+                                        module.present(hidden);
+                                }
                             }
                         }
                     }

@@ -93,6 +93,11 @@ def _resolve(config, modules, errors, theme, installed, lang):
     }, ordered_report
 
 
+def unlisted_order(module_id):
+    """Sort key of unlisted modules: the tray chevron closes them, with only quick settings after it."""
+    return {"tray": 1, "quicksettings": 2}.get(module_id, 0), module_id
+
+
 def module_layout(config, modules, errors=None, *, edit_groups=False):
     """Resolve positions for known modules, including disabled and configured broken ones.
 
@@ -118,9 +123,10 @@ def module_layout(config, modules, errors=None, *, edit_groups=False):
     # A broken manifest cannot provide a default section. Keep its explicit slot
     # or use the same right-section fallback as the move command.
     modules = {**modules, **{key: {"defaultSection": "right"} for key in broken}}
+    unlisted = sorted(modules, key=unlisted_order)
     for section in SECTIONS:
         index = sum(1 for where, _ in base.values() if where == section)
-        for module_id in sorted(modules):
+        for module_id in unlisted:
             if module_id not in base and modules[module_id]["defaultSection"] == section:
                 base[module_id] = (section, index)
                 index += 1

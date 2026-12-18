@@ -834,8 +834,9 @@ estado de red, volumen y batería; ver
 Actívala con `swayshellctl enable tray`; también la activa la
 [Disposición Eleven](TEMAS.md#disposición-eleven). La barra muestra un cheurón
 **Mostrar iconos ocultos** solo cuando alguna aplicación publica un icono en la
-bandeja (protocolo StatusNotifierItem), y lo marca en color de aviso si una pide
-atención. El cheurón abre una rejilla con los iconos.
+bandeja (protocolo StatusNotifierItem) o hay módulos guardados en la flecha, y
+lo marca en color de aviso si una aplicación pide atención. El cheurón abre una
+rejilla con los iconos y, debajo, esos módulos.
 
 - **Clic izquierdo** activa la aplicación y cierra el panel. Si el icono solo
   ofrece menú, lo abre.
@@ -851,6 +852,30 @@ Límites: la rueda sobre un icono no hace nada, los iconos no se pueden fijar en
 la barra y el clic derecho no tiene efecto en las aplicaciones que no publican
 su menú por `dbusmenu`. Mientras el módulo está desactivado, swayshell no
 registra la bandeja.
+
+#### Módulos en la flecha
+
+Cualquier módulo de la barra (salvo la propia bandeja) puede guardarse en la
+flecha cuando la barra se queda corta, y volver a su sitio al sacarlo:
+
+```sh
+swayshellctl overflow add cpu     # activa tray si estaba desactivado
+swayshellctl overflow remove cpu  # vuelve a su posición en la barra
+swayshellctl overflow list
+```
+
+También desde el editor de la barra del menú Inicio: elige un módulo y pulsa
+**Mover a la flecha** o **Sacar de la flecha**; su ficha indica que está en la
+flecha.
+
+Dentro del panel el módulo conserva su icono, su estado y su clic; si tiene
+panel propio, se abre bajo el cheurón, igual que con un atajo que abra ese
+módulo. **Tab** y las **flechas** siguen desde los iconos hasta los módulos, e
+**Intro** los acciona. La lista se guarda en `bar.overflow` de `config.json`, y
+cada módulo mantiene su posición en `layout`. Si desactivas `tray`, los módulos
+guardados vuelven a verse en la barra sin borrar la lista. Los que no tienen
+posición explícita quedan antes del cheurón, que cierra su sección seguido solo
+de los ajustes rápidos.
 
 ### Acerca de y atajos (opcional, `about`)
 

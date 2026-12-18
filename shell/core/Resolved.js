@@ -288,6 +288,27 @@ function language(value) {
     return ["es", "en"].includes(value) ? value : "es";
 }
 
+function overflowList(value) {
+    return Array.isArray(value) ? value.filter((id, index) => typeof id === "string"
+        && /^[a-z][a-z0-9-]{0,63}$/.test(id) && id !== "tray" && value.indexOf(id) === index) : [];
+}
+
+// Modules shown behind the tray chevron. Without the chevron they stay on the bar.
+function overflowIds(runtime) {
+    if (!own(runtime.modules, "tray"))
+        return [];
+    return (runtime.bar.overflow ?? []).filter(id => id !== "tray" && own(runtime.modules, id));
+}
+
+function overflowEntries(runtime) {
+    return overflowIds(runtime).map(id => runtime.modules[id]);
+}
+
+// The bar islands without the hidden modules; an island left empty disappears.
+function barIslands(islands, hidden) {
+    return islands.map(group => group.filter(id => !hidden.includes(id))).filter(group => group.length);
+}
+
 function sanitize(candidate, warn = () => {}, namedAccents = {}) {
     if (!object(candidate) || candidate.version !== 1 || !object(candidate.bar)
         || !object(candidate.layout) || !object(candidate.modules) || !object(candidate.theme)
@@ -403,6 +424,7 @@ function sanitize(candidate, warn = () => {}, namedAccents = {}) {
             look: look === "catppuccin" ? look : "swayshell", style: style, iconSet: iconSet,
             background: validBackground ? background : undefined,
             groups: bar.groups,
+            overflow: own(bar, "overflow") ? overflowList(bar.overflow) : undefined,
             iconFont: iconFont,
             panelMode: modeValid ? panelMode : "dark",
             accent: accentValid ? accent : "auto",
@@ -435,5 +457,5 @@ function layoutState(candidate) {
     return {lang: candidate.lang, layout: candidate.layout, modules: candidate.modules,
         bar: {position: bar.position, height: bar.height, margin: bar.margin,
               taskbarGrouping: bar.taskbarGrouping === "independent" ? "independent" : "combined",
-              dragReorder: bar.dragReorder, look: bar.look, style: bar.style}};
+              dragReorder: bar.dragReorder, look: bar.look, style: bar.style, overflow: bar.overflow}};
 }

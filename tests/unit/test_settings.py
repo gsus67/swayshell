@@ -143,7 +143,7 @@ class SettingsTests(unittest.TestCase):
         after = self.bar_layout()
         self.assertEqual(after, self.islands(
             left="cpu memory gpu temperature workspaces systemmenu", center="startmenu tasks",
-            right="tray vpn bluetooth nightlight display brightness audio network battery quicksettings clock power"))
+            right="vpn bluetooth nightlight display brightness audio network battery tray quicksettings clock power"))
 
         def members(layout):
             return sorted(key for islands in layout.values() for island in islands for key in island)
@@ -258,6 +258,19 @@ class SettingsTests(unittest.TestCase):
                 self.assertNotEqual(self.eleven("undo"), 0)
                 self.assertTrue(self.err.getvalue())
                 self.assertEqual((config.read_bytes(), state.read_bytes()), originals)
+
+    def test_reapplying_over_an_older_arrangement_keeps_the_original_copy(self):
+        copy = self.root / "state/swayshell/eleven-layout.json"
+        config = self.root / "config/swayshell/config.json"
+        self.write_config({"version": 1})
+        self.assertEqual(self.eleven("apply"), 0, self.err.getvalue())
+        original = copy.read_bytes()
+        # An earlier version left the bar arranged differently, so applying changes it again.
+        older = json.loads(config.read_text(encoding="utf-8"))
+        older["bar"]["position"] = "top"
+        self.write_config(older)
+        self.assertEqual(self.eleven("apply"), 0, self.err.getvalue())
+        self.assertEqual(copy.read_bytes(), original)
 
     def test_eleven_layout_keeps_the_right_copy_when_publishing_fails(self):
         copy = self.root / "state/swayshell/eleven-layout.json"
@@ -440,8 +453,8 @@ class SettingsTests(unittest.TestCase):
         after = self.bar_layout()
         self.assertEqual(after, self.islands(
             left="startmenu systemmenu power workspaces tasks",
-            right="cpu memory gpu temperature tray nightlight vpn bluetooth display brightness "
-                  "audio battery network quicksettings clock"))
+            right="cpu memory gpu temperature nightlight vpn bluetooth display brightness "
+                  "audio battery network tray quicksettings clock"))
 
         def members(layout):
             return sorted(key for islands in layout.values() for island in islands for key in island)

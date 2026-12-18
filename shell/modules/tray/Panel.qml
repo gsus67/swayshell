@@ -4,7 +4,7 @@ import QtQuick.Controls.Basic
 import qs.core
 import qs.ui
 
-// Grid of tray icons; an open menu replaces the grid inside the same panel.
+// Grid of tray icons and the modules moved off the bar; an open menu replaces both inside the same panel.
 Item {
     id: panel
 
@@ -14,11 +14,17 @@ Item {
 
     readonly property var tray: services.tray ?? null
     readonly property var items: tray?.items ?? []
+    // Bar modules kept behind the chevron; their widgets and clicks are the bar's own.
+    readonly property var overflow: services.overflow ?? []
+    // A module may have nothing to show here, such as the battery on a desktop.
+    readonly property bool modulesShown: Array.from(moduleFlow.children).some(child => child.wanted === true)
     readonly property int depth: tray?.depth ?? 0
     readonly property bool menuOpen: depth > 0
     readonly property int columns: 5
     // Cell that had the keyboard focus or opened a menu last.
     property int lastCell: 0
+    // Set while the panel is being destroyed: deferred calls must not touch it then.
+    property bool closing: false
 
     implicitWidth: 18 * Theme.bodyFontSize + 2 * Theme.spacing
     implicitHeight: Math.min(Theme.quickSettingsMaxHeight, contents.implicitHeight + 2 * Theme.spacing)
@@ -26,7 +32,10 @@ Item {
     // Switching views and rebuilding the grid destroy or hide the focused control.
     onDepthChanged: Qt.callLater(panel.restoreFocus)
     onItemsChanged: Qt.callLater(panel.restoreFocus)
-    Component.onDestruction: panel.tray?.closeMenu()
+    Component.onDestruction: {
+        panel.closing = true;
+        panel.tray?.closeMenu();
+    }
 
     readonly property Item focusedItem: panel.Window.activeFocusItem
     onFocusedItemChanged: {
@@ -45,12 +54,79 @@ Item {
         if (event.key === Qt.Key_Backspace && panel.menuOpen) {
             panel.tray.back();
             event.accepted = true;
+        } else if (!panel.menuOpen) {
+            panel.moveFocus(event);
         }
+    }
+    // The bar button handles Return and Space only.
+    Keys.onEnterPressed: {
+        const stop = panel.moduleStops().find(item => item.activeFocus);
+        if (stop && typeof stop.clicked === "function")
+            stop.clicked();
     }
 
     function restoreFocus(): void {
-        const target = panel.menuOpen ? backRow : cells.itemAt(Math.min(panel.lastCell, cells.count - 1));
+        // A deferred call can arrive while the panel is being destroyed, with its functions already gone.
+        if (panel.closing)
+            return;
+        // A module keeps the keyboard when the applications change their icons.
+        if (!panel.menuOpen && panel.moduleStops().some(stop => stop.activeFocus))
+            return;
+        const target = panel.menuOpen ? backRow
+            : cells.itemAt(Math.min(panel.lastCell, cells.count - 1)) ?? panel.moduleStops()[0];
         target?.forceActiveFocus(Qt.TabFocusReason);
+    }
+
+    // Focusable controls of the modules, in visual order; one widget may hold several.
+    function moduleStops(): var {
+        const found = [];
+        const walk = item => {
+            for (const child of item.children) {
+                if (!child.visible)
+                    continue;
+                if (child.activeFocusOnTab)
+                    found.push(child);
+                else
+                    walk(child);
+            }
+        };
+        walk(moduleFlow);
+        return found;
+    }
+
+    // Module widgets load after the panel opens: without tray icons the first one takes the keyboard.
+    function focusFirstModule(): void {
+        if (panel.closing || panel.menuOpen || panel.items.length > 0)
+            return;
+        const stops = panel.moduleStops();
+        if (stops.length && !stops.some(stop => stop.activeFocus))
+            stops[0].forceActiveFocus(Qt.TabFocusReason);
+    }
+
+    // Arrows leaving the icon grid continue through the modules, and back.
+    function moveFocus(event: var): void {
+        const forward = event.key === Qt.Key_Right || event.key === Qt.Key_Down;
+        if (!forward && event.key !== Qt.Key_Left && event.key !== Qt.Key_Up)
+            return;
+        const icons = Array.from(grid.children).filter(child => child.activeFocusOnTab && child.visible);
+        const modules = panel.moduleStops();
+        const stops = icons.concat(modules);
+        const index = stops.findIndex(stop => stop.activeFocus);
+        if (index < 0 || !modules.length)
+            return;
+        // Down leaves the last icon row for the first module.
+        const target = event.key === Qt.Key_Down && index < icons.length ? icons.length
+            : index + (forward ? 1 : -1);
+        if (target < 0 || target >= stops.length)
+            return;
+        stops[target].forceActiveFocus(Qt.TabFocusReason);
+        event.accepted = true;
+    }
+
+    // Opening it replaces this panel, so the shell does it under the chevron.
+    function openOverflow(moduleId: string): void {
+        if (panel.services.openModule)
+            panel.services.openModule(moduleId, panel.screen.name);
     }
 
     function reveal(item: var): void {
@@ -93,11 +169,12 @@ Item {
             id: contents
 
             width: parent.width - scrollBar.gutterWidth
+            spacing: Theme.spacing / 2
 
             Text {
                 objectName: "trayEmpty"
                 width: parent.width
-                visible: !panel.menuOpen && panel.items.length === 0
+                visible: !panel.menuOpen && panel.items.length === 0 && !panel.modulesShown
                 text: I18n.t("tray.empty")
                 textFormat: Text.PlainText
                 wrapMode: Text.WordWrap
@@ -181,6 +258,42 @@ Item {
                             visible: titleHover.hovered
                             description: cell.modelData?.hasMenu
                                 ? cell.description + "\n" + I18n.t("tray.menu_hint") : cell.description
+                        }
+                    }
+                }
+            }
+
+            // Painted like a bar island, so the bar inks keep their contrast.
+            Rectangle {
+                objectName: "trayOverflow"
+                width: parent.width
+                // Collapsed rather than hidden: a module under a hidden parent could not become available.
+                height: panel.modulesShown ? moduleFlow.implicitHeight + 2 * Theme.barPadding : 0
+                opacity: panel.modulesShown ? 1 : 0
+                visible: !panel.menuOpen && panel.overflow.length > 0
+                radius: Theme.barRadius
+                color: Theme.barBackground
+
+                Flow {
+                    id: moduleFlow
+                    x: Theme.barPadding
+                    y: Theme.barPadding
+                    width: parent.width - 2 * x
+                    spacing: Theme.barControlSpacing
+
+                    Repeater {
+                        model: panel.overflow
+
+                        ModuleHost {
+                            id: host
+                            required property var modelData
+                            objectName: "trayModule-" + modelData.id
+                            entry: modelData
+                            screen: panel.screen
+                            services: panel.services
+                            width: Math.min(implicitWidth, moduleFlow.width)
+                            onWantedChanged: Qt.callLater(panel.focusFirstModule)
+                            onPanelRequested: panel.openOverflow(host.entry.id)
                         }
                     }
                 }
