@@ -339,6 +339,8 @@ ShellRoot {
         id: panelHost
         property int closeCalls: 0
         function close() { closeCalls++; }
+        // A layout change unloads the panel without its exit animation.
+        function unload() { closeCalls++; }
     }
 ''' + startup + loader + probe.replace("REPLACE_RUNTIME", json.dumps([
                 [sys.executable, "-c", "import os, sys; os.replace(sys.argv[1], sys.argv[2])",

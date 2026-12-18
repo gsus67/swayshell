@@ -289,7 +289,8 @@ ShellRoot {
                     if (keepSettingsPanel)
                         panelHost.updateEntry(nextEntry);
                     else if (!keepEditor)
-                        panelHost.close();
+                        // No exit animation: the new layout may drop the services it uses.
+                        panelHost.unload();
                     root.runtime = nextLayout;
                 }
                 root.loadedRevision = candidate.revision;

@@ -14,9 +14,13 @@ Scope {
     property real edge: 0
     property string position: "top"
     property string startMenuPosition: "button"
+    // A closed panel that is still animating out: no entry, but drawn until it is gone.
+    property bool closing: false
+    // Id of the loaded panel. It outlives entry, so a leaving panel does not move.
+    property string shownId: ""
     // The search palette is always centred, wherever the Start menu opens.
-    readonly property bool centered: entry?.id === "task-view"
-        || (entry?.id === "startmenu" && (startMenuPosition === "center" || panelItem?.palette === true))
+    readonly property bool centered: shownId === "task-view"
+        || (shownId === "startmenu" && (startMenuPosition === "center" || panelItem?.palette === true))
     readonly property bool isOpen: entry !== null && panelItem !== null
     readonly property Item panelItem: content.item as Item
     readonly property bool externalDialogOpen: panelItem?.wallpaperDialogOpen === true
@@ -26,24 +30,56 @@ Scope {
         if (module.external === true && module.trusted !== true)
             return;
         const wasOpen = entry !== null && entry.id === module.id && targetScreen === screen;
-        close();
-        if (wasOpen)
+        if (wasOpen) {
+            close();
             return;
+        }
+        // Reopening the panel that is leaving turns it around: the window stays
+        // mapped and the fade resumes. The content is loaded anew, as always.
+        const returning = closing && shownId === module.id && targetScreen === screen;
+        const from = returning ? entrance.progress : 0;
+        if (returning)
+            content.active = false;
+        else
+            unload();
 
         targetScreen = screen;
         host.along = along;
         host.edge = edge;
         host.position = position;
+        shownId = module.id;
         entry = module;
         content.setSource(module.panel, {settings: module.settings, screen: screen, services: host.services});
         content.active = true;
-        if (content.status === Loader.Error || (content.status === Loader.Ready && host.panelItem === null))
-            close();
+        if (content.status === Loader.Error || (content.status === Loader.Ready && host.panelItem === null)) {
+            unload();
+        } else if (returning) {
+            closing = false;
+            entrance.resume(from);
+        }
     }
 
+    // Closes for the shell at once. On Eleven and CrystalShell the panel is
+    // unloaded after its exit animation.
     function close(): void {
+        if (closing)
+            return;
+        if (!isOpen || !Theme.entryAnimation || !backdrop.visible) {
+            unload();
+            return;
+        }
+        // Set before entry is cleared, so the window never unmaps in between.
+        closing = true;
+        entry = null;
+        dismiss.focus = true;
+        entrance.leave();
+    }
+
+    // Without animation: for another panel or a new layout taking over.
+    function unload(): void {
         entry = null;
         content.active = false;
+        closing = false;
         dismiss.focus = true;
     }
 
@@ -76,15 +112,19 @@ Scope {
         id: backdrop
 
         screen: host.targetScreen
-        visible: host.isOpen && !host.externalDialogOpen
+        readonly property Region passThrough: Region {}
+
+        visible: host.isOpen && !host.externalDialogOpen || host.closing
         anchors { top: true; bottom: true; left: true; right: true }
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.layer: WlrLayer.Overlay
         // Exclusive is required for text input in the validated Sway VM setup.
         // Keep it until panels can explicitly declare that they need no text input.
-        WlrLayershell.keyboardFocus: visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+        WlrLayershell.keyboardFocus: visible && !host.closing ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
         surfaceFormat.opaque: false
         color: Theme.clear
+        // A leaving panel takes no input: clicks reach what is underneath.
+        mask: host.closing ? passThrough : null
 
         onVisibleChanged: {
             if (!visible && host.entry !== null && !host.externalDialogOpen)
@@ -96,6 +136,7 @@ Scope {
 
             anchors.fill: parent
             focus: true
+            Keys.enabled: !host.closing
             Keys.forwardTo: host.panelItem ? [host.panelItem] : []
             Keys.onEscapePressed: host.close()
             onPressed: host.close()
@@ -135,6 +176,10 @@ Scope {
             transform: EntryMotion {
                 id: entrance
                 edge: host.position
+                onLeft: {
+                    if (host.closing)
+                        host.unload();
+                }
             }
 
             Rectangle {
@@ -153,7 +198,7 @@ Scope {
                 id: content
                 readonly property bool insetPanelControls: [
                     "gpu", "cpu", "memory", "battery", "bluetooth", "network", "audio", "brightness", "display"
-                ].includes(host.entry?.id)
+                ].includes(host.shownId)
 
                 anchors.fill: parent
                 anchors.margins: Math.min(panel.contentInset, panel.width / 2, panel.height / 2)
