@@ -362,7 +362,7 @@ swayshellctl eleven-layout undo
   |---|---|
   | Izquierda | `cpu`, `memory`, `gpu`, `temperature`, `workspaces` |
   | Centro | `startmenu`, `tasks` |
-  | Derecha | `tray`, `vpn`, `bluetooth`, `nightlight`, `display`, `brightness`, `audio`, `network`, `battery`, `quicksettings`, `clock`, `power` |
+  | Derecha | `vpn`, `bluetooth`, `nightlight`, `display`, `brightness`, `audio`, `network`, `battery`, `tray`, `quicksettings`, `clock`, `power` |
 
 - los módulos que no salen en la tabla (los instalados por ti) a la izquierda,
   después de los anteriores, conservando su orden y los grupos entre ellos. Las
@@ -456,8 +456,9 @@ activos: si prefieres un solo botón, desactívalos con
 ### Iconos ocultos
 
 Con el módulo `tray` activo, el cheurón junto a Ajustes rápidos aparece cuando
-hay iconos de bandeja y abre un panel centrado como los demás de Eleven, con la
-rejilla de iconos y sus menús. Los clics, el teclado y los límites están en
+hay iconos de bandeja o [módulos en la flecha](MODULOS.md#módulos-en-la-flecha)
+y abre un panel centrado como los demás de Eleven, con la rejilla de iconos, sus
+menús y esos módulos. Los clics, el teclado y los límites están en
 [Bandeja del sistema](MODULOS.md#bandeja-del-sistema-opcional-tray).
 
 ### Centro de notificaciones
@@ -593,7 +594,7 @@ swayshellctl crystal-layout undo
   | Sección | Orden |
   |---|---|
   | Izquierda | `startmenu`, `systemmenu`, `power`, `workspaces`, `tasks` |
-  | Derecha | `cpu`, `memory`, `gpu`, `temperature`, `tray`, `nightlight`, `vpn`, `bluetooth`, `display`, `brightness`, `audio`, `battery`, `network`, `quicksettings`, `clock` |
+  | Derecha | `cpu`, `memory`, `gpu`, `temperature`, `nightlight`, `vpn`, `bluetooth`, `display`, `brightness`, `audio`, `battery`, `network`, `tray`, `quicksettings`, `clock` |
 
 - los módulos que no salen en la tabla (los instalados por ti) a la derecha,
   antes de los anteriores, conservando su orden y los grupos entre ellos. El

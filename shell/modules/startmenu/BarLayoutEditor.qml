@@ -19,6 +19,9 @@ FocusScope {
         "center-left": "bar_layout.center-left", "center-right": "bar_layout.center-right"
     })
     readonly property var moduleEntries: snapshot.data?.modules ?? []
+    // Modules kept behind the tray chevron; they keep their place in the layout.
+    // With the tray off there is no chevron and they stay on the bar.
+    readonly property var overflow: modules.tray?.enabled ? snapshot.data?.bar?.overflow ?? [] : []
     readonly property var modules: {
         const entries = Object.create(null);
         for (const module of moduleEntries)
@@ -80,6 +83,15 @@ FocusScope {
         writer.saveBarLayout(barLayout, next);
     }
 
+    function saveOverflow(moduleId: string, hidden: bool): void {
+        if (!ready)
+            return;
+        pending = {overflow: true};
+        error = "";
+        selectedModule = "";
+        writer.saveOverflow(moduleId, hidden);
+    }
+
     function options(): var {
         if (!barLayout)
             return [];
@@ -122,6 +134,12 @@ FocusScope {
                         run: () => save(BarLayout.relocate(barLayout, moduleId, section, group, true))});
             });
         }
+        if (moduleId !== "tray") {
+            const hidden = overflow.includes(moduleId);
+            choices.push({label: I18n.t(hidden ? "bar_layout.from_overflow" : "bar_layout.to_overflow"),
+                icon: Icons.glyph(hidden ? "chevron-up" : "chevron-down"),
+                run: () => saveOverflow(moduleId, !hidden)});
+        }
         return choices;
     }
 
@@ -130,11 +148,12 @@ FocusScope {
         function onFinished(success: bool): void {
             if (!editor.pending)
                 return;
-            if (success) {
+            if (!success) {
+                editor.error = editor.pending.overflow ? "bar_layout.overflow_save_failed"
+                    : "bar_layout.save_failed";
+            } else if (!editor.pending.overflow) {
                 editor.initialLayout = editor.pending.initialLayout;
                 editor.lastSaved = editor.pending.layout;
-            } else {
-                editor.error = "bar_layout.save_failed";
             }
             editor.pending = null;
         }
@@ -293,7 +312,10 @@ FocusScope {
                                                             required property string modelData
                                                             objectName: "barChip-" + modelData
                                                             icon: Icons.moduleGlyph(modelData)
-                                                            label: Theme.plainText(editor.moduleName(modelData), 20)
+                                                            label: editor.overflow.includes(modelData)
+                                                                ? I18n.t("bar_layout.in_overflow",
+                                                                    {module: Theme.plainText(editor.moduleName(modelData), 20)})
+                                                                : Theme.plainText(editor.moduleName(modelData), 20)
                                                             description: I18n.t("bar_layout.options", {module: editor.moduleName(modelData)})
                                                             color: hovered || activeFocus ? Theme.accentGlass : Theme.panelBackground
                                                             opacity: editor.modules?.[modelData]?.status === "active" ? 1
