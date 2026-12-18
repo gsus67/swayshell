@@ -1143,6 +1143,7 @@ def parse_args():
     commands.add_parser("task-manager", help=t("cli.task_manager_help"))
     commands.add_parser("startmenu", help=t("cli.startmenu_help"))
     commands.add_parser("task-view", help=t("cli.task_view_help"))
+    commands.add_parser("search", help=t("cli.search_help"))
     commands.add_parser("exe-saves-startup")
     commands.add_parser("lock", help=t("cli.lock_help"))
     commands.add_parser("screen-off", help=t("cli.screen_off_help"))
@@ -1200,6 +1201,7 @@ def execute(args, config_dir):
     launch_actions = {
         "files": ("open", "thispc"),
         "startmenu": ("toggleStartMenu",),
+        "search": ("toggleSearch",),
         "task-manager": ("open", "task-manager"),
     }
     if args.action == "first-steps":

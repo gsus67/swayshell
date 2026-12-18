@@ -636,6 +636,18 @@ class InstallTests(unittest.TestCase):
                 self.assertNotIn(forward, installed)
                 self.assertIn(backward, installed)
 
+    def test_autostart_adds_the_search_palette_only_on_a_free_combination(self):
+        generated = b"bindsym Mod4+p exec --no-startup-id ~/.local/bin/swayshellctl search"
+        self.sway_config.parent.mkdir(parents=True, exist_ok=True)
+        self.sway_config.write_bytes(b"# mine\n")
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.sway_config.read_bytes().splitlines().count(generated), 1)
+        self.sway_config.write_bytes(b"set $mod Mod4\nbindsym $mod+p exec my-launcher\n")
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(generated, self.sway_config.read_bytes())
+
     def test_autostart_preserves_the_users_task_manager_combination(self):
         generated = b"bindsym Control+Shift+Escape exec --no-startup-id ~/.local/bin/swayshellctl task-manager"
         shortcut_file = self.sway_config.parent / "shortcuts"

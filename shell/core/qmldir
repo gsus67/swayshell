@@ -4,6 +4,7 @@ NotificationPopups 1.0 NotificationPopups.qml
 singleton Icons 1.0 Icons.qml
 singleton I18n 1.0 I18n.qml
 singleton Theme 1.0 Theme.qml
+singleton Clipboard 1.0 Clipboard.qml
 singleton PackagedIcons 1.0 PackagedIcons.qml
 BarModule 1.0 BarModule.qml
 Command 1.0 Command.qml

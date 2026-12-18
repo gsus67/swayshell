@@ -15,6 +15,23 @@ bindsym --release Super_L exec --no-startup-id ~/.local/bin/swayshellctl startme
 bindsym --release Super_R exec --no-startup-id ~/.local/bin/swayshellctl startmenu
 ```
 
+## Paleta de búsqueda (crystalshell)
+
+Con el tema `crystalshell`, **Super+P** o `swayshellctl search` abre una paleta
+centrada en la pantalla. Usa la misma búsqueda que el menú (aplicaciones y
+ajustes) y resuelve cálculos sencillos: `+ - * / ^`, paréntesis y decimales con
+punto o coma. Intro lanza la fila seleccionada o copia el resultado al
+portapapeles; Esc la cierra. Sin texto muestra las aplicaciones ancladas y
+recientes. Los submenús se abren dentro de la paleta y se vuelve con Retroceso.
+Con otros temas la orden no hace nada.
+
+Necesita el menú de inicio activado. El instalador añade el atajo solo si
+Super+P está libre. En una configuración propia:
+
+```sway
+bindsym Mod4+p exec --no-startup-id ~/.local/bin/swayshellctl search
+```
+
 El tamaño se calcula con todas las filas del menú raíz y el buscador.
 Las páginas cortas dejan espacio vacío abajo. En las listas largas puedes
 desplazarte con la rueda o las flechas sin cambiar el tamaño del menú. La fila

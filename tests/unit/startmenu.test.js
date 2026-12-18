@@ -23,6 +23,17 @@ assert.deepEqual(ids(Search.search(index, "root", "sway-system.desktop")), ["swa
 assert.deepEqual(ids(Search.search(index, "root", "PROCESOS sístema")), ["sway-system.desktop"]);
 assert.deepEqual(Search.search(index, "root", "  "), []);
 
+// Simple calculations of the search palette: no eval, and only real operations answer.
+const results = [["2+2", "4"], [" 2 + 3 * 4 ", "14"], ["(2+3)*4", "20"], ["-3+10/4", "-0.5"], ["2^3^2", "512"],
+    ["-2^2", "-4"], ["0.1+0.2", "0.3"], ["10/4", "2.5"], ["1,5+1", "2,5"], ["6×7", "42"], ["9÷3=", "3"],
+    ["2+2 =", "4"], ["0*-1", "0"], ["1234567890123+1", "1234567890124"],
+    ["9007199254740990+1", "9007199254740991"], ["1234567890123+0.5", "1234567890123.5"]];
+for (const [text, result] of results)
+    assert.equal(Search.calculate(text), result, text);
+for (const text of ["", "5", "-5", "(5)", "2+", "1/0", "sistema", "7-zip", "2 3+1", "1..2+1", "2+2;x",
+        "constructor", "9^9999", "(".repeat(500) + "1+1" + ")".repeat(500)])
+    assert.equal(Search.calculate(text), null, text);
+
 const ready = {loading: false, launching: false, foot: true, terminal: true};
 assert.equal(Requirements.actionReason("ssh-server", ready), "");
 assert.equal(Requirements.actionReason("localsend", ready), "");

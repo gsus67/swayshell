@@ -19,6 +19,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `swayshellctl task-view` o **Super+Tab**, si la combinación está libre. El
   atajo se añade al instalar o actualizar; los demás temas no cambian.
 
+- Con el tema `crystalshell`, **Super+P** (o `swayshellctl search`) abre una
+  **paleta de búsqueda centrada**: aplicaciones, ajustes del menú y cálculos
+  sencillos. Intro lanza o copia el resultado y Esc la cierra. Con otros temas
+  el atajo no hace nada; el instalador no lo añade si Super+P ya está en uso.
+
 - Corregida la prueba del anfitrión de paneles, que fallaba con
   `entrance is not defined` porque su doble de `PanelWindow` no incluía la
   animación de entrada. El shell no cambia.
