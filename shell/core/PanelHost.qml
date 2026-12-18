@@ -21,6 +21,9 @@ Scope {
     // The search palette is always centred, wherever the Start menu opens.
     readonly property bool centered: shownId === "task-view"
         || (shownId === "startmenu" && (startMenuPosition === "center" || panelItem?.palette === true))
+    // Eleven's Start menu opens in the bottom-left corner like Windows, wherever its button sits on the bar.
+    readonly property bool pinnedStart: Theme.eleven && shownId === "startmenu" && !centered
+        && startMenuPosition === "button"
     readonly property bool isOpen: entry !== null && panelItem !== null
     readonly property Item panelItem: content.item as Item
     readonly property bool externalDialogOpen: panelItem?.wallpaperDialogOpen === true
@@ -162,7 +165,8 @@ Scope {
                 return Math.max(half + margin, Math.min(host.along, extent - half - margin));
             }
             readonly property var geometry: BarGeometry.panelRect(host.position, along, host.edge,
-                Qt.size(backdrop.width, backdrop.height), Qt.size(implicitWidth, implicitHeight), host.centered)
+                Qt.size(backdrop.width, backdrop.height), Qt.size(implicitWidth, implicitHeight), host.centered,
+                host.pinnedStart ? Theme.panelGap : undefined)
             visible: host.panelItem !== null
             x: geometry.x
             y: geometry.y

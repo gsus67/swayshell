@@ -175,7 +175,8 @@ ShellRoot {
                     self.assertEqual(report["bottom"], [276, 412, 248, 128])
                     self.assertEqual(report["left"], [60, 236, 248, 128])
                     self.assertEqual(report["right"], [492, 236, 248, 128])
-                    self.assertEqual(report["menu"], [276, 412, 248, 128])
+                    # The Start menu is pinned to the bottom-left corner, 12 px from the edge.
+                    self.assertEqual(report["menu"], [12, 412, 248, 128])
                     self.assertEqual(report["centered"], [276, 236, 248, 128])
                     self.assertEqual(report["look"]["radius"], 8)
                     self.assertGreater(report["look"]["shadows"], 0)
