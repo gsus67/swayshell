@@ -152,7 +152,8 @@ Scope {
             readonly property int contentInset: Theme.panelRadius > 0 ? Math.ceil(Theme.panelRadius / 2) : 0
             // Crystal's rounded corners would show the square blur surface; it is pulled inside them.
             readonly property int blurInset: Theme.crystal ? Math.ceil(Theme.panelRadius * 0.3) : 0
-            // Eleven centres along the bar. Crystal stays under the widget that opened the panel,
+            // Eleven centres along the bar, except its Start menu on a horizontal bar, which geometry
+            // pins to the left screen corner (pinnedStart). Crystal stays under the widget that opened the panel,
             // 8 px away from the screen edges, or centred when there is no room for that margin.
             readonly property real along: {
                 const side = BarGeometry.vertical(host.position);

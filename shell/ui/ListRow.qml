@@ -18,10 +18,13 @@ Item {
     property bool switchVisible: false
     property bool switchChecked: false
     property bool switchInteractive: false
-    // The whole row acts on Enter or a click, as a list entry does without a switch: it gets the same
-    // hover and keyboard-focus highlight.
+    // The whole row acts on Enter or a click, as a list entry does without a switch: it gets the hover
+    // highlight and hand cursor, and the keyboard-focus highlight.
     property bool actionable: false
-    readonly property bool highlighted: (switchInteractive || actionable) && (hover.hovered || activeFocus)
+    // The row keeps the keyboard-focus highlight and border while it cannot act for now: a focused row
+    // that does nothing on Enter still shows where the focus is, but gets no hover or hand cursor.
+    property bool focusHighlight: false
+    readonly property bool highlighted: (switchInteractive || actionable || focusHighlight) && (hover.hovered || activeFocus)
     signal switchRequested()
     property bool menuStyle: false
     property bool plainDetail: false
@@ -51,7 +54,7 @@ Item {
         z: -1
         radius: Theme.controlRadius
         color: row.cardRow || row.highlighted ? Theme.controlFill(row) : Theme.clear
-        border.width: row.cardRow || (row.actionable && row.highlighted && row.activeFocus) ? Theme.borderWidth : 0
+        border.width: row.cardRow || ((row.actionable || row.focusHighlight) && row.activeFocus) ? Theme.borderWidth : 0
         border.color: row.highlighted ? Theme.accent : Theme.muted
     }
     HoverHandler {

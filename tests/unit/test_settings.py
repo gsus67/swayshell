@@ -334,6 +334,68 @@ class SettingsTests(unittest.TestCase):
         modules = self.config()["modules"]
         self.assertEqual(modules["battery"], {"enabled": True})
         self.assertEqual(modules["brightness"], {"enabled": True})
+        self.assertIn("battery, brightness", self.err.getvalue())
+
+    def layout_with_stale_tiles_off(self, layout):
+        """Apply `layout` and leave its copy remembering battery and brightness on, with both off in the config.
+
+        Returns the paths of the copy, the config and the published state, to compare after a failure.
+        Starts from a clean state: a layout left applied by a previous subTest (Eleven stays on top of Crystal)
+        would make this apply refuse to run."""
+        shutil.rmtree(self.root / "state", ignore_errors=True)
+        original = {"version": 1, "modules": {key: {"enabled": True} for key in self.tiles_off}}
+        self.write_config(original)
+        self.assertEqual(self.run_cli(layout, "apply")[0], 0, self.err.getvalue())
+        copy = self.root / f"state/swayshell/{layout}.json"
+        self.stale_tile_switches(copy)
+        config = self.config()
+        config["modules"].update({"battery": {"enabled": False}, "brightness": {"enabled": False}})
+        self.write_config(config)
+        return copy, self.root / "config/swayshell/config.json", self.root / "state/swayshell/resolved.json"
+
+    def test_a_theme_change_reports_the_tiles_turned_back_on_once_it_is_published(self):
+        # Changing the theme undoes the other layout, whose copy the intermediate version left stale.
+        for layout, theme in (("crystal-layout", "eleven"), ("eleven-layout", "crystalshell")):
+            with self.subTest(layout=layout, theme=theme):
+                copy, _, _ = self.layout_with_stale_tiles_off(layout)
+                self.choose_theme(theme)
+                self.assertIn("battery, brightness", self.err.getvalue())
+                self.assertFalse(copy.exists())
+                modules = self.config()["modules"]
+                self.assertEqual(modules["battery"], {"enabled": True})
+                self.assertEqual(modules["brightness"], {"enabled": True})
+
+    def test_a_theme_change_that_fails_to_publish_does_not_report_turned_back_on_tiles(self):
+        def failing(*args, **kwargs):
+            raise ConfigError("publish failed")
+
+        for layout, theme in (("crystal-layout", "eleven"), ("eleven-layout", "crystalshell")):
+            with self.subTest(layout=layout, theme=theme):
+                copy, config, state = self.layout_with_stale_tiles_off(layout)
+                originals = [path.read_bytes() for path in (copy, config, state)]
+                # The tiles were already worked out and recorded when publishing stops: the message waits.
+                with patch.dict(GLOBALS, publish=failing):
+                    self.assertNotEqual(self.run_cli("appearance", "theme", theme)[0], 0)
+                self.assertIn("publish failed", self.err.getvalue())
+                self.assertNotIn("battery, brightness", self.err.getvalue())
+                self.assertEqual([path.read_bytes() for path in (copy, config, state)], originals)
+
+    def test_layout_tiles_reports_the_tiles_turned_back_on_only_when_it_is_published(self):
+        def failing(*args, **kwargs):
+            raise ConfigError("publish failed")
+
+        for layout in ("eleven-layout", "crystal-layout"):
+            with self.subTest(layout=layout):
+                copy, config, state = self.layout_with_stale_tiles_off(layout)
+                originals = [path.read_bytes() for path in (copy, config, state)]
+                with patch.dict(GLOBALS, publish=failing):
+                    self.assertNotEqual(self.run_cli(layout, "tiles")[0], 0)
+                self.assertNotIn("battery, brightness", self.err.getvalue())
+                self.assertEqual([path.read_bytes() for path in (copy, config, state)], originals)
+
+                self.assertEqual(self.run_cli(layout, "tiles")[0], 0, self.err.getvalue())
+                self.assertIn("battery, brightness", self.err.getvalue())
+                self.assertEqual(self.config()["modules"]["battery"], {"enabled": True})
 
     def test_eleven_layout_tiles_drops_switches_of_modules_that_are_no_longer_tiles(self):
         original = {"version": 1, "modules": {key: {"enabled": True} for key in self.tiles_off}}

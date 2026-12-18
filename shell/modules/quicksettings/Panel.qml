@@ -359,8 +359,10 @@ Item {
                                 // The row that has the focus keeps its highlight and its place in the Tab order
                                 // while the service is busy: only acting on it waits (connect()).
                                 activeFocusOnTab: joinable || activeFocus
-                                // Hover and keyboard focus highlight the row that Enter will join.
-                                actionable: joinable || activeFocus
+                                // Hover and the hand cursor only for a row that can act now (joinable); the
+                                // keyboard focus highlight stays on the focused row even when it cannot.
+                                actionable: joinable
+                                focusHighlight: true
                                 Accessible.role: Accessible.Button
                                 Accessible.name: label
                                 Accessible.onPressAction: connect()
@@ -450,8 +452,10 @@ Item {
                                 // The row that has the focus keeps its highlight and its place in the Tab order
                                 // while the service is busy: only acting on it waits (toggle()).
                                 activeFocusOnTab: joinable || activeFocus
-                                // Hover and keyboard focus highlight the row that Enter will toggle.
-                                actionable: joinable || activeFocus
+                                // Hover and the hand cursor only for a row that can act now (joinable); the
+                                // keyboard focus highlight stays on the focused row even when it cannot.
+                                actionable: joinable
+                                focusHighlight: true
                                 Accessible.role: Accessible.Button
                                 Accessible.name: label
                                 Accessible.onPressAction: toggle()

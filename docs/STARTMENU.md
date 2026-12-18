@@ -214,8 +214,10 @@ Eleven y la barra de tareas.
   usa la fuente del tema. La familia predeterminada es `JetBrainsMono Nerd Font`.
 - **Posición del menú de inicio** elige entre abrirlo junto al botón (valor
   predeterminado) o centrarlo en la pantalla desde la que se abre con el botón
-  o con la tecla Super. Con el estilo Eleven, la opción junto al botón deja el
-  menú centrado junto a la barra, no alineado con el botón.
+  o con la tecla Super. Con el estilo Eleven y la barra arriba o abajo, la opción
+  junto al botón ancla el menú a la esquina izquierda de la pantalla (abajo con la
+  barra abajo, arriba con la barra arriba), no alineado con el botón; con la barra
+  a un lado se centra en vertical junto a ella.
 - **Dock**: en **Barra**, **Activar dock** lo enciende o apaga, **Posición
   dock** elige el borde (arriba, derecha, abajo o izquierda) y **Ocultar dock
   automáticamente** lo esconde mientras no se usa. Se guardan en `dock.enabled`,

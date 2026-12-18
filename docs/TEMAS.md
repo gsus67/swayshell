@@ -438,8 +438,12 @@ Con Eleven (y con CrystalShell, ver su sección), el menú de Inicio y los panel
 - tienen un borde neutro de 1 px (sin el color de acento), sombra suave y las
   esquinas redondeadas del tema.
 
-El ajuste **Posición menú** se conserva: `button` deja Inicio junto a la barra,
-centrado como los paneles, y `center` lo pone en el centro de la pantalla.
+El ajuste **Posición menú** se conserva: `button` deja Inicio junto a la barra y
+`center` lo pone en el centro de la pantalla. Con `button` y la barra arriba o
+abajo, Inicio no se centra como los demás paneles: se ancla a la esquina izquierda
+de la pantalla (abajo con la barra abajo, arriba con la barra arriba), a 12 px
+del borde, sin alinearse con el botón. Con la barra a la
+izquierda o a la derecha se centra en vertical como los paneles.
 
 ### Paleta
 

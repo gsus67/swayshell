@@ -716,9 +716,9 @@ ShellRoot {
     function listKinds() {
         return {
             wifi: {name: "Wi-Fi", list: "wifiList", scroll: "wifiScroll", rows: "wifiNetwork", model: network,
-                key: "networks", index: 4, label: "Bar", idle: 2},
+                key: "networks", index: 4, label: "Bar", idle: 2, change: {signal: 31}},
             bluetooth: {name: "Bluetooth", list: "bluetoothList", scroll: "bluetoothScroll", rows: "bluetoothDevice",
-                model: bluetooth, key: "devices", index: 3, label: "Mando", idle: 1}
+                model: bluetooth, key: "devices", index: 3, label: "Mando", idle: 1, change: {connected: true}}
         };
     }
     function listRows(kind) { return findAll(find(panel.item, kind.list), kind.rows); }
@@ -757,8 +757,11 @@ ShellRoot {
         }
         const entries = kind.model[kind.key];
         listBackup = entries;
+        // The list that is assigned must differ from the current one, or the Repeater keeps its rows and
+        // nothing is rebuilt: when the row is not lost, its own entry changes (a new signal, a device that
+        // connects), as a scan or a reconnection does.
         kind.model[kind.key] = entries.filter((entry, index) => !gone || index !== kind.index)
-            .map(entry => Object.assign({}, entry));
+            .map((entry, index) => Object.assign({}, entry, !gone && index === kind.index ? kind.change : {}));
     }
     function checkListRefocus(kind, gone) {
         const rows = listRows(kind);
@@ -772,6 +775,7 @@ ShellRoot {
             require(rows.length === listBackup.length && rows[kind.index].label === kind.label
                 && rows[kind.index].activeFocus, "el foco no vuelve a la fila de " + kind.name);
             requireRowInView(kind, rows[kind.index], "tras asignar la lista otra vez");
+            kind.model[kind.key] = listBackup;
         }
     }
     function stepListRefocus() {
@@ -802,10 +806,16 @@ ShellRoot {
             "interruptor Wi-Fi sin foco");
         require(find(toggle, "rowBackground").border.width === (toggle.cardRow ? Theme.borderWidth : 0),
             "borde de foco en una fila que no actúa por sí sola: " + find(toggle, "rowBackground").border.width);
-        const row = listRows(listKinds().wifi)[0];
-        row.forceActiveFocus();
-        require(row.activeFocus && row.actionable && find(row, "rowBackground").border.width === Theme.borderWidth,
-            "borde de foco en la lista Wi-Fi");
+        // A row that can join, and the connected one (it cannot): both show where the keyboard focus is,
+        // but only the first one reacts to the pointer (hover and hand cursor follow `actionable`).
+        const rows = listRows(listKinds().wifi);
+        for (const [index, joinable] of [[2, true], [0, false]]) {
+            const row = rows[index];
+            row.forceActiveFocus();
+            require(row.activeFocus && row.joinable === joinable && row.actionable === joinable
+                && row.highlighted && find(row, "rowBackground").border.width === Theme.borderWidth,
+                "borde de foco en la lista Wi-Fi: " + row.label);
+        }
         panelScroll().contentY = 0;
     }
     function statusIcons() {
