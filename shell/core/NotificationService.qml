@@ -48,6 +48,12 @@ Scope {
                 history.remove(index);
     }
 
+    function forgetApp(app: string): void {
+        for (let index = history.count - 1; index >= 0; index--)
+            if (history.get(index).app === app)
+                history.remove(index);
+    }
+
     function clearHistory(): void {
         history.clear();
     }

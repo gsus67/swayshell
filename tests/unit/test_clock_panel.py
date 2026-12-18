@@ -45,13 +45,13 @@ class ClockPanelTests(unittest.TestCase):
             env.pop("WAYLAND_DISPLAY", None)
             result = subprocess.run(  # noqa: S603 - resolved Quickshell, fixed local test fixture
                 [QS, "-p", str(shell), "--no-color"], env=env,
-                capture_output=True, text=True, timeout=12,
+                capture_output=True, text=True, timeout=30,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
             self.assertIn("CLOCK_PANEL_PASSED", output)
             for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign",
-                          "activeFocusOnTab"):
+                          "activeFocusOnTab", "WARN scene"):
                 self.assertNotIn(error, output)
 
 
@@ -150,13 +150,144 @@ ShellRoot {
         center.clearHistory();
         keys.wait(100);
     }
-    function add(total) {
-        for (let index = 0; index < total; index++) {
-            added++;
-            center.history.insert(0, {notificationId: added, app: "App", summary: "s" + added, body: "b",
-                icon: "", critical: added === 1, time: root.now.getTime()});
+    function insert(app) {
+        added++;
+        center.history.insert(0, {notificationId: added, app: app, summary: "s" + added, body: "b",
+            icon: "", critical: added === 1, time: root.now.getTime()});
+    }
+    function add(total, app) {
+        for (let index = 0; index < total; index++)
+            insert(app === undefined ? "App" : app);
+        keys.wait(100);
+    }
+    function rowOf(item) {
+        while (item.rowKey === undefined)
+            item = item.parent;
+        return item;
+    }
+    function shownAt(item) { return item.mapToItem(part("notificationsList"), 0, 0).y; }
+    // Folding, unfolding and arrivals while the list is scrolled.
+    function verifyScrolledGroups() {
+        const list = part("notificationsList");
+        const names = [];
+        for (let index = 0; index < 20; index++) {
+            names.push("App" + index);
+            insert(names[index]);
         }
         keys.wait(100);
+        // Every group closed but the oldest, so the only entry is far below the headers on screen.
+        list.parent.collapsed = names.slice(1);
+        list.parent.sync();
+        keys.wait(100);
+
+        const pressed = headers()[4];
+        list.contentY = rowOf(headers()[3]).y;
+        keys.wait(100);
+        let seen = shownAt(pressed);
+        for (const expected of [2, 1]) {
+            keys.mouseClick(pressed);
+            keys.wait(100);
+            require(removers().length === expected, "plegar con la lista desplazada: " + removers().length);
+            require(Math.abs(shownAt(pressed) - seen) < 0.5, "la cabecera pulsada se mueve: " + shownAt(pressed));
+        }
+
+        // Only headers left: neither a new app nor a growing group moves the reading.
+        list.parent.collapsed = names;
+        list.parent.sync();
+        keys.wait(100);
+        require(removers().length === 0, "quedan avisos desplegados");
+        const read = headers()[5];
+        seen = shownAt(read);
+        add(1, "New");
+        require(Math.abs(shownAt(read) - seen) < 0.5, "un aviso de otra app mueve las cabeceras");
+        const first = headers().find(header => shownAt(header) + header.height > 0);
+        const second = headers()[headers().indexOf(first) + 1];
+        seen = shownAt(second);
+        add(1, appOf(first));
+        require(Math.abs(shownAt(second) - seen) < 0.5, "el grupo que crece arrastra la lectura");
+
+        // A focused row that disappears hands the keyboard to the panel.
+        center.clearHistory();
+        keys.wait(100);
+        add(1, "Mail");
+        headers()[0].forceActiveFocus(Qt.TabFocusReason);
+        center.forgetApp("Mail");
+        keys.wait(100);
+        require(part("notificationsDnd").activeFocus, "foco perdido al desaparecer la cabecera");
+        add(1, "Mail");
+        removers()[0].forceActiveFocus(Qt.TabFocusReason);
+        center.clearHistory();
+        keys.wait(100);
+        require(part("notificationsDnd").activeFocus, "foco perdido al desaparecer el aviso");
+    }
+    // Group headers from top to bottom.
+    function headers() {
+        const y = item => item.mapToItem(panel.item, 0, 0).y;
+        return collect(panel.item, "notificationGroup", []).sort((a, b) => y(a) - y(b));
+    }
+    function appOf(item) {
+        while (item.rowKey === undefined)
+            item = item.parent;
+        return item.app;
+    }
+    function apps() { return headers().map(appOf).join(); }
+    function groupClear(app) {
+        return collect(panel.item, "notificationGroupClear", []).find(item => appOf(item) === app);
+    }
+    function verifyGroups() {
+        add(2, "Mail");
+        add(1, "Chat");
+        add(1, "Mail");
+        require(apps() === "Mail,Chat", "grupos: " + apps());
+        require(removers().length === 4, "todo desplegado al empezar");
+
+        const mail = headers()[0];
+        mail.forceActiveFocus(Qt.TabFocusReason);
+        keys.keyClick(Qt.Key_Return);
+        keys.wait(100);
+        require(removers().length === 1 && center.history.count === 4, "plegar un grupo");
+        require(window.activeFocusItem === mail, "foco perdido al plegar");
+        add(1, "Chat");
+        require(apps() === "Chat,Mail" && removers().length === 2, "el grupo más reciente arriba: " + apps());
+        require(window.activeFocusItem === mail, "foco perdido al reordenar");
+        keys.keyClick(Qt.Key_Space);
+        keys.wait(100);
+        require(removers().length === 5, "desplegar");
+        keys.keyClick(Qt.Key_Tab);
+        require(window.activeFocusItem === groupClear("Mail"), "Tab hasta borrar el grupo");
+        keys.keyClick(Qt.Key_Tab);
+        require(appOf(window.activeFocusItem) === "Mail" && window.activeFocusItem.objectName
+            === "notificationRemove", "Tab hasta el primer aviso del grupo");
+
+        // A new notice moves its whole group up; the focused entry goes with it.
+        add(1, "Mail");
+        const lower = removers()[removers().length - 1];
+        lower.forceActiveFocus(Qt.TabFocusReason);
+        add(1, "Chat");
+        require(apps() === "Chat,Mail", "orden tras el aviso: " + apps());
+        require(window.activeFocusItem === lower, "un aviso nuevo de otro grupo roba el foco");
+
+        // Collapsing with the pointer while an entry has the keyboard keeps it in the panel.
+        removers()[0].forceActiveFocus(Qt.TabFocusReason);
+        part("notificationsList").contentY = 0;
+        const chat = headers()[0];
+        keys.mouseClick(chat);
+        keys.wait(100);
+        require(window.activeFocusItem === chat && removers().length === 4, "plegar con el puntero");
+
+        const clear = groupClear("Chat");
+        clear.forceActiveFocus(Qt.TabFocusReason);
+        keys.keyClick(Qt.Key_Return);
+        keys.wait(100);
+        require(apps() === "Mail" && center.history.count === 4, "borrar el grupo: " + apps());
+        require(part("notificationsDnd").activeFocus, "foco perdido al borrar el grupo");
+        // A cleared app starts expanded again.
+        add(1, "Chat");
+        require(removers().length === 5, "grupo borrado vuelve plegado");
+        center.clearHistory();
+        keys.wait(100);
+        require(headers().length === 0, "cabeceras tras borrar todo");
+        verifyScrolledGroups();
     }
     function show(services) {
         panel.item.services = services;
@@ -255,6 +386,11 @@ ShellRoot {
         function forget(notificationId) {
             for (let index = history.count - 1; index >= 0; index--)
                 if (history.get(index).notificationId === notificationId)
+                    history.remove(index);
+        }
+        function forgetApp(app) {
+            for (let index = history.count - 1; index >= 0; index--)
+                if (history.get(index).app === app)
                     history.remove(index);
         }
         function clearHistory() { history.clear(); }
@@ -376,6 +512,7 @@ ShellRoot {
         require(dnd.activeFocus, "foco perdido al borrar todo");
 
         verifyArrivals();
+        verifyGroups();
         dnd.forceActiveFocus();
 
         const withHistory = panel.item.implicitHeight;
