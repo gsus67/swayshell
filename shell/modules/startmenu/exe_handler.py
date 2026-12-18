@@ -12,7 +12,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from default_apps import XDG_MIME, config_file, existing_config, xdg, xdg_environment
-from exe_thumbnail import user_path
+from exe_thumbnail import run_extractor, user_path
 
 
 RUN_EXE = Path(__file__).resolve().with_name("run-exe.sh")
@@ -255,11 +255,7 @@ def game_entry(path):
         image = fd_path(parent) / (identifier + ".png")
         if not os.path.lexists(image):
             # Resource limits belong to the extractor process, never the game.
-            subprocess.run(  # noqa: S603 - fixed interpreter, extractor and validated absolute paths
-                ["/usr/bin/python3", "-IB", str(RUN_EXE.with_name("exe_thumbnail.py")), str(path),
-                 str(icons / image.name)],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False,
-            )
+            run_extractor(RUN_EXE.with_name("exe_thumbnail.py"), [str(path), str(icons / image.name)], 10)
         try:
             with regular_file(parent, image.name):
                 icon = str(icons / image.name)
@@ -277,6 +273,8 @@ def game_entry(path):
         if os.path.lexists(target) and not managed_file(target, DESKTOP_MARKER):
             raise FileExistsError(target)
         atomic_write(parent, name, entry)
+    # Thumbnail services can be confined (SELinux), so seed their cache from the user's own process.
+    run_extractor(RUN_EXE.with_name("exe_thumbnail.py"), ["cache", str(path)], 10)
 
 
 def notify_failure():

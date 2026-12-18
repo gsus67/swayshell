@@ -959,6 +959,41 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   mismo nombre, no se puede identificar inequívocamente; sin icono extraíble
   se conserva el genérico. Los iconos se guardan en la caché del usuario y se
   regeneran si se borran. Se respetan `XDG_DATA_HOME` y `XDG_CACHE_HOME`.
+- Con SELinux en modo estricto (por ejemplo, Fedora), `tumblerd` puede estar
+  confinado y no llegar a generar las miniaturas. Para ese caso, al abrir un
+  `.exe` se guardan también en la caché estándar `thumbnails/normal` y
+  `thumbnails/large` (dentro de `XDG_CACHE_HOME`) desde el proceso del usuario,
+  con la misma extracción aislada. `swayshellctl exe-icons [DIR]` hace lo mismo
+  con los `.exe` de una carpeta (la actual si no se indica): recorre la carpeta
+  y hasta dos niveles de subcarpetas, procesa hasta 500 archivos regulares y no
+  sigue enlaces simbólicos. Recarga la carpeta en Thunar (F5) para verlas. Una
+  miniatura vigente (con la misma URI y la misma fecha de modificación, aunque
+  la haya escrito otro gestor como Nautilus) no se vuelve a generar ni se
+  sobrescribe; si el programa cambia de contenido o de sitio, ábrelo o ejecuta
+  de nuevo el comando. Un `.exe` sin icono extraíble se recuerda en
+  `thumbnails/fail/swayshell-exe` y no se reintenta hasta que cambie. Límites
+  de esta vía:
+  - La fecha de modificación se escribe en segundos enteros (formato de GIO y
+    Nautilus) cuando el archivo no tiene microsegundos; si los tiene, se escribe
+    `segundos.microsegundos`, que solo respetan tumbler y Thunar (GIO la daría
+    por no válida y la regeneraría por su cuenta). Al revés, una miniatura
+    ajena con la fecha en segundos enteros para un archivo con microsegundos se
+    da por vigente aquí y vale para GIO y Nautilus, pero tumbler/Thunar puede no
+    reconocerla como válida.
+  - Una miniatura vigente se respeta por tamaño: si solo existe la de `large`,
+    no se toca y únicamente se genera la de `normal` que falte (y al revés).
+  - Pendiente: si la `large` ajena está vigente y el icono extraído no tiene
+    ningún tamaño de 128 px o menos, no se escribe nada en `normal` y la
+    extracción se repite en cada apertura del `.exe` (solo coste de CPU/E-S,
+    no afecta a la correctitud).
+  - Pendiente: al abrir un `.exe` por primera vez se hacen dos extracciones
+    aisladas seguidas (icono del acceso y caché de miniaturas); no se han
+    unificado.
+  - Solo se rellenan `normal` (hasta 128 px) y `large` (hasta 256 px), no
+    `x-large` ni `xx-large`. Si el icono del programa solo tiene tamaños
+    mayores de 128 px, se guarda únicamente en `large`.
+  - Las rutas alcanzadas a través de un enlace simbólico no coinciden con la URI
+    que navega el gestor de archivos, así que allí no se muestra la miniatura.
 - Ambos accesos usan por defecto el prefijo `~/.local/share/umu/default`, el
   identificador `umu-default` y GE-Proton. Las variables `WINEPREFIX`, `GAMEID`
   y `PROTONPATH` permiten elegir valores distintos. Los últimos 30 registros

@@ -87,6 +87,15 @@ class ExeHandlerTests(unittest.TestCase):
             self.assertEqual(exe_handler.main(["launch", str(target)]), 0)
         run.assert_called_once_with(["/usr/bin/bash", str(MODULE / "run-exe.sh"), str(target)], check=False)
 
+    def test_launcher_update_seeds_the_thumbnail_cache_from_the_user_process(self):
+        target = self.root / "game.exe"
+        target.touch()
+        with patch.object(exe_handler.subprocess, "run") as run:
+            exe_handler.game_entry(target)
+        self.assertEqual(run.call_args.args[0], ["/usr/bin/python3", "-IB", str(MODULE / "exe_thumbnail.py"),
+                                                 "cache", str(target)])
+        self.assertLessEqual(run.call_args.kwargs["timeout"], 10)
+
     def test_install_preserves_other_defaults_and_registers_recommended_app_and_thumbnailer(self):
         defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
         defaults[exe_handler.MIME_TYPES[0]] = "chosen.desktop"
@@ -157,16 +166,21 @@ class ExeHandlerTests(unittest.TestCase):
         target.write_bytes(b"MZ")
         png = exe_thumbnail.PNG + b"\x00\x00\x00\x0dIHDR" + b"\x00\x00\x00\x01" * 2 + b"\x00" * 9
 
+        extracted = []
+
         def extract(args, **options):
             self.assertEqual(args[:3], ["/usr/bin/python3", "-IB", str(MODULE / "exe_thumbnail.py")])
+            if args[3] == "cache":
+                return subprocess.CompletedProcess(args, 0)
+            extracted.append(args)
             self.assertEqual(args[-2], str(target))
             exe_thumbnail.write_output(Path(args[-1]), png, self.root / "cache")
             return subprocess.CompletedProcess(args, 0)
 
-        with patch.object(exe_handler.subprocess, "run", side_effect=extract) as run:
+        with patch.object(exe_handler.subprocess, "run", side_effect=extract):
             exe_handler.game_entry(target)
             exe_handler.game_entry(target)
-            run.assert_called_once()
+            self.assertEqual(len(extracted), 1)
         entry, = discover(self.env)
         self.assertEqual(entry["name"], target.stem)
         self.assertEqual(entry["startupClass"], target.name)
