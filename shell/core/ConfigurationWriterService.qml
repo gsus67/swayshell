@@ -31,6 +31,10 @@ Scope {
         run(["bar-layout", JSON.stringify(before), JSON.stringify(after)]);
     }
 
+    function saveOverflow(moduleId: string, hidden: bool): void {
+        run(["overflow", hidden ? "add" : "remove", moduleId]);
+    }
+
     function saveElevenLayout(operation: string): void {
         run(["eleven-layout", operation]);
     }

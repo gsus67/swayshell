@@ -74,7 +74,8 @@ class TrayTests(unittest.TestCase):
             )
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
-        for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign"):
+        for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign",
+                      "invalid context"):
             self.assertNotIn(error, output)
         payload = next((line.split("TRAY ", 1)[1] for line in output.splitlines() if "TRAY " in line), None)
         self.assertIsNotNone(payload, output)
