@@ -826,8 +826,16 @@ ShellRoot {
             return false;
         if (!minimal && (!settings.brightness.available || !settings.nightlightReady || settings.probingGamma))
             return false;
-        panel.setSource(PANEL_URL, {settings: {}, screen: null, services: root.services});
+        panel.setSource(PANEL_URL, {settings: {}, screen: null, services: panelServices(false)});
         return true;
+    }
+
+    // What the panel sees of the loose Wi-Fi and Bluetooth modules (the shell passes the same map to
+    // every module): off like in the Eleven/Crystal layout, or still active. The bar keeps the mocks
+    // above so the shared controls keep their data either way.
+    function panelServices(loose) {
+        return Object.assign({}, services, {network: loose ? network : {moduleEnabled: false},
+                                            bluetooth: loose ? bluetooth : null});
     }
 
     function verifyMinimal() {
@@ -985,11 +993,37 @@ ShellRoot {
             phase++;
         } else if (phase === 9) {
             requireClassic();
-            // The loose Wi-Fi and Bluetooth modules stay active there: no duplicate lists.
+            // The lists follow the loose modules, not the theme. Data is still loaded from before.
+            require(network.wifiEnabled && bluetooth.powered && network.networks.length > 0
+                && bluetooth.devices.length > 0, "sin datos para las listas");
+            // Loose modules off (the layout turned them off) in the classic theme: the lists are the only way in.
+            require(find(panel.item, "wifiList").visible && find(panel.item, "bluetoothList").visible,
+                "listas ocultas con el módulo suelto apagado en el tema clásico");
+            require(findAll(panel.item, "wifiNetwork").length === 5
+                && findAll(panel.item, "bluetoothDevice").length === 4, "filas en el tema clásico");
+            // The loose modules are active again: no duplicate lists, whatever the theme.
+            panel.item.services = panelServices(true);
+            phase++;
+        } else if (phase === 10) {
+            requireClassic();
             require(!find(panel.item, "wifiList").visible && !find(panel.item, "bluetoothList").visible,
-                "listas duplicadas en el tema clásico");
+                "listas duplicadas con el módulo suelto activo en el tema clásico");
             require(find(panel.item, "wifiNetwork") === null && find(panel.item, "bluetoothDevice") === null,
-                "filas en el tema clásico");
+                "filas con el módulo suelto activo en el tema clásico");
+            Theme.themeName = crystal ? "crystalshell" : "eleven";
+            phase++;
+        } else if (phase === 11) {
+            require(find(panel.item, "elevenTiles").visible, "rejilla oculta");
+            require(!find(panel.item, "wifiList").visible && !find(panel.item, "bluetoothList").visible,
+                "listas duplicadas con el módulo suelto activo en un tema con mosaicos");
+            require(find(panel.item, "wifiNetwork") === null && find(panel.item, "bluetoothDevice") === null,
+                "filas con el módulo suelto activo en un tema con mosaicos");
+            // Off again, with the same tiled theme: the lists come back.
+            panel.item.services = panelServices(false);
+            phase++;
+        } else if (phase === 12) {
+            require(find(panel.item, "wifiList").visible && find(panel.item, "bluetoothList").visible,
+                "listas ocultas con el módulo suelto apagado en un tema con mosaicos");
             return true;
         }
         return false;

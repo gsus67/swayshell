@@ -31,6 +31,10 @@ Item {
 
     // Eleven and Crystal replace the switches with the same tiles.
     readonly property bool tileLayout: Theme.eleven || Theme.crystal
+    // The lists below stand in for the loose Wi-Fi and Bluetooth modules, whatever the theme: they only
+    // show when that module is off (the Eleven/Crystal layout turns them off), or they would duplicate it.
+    readonly property bool looseNetworkOff: !panel.services?.network?.moduleEnabled
+    readonly property bool looseBluetoothOff: !panel.services?.bluetooth
     // The Wi-Fi and Bluetooth lists scroll past this height (three rows).
     readonly property int listMaxHeight: 3 * Theme.rowHeight
 
@@ -210,13 +214,13 @@ Item {
             }
 
             // The switches and tiles only turn the radios on and off: the networks and the paired
-            // devices are listed here, so connecting does not need the loose modules. Only the tile
-            // layout lists them: elsewhere the loose Wi-Fi and Bluetooth modules stay active and would
-            // duplicate the lists.
+            // devices are listed here, so connecting does not need the loose modules. They are only
+            // listed while the matching loose module is off, whatever the theme: otherwise they
+            // would duplicate it.
             Column {
                 id: wifiList
                 objectName: "wifiList"
-                readonly property bool shown: panel.tileLayout && panel.controls.wifiReady
+                readonly property bool shown: panel.looseNetworkOff && panel.controls.wifiReady
                     && panel.network?.wifiEnabled === true
                 readonly property var visibleNetworks: shown ? (panel.network?.networks ?? []).slice(0, 8) : []
 
@@ -303,7 +307,7 @@ Item {
             Column {
                 id: bluetoothList
                 objectName: "bluetoothList"
-                readonly property bool shown: panel.tileLayout && !!panel.bluetooth?.available
+                readonly property bool shown: panel.looseBluetoothOff && !!panel.bluetooth?.available
                     && panel.bluetooth.powered && (panel.bluetooth.devices?.length ?? 0) > 0
 
                 width: parent.width
