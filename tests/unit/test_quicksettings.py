@@ -448,6 +448,8 @@ ShellRoot {
     property var calls: []
     property int phase: 0
     property int refreshed: 0
+    property int listStep: 0
+    property var listBackup: []
     readonly property var services: ({network: network, bluetooth: bluetooth, nightlight: nightlight,
         audio: audio, battery: battery, power: power, notifications: minimal ? null : dnd})
 
@@ -703,6 +705,108 @@ ShellRoot {
         for (const [inner] of cases)
             inner.contentY = 0;
         outer.contentY = 0;
+    }
+    // The Flickable of the panel itself: the first one above the lists.
+    function panelScroll() {
+        let outer = find(panel.item, "wifiScroll").parent;
+        while (outer.contentY === undefined)
+            outer = outer.parent;
+        return outer;
+    }
+    function listKinds() {
+        return {
+            wifi: {name: "Wi-Fi", list: "wifiList", scroll: "wifiScroll", rows: "wifiNetwork", model: network,
+                key: "networks", index: 4, label: "Bar", idle: 2},
+            bluetooth: {name: "Bluetooth", list: "bluetoothList", scroll: "bluetoothScroll", rows: "bluetoothDevice",
+                model: bluetooth, key: "devices", index: 3, label: "Mando", idle: 1}
+        };
+    }
+    function listRows(kind) { return findAll(find(panel.item, kind.list), kind.rows); }
+    function requireRowInView(kind, row, where) {
+        const inner = find(panel.item, kind.scroll);
+        const outer = panelScroll();
+        const y = row.mapToItem(inner, 0, 0).y;
+        require(inner.contentY > 0 && y >= 0 && y + row.height <= inner.height + 1,
+            "la lista " + kind.name + " no muestra la fila enfocada " + where + ": " + inner.contentY + " " + y);
+        const outerY = row.mapToItem(outer, 0, 0).y;
+        require(outerY >= 0 && outerY + row.height <= outer.height + 1,
+            "el panel no muestra la fila enfocada " + where + ": " + outerY);
+    }
+    // A scan that changes some signal, or a reconnection, assigns the whole list again and the rows are
+    // rebuilt. The row past the third one that had the keyboard focus must get it back, and be in view
+    // once the rows are placed (the Column does that later than the rebuild); if its network or device
+    // is gone, the first row takes the focus. The row that has the focus also stays highlighted and
+    // reachable with Tab while the service is busy.
+    // One step per tick: start* focuses the row and assigns the list, check* looks at the result.
+    function startListRefocus(kind, gone) {
+        const rows = listRows(kind);
+        const row = rows[kind.index];
+        require(rows.length === (kind.model[kind.key]).length && row.label === kind.label,
+            "fila enfocable " + kind.name + ": " + rows.length);
+        row.forceActiveFocus();
+        require(row.activeFocus, "la fila no toma el foco: " + kind.name);
+        if (!gone) {
+            kind.model.busy = true;
+            const idle = rows[kind.idle];
+            require(!row.joinable && row.activeFocus && row.highlighted && row.activeFocusOnTab,
+                "la fila enfocada pierde el resaltado o el Tab con el servicio ocupado: " + kind.name);
+            require(find(row, "rowBackground").border.width === Theme.borderWidth,
+                "la fila enfocada sin borde de foco con el servicio ocupado: " + kind.name);
+            require(!idle.activeFocusOnTab && !idle.highlighted, "la fila sin foco sigue en el Tab ocupado: " + kind.name);
+            kind.model.busy = false;
+        }
+        const entries = kind.model[kind.key];
+        listBackup = entries;
+        kind.model[kind.key] = entries.filter((entry, index) => !gone || index !== kind.index)
+            .map(entry => Object.assign({}, entry));
+    }
+    function checkListRefocus(kind, gone) {
+        const rows = listRows(kind);
+        const inner = find(panel.item, kind.scroll);
+        if (gone) {
+            require(rows.length === listBackup.length - 1 && rows[0].activeFocus,
+                "el foco no pasa a la primera fila de " + kind.name + ": " + rows.length);
+            require(inner.contentY === 0, "la lista " + kind.name + " no vuelve arriba: " + inner.contentY);
+            kind.model[kind.key] = listBackup;
+        } else {
+            require(rows.length === listBackup.length && rows[kind.index].label === kind.label
+                && rows[kind.index].activeFocus, "el foco no vuelve a la fila de " + kind.name);
+            requireRowInView(kind, rows[kind.index], "tras asignar la lista otra vez");
+        }
+    }
+    function stepListRefocus() {
+        const kinds = listKinds();
+        const steps = [
+            () => startListRefocus(kinds.wifi, false),
+            () => { checkListRefocus(kinds.wifi, false); startListRefocus(kinds.wifi, true); },
+            () => { checkListRefocus(kinds.wifi, true); startListRefocus(kinds.bluetooth, false); },
+            () => { checkListRefocus(kinds.bluetooth, false); startListRefocus(kinds.bluetooth, true); },
+            () => checkListRefocus(kinds.bluetooth, true),
+            // The lists are whole again and everything back at the top for the next phases.
+            () => {
+                for (const kind of [kinds.wifi, kinds.bluetooth])
+                    find(panel.item, kind.scroll).contentY = 0;
+                panelScroll().contentY = 0;
+            }
+        ];
+        if (listStep < steps.length)
+            steps[listStep++]();
+        return listStep >= steps.length;
+    }
+    // The border drawn around a row with the keyboard focus belongs to the rows that act on Enter or a
+    // click (the Wi-Fi and Bluetooth lists); the rest keep their look.
+    function checkFocusBorderOnlyOnActionableRows() {
+        const toggle = find(panel.item, "wifi");
+        toggle.forceActiveFocus();
+        require(toggle.activeFocus && toggle.switchInteractive && !toggle.actionable && toggle.highlighted,
+            "interruptor Wi-Fi sin foco");
+        require(find(toggle, "rowBackground").border.width === (toggle.cardRow ? Theme.borderWidth : 0),
+            "borde de foco en una fila que no actúa por sí sola: " + find(toggle, "rowBackground").border.width);
+        const row = listRows(listKinds().wifi)[0];
+        row.forceActiveFocus();
+        require(row.activeFocus && row.actionable && find(row, "rowBackground").border.width === Theme.borderWidth,
+            "borde de foco en la lista Wi-Fi");
+        panelScroll().contentY = 0;
     }
     function statusIcons() {
         return ["statusNetwork", "statusVolume", "statusBattery"].map(name => find(bar.item, name))
@@ -1006,9 +1110,14 @@ ShellRoot {
             battery.entries = [{charging: false, status: "Discharging"}];
             phase++;
         } else if (phase === 3) {
-            checkListHeights();
-            checkListFocusScroll("en un tema con mosaicos");
-            require(Qt.colorEqual(statusIcons()[2].color, Theme.critical), "batería crítica");
+            if (listStep === 0) {
+                checkListHeights();
+                checkListFocusScroll("en un tema con mosaicos");
+                require(Qt.colorEqual(statusIcons()[2].color, Theme.critical), "batería crítica");
+            }
+            // The lists are assigned again a few times: each step needs the rows placed in between.
+            if (!stepListRefocus())
+                return;
             bar.item.vertical = true;
             phase++;
         } else if (phase === 4) {
@@ -1048,6 +1157,7 @@ ShellRoot {
                 && findAll(panel.item, "bluetoothDevice").length === 4, "filas en el tema clásico");
             // Keyboard focus on a row past the third one scrolls its list and the panel here too.
             checkListFocusScroll("en el tema clásico");
+            checkFocusBorderOnlyOnActionableRows();
             // The loose modules are active again: no duplicate lists, whatever the theme.
             refreshed = bluetooth.refreshes;
             panel.item.services = panelServices(true);

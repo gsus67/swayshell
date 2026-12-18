@@ -51,7 +51,7 @@ Item {
         z: -1
         radius: Theme.controlRadius
         color: row.cardRow || row.highlighted ? Theme.controlFill(row) : Theme.clear
-        border.width: row.cardRow || (row.highlighted && row.activeFocus) ? Theme.borderWidth : 0
+        border.width: row.cardRow || (row.actionable && row.highlighted && row.activeFocus) ? Theme.borderWidth : 0
         border.color: row.highlighted ? Theme.accent : Theme.muted
     }
     HoverHandler {

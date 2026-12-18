@@ -73,6 +73,44 @@ Item {
         }
     }
 
+    // Whether the keyboard focus sits on some control of this panel.
+    function focusInside(): bool {
+        for (let item = panel.Window.activeFocusItem; item; item = item.parent) {
+            if (item === panel)
+                return true;
+        }
+        return false;
+    }
+
+    // A refresh that changes a list rebuilds its rows, and a Column only places them when it polishes,
+    // after the rows took the focus back: the reveal made then still saw every row at the top. Once the
+    // new rows exist (the next turn of the event loop) the Column is laid out on the spot and the row
+    // that has the focus is brought into view. When that network or device is gone (`lost`), the first
+    // row takes the focus, or the panel itself when the list is empty, so the keyboard never ends up
+    // on nothing.
+    function settleListFocus(repeater: var, rows: var, lost: bool): void {
+        rows.forceLayout();
+        let focused = null;
+        let first = null;
+        for (let index = 0; index < repeater.count; index++) {
+            const row = repeater.itemAt(index);
+            if (!row)
+                continue;
+            first = first ?? row;
+            if (row.activeFocus)
+                focused = row;
+        }
+        if (!focused && lost && !focusInside()) {
+            focused = first;
+            if (focused)
+                focused.forceActiveFocus();
+            else
+                panel.forceActiveFocus();
+        }
+        if (focused)
+            reveal(focused);
+    }
+
     Flickable {
         id: scroll
         anchors.fill: parent
@@ -288,7 +326,12 @@ Item {
                             onItemRemoved: (index, item) => {
                                 if (item.activeFocus) {
                                     focusedSsid = item.modelData.ssid;
-                                    Qt.callLater(() => wifiRepeater.focusedSsid = "");
+                                    // Still set once the new rows exist: that network is not in the list any more.
+                                    Qt.callLater(() => {
+                                        const lost = wifiRepeater.focusedSsid !== "";
+                                        wifiRepeater.focusedSsid = "";
+                                        panel.settleListFocus(wifiRepeater, wifiRows, lost);
+                                    });
                                 }
                             }
                             onItemAdded: (index, item) => {
@@ -313,9 +356,11 @@ Item {
                                 icon: panel.network?.wifiSignalIcon(modelData.signal) ?? ""
                                 detailIcon: modelData.secured ? Icons.glyph("locked") : ""
                                 caption: false
-                                activeFocusOnTab: joinable
+                                // The row that has the focus keeps its highlight and its place in the Tab order
+                                // while the service is busy: only acting on it waits (connect()).
+                                activeFocusOnTab: joinable || activeFocus
                                 // Hover and keyboard focus highlight the row that Enter will join.
-                                actionable: joinable
+                                actionable: joinable || activeFocus
                                 Accessible.role: Accessible.Button
                                 Accessible.name: label
                                 Accessible.onPressAction: connect()
@@ -375,7 +420,12 @@ Item {
                             onItemRemoved: (index, item) => {
                                 if (item.activeFocus) {
                                     focusedAddress = item.modelData.address;
-                                    Qt.callLater(() => bluetoothRepeater.focusedAddress = "");
+                                    // Still set once the new rows exist: that device is not in the list any more.
+                                    Qt.callLater(() => {
+                                        const lost = bluetoothRepeater.focusedAddress !== "";
+                                        bluetoothRepeater.focusedAddress = "";
+                                        panel.settleListFocus(bluetoothRepeater, bluetoothRows, lost);
+                                    });
                                 }
                             }
                             onItemAdded: (index, item) => {
@@ -397,9 +447,11 @@ Item {
                                 contextLabel: modelData.connected ? I18n.t("common.connected") : ""
                                 icon: Icons.glyph("bluetooth")
                                 caption: false
-                                activeFocusOnTab: joinable
+                                // The row that has the focus keeps its highlight and its place in the Tab order
+                                // while the service is busy: only acting on it waits (toggle()).
+                                activeFocusOnTab: joinable || activeFocus
                                 // Hover and keyboard focus highlight the row that Enter will toggle.
-                                actionable: joinable
+                                actionable: joinable || activeFocus
                                 Accessible.role: Accessible.Button
                                 Accessible.name: label
                                 Accessible.onPressAction: toggle()

@@ -559,7 +559,8 @@ def arrange_for_theme(name, chosen, defaults, config_dir, state_dir):
     """Chain the arrangement `name` onto chosen, a config that already names its theme.
 
     Returns None when the bar stays as it is. Otherwise returns the configuration() result, the
-    (copy path, content) to keep for undo or None, and the other arrangement's spent copy or None.
+    (copy path, content) to keep for undo or None, the other arrangement's spent copy or None, and
+    the snapshot it undoes or None: the caller reports its restored tiles once the change is saved.
     """
     preset = ARRANGEMENTS[name]
     other_name = next(key for key in ARRANGEMENTS if key != name)
@@ -570,17 +571,16 @@ def arrange_for_theme(name, chosen, defaults, config_dir, state_dir):
     # Eleven is always on top of Crystal: its copy means the bar is already its own.
     if applied and name == "eleven-layout":
         return None
-    result = spent = undo = None
+    result = spent = undo = saved = None
     if os.path.lexists(other_path):
         saved = read_arrangement_snapshot(other, other_path)
         result = configuration(chosen, defaults, config_dir, "appearance", arrangement=(other, "undo", saved))
         chosen, spent = result[2], other_path
-        report_restored_tiles(saved)
     if not applied:
         result = configuration(chosen, defaults, config_dir, "appearance", arrangement=(preset, "apply", None))
         if result[2] != chosen:
             undo = (copy_path, arrangement_snapshot(preset, retire_bar_modules(chosen)))
-    return None if result is None else (result, undo, spent)
+    return None if result is None else (result, undo, spent, saved)
 
 
 def change_overflow(raw, current, modules, errors, operation, module_id):
@@ -1544,7 +1544,7 @@ def execute(args, config_dir):
         elif theme in THEME_ARRANGEMENTS:
             arranged = arrange_for_theme(THEME_ARRANGEMENTS[theme], changed, defaults, config_dir, state_dir)
             if arranged is not None:
-                (runtime, report, changed), undo, spent = arranged
+                (runtime, report, changed), undo, spent, saved = arranged
         if undo is not None:
             publish_arrangement(*undo, state_path, runtime, config_path, changed, executable)
         else:

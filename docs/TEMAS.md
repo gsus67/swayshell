@@ -414,6 +414,10 @@ Una copia escrita por una versión intermedia puede recordar también `enabled: 
 para `battery` y `brightness`, que esa versión dejó apagados en la configuración.
 `undo` (y `tiles`) los vuelve a activar si siguen en `enabled: false`, y avisa de
 cuáles ha reactivado; si ya estaban activos o sin interruptor no los toca.
+Limitación conocida: si la configuración original no tenía un `enabled` explícito
+en `battery` o `brightness` (nunca se guardó ese valor), la copia intermedia
+tampoco lo recuerda, y `undo` los deja en `enabled: false`, porque el código no
+puede distinguir «no estaba» de «estaba apagado».
 
 `undo`, o **Deshacer disposición Eleven** (sin confirmación), recupera esas
 claves de la barra y el estado de los siete módulos tal como estaban antes del
