@@ -265,6 +265,81 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(self.eleven("undo"), 0, self.err.getvalue())
         self.assertEqual(self.config(), original)
 
+    def forget_tile_switches(self, copy, **switches):
+        """Leave an arrangement as an older apply did: the tiles untouched in the config, unknown to the copy."""
+        saved = json.loads(copy.read_text())
+        for key in self.tiles_off:
+            saved["modules"].pop(key, None)
+        copy.write_text(json.dumps(saved))
+        config = self.config()
+        for key in self.tiles_off:
+            config["modules"].pop(key, None)
+        config["modules"].update({key: {"enabled": value} for key, value in switches.items()})
+        self.write_config(config)
+
+    def test_layout_undo_returns_an_explicit_false_and_a_missing_switch_of_the_tiles(self):
+        original = {"version": 1, "modules": {"network": {"enabled": False}, "audio": {"enabled": True},
+                                              "bluetooth": {"enabled": False}}}
+        for layout in ("eleven-layout", "crystal-layout"):
+            with self.subTest(layout=layout):
+                shutil.rmtree(self.root / "state", ignore_errors=True)
+                self.write_config(original)
+                self.assertEqual(self.run_cli(layout, "apply")[0], 0, self.err.getvalue())
+                copy = self.root / f"state/swayshell/{layout}.json"
+                modules = json.loads(copy.read_text())["modules"]
+                self.assertEqual({key: modules.get(key) for key in self.tiles_off},
+                                 {"network": {"enabled": False}, "bluetooth": {"enabled": False},
+                                  "nightlight": {}, "audio": {"enabled": True}})
+                self.assertEqual(self.enabled_modules()["network"], False)
+                self.assertEqual(self.run_cli(layout, "undo")[0], 0, self.err.getvalue())
+                self.assertEqual(self.config(), original)
+
+    def test_layout_tiles_keeps_the_original_switch_of_each_tile_for_the_undo(self):
+        for layout in ("eleven-layout", "crystal-layout"):
+            with self.subTest(layout=layout):
+                shutil.rmtree(self.root / "state", ignore_errors=True)
+                original = {"version": 1, "modules": {"network": {"enabled": False}, "audio": {"enabled": True}}}
+                self.write_config(original)
+                self.assertEqual(self.run_cli(layout, "apply")[0], 0, self.err.getvalue())
+                copy = self.root / f"state/swayshell/{layout}.json"
+                self.forget_tile_switches(copy, network=False, audio=True)
+
+                self.assertEqual(self.run_cli(layout, "tiles")[0], 0, self.err.getvalue())
+
+                modules = json.loads(copy.read_text())["modules"]
+                self.assertEqual({key: modules.get(key) for key in self.tiles_off},
+                                 {"network": {"enabled": False}, "bluetooth": {}, "nightlight": {},
+                                  "audio": {"enabled": True}})
+                # The user turns one back on and runs it again: the `false` it wrote on bluetooth and
+                # nightlight is its own, not an original switch.
+                self.assertEqual(self.run_cli("enable", "audio")[0], 0, self.err.getvalue())
+                self.assertEqual(self.run_cli(layout, "tiles")[0], 0, self.err.getvalue())
+                self.assertEqual({key: json.loads(copy.read_text())["modules"].get(key) for key in self.tiles_off},
+                                 {"network": {"enabled": False}, "bluetooth": {}, "nightlight": {},
+                                  "audio": {"enabled": True}})
+                self.assertEqual(self.run_cli(layout, "undo")[0], 0, self.err.getvalue())
+                self.assertEqual(self.config(), original)
+
+    def test_layout_tiles_completes_the_copy_even_when_the_tiles_are_already_off(self):
+        original = {"version": 1, "modules": {key: {"enabled": False} for key in self.tiles_off}}
+        for layout in ("eleven-layout", "crystal-layout"):
+            with self.subTest(layout=layout):
+                shutil.rmtree(self.root / "state", ignore_errors=True)
+                self.write_config(original)
+                self.assertEqual(self.run_cli(layout, "apply")[0], 0, self.err.getvalue())
+                copy = self.root / f"state/swayshell/{layout}.json"
+                self.forget_tile_switches(copy, **self.tiles_off)
+                config = self.config()
+
+                self.assertEqual(self.run_cli(layout, "tiles")[0], 0, self.err.getvalue())
+
+                self.assertEqual(self.config(), config)
+                modules = json.loads(copy.read_text())["modules"]
+                self.assertEqual({key: modules.get(key) for key in self.tiles_off},
+                                 {key: {"enabled": False} for key in self.tiles_off})
+                self.assertEqual(self.run_cli(layout, "undo")[0], 0, self.err.getvalue())
+                self.assertEqual(self.config(), original)
+
     def stale_tile_switches(self, copy):
         """Add to an undo copy the old switch of battery and brightness, as an unpublished version saved it."""
         saved = json.loads(copy.read_text())

@@ -29,8 +29,8 @@ más antiguo. Cada cabecera muestra el icono, el nombre y el número de avisos; 
 clic en ella (o **Intro** y **Espacio**) pliega o despliega el grupo, y su botón
 lo borra entero. Cada aviso tiene además su botón para quitarlo, y otro arriba
 los borra todos. Los grupos aparecen desplegados y el plegado se recuerda solo
-mientras el panel está abierto. **No molestar** se activa desde ese panel o desde
-su mosaico en Ajustes rápidos. **Tab** recorre cabeceras y avisos de arriba
+mientras el panel está abierto. **No molestar** se activa con su interruptor en ese
+panel; Ajustes rápidos no repite el control. **Tab** recorre cabeceras y avisos de arriba
 abajo y la lista se desplaza hasta el enfocado.
 
 - Con «No molestar» no se muestran los avisos no críticos, pero quedan en el

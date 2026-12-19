@@ -49,8 +49,6 @@ class SearchPaletteTests(unittest.TestCase):
         after_guard = handler[handler.index(guard) + len(guard):]
         self.assertNotIn("return true", after_guard)
         self.assertNotIn("return false", after_guard)
-        comment = shell[shell.rindex("\n\n", 0, start):start]
-        self.assertIn("without telling the caller", comment)
         # The CLI counts any answer of the IPC call as done for `search`, unlike `task-view`.
         cli = (ROOT / "bin/swayshellctl").read_text(encoding="utf-8")
         self.assertIn('"search": ("toggleSearch",)', cli)
@@ -103,7 +101,7 @@ class SearchPaletteTests(unittest.TestCase):
     def test_second_search_toggle_closes_the_palette(self):
         shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
         start = shell.index("function toggleSearch(): void {")
-        handler = shell[start:shell.index("// Asked once at session start", start)]
+        handler = shell[start:shell.index("function firstSteps()", start)]
         output = self.run_probe(TOGGLE_PROBE.replace("__HANDLER__", handler), "TOGGLE_RESULT ")
         log = json.loads(re.search(r"TOGGLE_RESULT (\[.*\])", output).group(1))
         base = {"opened": [], "closes": 0, "palettes": 0, "isOpen": False, "id": "", "searchPalette": False}

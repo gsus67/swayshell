@@ -12,13 +12,23 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   obligatorias (solo Sway y repositorios oficiales de Fedora, sin sondeos al
   arrancar, sin telemetría, sin merge con CI en rojo ni sin revisión
   independiente) y `CLAUDE.md` lo importa. `tests/unit/test_project_rules.py`
-  falla si los archivos versionados de `shell/`, `bin/`, `lib/`, `scripts/`,
-  `systemd/` o `config/` contienen SwayFX, COPR o descargas enviadas a un shell.
-- **Prueba de reglas más precisa.** La detección de `| sh` usa una expresión
-  regular con límite de palabra (sh, bash, zsh, dash, con `sudo` opcional) y ya no
-  marca `| sha256sum` ni `|| shortName`.
-- **Excepción aprobada de COPR para mise.** `jdxcode/mise` solo se admite en
-  `shell/modules/startmenu/maintenance.py`, por literal exacto; cualquier otro COPR
+  falla si los archivos versionados de `.github/`, `bin/`, `config/`, `docs/`,
+  `examples/`, `i18n/`, `lib/`, `scripts/`, `shell/`, `systemd/`, `themes/` o de la
+  raíz contienen SwayFX (`swayfx`, `layer_effects`, `blur_radius`), activación de
+  COPR o descargas ejecutadas por un shell. Excluye solo `AGENTS.md`,
+  `CHANGELOG.md` (citan los términos para enunciar reglas e historial) y `tests/`;
+  los archivos que no son UTF-8 se leen con `errors="replace"`, no se omiten.
+- **Prueba de reglas más precisa.** La detección separa en palabras y no depende
+  de la forma exacta: `["dnf","copr","enable",x]`, `copr<TAB>enable` y
+  `config-manager addrepo` cuentan como COPR. Las tuberías a un shell cubren
+  `x|sh`, `sudo -E bash`, `env sh`, `ksh`, `fish`, `python3`, rutas absolutas,
+  `|&`, comillas, `doas`, `busybox`, continuaciones de línea,
+  `bash <(curl …)`, `sh -c "$(curl …)"` y descargar a un fichero y ejecutarlo; no
+  marca `| sha256sum`, `|| shortName`, `case … sh)` ni `x | sh` sin descarga.
+- **Excepción aprobada de COPR para mise.** `jdxcode/mise` y
+  `copr:copr.fedorainfracloud.org:jdxcode:mise` solo se admiten en
+  `shell/modules/startmenu/maintenance.py`, por literal exacto con límites de
+  token (`jdxcode/mise-evil` y `evil/jdxcode/mise` fallan); cualquier otro COPR
   en ese archivo sigue fallando. `AGENTS.md` documenta esta excepción y la de
   umu-launcher (solo por acción del usuario, con SHA256 fijado).
 - **Regla 8 en `AGENTS.md`.** El código específico de otra distribución (Arch) no

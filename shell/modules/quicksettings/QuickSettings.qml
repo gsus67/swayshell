@@ -18,9 +18,10 @@ Item {
     readonly property var brightness: brightnessLoader.item
 
     readonly property bool wifiReady: network?.available === true && network.hasWifi
-    readonly property bool probeNeeded: running && nightlight?.available === true && !nightlight.active
+    // The gamma capability is checked only after the user opens the controls (checkGamma).
+    property bool gammaRequested: false
     readonly property bool nightlightReady: nightlight?.available === true
-        && (nightlight.active || gammaLoader.item?.supported === true)
+        && (nightlight.active || gammaLoader.item?.supported !== false)
     readonly property bool probingGamma: gammaLoader.item?.busy === true
     readonly property var outputs: audio ? audio.outputs.filter(node => node.ready && node.name !== "auto_null") : []
     readonly property var inputs: audio?.inputs ? audio.inputs.filter(node => node.ready && node.name !== "auto_null") : []
@@ -43,10 +44,21 @@ Item {
             Qt.callLater(controls.stopIfUnused);
     }
 
+    // Called when the user opens the controls; a running Night Light needs no check.
+    function checkGamma(): void {
+        if (!running || nightlight?.available !== true || nightlight.active)
+            return;
+        if (gammaLoader.item)
+            gammaLoader.item.refresh();
+        else
+            gammaRequested = true;
+    }
+
     function stopIfUnused(): void {
         if (widgets !== 0)
             return;
         running = false;
+        gammaRequested = false;
         hostServices = {};
     }
 
@@ -76,8 +88,8 @@ Item {
 
     Loader {
         id: gammaLoader
-        active: controls.running
-        sourceComponent: GammaProbe { needed: controls.probeNeeded }
+        active: controls.running && controls.gammaRequested
+        sourceComponent: GammaProbe {}
     }
 
     Loader {

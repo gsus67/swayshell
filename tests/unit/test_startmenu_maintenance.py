@@ -1702,6 +1702,25 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     ["/usr/bin/sudo", "--", "/usr/bin/systemctl", "enable", "--now", "firewalld"],
                 ] if line == suggestion else [])
 
+    def test_terminal_prompt_only_admits_the_fedora_firewall_command(self):
+        helper = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
+        self.assertEqual(list(helper["INSTALL_COMMANDS"]),
+                         ["sudo dnf install firewalld && sudo systemctl enable --now firewalld"])
+        for suggestion in ("sudo pacman -S ufw && sudo systemctl enable --now ufw",
+                           "sudo apt install ufw && sudo ufw enable"):
+            with (
+                self.subTest(suggestion=suggestion),
+                patch("os.geteuid", return_value=1000),
+                patch("os.path.samefile", return_value=True),
+                patch("sys.stdin.isatty", return_value=True),
+                patch("subprocess.run") as run,
+                patch("builtins.input") as prompt,
+                patch("sys.stdout", new_callable=io.StringIO),
+            ):
+                self.assertEqual(helper["main"](["en", suggestion]), 1)
+                run.assert_not_called()
+                prompt.assert_not_called()
+
     def test_first_start_offers_mise_only_once(self):
         main = self.helper["main"]
         with (

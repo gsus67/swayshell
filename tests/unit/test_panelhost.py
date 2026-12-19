@@ -17,7 +17,6 @@ def probe_host():
     host = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
     host = host.replace('import "BarGeometry.js"', 'import "core/BarGeometry.js"')
     host = host.replace("import Quickshell.Wayland", "import QtTest\nimport qs.core")
-    host = host[:host.index("    // The blur surface")] + "}\n"
     host = host.replace("PanelWindow {", "FloatingWindow {")
     start = host.index("        anchors { top:")
     end = host.index("        color: Theme.clear", start)
@@ -79,8 +78,7 @@ ShellRoot {
     }
 
     function inspect() {
-        const found = {gap: Theme.panelGap, radius: Theme.panelRadius, shadows: 0,
-            blurInset: host.panelContainer.blurInset};
+        const found = {gap: Theme.panelGap, radius: Theme.panelRadius, shadows: 0};
         const accent = String(Theme.accent);
         for (const child of host.panelContainer.children) {
             if (child.objectName === "panelShadow")
@@ -107,7 +105,12 @@ ShellRoot {
         };
         host.startMenuPosition = "center";
         report.centered = open("startmenu", "bottom", 40, 552 - gap);
+        report.pinnedCentered = host.pinnedStart;
         host.startMenuPosition = "button";
+        open("startmenu", "bottom", 40, 552 - gap);
+        report.pinnedButton = host.pinnedStart;
+        open("test", "bottom", 40, 552 - gap);
+        report.pinnedOther = host.pinnedStart;
         // The Start menu under a top bar, and on a vertical bar (where startInset does not apply).
         report.menuTop = open("startmenu", "top", 40, 48 + gap);
         report.menuSides = [open("startmenu", "left", 300, 48 + gap), open("startmenu", "right", 300, 752 - gap)];
@@ -191,7 +194,9 @@ ShellRoot {
                     outline = report["look"]["outline"]
                     self.assertEqual((outline["width"], outline["accent"]), (1, False))
                     self.assertLess(outline["spread"], 0.05)
-                    self.assertEqual(report["look"]["blurInset"], 0)
+                    # Only the button position pins Eleven's Start menu; centring and other panels do not.
+                    self.assertEqual((report["pinnedButton"], report["pinnedCentered"], report["pinnedOther"]),
+                                     (True, False, False))
 
             # 800x600, 48 px bar, 256x136 panel: under its control, 8 px away from bar and edges.
             crystal = reports["crystal"]
@@ -217,10 +222,12 @@ ShellRoot {
             outline = crystal["look"]["outline"]
             self.assertEqual((outline["width"], outline["accent"]), (1, False))
             self.assertLess(outline["spread"], 0.05)
-            self.assertEqual(crystal["look"]["blurInset"], 5)
+            self.assertEqual((crystal["pinnedButton"], crystal["pinnedCentered"], crystal["pinnedOther"]),
+                             (False, False, False))
 
             other = reports["other"]
-            self.assertEqual(other["look"]["blurInset"], 0)
+            self.assertEqual((other["pinnedButton"], other["pinnedCentered"], other["pinnedOther"]),
+                             (False, False, False))
             self.assertEqual(other["look"]["gap"], 8)
             self.assertEqual(other["top"], [0, 56, 240, 120])
             self.assertEqual(other["bottom"], [0, 424, 240, 120])
@@ -340,7 +347,7 @@ ShellRoot {
                     signs = tuple((value > 0) - (value < 0) for value in start[1:3])
                     self.assertEqual(signs, expected)
                     self.assertEqual(end[:3], [1, 0, 0])
-                    # The geometry itself never moves, so the blur surface stays put.
+                    # The geometry itself never moves.
                     self.assertEqual(start[3:], end[3:])
                     # Animated panels stay loaded until they have left.
                     self.assertFalse(report[name]["unloaded"])
@@ -565,13 +572,6 @@ ShellRoot {
                 with self.subTest(immediate=name):
                     self.assertEqual((report[name]["loaded"], report[name]["window"]), (False, False))
 
-    def test_pinned_start_relies_on_centered_alone_for_the_menu_position(self):
-        source = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
-        # startMenuPosition only admits "button" and "center", and "center" is already part of `centered`.
-        self.assertIn('readonly property bool pinnedStart: Theme.eleven && shownId === "startmenu" && !centered\n',
-                      source)
-        self.assertNotIn('startMenuPosition === "button"', source)
-
     def test_startmenu_functions_with_defaults_have_no_type_annotations(self):
         panel = (ROOT / "shell/modules/startmenu/Panel.qml").read_text(encoding="utf-8")
         signatures = re.findall(r"\bfunction\s+\w+\s*\([^)]*\)\s*(?::\s*\w+)?", panel)
@@ -600,14 +600,9 @@ ShellRoot {
         self.assertIn("clip: Theme.panelRadius > 0", panel_body)
         self.assertIn("border.width: Theme.floatingPanels ? 1 : Theme.borderWidth", panel_body)
         self.assertIn("border.color: Theme.floatingPanels ? Theme.panelOutline : Theme.accent", panel_body)
-        blur = source[source.index("id: panelBlur"):]
-        self.assertIn('WlrLayershell.namespace: "swayshell-panel-glass"', blur)
-        self.assertIn("Theme.panelBlur", blur)
-        self.assertIn("mask: Region {}", blur)
-        self.assertIn("implicitWidth: panel.width - 2 * panel.blurInset", blur)
-        self.assertIn("implicitHeight: panel.height - 2 * panel.blurInset", blur)
-        self.assertIn("left: Math.round(panel.x) + panel.blurInset", blur)
-        self.assertIn("top: Math.round(panel.y) + panel.blurInset", blur)
+        self.assertNotIn("swayshell-panel-glass", source)
+        self.assertNotIn("panelBlur", source)
+        self.assertEqual(source.count("PanelWindow {"), 1)
 
         smoke = (ROOT / "tests/smoke/shell.qml").read_text(encoding="utf-8")
         self.assertNotIn("PopupWindow", smoke)

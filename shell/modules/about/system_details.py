@@ -55,18 +55,25 @@ def displays():
     return ", ".join(modes[:8])
 
 
-def package_count():
-    pacman = Path("/var/lib/pacman/local")
-    if pacman.is_dir():
+def is_arch(os_release=Path("/etc/os-release")):
+    """Whether os-release names Arch; Fedora also ships pacman files, so only this decides."""
+    try:
+        lines = os_release.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    for line in lines:
+        key, _, value = line.partition("=")
+        if key == "ID" and value.strip().strip("\"'").lower() == "arch":
+            return True
+        if key == "ID_LIKE" and "arch" in value.strip().strip("\"'").lower().split():
+            return True
+    return False
+
+
+def package_count(arch=None, pacman=Path("/var/lib/pacman/local")):
+    if is_arch() if arch is None else arch:
         try:
             return sum(entry.is_dir() for entry in pacman.iterdir())
-        except OSError:
-            return 0
-    dpkg = Path("/var/lib/dpkg/status")
-    if dpkg.is_file():
-        try:
-            with dpkg.open(encoding="utf-8", errors="replace") as status:
-                return sum(line.rstrip() == "Status: install ok installed" for line in status)
         except OSError:
             return 0
     return command("/usr/bin/rpm", "-qa", "--qf", ".\n").count("\n")

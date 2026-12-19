@@ -1,5 +1,25 @@
 # Instalar swayshell en Fedora
 
+## Instalación rápida
+
+Requisito: Fedora con `git`. Copia y pega este único bloque en una terminal
+dentro de tu sesión gráfica:
+
+```sh
+git clone --depth 1 --branch v0.1.118 https://github.com/gsus67/swayshell.git ~/.local/share/swayshell-src && ~/.local/share/swayshell-src/scripts/install.sh
+```
+
+1. El instalador pide la contraseña de `sudo` en la terminal e instala lo mínimo.
+2. Abre una ventana gráfica donde eliges idioma, tema, módulos y paquetes
+   opcionales, y muestra el avance.
+3. Al terminar, cierra la sesión y entra con Sway. La copia queda en
+   `~/.local/share/swayshell-src`, así que las actualizaciones desde el menú
+   siguen disponibles. Como `git clone --branch` deja la copia en una etiqueta
+   sin rama, el instalador crea en ella la rama local `main` (sin tocar los
+   archivos) para que el menú y `scripts/bootstrap.sh` puedan actualizarla.
+
+## Instalación verificada (firmas)
+
 Selecciona una etiqueta publicada en la página de releases y sustituye `vX.Y.Z`.
 Descarga los archivos en una carpeta vacía:
 

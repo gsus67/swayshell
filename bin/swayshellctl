@@ -69,7 +69,7 @@ class Arrangement(NamedTuple):
 
 
 ARRANGEMENTS = {
-    # As in Windows 11: monitors on the left, Start and apps in the center, the tray corner on the right.
+    # Order: monitors on the left, Start and apps in the center, the tray corner on the right.
     "eleven-layout": Arrangement(
         copy="eleven-layout.json", position="bottom",
         order={
@@ -83,7 +83,7 @@ ARRANGEMENTS = {
         enabled=("tasks", "quicksettings", "tray"), disabled=QUICKSETTINGS_TILES, dock={},
         invalid="cli.eleven_layout_invalid", no_undo="cli.eleven_layout_no_undo",
     ),
-    # As in macOS: the menu (with the session actions beside it) on the left, status and clock on the right.
+    # Order: the menu (with the session actions beside it) on the left, status and clock on the right.
     # The dock replaces the taskbar, which keeps a place for whoever turns it back on.
     "crystal-layout": Arrangement(
         copy="crystal-layout.json", position="top",
@@ -684,6 +684,12 @@ def arrangement_snapshot(preset, raw):
         kept = {key: entry[key] for key in arrangement_module_keys(preset, module_id) if key in entry}
         if kept:
             saved["modules"][module_id] = kept
+    toggled = (*preset.enabled, *preset.disabled)
+    for module_id in QUICKSETTINGS_TILES:
+        # An empty entry says the tile had no switch: `tiles` then knows that a later `enabled: false`
+        # is its own and does not take it for the user's.
+        if module_id in toggled:
+            saved["modules"].setdefault(module_id, {})
     if preset.dock and "dock" in raw:
         saved["dock"] = {key: raw["dock"][key] for key in preset.dock if key in raw["dock"]}
     return saved
@@ -692,14 +698,22 @@ def arrangement_snapshot(preset, raw):
 def tiles_snapshot(saved, raw):
     """The undo copy of an arrangement applied before the tiles were turned off, plus their old switches.
 
-    A tile that raw already switches off is left out: nothing says whether the user or an earlier
-    run of this step did it, and undoing then returns it to its default.
+    Each tile keeps the switch it had: `true`, `false`, or an empty entry when it had none, so that
+    `undo` returns exactly that. A tile the copy already knows (a switch, or the empty entry) is left
+    alone: its `enabled: false` in raw may be the one an earlier run of this step wrote. A copy that
+    names the tile without a switch (only section or order) does not say whether it had none, so
+    there a `false` is not taken as the original: it could be that earlier run's.
     """
     result = deepcopy(saved)
     for module_id in QUICKSETTINGS_TILES:
+        entry = result["modules"].get(module_id)
+        if entry == {} or (entry and "enabled" in entry):
+            continue
         enabled = raw.get("modules", {}).get(module_id, {}).get("enabled")
-        if enabled is not None and enabled is not False and "enabled" not in result["modules"].get(module_id, {}):
+        if isinstance(enabled, bool) and (enabled or entry is None):
             result["modules"].setdefault(module_id, {})["enabled"] = enabled
+        elif entry is None:
+            result["modules"][module_id] = {}
     return result
 
 
@@ -1635,8 +1649,10 @@ def execute(args, config_dir):
             theme = canonical_theme_name(args.value)
         # Applying twice changes nothing and must not replace the original copy.
         if preset is not None and args.operation == "tiles":
-            if changed != raw:
-                undo = (copy_path, tiles_snapshot(saved, retire_bar_modules(raw)))
+            remembered = tiles_snapshot(saved, retire_bar_modules(raw))
+            # Also when the config stays as it is: the copy may still lack the tiles' original switches.
+            if changed != raw or remembered != saved:
+                undo = (copy_path, remembered)
         elif (arrangement is not None and args.operation == "apply" and changed != raw
                 and not os.path.lexists(copy_path)):
             undo = (copy_path, arrangement_snapshot(preset, retire_bar_modules(raw)))

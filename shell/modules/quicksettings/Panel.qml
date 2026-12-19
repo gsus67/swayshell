@@ -182,7 +182,6 @@ Item {
                 // Service state, not child visibility: that one is effective and would never turn back on.
                 visible: panel.tileLayout && !!(panel.controls.wifiReady || panel.bluetooth?.available
                     || panel.controls.nightlightReady
-                    || panel.services.notifications
                     || (panel.audio?.toggleMute && (panel.controls.volumeReady || panel.controls.inputReady)))
 
                 Keys.onPressed: event => {
@@ -260,16 +259,8 @@ Item {
                     glyph: panel.audio?.inputIcon || Icons.glyph("microphone")
                     onRequested: panel.audio.toggleMute(panel.audio.source)
                 }
-                ElevenQuickTile {
-                    objectName: "eleven-dnd"
-                    width: tiles.tileWidth
-                    visible: !!panel.services.notifications
-                    active: panel.services.notifications?.doNotDisturb === true
-                    text: I18n.t("notifications.dnd")
-                    status: I18n.t(active ? "common.on" : "common.off")
-                    glyph: Icons.glyph(active ? "notifications-off" : "notifications")
-                    onRequested: panel.services.notifications.doNotDisturb = !panel.services.notifications.doNotDisturb
-                }
+                // "No molestar" is not here: Eleven and CrystalShell already have its switch in the
+                // notification centre of the clock panel, and two controls for one state would be a duplicate.
             }
 
             // The switches and tiles only turn the radios on and off: the networks and the paired
@@ -673,7 +664,7 @@ Item {
             }
 
             ListRow {
-                visible: !panel.controls.hasControls && !(panel.tileLayout && panel.services.notifications)
+                visible: !panel.controls.hasControls
                 width: parent.width
                 label: I18n.t("quicksettings.unavailable")
             }

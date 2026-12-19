@@ -84,7 +84,6 @@ Singleton {
     readonly property color barAccentFill: Qt.rgba(accent.r, accent.g, accent.b, barAlpha)
     readonly property string effectivePanelBackgroundMode: panelBackgroundMode === "auto"
         ? effectiveBarBackgroundMode : panelBackgroundMode
-    readonly property bool panelBlur: effectivePanelBackgroundMode === "glass" && panelAlpha < 1
     // Existing panelOpacity values supply a fallback until a level is saved.
     readonly property real panelAlpha: 1 - transparencyPercent(effectivePanelBackgroundMode, panelTransparency,
         panelOpacity, true) / 100

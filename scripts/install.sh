@@ -161,6 +161,20 @@ has_command() {
     type -P "$1" >/dev/null
 }
 
+# Arch-only code stays hidden elsewhere: Fedora also packages pacman, so the command proves nothing.
+is_arch() {
+    local key value file=${SWAYSHELL_OS_RELEASE:-/etc/os-release}
+    [[ -r $file ]] || return 1
+    while IFS='=' read -r key value || [[ -n $key ]]; do
+        value=${value//[\"\']/}
+        case $key in
+            ID) [[ $value == arch ]] && return 0 ;;
+            ID_LIKE) [[ " $value " == *" arch "* ]] && return 0 ;;
+        esac
+    done < "$file"
+    return 1
+}
+
 has_font() {
     has_command fc-list || return 1
     local kind=$1 line family
@@ -213,7 +227,7 @@ available() {
             local package=$1
             if [[ $package == papirus ]]; then package=papirus-icon-theme; fi
             { has_command rpm && rpm -q -- "$package" >/dev/null 2>&1; } ||
-                { has_command pacman && pacman -Qq -- "$package" >/dev/null 2>&1; }
+                { is_arch && has_command pacman && pacman -Qq -- "$package" >/dev/null 2>&1; }
             ;;
         *) has_command "$1" ;;
     esac
@@ -1082,6 +1096,29 @@ if $dry_run; then
     fi
     exit 0
 fi
+
+# `git clone --branch vX.Y.Z` leaves a detached HEAD, which neither the menu
+# update nor scripts/bootstrap.sh accept. In the official source copy, give a
+# clone made at a release tag a local main that tracks origin. Files are untouched.
+release_git() {
+    env -i PATH="$PATH" HOME="$HOME" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+        GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 "$git_bin" -c core.hooksPath=/dev/null -C "$root" "$@"
+}
+adopt_release_clone() {
+    local git_bin home_real
+    home_real=$(cd -- "$HOME" && pwd -P) || return 0
+    [[ $root == "$home_real/.local/share/swayshell-src" && -d $root/.git && ! -L $root/.git ]] || return 0
+    git_bin=$(type -P git) || return 0
+    release_git symbolic-ref -q HEAD >/dev/null 2>&1 && return 0
+    release_git show-ref --verify --quiet refs/heads/main && return 0
+    release_git describe --tags --exact-match --match 'v*' HEAD >/dev/null 2>&1 || return 0
+    if ! { release_git switch -q -c main &&
+        release_git config branch.main.remote origin &&
+        release_git config branch.main.merge refs/heads/main; }; then
+        message install.release_branch_failed "path=$root" >&2
+    fi
+}
+adopt_release_clone
 
 profile=$(login_profile)
 if $gui; then

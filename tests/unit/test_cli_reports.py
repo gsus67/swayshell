@@ -254,8 +254,6 @@ class CliReportTests(unittest.TestCase):
         self.assertIn("'3'", self.err.getvalue())
         self.assertIn("minúsculas", self.err.getvalue())
 
-    # V2: the blur probe is exercised by behaviour in tests/unit/test_window_blur.py
-
     # V4
     def test_default_theme_never_shows_the_loose_modules_and_the_tiles_together(self):
         default = json.loads((ROOT / "config/config.default.json").read_text(encoding="utf-8"))

@@ -1236,44 +1236,29 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.sway_config.read_bytes(), original)
         self.assertTrue(palette.is_file())
 
-    def test_panel_blur_preserves_user_blur_radius(self):
-        blur_only = b"exec_always --no-startup-id swaymsg -q 'layer_effects swayshell-panel-glass blur enable'"
-        blur_with_radius = blur_only + b" && swaymsg -q 'blur_radius 8'"
-        included = self.sway_config.parent / "fx.conf"
-        included.parent.mkdir(parents=True, exist_ok=True)
-        included.write_bytes(b"blur_radius 6\n")
-        for user_config, expects_radius in (
-            (b"set $mod Mod4\n", True),
-            (b"# blur_radius 4\n", True),
-            (b"blur_radius 4\n", False),
-            (b"include fx.conf\n", False),
-            (b"exec_always swaymsg -q 'blur_radius 5'\n", False),
-        ):
+    def test_managed_block_has_no_panel_effects_and_removes_the_old_ones(self):
+        legacy = (b"exec_always --no-startup-id swaymsg -q 'layer_effects swayshell-panel-glass blur enable'",
+                  b"exec_always --no-startup-id swaymsg -q 'layer_effects swayshell-panel-glass blur enable'"
+                  b" && swaymsg -q 'blur_radius 8'")
+        end_marker = b"# END swayshell (scripts/install.sh)"
+        for user_config in (b"set $mod Mod4\n", b"blur_radius 4\n"):
             with self.subTest(user_config=user_config):
-                self.sway_config.write_bytes(user_config)
-                result = self.install()
-                self.assertEqual(result.returncode, 0, result.stderr)
-                managed = self.sway_config.read_bytes().split(b"# BEGIN swayshell", 1)[1]
-                self.assertIn(blur_only, managed)
-                if expects_radius:
-                    self.assertIn(blur_with_radius, managed)
-                else:
-                    self.assertNotIn(b"blur_radius 8", managed)
-                result = self.cli("apply")
-                self.assertEqual(result.returncode, 0, result.stderr)
-                managed_after = self.sway_config.read_bytes().split(b"# BEGIN swayshell", 1)[1]
-                self.assertEqual(blur_with_radius in managed_after, expects_radius)
-                self.assertIn(blur_only, managed_after)
-
-        # Adding blur_radius after installation makes apply drop the managed default.
-        self.sway_config.write_bytes(b"set $mod Mod4\n")
-        self.assertEqual(self.install().returncode, 0)
-        self.assertIn(blur_with_radius, self.sway_config.read_bytes())
-        self.sway_config.write_bytes(b"blur_radius 3\n" + self.sway_config.read_bytes())
-        self.assertEqual(self.cli("apply").returncode, 0)
-        managed = self.sway_config.read_bytes().split(b"# BEGIN swayshell", 1)[1]
-        self.assertIn(blur_only, managed)
-        self.assertNotIn(b"blur_radius 8", managed)
+                self.write_sway_config(user_config)
+                self.assertEqual(self.install().returncode, 0)
+                installed =self.sway_config.read_bytes()
+                self.assertNotIn(b"layer_effects", installed)
+                self.assertNotIn(b"blur_radius 8", installed)
+                self.assertEqual(installed.count(b"blur_radius 4"), user_config.count(b"blur_radius 4"))
+                end = installed.index(end_marker)
+                for old in legacy:
+                    with self.subTest(old=old):
+                        stale = installed[:end] + old + b"\n" + installed[end:]
+                        self.sway_config.write_bytes(stale)
+                        self.assertEqual(self.cli("apply").returncode, 0)
+                        self.assertEqual(self.sway_config.read_bytes(), installed)
+                        self.sway_config.write_bytes(stale)
+                        self.assertEqual(self.install().returncode, 0)
+                        self.assertEqual(self.sway_config.read_bytes(), installed)
 
     def test_warns_about_direct_bar_execs_and_leaves_them_intact(self):
         original = (b'exec --no-startup-id "/usr/bin/waybar" -l error\n'

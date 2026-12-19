@@ -353,6 +353,30 @@ class InstallScriptWindowTests(unittest.TestCase):
         # Showing them installs nothing.
         self.assertEqual(self.sudo_calls(), [])
 
+    def required_package_checks(self, os_release):
+        """Names pacman was asked about while the installer listed the required packages."""
+        release = self.home / "os-release"
+        release.write_text(os_release, encoding="utf-8")
+        self.env.update(WAYLAND_DISPLAY="wayland-test", SWAYSHELL_OS_RELEASE=str(release))
+        self.executable("pacman", 'printf "%s\\n" "$*" >> "$HOME/pacman.log"\nexit 1\n')
+        self.executable("rpm", "exit 1\n")
+        self.window({"action": "cancel"})
+        self.install_in_terminal()
+        log = self.home / "pacman.log"
+        return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+    def test_fedora_never_asks_pacman_about_packages_even_if_it_has_the_command(self):
+        # Fedora packages pacman too, so having the command says nothing about the distribution.
+        self.assertEqual(self.required_package_checks('NAME="Fedora Linux"\nID=fedora\n'), [])
+        self.assertEqual(self.required_package_checks('ID=other\nID_LIKE="rhel fedora"\n'), [])
+
+    def test_arch_asks_pacman_about_the_required_packages(self):
+        for text in ('ID=arch\n', 'ID=cachyos\nID_LIKE="arch"\n'):
+            with self.subTest(text=text):
+                (self.home / "pacman.log").unlink(missing_ok=True)
+                calls = self.required_package_checks(text)
+                self.assertIn("-Qq -- papirus-icon-theme", calls)
+
     def test_no_answer_in_time_goes_on_in_text_mode_without_buffered_keys(self):
         self.env["WAYLAND_DISPLAY"] = "wayland-test"
         self.env["SWAYSHELL_INSTALLER_TIMEOUT"] = "0"

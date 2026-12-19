@@ -56,7 +56,8 @@ class QuickSettingsTests(unittest.TestCase):
                 (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             mod = root / "modules/quicksettings"
             shutil.copytree(MODULE, mod)
-            (mod / "gamma_probe.py").write_text("raise SystemExit(0)\n")
+            (mod / "gamma_probe.py").write_text(
+                "from pathlib import Path\nPath(__file__).with_name('gamma-ran').write_text('1')\nraise SystemExit(0)\n")
             # The path is always redirected; without the fake there is no brightness control.
             backlight = root / "brightnessctl"
             script = f"""#!{sys.executable}
@@ -103,6 +104,8 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
             self.assertEqual(json.loads((root / "brightness-write.json").read_text()), [
                 "--machine-readable", "--class=backlight", "--device", "test_backlight", "--min-value=1", "set", "1%",
             ])
+            # The gamma check ran once the user opened the controls.
+            self.assertTrue((root / "modules/quicksettings/gamma-ran").is_file())
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_eleven_and_crystal_tiles_and_bar_status(self):
@@ -113,32 +116,8 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
                     with self.run_panel(template, "QUICK_SETTINGS_ELEVEN_PASSED", backlight_present=not minimal):
                         pass
 
-    def test_list_rows_answer_enter_ignore_key_repeat_and_set_height_and_role(self):
-        source = (MODULE / "Panel.qml").read_text(encoding="utf-8")
-        for key in ("Return", "Enter", "Space"):
-            with self.subTest(key=key):
-                handlers = re.findall(rf"Keys\.on{key}Pressed: event => \{{ if \(!event\.isAutoRepeat\) \w+\(\); \}}",
-                                      source)
-                self.assertEqual(len(handlers), 2, "una fila Wi-Fi y una Bluetooth")
-        self.assertNotRegex(source, r"Keys\.on(Return|Enter|Space)Pressed: \w+\(\)")
-        self.assertEqual(source.count("Accessible.role: joinable ? Accessible.Button : Accessible.StaticText"), 2)
-        self.assertNotRegex(source, r"Accessible\.role: Accessible\.Button")
-        self.assertEqual(source.count('height: contextLabel !== "" ? Theme.menuDetailHeight : implicitHeight'), 2)
-        self.assertIn("Theme.menuDetailHeight", re.search(r"listMaxHeight: [^\n]*", source).group(0))
-
-    def test_panel_reveal_only_scrolls_flickables_between_the_control_and_its_contents(self):
-        source = (MODULE / "Panel.qml").read_text(encoding="utf-8")
-        body = source[source.index("    function reveal(item)"):source.index("    // Whether the keyboard focus sits")]
-        self.assertIn("lists.push(ancestor)", body)
-        self.assertLess(body.index("if (ancestor === contents)"), body.index("scrollInto(list, item)"))
-        self.assertNotRegex(body, r"\n            if \(ancestor\.contentItem[^\n]*\n\s*scrollInto\(ancestor")
-
-    def test_list_row_tracks_the_hover_of_a_row_that_becomes_actionable_later(self):
-        source = (ROOT / "shell/ui/ListRow.qml").read_text(encoding="utf-8")
-        # The tracking handler is always on: one that is switched on later waits for the next pointer move.
-        self.assertIn("HoverHandler { id: hover }", source)
-        self.assertRegex(source, r"HoverHandler \{\s*enabled: row\.switchInteractive \|\| row\.actionable\s*"
-                                 r"cursorShape: Qt\.PointingHandCursor\s*\}")
+    # The keys, the roles, the heights and the reveal of the Wi-Fi and Bluetooth rows are checked with real
+    # rows in QML_PANEL (checkLists, checkListHeights, checkRevealStaysInside, checkRowsAnswerTheKeyboard).
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_list_row_hover_highlights_only_rows_that_can_act(self):
@@ -204,6 +183,7 @@ ShellRoot {
     property bool wifiHardware: false
     property var calls: []
     property int opens: 0
+    property bool gammaChecked: false
     property int phase: -1
     property double dragCheckedAt: 0
     readonly property var services: ({network: network, bluetooth: bluetooth, nightlight: nightlight,
@@ -400,6 +380,14 @@ ShellRoot {
             hardware = true;
             phase++;
         } else if (phase === 1 && settings.nightlightReady && !settings.probingGamma) {
+            if (!gammaChecked) {
+                // The tile is there from the declared tool alone; no check ran at startup or on a timer.
+                require(!settings.gammaRequested, "sin comprobación de gamma antes de abrir los controles");
+                gammaChecked = true;
+                widget.togglePanel();
+                require(settings.gammaRequested, "abrir los controles comprueba el gamma");
+                return;
+            }
             require(!find(panel.item, "wifi").visible, "Wi-Fi sin adaptador");
             wifiHardware = true;
             for (const name of ["wifi", "bluetooth", "nightlight", "volume", "output",
@@ -647,7 +635,7 @@ ShellRoot {
 
     function tile(name) { return find(panel.item, "eleven-" + name); }
     function shownTiles() {
-        return ["wifi", "bluetooth", "nightlight", "sound", "microphone", "dnd"]
+        return ["wifi", "bluetooth", "nightlight", "sound", "microphone"]
             .filter(name => tile(name).visible);
     }
     function top(item) { return item.mapToItem(panel.item, 0, 0).y; }
@@ -924,6 +912,30 @@ ShellRoot {
         }
         panelScroll().contentY = 0;
     }
+    // Space, Return and Enter on the row with the focus act once each; one that cannot act now ignores them.
+    function checkRowsAnswerTheKeyboard() {
+        const cases = [
+            [listRows(listKinds().wifi)[2], "connect:u-cafe", network],
+            [listRows(listKinds().bluetooth)[1], "device:BB", bluetooth],
+        ];
+        for (const [row, call, model] of cases) {
+            row.forceActiveFocus();
+            for (const key of [Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter]) {
+                const before = calls.filter(entry => entry === call).length;
+                keys.keyClick(key);
+                require(calls.filter(entry => entry === call).length === before + 1,
+                    "tecla " + key + " en " + row.label + ": " + calls);
+            }
+            // A busy service blocks the row: the keys do nothing.
+            model.busy = true;
+            const busyCalls = calls.length;
+            for (const key of [Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter])
+                keys.keyClick(key);
+            model.busy = false;
+            require(calls.length === busyCalls, "la fila ocupada responde al teclado: " + calls);
+        }
+        panelScroll().contentY = 0;
+    }
     function statusIcons() {
         return ["statusNetwork", "statusVolume", "statusBattery"].map(name => find(bar.item, name))
             .filter(icon => icon && icon.visible);
@@ -975,7 +987,7 @@ ShellRoot {
             const item = tile(name);
             item.forceActiveFocus();
             for (const key of [Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter]) {
-                // Switching the night light off starts a new gamma probe: the tile is busy meanwhile.
+                // The tile may still be busy with an earlier action.
                 for (let tries = 0; tries < 60 && !item.interactive; tries++)
                     keys.wait(50);
                 require(press(key) === 1, "tecla " + key + " en " + name + ": " + calls);
@@ -994,17 +1006,11 @@ ShellRoot {
             move("wifi", Qt.Key_Down, "nightlight");
             move("nightlight", Qt.Key_Up, "wifi");
             move("bluetooth", Qt.Key_Down, "sound");
-            move("sound", Qt.Key_Down, "dnd");
-            move("microphone", Qt.Key_Right, "dnd");
-            move("dnd", Qt.Key_Up, "sound");
             move("microphone", Qt.Key_Down, "microphone");
         } else {
             move("nightlight", Qt.Key_Right, "sound");
             move("bluetooth", Qt.Key_Down, "microphone");
             move("microphone", Qt.Key_Up, "bluetooth");
-            move("nightlight", Qt.Key_Down, "dnd");
-            move("microphone", Qt.Key_Right, "dnd");
-            move("dnd", Qt.Key_Up, "nightlight");
             move("sound", Qt.Key_Down, "sound");
         }
         move("wifi", Qt.Key_Up, "wifi");
@@ -1159,19 +1165,19 @@ ShellRoot {
             phase++;
         } else if (phase === 2) {
             const grid = find(panel.item, "elevenTiles");
-            require(grid.visible && shownTiles().length === 6, "mosaicos: " + shownTiles());
+            require(grid.visible && shownTiles().length === 5, "mosaicos: " + shownTiles());
+            // The switch lives in the notification centre of the clock panel, so the service being there
+            // adds no tile here: a second control for the same state would be a duplicate.
+            require(dnd.doNotDisturb === false && !find(panel.item, "eleven-dnd"), "No molestar duplicado");
             for (const name of ["wifi", "bluetooth", "nightlight"])
                 require(!find(panel.item, name).visible, "interruptor clásico con mosaicos: " + name);
-            const [wifi, bt, night, sound, mic, quiet] = shownTiles().map(tile);
+            const [wifi, bt, night, sound, mic] = shownTiles().map(tile);
             if (crystal) {
-                require(wifi.y === bt.y && night.y === sound.y && mic.y === quiet.y
-                    && night.y > wifi.y && mic.y > night.y, "filas");
-                require(wifi.x < bt.x && night.x === wifi.x && mic.x === wifi.x
-                    && sound.x === bt.x && quiet.x === bt.x, "columnas");
+                require(wifi.y === bt.y && night.y === sound.y && night.y > wifi.y && mic.y > night.y, "filas");
+                require(wifi.x < bt.x && night.x === wifi.x && mic.x === wifi.x && sound.x === bt.x, "columnas");
             } else {
                 require(wifi.y === bt.y && bt.y === night.y && sound.y === mic.y && sound.y > wifi.y, "filas");
                 require(wifi.x < bt.x && bt.x < night.x && sound.x === wifi.x && mic.x === bt.x, "columnas");
-                require(quiet.y === sound.y && quiet.x === night.x, "sitio de No molestar");
             }
             const circle = item => find(item, "tileCircle");
             require(find(wifi, "tileBackground").radius === (crystal ? Theme.controlRadius : 6), "radio");
@@ -1186,13 +1192,7 @@ ShellRoot {
             }
             for (const name of ["volumeCard", "brightnessCard"])
                 require(find(panel.item, name).border.width === (crystal ? 1 : 0), "tarjeta: " + name);
-            require(!quiet.active && quiet.status === I18n.t("common.off"), "estado de No molestar");
-            quiet.clicked();
-            require(dnd.doNotDisturb && quiet.active && quiet.status === I18n.t("common.on"),
-                "No molestar sin activar");
-            quiet.clicked();
-            require(!dnd.doNotDisturb && !quiet.active, "No molestar sin apagar");
-            require([wifi, bt, night, sound, mic, quiet].every(item => item.x + item.width <= grid.width
+            require([wifi, bt, night, sound, mic].every(item => item.x + item.width <= grid.width
                 && item.height >= (crystal ? 48 : 72)), "tamaño de los mosaicos");
             for (const name of ["volume", "volumeMute", "brightness", "output", "inputVolume", "inputMute",
                                 "input", "stream", "streamMute", "streamVolume", "battery"])
@@ -1251,9 +1251,11 @@ ShellRoot {
         } else if (phase === 7) {
             requireStrip(1, false);
             require(!tile("sound").visible && !tile("microphone").visible, "mosaicos de audio sin audio");
-            // The remaining tiles close the gap: No molestar becomes the fourth one.
-            require(crystal ? tile("dnd").y === tile("nightlight").y && tile("dnd").x === tile("bluetooth").x
-                : tile("dnd").y > tile("wifi").y && tile("dnd").x === tile("wifi").x, "hueco sin audio");
+            // The remaining tiles close the gap left by the audio ones.
+            require(JSON.stringify(shownTiles()) === '["wifi","bluetooth","nightlight"]', "mosaicos sin audio");
+            require(crystal ? tile("nightlight").y > tile("wifi").y && tile("nightlight").x === tile("wifi").x
+                : tile("nightlight").y === tile("wifi").y && tile("nightlight").x > tile("bluetooth").x,
+                "hueco sin audio");
             bar.item.vertical = true;
             phase++;
         } else if (phase === 8) {
@@ -1274,6 +1276,7 @@ ShellRoot {
             // Keyboard focus on a row past the third one scrolls its list and the panel here too.
             checkListFocusScroll("en el tema clásico");
             checkFocusBorderOnlyOnActionableRows();
+            checkRowsAnswerTheKeyboard();
             // The loose modules are active again: no duplicate lists, whatever the theme.
             refreshed = bluetooth.refreshes;
             panel.item.services = panelServices(true);
@@ -1384,6 +1387,12 @@ ShellRoot {
         require(!rows[1].highlighted, "la fila con foco no accionable se resalta al pasar el puntero");
         over(3);
         require(!rows[3].highlighted, "una fila simple se resalta al pasar el puntero");
+        // A row that becomes actionable while the pointer already rests on it lights up without a new move.
+        over(3);
+        rows[3].actionable = true;
+        require(rows[3].highlighted, "la fila que pasa a ser accionable no se resalta bajo el puntero");
+        rows[3].actionable = false;
+        require(!rows[3].highlighted, "la fila que deja de ser accionable sigue resaltada");
         over(2);
         require(rows[2].highlighted, "la fila con interruptor no se resalta al pasar el puntero");
         // The keyboard focus still marks the row that cannot act, and the plain one stays unmarked.

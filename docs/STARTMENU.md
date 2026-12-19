@@ -307,8 +307,7 @@ color de texto del tema. También puedes abrirla con
 `swayshellctl task-manager` o **Ctrl+Mayús+Esc** si la combinación está libre.
 Al abrir `btop`, swayshell genera un perfil temporal privado que usa la paleta
 activa para bordes, selección y gráficas. El fondo toma la opacidad del tema
-del panel y el modo cristal aplica desenfoque si el compositor lo admite. El
-perfil se elimina al cerrar el monitor y la configuración habitual de `btop`
+del panel. El perfil se elimina al cerrar el monitor y la configuración habitual de `btop`
 queda intacta.
 
 **Sistema → Guardados de .exe** abre la ventana para crear y restaurar copias
