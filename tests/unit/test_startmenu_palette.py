@@ -99,9 +99,15 @@ class SearchPaletteTests(unittest.TestCase):
             for name in ("i18n", "themes", "bin", "lib"):
                 (root / name).symlink_to(ROOT / name, target_is_directory=True)
             (session / "shell.qml").write_text(source, encoding="utf-8")
+            # The probes wait for installed applications; a bare system may have none.
+            applications = root / "data" / "applications"
+            applications.mkdir(parents=True)
+            for name in ("editor", "files"):
+                (applications / f"swayshell-probe-{name}.desktop").write_text(
+                    f"[Desktop Entry]\nType=Application\nName=Probe {name}\nExec=/usr/bin/true\n", encoding="utf-8")
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": str(root / "config"),
-                   "XDG_STATE_HOME": str(root / "state")}
+                   "XDG_STATE_HOME": str(root / "state"), "XDG_DATA_HOME": str(root / "data")}
             env.pop("WAYLAND_DISPLAY", None)
             result = subprocess.run(  # noqa: S603 - resolved quickshell, local probe written here
                 [QS, "-p", str(session / "shell.qml"), "--no-color"],
@@ -116,6 +122,8 @@ class SearchPaletteTests(unittest.TestCase):
     @unittest.skipUnless(QS, "Quickshell requerido")
     def test_live_palette_searches_calculates_launches_and_closes(self):
         output = self.run_probe(PROBE, "PALETTE_OK")
+        # This probe has no appearance service: its watcher must stay unconnected.
+        self.assertNotIn("onRunningChanged", output)
         # Loading the real Start panel prints "Member palette ... overrides" if it redeclares the Qt
         # Quick Controls `palette`; this catches it at run time (the quicksettings panel is only
         # covered by the source check above, because it needs services this probe does not mock).

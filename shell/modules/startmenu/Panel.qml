@@ -1688,7 +1688,8 @@ FocusScope {
     }
 
     Connections {
-        target: panel.appearance
+        // Without the service there is nothing to watch: undefined would fall back to the parent.
+        target: panel.appearance ?? null
         function onRunningChanged(): void {
             if (!panel.appearance.running) {
                 configuration.reload();
