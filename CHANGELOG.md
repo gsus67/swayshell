@@ -9,11 +9,26 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## v0.1.119
 
 - **Versión del proyecto en `VERSION`.** El archivo `VERSION` (`0.1.119`) fija la
-  versión; la instalación rápida del README y de `docs/INSTALACION.md` clona
-  `v0.1.119`, la primera etiqueta cuyo instalador deja la copia en `main`
-  siguiendo a `origin`, como exigen las actualizaciones del menú y el bootstrap.
-  Las pruebas comparan la etiqueta del README con `VERSION`, no con las etiquetas
-  de Git, y ejecutan el instalador real sobre un clon con etiqueta.
+  versión del proyecto y de sus publicaciones firmadas.
+- **Instalación rápida siempre a la última versión.** El comando del README y de
+  `docs/INSTALACION.md` es `git clone --depth 1` del repositorio oficial, sin
+  `--branch` ni etiqueta: la copia queda en `main` siguiendo a `origin`, como
+  exigen las actualizaciones del menú y el bootstrap. El instalador conserva el
+  paso que crea `main` en una copia hecha antes en una etiqueta. Las pruebas
+  comprueban que el comando no fija versión, sin descargas ajenas ni tuberías a
+  un shell, y ejecutan el instalador real sobre un clon recién hecho y sobre
+  uno con etiqueta.
+- **README breve.** El README queda en unas 60 líneas (qué es, instalación en un
+  comando, primeros pasos y enlaces). El detalle pasa a `docs/FUNCIONES.md`
+  (componentes, configuración, módulos externos, arranque manual e índice de la
+  documentación), `docs/INSTALACION.md`, `docs/CI.md` y `CONTRIBUTING.md`; la
+  instalación verificada con firmas sigue en `docs/INSTALACION.md`.
+- **Pruebas de reglas sobre archivos de texto.** `tests/unit/test_project_rules.py`
+  salta los binarios (por extensión y por bytes nulos), como los iconos PNG, y
+  lo comprueba con una prueba propia.
+- **Ajustes rápidos sin valores indefinidos.** `QuickSettings.qml` evita asignar
+  `undefined` a propiedades `bool` y al destino de `Connections` cuando falta un
+  servicio, sin cambiar el comportamiento.
 - **Una sola detección de Arch.** El instalador y el panel «Acerca de» usan
   `distribution()` de `shell/modules/startmenu/maintenance.py` (subcomando
   `is-arch` en el instalador). Se quita el gancho `SWAYSHELL_OS_RELEASE`, y un

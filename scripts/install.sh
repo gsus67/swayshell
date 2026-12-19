@@ -164,12 +164,15 @@ has_command() {
 # Arch-only code stays hidden elsewhere: Fedora also packages pacman, so the command proves nothing.
 arch_system=
 is_arch() {
-    # The decision lives in the start menu's maintenance module, which reads os-release; asked once.
+    # The decision lives in the start menu's maintenance module, which reads os-release; asked once,
+    # but only when Python is available: without it nothing is known yet, so nothing is cached
+    # (Python can be installed later by the installer itself and the question must be asked again).
     if [[ -z $arch_system ]]; then
-        arch_system=no
-        if [[ -n $translator ]] &&
-            "$translator" -B "$root/shell/modules/startmenu/maintenance.py" is-arch 2>/dev/null; then
+        [[ -n $translator ]] || return 1
+        if "$translator" -B "$root/shell/modules/startmenu/maintenance.py" is-arch 2>/dev/null; then
             arch_system=yes
+        else
+            arch_system=no
         fi
     fi
     [[ $arch_system == yes ]]
@@ -1097,9 +1100,10 @@ if $dry_run; then
     exit 0
 fi
 
-# `git clone --branch vX.Y.Z` leaves a detached HEAD, which neither the menu
-# update nor scripts/bootstrap.sh accept. In the official source copy, give a
-# clone made at a release tag a local main that tracks origin. Files are untouched.
+# The quick install (`git clone --depth 1`) already lands on main tracking origin and
+# needs nothing here. A clone made earlier at a release tag (`--branch vX.Y.Z`) is
+# detached, which neither the menu update nor scripts/bootstrap.sh accept: in the
+# official source copy, give it a local main that tracks origin. Files are untouched.
 release_git() {
     env -i PATH="$PATH" HOME="$HOME" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
         GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 "$git_bin" -c core.hooksPath=/dev/null -C "$root" "$@"

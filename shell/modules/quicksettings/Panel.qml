@@ -55,8 +55,9 @@ Item {
     onBluetoothChanged: refreshBluetooth()
     onLooseBluetoothOffChanged: refreshBluetooth()
     Component.onCompleted: {
+        // First, so that the destruction hook always pairs with an opening.
+        panel.controls?.panelOpened();
         refreshBluetooth();
-        panel.controls.panelOpened();
     }
     // The panel keeps the keyboard-focused control in view with any theme: the Wi-Fi and Bluetooth
     // lists follow the loose modules, so they can show up with the classic theme too.

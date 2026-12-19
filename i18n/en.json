@@ -158,6 +158,7 @@
   "cli.minutes_metavar": "MINUTES",
   "cli.directory_metavar": "DIR",
   "cli.version_help": "show the version and exit",
+  "cli.version_unknown": "unknown",
   "cli.update_yes_help": "update without asking for confirmation",
   "cli.list_help": "list the modules and their state",
   "cli.list_json_help": "show the module list as JSON",

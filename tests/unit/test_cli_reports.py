@@ -479,6 +479,30 @@ class CliReportTests(unittest.TestCase):
         self.assertIn("WAYLAND_DISPLAY variable is not set", self.err.getvalue())
         self.assertIn("No changes were applied", self.err.getvalue())
 
+    def test_version_reads_the_version_file_of_the_installed_project(self):
+        code, output = self.run_cli("--version")
+        self.assertEqual(code, 0, self.err.getvalue())
+        expected = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+        self.assertRegex(expected, r"^\d+\.\d+\.\d+$")
+        self.assertEqual(output.strip(), f"swayshell {expected}")
+        self.assertNotEqual(output.strip(), "swayshell 1")
+
+    def test_version_follows_another_project_directory_and_reports_a_missing_file(self):
+        (self.root / "VERSION").write_text("7.8.9\n", encoding="utf-8")
+        with patch.dict(GLOBALS, ROOT=self.root):
+            code, output = self.run_cli("--version")
+        self.assertEqual((code, output.strip()), (0, "swayshell 7.8.9"))
+        (self.root / "VERSION").write_text("no es una version\n", encoding="utf-8")
+        self.write_config({"lang": "en"})
+        with patch.dict(GLOBALS, ROOT=self.root):
+            code, output = self.run_cli("--version")
+        self.assertEqual((code, output.strip()), (0, "swayshell unknown"))
+        (self.root / "VERSION").unlink()
+        self.write_config({"lang": "es"})
+        with patch.dict(GLOBALS, ROOT=self.root):
+            code, output = self.run_cli("--version")
+        self.assertEqual((code, output.strip()), (0, "swayshell desconocida"))
+
     # V6
     def test_spanish_catalog_translates_needless_english_labels(self):
         es = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))

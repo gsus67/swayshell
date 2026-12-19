@@ -600,7 +600,7 @@ ShellRoot {
         self.assertIn("clip: Theme.panelRadius > 0", panel_body)
         self.assertIn("border.width: Theme.floatingPanels ? 1 : Theme.borderWidth", panel_body)
         self.assertIn("border.color: Theme.floatingPanels ? Theme.panelOutline : Theme.accent", panel_body)
-        smoke =(ROOT / "tests/smoke/shell.qml").read_text(encoding="utf-8")
+        smoke = (ROOT / "tests/smoke/shell.qml").read_text(encoding="utf-8")
         self.assertNotIn("PopupWindow", smoke)
 
     @unittest.skipUnless(QS, "quickshell requerido para probar PanelHost")

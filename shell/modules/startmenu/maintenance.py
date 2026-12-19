@@ -32,7 +32,7 @@ import exe_handler
 import exe_thumbnail
 import windows_vm
 from webicons import CACHE_EXTENSIONS, bundled_icons, favicon, resolve_icons
-from swayshell import shell_update, vpn
+from swayshell import distro, shell_update, vpn
 from swayshell.config import atomic_json, configured_language, identifier, load_json, xdg_dir
 from swayshell.i18n import confirm, current_language, t, using_language
 from swayshell.manifest import MODULE_SOURCE_FILE, discover, plain_text
@@ -463,21 +463,12 @@ def arch_manager(*, stable=False):
 
 
 def os_release():
-    try:
-        return platform.freedesktop_os_release()
-    except (OSError, UnicodeError):
-        # Missing or unreadable (permissions, invalid UTF-8): no known distribution.
-        return {}
+    return distro.os_release()
 
 
 def distribution():
-    os_info = os_release()
-    os_id = os_info.get("ID", "")
-    if os_id == "fedora":
-        return "fedora"
-    if os_id == "arch" or "arch" in os_info.get("ID_LIKE", "").split():
-        return "arch"
-    return ""
+    # Looked up here so that callers (and tests) replacing os_release() keep deciding the result.
+    return distro.distribution_of(os_release())
 
 
 def is_arch():

@@ -1,0 +1,158 @@
+# Funciones, configuración y uso de swayshell
+
+swayshell es un shell de escritorio modular para Sway en Fedora, antes llamado
+`sway-bar`. Toda la interfaz, desde la barra hasta los paneles desplegables,
+está hecha con Quickshell. Con la barra en la parte superior, cada panel se
+abre debajo del icono que lo activa. Si colocas la barra abajo, el panel se
+abre hacia arriba. Con el tema Eleven, en cambio, los paneles se abren
+centrados. Los módulos se pueden activar, desactivar y reordenar en vivo.
+
+## Qué incluye
+
+| Componente | Funciones |
+| --- | --- |
+| Barra | Espacios de trabajo por pantalla (`workspaces`), reloj con calendario (`clock`) y reordenación de módulos con el ratón. |
+| Ajustes rápidos (`quicksettings`) | Wi-Fi, Bluetooth, luz nocturna, audio (salida, entrada y fuentes por aplicación hasta 150 %), brillo, batería y acciones de sesión, según el equipo y las herramientas disponibles. |
+| Bandeja del sistema (`tray`, desactivada por defecto) | Iconos de las aplicaciones en un panel desplegable, con sus acciones y menús. |
+| Menú de inicio (`startmenu`) | Búsqueda y lanzamiento de aplicaciones, Instalar y Eliminar, Actualizar swayshell, Apariencia con fondos de escritorio y bloqueo, Módulos, Sistema y Energía. |
+| Ajustes (`settings`) | Módulos y Zona horaria desde el engranaje de la barra. |
+| Controles individuales | Audio (`audio`, con secciones Salida, Entrada y Fuentes por aplicación hasta 150 %), red (`network`), batería (`battery`), brillo (`brightness`), Bluetooth (`bluetooth`), luz nocturna (`nightlight`), energía (`power`) y pantallas y teclado (`display`, desactivado por defecto). El panel de red muestra el tráfico y la conexión, incluye una pantalla completa de test de velocidad en vivo (latencia sin carga y con carga, rampa de tamaños con P90 y datos del servidor, contactando la red solo al pulsar el botón), permite elegir el DNS y configurar IPv4 en Wi-Fi y Cableado. También permite gestionar y compartir el hotspot por QR. |
+| Monitorización | CPU (`cpu`), memoria (`memory`), GPU (`gpu`) y temperatura de CPU (`temperature`). |
+| Temas | Retro terminal (predeterminado), Cielo, [CrystalShell](TEMAS.md#tema-crystalshell) y [Eleven](TEMAS.md#tema-eleven), que añade paneles flotantes, mosaicos de Ajustes rápidos, calendario e historial de notificaciones. |
+| Dock (opcional, apagado por defecto) | Aplicaciones ancladas y abiertas en una franja que se coloca en cualquier borde, con ocultación automática opcional ([Dock](MODULOS.md#dock)). |
+| Disposiciones | [Eleven](TEMAS.md#disposición-eleven) y [Crystal](TEMAS.md#disposición-crystal) reorganizan la barra al elegir su tema o al aplicarlas, y se pueden deshacer. Crystal además enciende el Dock. |
+| Primeros pasos | Guía corta en Inicio para quien empieza a usar el escritorio ([Primeros pasos](STARTMENU.md#primeros-pasos)). |
+| Desarrollo y creación | **Instalar → Desarrollo** (entre otras, Git, Python, Node.js y Neovim) e **Instalar → Creación y streaming** (entre otras, OBS Studio, Kdenlive y GIMP). |
+| Máquina virtual de Windows | **Instalar → Herramientas**, para programas que no funcionan con Wine. Requiere x86_64 y `/dev/kvm`; la licencia de Windows corre por tu cuenta ([detalles](STARTMENU.md#máquina-virtual-de-windows)). |
+
+El test del panel de red, con sus tamaños, el recuento, el P90 y los datos del
+servidor, se describe en [Audio y red](MODULOS.md#audio-y-red-opcionales).
+
+## Menú de inicio
+
+La configuración predeterminada activa los espacios de trabajo, el reloj y Ajustes.
+Para añadir el menú de inicio y los ajustes rápidos, ejecuta
+`swayshellctl enable startmenu quicksettings` después de instalar.
+
+El menú de inicio mantiene el mismo tamaño al buscar y al abrir Información
+del sistema o Atajos de teclado. Las listas largas se desplazan dentro del
+menú. Las opciones atenuadas, entre ellas Hibernar si el equipo no lo admite,
+se pueden seleccionar para ver el motivo y cómo resolverlo. Instalar y Eliminar
+abren un terminal flotante para revisar y confirmar la operación. Instalar
+ofrece las dependencias que falten. Flatpak muestra nombres y resúmenes de las
+aplicaciones, y Compatibilidad abre archivos `.exe` y `.msi` con Wine.
+**Instalar → AI** usa logotipos empaquetados en el repositorio (`shell/icons/web`), sin red ni caché.
+**Eliminar → Gaming** quita Steam, Lutris o Proton-GE. **Eliminar → Módulos**
+permite desactivar módulos integrados y archivar módulos de usuario.
+**Sistema → Aplicaciones predeterminadas** ofrece Mousepad, imv y mpv.
+El instalador también los ofrece como paquetes opcionales.
+En **Instalar → Desarrollo → mise** puedes revisar y confirmar el instalador
+oficial en la terminal flotante. El ejecutable se guarda en `~/.local/bin/mise`.
+**Actualizar → Herramientas (mise)** muestra las versiones instaladas y las
+actualizaciones disponibles antes de pedir confirmación.
+[Guía del menú de inicio](STARTMENU.md).
+
+**Aplicaciones → Este equipo** abre `computer:///` en Thunar. También se abre
+con `swayshellctl files` o **Super+E** cuando Sway deja libre ese atajo.
+Si falta Thunar, la entrada permanece visible y la línea de estado indica el motivo.
+
+En `eleven` y `crystalshell`, `swayshellctl task-view` o **Super+Tab** (si está
+libre) abre la [vista de tareas](TEMAS.md#vista-de-tareas).
+
+## Temas y apariencia
+
+Los temas de swayshell controlan tanto la paleta de colores como las formas de
+la interfaz (radios de controles y paneles, grosor de borde, estilo de filas e
+interruptores cuadrados o en píldora mediante la clave `shape`; consulta la
+[guía de temas](TEMAS.md) y [Diseño y arquitectura](DISENO.md)). La paleta de swayshell
+se aplica a GTK 3 y GTK 4 y cambia con el tema de Apariencia. Thunar abre en
+vista de iconos, con la barra de menú oculta, la ruta y el buscador compactos y
+una selección redondeada en el panel lateral. Los iconos siguen el modo:
+swayshell usa Papirus-Dark en oscuro y Papirus en claro (el instalador incluye
+Papirus y las miniaturas de `tumbler`), y los aplica también mediante `gsettings` cuando está disponible.
+Si el tema incluye variantes de color, swayshell usa la más cercana al acento
+mediante un tema de usuario que hereda de él. [Papirus Folders](https://github.com/PapirusDevelopmentTeam/papirus-folders)
+
+## Arranque manual en Sway
+
+Para arrancar desde la raíz del repositorio en una sesión de Sway,
+con el servicio detenido, ejecuta estos comandos.
+
+```sh
+bin/swayshellctl doctor
+bin/swayshellctl apply --if-missing
+quickshell -p "$PWD/shell/shell.qml"
+```
+
+Pulsa el reloj para abrir el calendario y Esc o fuera del panel para cerrarlo.
+También puedes abrirlo desde la misma sesión con
+`quickshell ipc -p "$PWD/shell/shell.qml" call swayshell open clock`.
+
+## Configuración
+
+La configuración se guarda en
+`${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/config.json`. Consulta
+[la configuración predeterminada](../config/config.default.json) para ver el
+formato. El español (`es`) es el idioma principal y predeterminado de la
+interfaz y de la CLI. Puedes cambiar a inglés (`en`) con
+`swayshellctl set lang en` y volver con `swayshellctl set lang es`.
+
+- `lock.backend` elige `swaylock` (primario y predeterminado) o `quickshell` (nativo). Si faltan requisitos de swaylock, se intenta el nativo disponible; con `quickshell`, swaylock sirve de respaldo. Consulta [los requisitos de bloqueo](INSTALACION.md#backend-de-bloqueo).
+- `bar.position` permite colocar la barra arriba (`top`), a la derecha (`right`), abajo (`bottom`) o a la izquierda (`left`).
+- `swayshellctl list` muestra el estado, la posición y las dependencias de los
+  módulos.
+- `swayshellctl enable <id>` y `swayshellctl disable <id>` cambian la activación
+  de uno o varios módulos.
+- `swayshellctl move <id> <sección>` cambia la posición de un módulo. También
+  puedes [reordenarlo con el ratón](MODULOS.md#reordenar-con-el-ratón).
+- `swayshellctl appearance theme [nombre]` lista los temas disponibles y activa
+  el tema elegido (consulta la [guía de temas](TEMAS.md)).
+- `swayshellctl apply` valida y aplica los cambios hechos en `config.json`.
+- `swayshellctl module install <url-https|dir> [--enable] [--yes]` instala
+  un módulo externo. `swayshellctl module update [id] [--yes]` actualiza
+  módulos instalados desde Git. `swayshellctl module remove <id>` los elimina.
+- `swayshellctl restart` reinicia el servicio de usuario.
+
+## Módulos externos
+
+Lee la [política de confianza y los riesgos reales](MODULOS-EXTERNOS.md).
+Los externos quedan desactivados hasta autorización explícita del contenido.
+
+Puedes instalar módulos propios o de terceros en
+`${XDG_CONFIG_HOME:-$HOME/.config}/swayshell/modules/<id>` sin tocar los
+módulos incluidos. La CLI valida el manifiesto y sus archivos dentro del
+directorio origen, muestra los permisos declarados y pide confirmación antes de
+copiar sin ejecutar código del módulo. El repositorio incluye una barra de
+tareas de ejemplo en [examples/modules/taskbar](../examples/modules/taskbar/module.json):
+
+```sh
+swayshellctl module install examples/modules/taskbar
+swayshellctl module trust taskbar
+swayshellctl enable taskbar
+swayshellctl module remove taskbar
+```
+
+Para crear uno propio, ejecuta `swayshellctl module new saludo`, edita la
+carpeta y compruébala con `swayshellctl module validate saludo`. Puedes
+publicarla en Git e instalarla desde la URL HTTPS del repositorio.
+Consulta [la guía para crear e instalar un módulo](MODULOS.md#crear-e-instalar-un-módulo).
+
+## Documentación
+
+- [Instalación, actualización, recuperación y desinstalación](INSTALACION.md)
+- [Menú de inicio, búsqueda y acciones de sesión](STARTMENU.md)
+- [Notificaciones nativas](NOTIFICACIONES.md)
+- [Teclas multimedia y capturas](TECLAS.md)
+- [Módulos, disposición, estilos y traducciones](MODULOS.md)
+- [Temas, esquema JSON e instalación de temas propios](TEMAS.md)
+- [Diseño y arquitectura de swayshell](DISENO.md)
+- [Integración continua y PR de parche](CI.md)
+- [Política de seguridad, reportes y versiones soportadas](../SECURITY.md)
+- [Historial de cambios](../CHANGELOG.md)
+- [Cómo contribuir y ejecutar comprobaciones](../CONTRIBUTING.md)
+- [Arquitectura y flujo de datos](ARQUITECTURA.md)
+- [Modelo de amenazas y límites de los controles](MODELO-AMENAZAS.md)
+- [Recuperación, rollback y reinstalación](RECUPERACION.md)
+- [Canales de actualización y checkpoint](ACTUALIZACIONES.md)
+- [Confianza explícita para módulos externos](MODULOS-EXTERNOS.md)
+- [Auditoría histórica de seguridad](AUDITORIA.md)

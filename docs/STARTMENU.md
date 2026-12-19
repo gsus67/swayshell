@@ -120,7 +120,7 @@ lanzamiento se muestra en el menú.
 
 ## Primeros pasos
 
-**Inicio → Primeros pasos** es una guía corta para quien llega de Windows. Está
+**Inicio → Primeros pasos** es una guía corta para quien empieza a usar el escritorio. Está
 disponible en todos los temas y diseños, y siempre se puede abrir desde Inicio.
 Cada fila abre algo que ya existe:
 

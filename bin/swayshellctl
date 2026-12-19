@@ -9,6 +9,7 @@ from functools import cache
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import socket
@@ -104,6 +105,16 @@ THEME_ARRANGEMENTS = {"eleven": "eleven-layout", "crystalshell": "crystal-layout
 
 class TransactionInterrupted(ConfigError):
     pass
+
+
+def project_version():
+    """The release number written in the installed project's VERSION file (X.Y.Z), or the translated unknown."""
+    try:
+        with open(ROOT / "VERSION", encoding="utf-8", errors="replace") as handle:
+            number = handle.read(64).strip()
+    except OSError:
+        return t("cli.version_unknown")
+    return number if re.fullmatch(r"\d+\.\d+\.\d+", number) else t("cli.version_unknown")
 
 
 def read_optional(path, default):
@@ -1261,7 +1272,7 @@ def parse_args():
     id_metavar = t("cli.id_metavar")
     value_metavar = t("cli.value_metavar")
     parser = argparse.ArgumentParser(description=t("cli.description"))
-    parser.add_argument("--version", action="version", version="swayshell 1", help=t("cli.version_help"))
+    parser.add_argument("--version", action="version", version=f"swayshell {project_version()}", help=t("cli.version_help"))
     commands = parser.add_subparsers(dest="action", required=True)
     updater = commands.add_parser("update", help=t("startmenu.update_shell"))
     updater.add_argument("--yes", action="store_true", help=t("cli.update_yes_help"))

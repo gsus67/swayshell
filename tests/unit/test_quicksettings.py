@@ -80,6 +80,11 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
             if backlight_present:
                 backlight.write_text(script)
                 backlight.chmod(0o700)
+            # A Timer added to the panel, whatever its interval, would fire during the waits of the probes
+            # below: every interval outside Backlight.qml (shortened separately) becomes 100 ms.
+            for name in ("QuickSettings.qml", "Panel.qml", "Widget.qml", "GammaProbe.qml"):
+                source = mod / name
+                source.write_text(re.sub(r"interval:\s*\d+", "interval: 100", source.read_text()))
             component = mod / "Backlight.qml"
             component.write_text(component.read_text()
                                  .replace('"/usr/bin/brightnessctl"', json.dumps(str(backlight)))
@@ -112,9 +117,31 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
                 "--machine-readable", "--class=backlight", "--device", "test_backlight", "--min-value=1", "set", "1%",
             ])
             # The QML probe counts the runs as it goes (one per opening of the panel, none at startup, on
-            # close or while waiting); the last step instantiates GammaProbe by itself and may add one.
+            # close or while waiting); the last step instantiates GammaProbe by itself, which adds exactly one.
             runs = (root / "modules/quicksettings/gamma-runs").read_text().splitlines()
-            self.assertIn(len(runs), (2, 3))
+            self.assertEqual(len(runs), 3)
+
+    def test_the_panel_declares_no_timer_that_could_start_the_gamma_check(self):
+        # Only the brightness reader polls; a Timer elsewhere would reach refresh() on a schedule.
+        timer = re.compile(r"\b(?:Timer|SystemClock)\s*\{")
+        for path in sorted(MODULE.glob("*.qml")):
+            with self.subTest(file=path.name):
+                found = bool(timer.search(path.read_text(encoding="utf-8")))
+                self.assertEqual(found, path.name == "Backlight.qml")
+
+    def test_a_late_close_of_the_outgoing_panel_and_a_missing_guard_are_fixed_in_the_source(self):
+        panel = (MODULE / "Panel.qml").read_text(encoding="utf-8")
+        self.assertIn("panel.controls?.panelOpened();", panel)
+        self.assertNotIn("panel.controls.panelOpened", panel)
+        self.assertIn("panel.controls?.panelClosed();", panel)
+        controls = (MODULE / "QuickSettings.qml").read_text(encoding="utf-8")
+        self.assertIn("onNightlightChanged: checkGamma()", controls)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_gamma_check_follows_a_replaced_night_light_and_a_late_panel_close(self):
+        with self.run_panel(QML_GAMMA_LIFECYCLE, "GAMMA_LIFECYCLE_PASSED") as root:
+            runs = (root / "modules/quicksettings/gamma-runs").read_text().splitlines()
+            self.assertEqual(len(runs), 2)
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_eleven_and_crystal_tiles_and_bar_status(self):
@@ -195,6 +222,7 @@ ShellRoot {
     property int phase: -1
     property double since: 0
     property double dragCheckedAt: 0
+    property var probeInstance: null
     readonly property var services: ({network: network, bluetooth: bluetooth, nightlight: nightlight,
         audio: audio, battery: battery, power: power})
 
@@ -481,10 +509,16 @@ ShellRoot {
             require(runs() === 2, "cerrar el panel no comprueba el gamma: " + runs());
             const probeComponent = Qt.createComponent(GAMMA_URL);
             require(probeComponent.status === Component.Ready, "GammaProbe carga: " + probeComponent.errorString());
-            const probe = probeComponent.createObject(panel);
-            const found = timers(probe);
-            probe.destroy();
+            probeInstance = probeComponent.createObject(panel);
+            // Only the runner's own deadline may exist below the probe; any other Timer is a schedule.
+            const found = timers(probeInstance, false).filter(entry => !entry.insideRunner);
             require(found.length === 0, "GammaProbe no puede tener temporizador: " + found.length);
+            since = Date.now();
+            phase++;
+        } else if (phase === 12 && Date.now() - since > 1200) {
+            // Creating the probe by itself checked once, and nothing else did.
+            require(runs() === 3, "instanciar GammaProbe comprueba una sola vez: " + runs());
+            probeInstance.destroy();
             second.active = false;
             require(settings.widgets === 1 && settings.running, "quitar una pantalla conserva servicios");
             primary.active = false;
@@ -506,18 +540,178 @@ ShellRoot {
         return request.responseText.split("\n").filter(line => line !== "").length;
     }
 
-    // Repeating or one-shot timers below item. The runner's own deadline bounds its single child.
-    function timers(item) {
+    // Repeating or one-shot timers below item, each marked with whether it sits inside a runner (an item with
+    // an executable), whose own deadline bounds its single child.
+    function timers(item, insideRunner) {
         let found = [];
         for (const child of item.data) {
-            if (child.executable !== undefined)
-                continue;
+            const runner = insideRunner || child.executable !== undefined;
             if (typeof child.interval === "number" && child.repeat !== undefined && child.triggered !== undefined)
-                found.push(child);
+                found.push({timer: child, insideRunner: insideRunner});
             if (child.data)
-                found = found.concat(timers(child));
+                found = found.concat(timers(child, runner));
         }
         return found;
+    }
+}
+'''
+
+
+# The fake services of the panel probe, reused by the lifecycle probe below.
+_SERVICE_MOCKS = QML_PANEL[QML_PANEL.index("    QtObject {\n        id: network"):QML_PANEL.index("    Item {\n        width: 390")]
+
+QML_GAMMA_LIFECYCLE = r'''
+pragma ComponentBehavior: Bound
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    property bool hardware: false
+    property bool wifiHardware: false
+    property var calls: []
+    property int phase: -1
+    property double since: 0
+    property var services: ({network: network, bluetooth: bluetooth, nightlight: nightlight,
+        audio: audio, battery: battery, power: power})
+
+    function record(call) { calls = calls.concat([call]); }
+    function require(condition, message) {
+        if (!condition)
+            throw new Error(message + " (fase " + phase + ")");
+    }
+''' + _SERVICE_MOCKS + r'''
+    // The Night Light object a host can swap in: it already reports itself available.
+    QtObject {
+        id: readyNightlight
+        property bool available: true
+        property bool active: false
+        function toggle() {}
+    }
+
+    Item {
+        width: 390
+        height: 440
+        Loader {
+            id: primary
+            sourceComponent: hostComponent
+        }
+        Loader {
+            id: panel
+            width: parent.width
+            height: parent.height
+            active: false
+            function open() {
+                setSource(PANEL_URL, {settings: {}, screen: null, services: root.services});
+                active = true;
+            }
+        }
+    }
+    Component {
+        id: hostComponent
+        ModuleHost {
+            entry: ({id: "quicksettings", widget: WIDGET_URL, panel: PANEL_URL, settings: {}})
+            screen: null
+            services: root.services
+        }
+    }
+
+    Timer {
+        interval: 25
+        running: true
+        repeat: true
+        onTriggered: {
+            try {
+                root.verify();
+            } catch (error) {
+                console.error(error);
+                Qt.exit(1);
+            }
+        }
+    }
+    Timer {
+        interval: 14000
+        running: true
+        onTriggered: {
+            console.error("Tiempo agotado en fase " + root.phase);
+            Qt.exit(2);
+        }
+    }
+
+    function verify() {
+        const settings = primary.item?.widget?.quickSettings;
+        if (phase === -1 && settings?.running && settings.widgets === 1) {
+            require(settings.nightlight === nightlight && settings.nightlight.available === false,
+                "la herramienta de luz nocturna aún no informa");
+            panel.open();
+            require(panel.item && settings.gammaPending && !settings.gammaRequested,
+                "abrir sin herramienta deja la comprobación pendiente");
+            // The host swaps the object for one that is already available: no availability signal follows.
+            services = {network: network, bluetooth: bluetooth, nightlight: readyNightlight,
+                audio: audio, battery: battery, power: power};
+            since = Date.now();
+            phase++;
+        } else if (phase === 0 && Date.now() - since > 100) {
+            require(settings.nightlight === readyNightlight, "el host sustituyó la herramienta");
+            require(settings.gammaRequested && !settings.gammaPending,
+                "una herramienta sustituida y ya disponible resuelve la comprobación pendiente");
+            since = Date.now();
+            phase++;
+        } else if (phase === 1 && Date.now() - since > 1200) {
+            require(runs() === 1, "la herramienta sustituida comprobó el gamma una vez: " + runs());
+            // Back to the unavailable tool; the panel closes and reopens in one turn, so the outgoing one
+            // is unloaded only afterwards.
+            services = {network: network, bluetooth: bluetooth, nightlight: nightlight,
+                audio: audio, battery: battery, power: power};
+            panel.active = false;
+            panel.open();
+            since = Date.now();
+            phase++;
+        } else if (phase === 2 && Date.now() - since > 400) {
+            require(panel.item, "el panel se reabrió");
+            require(settings.gammaPending,
+                "el cierre diferido del panel saliente no borra el pendiente de la reapertura");
+            require(runs() === 1, "sin herramienta disponible no se comprueba: " + runs());
+            hardware = true;
+            since = Date.now();
+            phase++;
+        } else if (phase === 3 && Date.now() - since > 1200) {
+            require(runs() === 2, "al informar la herramienta se comprueba la reapertura una vez: " + runs());
+            require(!settings.gammaPending, "la comprobación consume el pendiente");
+            hardware = false;
+            // A second opening followed by the late close of an earlier panel: one panel is still open.
+            settings.panelOpened();
+            require(settings.gammaPending, "otra apertura deja la comprobación pendiente");
+            settings.panelClosed();
+            require(settings.gammaPending, "un cierre tardío con otro panel abierto conserva el pendiente");
+            panel.active = false;
+            since = Date.now();
+            phase++;
+        } else if (phase === 4 && Date.now() - since > 400) {
+            require(!settings.gammaPending, "al cerrarse el último panel se descarta el pendiente");
+            hardware = true;
+            since = Date.now();
+            phase++;
+        } else if (phase === 5 && Date.now() - since > 800) {
+            require(runs() === 2, "sin panel abierto la herramienta al informar no comprueba el gamma: " + runs());
+            console.log("GAMMA_LIFECYCLE_PASSED");
+            // The host and the panel go away before their services do, as on a real shutdown.
+            panel.active = false;
+            primary.active = false;
+            phase++;
+            since = Date.now();
+        } else if (phase === 6 && Date.now() - since > 300) {
+            Qt.exit(0);
+        }
+    }
+
+    // Number of gamma checks so far: the fixture helper appends one line per run.
+    function runs() {
+        const request = new XMLHttpRequest();
+        request.open("GET", RUNS_URL, false);
+        request.send();
+        return request.responseText.split("\n").filter(line => line !== "").length;
     }
 }
 '''

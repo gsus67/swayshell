@@ -46,13 +46,24 @@ una URL (`dnf install https://…rpm`, `rpm -ivh https://…`), cualquier
 `"$(curl …)"` (también con `<<<`), `sh -c "$(curl …)"` y descargar a un fichero
 (`-o`, `--output` o una redirección) y ejecutarlo en la misma línea lógica
 (`&& sh f`, `; bash f`, `chmod +x f && ./f`, `source f`). Una tubería sin descarga
-previa (`x | sh`) ejecuta contenido local y no es un hallazgo. Las únicas
+previa (`x | sh`) ejecuta contenido local y no es un hallazgo. También detecta
+otros intérpretes y envoltorios (`csh`, `pwsh`, `lua`, `php`, `python3.12`; `sudo`,
+`doas`, `pkexec`, `nice`, `exec`, `nohup`…), `xargs` hacia un shell, descargas con
+nombre implícito (`wget URL && sh index.html`, `--remote-name`), descargas escritas
+en la configuración de repositorios (`/etc/yum.repos.d`, `*.repo`), otras formas de
+activar repositorios y claves (`--repofrompath`, `setopt …enabled=1`, `rpm --import`
+con una descarga, RPM Fusion, EPEL, Terra), `flatpak install` desde una URL o un
+fichero, `pip`/`pipx`/`uv`/`npm`/`pnpm`/`yarn`/`gem`/`cargo` con URL o globales, y
+descargas ejecutadas desde Python (`urlopen`/`urlretrieve` seguidos de `subprocess`,
+`os.system`…, en la misma línea o en las siguientes). Las únicas
 excepciones son: COPR `jdxcode/mise`, limitada a
 `shell/modules/startmenu/maintenance.py` y a sus literales exactos con límites de
 token (`jdxcode/mise-evil`, `evil/jdxcode/mise` o `…:jdxcode:mise-evil` fallan), y
 el remoto Flathub de usuario de ese mismo archivo
 (`flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`;
-cualquier otro remoto, o el mismo en otro archivo, falla).
+cualquier otro remoto, o el mismo en otro archivo, falla), y las instalaciones que
+elige el usuario en ese mismo archivo: `npm install -g` con `--ignore-scripts` y
+`--prefix`, y el `.flatpakref` de Steam construido con la constante `FLATHUB`.
 
 Regla 9, en los mismos archivos. Detecta los nombres `macOS`, `Windows 10`,
 `Windows 11` (también en minúsculas) y `Win10`/`Win11`, `Mac dock`/`Mac menu bar`,
@@ -60,7 +71,9 @@ las formas `macOS-style`, `Windows-like`, `KDE-inspired`… y las frases compara
 («como (en)», «igual que (en)», «al estilo de», «tipo», «like», «as in», «similar
 to», «inspired by», «modeled after», «copied from»…, con o sin artículo) seguidas
 de `Windows`, `Mac`, `macOS`, `KDE`, `GNOME`, `Plasma`, `Cinnamon`, `Xfce` o
-`Hyprland`. No es un hallazgo hablar de programas, de la máquina virtual o de
+`Hyprland`; también «lo mismo que», «parecido a», «a la», «resembles»…, versiones
+antiguas de Windows, `OS X`, la barra de tareas o el menú Inicio de Windows y «para
+quien llega de Windows». No es un hallazgo hablar de programas, de la máquina virtual o de
 ventanas de Windows (`Select a Windows program`), de una dirección MAC ni de
 `gnome-keyring`: `Windows`, `Mac` y `Plasma` distinguen mayúsculas.
 

@@ -143,8 +143,16 @@ class InstallTests(unittest.TestCase):
         self.git(source, "commit", "-q", "--allow-empty", "-m", "after the release")
         return source
 
+    def latest_clone(self, destination):
+        """A clone as the quick install makes it now: `git clone --depth 1`, no tag, so it is on main."""
+        source = self.release_source()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        self.git(self.home, "clone", "-q", "--depth", "1", f"file://{source}", str(destination))
+        self.git(destination, "config", "remote.origin.url", shell_update.ORIGIN)
+        return destination
+
     def release_clone(self, destination, *, detached_untagged=False):
-        """A clone of the release as the quick install makes it, with the official origin URL."""
+        """A clone at a release tag, as an earlier quick install made it, with the official origin URL."""
         source = self.release_source()
         destination.parent.mkdir(parents=True, exist_ok=True)
         if detached_untagged:
@@ -159,6 +167,17 @@ class InstallTests(unittest.TestCase):
     def accepted_by_updates(self, clone):
         """What the menu update and the bootstrap require: a branch tracking origin, with nothing modified."""
         return shell_update.checkout_state(shell_update.locate(clone))
+
+    def test_quick_install_clone_is_already_on_main_tracking_origin_and_stays_so(self):
+        clone = self.latest_clone(self.home / ".local/share/swayshell-src")
+        self.assertEqual(self.git(clone, "symbolic-ref", "-q", "HEAD").strip(), "refs/heads/main")
+        before = self.accepted_by_updates(clone)
+        self.assertEqual(before[:2], ("refs/heads/main", "refs/heads/main"))
+        result = self.run_command(clone / "scripts/install.sh", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git(clone, "symbolic-ref", "-q", "HEAD").strip(), "refs/heads/main")
+        self.assertEqual(self.accepted_by_updates(clone), before)
+        self.assertEqual(self.git(clone, "branch", "--list").split(), ["*", "main"])
 
     def test_release_clone_is_not_accepted_for_updates_before_the_installer_runs(self):
         clone = self.release_clone(self.home / ".local/share/swayshell-src")
@@ -982,6 +1001,61 @@ class InstallTests(unittest.TestCase):
             capture_output=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, stub_ini(fragment).encode())
+
+    def test_is_arch_does_not_cache_a_no_while_python_is_missing(self):
+        # Python can be installed later by the installer itself: asking before that must not
+        # leave a cached "no" behind. Run the real functions with a stand-in interpreter.
+        text = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        declaration = re.search(r"^arch_system=$", text, re.MULTILINE)
+        function = re.search(r"^is_arch\(\) \{.*?^\}", text, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(declaration, "arch_system= not found in scripts/install.sh")
+        self.assertIsNotNone(function, "is_arch() not found in scripts/install.sh")
+        with tempfile.TemporaryDirectory() as directory:
+            stand_in = Path(directory) / "python3"
+            stand_in.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            stand_in.chmod(0o700)
+            refusing = Path(directory) / "refusing"
+            refusing.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            refusing.chmod(0o700)
+            harness = "\n".join((
+                declaration.group(0), function.group(0), 'root=/nonexistent', 'translator=',
+                'if is_arch; then echo before=yes; else echo before=no; fi',
+                'translator=$1',
+                'if is_arch; then echo after=yes; else echo after=no; fi',
+                'translator=$2',
+                'if is_arch; then echo cached=yes; else echo cached=no; fi',
+            ))
+            result = subprocess.run(  # noqa: S603 - fixed bash running the extracted is_arch()
+                ["bash", "-c", harness, "is_arch", str(stand_in), str(refusing)],  # noqa: S607 - fixed bash
+                capture_output=True, check=False, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # Without Python nothing is decided; once it exists the answer is asked and then kept.
+        self.assertEqual(result.stdout.split(), ["before=no", "after=yes", "cached=yes"])
+
+    def test_is_arch_caches_a_no_once_python_has_answered(self):
+        text = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        declaration = re.search(r"^arch_system=$", text, re.MULTILINE)
+        function = re.search(r"^is_arch\(\) \{.*?^\}", text, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(declaration)
+        self.assertIsNotNone(function)
+        with tempfile.TemporaryDirectory() as directory:
+            refusing = Path(directory) / "refusing"
+            refusing.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            refusing.chmod(0o700)
+            accepting = Path(directory) / "accepting"
+            accepting.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            accepting.chmod(0o700)
+            harness = "\n".join((
+                declaration.group(0), function.group(0), 'root=/nonexistent', 'translator=$1',
+                'if is_arch; then echo first=yes; else echo first=no; fi',
+                'translator=$2',
+                'if is_arch; then echo second=yes; else echo second=no; fi',
+            ))
+            result = subprocess.run(  # noqa: S603 - fixed bash running the extracted is_arch()
+                ["bash", "-c", harness, "is_arch", str(refusing), str(accepting)],  # noqa: S607 - fixed bash
+                capture_output=True, check=False, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.split(), ["first=no", "second=no"])
 
     def test_sway_managed_block_imports_the_portal_environment(self):
         original = b"set $mod Mod4\n"

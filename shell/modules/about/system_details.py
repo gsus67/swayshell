@@ -8,7 +8,8 @@ import shutil
 import subprocess
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "startmenu"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+from swayshell import distro
 
 
 def command(*args):
@@ -59,9 +60,8 @@ def displays():
 
 
 def is_arch():
-    """Whether this is Arch; Fedora also ships pacman files, so only the start menu's os-release decision counts."""
-    import maintenance
-    return maintenance.is_arch()
+    """Whether this is Arch; Fedora also ships pacman files, so only the os-release decision counts."""
+    return distro.is_arch()
 
 
 def package_count(arch=None, pacman=Path("/var/lib/pacman/local")):

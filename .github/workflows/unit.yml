@@ -16,9 +16,25 @@ concurrency:
 jobs:
   unit:
     runs-on: ubuntu-latest
+    # Imagen oficial de Fedora: Quickshell sale de los repositorios oficiales,
+    # asi las pruebas QML se ejecutan en lugar de omitirse.
+    container:
+      image: registry.fedoraproject.org/fedora:latest
     steps:
+      - name: Install dependencies from the official Fedora repositories
+        run: |
+          set -euo pipefail
+          dnf install -y --setopt=install_weak_deps=False \
+            git python3 python3-gobject-base nodejs quickshell qt6-qtdeclarative-devel
+          command -v quickshell
+          command -v node
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Exercise Python and QML state validation regressions
+        env:
+          QT_QPA_PLATFORM: offscreen
+          XDG_RUNTIME_DIR: /tmp/xdg-runtime
         run: |
-          command -v node
+          set -euo pipefail
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           python3 -m unittest
