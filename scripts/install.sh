@@ -161,6 +161,23 @@ has_command() {
     type -P "$1" >/dev/null
 }
 
+# Arch-only code stays hidden elsewhere: Fedora also packages pacman, so the command proves nothing.
+arch_system=
+is_arch() {
+    # The decision lives in the start menu's maintenance module, which reads os-release; asked once,
+    # but only when Python is available: without it nothing is known yet, so nothing is cached
+    # (Python can be installed later by the installer itself and the question must be asked again).
+    if [[ -z $arch_system ]]; then
+        [[ -n $translator ]] || return 1
+        if "$translator" -B "$root/shell/modules/startmenu/maintenance.py" is-arch 2>/dev/null; then
+            arch_system=yes
+        else
+            arch_system=no
+        fi
+    fi
+    [[ $arch_system == yes ]]
+}
+
 has_font() {
     has_command fc-list || return 1
     local kind=$1 line family
@@ -208,12 +225,12 @@ available() {
         python3-gobject-base|glib2|xdg-desktop-portal|xdg-desktop-portal-wlr|xdg-desktop-portal-gtk|gnome-keyring|libsecret|google-noto-color-emoji-fonts)
             has_command rpm && rpm -q -- "$1" >/dev/null 2>&1 ;;
         nightlight) has_command wlsunset || has_command gammastep ;;
-        firewall-cmd) has_command firewall-cmd || has_command ufw || [[ -x /usr/sbin/ufw ]] ;;
+        firewall-cmd) has_command firewall-cmd || { is_arch && { has_command ufw || [[ -x /usr/sbin/ufw ]]; }; } ;;
         gvfs|papirus|tumbler|thunar-archive-plugin|file-roller|gvfs-smb)
             local package=$1
             if [[ $package == papirus ]]; then package=papirus-icon-theme; fi
             { has_command rpm && rpm -q -- "$package" >/dev/null 2>&1; } ||
-                { has_command pacman && pacman -Qq -- "$package" >/dev/null 2>&1; }
+                { is_arch && has_command pacman && pacman -Qq -- "$package" >/dev/null 2>&1; }
             ;;
         *) has_command "$1" ;;
     esac
@@ -1082,6 +1099,30 @@ if $dry_run; then
     fi
     exit 0
 fi
+
+# The quick install (`git clone --depth 1`) already lands on main tracking origin and
+# needs nothing here. A clone made earlier at a release tag (`--branch vX.Y.Z`) is
+# detached, which neither the menu update nor scripts/bootstrap.sh accept: in the
+# official source copy, give it a local main that tracks origin. Files are untouched.
+release_git() {
+    env -i PATH="$PATH" HOME="$HOME" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+        GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 "$git_bin" -c core.hooksPath=/dev/null -C "$root" "$@"
+}
+adopt_release_clone() {
+    local git_bin home_real
+    home_real=$(cd -- "$HOME" && pwd -P) || return 0
+    [[ $root == "$home_real/.local/share/swayshell-src" && -d $root/.git && ! -L $root/.git ]] || return 0
+    git_bin=$(type -P git) || return 0
+    release_git symbolic-ref -q HEAD >/dev/null 2>&1 && return 0
+    release_git show-ref --verify --quiet refs/heads/main && return 0
+    release_git describe --tags --exact-match --match 'v*' HEAD >/dev/null 2>&1 || return 0
+    if ! { release_git switch -q -c main &&
+        release_git config branch.main.remote origin &&
+        release_git config branch.main.merge refs/heads/main; }; then
+        message install.release_branch_failed "path=$root" >&2
+    fi
+}
+adopt_release_clone
 
 profile=$(login_profile)
 if $gui; then

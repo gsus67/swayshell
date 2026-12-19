@@ -17,7 +17,6 @@ def probe_host():
     host = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
     host = host.replace('import "BarGeometry.js"', 'import "core/BarGeometry.js"')
     host = host.replace("import Quickshell.Wayland", "import QtTest\nimport qs.core")
-    host = host[:host.index("    // The blur surface")] + "}\n"
     host = host.replace("PanelWindow {", "FloatingWindow {")
     start = host.index("        anchors { top:")
     end = host.index("        color: Theme.clear", start)
@@ -79,8 +78,7 @@ ShellRoot {
     }
 
     function inspect() {
-        const found = {gap: Theme.panelGap, radius: Theme.panelRadius, shadows: 0,
-            blurInset: host.panelContainer.blurInset};
+        const found = {gap: Theme.panelGap, radius: Theme.panelRadius, shadows: 0};
         const accent = String(Theme.accent);
         for (const child of host.panelContainer.children) {
             if (child.objectName === "panelShadow")
@@ -107,7 +105,15 @@ ShellRoot {
         };
         host.startMenuPosition = "center";
         report.centered = open("startmenu", "bottom", 40, 552 - gap);
+        report.pinnedCentered = host.pinnedStart;
         host.startMenuPosition = "button";
+        open("startmenu", "bottom", 40, 552 - gap);
+        report.pinnedButton = host.pinnedStart;
+        open("test", "bottom", 40, 552 - gap);
+        report.pinnedOther = host.pinnedStart;
+        // The Start menu under a top bar, and on a vertical bar (where startInset does not apply).
+        report.menuTop = open("startmenu", "top", 40, 48 + gap);
+        report.menuSides = [open("startmenu", "left", 300, 48 + gap), open("startmenu", "right", 300, 752 - gap)];
         report.anchored = [open("test", "top", 300, 48 + gap), open("test", "bottom", 300, 552 - gap),
                            open("test", "left", 300, 48 + gap), open("test", "right", 300, 752 - gap)];
         report.farEnd = [open("test", "top", 790, 48 + gap), open("test", "bottom", 790, 552 - gap),
@@ -175,14 +181,22 @@ ShellRoot {
                     self.assertEqual(report["bottom"], [276, 412, 248, 128])
                     self.assertEqual(report["left"], [60, 236, 248, 128])
                     self.assertEqual(report["right"], [492, 236, 248, 128])
-                    self.assertEqual(report["menu"], [276, 412, 248, 128])
+                    # The Start menu is pinned to the bottom-left corner, 12 px from the edge.
+                    self.assertEqual(report["menu"], [12, 412, 248, 128])
+                    # Under a top bar it hugs the top-left corner instead.
+                    self.assertEqual(report["menuTop"], [12, 60, 248, 128])
+                    # On a vertical bar the left corner pin does not apply: it opens like any other panel.
+                    self.assertEqual(report["menuSides"], [[60, 236, 248, 128], [492, 236, 248, 128]])
+                    self.assertEqual(report["menuSides"], report["anchored"][2:])
                     self.assertEqual(report["centered"], [276, 236, 248, 128])
                     self.assertEqual(report["look"]["radius"], 8)
                     self.assertGreater(report["look"]["shadows"], 0)
                     outline = report["look"]["outline"]
                     self.assertEqual((outline["width"], outline["accent"]), (1, False))
                     self.assertLess(outline["spread"], 0.05)
-                    self.assertEqual(report["look"]["blurInset"], 0)
+                    # Only the button position pins Eleven's Start menu; centring and other panels do not.
+                    self.assertEqual((report["pinnedButton"], report["pinnedCentered"], report["pinnedOther"]),
+                                     (True, False, False))
 
             # 800x600, 48 px bar, 256x136 panel: under its control, 8 px away from bar and edges.
             crystal = reports["crystal"]
@@ -193,6 +207,9 @@ ShellRoot {
             self.assertEqual(crystal["left"], [56, 8, 256, 136])
             self.assertEqual(crystal["right"], [488, 8, 256, 136])
             self.assertEqual(crystal["menu"], [8, 408, 256, 136])
+            self.assertEqual(crystal["menuTop"], [8, 56, 256, 136])
+            self.assertEqual(crystal["menuSides"], [[56, 232, 256, 136], [488, 232, 256, 136]])
+            self.assertEqual(crystal["menuSides"], crystal["anchored"][2:])
             self.assertEqual(crystal["centered"], [272, 232, 256, 136])
             self.assertEqual(crystal["anchored"], [[172, 56, 256, 136], [172, 408, 256, 136],
                                                    [56, 232, 256, 136], [488, 232, 256, 136]])
@@ -205,15 +222,19 @@ ShellRoot {
             outline = crystal["look"]["outline"]
             self.assertEqual((outline["width"], outline["accent"]), (1, False))
             self.assertLess(outline["spread"], 0.05)
-            self.assertEqual(crystal["look"]["blurInset"], 5)
+            self.assertEqual((crystal["pinnedButton"], crystal["pinnedCentered"], crystal["pinnedOther"]),
+                             (False, False, False))
 
             other = reports["other"]
-            self.assertEqual(other["look"]["blurInset"], 0)
+            self.assertEqual((other["pinnedButton"], other["pinnedCentered"], other["pinnedOther"]),
+                             (False, False, False))
             self.assertEqual(other["look"]["gap"], 8)
             self.assertEqual(other["top"], [0, 56, 240, 120])
             self.assertEqual(other["bottom"], [0, 424, 240, 120])
             self.assertEqual(other["left"], [56, 0, 240, 120])
             self.assertEqual(other["menu"], [0, 424, 240, 120])
+            self.assertEqual(other["menuTop"], [0, 56, 240, 120])
+            self.assertEqual(other["menuSides"], other["anchored"][2:])
             self.assertEqual(other["centered"], [280, 240, 240, 120])
             self.assertEqual(other["look"]["shadows"], 0)
             self.assertEqual((other["look"]["outline"]["width"], other["look"]["outline"]["accent"]), (1, True))
@@ -326,7 +347,7 @@ ShellRoot {
                     signs = tuple((value > 0) - (value < 0) for value in start[1:3])
                     self.assertEqual(signs, expected)
                     self.assertEqual(end[:3], [1, 0, 0])
-                    # The geometry itself never moves, so the blur surface stays put.
+                    # The geometry itself never moves.
                     self.assertEqual(start[3:], end[3:])
                     # Animated panels stay loaded until they have left.
                     self.assertFalse(report[name]["unloaded"])
@@ -579,17 +600,112 @@ ShellRoot {
         self.assertIn("clip: Theme.panelRadius > 0", panel_body)
         self.assertIn("border.width: Theme.floatingPanels ? 1 : Theme.borderWidth", panel_body)
         self.assertIn("border.color: Theme.floatingPanels ? Theme.panelOutline : Theme.accent", panel_body)
-        blur = source[source.index("id: panelBlur"):]
-        self.assertIn('WlrLayershell.namespace: "swayshell-panel-glass"', blur)
-        self.assertIn("Theme.panelBlur", blur)
-        self.assertIn("mask: Region {}", blur)
-        self.assertIn("implicitWidth: panel.width - 2 * panel.blurInset", blur)
-        self.assertIn("implicitHeight: panel.height - 2 * panel.blurInset", blur)
-        self.assertIn("left: Math.round(panel.x) + panel.blurInset", blur)
-        self.assertIn("top: Math.round(panel.y) + panel.blurInset", blur)
-
         smoke = (ROOT / "tests/smoke/shell.qml").read_text(encoding="utf-8")
         self.assertNotIn("PopupWindow", smoke)
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar PanelHost")
+    def test_quickshell_panels_have_no_blur_property_and_no_glass_window(self):
+        # The real Theme and the real PanelHost (only its window type is swapped): the panels are one
+        # opaque window, with no blur setting in the theme and no second window behind the panel.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (shell / "ProbeHost.qml").write_text(probe_host(), encoding="utf-8")
+            (shell / "TestPanel.qml").write_text("""
+import QtQuick
+
+Item {
+    required property var settings
+    required property var screen
+    required property var services
+    implicitWidth: 240
+    implicitHeight: 120
+}
+""", encoding="utf-8")
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    QtObject { id: appearance; property bool running: false }
+
+    ProbeHost {
+        id: host
+        services: ({appearance})
+    }
+
+    function report() {
+        const keys = [];
+        for (const key in Theme)
+            keys.push(key);
+        host.toggle({id: "probe", settings: {}, panel: Qt.resolvedUrl("TestPanel.qml")},
+                    Quickshell.screens[0], 100, 30, "top");
+        return {blur: Theme.panelBlur === undefined, blurry: keys.filter(key => /blur/i.test(key)),
+                open: host.isOpen, themeKeys: keys.length};
+    }
+
+    // Every path ends the process: a failure is reported, never left running.
+    Timer {
+        interval: 200
+        running: true
+        onTriggered: {
+            try {
+                console.log("GLASS " + JSON.stringify(root.report()));
+            } catch (error) {
+                console.log("GLASS_ERROR " + error);
+            }
+            Qt.quit();
+        }
+    }
+
+    Timer {
+        interval: 8000
+        running: true
+        onTriggered: {
+            console.log("GLASS_ERROR watchdog");
+            Qt.exit(1);
+        }
+    }
+}
+""", encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
+                   "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            try:
+                result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+                    [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                    env=env, capture_output=True, text=True, timeout=20,
+                )
+            except subprocess.TimeoutExpired as error:
+                self.fail(f"Panel probe timed out\n{error.stdout!r}\n{error.stderr!r}")
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertNotIn("GLASS_ERROR", output)
+            for error in ("ReferenceError", "TypeError", "Binding loop"):
+                self.assertNotIn(error, output)
+            report = json.loads(next(line.split("GLASS ", 1)[1]
+                                     for line in output.splitlines() if "GLASS " in line))
+            self.assertTrue(report["open"], report)
+            # Enumerating the singleton must really list its properties, or the next check proves nothing.
+            self.assertGreater(report["themeKeys"], 20, report)
+            self.assertTrue(report["blur"], "Theme tiene una propiedad panelBlur")
+            self.assertEqual(report["blurry"], [])
+            self.assertEqual(probe_host().count("FloatingWindow {"), 1,
+                             "el panel es una sola ventana, sin ventana de cristal")
+        # The window type is swapped above, so the layer-shell namespace is checked on the real file.
+        source = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
+        self.assertNotIn("swayshell-panel-glass", source)
+        self.assertNotIn("panelBlur", source)
+        self.assertEqual(source.count("PanelWindow {"), 1)
 
     @unittest.skipUnless(QS, "quickshell requerido para probar PanelHost")
     def test_quickshell_panel_host_resizes_and_handles_clicks_inside_backdrop(self):

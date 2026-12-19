@@ -353,6 +353,54 @@ class InstallScriptWindowTests(unittest.TestCase):
         # Showing them installs nothing.
         self.assertEqual(self.sudo_calls(), [])
 
+    def fake_os_release(self, content):
+        """Make the installer's Python read `content` (bytes), or find no file when None, as os-release.
+
+        A sitecustomize in the test's own directory points the standard platform reader at a file, so
+        the installer and the maintenance module run unchanged and no production variable exists for it.
+        """
+        release = self.home / "os-release" if content is not None else self.home / "no-such-os-release"
+        if content is not None:
+            release.write_bytes(content)
+        site = self.home / "site"
+        site.mkdir(exist_ok=True)
+        (site / "sitecustomize.py").write_text(
+            f"import platform\nplatform._os_release_candidates = ({str(release)!r},)\n"
+            "platform._os_release_cache = None\n", encoding="utf-8")
+        self.env["PYTHONPATH"] = str(site)
+
+    def required_package_checks(self, os_release):
+        """Names pacman was asked about while the installer listed the required packages."""
+        self.fake_os_release(os_release if os_release is None else os_release.encode("utf-8")
+                             if isinstance(os_release, str) else os_release)
+        self.env["WAYLAND_DISPLAY"] = "wayland-test"
+        self.executable("pacman", 'printf "%s\\n" "$*" >> "$HOME/pacman.log"\nexit 1\n')
+        self.executable("rpm", "exit 1\n")
+        self.window({"action": "cancel"})
+        self.install_in_terminal()
+        log = self.home / "pacman.log"
+        return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+    def test_fedora_never_asks_pacman_about_packages_even_if_it_has_the_command(self):
+        # Fedora packages pacman too, so having the command says nothing about the distribution.
+        self.assertEqual(self.required_package_checks('NAME="Fedora Linux"\nID=fedora\n'), [])
+        self.assertEqual(self.required_package_checks('ID=other\nID_LIKE="rhel fedora"\n'), [])
+
+    def test_an_unreadable_os_release_counts_as_not_arch_without_breaking_the_installer(self):
+        for content in (None, b"\xff\xfeID=arch\n"):
+            with self.subTest(content=content):
+                self.assertEqual(self.required_package_checks(content), [])
+                self.assertEqual(self.sudo_calls(), [])
+                self.assertIn("papirus-icon-theme", [item["name"] for item in json.loads(
+                    (self.home / "catalog.json").read_text(encoding="utf-8"))["required"]])
+
+    def test_arch_asks_pacman_about_the_required_packages(self):
+        for text in ('ID=arch\n', 'ID=cachyos\nID_LIKE="arch"\n'):
+            with self.subTest(text=text):
+                (self.home / "pacman.log").unlink(missing_ok=True)
+                calls = self.required_package_checks(text)
+                self.assertIn("-Qq -- papirus-icon-theme", calls)
+
     def test_no_answer_in_time_goes_on_in_text_mode_without_buffered_keys(self):
         self.env["WAYLAND_DISPLAY"] = "wayland-test"
         self.env["SWAYSHELL_INSTALLER_TIMEOUT"] = "0"

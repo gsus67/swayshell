@@ -395,6 +395,22 @@ def shell_path():
     return shell
 
 
+def missing_session_error():
+    """The catalog key naming what an active Sway session lacks; "" when WAYLAND_DISPLAY and SWAYSOCK are set.
+
+    Without WAYLAND_DISPLAY (a plain SSH login) `quickshell ipc` also answers "No running instances", so
+    the shell looks absent even when it runs: the message has to name the variable.
+    """
+    display, socket = os.environ.get("WAYLAND_DISPLAY"), os.environ.get("SWAYSOCK")
+    if display and socket:
+        return ""
+    if socket:
+        return "wallpaper.session_no_wayland_display"
+    if display:
+        return "wallpaper.session_no_sway_socket"
+    return "wallpaper.session_none"
+
+
 def quickshell_executable():
     return executable("quickshell") or executable("qs")
 
@@ -732,9 +748,11 @@ def refresh_listener(screen_off, *, home=None):
 def turn_screen_off():
     """Power the display off now and arm a wake-up on the next input event."""
     idle, swaymsg = executable("swayidle"), executable("swaymsg")
-    has_session = bool(os.environ.get("WAYLAND_DISPLAY") and os.environ.get("SWAYSOCK"))
-    if not (idle and swaymsg and has_session):
+    if not (idle and swaymsg):
         raise WallpaperError("wallpaper.screen_off_tools_missing")
+    missing = missing_session_error()
+    if missing:
+        raise WallpaperError(missing)
     unit = f"--unit=swayshell-screen-off-{uuid4().hex}"
     if not run_command(session_command(unit, "--", *screen_off_listener_arguments(idle, swaymsg))):
         raise WallpaperError("wallpaper.screen_off_failed")
@@ -911,10 +929,12 @@ def apply_live(arguments):
 
 
 def swaylock_dependencies():
-    has_session = bool(os.environ.get("WAYLAND_DISPLAY") and os.environ.get("SWAYSOCK"))
     if not (executable("swaylock") and executable("pgrep")):
         return "wallpaper.lock_tools_missing"
-    if not (executable("systemd-run") and has_session):
+    missing = missing_session_error()
+    if missing:
+        return missing
+    if not executable("systemd-run"):
         return "wallpaper.lock_session_missing"
     return ""
 
@@ -939,11 +959,13 @@ def session_command(*arguments):
 
 
 def lock_session_fallback(*, ipc_attempted=False):
-    has_session = bool(os.environ.get("WAYLAND_DISPLAY") and os.environ.get("SWAYSOCK"))
     locker, pgrep = executable("swaylock"), executable("pgrep")
     if not (locker and pgrep):
         raise WallpaperError("wallpaper.lock_failed" if ipc_attempted else "wallpaper.lock_tools_missing")
-    if not (executable("systemd-run") and has_session):
+    missing = missing_session_error()
+    if missing:
+        raise WallpaperError(missing)
+    if not executable("systemd-run"):
         raise WallpaperError("wallpaper.lock_session_missing")
     if run_command([pgrep, "-u", str(os.geteuid()), "-x", "swaylock"]):
         return

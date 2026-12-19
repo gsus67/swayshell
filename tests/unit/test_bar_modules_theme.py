@@ -39,7 +39,6 @@ class BarModulesThemeTests(unittest.TestCase):
             # The offscreen platform cannot create layer-shell windows.
             host = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
             host = host.replace('import "BarGeometry.js"', 'import "core/BarGeometry.js"')
-            host = host[:host.index("    // The blur surface")] + "}\n"
             host = host.replace("import Quickshell.Wayland\n", "")
             host = host.replace("PanelWindow {", "FloatingWindow {")
             start = host.index("        anchors { top:")
@@ -86,7 +85,6 @@ class BarModulesThemeTests(unittest.TestCase):
                     ):
                         self.assertAlmostEqual(state["panelAlpha"], panel_alpha, places=3)
                         self.assertAlmostEqual(state["barAlpha"], bar_alpha, places=3)
-                        self.assertEqual(state["blur"], state is glass)
                     self.assertLess(transparent["insetAlpha"], glass["insetAlpha"])
                     # Even the filled controls must let the desktop show through.
                     self.assertLess(glass["composedAlpha"], 0.90)
@@ -166,7 +164,7 @@ ShellRoot {
             widgetInk: caption.color.toString(), themeBarInk: Theme.barForeground.toString(),
             frame: background.color.toString(), themeFrame: Theme.panelBackground.toString(),
             outline: outline.border.color.toString(), themeAccent: Theme.accent.toString(),
-            radius: background.radius, blur: Theme.panelBlur, barAlpha: Theme.barBackground.a,
+            radius: background.radius, barAlpha: Theme.barBackground.a,
             panelAlpha: background.color.a, insetAlpha: fill.color.a,
             composedAlpha: 1 - (1 - background.color.a) * (1 - fill.color.a),
             contentThemed: colors.includes(fill.color.toString())

@@ -20,7 +20,10 @@ Scope {
     property string shownId: ""
     // The search palette is always centred, wherever the Start menu opens.
     readonly property bool centered: shownId === "task-view"
-        || (shownId === "startmenu" && (startMenuPosition === "center" || panelItem?.palette === true))
+        || (shownId === "startmenu" && (startMenuPosition === "center" || panelItem?.searchPalette === true))
+    // Eleven's Start menu hugs the left corner of the screen, wherever its button sits on a horizontal
+    // bar: at the bottom-left with a bottom bar, at the top-left under a top bar.
+    readonly property bool pinnedStart: Theme.eleven && shownId === "startmenu" && !centered
     readonly property bool isOpen: entry !== null && panelItem !== null
     readonly property Item panelItem: content.item as Item
     readonly property bool externalDialogOpen: panelItem?.wallpaperDialogOpen === true
@@ -146,10 +149,9 @@ Scope {
             id: panel
 
             readonly property int contentInset: Theme.panelRadius > 0 ? Math.ceil(Theme.panelRadius / 2) : 0
-            // Crystal's rounded corners would show the square blur surface; it is pulled inside them.
-            readonly property int blurInset: Theme.crystal ? Math.ceil(Theme.panelRadius * 0.3) : 0
-            // Eleven centres along the bar. Crystal stays under the widget that opened the panel,
-            // 8 px away from the screen edges, or centred when there is no room for that margin.
+            // Eleven centres along the bar, except its Start menu on a horizontal bar, which geometry
+            // pins to the left screen corner (pinnedStart). Crystal stays under the widget that opened the
+            // panel, 8 px away from the screen edges, or centred when there is no room for that margin.
             readonly property real along: {
                 const side = BarGeometry.vertical(host.position);
                 const extent = side ? backdrop.height : backdrop.width;
@@ -162,7 +164,8 @@ Scope {
                 return Math.max(half + margin, Math.min(host.along, extent - half - margin));
             }
             readonly property var geometry: BarGeometry.panelRect(host.position, along, host.edge,
-                Qt.size(backdrop.width, backdrop.height), Qt.size(implicitWidth, implicitHeight), host.centered)
+                Qt.size(backdrop.width, backdrop.height), Qt.size(implicitWidth, implicitHeight), host.centered,
+                host.pinnedStart ? Theme.panelGap : undefined)
             visible: host.panelItem !== null
             x: geometry.x
             y: geometry.y
@@ -171,7 +174,7 @@ Scope {
             implicitWidth: host.panelItem ? host.panelItem.implicitWidth + 2 * contentInset : 0
             implicitHeight: host.panelItem ? host.panelItem.implicitHeight + 2 * contentInset : 0
             Keys.onEscapePressed: host.close()
-            // Only the drawing moves: x and y, and with them the blur surface, stay put.
+            // Only the drawing moves: x and y stay put.
             opacity: entrance.progress
             transform: EntryMotion {
                 id: entrance
@@ -220,23 +223,5 @@ Scope {
                 border.color: Theme.floatingPanels ? Theme.panelOutline : Theme.accent
             }
         }
-    }
-
-    // The blur surface follows the panel geometry behind the input overlay.
-    PanelWindow {
-        id: panelBlur
-        screen: host.targetScreen
-        visible: backdrop.visible && panel.width > 2 * panel.blurInset && panel.height > 2 * panel.blurInset
-            && Theme.panelBlur && Boolean(Quickshell.env("SWAYSOCK"))
-        anchors { top: true; left: true }
-        margins { top: Math.round(panel.y) + panel.blurInset; left: Math.round(panel.x) + panel.blurInset }
-        implicitWidth: panel.width - 2 * panel.blurInset
-        implicitHeight: panel.height - 2 * panel.blurInset
-        exclusionMode: ExclusionMode.Ignore
-        WlrLayershell.layer: WlrLayer.Top
-        WlrLayershell.namespace: "swayshell-panel-glass"
-        mask: Region {}
-        surfaceFormat.opaque: false
-        color: Theme.clear
     }
 }

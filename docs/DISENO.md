@@ -165,9 +165,8 @@ La instalación escribe los colores `client.*` en el bloque gestionado de la
 configuración personal de Sway. `swayshellctl apply` refresca ese bloque y
 envía los colores a la sesión abierta sin recargar, salvo los `client.*` que
 redefinas después del bloque. El borde enfocado usa el acento y el urgente usa
-`critical`. `swaymsg reload` solo hace falta para activar la regla de desenfoque
-de Cristal en SwayFX o para recuperar los colores anteriores tras desinstalar.
-En Sway estándar, Cristal se distingue de Transparente por su tinte más opaco.
+`critical`. `swaymsg reload` solo hace falta para recuperar los colores
+anteriores tras desinstalar. En Sway, Cristal se distingue de Transparente por su tinte más opaco.
 
 - `Theme` lee la paleta de fábrica y observa las paletas activas con `FileView`.
 - Al cambiar los colores efectivos o el modo claro/oscuro, Quickshell envía la paleta RGB y el modo a

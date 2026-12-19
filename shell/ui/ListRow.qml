@@ -18,6 +18,15 @@ Item {
     property bool switchVisible: false
     property bool switchChecked: false
     property bool switchInteractive: false
+    // The whole row acts on Enter or a click, as a list entry does without a switch: it gets the hover
+    // highlight and hand cursor, and the keyboard-focus highlight.
+    property bool actionable: false
+    // The row keeps the keyboard-focus highlight and border while it cannot act for now: a focused row
+    // that does nothing on Enter still shows where the focus is, but gets no hover or hand cursor.
+    property bool focusHighlight: false
+    // Hover only highlights a row that can act now; the keyboard focus also marks a row that cannot.
+    readonly property bool highlighted: ((switchInteractive || actionable) && hover.hovered)
+        || ((switchInteractive || actionable || focusHighlight) && activeFocus)
     signal switchRequested()
     property bool menuStyle: false
     property bool plainDetail: false
@@ -46,14 +55,17 @@ Item {
         anchors.fill: parent
         z: -1
         radius: Theme.controlRadius
-        color: row.cardRow || (row.switchInteractive && (hover.hovered || row.activeFocus))
-            ? Theme.controlFill(row) : Theme.clear
-        border.width: row.cardRow ? Theme.borderWidth : 0
-        border.color: row.switchInteractive && (hover.hovered || row.activeFocus) ? Theme.accent : Theme.muted
+        color: row.cardRow || row.highlighted ? Theme.controlFill(row) : Theme.clear
+        border.width: row.cardRow || ((row.actionable || row.focusHighlight) && row.activeFocus) ? Theme.borderWidth : 0
+        border.color: row.highlighted ? Theme.accent : Theme.muted
     }
+    // Always on, so the hover state is current when the row becomes actionable under a resting pointer
+    // (a handler that is switched on only starts to track at the next pointer move); `highlighted`
+    // only counts the hover of a row that is actionable or switchInteractive.
+    HoverHandler { id: hover }
+    // Only a row that can act takes the hand cursor.
     HoverHandler {
-        id: hover
-        enabled: row.switchInteractive
+        enabled: row.switchInteractive || row.actionable
         cursorShape: Qt.PointingHandCursor
     }
     TapHandler {

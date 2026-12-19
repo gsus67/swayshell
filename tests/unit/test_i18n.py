@@ -170,8 +170,9 @@ class I18nTests(unittest.TestCase):
                 self.assertEqual(tuple(catalog[key] for key in position_keys), positions)
                 self.assertIn("top, right, bottom", catalog["config.bar_position"])
                 self.assertIn("left", catalog["config.bar_position"])
-                self.assertEqual(catalog["startmenu.opt_retro-terminal"], "Retro terminal")
-                self.assertEqual(catalog["startmenu.accent_auto"], "Auto")
+                self.assertEqual(catalog["startmenu.opt_retro-terminal"],
+                                 "Terminal retro" if language == "es" else "Retro terminal")
+                self.assertEqual(catalog["startmenu.accent_auto"], "Automático" if language == "es" else "Auto")
                 for removed in ("startmenu.theme_source", "startmenu.opt_swayshell", "startmenu.opt_builtin",
                                 "startmenu.background_color", "startmenu.background_color_description",
                                 "startmenu.bar_font", "startmenu.bar_font_description", "startmenu.hex_hint",

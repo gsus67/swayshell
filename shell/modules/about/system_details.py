@@ -6,6 +6,10 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+from swayshell import distro
 
 
 def command(*args):
@@ -55,18 +59,15 @@ def displays():
     return ", ".join(modes[:8])
 
 
-def package_count():
-    pacman = Path("/var/lib/pacman/local")
-    if pacman.is_dir():
+def is_arch():
+    """Whether this is Arch; Fedora also ships pacman files, so only the os-release decision counts."""
+    return distro.is_arch()
+
+
+def package_count(arch=None, pacman=Path("/var/lib/pacman/local")):
+    if is_arch() if arch is None else arch:
         try:
             return sum(entry.is_dir() for entry in pacman.iterdir())
-        except OSError:
-            return 0
-    dpkg = Path("/var/lib/dpkg/status")
-    if dpkg.is_file():
-        try:
-            with dpkg.open(encoding="utf-8", errors="replace") as status:
-                return sum(line.rstrip() == "Status: install ok installed" for line in status)
         except OSError:
             return 0
     return command("/usr/bin/rpm", "-qa", "--qf", ".\n").count("\n")

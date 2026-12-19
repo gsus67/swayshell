@@ -328,6 +328,38 @@ class ModuleCliTests(unittest.TestCase):
                          (source / "module.json").read_bytes())
         self.assertTrue((self.modules_dir / "demo/Widget.qml").is_file())
 
+    def test_install_enable_shows_the_module_block_once_and_says_it_was_not_enabled(self):
+        source = make_module(self.root / "source", self.base_manifest())
+        self.config_dir.mkdir(parents=True)
+        (self.config_dir / "config.json").write_text(json.dumps({"lang": "en"}), encoding="utf-8")
+        err = StringIO()
+        with using_language("en"), patch("sys.stderr", err):
+            code, output = self.run_cli("module", "install", str(source), "--enable", "--yes", isatty=False)
+        self.assertEqual(code, 1)
+        self.assertEqual(output.count("ID: demo"), 1)
+        self.assertIn("installed but not enabled", err.getvalue())
+
+    def test_module_trust_tells_an_unknown_id_from_a_path(self):
+        self.config_dir.mkdir(parents=True)
+        (self.config_dir / "config.json").write_text(json.dumps({"lang": "en"}), encoding="utf-8")
+        with using_language("en"):
+            with self.assertRaises(ConfigError) as unknown:
+                self.run_cli("module", "trust", "nosuch")
+            for value in ("/some/path", "./local", ".."):
+                with self.subTest(value=value), self.assertRaises(ConfigError) as path:
+                    self.run_cli("module", "trust", value)
+                self.assertIn("installed module", str(path.exception))
+        self.assertIn("nosuch", str(unknown.exception))
+        self.assertIn("not installed", str(unknown.exception))
+        self.assertNotIn("installed module", str(unknown.exception))
+
+    def test_module_remove_accepts_yes_without_asking(self):
+        source = make_module(self.root / "source", self.base_manifest(id="gone"))
+        self.assertEqual(self.run_cli("module", "install", str(source), answer="")[0], 0)
+        code, _ = self.run_cli("module", "remove", "gone", "--yes", input_side_effect=AssertionError("asked"))
+        self.assertEqual(code, 0)
+        self.assertFalse((self.modules_dir / "gone").exists())
+
     def test_external_activation_requires_exact_explicit_authorization(self):
         source = make_module(self.root / "src", self.base_manifest(defaultEnabled=True,
                              permissions=["credentials", "auth", "firewall", "admin"]))

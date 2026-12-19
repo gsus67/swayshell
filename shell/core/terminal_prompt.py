@@ -15,14 +15,6 @@ INSTALL_COMMANDS = {
         ("/usr/bin/dnf", "install", "firewalld"),
         ("/usr/bin/systemctl", "enable", "--now", "firewalld"),
     ),
-    "sudo pacman -S ufw && sudo systemctl enable --now ufw": (
-        ("/usr/bin/pacman", "-S", "ufw"),
-        ("/usr/bin/systemctl", "enable", "--now", "ufw"),
-    ),
-    "sudo apt install ufw && sudo ufw enable": (
-        ("/usr/bin/apt", "install", "ufw"),
-        ("/usr/bin/ufw", "enable"),
-    ),
 }
 
 

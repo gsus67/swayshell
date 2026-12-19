@@ -878,9 +878,8 @@ class FirewallWorkflowTests(unittest.TestCase):
         self.assertEqual(fw.detect_backend(both, runner=ufw_active), "ufw")
 
         # Missing backend never executes installs; only returns suggested command.
-        self.assertIn("dnf install firewalld", fw.suggest_install_command(exists=lambda p: p == "/usr/bin/dnf5"))
-        self.assertIn("pacman -S ufw", fw.suggest_install_command(exists=lambda p: p == "/usr/bin/pacman"))
-        self.assertIn("apt install ufw", fw.suggest_install_command(exists=lambda p: p == "/usr/bin/apt"))
+        self.assertEqual("sudo dnf install firewalld && sudo systemctl enable --now firewalld",
+                         fw.suggest_install_command())
 
         status = fw.read_status(binaries=none, exists=lambda p: p == "/usr/bin/dnf5")
         self.assertEqual(status["backend"], "none")

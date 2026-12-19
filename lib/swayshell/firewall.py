@@ -34,9 +34,6 @@ PKEXEC_PATHS = ("/usr/bin/pkexec",)
 SYSTEMCTL_PATHS = ("/usr/bin/systemctl", "/bin/systemctl")
 SYSTEMD_RUN_PATHS = ("/usr/bin/systemd-run",)
 FOOT_PATHS = ("/usr/bin/foot",)
-DNF_PATHS = ("/usr/bin/dnf5", "/usr/bin/dnf")
-PACMAN_PATHS = ("/usr/bin/pacman",)
-APT_PATHS = ("/usr/bin/apt", "/usr/bin/apt-get")
 
 BACKENDS = ("firewalld", "ufw")
 PROTOCOLS = ("tcp", "udp")
@@ -164,14 +161,8 @@ def detect_binaries(exists=available):
     }
 
 
-def suggest_install_command(exists=available):
-    if first_executable(DNF_PATHS, exists):
-        return "sudo dnf install firewalld && sudo systemctl enable --now firewalld"
-    if first_executable(PACMAN_PATHS, exists):
-        return "sudo pacman -S ufw && sudo systemctl enable --now ufw"
-    if first_executable(APT_PATHS, exists):
-        return "sudo apt install ufw && sudo ufw enable"
-    return "sudo dnf install firewalld  # /  sudo apt install ufw"
+def suggest_install_command():
+    return "sudo dnf install firewalld && sudo systemctl enable --now firewalld"
 
 
 def sanitize_text(value, limit=120):
@@ -995,7 +986,7 @@ def _base_payload(backend, binaries, exists=available):
         "canSetEnabled": backend == "firewalld" or bool(binaries.get("pkexec")),
         "canSavePermanent": backend == "firewalld" and bool(binaries.get("pkexec")),
         "commonServices": public_common_services(),
-        "installHint": suggest_install_command(exists) if backend == "none" else "",
+        "installHint": suggest_install_command() if backend == "none" else "",
         "canOpenTerminal": bool(binaries.get("foot")),
         "messageKey": "",
         "detail": "",

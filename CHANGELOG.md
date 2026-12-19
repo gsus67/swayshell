@@ -1,12 +1,176 @@
 # Historial de cambios
 
-Resumen de las etiquetas locales v0.1.8–v0.1.14 y v0.1.80 y del código
-correspondiente. v0.1.80 reúne los cambios posteriores a v0.1.14; las etiquetas
-intermedias no tienen sección propia.
+Resumen de las etiquetas locales y del código correspondiente: las secciones
+v0.1.8–v0.1.14, v0.1.80 y v0.1.119. v0.1.80 reúne los cambios posteriores a
+v0.1.14 y v0.1.119 los posteriores a v0.1.80; las etiquetas intermedias no tienen
+sección propia.
 Las mejoras reducen riesgos concretos; sus límites se describen en el
 [modelo de amenazas](docs/MODELO-AMENAZAS.md).
 
-## Sin publicar
+## v0.1.119
+
+- **Versión del proyecto en `VERSION`.** El archivo `VERSION` (`0.1.119`) fija la
+  versión del proyecto y de sus publicaciones firmadas.
+- **Instalación rápida siempre a la última versión.** El comando del README y de
+  `docs/INSTALACION.md` es `git clone --depth 1` del repositorio oficial, sin
+  `--branch` ni etiqueta: la copia queda en `main` siguiendo a `origin`, como
+  exigen las actualizaciones del menú y el bootstrap. El instalador conserva el
+  paso que crea `main` en una copia hecha antes en una etiqueta. Las pruebas
+  comprueban que el comando no fija versión, sin descargas ajenas ni tuberías a
+  un shell, y ejecutan el instalador real sobre un clon recién hecho y sobre
+  uno con etiqueta.
+- **README breve.** El README queda en unas 60 líneas (qué es, instalación en un
+  comando, primeros pasos y enlaces). El detalle pasa a `docs/FUNCIONES.md`
+  (componentes, configuración, módulos externos, arranque manual e índice de la
+  documentación), `docs/INSTALACION.md`, `docs/CI.md` y `CONTRIBUTING.md`; la
+  instalación verificada con firmas sigue en `docs/INSTALACION.md`.
+- **Pruebas de reglas sobre archivos de texto.** `tests/unit/test_project_rules.py`
+  salta los binarios (por extensión y por bytes nulos), como los iconos PNG, y
+  lo comprueba con una prueba propia.
+- **Ajustes rápidos sin valores indefinidos.** `QuickSettings.qml` evita asignar
+  `undefined` a propiedades `bool` y al destino de `Connections` cuando falta un
+  servicio, sin cambiar el comportamiento.
+- **Una sola detección de Arch.** El instalador usa `distribution()` de
+  `shell/modules/startmenu/maintenance.py` (subcomando `is-arch`) y el panel
+  «Acerca de» usa `lib/swayshell/distro.py` (`shell/modules/about/system_details.py`),
+  la misma lógica de `os-release`. Se quita el gancho `SWAYSHELL_OS_RELEASE`, y un
+  `os-release` ilegible cuenta como sistema que no es Arch, sin errores.
+- **Detector de reglas más amplio.** `tests/unit/test_project_rules.py` une las
+  líneas tras `&&`, `||` y `|`, detecta descargas ejecutadas en líneas posteriores
+  (sin suma o firma de por medio), `| source /dev/stdin`, variables con una descarga
+  que se ejecutan, `git clone` ajeno seguido de su instalador, `.repo` escritos sin
+  descargador, repositorios activados con `--set-enabled`, `pip`/`gem`/`go`/`snap`/`brew`
+  `install`, los comandos de SwayFX y cualquier otro sistema nombrado como
+  referencia.
+- **Servicio SSH solo de Fedora y Arch.** El menú de mantenimiento activa y
+  desactiva `sshd.service` en Fedora y en Arch, sin ramas de Debian/Ubuntu. Al
+  desactivar detiene también `sshd.socket`, si existe, para que el puerto no
+  siga abierto; al activar solo usa `sshd.service`. Si `sshd.socket` está activo,
+  el servidor cuenta como activo y el aviso no toma el puerto de `sshd_config`.
+  Si no se puede leer el estado, no se ofrece activar. El cortafuegos acepta
+  `ufw` solo en Arch.
+- **Reglas del proyecto en el repositorio.** `AGENTS.md` fija las reglas
+  obligatorias (solo Sway y repositorios oficiales de Fedora, sin sondeos al
+  arrancar, sin telemetría, sin merge con CI en rojo ni sin revisión
+  independiente) y `CLAUDE.md` lo importa. `tests/unit/test_project_rules.py`
+  falla si los archivos versionados de `.github/`, `bin/`, `config/`, `docs/`,
+  `examples/`, `i18n/`, `lib/`, `scripts/`, `shell/`, `systemd/`, `themes/` o de la
+  raíz contienen SwayFX (`swayfx`, `layer_effects`, `blur_radius`), activación de
+  COPR o descargas ejecutadas por un shell. Excluye solo `AGENTS.md`,
+  `CHANGELOG.md` (citan los términos para enunciar reglas e historial) y `tests/`;
+  los archivos que no son UTF-8 se leen con `errors="replace"`, no se omiten.
+- **Prueba de reglas más precisa.** La detección separa en palabras y no depende
+  de la forma exacta: `["dnf","copr","enable",x]`, `copr<TAB>enable` y
+  `config-manager addrepo` cuentan como COPR. Las tuberías a un shell cubren
+  `x|sh`, `sudo -E bash`, `env sh`, `ksh`, `fish`, `python3`, rutas absolutas,
+  `|&`, comillas, `doas`, `busybox`, continuaciones de línea,
+  `bash <(curl …)`, `sh -c "$(curl …)"` y descargar a un fichero y ejecutarlo; no
+  marca `| sha256sum`, `|| shortName`, `case … sh)` ni `x | sh` sin descarga.
+- **Excepción aprobada de COPR para mise.** `jdxcode/mise` y
+  `copr:copr.fedorainfracloud.org:jdxcode:mise` solo se admiten en
+  `shell/modules/startmenu/maintenance.py`, por literal exacto con límites de
+  token (`jdxcode/mise-evil` y `evil/jdxcode/mise` fallan); cualquier otro COPR
+  en ese archivo sigue fallando. `AGENTS.md` documenta esta excepción y la de
+  umu-launcher (solo por acción del usuario, con SHA256 fijado).
+- **Regla 8 en `AGENTS.md`.** El código específico de otra distribución (Arch) no
+  puede ejecutarse en Fedora y debe quedar protegido por la detección de
+  distribución.
+- **Cortafuegos: solo la pista de Fedora.** `suggest_install_command` devuelve
+  siempre `sudo dnf install firewalld && sudo systemctl enable --now firewalld` y
+  se eliminan las ramas pacman/apt y sus constantes.
+- **Ajustes rápidos y disposiciones Eleven/Crystal: sin controles duplicados.**
+  1. El panel de ajustes rápidos **lista las redes Wi-Fi y los dispositivos
+     Bluetooth emparejados**: conectar a un perfil guardado o (des)conectar un
+     dispositivo ya no exige los módulos sueltos. Cada lista muestra tres filas y se
+     desplaza, para que volumen y brillo sigan a la vista, y la fila con el foco del
+     teclado se resalta. Las listas siguen al módulo suelto, no al tema: aparecen
+     solo mientras `network` o `bluetooth` están apagados (también con el tema
+     clásico) y no se muestran con el módulo suelto activo, para no duplicarlo. El
+     panel pide los dispositivos Bluetooth al abrirse, solo cuando esa lista puede
+     mostrarse.
+  2. Las disposiciones **Eleven y Crystal apagan** `network`, `bluetooth`,
+     `nightlight` y `audio` (los incluye el panel). No tocan `battery` (perfiles
+     de energía) ni `brightness`. `undo` los devuelve (y reactiva `battery` y
+     `brightness` si una copia de una versión intermedia los tenía activos y la
+     configuración los dejó apagados, avisando de ello); los avisos de confirmación
+     (es/en) lo mencionan.
+  3. Para quien **ya tenía la disposición aplicada**: `swayshellctl eleven-layout
+     tiles` y `swayshellctl crystal-layout tiles` aplican solo ese paso, sin
+     repetir `apply` ni tocar el resto de la barra (ver `docs/TEMAS.md`).
+     `crystal-layout tiles` se rechaza mientras exista la copia de Eleven (primero
+     `eleven-layout undo`). Si `battery` o `brightness` tienen el manifiesto roto,
+     `tiles` falla sin escribir nada (la copia conserva sus interruptores); solo
+     avisa de los módulos que realmente reactivó.
+  4. El menú de Inicio de Eleven se ancla a la esquina izquierda de la pantalla
+     (abajo con la barra abajo, arriba con la barra arriba).
+
+- **`swayshellctl`: mensajes, ayuda y validación revisados.**
+  1. `first-steps` explica por qué falla (sin Quickshell o sin respuesta del
+     shell); `restart` traduce el error de systemd y limita la espera;
+     `installer-preview` avisa si no hay pantalla gráfica en vez de volcar el
+     error de Qt.
+  2. `appearance` y `apply --appearance` validan el valor (por ejemplo
+     `theme.source`) antes de guardarlo y distinguen ajuste desconocido, valor
+     inválido y ajuste repetido; los avisos de ID inválido muestran el valor.
+  3. `module trust` distingue un ID no instalado de una ruta; `module install
+     --enable` muestra el bloque informativo una sola vez; `module remove`
+     acepta `--yes`. Los módulos externos pendientes de autorización dejan de
+     repetirse tras `appearance`/`set`/`apply --appearance` (`list` y `doctor`
+     los siguen mostrando).
+  4. La ayuda usa metavariables y textos en el idioma elegido (sin `value`,
+     `operation` ni `show program's version…`) y describe `set lang|first-steps`,
+     `enable`, `disable`, `bar-layout`, `exe-icons`, `update --yes`,
+     `move --before/--after/--index`, `list --json` y los ajustes de
+     `apply --appearance`.
+  5. Los avisos de paquetes opcionales aceptan `wlsunset` o `gammastep` (basta
+     uno); el shell ya no envía órdenes de desenfoque a Sway; el catálogo en
+     español traduce Kernel, Hardware, Ping, Jitter, Hotspot, Web apps,
+     Gaming, Firmware, Auto y Retro terminal.
+
+- **`swayshellctl`, desenfoque y paleta de búsqueda: segunda revisión.**
+  1. **Desenfoque (`WindowService.qml`)**: se elimina el envío de `blur` por
+     IPC a las ventanas del shell y su sonda; swayshell solo soporta Sway
+     oficial. El servicio queda sin `I3IpcListener`, sin `swaymsg` y sin
+     reaplicado a las ventanas abiertas, y se borra
+     `tests/unit/test_window_blur.py`. También se elimina la propiedad
+     `Theme.panelBlur`.
+  2. **Ayuda y errores de `argparse`**: el nombre del tipo entero sale del
+     catálogo (`cli.type_integer`: «entero» / «integer»), así que `move --index
+     abc` ya no mezcla idiomas. La ayuda de `set screen-off` menciona `nunca` y
+     `never`, y la de `appearance` explica la transparencia
+     (`cli.appearance_transparency_help`, antes sin usar).
+  3. **`restart`** añade al mensaje el texto de `systemctl` (una línea, sin
+     caracteres de control; `cli.restart_failed_detail`) y conserva el mensaje
+     simple si no hay detalle. Las distribuciones de `bar-layout` ilegibles por
+     profundidad o por un número enorme ya no inventan «línea 1, columna 1»
+     (`cli.bar_layout_json_unknown`). Se elimina el filtro `skipped` de
+     `configuration()`, que no se podía alcanzar: `resolve` rechaza antes una
+     configuración que nombre un módulo ausente.
+  4. **IPC no disponible**: si `WAYLAND_DISPLAY` no está definida (por ejemplo
+     por SSH) el error lo dice (`cli.ipc_unavailable_no_display`).
+  5. **`screen-off` y bloqueo**: `turn_screen_off` distingue «faltan
+     `swayidle`/`swaymsg`» de «no hay sesión de Sway» y nombra la variable que
+     falta (`WAYLAND_DISPLAY`, `SWAYSOCK` o ambas); lo mismo en
+     `lock_session_fallback` y `swaylock_dependencies`, cuyo aviso de
+     `systemd-run` queda aparte. Claves nuevas: `wallpaper.session_*`.
+  6. **Pruebas nuevas** para mutantes que sobrevivían: aviso de autorización
+     pendiente (`unrelated_to_modules` y `enable`, `disable`, `apply`,
+     `apply --enable/--disable`, `set`), lista de subcomandos en los errores
+     de «faltan argumentos», `first-steps` (exige código 0 y `true`), detalle de
+     `bar_layout_invalid`, ayuda de `apply --enable/--disable`, validación
+     previa de `appearance` (`tests/unit/test_appearance_validation.py`), el
+     recorte `[:80]` de los ID inválidos y `layout tiles` con un módulo ausente.
+     También se fijan los mensajes de `change_appearance` para un ajuste
+     desconocido o repetido (`cli.unknown_appearance`,
+     `cli.duplicate_appearance`, que van antes que el de valor inválido),
+     `missing_session_error` con cada combinación de `WAYLAND_DISPLAY` y
+     `SWAYSOCK` (vacía equivale a no definida) y el orden de
+     `swaylock_dependencies` (herramientas, sesión y `systemd-run`), junto con
+     el orden equivalente en `lock_session_fallback`.
+  7. **Menú de Inicio**: la propiedad `palette` del panel pasa a
+     `searchPalette` para evitar el aviso «Member palette … overrides»; el
+     aspecto no cambia. `toggleSearch` sigue sin avisar fuera de Crystalshell
+     (queda documentado en `shell/shell.qml` y fijado por una prueba).
 
 - **Instalador (ventana): cuatro correcciones de la revisión de seguridad.**
   1. La ventana ahora **muestra los paquetes obligatorios que faltan** (sway,

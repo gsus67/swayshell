@@ -124,7 +124,7 @@ def migrate_config(config_dir):
 
 def identifier(value):
     if not isinstance(value, str) or not ID_PATTERN.fullmatch(value):
-        raise ConfigError(t("config.invalid_id"))
+        raise ConfigError(t("config.invalid_id", value=repr(value)[:80]))
     return value
 
 
@@ -535,21 +535,54 @@ def background_transparency(value, key):
     raise ConfigError(t("config.background_transparency", key=key))
 
 
+APPEARANCE_CHOICES = {
+    "panelMode": ("auto", *PANEL_MODES),
+    "panels.startMenuPosition": ("button", "center"),
+    "position": BAR_POSITIONS,
+    "dock.position": BAR_POSITIONS,
+    "dock.enabled": ("true", "false"),
+    "dock.autohide": ("true", "false"),
+    "panels.animation": ("true", "false"),
+    "taskbarGrouping": ("combined", "independent"),
+    "style": ("auto", *THEME_BAR_STYLES),
+    "theme.source": THEME_SOURCES,
+    "background.mode": BACKGROUND_CHOICES,
+    "panels.background.mode": BACKGROUND_CHOICES,
+}
+
+
+def invalid_appearance(key, value, named_accents=None):
+    """The description of what `key` accepts when `value` is not valid for it; None when it is."""
+    if key in APPEARANCE_CHOICES:
+        if value not in APPEARANCE_CHOICES[key]:
+            return t("cli.expected_choices", choices=", ".join(APPEARANCE_CHOICES[key]))
+    elif key == "accent":
+        if not valid_accent(value, named_accents):
+            return t("cli.expected_accent")
+    elif key == "theme":
+        if not valid_theme_name(value):
+            return t("cli.expected_theme_name")
+    elif key == "background.color":
+        if not isinstance(value, str) or (value not in ("auto", "black") and not RGB_PATTERN.fullmatch(value)):
+            return t("cli.expected_color")
+    elif key in ("font", "iconFont"):
+        if not isinstance(value, str) or not ICON_FONT_PATTERN.fullmatch(value):
+            return t("cli.expected_font")
+    return None
+
+
 def change_appearance(raw, fields, *, named_accents=None):
     changed = deepcopy(raw)
     bar = changed.setdefault("bar", {})
     seen = set()
     for key, value in fields:
-        if (key in seen or key not in APPEARANCE_KEYS
-                or (key == "panelMode" and value not in ("auto", *PANEL_MODES))
-                or (key == "panels.startMenuPosition" and value not in ("button", "center"))
-                or (key in ("position", "dock.position") and value not in BAR_POSITIONS)
-                or (key in ("dock.enabled", "dock.autohide", "panels.animation") and value not in ("true", "false"))
-                or (key == "taskbarGrouping" and value not in ("combined", "independent"))
-                or (key == "accent" and not valid_accent(value, named_accents))
-                or (key == "theme" and not valid_theme_name(value))
-                or (key == "style" and value not in ("auto", *THEME_BAR_STYLES))):
-            raise ConfigError(t("cli.invalid_appearance", key=key))
+        if key not in APPEARANCE_KEYS:
+            raise ConfigError(t("cli.unknown_appearance", key=key))
+        if key in seen:
+            raise ConfigError(t("cli.duplicate_appearance", key=key))
+        expected = invalid_appearance(key, value, named_accents)
+        if expected is not None:
+            raise ConfigError(t("cli.invalid_appearance", key=key, expected=expected))
         seen.add(key)
         if key.endswith(".transparency"):
             if isinstance(value, str) and re.fullmatch(r"[0-9]{1,3}", value):

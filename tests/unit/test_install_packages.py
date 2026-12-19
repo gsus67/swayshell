@@ -654,7 +654,7 @@ class InstallerPackagesTests(unittest.TestCase):
             self.stub(name)
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Necesario para Web apps y Mensajería", result.stderr)
+        self.assertIn("Necesario para Aplicaciones web y Mensajería", result.stderr)
         self.assertEqual(result.stderr.count("[S/n]"), 1)
         self.assertIn("Nerd Font + Noto Sans Symbols 2", result.stderr)
         self.assertIn("btop", result.stderr)

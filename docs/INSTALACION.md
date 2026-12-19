@@ -1,5 +1,48 @@
 # Instalar swayshell en Fedora
 
+## Instalación rápida
+
+Requisito: Fedora con `git`. Copia y pega este único bloque en una terminal
+dentro de tu sesión gráfica:
+
+```sh
+git clone --depth 1 https://github.com/gsus67/swayshell.git ~/.local/share/swayshell-src && ~/.local/share/swayshell-src/scripts/install.sh
+```
+
+El comando no fija ninguna versión: instala siempre la última del repositorio
+oficial. Sin `--branch`, `git clone` deja la copia en la rama `main` siguiendo
+al origen, así que el menú y `scripts/bootstrap.sh` pueden actualizarla.
+
+1. El instalador pide la contraseña de `sudo` en la terminal e instala lo mínimo.
+2. Abre una ventana gráfica donde eliges idioma, tema, módulos y paquetes
+   opcionales, y muestra el avance.
+3. Al terminar, cierra la sesión y entra con Sway. La copia queda en
+   `~/.local/share/swayshell-src`, así que las actualizaciones desde el menú
+   siguen disponibles. Si esa copia se hizo antes con `--branch vX.Y.Z`, queda
+   en una etiqueta sin rama: el instalador crea en ella la rama local `main`
+   (sin tocar los archivos) para que el menú y `scripts/bootstrap.sh` puedan
+   actualizarla.
+
+Para fijar una versión publicada, con comprobación de checksum y firmas, usa la
+instalación verificada de abajo. La
+[Política de actualizaciones y rollback](ACTUALIZACIONES.md) explica cómo elegir
+canal y recuperar la última versión funcional. Para la integración de
+aplicaciones, la compartición de pantalla y el desbloqueo del llavero, consulta
+[Portales y llavero en Sway](PORTALES.md).
+
+El instalador enlaza `swayshellctl` en `~/.local/bin`, habilita la unidad de
+usuario `swayshell.service` y añade a la configuración personal de Sway el
+bloque que la inicia con el entorno de la sesión. Las instalaciones nuevas
+arrancan con el fondo de pantalla predeterminado y una barra opaca. A la
+izquierda están el menú de inicio y los espacios de trabajo, en el centro el
+brillo, la luz nocturna y el reloj, y a la derecha CPU, memoria, Bluetooth,
+red, audio y batería. El brillo y la batería aparecen cuando el equipo
+dispone de ellos. Vuelve a ejecutar el instalador después de actualizar el
+repositorio local. El comando antiguo `sway-barctl` sigue disponible como alias
+de `swayshellctl`.
+
+## Instalación verificada (firmas)
+
 Selecciona una etiqueta publicada en la página de releases y sustituye `vX.Y.Z`.
 Descarga los archivos en una carpeta vacía:
 
@@ -129,7 +172,7 @@ son los de Fedora y Arch):
 | Punto de acceso | `qrencode`, `wl-clipboard` | QR y copia de los datos del hotspot |
 | Red | `NetworkManager`/`networkmanager`, `curl`, `iputils` | Wi-Fi, test de velocidad y latencia |
 | VPN | `wireguard-tools` | WireGuard |
-| Cortafuegos | `firewalld` | Panel del cortafuegos (también vale `ufw`) |
+| Cortafuegos | `firewalld` | Panel del cortafuegos (en Arch también vale `ufw`) |
 | Controladores y firmware | `pciutils`, `fwupd` | Entradas del menú de inicio |
 | Energía y brillo | `power-profiles-daemon`, `brightnessctl` | Perfiles de energía y brillo |
 | Audio | `pipewire`, `wireplumber` | Volumen y dispositivos |

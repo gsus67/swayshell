@@ -9,6 +9,7 @@ from functools import cache
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import socket
@@ -47,6 +48,13 @@ FIRST_STEPS_ATTEMPTS = 30
 LAYOUT_BAR_KEYS = ("position", "margin", "background", "groups", *SECTIONS)
 
 
+# Modules the quicksettings panel already shows as tiles; the arrangements turn the loose ones off.
+QUICKSETTINGS_TILES = ("network", "bluetooth", "nightlight", "audio")
+# Loose modules an unpublished intermediate version also treated as tiles; a copy it wrote may still
+# carry their old `enabled` switch, which is dropped when the copy is read.
+RETIRED_TILES = ("battery", "brightness")
+
+
 class Arrangement(NamedTuple):
     """A bar arrangement that can be applied and undone."""
 
@@ -62,7 +70,7 @@ class Arrangement(NamedTuple):
 
 
 ARRANGEMENTS = {
-    # As in Windows 11: monitors on the left, Start and apps in the center, the tray corner on the right.
+    # Order: monitors on the left, Start and apps in the center, the tray corner on the right.
     "eleven-layout": Arrangement(
         copy="eleven-layout.json", position="bottom",
         order={
@@ -73,10 +81,10 @@ ARRANGEMENTS = {
                       "tray", "quicksettings", "clock", "power"),
         },
         rest="left",
-        enabled=("tasks", "quicksettings", "tray"), disabled=(), dock={},
+        enabled=("tasks", "quicksettings", "tray"), disabled=QUICKSETTINGS_TILES, dock={},
         invalid="cli.eleven_layout_invalid", no_undo="cli.eleven_layout_no_undo",
     ),
-    # As in macOS: the menu (with the session actions beside it) on the left, status and clock on the right.
+    # Order: the menu (with the session actions beside it) on the left, status and clock on the right.
     # The dock replaces the taskbar, which keeps a place for whoever turns it back on.
     "crystal-layout": Arrangement(
         copy="crystal-layout.json", position="top",
@@ -85,7 +93,8 @@ ARRANGEMENTS = {
             "right": ("cpu", "memory", "gpu", "temperature", "nightlight", "vpn", "bluetooth", "display",
                       "brightness", "audio", "battery", "network", "tray", "quicksettings", "clock"),
         },
-        rest="right", enabled=("systemmenu", "quicksettings", "tray"), disabled=("tasks",),
+        rest="right", enabled=("systemmenu", "quicksettings", "tray"),
+        disabled=("tasks", *QUICKSETTINGS_TILES),
         dock={"enabled": True, "position": "bottom"},
         invalid="cli.crystal_layout_invalid", no_undo="cli.crystal_layout_no_undo",
     ),
@@ -96,6 +105,16 @@ THEME_ARRANGEMENTS = {"eleven": "eleven-layout", "crystalshell": "crystal-layout
 
 class TransactionInterrupted(ConfigError):
     pass
+
+
+def project_version():
+    """The release number written in the installed project's VERSION file (X.Y.Z), or the translated unknown."""
+    try:
+        with open(ROOT / "VERSION", encoding="utf-8", errors="replace") as handle:
+            number = handle.read(64).strip()
+    except OSError:
+        return t("cli.version_unknown")
+    return number if re.fullmatch(r"\d+\.\d+\.\d+", number) else t("cli.version_unknown")
 
 
 def read_optional(path, default):
@@ -138,10 +157,19 @@ def package_installed(name):
     ).returncode == 0
 
 
-def status_output(report, *, all_modules=False):
+def unrelated_to_modules(args):
+    """True for commands that only change appearance or a global setting: a pending module
+    authorization is no news there, and `list` or `doctor` still show it."""
+    if args.action in ("appearance", "set"):
+        return True
+    return (args.action == "apply" and not args.if_missing and bool(args.appearance)
+            and not (args.enable or args.disable or args.setting))
+
+
+def status_output(report, *, all_modules=False, pending_trust=True):
     for entry in report:
         if (all_modules or entry["status"] in {"missing", "error"}
-                or (entry.get("external") and not entry.get("trusted"))):
+                or (pending_trust and entry.get("external") and not entry.get("trusted"))):
             position = (f' [{entry["section"]} index={entry["index"]} order={entry["order"]}]'
                         if "section" in entry else "")
             marker = t("cli.module_external") if entry.get("external") else ""
@@ -172,13 +200,15 @@ def open_first_steps(executable, config_dir):
     """Ask the shell, once it answers, to show First steps unless it was dismissed."""
     if first_steps_dismissed(config_dir):
         return 0
+    if not executable:
+        raise ConfigError(t("cli.first_steps_no_quickshell"))
     for attempt in range(FIRST_STEPS_ATTEMPTS):
         if attempt:
             time.sleep(1)
         result = shell_ipc(executable, "firstSteps", timeout=5)
-        if result is not None and result.returncode == 0 and result.stdout.strip() == "true":
+        if result is not None and result.returncode == 0 and (result.stdout or "").strip() == "true":
             return 0
-    return 1
+    raise ConfigError(t("cli.first_steps_ipc_failed"))
 
 
 def revision(executable, timeout):
@@ -310,7 +340,10 @@ def publish(path, runtime, config_path, updated_config, executable, *, prepare=F
     current_revision = None if prepare else revision(executable, 0.5)
     live = current_revision is not None
     if not prepare and not live and (os.environ.get("SWAYSOCK") or service_active()):
-        raise ConfigError(t("cli.ipc_unavailable"))
+        # Without WAYLAND_DISPLAY (a plain SSH login) quickshell reports "No running instances" even
+        # though the bar runs: say so instead of blaming the bar.
+        raise ConfigError(t("cli.ipc_unavailable" if os.environ.get("WAYLAND_DISPLAY")
+                            else "cli.ipc_unavailable_no_display"))
     check_runtime_file(path)
     previous = snapshot(path)
     previous_config = snapshot(config_path) if updated_config is not None else None
@@ -407,7 +440,7 @@ def parse_setting_cli_value(label, rule, raw_value):
 def configuration(raw, defaults, config_dir, action, module_id=None, move=None, *,
                   safe=False, lang=None, appearance=(), toggles=(), module_settings=(),
                   layout_edit=None, list_settings=False, screen_off=None, first_steps=None, arrangement=None,
-                  overflow=None):
+                  overflow=None, optional_toggles=()):
     # Preserve the original defaults for settings omitted by existing files.
     defaults = {
         **defaults,
@@ -461,6 +494,10 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
             changed = arrange_bar(preset, raw, current)
         else:
             changed = restore_arrangement(preset, raw, saved, modules.keys() | errors.keys())
+            # An intermediate version left battery and brightness off: bring back those the copy had on.
+            reenabled = reenable_retired_tiles(saved, changed.get("modules", {}))
+            if reenabled is not None:
+                changed["modules"] = reenabled
     if overflow is not None:
         operation, target_id = overflow
         changed = change_overflow(raw, validated["bar"]["overflow"], modules, errors, operation, target_id)
@@ -489,6 +526,12 @@ def configuration(raw, defaults, config_dir, action, module_id=None, move=None, 
         changed.setdefault("version", 1)
         for value, enabled in toggles:
             identifier(value)
+            if value not in modules and value in optional_toggles and (not enabled or value not in errors):
+                # As `apply` does: a module this install does not have is not there to turn off. One whose
+                # manifest is broken is there: turning it on fails below instead of being dropped.
+                # A retired tile restored by an undo cannot get here: its config entry names the module,
+                # and resolve() rejects a config that names one this install lacks.
+                continue
             if value not in modules:
                 raise ConfigError(f'{value}: {errors.get(value, t("resolve.unknown_module"))}')
             if enabled and modules[value].get("external") and not modules[value].get("trusted"):
@@ -547,7 +590,8 @@ def arrange_for_theme(name, chosen, defaults, config_dir, state_dir):
     """Chain the arrangement `name` onto chosen, a config that already names its theme.
 
     Returns None when the bar stays as it is. Otherwise returns the configuration() result, the
-    (copy path, content) to keep for undo or None, and the other arrangement's spent copy or None.
+    (copy path, content) to keep for undo or None, the other arrangement's spent copy or None, and
+    the snapshot it undoes or None: the caller reports its restored tiles once the change is saved.
     """
     preset = ARRANGEMENTS[name]
     other_name = next(key for key in ARRANGEMENTS if key != name)
@@ -558,7 +602,7 @@ def arrange_for_theme(name, chosen, defaults, config_dir, state_dir):
     # Eleven is always on top of Crystal: its copy means the bar is already its own.
     if applied and name == "eleven-layout":
         return None
-    result = spent = undo = None
+    result = spent = undo = saved = None
     if os.path.lexists(other_path):
         saved = read_arrangement_snapshot(other, other_path)
         result = configuration(chosen, defaults, config_dir, "appearance", arrangement=(other, "undo", saved))
@@ -567,7 +611,7 @@ def arrange_for_theme(name, chosen, defaults, config_dir, state_dir):
         result = configuration(chosen, defaults, config_dir, "appearance", arrangement=(preset, "apply", None))
         if result[2] != chosen:
             undo = (copy_path, arrangement_snapshot(preset, retire_bar_modules(chosen)))
-    return None if result is None else (result, undo, spent)
+    return None if result is None else (result, undo, spent, saved)
 
 
 def change_overflow(raw, current, modules, errors, operation, module_id):
@@ -651,9 +695,37 @@ def arrangement_snapshot(preset, raw):
         kept = {key: entry[key] for key in arrangement_module_keys(preset, module_id) if key in entry}
         if kept:
             saved["modules"][module_id] = kept
+    toggled = (*preset.enabled, *preset.disabled)
+    for module_id in QUICKSETTINGS_TILES:
+        # An empty entry says the tile had no switch: `tiles` then knows that a later `enabled: false`
+        # is its own and does not take it for the user's.
+        if module_id in toggled:
+            saved["modules"].setdefault(module_id, {})
     if preset.dock and "dock" in raw:
         saved["dock"] = {key: raw["dock"][key] for key in preset.dock if key in raw["dock"]}
     return saved
+
+
+def tiles_snapshot(saved, raw):
+    """The undo copy of an arrangement applied before the tiles were turned off, plus their old switches.
+
+    Each tile keeps the switch it had: `true`, `false`, or an empty entry when it had none, so that
+    `undo` returns exactly that. A tile the copy already knows (a switch, or the empty entry) is left
+    alone: its `enabled: false` in raw may be the one an earlier run of this step wrote. A copy that
+    names the tile without a switch (only section or order) does not say whether it had none, so
+    there a `false` is not taken as the original: it could be that earlier run's.
+    """
+    result = deepcopy(saved)
+    for module_id in QUICKSETTINGS_TILES:
+        entry = result["modules"].get(module_id)
+        if entry == {} or (entry and "enabled" in entry):
+            continue
+        enabled = raw.get("modules", {}).get(module_id, {}).get("enabled")
+        if isinstance(enabled, bool) and (enabled or entry is None):
+            result["modules"].setdefault(module_id, {})["enabled"] = enabled
+        elif entry is None:
+            result["modules"][module_id] = {}
+    return result
 
 
 def arrangement_module_keys(preset, module_id):
@@ -661,14 +733,70 @@ def arrangement_module_keys(preset, module_id):
     return ("section", "order", "enabled") if toggled else ("section", "order")
 
 
-def read_arrangement_snapshot(preset, path):
+class ArrangementCopy(dict):
+    """An undo copy as read. `reenable` lists the retired tiles whose saved switch was on;
+    `restored` collects the ones the caller then turned back on in the current config."""
+
+    reenable = ()
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.restored = []
+
+
+def discard_retired_tile_switches(saved):
+    """The copy without the `enabled` switch of modules that are no longer tiles (battery, brightness).
+
+    The rest of their entry stays; an entry left empty goes. A switch that was on is remembered in
+    `reenable`: the intermediate version that wrote it also turned the module off in the config.
+    Only a boolean switch is dropped: a value that is not one stays in the entry, and the caller's
+    validation rejects the copy, like any other key it does not know.
+    """
+    modules, reenable = {}, []
+    for module_id, entry in saved["modules"].items():
+        if module_id in RETIRED_TILES and isinstance(entry, dict) and isinstance(entry.get("enabled"), bool):
+            if entry["enabled"] is True:
+                reenable.append(module_id)
+            entry = {key: value for key, value in entry.items() if key != "enabled"}
+            if not entry:
+                continue
+        modules[module_id] = entry
+    result = ArrangementCopy({**saved, "modules": modules})
+    result.reenable = tuple(reenable)
+    return result
+
+
+def reenable_retired_tiles(saved, modules):
+    """Return modules with the retired tiles the copy had on switched back on; None if nothing changes.
+
+    Only a module the current config switches off is touched: if it is on or unset there is nothing
+    to restore. The ids go to saved.restored so that the caller can say so.
+    """
+    result = None
+    for module_id in getattr(saved, "reenable", ()):
+        entry = modules.get(module_id)
+        if isinstance(entry, dict) and entry.get("enabled") is False:
+            result = {**(result or modules), module_id: {**entry, "enabled": True}}
+            saved.restored.append(module_id)
+    return result
+
+
+def report_restored_tiles(saved):
+    if getattr(saved, "restored", None):
+        print(t("cli.layout_switches_restored", ids=", ".join(saved.restored)), file=sys.stderr)
+
+
+def read_arrangement_snapshot(preset, path, missing=None):
+    """The saved copy at path; `missing` is the message key when there is none (default: nothing to undo)."""
     check_runtime_file(path)
     try:
         saved = load_json(path)
     except FileNotFoundError as error:
-        raise ConfigError(t(preset.no_undo)) from error
+        raise ConfigError(t(missing or preset.no_undo)) from error
     except ConfigError as error:
         raise ConfigError(t(preset.invalid)) from error
+    if isinstance(saved, dict) and isinstance(saved.get("modules"), dict):
+        saved = discard_retired_tile_switches(saved)
     top_keys = {"version", "bar", "layout", "modules"} | ({"dock"} if preset.dock else set())
     if not (isinstance(saved, dict) and set(saved) <= top_keys
             and type(saved.get("version")) is int and saved["version"] == 1
@@ -900,13 +1028,18 @@ def module_info(module, source):
     print(t("cli.module_trust_notice"))
 
 
-def module_trust(module_id, config_dir, state_dir):
+def module_trust(module_id, config_dir, state_dir, *, show_info=True):
     if os.geteuid() == 0:
         raise ConfigError(t("cli.module_as_root"))
+    if isinstance(module_id, str) and ("/" in module_id or module_id.startswith(".")):
+        raise ConfigError(t("cli.module_trust_needs_id", value=plain_text(module_id, 80)))
     target = module_target(config_dir / "modules", identifier(module_id))
+    if not target.is_dir():
+        raise ConfigError(t("cli.module_not_installed", id=module_id))
     _, module = validate_module_source(target, bundled_root=ROOT / "shell/modules")
     reviewed = module_fingerprint(target)
-    module_info(module, target)
+    if show_info:
+        module_info(module, target)
     print(t("cli.module_info_hash", sha256=reviewed["sha256"]))
     # Installation's --yes and an empty answer never authorize executable code.
     if sys.stdin is None or not sys.stdin.isatty():
@@ -953,7 +1086,9 @@ def module_install(source, config_dir, state_dir, *, enable=False, yes=False):
     if overwrite:
         execute(argparse.Namespace(action="disable", id=[module_id]), config_dir)
     if enable:
-        if module_trust(module_id, config_dir, state_dir) != 0:
+        # The data block was shown above, before the confirmation: only the hash is new.
+        if module_trust(module_id, config_dir, state_dir, show_info=False) != 0:
+            print(t("cli.module_installed_not_enabled", id=module_id), file=sys.stderr)
             return 1
         return execute(argparse.Namespace(action="enable", id=[module_id]), config_dir)
     return 0
@@ -1045,7 +1180,7 @@ def module_new(raw_id):
     return 0
 
 
-def module_remove(raw_id, config_dir, state_dir, executable):
+def module_remove(raw_id, config_dir, state_dir, executable, *, yes=False):
     if os.geteuid() == 0:
         raise ConfigError(t("cli.module_as_root"))
     module_id = identifier(raw_id)
@@ -1062,7 +1197,7 @@ def module_remove(raw_id, config_dir, state_dir, executable):
         raise ConfigError(t("cli.module_not_installed", id=module_id))
     if target.resolve(strict=True).parent != modules_dir.resolve(strict=True):
         raise ConfigError(t("cli.module_not_installed", id=module_id))
-    if not confirm("cli.module_remove_confirm", id=module_id, path=plain_text(str(target), 240)):
+    if not yes and not confirm("cli.module_remove_confirm", id=module_id, path=plain_text(str(target), 240)):
         print(t("cli.module_cancelled"))
         return 1
     with state_lock(state_dir):
@@ -1119,72 +1254,105 @@ def module_remove(raw_id, config_dir, state_dir, executable):
 
 
 def parse_args():
+    def integer(text):
+        return int(text)
+
+    # argparse puts the callable's name in its error ("invalid <name> value"): take it from the catalog.
+    integer.__name__ = t("cli.type_integer")
+
+    def choices_of(group):
+        # Shown in usage and in "required" errors instead of the internal destination name.
+        group.metavar = "{" + ",".join(group.choices) + "}"
+        return group
+
+    def choice_argument(target, name, choices, **options):
+        return target.add_argument(name, choices=choices, metavar="{" + ",".join(map(str, choices)) + "}",
+                                   **options)
+
+    id_metavar = t("cli.id_metavar")
+    value_metavar = t("cli.value_metavar")
     parser = argparse.ArgumentParser(description=t("cli.description"))
-    parser.add_argument("--version", action="version", version="swayshell 1")
+    parser.add_argument("--version", action="version", version=f"swayshell {project_version()}", help=t("cli.version_help"))
     commands = parser.add_subparsers(dest="action", required=True)
     updater = commands.add_parser("update", help=t("startmenu.update_shell"))
-    updater.add_argument("--yes", action="store_true")
+    updater.add_argument("--yes", action="store_true", help=t("cli.update_yes_help"))
     mode = updater.add_mutually_exclusive_group()
     mode.add_argument("--channel", choices=("stable", "main"), help=t("startmenu.shell_update_channel_help"))
     mode.add_argument("--rollback", action="store_true", help=t("startmenu.shell_update_rollback"))
-    listing = commands.add_parser("list").add_mutually_exclusive_group()
-    listing.add_argument("--json", action="store_true")
+    listing = commands.add_parser("list", help=t("cli.list_help")).add_mutually_exclusive_group()
+    listing.add_argument("--json", action="store_true", help=t("cli.list_json_help"))
     listing.add_argument("--settings", action="store_true", help=t("cli.list_settings_help"))
     for action in ("enable", "disable"):
-        commands.add_parser(action).add_argument("id", nargs="+")
-    move = commands.add_parser("move")
-    move.add_argument("id")
-    move.add_argument("section", choices=SECTIONS)
+        commands.add_parser(action, help=t(f"cli.{action}_help")).add_argument(
+            "id", nargs="+", metavar=id_metavar, help=t("cli.modules_id_help"))
+    move = commands.add_parser("move", help=t("cli.move_command_help"))
+    move.add_argument("id", metavar=id_metavar, help=t("cli.module_id_help"))
+    choice_argument(move, "section", SECTIONS, help=t("cli.move_section_help"))
     placement = move.add_mutually_exclusive_group()
-    placement.add_argument("--before")
-    placement.add_argument("--after")
-    placement.add_argument("--index", type=int)
+    placement.add_argument("--before", metavar=id_metavar, help=t("cli.move_before_help"))
+    placement.add_argument("--after", metavar=id_metavar, help=t("cli.move_after_help"))
+    placement.add_argument("--index", type=integer, metavar="N", help=t("cli.move_index_help"))
     move.add_argument("--new-island", action="store_true",
                       help=t("cli.move_help"))
     move.add_argument("--group", dest="whole_group", action="store_true", help=t("cli.move_group_help"))
     bar_layout = commands.add_parser("bar-layout", help=t("cli.bar_layout_help"))
-    bar_layout.add_argument("previous")
-    bar_layout.add_argument("next_layout")
+    bar_layout.add_argument("previous", metavar=t("cli.bar_layout_previous_metavar"),
+                            help=t("cli.bar_layout_previous_help"))
+    bar_layout.add_argument("next_layout", metavar=t("cli.bar_layout_next_metavar"),
+                            help=t("cli.bar_layout_next_help"))
     overflow = commands.add_parser("overflow", help=t("cli.overflow_help"))
     overflow_commands = overflow.add_subparsers(dest="operation", required=True)
-    overflow_commands.add_parser("add", help=t("cli.overflow_add_help")).add_argument("module")
-    overflow_commands.add_parser("remove", help=t("cli.overflow_remove_help")).add_argument("module")
+    for operation in ("add", "remove"):
+        overflow_commands.add_parser(operation, help=t(f"cli.overflow_{operation}_help")).add_argument(
+            "module", metavar=id_metavar, help=t("cli.module_id_help"))
     overflow_commands.add_parser("list", help=t("cli.overflow_list_help"))
+    choices_of(overflow_commands)
     eleven = commands.add_parser("eleven-layout", help=t("cli.eleven_layout_help"))
-    eleven.add_argument("operation", choices=("apply", "undo"))
+    choice_argument(eleven, "operation", ("apply", "undo", "tiles"), help=t("cli.layout_operation_help"))
     crystal = commands.add_parser("crystal-layout", help=t("cli.crystal_layout_help"))
-    crystal.add_argument("operation", choices=("apply", "undo"))
-    apply = commands.add_parser("apply")
+    choice_argument(crystal, "operation", ("apply", "undo", "tiles"), help=t("cli.layout_operation_help"))
+    apply = commands.add_parser("apply", help=t("cli.apply_help"))
     apply.add_argument(
         "--if-missing", action="store_true",
         help=t("cli.prepare_help"),
     )
-    apply.add_argument("--appearance", action="append", nargs=2, metavar=("KEY", "VALUE"),
-                       default=[], help=t("cli.apply_appearance_help"))
-    apply.add_argument("--enable", action="append", default=[], metavar="ID")
-    apply.add_argument("--disable", action="append", default=[], metavar="ID")
-    apply.add_argument("--setting", action="append", nargs=3, metavar=("ID", "KEY", "VALUE"),
+    apply.add_argument("--appearance", action="append", nargs=2,
+                       metavar=(t("cli.setting_metavar"), value_metavar),
+                       default=[], help=t("cli.apply_appearance_help", keys=", ".join(APPEARANCE_KEYS)))
+    apply.add_argument("--enable", action="append", default=[], metavar=id_metavar,
+                       help=t("cli.apply_enable_help"))
+    apply.add_argument("--disable", action="append", default=[], metavar=id_metavar,
+                       help=t("cli.apply_disable_help"))
+    apply.add_argument("--setting", action="append", nargs=3,
+                       metavar=(id_metavar, t("cli.key_metavar"), value_metavar),
                        default=[], help=t("cli.apply_setting_help"))
     setting = commands.add_parser("set", help=t("cli.set_help"))
     setting_commands = setting.add_subparsers(dest="key", required=True)
-    setting_commands.add_parser("lang").add_argument("value", choices=LANGUAGES)
-    setting_commands.add_parser("screen-off", help=t("cli.screen_off_set_help")).add_argument("value")
-    setting_commands.add_parser("first-steps").add_argument("value", choices=("dismissed", "shown"))
+    choice_argument(setting_commands.add_parser("lang", help=t("cli.set_lang_help")),
+                    "value", LANGUAGES, help=t("cli.set_lang_value_help"))
+    setting_commands.add_parser("screen-off", help=t("cli.screen_off_set_help")).add_argument(
+        "value", metavar=t("cli.minutes_metavar"), help=t("cli.screen_off_set_help"))
+    choice_argument(setting_commands.add_parser("first-steps", help=t("cli.set_first_steps_help")),
+                    "value", ("dismissed", "shown"), help=t("cli.set_first_steps_value_help"))
+    choices_of(setting_commands)
     commands.add_parser("first-steps", help=t("cli.first_steps_help"))
     appearance = commands.add_parser("appearance", help=t("cli.appearance_help"))
-    appearance.add_argument("key", choices=APPEARANCE_KEYS)
-    appearance.add_argument("value", nargs="?", help=t("cli.appearance_transparency_help"))
+    choice_argument(appearance, "key", APPEARANCE_KEYS, help=t("cli.appearance_key_help"))
+    appearance.add_argument("value", nargs="?", metavar=value_metavar,
+                            help=f'{t("cli.appearance_value_help")}; {t("cli.appearance_transparency_help")}')
     appearance.add_argument("--keep-layout", action="store_true", help=t("cli.keep_layout_help"))
-    for action in ("doctor", "restart"):
-        commands.add_parser(action)
+    commands.add_parser("doctor", help=t("cli.doctor_help"))
+    commands.add_parser("restart", help=t("cli.restart_help"))
     commands.add_parser("files", help=t("cli.files_help"))
     commands.add_parser("task-manager", help=t("cli.task_manager_help"))
     commands.add_parser("startmenu", help=t("cli.startmenu_help"))
     commands.add_parser("task-view", help=t("cli.task_view_help"))
     commands.add_parser("search", help=t("cli.search_help"))
-    commands.add_parser("exe-saves-startup")
+    commands.add_parser("exe-saves-startup", help=t("cli.exe_saves_startup_help"))
     icons = commands.add_parser("exe-icons", help=t("cli.exe_icons_help"))
-    icons.add_argument("directory", nargs="?", default=".", metavar="DIR")
+    icons.add_argument(
+        "directory", nargs="?", default=".", metavar=t("cli.directory_metavar"), help=t("cli.exe_icons_directory_help")
+    )
     commands.add_parser("lock", help=t("cli.lock_help"))
     commands.add_parser("screen-off", help=t("cli.screen_off_help"))
     commands.add_parser("installer-preview", help=t("cli.installer_preview_help"))
@@ -1195,14 +1363,19 @@ def parse_args():
     install_cmd.add_argument("--enable", action="store_true", help=t("cli.module_enable_help"))
     install_cmd.add_argument("--yes", action="store_true", help=t("cli.module_yes_help"))
     update_cmd = module_commands.add_parser("update", help=t("cli.module_update_help"))
-    update_cmd.add_argument("id", nargs="?")
+    update_cmd.add_argument("id", nargs="?", metavar=id_metavar, help=t("cli.module_update_id_help"))
     update_cmd.add_argument("--yes", action="store_true", help=t("cli.module_yes_help"))
     validate_cmd = module_commands.add_parser("validate", help=t("cli.module_validate_help"))
     validate_cmd.add_argument("source", metavar=t("cli.module_directory_argument"))
-    module_commands.add_parser("trust", help=t("cli.module_trust_help")).add_argument("id")
-    module_commands.add_parser("new", help=t("cli.module_new_help")).add_argument("id")
+    for name in ("trust", "new"):
+        module_commands.add_parser(name, help=t(f"cli.module_{name}_help")).add_argument(
+            "id", metavar=id_metavar, help=t("cli.module_id_help")
+        )
     remove_cmd = module_commands.add_parser("remove", help=t("cli.module_remove_help"))
-    remove_cmd.add_argument("id")
+    remove_cmd.add_argument("id", metavar=id_metavar, help=t("cli.module_id_help"))
+    remove_cmd.add_argument("--yes", action="store_true", help=t("cli.module_remove_yes_help"))
+    choices_of(module_commands)
+    choices_of(commands)
     args = parser.parse_args()
     if args.action == "apply":
         changes = args.appearance or args.enable or args.disable or args.setting
@@ -1258,6 +1431,9 @@ def execute(args, config_dir):
     if args.action == "update":
         return shell_update.update(ROOT, assume_yes=args.yes, channel=args.channel, rollback=args.rollback)
     if args.action == "installer-preview":
+        # An explicit Qt platform (offscreen, minimal...) needs no display server.
+        if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY") or os.environ.get("QT_QPA_PLATFORM")):
+            raise ConfigError(t("cli.installer_preview_no_display"))
         return subprocess.run(  # noqa: S603 - fixed bundled helper, without a shell
             [sys.executable, "-B", str(ROOT / "scripts/installer_ui.py"), "preview"], check=False,
         ).returncode
@@ -1314,11 +1490,24 @@ def execute(args, config_dir):
     first_steps_value = args.value if args.action == "set" and args.key == "first-steps" else None
     layout_edit = None
     if args.action == "bar-layout":
-        try:
-            layouts = (json.loads(args.previous), json.loads(args.next_layout))
-        except (ValueError, RecursionError) as error:
-            raise ConfigError(t("cli.bar_layout_json")) from error
-        layout_edit = tuple(validate_layout(layout) for layout in layouts)
+        layouts = []
+        for label, text in (("previous", args.previous), ("next", args.next_layout)):
+            try:
+                layouts.append(json.loads(text))
+            except json.JSONDecodeError as error:
+                raise ConfigError(t("cli.bar_layout_json", which=t(f"cli.bar_layout_{label}"),
+                                    line=error.lineno, column=error.colno)) from error
+            except (ValueError, RecursionError) as error:
+                # No position is known here (too deep or an unreadable number): do not invent one.
+                raise ConfigError(t("cli.bar_layout_json_unknown", which=t(f"cli.bar_layout_{label}"))) from error
+        edits = []
+        for label, layout in zip(("previous", "next"), layouts):
+            try:
+                edits.append(validate_layout(layout))
+            except ConfigError as error:
+                raise ConfigError(t("cli.bar_layout_invalid", which=t(f"cli.bar_layout_{label}"),
+                                    detail=plain_text(str(error), 160))) from error
+        layout_edit = tuple(edits)
     list_themes = args.action == "appearance" and args.key == "theme" and args.value is None
     if args.action == "appearance" and not list_themes:
         appearance = [(args.key, args.value)]
@@ -1335,9 +1524,21 @@ def execute(args, config_dir):
         systemctl = shutil.which("systemctl")
         if systemctl is None:
             raise ConfigError(t("cli.systemctl_unavailable"))
-        return subprocess.run(  # noqa: S603 - executable resolved on PATH, fixed service
-            [systemctl, "--user", "restart", "swayshell.service"], check=False,
-        ).returncode
+        # The error of systemctl comes in the language of the system: keep the translated message
+        # first and add that text, stripped of control characters, as the detail.
+        try:
+            result = subprocess.run(  # noqa: S603 - executable resolved on PATH, fixed service
+                [systemctl, "--user", "restart", "swayshell.service"], check=False,
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise ConfigError(t("cli.restart_timeout")) from error
+        if result.returncode != 0:
+            detail = plain_text(" ".join((result.stderr or "").split()), 300)
+            if detail:
+                raise ConfigError(t("cli.restart_failed_detail", detail=detail))
+            raise ConfigError(t("cli.restart_failed"))
+        return 0
     if args.action == "module":
         state_dir = xdg_dir("XDG_STATE_HOME", ".local/state")
         with termination_guard():
@@ -1348,7 +1549,7 @@ def execute(args, config_dir):
                                       enable=args.enable, yes=args.yes)
             if args.module_action == "update":
                 return module_update(args.id, config_dir, state_dir, yes=args.yes)
-        return module_remove(args.id, config_dir, state_dir, executable)
+        return module_remove(args.id, config_dir, state_dir, executable, yes=args.yes)
 
     state_dir = xdg_dir("XDG_STATE_HOME", ".local/state")
     config_path = config_dir / "config.json"
@@ -1410,17 +1611,31 @@ def execute(args, config_dir):
         if (prepare and not migrated and valid_runtime(state_path, config_dir / "modules")
                 and config_needs_no_retirement(config_path)):
             return 0
-        arrangement = None
+        arrangement = saved = None
         preset = ARRANGEMENTS.get(args.action)
         if preset is not None:
-            # Two undo copies only unwind in order: while Eleven's exists, Crystal waits.
-            if args.action == "crystal-layout" and os.path.lexists(state_dir / ARRANGEMENTS["eleven-layout"].copy):
+            # Two undo copies only unwind in order: while Eleven's exists, Crystal waits. That includes
+            # `tiles`, which rewrites Crystal's copy with what the config says now, Eleven's changes included.
+            if (args.action == "crystal-layout"
+                    and os.path.lexists(state_dir / ARRANGEMENTS["eleven-layout"].copy)):
                 raise ConfigError(t("cli.crystal_layout_eleven_first"))
             copy_path = state_dir / preset.copy
-            saved = read_arrangement_snapshot(preset, copy_path) if args.operation == "undo" else None
-            arrangement = (preset, args.operation, saved)
+            saved = None
+            if args.operation in ("undo", "tiles"):
+                saved = read_arrangement_snapshot(
+                    preset, copy_path, "cli.layout_tiles_no_arrangement" if args.operation == "tiles" else None)
+            if args.operation == "tiles":
+                # Only the loose modules the quicksettings panel replaces: the rest of the saved
+                # arrangement is neither applied again nor touched.
+                toggles = [(key, False) for key in QUICKSETTINGS_TILES]
+            else:
+                arrangement = (preset, args.operation, saved)
         try:
             raw = read_optional(config_path, fresh)
+            if preset is not None and args.operation == "tiles" and isinstance(raw.get("modules"), dict):
+                # The copy may remember battery or brightness on, which an intermediate version left off.
+                reenable_retired_tiles(saved, raw["modules"])
+                toggles = [*toggles, *((key, True) for key in saved.restored)]
             runtime, report, changed = configuration(
                 raw, defaults, config_dir, args.action,
                 getattr(args, "id", None),
@@ -1431,6 +1646,8 @@ def execute(args, config_dir):
                 appearance=appearance, toggles=toggles, module_settings=module_settings, layout_edit=layout_edit,
                 arrangement=arrangement,
                 overflow=(args.operation, args.module) if args.action == "overflow" else None,
+                optional_toggles=(*QUICKSETTINGS_TILES, *RETIRED_TILES)
+                if preset is not None and args.operation == "tiles" else (),
             )
         except ConfigError as error:
             if not prepare:
@@ -1442,7 +1659,12 @@ def execute(args, config_dir):
         if args.action == "appearance" and args.key == "theme" and not args.keep_layout:
             theme = canonical_theme_name(args.value)
         # Applying twice changes nothing and must not replace the original copy.
-        if (arrangement is not None and args.operation == "apply" and changed != raw
+        if preset is not None and args.operation == "tiles":
+            remembered = tiles_snapshot(saved, retire_bar_modules(raw))
+            # Also when the config stays as it is: the copy may still lack the tiles' original switches.
+            if changed != raw or remembered != saved:
+                undo = (copy_path, remembered)
+        elif (arrangement is not None and args.operation == "apply" and changed != raw
                 and not os.path.lexists(copy_path)):
             undo = (copy_path, arrangement_snapshot(preset, retire_bar_modules(raw)))
         elif arrangement is not None and args.operation == "undo":
@@ -1450,7 +1672,7 @@ def execute(args, config_dir):
         elif theme in THEME_ARRANGEMENTS:
             arranged = arrange_for_theme(THEME_ARRANGEMENTS[theme], changed, defaults, config_dir, state_dir)
             if arranged is not None:
-                (runtime, report, changed), undo, spent = arranged
+                (runtime, report, changed), undo, spent, saved = arranged
         if undo is not None:
             publish_arrangement(*undo, state_path, runtime, config_path, changed, executable)
         else:
@@ -1458,6 +1680,7 @@ def execute(args, config_dir):
         if spent is not None:
             spent.unlink()
             sync_directory(spent.parent)
+        report_restored_tiles(saved)
         sway_colors = changed is None or any(
             key in {"theme", "theme.source", "accent", "panelMode", "font"} for key, _ in appearance
         )
@@ -1477,7 +1700,7 @@ def execute(args, config_dir):
             refresh_listener(screen_off_value)
         except (OSError, WallpaperError):
             print(t("cli.screen_listener_failed"), file=sys.stderr)
-    status_output(report)
+    status_output(report, pending_trust=not unrelated_to_modules(args))
     print(t("cli.config_applied"))
     return 0
 

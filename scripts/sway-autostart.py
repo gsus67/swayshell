@@ -57,9 +57,12 @@ PORTAL_ENVIRONMENT = (
 EXE_SAVES_STARTUP = b"exec --no-startup-id ~/.local/bin/swayshellctl exe-saves-startup"
 # Opens Start on the introduction until it is dismissed; only at login, not on reload.
 FIRST_STEPS_STARTUP = b"exec --no-startup-id ~/.local/bin/swayshellctl first-steps"
-# Plain Sway rejects layer_effects. Keep the optional FX commands out of the config parser.
-PANEL_BLUR_ONLY = b"exec_always --no-startup-id swaymsg -q 'layer_effects swayshell-panel-glass blur enable'"
-PANEL_BLUR = PANEL_BLUR_ONLY + b" && swaymsg -q 'blur_radius 8'"
+# Earlier releases wrote these lines into the managed block; refreshing the block removes them.
+LEGACY_PANEL_EFFECTS = (
+    b"exec_always --no-startup-id swaymsg -q 'layer_effects swayshell-panel-glass blur enable'",
+    b"exec_always --no-startup-id swaymsg -q 'layer_effects swayshell-panel-glass blur enable'"
+    b" && swaymsg -q 'blur_radius 8'",
+)
 LEGACY_FLOAT_MAINTENANCE = b'for_window [app_id="^swayshell-maintenance$"] floating enable'
 FLOAT_MAINTENANCE = b'for_window [app_id="^swayshell-maintenance(-[a-z-]+)?$"] floating enable'
 FLOAT_ABOUT = b'for_window [app_id="^swayshell-about$"] floating enable'
@@ -150,11 +153,10 @@ def sway_palette(config_dir):
     return palette
 
 
-def with_block(content, keybindings, colors, wallpaper_lines, *, bindings, add_blur_radius=True):
+def with_block(content, keybindings, colors, wallpaper_lines, *, bindings):
     include = shlex.quote(str(keybindings))
-    blur_line = PANEL_BLUR if add_blur_radius else PANEL_BLUR_ONLY
     block = [PORTAL_ENVIRONMENT, AUTOSTART, EXE_SAVES_STARTUP, FIRST_STEPS_STARTUP,
-             *WINDOW_RULES, blur_line]
+             *WINDOW_RULES]
     block.extend(bindings)
     block.extend((b"include " + os.fsencode(include), *colors, *wallpaper_lines))
     return append_block(content, BEGIN, block, END)
@@ -223,24 +225,6 @@ def missing_default_bindings(content, source, keybindings):
             modifiers = combo.lower().split(b"+")
             existing.add(frozenset(MODIFIER_ALIASES.get(part, part) for part in modifiers))
     return [line for combo, line in DEFAULT_BINDINGS.items() if frozenset(combo.split(b"+")) not in existing]
-
-
-def has_blur_radius(content, source=None):
-    if source is not None:
-        try:
-            content = expand_config(content.decode(), source, None)["config"].encode()
-        except (OSError, ValueError, RuntimeError):
-            pass
-    for _, _, line in logical_lines(content.splitlines(keepends=True)):
-        words = list(config_words(line))
-        if not words:
-            continue
-        directive = words[0].lower()
-        if directive == b"blur_radius" and len(words) >= 2:
-            return True
-        if directive in (b"exec", b"exec_always") and re.search(rb"\bblur_radius\b", line):
-            return True
-    return False
 
 
 def direct_program(arguments):
@@ -456,25 +440,29 @@ def update_client_colors(path, colors=None, *, preview=False):
         return None
     begin, end = bounds
     effective = effective_colors(colors, lines[:begin], lines[end + 1:], target) if colors else []
-    seen = {LEGACY_FLOAT_MAINTENANCE, LEGACY_UTILITY_BORDER}
-    if colors is None:
-        rules = WINDOW_RULES
-    else:
-        user_content = b"".join(lines[:begin] + lines[end + 1:])
-        blur_rule = PANEL_BLUR_ONLY if has_blur_radius(user_content, target) else PANEL_BLUR
-        seen.add(PANEL_BLUR if blur_rule == PANEL_BLUR_ONLY else PANEL_BLUR_ONLY)
-        rules = (*WINDOW_RULES, blur_rule)
+    seen = {LEGACY_FLOAT_MAINTENANCE, LEGACY_UTILITY_BORDER, *LEGACY_PANEL_EFFECTS}
+    rules = WINDOW_RULES
     commands = tuple(line.split(b" ", 1)[0] + b" " for line in colors or ())
+    fresh = [line + b"\n" for line in colors or ()]
     block = []
+    placed = False
     for line in lines[begin + 1:end]:
         rule = line.rstrip(b"\r\n")
-        if line.startswith(commands) or rule in seen:
+        if line.startswith(commands):
+            # Keep the colors where the installer wrote them: only the values change.
+            if not placed:
+                block.extend(fresh)
+                placed = True
+            continue
+        if rule in seen:
             continue
         if rule in rules:
             seen.add(rule)
         block.append(line)
     block.extend(rule + b"\n" for rule in rules if rule not in seen)
-    lines[begin + 1:end] = block + [line + b"\n" for line in colors or ()]
+    if not placed:
+        block.extend(fresh)
+    lines[begin + 1:end] = block
     updated = b"".join(lines)
     if updated != original:
         if not os.access(target, os.W_OK):
@@ -567,8 +555,7 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
         wallpaper += listener_lines(b"\n".join([converted, *preserved]))
         updated = with_block(converted, keybindings, client_colors(sway_palette(keybindings.parent)),
                              wallpaper,
-                             bindings=missing_default_bindings(converted, target, keybindings),
-                             add_blur_radius=not has_blur_radius(converted, target))
+                             bindings=missing_default_bindings(converted, target, keybindings))
         if not check:
             if bar_count and dry_run:
                 print(t("autostart.dry_disable_bars", count=bar_count, path=path))

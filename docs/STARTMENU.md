@@ -120,7 +120,7 @@ lanzamiento se muestra en el menú.
 
 ## Primeros pasos
 
-**Inicio → Primeros pasos** es una guía corta para quien llega de Windows. Está
+**Inicio → Primeros pasos** es una guía corta para quien empieza a usar el escritorio. Está
 disponible en todos los temas y diseños, y siempre se puede abrir desde Inicio.
 Cada fila abre algo que ya existe:
 
@@ -214,8 +214,10 @@ Eleven y la barra de tareas.
   usa la fuente del tema. La familia predeterminada es `JetBrainsMono Nerd Font`.
 - **Posición del menú de inicio** elige entre abrirlo junto al botón (valor
   predeterminado) o centrarlo en la pantalla desde la que se abre con el botón
-  o con la tecla Super. Con el estilo Eleven, la opción junto al botón deja el
-  menú centrado junto a la barra, no alineado con el botón.
+  o con la tecla Super. Con el estilo Eleven y la barra arriba o abajo, la opción
+  junto al botón ancla el menú a la esquina izquierda de la pantalla (abajo con la
+  barra abajo, arriba con la barra arriba), no alineado con el botón; con la barra
+  a un lado se centra en vertical junto a ella.
 - **Dock**: en **Barra**, **Activar dock** lo enciende o apaga, **Posición
   dock** elige el borde (arriba, derecha, abajo o izquierda) y **Ocultar dock
   automáticamente** lo esconde mientras no se usa. Se guardan en `dock.enabled`,
@@ -305,12 +307,18 @@ color de texto del tema. También puedes abrirla con
 `swayshellctl task-manager` o **Ctrl+Mayús+Esc** si la combinación está libre.
 Al abrir `btop`, swayshell genera un perfil temporal privado que usa la paleta
 activa para bordes, selección y gráficas. El fondo toma la opacidad del tema
-del panel y el modo cristal aplica desenfoque si el compositor lo admite. El
-perfil se elimina al cerrar el monitor y la configuración habitual de `btop`
+del panel. El perfil se elimina al cerrar el monitor y la configuración habitual de `btop`
 queda intacta.
 
 **Sistema → Guardados de .exe** abre la ventana para crear y restaurar copias
 de las partidas de juegos ejecutados como `.exe`.
+
+**Sistema → Servidor SSH** muestra si el servidor está activo y pide
+confirmación en el terminal flotante antes de cambiarlo. Si falta, ofrece
+instalarlo. Al activar usa solo `sshd.service`; al desactivar detiene y
+deshabilita `sshd.service` y también `sshd.socket`, si existe, porque un socket
+activo mantiene el puerto abierto. Si no se puede leer el estado, no ofrece
+activarlo. No abre puertos en el cortafuegos.
 
 Las acciones de mantenimiento del terminal muestran su resultado al terminar
 y se cierran automáticamente si se cancelan.
@@ -320,7 +328,7 @@ velocidad se cierran con **×**. Pulsa **Tab** para enfocar el botón y
 **Intro** o **Espacio** para activarlo. El terminal flotante de información,
 tareas y mantenimiento muestra la **×** de la propia terminal.
 
-Sway y SwayFX no ofrecen una **×** configurable en las barras de título
+Sway no ofrece una **×** configurable en las barras de título
 que dibuja el compositor. Las aplicaciones que dibujan su propia barra
 pueden incluirla. Para cerrar la ventana enfocada, usa **Super+Mayús+Q**
 con los atajos predeterminados de swayshell.
