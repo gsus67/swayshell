@@ -7,6 +7,18 @@ abre debajo del icono que lo activa. Si colocas la barra abajo, el panel se
 abre hacia arriba. Con el tema Eleven, en cambio, los paneles se abren
 centrados. Los módulos se pueden activar, desactivar y reordenar en vivo.
 
+## Instalación rápida
+
+En Fedora con Sway, un solo comando clona la última versión y la instala:
+
+```bash
+git clone --depth 1 https://github.com/gsus67/swayshell.git ~/.local/share/swayshell-src && ~/.local/share/swayshell-src/scripts/install.sh
+```
+
+Para ver antes lo que haría, añade `--dry-run` al instalador. Para
+actualizar, ejecuta `git -C ~/.local/share/swayshell-src pull` y vuelve a
+lanzar `scripts/install.sh`.
+
 ## Qué incluye
 
 | Componente | Funciones |
