@@ -100,20 +100,14 @@ ShellRoot {
             bottom: open("test", "bottom", 40, 552 - gap),
             left: open("test", "left", 40, 48 + gap),
             right: open("test", "right", 40, 752 - gap),
-            menu: open("startmenu", "bottom", 40, 552 - gap),
             look: inspect()
         };
         host.startMenuPosition = "center";
         report.centered = open("startmenu", "bottom", 40, 552 - gap);
-        report.pinnedCentered = host.pinnedStart;
         host.startMenuPosition = "button";
-        open("startmenu", "bottom", 40, 552 - gap);
-        report.pinnedButton = host.pinnedStart;
-        open("test", "bottom", 40, 552 - gap);
-        report.pinnedOther = host.pinnedStart;
-        // The Start menu under a top bar, and on a vertical bar (where startInset does not apply).
-        report.menuTop = open("startmenu", "top", 40, 48 + gap);
-        report.menuSides = [open("startmenu", "left", 300, 48 + gap), open("startmenu", "right", 300, 752 - gap)];
+        // The Start menu next to its button, on each side of the screen.
+        report.menus = [open("startmenu", "top", 300, 48 + gap), open("startmenu", "bottom", 300, 552 - gap),
+                        open("startmenu", "left", 300, 48 + gap), open("startmenu", "right", 300, 752 - gap)];
         report.anchored = [open("test", "top", 300, 48 + gap), open("test", "bottom", 300, 552 - gap),
                            open("test", "left", 300, 48 + gap), open("test", "right", 300, 752 - gap)];
         report.farEnd = [open("test", "top", 790, 48 + gap), open("test", "bottom", 790, 552 - gap),
@@ -175,28 +169,23 @@ ShellRoot {
             for name in ("eleven", "gotas"):
                 with self.subTest(theme=name):
                     report = reports[name]
-                    # 800x600, 48 px bar, 248x128 panel: centred along the bar, 12 px away from it.
+                    # 800x600, 48 px bar, 248x128 panel: next to its control, 12 px away from bar and edges.
                     self.assertEqual(report["look"]["gap"], 12)
-                    self.assertEqual(report["top"], [276, 60, 248, 128])
-                    self.assertEqual(report["bottom"], [276, 412, 248, 128])
-                    self.assertEqual(report["left"], [60, 236, 248, 128])
-                    self.assertEqual(report["right"], [492, 236, 248, 128])
-                    # The Start menu is pinned to the bottom-left corner, 12 px from the edge.
-                    self.assertEqual(report["menu"], [12, 412, 248, 128])
-                    # Under a top bar it hugs the top-left corner instead.
-                    self.assertEqual(report["menuTop"], [12, 60, 248, 128])
-                    # On a vertical bar the left corner pin does not apply: it opens like any other panel.
-                    self.assertEqual(report["menuSides"], [[60, 236, 248, 128], [492, 236, 248, 128]])
-                    self.assertEqual(report["menuSides"], report["anchored"][2:])
+                    self.assertEqual(report["top"], [12, 60, 248, 128])
+                    self.assertEqual(report["bottom"], [12, 412, 248, 128])
+                    self.assertEqual(report["left"], [60, 12, 248, 128])
+                    self.assertEqual(report["right"], [492, 12, 248, 128])
+                    self.assertEqual(report["menus"], report["anchored"])
                     self.assertEqual(report["centered"], [276, 236, 248, 128])
+                    self.assertEqual(report["anchored"], [[176, 60, 248, 128], [176, 412, 248, 128],
+                                                          [60, 236, 248, 128], [492, 236, 248, 128]])
+                    self.assertEqual(report["farEnd"], [[540, 60, 248, 128], [540, 412, 248, 128],
+                                                        [60, 460, 248, 128], [492, 460, 248, 128]])
                     self.assertEqual(report["look"]["radius"], 8)
                     self.assertGreater(report["look"]["shadows"], 0)
                     outline = report["look"]["outline"]
                     self.assertEqual((outline["width"], outline["accent"]), (1, False))
                     self.assertLess(outline["spread"], 0.05)
-                    # Only the button position pins Eleven's Start menu; centring and other panels do not.
-                    self.assertEqual((report["pinnedButton"], report["pinnedCentered"], report["pinnedOther"]),
-                                     (True, False, False))
 
             # 800x600, 48 px bar, 256x136 panel: under its control, 8 px away from bar and edges.
             crystal = reports["crystal"]
@@ -206,10 +195,7 @@ ShellRoot {
             self.assertEqual(crystal["bottom"], [8, 408, 256, 136])
             self.assertEqual(crystal["left"], [56, 8, 256, 136])
             self.assertEqual(crystal["right"], [488, 8, 256, 136])
-            self.assertEqual(crystal["menu"], [8, 408, 256, 136])
-            self.assertEqual(crystal["menuTop"], [8, 56, 256, 136])
-            self.assertEqual(crystal["menuSides"], [[56, 232, 256, 136], [488, 232, 256, 136]])
-            self.assertEqual(crystal["menuSides"], crystal["anchored"][2:])
+            self.assertEqual(crystal["menus"], crystal["anchored"])
             self.assertEqual(crystal["centered"], [272, 232, 256, 136])
             self.assertEqual(crystal["anchored"], [[172, 56, 256, 136], [172, 408, 256, 136],
                                                    [56, 232, 256, 136], [488, 232, 256, 136]])
@@ -222,19 +208,13 @@ ShellRoot {
             outline = crystal["look"]["outline"]
             self.assertEqual((outline["width"], outline["accent"]), (1, False))
             self.assertLess(outline["spread"], 0.05)
-            self.assertEqual((crystal["pinnedButton"], crystal["pinnedCentered"], crystal["pinnedOther"]),
-                             (False, False, False))
 
             other = reports["other"]
-            self.assertEqual((other["pinnedButton"], other["pinnedCentered"], other["pinnedOther"]),
-                             (False, False, False))
             self.assertEqual(other["look"]["gap"], 8)
             self.assertEqual(other["top"], [0, 56, 240, 120])
             self.assertEqual(other["bottom"], [0, 424, 240, 120])
             self.assertEqual(other["left"], [56, 0, 240, 120])
-            self.assertEqual(other["menu"], [0, 424, 240, 120])
-            self.assertEqual(other["menuTop"], [0, 56, 240, 120])
-            self.assertEqual(other["menuSides"], other["anchored"][2:])
+            self.assertEqual(other["menus"], other["anchored"])
             self.assertEqual(other["centered"], [280, 240, 240, 120])
             self.assertEqual(other["look"]["shadows"], 0)
             self.assertEqual((other["look"]["outline"]["width"], other["look"]["outline"]["accent"]), (1, True))

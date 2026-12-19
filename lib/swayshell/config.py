@@ -44,6 +44,8 @@ BACKGROUND_MODES = ("solid", "glass", "transparent")
 BACKGROUND_CHOICES = ("auto", *BACKGROUND_MODES)
 ICON_SETS = ("auto", "unicode", "nerd")
 ICON_FONT_PATTERN = re.compile(r"[A-Za-z0-9 -]{0,64}")
+# A theme names one of the bundled pictures, never a path.
+THEME_WALLPAPER_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]{0,63}\.(?:png|jpe?g)")
 MAX_ORDER = 2147483647
 SCREEN_OFF_CHOICES = (0, 1, 5, 10, 15, 30)
 DEFAULT_SCREEN_OFF = 10
@@ -335,6 +337,11 @@ def validate_theme(data):
         if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1:
             raise ConfigError(t("config.theme_invalid_field", field="panelOpacity"))
         result["panelOpacity"] = value
+    if "wallpaper" in data:
+        value = data["wallpaper"]
+        if not isinstance(value, str) or not THEME_WALLPAPER_PATTERN.fullmatch(value):
+            raise ConfigError(t("config.theme_invalid_field", field="wallpaper"))
+        result["wallpaper"] = value
     return result
 
 

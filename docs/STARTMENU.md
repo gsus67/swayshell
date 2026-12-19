@@ -214,28 +214,28 @@ Eleven y la barra de tareas.
   usa la fuente del tema. La familia predeterminada es `JetBrainsMono Nerd Font`.
 - **Posición del menú de inicio** elige entre abrirlo junto al botón (valor
   predeterminado) o centrarlo en la pantalla desde la que se abre con el botón
-  o con la tecla Super. Con el estilo Eleven y la barra arriba o abajo, la opción
-  junto al botón ancla el menú a la esquina izquierda de la pantalla (abajo con la
-  barra abajo, arriba con la barra arriba), no alineado con el botón; con la barra
-  a un lado se centra en vertical junto a ella.
+  o con la tecla Super. También con los temas Eleven y CrystalShell, la opción
+  junto al botón lo abre junto al botón de Inicio.
 - **Dock**: en **Barra**, **Activar dock** lo enciende o apaga, **Posición
   dock** elige el borde (arriba, derecha, abajo o izquierda) y **Ocultar dock
   automáticamente** lo esconde mientras no se usa. Se guardan en `dock.enabled`,
   `dock.position` y `dock.autohide`.
 - **Fondos** configura las imágenes y los colores del escritorio y del bloqueo.
 - Elegir en **Tema** `eleven` o `crystalshell` aplica también su disposición,
-  sin pedir confirmación, deshaciendo antes la del otro. Los demás temas no
-  cambian la barra, y la disposición se deshace con las opciones de abajo.
-- **Disposición Eleven** reorganiza la barra y activa la barra de tareas, los
-  ajustes rápidos y la bandeja del sistema, previa confirmación. **Deshacer disposición Eleven** aparece
-  cuando hay una disposición anterior que recuperar. Los detalles están en
-  [Temas](TEMAS.md#disposición-eleven).
-- **Disposición Crystal** pone la barra arriba, enciende el dock, el
-  [menú del sistema](MODULOS.md#menú-del-sistema-solo-crystalshell), los ajustes
-  rápidos y la bandeja y apaga la barra de tareas, previa confirmación.
-  **Deshacer disposición Crystal** aparece cuando hay una disposición anterior.
-  Mientras se pueda deshacer la de Eleven, las dos opciones quedan
-  desactivadas. Detalles en [Temas](TEMAS.md#disposición-crystal).
+  sin pedir confirmación, deshaciendo antes la del otro. Elegir cualquier otro
+  tema quita la disposición aplicada y recupera la barra anterior.
+- **Disposición** aparece mientras el tema en uso es `eleven` o `crystalshell`,
+  con las acciones de la disposición de ese tema, y con cualquier tema mientras
+  quede una disposición que quitar:
+  - **Disposición Eleven** reorganiza la barra y activa la barra de tareas, los
+    ajustes rápidos y la bandeja del sistema, previa confirmación. Detalles en
+    [Temas](TEMAS.md#disposición-eleven).
+  - **Disposición Crystal** pone la barra arriba, enciende el dock, el
+    [menú del sistema](MODULOS.md#menú-del-sistema-solo-crystalshell), los
+    ajustes rápidos y la bandeja y apaga la barra de tareas, previa
+    confirmación. Detalles en [Temas](TEMAS.md#disposición-crystal).
+  - **Quitar disposición Eleven** o **Quitar disposición Crystal** aparece cuando
+    hay una barra anterior que recuperar; el tema no cambia.
 
 En **Barra** y **Paneles**, cada deslizador ajusta su propio nivel de
 transparencia. El cristal admite 0–80 % y el modo transparente admite 0–100 %.

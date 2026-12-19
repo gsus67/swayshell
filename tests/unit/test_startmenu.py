@@ -1710,8 +1710,19 @@ ShellRoot {
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance"));
                 root.require(panel.page === "appearance" && panel.height === menuHeight && panel.width === menuWidth
                     && root.findButton(panel, "menuSearch", "objectName").visible, "Appearance changed menu geometry");
-                root.require(panel.menuEntries.map(entry => entry.label).join(",") ===
-                    "Bar,Panels,Theme,Fonts,Wallpapers,Eleven layout,Crystal layout",
+                // The Layout section follows Wallpapers, and only for a theme that has a layout.
+                const loaded = panel.testConfiguration.data;
+                const sections = themeName => {
+                    panel.testConfiguration.data = Object.assign({}, loaded, {themeName});
+                    return panel.menuEntries.map(entry => entry.label).join(",");
+                };
+                const common = "Bar,Panels,Theme,Fonts,Wallpapers";
+                for (const [themeName, expected] of [["eleven", common + ",Layout"],
+                        ["crystalshell", common + ",Layout"], ["retro-terminal", common]])
+                    root.require(sections(themeName) === expected,
+                        "Appearance sections are out of order for " + themeName);
+                panel.testConfiguration.data = loaded;
+                root.require(panel.menuEntries.map(entry => entry.label).join(",") === common,
                     "Appearance sections are out of order");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance-bar"));
                 root.require(panel.menuEntries.map(entry => entry.id).join(",") ===
@@ -2751,28 +2762,55 @@ ShellRoot {
             } else if (phase === 916 && host.isOpen && !panel.testMaintenance.loading
                     && panel.testConfiguration.data) {
                 const row = id => panel.menuEntries.find(entry => entry.id === id);
-                panel.setPage("appearance");
-                root.require(row("eleven-layout") && !row("eleven-layout-undo"),
-                    "Appearance must offer the Eleven layout without undo");
+                // Set right after navigating: the reload that a page change starts answers later.
+                const openLayout = (themeName, extra) => {
+                    panel.setPage("appearance");
+                    panel.testConfiguration.data = Object.assign({}, panel.testConfiguration.data,
+                        {themeName}, extra);
+                    if (row("appearance-layout"))
+                        panel.activate(row("appearance-layout"));
+                };
+                openLayout("retro-terminal", {elevenLayoutUndo: false, crystalLayoutUndo: false});
+                root.require(panel.page === "appearance" && !row("appearance-layout") && !row("eleven-layout")
+                    && !row("crystal-layout"), "A theme without a layout must offer none");
+                // A copy left by another theme can still be removed, and only removed.
+                openLayout("retro-terminal", {elevenLayoutUndo: true, crystalLayoutUndo: true});
+                root.require(panel.page === "appearance-layout" && row("eleven-layout-undo")
+                    && row("crystal-layout-undo") && !row("eleven-layout") && !row("crystal-layout"),
+                    "A theme without a layout must still offer to remove the copies");
+                panel.testConfiguration.data = Object.assign({}, panel.testConfiguration.data,
+                    {elevenLayoutUndo: false, crystalLayoutUndo: false});
+                root.require(panel.page === "appearance" && !row("appearance-layout"),
+                    "Removing the last copy must leave the empty layout page");
+                openLayout("eleven", {crystalLayoutUndo: true});
+                root.require(row("eleven-layout") && row("crystal-layout-undo") && !row("eleven-layout-undo"),
+                    "Eleven must offer to remove a Crystal copy");
+                panel.testConfiguration.data = Object.assign({}, panel.testConfiguration.data,
+                    {crystalLayoutUndo: false});
+                openLayout("eleven");
+                root.require(panel.page === "appearance-layout" && row("eleven-layout")
+                    && !row("eleven-layout-undo") && !row("crystal-layout"),
+                    "Eleven must offer only its layout, without removal");
                 panel.activate(row("eleven-layout"));
                 root.require(panel.confirming && !appearance.elevenWrites.length, "Eleven layout must ask first");
                 host.press(Qt.Key_Return);
                 root.require(!panel.confirming && !appearance.elevenWrites.length, "Cancel applied the layout");
                 panel.activate(row("eleven-layout"));
                 host.press(Qt.Key_Escape);
-                root.require(!panel.confirming && panel.page === "appearance" && !appearance.elevenWrites.length,
-                    "Escape must only cancel the layout");
+                root.require(!panel.confirming && panel.page === "appearance-layout"
+                    && !appearance.elevenWrites.length, "Escape must only cancel the layout");
                 panel.activate(row("eleven-layout"));
                 panel.setPage("root");
                 root.require(!panel.confirming, "Changing page must disarm the layout");
-                panel.setPage("appearance");
+                openLayout("eleven");
                 panel.activate(row("eleven-layout"));
                 host.press(Qt.Key_Right);
                 host.press(Qt.Key_Return);
                 root.require(!panel.confirming && appearance.elevenWrites.join(",") === "apply",
                     "Confirm must apply the layout once");
-                root.require(row("crystal-layout") && !row("crystal-layout-undo"),
-                    "Appearance must offer the Crystal layout without undo");
+                openLayout("crystalshell");
+                root.require(row("crystal-layout") && !row("crystal-layout-undo") && !row("eleven-layout"),
+                    "Crystal must offer only its layout, without removal");
                 panel.activate(row("crystal-layout"));
                 root.require(panel.confirming && !appearance.crystalWrites.length, "Crystal layout must ask first");
                 host.press(Qt.Key_Right);
