@@ -568,6 +568,57 @@ class WallpaperTests(unittest.TestCase):
                 bg.turn_screen_off()
             self.assertEqual(str(caught.exception), "wallpaper.screen_off_tools_missing")
 
+    def test_missing_session_error_names_exactly_the_variable_that_is_absent(self):
+        both = {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "/run/sway.1000.sock"}
+        cases = (
+            (both, ""),
+            ({"SWAYSOCK": both["SWAYSOCK"]}, "wallpaper.session_no_wayland_display"),
+            ({"WAYLAND_DISPLAY": both["WAYLAND_DISPLAY"]}, "wallpaper.session_no_sway_socket"),
+            ({}, "wallpaper.session_none"),
+            # An empty variable is as good as an unset one.
+            ({"WAYLAND_DISPLAY": "", "SWAYSOCK": both["SWAYSOCK"]}, "wallpaper.session_no_wayland_display"),
+            ({"WAYLAND_DISPLAY": both["WAYLAND_DISPLAY"], "SWAYSOCK": ""}, "wallpaper.session_no_sway_socket"),
+            ({"WAYLAND_DISPLAY": "", "SWAYSOCK": ""}, "wallpaper.session_none"),
+        )
+        for environment, expected in cases:
+            with self.subTest(environment=environment), patch.dict(os.environ, environment, clear=True):
+                self.assertEqual(bg.missing_session_error(), expected)
+        # Every key it can return is a real catalog entry, in both languages.
+        from swayshell.i18n import t, using_language
+        for language in ("es", "en"):
+            with using_language(language):
+                keys = {key for _, key in cases if key}
+                self.assertEqual(len(keys), 3)
+                self.assertEqual(len({t(key) for key in keys}), 3)
+                for key in keys:
+                    self.assertNotEqual(t(key), key)
+
+    def test_swaylock_dependencies_checks_tools_then_the_session_then_systemd_run(self):
+        session = {"WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "/run/sway.1000.sock"}
+
+        def only(*present):
+            return lambda name: f"/usr/bin/{name}" if name in present else None
+
+        everything = ("swaylock", "pgrep", "systemd-run")
+        cases = (
+            (session, everything, ""),
+            (session, ("swaylock", "pgrep"), "wallpaper.lock_session_missing"),
+            # A missing locker or pgrep wins over a missing session, which wins over a missing systemd-run.
+            (session, ("pgrep", "systemd-run"), "wallpaper.lock_tools_missing"),
+            (session, ("swaylock", "systemd-run"), "wallpaper.lock_tools_missing"),
+            ({}, ("swaylock", "pgrep"), "wallpaper.session_none"),
+            ({}, (), "wallpaper.lock_tools_missing"),
+            ({"SWAYSOCK": session["SWAYSOCK"]}, everything, "wallpaper.session_no_wayland_display"),
+            ({"WAYLAND_DISPLAY": session["WAYLAND_DISPLAY"]}, ("swaylock", "pgrep"),
+             "wallpaper.session_no_sway_socket"),
+            ({"WAYLAND_DISPLAY": "", "SWAYSOCK": ""}, everything, "wallpaper.session_none"),
+        )
+        for environment, present, expected in cases:
+            with self.subTest(environment=environment, present=present), \
+                    patch.dict(os.environ, environment, clear=True), \
+                    patch("swayshell.wallpapers.executable", side_effect=only(*present)):
+                self.assertEqual(bg.swaylock_dependencies(), expected)
+
     @patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}")
     def test_screen_off_listener_arguments_turn_the_display_off_and_wake_it_back(self, _):
         arguments = bg.screen_off_listener_arguments("/usr/bin/swayidle", "/usr/bin/swaymsg")

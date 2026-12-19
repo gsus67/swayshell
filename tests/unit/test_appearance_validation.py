@@ -130,6 +130,41 @@ class AppearanceValidationTests(unittest.TestCase):
         self.assertIn("ID inválido: 5.", str(caught.exception))
         self.assertEqual(identifier("good-id"), "good-id")
 
+    def test_an_unknown_setting_is_named_and_is_not_reported_as_an_invalid_value(self):
+        original = {"bar": {"style": "plano"}}
+        for language, expected in (("es", "ajuste desconocido: nope"), ("en", "unknown setting: nope")):
+            with self.subTest(language=language), using_language(language):
+                with self.assertRaises(ConfigError) as caught:
+                    change_appearance(original, [("style", "gotas"), ("nope", "x")])
+                self.assertEqual(str(caught.exception), expected)
+        self.assertEqual(original, {"bar": {"style": "plano"}})
+        # A key that only looks like a known one (case, a prefix, an empty name) is unknown too.
+        for key in ("Style", "styles", "dock", "background.", ""):
+            with self.subTest(key=key):
+                with self.assertRaises(ConfigError) as caught:
+                    change_appearance({}, [(key, "x")])
+                self.assertEqual(str(caught.exception), t("cli.unknown_appearance", key=key))
+
+    def test_a_repeated_setting_is_named_even_when_its_second_value_is_invalid(self):
+        original = {"bar": {"style": "plano"}}
+        for language, expected in (("es", "ajuste repetido: style"), ("en", "repeated setting: style")):
+            with self.subTest(language=language), using_language(language):
+                for second in ("gotas", "plano", "not-a-style"):
+                    with self.assertRaises(ConfigError) as caught:
+                        change_appearance(original, [("style", "plano"), ("style", second)])
+                    self.assertEqual(str(caught.exception), expected)
+        self.assertEqual(original, {"bar": {"style": "plano"}})
+        # Different keys, each given once, are all applied.
+        changed = change_appearance({}, [("style", "gotas"), ("panelMode", "dark")])
+        self.assertEqual(changed["bar"], {"style": "gotas", "panelMode": "dark"})
+
+    def test_a_setting_that_fails_the_value_check_keeps_its_own_error(self):
+        # Unknown and repeated are checked first; a known, first-time key with a bad value says what it expected.
+        with self.assertRaises(ConfigError) as caught:
+            change_appearance({}, [("style", "round")])
+        self.assertEqual(str(caught.exception), t(
+            "cli.invalid_appearance", key="style", expected=self.expected_choices("auto", "plano", "gotas")))
+
 
 if __name__ == "__main__":
     unittest.main()

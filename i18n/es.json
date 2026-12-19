@@ -1002,7 +1002,7 @@
   "startmenu.opt_solid": "Sólido",
   "startmenu.panel_background_auto": "Sigue el modo de fondo de la barra.",
   "startmenu.panel_background_transparent": "Tinte ligero sin desenfoque.",
-  "startmenu.panel_background_glass": "Tinte más intenso con desenfoque fuerte en SwayFX.",
+  "startmenu.panel_background_glass": "Tinte más intenso.",
   "startmenu.panel_background_solid": "Color del tema totalmente opaco.",
   "startmenu.groups": "Grupos de módulos",
   "bar_layout.back": "Volver",

@@ -1002,7 +1002,7 @@
   "startmenu.opt_solid": "Solid",
   "startmenu.panel_background_auto": "Follows the bar’s background mode.",
   "startmenu.panel_background_transparent": "Lighter tint with no blur.",
-  "startmenu.panel_background_glass": "Denser tint with strong blur on SwayFX.",
+  "startmenu.panel_background_glass": "Denser tint.",
   "startmenu.panel_background_solid": "Fully opaque theme color.",
   "startmenu.groups": "Module groups",
   "bar_layout.back": "Back",

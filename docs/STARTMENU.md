@@ -322,7 +322,7 @@ velocidad se cierran con **×**. Pulsa **Tab** para enfocar el botón y
 **Intro** o **Espacio** para activarlo. El terminal flotante de información,
 tareas y mantenimiento muestra la **×** de la propia terminal.
 
-Sway y SwayFX no ofrecen una **×** configurable en las barras de título
+Sway no ofrece una **×** configurable en las barras de título
 que dibuja el compositor. Las aplicaciones que dibujan su propia barra
 pueden incluirla. Para cerrar la ventana enfocada, usa **Super+Mayús+Q**
 con los atajos predeterminados de swayshell.

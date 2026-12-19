@@ -6,6 +6,7 @@ import os
 import re
 import runpy
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
@@ -391,6 +392,39 @@ class CliReportTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("The new bar layout is not valid JSON.", self.err.getvalue())
         self.assertNotIn("line", self.err.getvalue())
+
+    def test_a_bar_layout_with_an_integer_over_the_digit_limit_gives_no_invented_position(self):
+        # json.loads raises a plain ValueError (not JSONDecodeError) for an integer above the
+        # interpreter's limit; the limit is pinned so the case does not depend on the environment.
+        if not hasattr(sys, "set_int_max_str_digits"):
+            self.skipTest("this Python has no integer digit limit")
+        previous = sys.get_int_max_str_digits()
+        sys.set_int_max_str_digits(4300)
+        self.addCleanup(sys.set_int_max_str_digits, previous)
+        huge = "1" * 4301
+        with self.assertRaises(ValueError) as raised:
+            json.loads(huge)
+        self.assertNotIsInstance(raised.exception, json.JSONDecodeError)
+        for label, arguments in (("anterior", (huge, "{}")), ("nueva", ("{}", huge))):
+            with self.subTest(label=label):
+                code, _ = self.run_cli("bar-layout", *arguments)
+                self.assertEqual(code, 1)
+                self.assertIn(f"La distribución {label} de la barra no es un JSON válido.", self.err.getvalue())
+                self.assertNotIn("línea", self.err.getvalue())
+        self.write_config({"lang": "en"})
+        code, _ = self.run_cli("bar-layout", "{}", huge)
+        self.assertEqual(code, 1)
+        self.assertIn("The new bar layout is not valid JSON.", self.err.getvalue())
+        self.assertNotIn("line", self.err.getvalue())
+
+    def test_restart_detail_is_cut_at_300_characters(self):
+        stderr = "a" * 299 + "BC" + " tail"
+        failed = subprocess.CompletedProcess([], 1, stdout="", stderr=stderr)
+        code, _ = self.run_cli("restart", which=lambda _name: "/usr/bin/systemctl", run=lambda *a, **k: failed)
+        self.assertEqual(code, 1)
+        self.assertIn("No se pudo reiniciar swayshell.service: " + "a" * 299 + "B", self.err.getvalue())
+        self.assertNotIn("BC", self.err.getvalue())
+        self.assertNotIn("tail", self.err.getvalue())
 
     def test_an_invalid_bar_layout_repeats_what_is_wrong_with_it(self):
         with self.assertRaises(ConfigError) as expected:

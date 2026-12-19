@@ -8,6 +8,25 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Reglas del proyecto en el repositorio.** `AGENTS.md` fija las reglas
+  obligatorias (solo Sway y repositorios oficiales de Fedora, sin sondeos al
+  arrancar, sin telemetría, sin merge con CI en rojo ni sin revisión
+  independiente) y `CLAUDE.md` lo importa. `tests/unit/test_project_rules.py`
+  falla si los archivos versionados de `shell/`, `bin/`, `lib/`, `scripts/`,
+  `systemd/` o `config/` contienen SwayFX, COPR o descargas enviadas a un shell.
+- **Prueba de reglas más precisa.** La detección de `| sh` usa una expresión
+  regular con límite de palabra (sh, bash, zsh, dash, con `sudo` opcional) y ya no
+  marca `| sha256sum` ni `|| shortName`.
+- **Excepción aprobada de COPR para mise.** `jdxcode/mise` solo se admite en
+  `shell/modules/startmenu/maintenance.py`, por literal exacto; cualquier otro COPR
+  en ese archivo sigue fallando. `AGENTS.md` documenta esta excepción y la de
+  umu-launcher (solo por acción del usuario, con SHA256 fijado).
+- **Regla 8 en `AGENTS.md`.** El código específico de otra distribución (Arch) no
+  puede ejecutarse en Fedora y debe quedar protegido por la detección de
+  distribución.
+- **Cortafuegos: solo la pista de Fedora.** `suggest_install_command` devuelve
+  siempre `sudo dnf install firewalld && sudo systemctl enable --now firewalld` y
+  se eliminan las ramas pacman/apt y sus constantes.
 - **Ajustes rápidos y disposiciones Eleven/Crystal: sin controles duplicados.**
   1. El panel de ajustes rápidos **lista las redes Wi-Fi y los dispositivos
      Bluetooth emparejados**: conectar a un perfil guardado o (des)conectar un
@@ -53,23 +72,17 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
      `move --before/--after/--index`, `list --json` y los ajustes de
      `apply --appearance`.
   5. Los avisos de paquetes opcionales aceptan `wlsunset` o `gammastep` (basta
-     uno); el desenfoque de las ventanas del shell solo se pide en SwayFX
-     (se detecta una vez con un `swaymsg` sin efecto); el catálogo en español
-     traduce Kernel, Hardware, Ping, Jitter, Hotspot, Web apps, Gaming,
-     Firmware, Auto y Retro terminal.
+     uno); el shell ya no envía órdenes de desenfoque a Sway; el catálogo en
+     español traduce Kernel, Hardware, Ping, Jitter, Hotspot, Web apps,
+     Gaming, Firmware, Auto y Retro terminal.
 
 - **`swayshellctl`, desenfoque y paleta de búsqueda: segunda revisión.**
-  1. **Desenfoque (`WindowService.qml`)**: la sonda de SwayFX usa un criterio
-     que no coincide con ninguna ventana (`[con_mark="__swayshell_probe__"] blur
-     disable`). SwayFX responde sin `parse_error` y Sway normal con
-     `parse_error: true`; antes `[con_id=0]` o un `blur disable` sin criterio
-     tocaban algo real. Una respuesta ilegible, vacía o con errores deja el
-     desenfoque apagado. Al terminar la sonda con éxito se **reaplica el
-     desenfoque a las ventanas ya abiertas** (administrador de tareas e
-     información del sistema, vía `get_tree`). La prueba de texto se sustituye
-     por `tests/unit/test_window_blur.py`, que ejecuta el servicio en Quickshell
-     con un `swaymsg` simulado (SwayFX, Sway normal, JSON inválido, lista
-     vacía, errores mezclados y árbol inválido).
+  1. **Desenfoque (`WindowService.qml`)**: se elimina el envío de `blur` por
+     IPC a las ventanas del shell y su sonda; swayshell solo soporta Sway
+     oficial. El servicio queda sin `I3IpcListener`, sin `swaymsg` y sin
+     reaplicado a las ventanas abiertas, y se borra
+     `tests/unit/test_window_blur.py`. El ajuste de transparencia del panel
+     (`Theme.panelBlur`) es un efecto propio de QML y se mantiene.
   2. **Ayuda y errores de `argparse`**: el nombre del tipo entero sale del
      catálogo (`cli.type_integer`: «entero» / «integer»), así que `move --index
      abc` ya no mezcla idiomas. La ayuda de `set screen-off` menciona `nunca` y
@@ -96,6 +109,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
      `bar_layout_invalid`, ayuda de `apply --enable/--disable`, validación
      previa de `appearance` (`tests/unit/test_appearance_validation.py`), el
      recorte `[:80]` de los ID inválidos y `layout tiles` con un módulo ausente.
+     También se fijan los mensajes de `change_appearance` para un ajuste
+     desconocido o repetido (`cli.unknown_appearance`,
+     `cli.duplicate_appearance`, que van antes que el de valor inválido),
+     `missing_session_error` con cada combinación de `WAYLAND_DISPLAY` y
+     `SWAYSOCK` (vacía equivale a no definida) y el orden de
+     `swaylock_dependencies` (herramientas, sesión y `systemd-run`), junto con
+     el orden equivalente en `lock_session_fallback`.
   7. **Menú de Inicio**: la propiedad `palette` del panel pasa a
      `searchPalette` para evitar el aviso «Member palette … overrides»; el
      aspecto no cambia. `toggleSearch` sigue sin avisar fuera de Crystalshell
