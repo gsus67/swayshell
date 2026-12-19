@@ -208,6 +208,7 @@ class AudioBindingTests(unittest.TestCase):
                 const pipewire = {ready: false, defaultAudioSink: null, defaultAudioSource: null,
                                   preferredDefaultAudioSink: null, preferredDefaultAudioSource: null,
                                   nodes: {values: []}};
+                const deferred = [];
                 const nodeTypes = {Audio: 1, Video: 2, Sink: 4, Source: 8, Stream: 16,
                                    AudioSink: 5, AudioSource: 9, AudioOutStream: 21, AudioInStream: 25};
                 const iconQuickshell = {iconPath: name => name ? 'image://icon/' + name : ''};
@@ -218,7 +219,11 @@ class AudioBindingTests(unittest.TestCase):
                     themeFirst: options.themeFirst === true, generic: options.generic ?? ''})};
                 const service = {Pipewire: pipewire, PwNodeType: nodeTypes, Levels: levels,
                                  Icons: {glyph: name => name}, PackagedIcons,
-                                 Quickshell: iconQuickshell};
+                                 Quickshell: iconQuickshell, deferred,
+                                 Qt: {callLater: call => deferred.push(call)},
+                                 portReader: {running: false, arguments: [], text: ''},
+                                 awaitTimer: {running: false, restart() { this.running = true; },
+                                              stop() { this.running = false; }}};
                 service.audio = service;
                 const context = vm.createContext(service);
                 // Evaluate the production binding expressions with controlled PipeWire snapshots.
@@ -226,8 +231,11 @@ class AudioBindingTests(unittest.TestCase):
                 function bind(file, target, scope) {
                     const source = fs.readFileSync(path.join(root, file), 'utf8');
                     for (const match of source.matchAll(/^    (?:readonly )?property \w+ (\w+): (.*(?:\n {8,}.*)*)/gm)) {
+                        // Once a method assigns a property, its binding no longer applies, as in QML.
+                        let assigned = false, value;
                         Object.defineProperty(target, match[1], {
-                            get: () => vm.runInContext(match[2], scope), configurable: true});
+                            get: () => assigned ? value : vm.runInContext(match[2], scope),
+                            set: next => { assigned = true; value = next; }, configurable: true});
                     }
                     return source;
                 }
@@ -235,6 +243,18 @@ class AudioBindingTests(unittest.TestCase):
                 const methods = [...serviceSource.matchAll(/^    function (\w+)\((.*?)\): \w+ \{([\s\S]*?)^    \}/gm)]
                     .map(match => 'function ' + match[1] + '(' + match[2].replace(/:\s*\w+/g, '') + ') {' + match[3] + '}').join('\n');
                 vm.runInContext(methods, context);
+                const exited = serviceSource.match(/^        onExited: code => \{([\s\S]*?)^        \}/m)[1];
+                vm.runInContext('function onExited(code) {' + exited + '}', context);
+                // The two events that end a wait: PipeWire's device lists, each with its own
+                // handler, and the one-shot limit.
+                for (const name of ['outputs', 'inputs']) {
+                    const signal = 'on' + name[0].toUpperCase() + name.slice(1) + 'Changed';
+                    const handler = serviceSource.match(new RegExp('^    ' + signal + ': (.*)$', 'm'))[1];
+                    vm.runInContext('function ' + name + 'Changed() {' + handler + '}', context);
+                }
+                vm.runInContext('function nodesChanged() { outputsChanged(); inputsChanged(); }', context);
+                const expired = serviceSource.match(/id: awaitTimer[\s\S]*?onTriggered: (.*)$/m)?.[1] ?? '';
+                vm.runInContext('function timedOut() { awaitTimer.running = false;' + expired + '}', context);
                 const trackerExpression = serviceSource.match(/^        objects: (.*)$/m)[1];
                 Object.defineProperty(service, 'tracked', {get: () => vm.runInContext(trackerExpression, context)});
                 const widget = {services: {audio: service}, I18n, text: ''};
@@ -326,6 +346,543 @@ class AudioBindingTests(unittest.TestCase):
                "tracked": ["speaker", "headset", "mic", "firefox"],
                "preferredSink": "headset", "preferredSource": "mic",
                "streamIcon": "image://icon/firefox"})
+
+    def test_ports_are_grouped_by_device_and_switched_on_request(self):
+        self.assertEqual(self.scenario("""
+            const sink = {name: 'card', type: nodeTypes.AudioSink, isSink: true, isStream: false};
+            pipewire.nodes.values = [sink];
+            const entry = (node, profile, port) => ({node, profile, card: profile ? 'alsa_card.x' : '', port});
+            const speaker = entry('card', '', 'speaker');
+            const hdmi = entry('', 'output:hdmi-stereo', 'hdmi');
+            Object.defineProperty(service, 'ports', {writable: true, value:
+                {outputs: [speaker, entry('card', '', 'headphones'), hdmi], inputs: [entry('mic', '', 'mic')]}});
+            service.portReader = {running: false};
+            const listed = service.portsFor(sink, false).map(item => item.port);
+            const single = service.portsFor({name: 'mic'}, true).length;
+            const others = service.otherPorts(false).map(item => item.port);
+            service.selectPort(speaker, false);
+            const port = service.portReader.arguments;
+            service.portReader.running = false;
+            service.selectPort(hdmi, false);
+            result = {listed, single, others, port, profile: service.portReader.arguments,
+                      preferred: pipewire.preferredDefaultAudioSink?.name};
+        """), {"listed": ["speaker", "headphones"], "single": 0, "others": ["hdmi"],
+               "port": ["port", "output", "card", "speaker"],
+               "profile": ["profile", "output", "alsa_card.x", "hdmi"],
+               "preferred": "card"})
+
+    def test_each_direction_and_device_offers_only_its_own_ports(self):
+        self.assertEqual(self.scenario("""
+            const entry = (node, profile, port) => ({node, profile, card: profile ? 'alsa_card.x' : '', port});
+            Object.defineProperty(service, 'ports', {writable: true, value: {
+                outputs: [entry('sink', '', 'speaker'), entry('sink', '', 'headphones'),
+                          entry('usb-sink', '', 'line-out'), entry('usb-sink', '', 'digital-out'),
+                          entry('', 'output:hdmi-stereo', 'hdmi')],
+                inputs: [entry('mic', '', 'internal'), entry('mic', '', 'headset'),
+                         entry('usb-mic', '', 'line-in'), entry('usb-mic', '', 'front'),
+                         entry('', 'input:iec958-stereo', 'digital-in')]}});
+            const of = (name, input) => service.portsFor({name}, input).map(item => item.port);
+            const others = input => service.otherPorts(input).map(item => item.port);
+            result = {sink: of('sink', false), usbSink: of('usb-sink', false), mic: of('mic', true),
+                      usbMic: of('usb-mic', true), none: service.portsFor(null, false),
+                      otherOutputs: others(false), otherInputs: others(true)};
+        """), {"sink": ["speaker", "headphones"], "usbSink": ["line-out", "digital-out"],
+               "mic": ["internal", "headset"], "usbMic": ["line-in", "front"], "none": [],
+               "otherOutputs": ["hdmi"], "otherInputs": ["digital-in"]})
+
+    def test_requests_made_while_pactl_runs_are_queued_and_the_last_click_wins(self):
+        self.assertEqual(self.scenario("""
+            const sink = name => ({name, type: nodeTypes.AudioSink, isSink: true, isStream: false});
+            const mic = {name: 'mic', type: nodeTypes.AudioSource, isSink: false, isStream: false};
+            pipewire.nodes.values = [sink('first'), sink('second'), mic];
+            const entry = (node, port) => ({node, profile: '', card: '', port});
+            const sent = () => service.portReader.arguments;
+            const finish = () => { service.portReader.running = false; service.nextPorts(); };
+            service.refreshPorts();
+            const started = sent();
+            service.refreshPorts();
+            service.refreshPorts();
+            const listings = service.portQueue.length;
+            service.selectPort(entry('first', 'speaker'), false);
+            service.selectPort(entry('second', 'headphones'), false);
+            service.selectPort(entry('mic', 'mic'), true);
+            service.refreshPorts();
+            const queued = service.portQueue;
+            const waiting = pipewire.preferredDefaultAudioSink;
+            finish();
+            const output = sent();
+            const preferred = pipewire.preferredDefaultAudioSink.name;
+            finish();
+            const input = sent();
+            finish();
+            service.selectPort(null, false);
+            result = {started, listings, queued, waiting, output, preferred, input,
+                      running: service.portReader.running, left: service.portQueue};
+        """), {"started": ["list"], "listings": 1,
+               "queued": [["port", "output", "second", "headphones"], ["port", "input", "mic", "mic"]],
+               "waiting": None, "output": ["port", "output", "second", "headphones"], "preferred": "second",
+               "input": ["port", "input", "mic", "mic"], "running": False, "left": []})
+
+    def test_a_device_chosen_during_a_profile_switch_is_applied_again_after_it(self):
+        self.assertEqual(self.scenario("""
+            const sink = name => ({name, type: nodeTypes.AudioSink, isSink: true, isStream: false});
+            const chosen = sink('chosen'), hdmiSink = sink('hdmi-sink');
+            const source = name => ({name, type: nodeTypes.AudioSource, isSink: false, isStream: false});
+            const mic = source('mic'), webcam = source('webcam');
+            pipewire.nodes.values = [chosen, hdmiSink, mic, webcam];
+            const hdmi = {node: '', profile: 'output:hdmi', card: 'alsa_card.x', port: 'hdmi'};
+            service.selectPort(hdmi, false);
+            service.select(chosen, false);
+            const immediate = pipewire.preferredDefaultAudioSink.name;
+            const queued = service.portQueue;
+            service.select(mic, true);
+            const afterInput = service.portQueue.map(command => command.join(' '));
+            // The new devices of both directions become the default when the profile switch ends.
+            pipewire.preferredDefaultAudioSink = hdmiSink;
+            pipewire.preferredDefaultAudioSource = webcam;
+            service.portReader.running = false;
+            service.nextPorts();
+            result = {immediate, queued, afterInput, preferred: pipewire.preferredDefaultAudioSink.name,
+                      source: pipewire.preferredDefaultAudioSource.name, error: service.portError,
+                      running: service.portReader.running, left: service.portQueue};
+        """), {"immediate": "chosen", "queued": [["select", "output", "chosen"]],
+               "afterInput": ["select output chosen", "select input mic"],
+               "preferred": "chosen", "source": "mic", "error": "", "running": False, "left": []})
+
+    def test_a_device_click_wins_over_a_port_of_its_direction_that_still_waits(self):
+        self.assertEqual(self.scenario("""
+            const node = (name, isSink) => ({name, isSink, isStream: false,
+                type: isSink ? nodeTypes.AudioSink : nodeTypes.AudioSource});
+            const first = node('first', true), second = node('second', true);
+            const mic = node('mic', false), webcam = node('webcam', false);
+            pipewire.nodes.values = [first, second, mic, webcam];
+            const entry = (name, port) => ({node: name, profile: '', card: '', port});
+            const hdmi = {node: '', profile: 'output:hdmi', card: 'alsa_card.x', port: 'hdmi'};
+            const waiting = () => service.portQueue.map(command => command.join(' '));
+            const finish = () => { service.portReader.running = false; service.nextPorts(); };
+            const names = () => [pipewire.preferredDefaultAudioSink.name, pipewire.preferredDefaultAudioSource.name];
+            // Both directions: a port waits behind a listing and a device is clicked afterwards.
+            service.refreshPorts();
+            service.selectPort(entry('first', 'speaker'), false);
+            service.selectPort(entry('mic', 'internal'), true);
+            service.select(second, false);
+            const afterOutput = waiting();
+            service.select(webcam, true);
+            const afterInput = waiting();
+            finish();
+            const plain = names();
+            // A profile switch that still waits is dropped as well.
+            service.refreshPorts();
+            service.selectPort(hdmi, false);
+            service.select(first, false);
+            const profile = waiting();
+            finish();
+            // A port that waits behind a running profile switch loses against a later device.
+            service.selectPort(hdmi, false);
+            service.selectPort(entry('second', 'headphones'), false);
+            service.select(first, false);
+            const behind = waiting();
+            pipewire.preferredDefaultAudioSink = second;
+            finish();
+            result = {afterOutput, afterInput, plain, profile, behind, final: names(),
+                      running: service.portReader.running, left: service.portQueue};
+        """), {"afterOutput": ["port input mic internal"], "afterInput": [], "plain": ["second", "webcam"],
+               "profile": [], "behind": ["select output first"], "final": ["first", "webcam"],
+               "running": False, "left": []})
+
+    def test_a_port_sends_its_card_and_a_later_device_choice_survives_its_profile_switch(self):
+        self.assertEqual(self.scenario("""
+            const node = (name, isSink) => ({name, isSink, isStream: false,
+                type: isSink ? nodeTypes.AudioSink : nodeTypes.AudioSource});
+            const analog = node('analog', true), other = node('other', true), mic = node('mic', false);
+            pipewire.nodes.values = [analog, other, mic];
+            const hdmi = {node: '', profile: 'output:hdmi', card: 'alsa_card.x', port: 'hdmi'};
+            const finish = () => { service.portReader.running = false; service.nextPorts(); };
+            service.selectPort(hdmi, false);
+            service.selectPort({node: 'analog', profile: '', card: 'alsa_card.x', port: 'speaker'}, false);
+            // The switch removes the device of the waiting port: the helper needs its card.
+            pipewire.nodes.values = [other, mic];
+            finish();
+            const sent = service.portReader.arguments;
+            // It may switch the profile again, so a later device choice is applied after it.
+            service.select(other, false);
+            const queued = service.portQueue;
+            pipewire.preferredDefaultAudioSink = analog;
+            finish();
+            const preferred = pipewire.preferredDefaultAudioSink.name;
+            // The same while it still waits, whatever its direction.
+            service.refreshPorts();
+            service.selectPort({node: 'mic', profile: '', card: 'alsa_card.x', port: 'internal'}, true);
+            service.select(other, false);
+            result = {sent, queued, preferred, error: service.portError,
+                      waiting: service.portQueue.map(command => command.join(' '))};
+        """), {"sent": ["default-port", "output", "analog", "speaker", "alsa_card.x"],
+               "queued": [["select", "output", "other"]], "preferred": "other", "error": "",
+               "waiting": ["port input mic internal alsa_card.x", "select output other"]})
+
+    def test_a_chosen_device_that_a_profile_switch_removes_is_announced(self):
+        self.assertEqual(self.scenario("""
+            const node = (name, isSink) => ({name, isSink, isStream: false,
+                type: isSink ? nodeTypes.AudioSink : nodeTypes.AudioSource});
+            const chosen = node('chosen', true), other = node('other', true), mic = node('mic', false);
+            const hdmi = {node: '', profile: 'output:hdmi', card: 'alsa_card.x', port: 'hdmi'};
+            const run = (choice, input, gone) => {
+                pipewire.nodes.values = [chosen, other, mic];
+                service.selectPort(hdmi, false);
+                service.select(choice, input);
+                const early = service.portError;
+                // The switch removes the node before the helper ends.
+                pipewire.nodes.values = [chosen, other, mic].filter(item => item !== gone);
+                service.portReader.running = false;
+                service.nextPorts();
+                service.timedOut();
+                return [early, service.portError];
+            };
+            const same = run(chosen, false, chosen);
+            // Any later request takes the warning away, a plain device click included.
+            service.select(other, false);
+            const cleared = service.portError;
+            const opposite = run(mic, true, mic);
+            service.refreshPorts();
+            const refreshed = service.portError;
+            service.portReader.running = false;
+            const kept = run(chosen, false, mic);
+            // The choice is checked after every switch, those asked later included.
+            pipewire.nodes.values = [chosen, other, mic];
+            service.selectPort(hdmi, false);
+            service.select(mic, true);
+            service.selectPort(hdmi, false);
+            const order = service.portQueue.map(command => command[0]);
+            result = {same, cleared, opposite, refreshed, kept, order};
+        """), {
+            "same": ["", "audio.device_gone"], "cleared": "", "opposite": ["", "audio.device_gone"],
+            "refreshed": "", "kept": ["", ""], "order": ["profile", "select"]})
+
+    def test_a_port_whose_node_qml_does_not_know_yet_asks_the_helper_for_the_default(self):
+        self.assertEqual(self.scenario("""
+            const sink = name => ({name, type: nodeTypes.AudioSink, isSink: true, isStream: false});
+            const late = sink('late'), other = sink('other');
+            pipewire.nodes.values = [other];
+            service.selectPort({node: 'late', profile: '', card: '', port: 'speaker'}, false);
+            const unknown = service.portReader.arguments;
+            // The helper sets the default itself, so a later device choice is applied after it.
+            service.select(other, false);
+            const queued = service.portQueue.map(command => command.join(' '));
+            pipewire.preferredDefaultAudioSink = late;
+            service.portReader.running = false;
+            service.nextPorts();
+            const after = pipewire.preferredDefaultAudioSink.name;
+            pipewire.nodes.values = [late, other];
+            service.selectPort({node: 'late', profile: '', card: '', port: 'speaker'}, false);
+            result = {unknown, queued, after, known: service.portReader.arguments};
+        """), {"unknown": ["default-port", "output", "late", "speaker"], "queued": ["select output other"],
+               "after": "other", "known": ["port", "output", "late", "speaker"]})
+
+    def test_a_chosen_device_that_returns_late_is_applied_without_a_warning(self):
+        self.assertEqual(self.scenario("""
+            const node = (name, isSink) => ({name, isSink, isStream: false,
+                type: isSink ? nodeTypes.AudioSink : nodeTypes.AudioSource});
+            const other = node('other', true), mic = node('mic', false);
+            pipewire.nodes.values = [other, mic];
+            service.selectPort({node: '', profile: 'output:hdmi', card: 'alsa_card.x', port: 'hdmi'}, false);
+            service.select(mic, true);
+            // The helper has ended, but PipeWire has not announced the new source here yet.
+            pipewire.nodes.values = [other];
+            pipewire.preferredDefaultAudioSource = null;
+            service.portReader.running = false;
+            service.nextPorts();
+            const early = [service.portError, service.awaitTimer.running];
+            service.nodesChanged();
+            const still = service.portError;
+            pipewire.nodes.values = [other, mic];
+            service.nodesChanged();
+            const applied = pipewire.preferredDefaultAudioSource?.name ?? null;
+            const running = service.awaitTimer.running;
+            service.timedOut();
+            result = {early, still, applied, running, error: service.portError};
+        """), {"early": ["", True], "still": "", "applied": "mic", "running": False, "error": ""})
+
+    def test_an_awaited_device_is_not_given_up_during_a_switch_and_a_new_click_replaces_it(self):
+        self.assertEqual(self.scenario("""
+            const node = (name, isSink) => ({name, isSink, isStream: false,
+                type: isSink ? nodeTypes.AudioSink : nodeTypes.AudioSource});
+            const other = node('other', true), mic = node('mic', false), webcam = node('webcam', false);
+            const hdmi = {node: '', profile: 'output:hdmi', card: 'alsa_card.x', port: 'hdmi'};
+            const lose = () => {
+                pipewire.nodes.values = [other, mic, webcam];
+                service.selectPort(hdmi, false);
+                service.select(mic, true);
+                pipewire.nodes.values = [other, webcam];
+                service.portReader.running = false;
+                service.nextPorts();
+            };
+            lose();
+            service.selectPort(hdmi, false);
+            service.timedOut();
+            const switching = [service.portError, service.awaitTimer.running];
+            service.portReader.running = false;
+            service.timedOut();
+            const given = service.portError;
+            // A device or a port of its direction, clicked later, ends the wait.
+            lose();
+            service.select(webcam, true);
+            pipewire.nodes.values = [other, mic, webcam];
+            service.nodesChanged();
+            service.timedOut();
+            const device = [pipewire.preferredDefaultAudioSource.name, service.portError];
+            lose();
+            service.selectPort({node: 'webcam', profile: '', card: '', port: 'front'}, true);
+            pipewire.nodes.values = [other, mic, webcam];
+            service.nodesChanged();
+            service.timedOut();
+            result = {switching, given, device,
+                      port: [pipewire.preferredDefaultAudioSource.name, service.portError]};
+        """), {"switching": ["", True], "given": "audio.device_gone", "device": ["webcam", ""],
+               "port": ["webcam", ""]})
+
+    def test_each_device_list_applies_the_awaited_device_of_its_own_direction(self):
+        self.assertEqual(self.scenario("""
+            const node = (name, isSink) => ({name, isSink, isStream: false,
+                type: isSink ? nodeTypes.AudioSink : nodeTypes.AudioSource});
+            const speaker = node('speaker', true), mic = node('mic', false);
+            const run = (chosen, input, own, opposite) => {
+                pipewire.nodes.values = [speaker, mic];
+                service.selectPort({node: '', profile: 'output:hdmi', card: 'alsa_card.x', port: 'hdmi'}, false);
+                service.select(chosen, input);
+                pipewire.nodes.values = [speaker, mic].filter(item => item !== chosen);
+                pipewire.preferredDefaultAudioSink = pipewire.preferredDefaultAudioSource = null;
+                service.portReader.running = false;
+                service.nextPorts();
+                pipewire.nodes.values = [speaker, mic];
+                service[opposite]();
+                const other = service.awaitTimer.running;
+                service[own]();
+                const preferred = input ? pipewire.preferredDefaultAudioSource : pipewire.preferredDefaultAudioSink;
+                const applied = [preferred?.name ?? null, service.awaitTimer.running];
+                service.timedOut();
+                return [other, applied, service.portError];
+            };
+            result = {output: run(speaker, false, 'outputsChanged', 'inputsChanged'),
+                      input: run(mic, true, 'inputsChanged', 'outputsChanged')};
+        """), {"output": [True, ["speaker", False], ""], "input": [True, ["mic", False], ""]})
+
+    def test_when_only_one_of_two_awaited_devices_returns_the_other_is_announced(self):
+        self.assertEqual(self.scenario("""
+            const node = (name, isSink) => ({name, isSink, isStream: false,
+                type: isSink ? nodeTypes.AudioSink : nodeTypes.AudioSource});
+            const speaker = node('speaker', true), mic = node('mic', false);
+            const run = (back, changed) => {
+                pipewire.nodes.values = [speaker, mic];
+                service.selectPort({node: '', profile: 'output:hdmi', card: 'alsa_card.x', port: 'hdmi'}, false);
+                service.select(speaker, false);
+                service.select(mic, true);
+                pipewire.nodes.values = [];
+                service.portReader.running = false;
+                service.nextPorts();
+                pipewire.nodes.values = [back];
+                service[changed]();
+                const waiting = service.awaitTimer.running;
+                // A stopped timer never fires.
+                if (waiting)
+                    service.timedOut();
+                return [waiting, service.portError];
+            };
+            result = {output: run(speaker, 'outputsChanged'), input: run(mic, 'inputsChanged')};
+        """), {"output": [True, "audio.device_gone"], "input": [True, "audio.device_gone"]})
+
+    def test_a_partial_first_listing_is_shown_as_outdated(self):
+        self.assertEqual(self.scenario("""
+            const before = [service.otherPorts(false), service.otherPorts(true)];
+            service.portReader.arguments = ['list'];
+            service.portReader.text = JSON.stringify({ok: true, partial: true, inputs: [],
+                                                      outputs: [{profile: '', port: 'speaker'}]});
+            service.onExited(0);
+            result = {before, error: service.portError, listed: service.ports.outputs.map(entry => entry.port)};
+        """), {"before": [[], []], "error": "audio.ports_stale", "listed": ["speaker"]})
+
+    def test_the_helper_result_updates_ports_only_on_success_and_resumes_the_queue(self):
+        self.assertEqual(self.scenario("""
+            const answer = (code, text) => { service.portReader.text = text; service.onExited(code); };
+            const listing = name => JSON.stringify({outputs: [{port: name}], inputs: []});
+            const deferred = service.deferred;
+            pipewire.nodes.values = [{name: 'card', type: nodeTypes.AudioSink, isSink: true, isStream: false}];
+            service.refreshPorts();
+            service.selectPort({node: 'card', profile: '', port: 'speaker'}, false);
+            service.portReader.running = false;
+            answer(0, listing('kept'));
+            answer(1, listing('failed'));
+            answer(0, 'not json');
+            answer(0, 'null');
+            answer(0, '{"outputs": 1, "inputs": []}');
+            answer(0, '{"outputs": []}');
+            const ports = service.ports;
+            const idle = service.portReader.arguments;
+            deferred[0]();
+            result = {ports, idle, resumed: service.portReader.arguments, deferred: deferred.length,
+                      next: deferred.every(call => call === service.nextPorts)};
+        """), {"ports": {"outputs": [{"port": "kept"}], "inputs": []}, "idle": ["list"],
+               "resumed": ["port", "output", "card", "speaker"], "deferred": 6, "next": True})
+
+    def test_every_helper_failure_is_published_until_the_next_request(self):
+        self.assertEqual(self.scenario("""
+            const answer = (code, text) => {
+                service.refreshPorts();
+                const cleared = service.portError;
+                service.portReader.running = false;
+                service.portReader.text = text;
+                service.onExited(code);
+                return [cleared, service.portError];
+            };
+            const listing = ok => JSON.stringify({ok, outputs: [{port: 'x'}], inputs: []});
+            const good = answer(0, listing(true));
+            const refused = answer(0, listing(false));
+            const listed = service.ports.outputs.length;
+            result = {good, refused, listed, crashed: answer(1, listing(true)), garbled: answer(0, 'not json'),
+                      empty: answer(0, 'null'), shape: answer(0, '{"ok": true}'),
+                      recovered: answer(0, listing(true))};
+        """), {
+            "good": ["", ""], "refused": ["", "audio.ports_failed"], "listed": 1,
+            "crashed": ["", "audio.ports_failed"], "garbled": ["", "audio.ports_failed"],
+            "empty": ["", "audio.ports_failed"], "shape": ["", "audio.ports_failed"],
+            "recovered": ["", ""]})
+
+    def test_an_unread_listing_keeps_the_known_ports_and_says_so(self):
+        self.assertEqual(self.scenario("""
+            const end = (command, answer) => {
+                service.portReader.running = false;
+                service.portError = '';
+                service.portReader.arguments = command;
+                service.portReader.text = JSON.stringify(answer);
+                service.onExited(0);
+                return [service.ports.outputs.map(entry => entry.port), service.portError];
+            };
+            end(['list'], {ok: true, outputs: [{port: 'known'}], inputs: []});
+            const unread = ok => ({ok, listed: false, outputs: [], inputs: []});
+            const change = ['port', 'output', 'card', 'known'];
+            const changed = end(change, unread(true));
+            const failed = end(change, unread(false));
+            const listing = end(['list'], unread(false));
+            // The waiting request reads the listing again: nothing to say yet.
+            service.portQueue = [['port', 'input', 'mic', 'mic']];
+            const replaced = end(change, unread(true));
+            service.portQueue = [['select', 'input', 'mic']];
+            const choiceWaits = end(change, unread(true));
+            // A failure already announced is not softened by a later stale list.
+            service.portQueue = [];
+            service.portError = 'audio.ports_failed';
+            service.portReader.text = JSON.stringify(unread(true));
+            service.onExited(0);
+            result = {changed, failed, listing, replaced, choiceWaits, after: service.portError};
+        """), {"changed": [["known"], "audio.ports_stale"], "failed": [["known"], "audio.ports_failed"],
+               "listing": [["known"], "audio.ports_failed"], "replaced": [["known"], ""],
+               "choiceWaits": [["known"], "audio.ports_stale"], "after": "audio.ports_failed"})
+
+    def test_a_listing_without_cards_keeps_the_known_ports_of_other_profiles(self):
+        self.assertEqual(self.scenario("""
+            const entry = (node, profile, card, port) => ({node, profile, card, port});
+            const end = answer => {
+                service.portReader.running = false;
+                service.portError = '';
+                service.portReader.arguments = ['list'];
+                service.portReader.text = JSON.stringify(answer);
+                service.onExited(0);
+                const listed = key => service.ports[key].map(item => [item.node, item.card, item.port].join(' '));
+                return [listed('outputs'), listed('inputs'), service.portError];
+            };
+            end({ok: true,
+                 outputs: [entry('old', '', 'a', 'speaker'), entry('', 'p', 'a', 'hdmi'),
+                           entry('', 'p', 'b', 'hdmi'), entry('', 'p', 'a', 'other')],
+                 inputs: [entry('', 'p', 'a', 'mic')]});
+            const partial = end({ok: true, partial: true, inputs: [],
+                                 outputs: [entry('new', '', 'a', 'hdmi')]});
+            const whole = end({ok: true, outputs: [], inputs: []});
+            result = {partial, whole};
+        """), {"partial": [["new a hdmi", " b hdmi", " a other"], [" a mic"], "audio.ports_stale"],
+               "whole": [[], [], ""]})
+
+    def test_a_second_profile_port_of_the_same_card_is_sent_even_if_the_first_exposes_it(self):
+        self.assertEqual(self.scenario("""
+            const entry = (profile, port) => ({node: '', profile, card: 'alsa_card.x', port});
+            service.selectPort(entry('output:hdmi-stereo', 'hdmi-1'), false);
+            service.selectPort(entry('output:hdmi-stereo-extra1', 'hdmi-2'), false);
+            const first = service.portReader.arguments;
+            // The first switch leaves the second port on a device: the waiting request still runs.
+            service.portReader.running = false;
+            service.portReader.text = JSON.stringify({ok: true, inputs: [],
+                outputs: [{node: 'hdmi-sink', profile: '', card: '', port: 'hdmi-2'}]});
+            service.onExited(0);
+            service.deferred[0]();
+            result = {first, second: service.portReader.arguments, left: service.portQueue,
+                      error: service.portError};
+        """), {"first": ["profile", "output", "alsa_card.x", "hdmi-1"],
+               "second": ["profile", "output", "alsa_card.x", "hdmi-2"], "left": [], "error": ""})
+
+    def test_the_failure_of_a_replaced_request_is_not_announced(self):
+        self.assertEqual(self.scenario("""
+            const sink = {name: 'chosen', type: nodeTypes.AudioSink, isSink: true, isStream: false};
+            pipewire.nodes.values = [sink];
+            const entry = port => ({node: '', profile: 'p', card: 'alsa_card.x', port});
+            const end = ok => {
+                service.portReader.running = false;
+                service.portReader.text = JSON.stringify({ok, outputs: [], inputs: []});
+                service.onExited(ok ? 0 : 1);
+                const error = service.portError;
+                service.nextPorts();
+                return error;
+            };
+            // Replaced by a port of its direction, which then works.
+            service.selectPort(entry('hdmi-1'), false);
+            service.selectPort(entry('hdmi-2'), false);
+            const replaced = [end(false), end(true)];
+            // The waiting request reports its own failure.
+            service.selectPort(entry('hdmi-1'), false);
+            service.selectPort(entry('hdmi-2'), false);
+            const both = [end(false), end(false)];
+            // A device click replaces it as well.
+            service.selectPort(entry('hdmi-1'), false);
+            service.select(sink, false);
+            const device = end(false);
+            // A listing is replaced by the change that waits, which ends with its own.
+            service.refreshPorts();
+            service.selectPort(entry('hdmi-1'), false);
+            const listing = [end(false), end(true)];
+            // The other direction, or a listing, replaces nothing.
+            service.selectPort(entry('hdmi-1'), false);
+            service.selectPort(entry('mic'), true);
+            const opposite = [end(false), end(true)];
+            service.selectPort(entry('hdmi-1'), false);
+            service.refreshPorts();
+            const refresh = end(false);
+            result = {replaced, both, device, listing, opposite, refresh};
+        """), {"replaced": ["", ""], "both": ["", "audio.ports_failed"], "device": "", "listing": ["", ""],
+               "opposite": ["audio.ports_failed", "audio.ports_failed"], "refresh": "audio.ports_failed"})
+
+    def test_a_waiting_device_choice_does_not_stand_in_for_a_listing(self):
+        self.assertEqual(self.scenario("""
+            const sink = {name: 'sink', type: nodeTypes.AudioSink, isSink: true, isStream: false};
+            const mic = {name: 'mic', type: nodeTypes.AudioSource, isSink: false, isStream: false};
+            pipewire.nodes.values = [sink, mic];
+            // Only the reapplication of a device choice is left behind the running listing.
+            const onlyChoiceWaits = () => {
+                service.portReader.running = false;
+                service.portQueue = [];
+                service.refreshPorts();
+                service.selectPort({node: '', profile: 'p', card: 'alsa_card.x', port: 'hdmi'}, false);
+                service.select(mic, true);
+                service.select(sink, false);
+            };
+            const waiting = () => service.portQueue.map(command => command.join(' '));
+            onlyChoiceWaits();
+            const queued = waiting();
+            service.portReader.text = '';
+            service.onExited(1);
+            const failed = service.portError;
+            onlyChoiceWaits();
+            service.refreshPorts();
+            const listed = waiting();
+            result = {queued, failed, listed};
+        """), {"queued": ["select input mic"], "failed": "audio.ports_failed",
+               "listed": ["list", "select input mic"]})
 
     def test_stream_volume_allows_150_percent_while_devices_clamp_to_100(self):
         self.assertEqual(self.scenario("""
@@ -496,14 +1053,23 @@ ShellRoot {
         id: audio
         property bool available: true
         property bool hasDevices: false
+        property int portRefreshes: 0
+        property string portError: ""
+        // A new revision stands for a changed port listing: the entries differ, so every port row is
+        // rebuilt (a Repeater keeps its rows when the list it is given is equal).
+        property int portsRevision: 0
+        property var gonePorts: []
         property real streamMaxVolume: 1.5
         property var sink: hasDevices ? speaker : null
         property var source: hasDevices ? builtInMic : null
         readonly property bool sinkReady: !!(sink && sink.ready && sink.audio)
         readonly property bool sourceReady: !!(source && source.ready && source.audio)
-        readonly property var outputs: hasDevices ? [speaker, headphones] : []
-        readonly property var inputs: hasDevices ? [builtInMic, usbMic] : []
-        readonly property var streams: hasDevices ? [playerStream, callStream] : []
+        property var outputList: [speaker, headphones]
+        property var inputList: [builtInMic, usbMic]
+        property var streamList: [playerStream, callStream]
+        readonly property var outputs: hasDevices ? outputList : []
+        readonly property var inputs: hasDevices ? inputList : []
+        readonly property var streams: hasDevices ? streamList : []
         readonly property string icon: Icons.glyph(sinkReady ? "audio-high" : "audio-unavailable")
 
         function setVolume(node, value) {
@@ -524,12 +1090,37 @@ ShellRoot {
                 sink = node;
             root.record("select:" + (input ? "in" : "out") + ":" + node.name);
         }
+        function refreshPorts() { portRefreshes++; }
+        function portsFor(node, input) {
+            if (node !== (input ? builtInMic : speaker))
+                return [];
+            return present(input
+                ? [{port: "internal", label: "Interno", available: true, active: true},
+                   {port: "jack", label: "Jack", available: false, active: false}]
+                : [{port: "speaker", label: "Altavoz", available: true, active: true},
+                   {port: "headphones", label: "Auriculares", available: false, active: false}]);
+        }
+        function otherPorts(input) {
+            if (!hasDevices)
+                return [];
+            return present(input
+                ? [{port: "rear", label: "Trasero", available: false, profile: "input:x"}]
+                : [{port: "hdmi", label: "HDMI", detail: "Tarjeta", available: true, profile: "output:x"}]);
+        }
+        function present(entries) {
+            const revision = portsRevision;
+            return entries.filter(entry => !gonePorts.includes(entry.port))
+                .map(entry => Object.assign({revision: revision}, entry));
+        }
+        function selectPort(entry, input) { root.record("port:" + (input ? "in" : "out") + ":" + entry.port); }
         function nodeLabel(node) { return node.description || node.name; }
         function streamLabel(node) { return node.properties["application.name"] || node.name; }
         function streamIcon(node) { return node.properties["application.icon-name"] ? root.tinyPng : ""; }
     }
 
-    Item {
+    // A window, so that rows can take the keyboard focus.
+    Window {
+        visible: true
         width: 360
         height: 540
 
@@ -542,11 +1133,149 @@ ShellRoot {
 
         Loader {
             id: panelLoader
-            width: parent.width
-            height: parent.height
+            width: 360
+            height: 540
             Component.onCompleted: setSource(PANEL_URL, {settings: {}, screen: null, services: root.services})
         }
     }
+
+    property var focusedRow: null
+
+    function focusRow(row) {
+        row.forceActiveFocus(Qt.TabFocusReason);
+        // The mute buttons are plain items, without visualFocus: their highlight follows activeFocus.
+        require(row.activeFocus && row.visualFocus !== false, "la fila toma el foco de teclado: " + row.objectName);
+        focusedRow = row;
+    }
+
+    function requireRefocused(panel, name, index, message) {
+        const row = findAll(panel, name)[index];
+        require(row && row !== focusedRow && row.activeFocus && row.visualFocus !== false, message);
+    }
+
+    // Focus steps: each one runs a turn after the change made by the previous one.
+    property int step: 0
+    readonly property var focusSteps: [
+        panel => {
+            require(find(panel, "audioError").visible === false, "sin aviso de fallo");
+            focusRow(findAll(panel, "outputPort")[1]);
+            audio.portsRevision++;
+        },
+        panel => {
+            requireRefocused(panel, "outputPort", 1, "el puerto conserva el foco al asignar la lista otra vez");
+            focusRow(findAll(panel, "outputPort")[1]);
+            audio.gonePorts = ["headphones"];
+        },
+        panel => {
+            require(findAll(panel, "outputPort")[0].activeFocus, "el puerto perdido pasa el foco al primero");
+            focusRow(findAll(panel, "outputPort")[0]);
+            audio.gonePorts = ["headphones", "speaker"];
+        },
+        panel => {
+            require(panel.activeFocus, "sin puertos el foco queda en el panel");
+            audio.gonePorts = [];
+        },
+        panel => {
+            const mute = find(panel, "outputMute");
+            mute.forceActiveFocus(Qt.TabFocusReason);
+            audio.portsRevision++;
+        },
+        panel => {
+            require(find(panel, "outputMute").activeFocus, "una actualización no mueve el foco de otro control");
+            focusRow(find(panel, "outputOther"));
+            audio.portsRevision++;
+        },
+        panel => {
+            requireRefocused(panel, "outputOther", 0, "otra salida conserva el foco");
+            panelLoader.height = 160;
+            focusRow(find(panel, "inputOther"));
+            require(focusedRow.mapToItem(panel, 0, 0).y > panel.height, "la fila empieza fuera de la vista");
+            audio.portsRevision++;
+        },
+        panel => {
+            requireRefocused(panel, "inputOther", 0, "otra entrada conserva el foco");
+            // The old row is destroyed by now, which leaves focusedRow null: measure the new one.
+            const row = find(panel, "inputOther");
+            const top = row.mapToItem(panel, 0, 0).y;
+            require(top >= 0 && top + row.height <= panel.height, "la fila queda a la vista: " + top);
+            audio.gonePorts = ["rear"];
+        },
+        panel => {
+            require(panel.activeFocus, "sin otras entradas el foco queda en el panel");
+            audio.portError = "audio.ports_failed";
+        },
+        panel => {
+            const error = find(panel, "audioError");
+            require(error.visible && error.textFormat === Text.PlainText
+                && error.text === "The audio ports could not be read or changed", "aviso de fallo visible");
+            audio.portError = "audio.device_gone";
+        },
+        panel => {
+            require(find(panel, "audioError").text === "The chosen device is no longer available",
+                "aviso de dispositivo perdido");
+            audio.portError = "";
+            audio.gonePorts = [];
+            panelLoader.height = 540;
+        },
+        // A device row keeps the focus when the list of devices changes.
+        panel => {
+            focusRow(findAll(panel, "outputDevice")[1]);
+            audio.outputList = [headphones];
+        },
+        panel => {
+            requireRefocused(panel, "outputDevice", 0, "la salida conserva el foco al cambiar la lista");
+            audio.outputList = [speaker, headphones];
+        },
+        // So does a port row inside a device.
+        panel => {
+            focusRow(findAll(panel, "outputPort")[1]);
+            audio.outputList = [headphones, speaker];
+        },
+        panel => {
+            requireRefocused(panel, "outputPort", 1, "el puerto conserva el foco al cambiar los dispositivos");
+            focusRow(findAll(panel, "inputPort")[1]);
+            audio.inputList = [usbMic, builtInMic];
+        },
+        panel => {
+            requireRefocused(panel, "inputPort", 1, "el puerto de entrada conserva el foco");
+            // The device of the focused port goes away: the first row of the list takes the focus.
+            audio.inputList = [usbMic];
+        },
+        panel => {
+            require(findAll(panel, "inputDevice")[0].activeFocus, "sin su dispositivo el foco va a la primera fila");
+            audio.inputList = [];
+        },
+        panel => {
+            require(panel.activeFocus, "sin dispositivos el foco queda en el panel");
+            audio.inputList = [builtInMic, usbMic];
+        },
+        panel => {
+            focusRow(findAll(panel, "outputDevice")[0]);
+            audio.outputList = [speaker];
+        },
+        panel => {
+            require(findAll(panel, "outputDevice")[0].activeFocus, "salida perdida: foco en la primera");
+            focusRow(findAll(panel, "streamMute")[1]);
+            audio.streamList = [callStream];
+        },
+        // Stream rows are rebuilt too, and each has two controls.
+        panel => {
+            requireRefocused(panel, "streamMute", 0, "la fuente conserva el foco al cambiar la lista");
+            focusRow(findAll(panel, "streamVolume")[0]);
+            audio.streamList = [playerStream, callStream];
+        },
+        panel => {
+            requireRefocused(panel, "streamVolume", 1, "el volumen de la fuente conserva el foco");
+            audio.streamList = [playerStream];
+        },
+        panel => {
+            require(findAll(panel, "streamMute")[0].activeFocus, "fuente perdida: foco en la primera");
+            audio.streamList = [];
+        },
+        panel => {
+            require(panel.activeFocus, "sin fuentes el foco queda en el panel");
+        }
+    ]
 
     Timer {
         interval: 25
@@ -579,6 +1308,7 @@ ShellRoot {
             require(find(panel, "outputHeader").label === "Salida", "sección Salida");
             require(find(panel, "inputHeader").label === "Entrada", "sección Entrada");
             require(find(panel, "streamsHeader").label === "Fuentes", "sección Fuentes");
+            require(audio.portRefreshes === 1, "los puertos se leen una vez al abrir");
             require(find(panel, "outputEmpty").visible && find(panel, "inputEmpty").visible
                 && find(panel, "streamsEmpty").visible, "estados vacíos iniciales");
             audio.hasDevices = true;
@@ -630,6 +1360,21 @@ ShellRoot {
                 "porcentaje amplificado de 150 %");
             findAll(panel, "streamMute")[0].clicked();
 
+            const outPorts = findAll(panel, "outputPort");
+            require(outPorts.length === 2 && outPorts[0].highlighted && !outPorts[1].highlighted,
+                "puertos de salida");
+            require(outPorts[1].text === "Auriculares (no conectado)", "puerto sin conectar");
+            outPorts[1].clicked();
+            const inPorts = findAll(panel, "inputPort");
+            require(inPorts.length === 2 && inPorts[0].highlighted && inPorts[1].text === "Jack (no conectado)",
+                "puertos de entrada");
+            inPorts[1].clicked();
+            require(find(panel, "outputOthers").visible && find(panel, "inputOthers").visible, "otros puertos");
+            require(find(panel, "outputOther").text === "HDMI · Tarjeta", "otra salida");
+            require(find(panel, "inputOther").text === "Trasero (no conectado)", "otra entrada");
+            find(panel, "outputOther").clicked();
+            find(panel, "inputOther").clicked();
+
             I18n.language = "en";
             phase++;
         } else if (phase === 2 && panel && I18n.selectedLanguage === "en"
@@ -646,8 +1391,20 @@ ShellRoot {
                 "mute:usb_mic:true",
                 "vol:player:150",
                 "mute:player:true",
+                "port:out:headphones",
+                "port:in:jack",
+                "port:out:hdmi",
+                "port:in:rear",
             ]), "llamadas registradas: " + calls);
-
+            require(find(panel, "outputPort").text === "Altavoz"
+                && findAll(panel, "outputPort")[1].text === "Auriculares (not connected)", "puertos en inglés");
+            require(audio.portRefreshes === 1, "ningún sondeo posterior");
+            phase++;
+        } else if (phase === 3 && panel) {
+            if (step < focusSteps.length) {
+                focusSteps[step++](panel);
+                return;
+            }
             console.log("AUDIO_PANEL_PASSED");
             Qt.exit(0);
         }

@@ -92,7 +92,7 @@ class InstallerPackagesTests(unittest.TestCase):
         # Present by default, so these tests only see the prompts they are about; the optional feature
         # groups that offer them are covered in test_install.
         for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "curl", "ping", "wg", "firewall-cmd", "lspci", "fwupdmgr",
-                     "powerprofilesctl", "brightnessctl", "pipewire", "wpctl", "pkexec", "udevadm", "swaylock",
+                     "powerprofilesctl", "brightnessctl", "pipewire", "wpctl", "pactl", "pkexec", "udevadm", "swaylock",
                      "swayidle", "pgrep", "grim", "slurp", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
                      "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open", "podman"):
             self.stub(name)
@@ -876,7 +876,7 @@ class InstallerPackagesTests(unittest.TestCase):
         self.stub("rpm", 'if [[ $1 == -E ]]; then echo 45; '
                   'else [[ $3 != papirus-icon-theme && $3 != tuned-ppd ]]; fi\n')
         for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "ping", "wg", "firewall-cmd", "lspci", "fwupdmgr",
-                     "powerprofilesctl", "brightnessctl", "wpctl", "pkexec", "udevadm", "swaylock", "swayidle",
+                     "powerprofilesctl", "brightnessctl", "wpctl", "pactl", "pkexec", "udevadm", "swaylock", "swayidle",
                      "pgrep", "grim", "slurp", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
                      "update-desktop-database", "lsblk", "findmnt", "mount", "udisksctl", "xdg-open", "podman"):
             (self.bin / name).unlink()
@@ -894,7 +894,7 @@ class InstallerPackagesTests(unittest.TestCase):
             "Nerd Font + Noto Sans Symbols 2", "Chromium", "flatpak", "btop", "bluez", "wlsunset/gammastep",
             "fastfetch", "fzf", "fuzzel", "Thunar", "Mousepad", "imv", "mpv", "qrencode + wl-clipboard",
             "NetworkManager + iputils", "WireGuard", "firewalld", "pciutils", "fwupd", "power-profiles-daemon",
-            "Podman", "brightnessctl", "WirePlumber", "polkit + udev", "swaylock + swayidle + procps-ng",
+            "Podman", "brightnessctl", "WirePlumber + pactl", "polkit + udev", "swaylock + swayidle + procps-ng",
             "grim + slurp", "util-linux + util-linux + util-linux + udisks2 + xdg-utils", "libnotify",
             "xdg-mime + gio (GLib) + gsettings (GLib) + desktop-file-utils",
         ])
@@ -940,6 +940,30 @@ class InstallerPackagesTests(unittest.TestCase):
                 result = self.install("--dry-run")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual("power-profiles-daemon" in result.stderr, offered, result.stderr)
+
+    def test_the_pactl_package_has_its_name_in_each_distribution(self):
+        (self.bin / "pactl").unlink()
+        (self.bin / "python3").unlink()
+        # The installer asks the maintenance module which system this is: the stub answers for it.
+        self.stub("python3", "if [[ $3 == is-arch || $3 == installer-arch ]]; then [[ $SYSTEM == arch ]]; exit; fi\n"
+                             f'exec {shlex.quote(sys.executable)} "$@"\n')
+        for system, manager, package, other in (
+                ("fedora", "/usr/bin/dnf", "pulseaudio-utils", "libpulse"),
+                ("arch", "/usr/bin/pacman", "libpulse", "pulseaudio-utils")):
+            with self.subTest(system=system):
+                if system == "arch":
+                    (self.bin / "dnf").unlink()
+                    (self.bin / "rpm").unlink()
+                    self.stub("pacman")
+                self.env["SYSTEM"] = system
+                result = self.install("--dry-run")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                commands = [shlex.split(line) for line in result.stderr.splitlines()
+                            if line.startswith(str(self.bin / "sudo"))]
+                self.assertEqual({command[1] for command in commands}, {manager}, result.stderr)
+                targets = [argument for command in commands for argument in command]
+                self.assertIn(package, targets)
+                self.assertNotIn(other, targets)
                 self.assertFalse(self.log.exists())
 
     def test_dnf_uses_the_first_regular_fedora_key_for_both_repositories(self):
