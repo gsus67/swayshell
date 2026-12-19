@@ -589,6 +589,7 @@
   "vpn.invalid_file": "Enter an absolute path to a regular .conf file smaller than 64 KiB, without symbolic links. Its name must start with a valid interface name.",
   "vpn.import_failed": "NetworkManager could not import the file.",
   "vpn.action_failed": "Could not change the WireGuard tunnel.",
+  "vpn.remember_failed": "Could not save your choice: at startup the tunnel may not stay as you left it.",
   "module.power.name": "Power",
   "module.quicksettings.name": "Quick settings",
   "module.startmenu.name": "Start menu",
