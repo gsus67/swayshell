@@ -42,9 +42,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   descargador, repositorios activados con `--set-enabled`, `pip`/`gem`/`go`/`snap`/`brew`
   `install`, los comandos de SwayFX y cualquier otro sistema nombrado como
   referencia.
-- **Servicio SSH solo de Fedora y Arch.** El menú de mantenimiento usa
-  `sshd.socket` en Fedora y `sshd.service` en Arch, sin ramas de Debian/Ubuntu;
-  el cortafuegos acepta `ufw` solo en Arch.
+- **Servicio SSH solo de Fedora y Arch.** El menú de mantenimiento activa y
+  desactiva `sshd.service` en Fedora y en Arch, sin ramas de Debian/Ubuntu. Si
+  `sshd.socket` está activo, el servidor cuenta como activo y el aviso no toma
+  el puerto de `sshd_config`. El cortafuegos acepta `ufw` solo en Arch.
 - **Reglas del proyecto en el repositorio.** `AGENTS.md` fija las reglas
   obligatorias (solo Sway y repositorios oficiales de Fedora, sin sondeos al
   arrancar, sin telemetría, sin merge con CI en rojo ni sin revisión
@@ -128,8 +129,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
      IPC a las ventanas del shell y su sonda; swayshell solo soporta Sway
      oficial. El servicio queda sin `I3IpcListener`, sin `swaymsg` y sin
      reaplicado a las ventanas abiertas, y se borra
-     `tests/unit/test_window_blur.py`. El ajuste de transparencia del panel
-     (`Theme.panelBlur`) es un efecto propio de QML y se mantiene.
+     `tests/unit/test_window_blur.py`. También se elimina la propiedad
+     `Theme.panelBlur`.
   2. **Ayuda y errores de `argparse`**: el nombre del tipo entero sale del
      catálogo (`cli.type_integer`: «entero» / «integer»), así que `move --index
      abc` ya no mezcla idiomas. La ayuda de `set screen-off` menciona `nunca` y

@@ -294,15 +294,13 @@ class MaintenanceTests(unittest.TestCase):
                 self.assertIs(ssh_socket_present(output), False)
         toggle = self.helper["ssh_toggle_command"]
         sudo = ["/usr/bin/sudo", "--", "/usr/bin/systemctl"]
-        for system, enable, socket, expected in (
-            ("fedora", True, False, [*sudo, "enable", "--now", "sshd.service"]),
-            ("arch", True, False, [*sudo, "enable", "--now", "sshd.service"]),
-            ("fedora", False, False, [*sudo, "disable", "--now", "sshd.service"]),
-            ("fedora", True, True, [*sudo, "enable", "--now", "sshd.socket"]),
-            ("fedora", False, True, [*sudo, "disable", "--now", "sshd.service", "sshd.socket"]),
+        for system, enable, expected in (
+            ("fedora", True, [*sudo, "enable", "--now", "sshd.service"]),
+            ("arch", True, [*sudo, "enable", "--now", "sshd.service"]),
+            ("fedora", False, [*sudo, "disable", "--now", "sshd.service"]),
         ):
-            with self.subTest(system=system, enable=enable, socket=socket):
-                self.assertEqual(toggle(system, enable, socket), expected)
+            with self.subTest(system=system, enable=enable):
+                self.assertEqual(toggle(system, enable), expected)
         self.assertEqual(self.helper["ssh_package"](""), "openssh-server")
         self.assertEqual(self.helper["ssh_package"]("arch"), "openssh")
         self.assertEqual(self.helper["ssh_package"]("fedora"), "openssh-server")
@@ -330,12 +328,15 @@ class MaintenanceTests(unittest.TestCase):
         listening = ("/usr/bin/systemctl", "is-active", "sshd.socket")
         for outputs, expected in (
             ({socket: (0, "enabled\n"), listening: (0, "active\n"), service: (3, "inactive\n")}, (True, True)),
-            ({socket: (0, "enabled\n"), listening: (3, "inactive\n"), service: (3, "failed\n")}, (True, False)),
-            ({socket: (1, "disabled\n"), listening: (3, "inactive\n"), service: (3, "inactive\n")}, (True, False)),
+            ({socket: (0, "enabled\n"), listening: (3, "inactive\n"), service: (3, "failed\n")}, (False, False)),
+            ({socket: (1, "disabled\n"), listening: (3, "inactive\n"), service: (3, "inactive\n")}, (False, False)),
             ({socket: (1, ""), listening: (0, "active\n"), service: (0, "active\n")}, (False, True)),
             ({socket: (4, "not-found\n"), service: (3, "inactive\n")}, (False, False)),
             ({socket: (1, ""), service: (1, "")}, (False, None)),
-            ({socket: (0, "enabled\n"), listening: (1, ""), service: (1, "")}, (True, None)),
+            ({socket: (0, "enabled\n"), listening: (1, ""), service: (1, "")}, (False, None)),
+            ({socket: (0, "enabled\n"), listening: (0, "active\n"), service: (1, "")}, (True, True)),
+            # A stopped socket says nothing about an unreadable service.
+            ({socket: (1, "disabled\n"), listening: (3, "inactive\n"), service: (1, "")}, (False, None)),
         ):
             with self.subTest(outputs=outputs):
                 with patch.dict(status.__globals__, {"subprocess": FakeRun(outputs).module()}):
@@ -351,7 +352,7 @@ class MaintenanceTests(unittest.TestCase):
             ("/usr/bin/systemctl", "is-active", "sshd.service"): (3, "inactive\n"),
         })
         with patch.dict(status.__globals__, {"subprocess": process.module()}):
-            self.assertEqual(status("fedora"), (True, False))
+            self.assertEqual(status("fedora"), (False, False))
         self.assertEqual([args for args, _kwargs in process.calls if args[1] == "is-active"],
                          [("/usr/bin/systemctl", "is-active", "sshd.service"),
                           ("/usr/bin/systemctl", "is-active", "sshd.socket")])
@@ -407,6 +408,20 @@ class MaintenanceTests(unittest.TestCase):
             self.assertEqual(action(""), 0)
         confirm.assert_not_called()
         self.assertIn("startmenu.ssh_warning 2222", out.getvalue())
+        # An active socket fixes the port by itself: sshd_config is not read for the notice.
+        confirm, ports = Mock(), Mock(return_value=("2222",))
+        process = FakeRun({socket: (1, "disabled\n"), listening: (0, "active\n"),
+                           service: (3, "inactive\n")})
+        with patch.dict(globals_, {"available": lambda _path: False, "ssh_system": lambda: "fedora",
+                                   "package_context": lambda _installing: ("pkg", ()),
+                                   "execute_packages": Mock(return_value=0),
+                                   "subprocess": process.module(), "ssh_ports": ports,
+                                   "confirm_command": confirm, "t": translate}), \
+                patch("sys.stdout", io.StringIO()) as out:
+            self.assertEqual(action(""), 0)
+        confirm.assert_not_called()
+        ports.assert_not_called()
+        self.assertEqual(out.getvalue().strip(), "startmenu.ssh_warning_unknown")
         # An unreadable configuration drops the port claim from the notice.
         confirm, process = Mock(return_value=0), FakeRun({service: (3, "inactive\n")})
         with patch.dict(globals_, {"available": lambda _path: True, "ssh_system": lambda: "fedora",
@@ -421,9 +436,9 @@ class MaintenanceTests(unittest.TestCase):
             ({service: (0, "active\n")}, [*sudo, "disable", "--now", "sshd.service"],
              "startmenu.ssh_disable", ""),
             ({socket: (0, "enabled\n"), listening: (0, "active\n"), service: (3, "inactive\n")},
-             [*sudo, "disable", "--now", "sshd.service", "sshd.socket"], "startmenu.ssh_disable", ""),
-            ({socket: (0, "enabled\n"), listening: (3, "inactive\n"), service: (3, "failed\n")},
-             [*sudo, "enable", "--now", "sshd.socket"], "startmenu.ssh_enable", "startmenu.ssh_warning"),
+             [*sudo, "disable", "--now", "sshd.service"], "startmenu.ssh_disable", ""),
+            ({socket: (1, "disabled\n"), listening: (3, "inactive\n"), service: (3, "failed\n")},
+             [*sudo, "enable", "--now", "sshd.service"], "startmenu.ssh_enable", "startmenu.ssh_warning"),
         ):
             confirm, process = Mock(return_value=0), FakeRun(outputs)
             with self.subTest(outputs=outputs), patch.dict(globals_, {

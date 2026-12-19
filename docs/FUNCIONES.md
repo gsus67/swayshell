@@ -46,8 +46,9 @@ aplicaciones, y Compatibilidad abre archivos `.exe` y `.msi` con Wine.
 permite desactivar módulos integrados y archivar módulos de usuario.
 **Sistema → Aplicaciones predeterminadas** ofrece Mousepad, imv y mpv.
 El instalador también los ofrece como paquetes opcionales.
-En **Instalar → Desarrollo → mise** puedes revisar y confirmar el instalador
-oficial en la terminal flotante. El ejecutable se guarda en `~/.local/bin/mise`.
+En **Instalar → Desarrollo → mise** puedes revisar y confirmar la instalación
+en la terminal flotante. Se instala como paquete del sistema: en Arch desde el
+repositorio Extra y en Fedora desde el COPR `jdxcode/mise` con `dnf`.
 **Actualizar → Herramientas (mise)** muestra las versiones instaladas y las
 actualizaciones disponibles antes de pedir confirmación.
 [Guía del menú de inicio](STARTMENU.md).

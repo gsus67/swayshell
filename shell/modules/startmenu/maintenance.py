@@ -502,13 +502,18 @@ def ssh_socket_present(output):
 
 
 def ssh_server_status(system):
-    """Return (socket, active) for the server; active is None when no probe knows the state."""
+    """Return (listening, active): whether sshd.socket is active and whether the server is.
+
+    The socket is only observed: an active one counts as an active server. Otherwise the
+    service decides, and active is None when its state is unknown.
+    """
     # is-active exits 3 for an inactive unit and 4 when it is not loaded; is-enabled exits
     # 1 for a disabled unit. Their stdout is the state, so accept those codes too.
-    socket = ssh_socket_present(probe(SYSTEMCTL, "is-enabled", SSH_SOCKET, accepted_exit_codes=(0, 1)))
-    units = (ssh_unit(system), SSH_SOCKET) if socket else (ssh_unit(system),)
+    present = ssh_socket_present(probe(SYSTEMCTL, "is-enabled", SSH_SOCKET, accepted_exit_codes=(0, 1)))
+    units = (ssh_unit(system), SSH_SOCKET) if present else (ssh_unit(system),)
     states = [ssh_state(probe(SYSTEMCTL, "is-active", unit, accepted_exit_codes=(0, 3, 4))) for unit in units]
-    return socket, True if True in states else (False if False in states else None)
+    listening = present and states[-1] is True
+    return listening, True if listening else states[0]
 
 
 def ssh_ports(config=SSH_CONFIG):
@@ -551,11 +556,9 @@ def ssh_ports(config=SSH_CONFIG):
     return tuple(ports) if ports else ("22",)
 
 
-def ssh_toggle_command(system, enable, socket=False):
-    """One argv: enable the unit that serves the port, or disable it and its socket."""
-    unit = ssh_unit(system)
-    targets = [SSH_SOCKET] if enable and socket else [unit, SSH_SOCKET] if socket else [unit]
-    return [SUDO, "--", SYSTEMCTL, "enable" if enable else "disable", "--now", *targets]
+def ssh_toggle_command(system, enable):
+    """One argv: enable or disable the server's service; the socket is never touched."""
+    return [SUDO, "--", SYSTEMCTL, "enable" if enable else "disable", "--now", ssh_unit(system)]
 
 
 def manager():
@@ -2809,22 +2812,23 @@ def execute_ssh_server(value):
         if status != 0:
             # None is a declined installation: stop instead of toggling an absent server.
             return status
-    socket, active = ssh_server_status(system)
+    listening, active = ssh_server_status(system)
     if active is None:
         # A failed or timed out probe never becomes "Activar": read the state again before deciding.
-        socket, active = ssh_server_status(system)
+        listening, active = ssh_server_status(system)
         if active is None:
             print(t("startmenu.maintenance_unavailable"))
             return 1
     enable = not active
-    ports = ssh_ports()
+    # An active socket sets its own ListenStream: the port in sshd_config would not apply.
+    ports = None if listening else ssh_ports()
     warning = "startmenu.ssh_warning" if ports else "startmenu.ssh_warning_unknown"
     warning_args = {"port": ", ".join(ports)} if ports else {}
     if not installed and not enable:
         # The package already started the server: only report the port it listens on.
         print(t(warning, **warning_args))
         return 0
-    args = ssh_toggle_command(system, enable, socket)
+    args = ssh_toggle_command(system, enable)
 
     def recheck():
         # Refuse when the server reached the requested state while the prompt waited.
