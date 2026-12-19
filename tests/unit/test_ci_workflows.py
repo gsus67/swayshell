@@ -74,6 +74,15 @@ class CiPolicyTest(unittest.TestCase):
             self.assertNotIn(forbidden, text.lower())
         self.assertLess(text.index("dnf install"), text.index("python3 -m unittest"))
 
+    def test_unit_runs_without_root(self):
+        # El instalador y las operaciones del proyecto rechazan root.
+        text = (WORKFLOWS / "unit.yml").read_text(encoding="utf-8")
+        commands = [line.strip() for line in text.replace("\\\n", " ").splitlines()]
+        runs = [line for line in commands if "python3 -m unittest" in line]
+        self.assertEqual(len(runs), 1)
+        self.assertRegex(runs[0], r"^runuser -u runner-test -- env .*\bHOME=/home/runner-test +python3 -m unittest$")
+        self.assertLess(text.index("useradd -m runner-test"), text.index("runuser -u runner-test"))
+
     def test_pull_request_types_react_to_labels(self):
         for name in list(FAST) + list(SLOW):
             text = (WORKFLOWS / name).read_text(encoding="utf-8")

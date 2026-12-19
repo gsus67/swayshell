@@ -1,8 +1,9 @@
 # Historial de cambios
 
-Resumen de las etiquetas locales v0.1.8–v0.1.14 y v0.1.80 y del código
-correspondiente. v0.1.80 reúne los cambios posteriores a v0.1.14; las etiquetas
-intermedias no tienen sección propia.
+Resumen de las etiquetas locales y del código correspondiente: las secciones
+v0.1.8–v0.1.14, v0.1.80 y v0.1.119. v0.1.80 reúne los cambios posteriores a
+v0.1.14 y v0.1.119 los posteriores a v0.1.80; las etiquetas intermedias no tienen
+sección propia.
 Las mejoras reducen riesgos concretos; sus límites se describen en el
 [modelo de amenazas](docs/MODELO-AMENAZAS.md).
 
@@ -29,11 +30,21 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Ajustes rápidos sin valores indefinidos.** `QuickSettings.qml` evita asignar
   `undefined` a propiedades `bool` y al destino de `Connections` cuando falta un
   servicio, sin cambiar el comportamiento.
-- **Una sola detección de Arch.** El instalador y el panel «Acerca de» usan
-  `distribution()` de `shell/modules/startmenu/maintenance.py` (subcomando
-  `is-arch` en el instalador). Se quita el gancho `SWAYSHELL_OS_RELEASE`, y un
+- **Una sola detección de Arch.** El instalador usa `distribution()` de
+  `shell/modules/startmenu/maintenance.py` (subcomando `is-arch`) y el panel
+  «Acerca de» usa `lib/swayshell/distro.py` (`shell/modules/about/system_details.py`),
+  la misma lógica de `os-release`. Se quita el gancho `SWAYSHELL_OS_RELEASE`, y un
   `os-release` ilegible cuenta como sistema que no es Arch, sin errores.
-
+- **Detector de reglas más amplio.** `tests/unit/test_project_rules.py` une las
+  líneas tras `&&`, `||` y `|`, detecta descargas ejecutadas en líneas posteriores
+  (sin suma o firma de por medio), `| source /dev/stdin`, variables con una descarga
+  que se ejecutan, `git clone` ajeno seguido de su instalador, `.repo` escritos sin
+  descargador, repositorios activados con `--set-enabled`, `pip`/`gem`/`go`/`snap`/`brew`
+  `install`, los comandos de SwayFX y cualquier otro sistema nombrado como
+  referencia.
+- **Servicio SSH solo de Fedora y Arch.** El menú de mantenimiento usa
+  `sshd.socket` en Fedora y `sshd.service` en Arch, sin ramas de Debian/Ubuntu;
+  el cortafuegos acepta `ufw` solo en Arch.
 - **Reglas del proyecto en el repositorio.** `AGENTS.md` fija las reglas
   obligatorias (solo Sway y repositorios oficiales de Fedora, sin sondeos al
   arrancar, sin telemetría, sin merge con CI en rojo ni sin revisión

@@ -46,8 +46,8 @@ FWUPDMGR = "/usr/bin/fwupdmgr"
 SYSTEMCTL = "/usr/bin/systemctl"
 SSH_SERVER = "/usr/sbin/sshd"
 SSH_CONFIG = "/etc/ssh/sshd_config"
-SSH_SOCKET = "ssh.socket"
-SSH_UNITS = {"fedora": "sshd.service", "arch": "sshd.service", "debian": "ssh.service", "ubuntu": "ssh.service"}
+SSH_SOCKET = "sshd.socket"
+SSH_UNITS = {"fedora": "sshd.service", "arch": "sshd.service"}
 NOTIFY = "/usr/bin/notify-send"
 DNF = "/usr/bin/dnf"
 DNF5 = "/usr/bin/dnf5"
@@ -496,7 +496,7 @@ def ssh_state(output):
 
 
 def ssh_socket_present(output):
-    """ssh.socket exists when systemd reports a unit file state other than "not-found"."""
+    """sshd.socket exists when systemd reports a unit file state other than "not-found"."""
     state = output.strip()
     return bool(state) and state != "not-found"
 

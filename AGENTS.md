@@ -4,10 +4,18 @@ Reglas obligatorias para cualquier persona o agente que cambie este repositorio.
 
 1. **Solo componentes oficiales.** Únicamente Sway y los repositorios oficiales de
    Fedora. Prohibido SwayFX, forks, COPR o repositorios de terceros, descargas
-   externas y `curl | sh` (o equivalentes). Excepciones aprobadas por el usuario:
+   externas y `curl | sh` (o equivalentes). Las únicas excepciones aprobadas por
+   el usuario son estas (lista única; la prueba y el resto del texto remiten a ella):
    (a) COPR `jdxcode/mise` (mise no existe en Fedora oficial), solo por acción
    explícita del usuario con aviso; (b) umu-launcher, solo por instalación fácil
-   iniciada por el usuario, con SHA256 fijado, nunca automática.
+   iniciada por el usuario, con SHA256 fijado, nunca automática; (c) el test de
+   velocidad, solo al pulsarlo el usuario; (d) código futuro de Arch, solo
+   protegido por la detección de distribución (regla 8); (e) las instalaciones que
+   el usuario elige: el remoto Flatpak/Flathub de usuario, Flatpak y Steam
+   (`.flatpakref` construido con la constante `FLATHUB`), `npm install -g` de
+   Codex/OpenCode (con `--ignore-scripts` y `--prefix`), Proton-GE y la imagen de
+   la máquina virtual de Windows (`podman pull …@sha256:…`, fijada por digest en
+   `shell/modules/startmenu/windows_vm.py`).
 2. **Sin sondeos.** Ningún comando de prueba al arrancar para detectar
    capacidades: la configuración declara lo que hay, no se averigua ejecutando.
 3. **Sin telemetría ni conexiones externas.** Nunca desactivar SELinux,
@@ -55,15 +63,27 @@ activar repositorios y claves (`--repofrompath`, `setopt …enabled=1`, `rpm --i
 con una descarga, RPM Fusion, EPEL, Terra), `flatpak install` desde una URL o un
 fichero, `pip`/`pipx`/`uv`/`npm`/`pnpm`/`yarn`/`gem`/`cargo` con URL o globales, y
 descargas ejecutadas desde Python (`urlopen`/`urlretrieve` seguidos de `subprocess`,
-`os.system`…, en la misma línea o en las siguientes). Las únicas
-excepciones son: COPR `jdxcode/mise`, limitada a
+`os.system`…, en la misma línea o en las siguientes). Las líneas lógicas se unen
+también tras `&&`, `||` y `|` (no las filas de tablas ni `run: |`), y detecta además
+descargar a un fichero y ejecutarlo en una línea posterior sin comprobar antes una
+suma o una firma (el flujo verificado de `docs/INSTALACION.md` no es un hallazgo),
+`curl … | source /dev/stdin`, `x=$(curl …)` ejecutado después (`eval "$x"`,
+`sh -c "$x"`, `echo "$x" | sh`), `git clone` de un repositorio ajeno seguido de su
+instalador (el repositorio propio queda exento), un `.repo` escrito sin descargador
+(`tee`, `cp`, `write_text`), `config-manager --set-enabled`/`--enablerepo` con un
+repositorio que no sea oficial, `pip`/`pipx`/`gem`/`go`/`snap`/`brew install` sin
+URL y los comandos y claves de SwayFX (`blur enable`, `shadows enable`,
+`blur_passes`, `default_dim_inactive`…). Las excepciones son
+exactamente las de la lista de la regla 1; la prueba solo necesita eximir las que
+encajan en un patrón: COPR `jdxcode/mise`, limitada a
 `shell/modules/startmenu/maintenance.py` y a sus literales exactos con límites de
-token (`jdxcode/mise-evil`, `evil/jdxcode/mise` o `…:jdxcode:mise-evil` fallan), y
-el remoto Flathub de usuario de ese mismo archivo
+token (`jdxcode/mise-evil`, `evil/jdxcode/mise` o `…:jdxcode:mise-evil` fallan); el
+remoto Flathub de usuario de ese mismo archivo
 (`flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`;
-cualquier otro remoto, o el mismo en otro archivo, falla), y las instalaciones que
-elige el usuario en ese mismo archivo: `npm install -g` con `--ignore-scripts` y
-`--prefix`, y el `.flatpakref` de Steam construido con la constante `FLATHUB`.
+cualquier otro remoto, o el mismo en otro archivo, falla); `npm install -g` con
+`--ignore-scripts` y `--prefix`, y el `.flatpakref` de Steam construido con la
+constante `FLATHUB`, también solo en ese archivo. Cualquier otra fuente externa
+exige ampliar la lista de la regla 1 con la aprobación del usuario.
 
 Regla 9, en los mismos archivos. Detecta los nombres `macOS`, `Windows 10`,
 `Windows 11` (también en minúsculas) y `Win10`/`Win11`, `Mac dock`/`Mac menu bar`,
@@ -73,7 +93,11 @@ to», «inspired by», «modeled after», «copied from»…, con o sin artícul
 de `Windows`, `Mac`, `macOS`, `KDE`, `GNOME`, `Plasma`, `Cinnamon`, `Xfce` o
 `Hyprland`; también «lo mismo que», «parecido a», «a la», «resembles»…, versiones
 antiguas de Windows, `OS X`, la barra de tareas o el menú Inicio de Windows y «para
-quien llega de Windows». No es un hallazgo hablar de programas, de la máquina virtual o de
+quien llega de Windows». Cubre también cualquier otro sistema o escritorio como
+referencia (Apple, iOS, Android, ChromeOS, Ubuntu, Debian, Finder…) tras una frase
+comparativa («basado en», «a diferencia de», «mejor que (en)», «para usuarios de»,
+«compared to», «unlike», «instead of»…), dos sistemas nombrados juntos («Windows y
+GNOME») y «X lo hace»/«X does it». No es un hallazgo hablar de programas, de la máquina virtual o de
 ventanas de Windows (`Select a Windows program`), de una dirección MAC ni de
 `gnome-keyring`: `Windows`, `Mac` y `Plasma` distinguen mayúsculas.
 

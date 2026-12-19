@@ -225,7 +225,7 @@ available() {
         python3-gobject-base|glib2|xdg-desktop-portal|xdg-desktop-portal-wlr|xdg-desktop-portal-gtk|gnome-keyring|libsecret|google-noto-color-emoji-fonts)
             has_command rpm && rpm -q -- "$1" >/dev/null 2>&1 ;;
         nightlight) has_command wlsunset || has_command gammastep ;;
-        firewall-cmd) has_command firewall-cmd || has_command ufw || [[ -x /usr/sbin/ufw ]] ;;
+        firewall-cmd) has_command firewall-cmd || { is_arch && { has_command ufw || [[ -x /usr/sbin/ufw ]]; }; } ;;
         gvfs|papirus|tumbler|thunar-archive-plugin|file-roller|gvfs-smb)
             local package=$1
             if [[ $package == papirus ]]; then package=papirus-icon-theme; fi

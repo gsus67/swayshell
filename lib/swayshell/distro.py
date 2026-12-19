@@ -1,6 +1,6 @@
 """Distribution detection from os-release, shared by the start menu and the about panel.
 
-Fedora also ships pacman files, so the only thing that names Arch is os-release.
+Finding another distribution's package tool proves nothing, so only os-release names Arch.
 """
 
 import platform

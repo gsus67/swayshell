@@ -236,7 +236,7 @@ class MaintenanceTests(unittest.TestCase):
         process = FakeRun({
             ("/usr/bin/lspci", "-mm", "-nn"):
                 (0, '01:00.0 "VGA compatible controller [0300]" "AMD [1002]" "Radeon [cccc]"\n'),
-            ("/usr/bin/systemctl", "is-enabled", "ssh.socket"): (4, "not-found\n"),
+            ("/usr/bin/systemctl", "is-enabled", "sshd.socket"): (4, "not-found\n"),
             ("/usr/bin/systemctl", "is-active", "sshd.service"): (0, "active\n"),
             ("/usr/bin/rpm", "-q", "mesa-dri-drivers"): (0, "mesa-dri-drivers-25.3.0-1.fc45.x86_64\n"),
             ("/usr/bin/timedatectl", "--no-pager", "list-timezones"): (0, "UTC\n"),
@@ -265,7 +265,7 @@ class MaintenanceTests(unittest.TestCase):
         process = FakeRun()
         with patch.dict(capabilities.__globals__, {
             "manager": lambda: "", "distribution": lambda: "", "available": lambda _path: False,
-            "subprocess": process.module(), "ssh_system": lambda: "ubuntu",
+            "subprocess": process.module(), "ssh_system": lambda: "fedora",
             "flathub_scope": lambda: None, "package_context": lambda _installing: None,
         }):
             caps = capabilities()
@@ -275,8 +275,8 @@ class MaintenanceTests(unittest.TestCase):
 
     def test_ssh_server_maps_the_unit_the_state_and_the_sudo_command(self):
         ssh_unit = self.helper["ssh_unit"]
-        self.assertEqual([ssh_unit(system) for system in ("fedora", "arch", "debian", "ubuntu", "")],
-                         ["sshd.service", "sshd.service", "ssh.service", "ssh.service", "sshd.service"])
+        self.assertEqual([ssh_unit(system) for system in ("fedora", "arch", "")],
+                         ["sshd.service", "sshd.service", "sshd.service"])
         ssh_state = self.helper["ssh_state"]
         self.assertIs(ssh_state("active\n"), True)
         for output in ("inactive\n", "failed\n", "activating\n", "active\nactive"):
@@ -297,16 +297,15 @@ class MaintenanceTests(unittest.TestCase):
         for system, enable, socket, expected in (
             ("fedora", True, False, [*sudo, "enable", "--now", "sshd.service"]),
             ("arch", True, False, [*sudo, "enable", "--now", "sshd.service"]),
-            ("debian", False, False, [*sudo, "disable", "--now", "ssh.service"]),
-            ("ubuntu", True, True, [*sudo, "enable", "--now", "ssh.socket"]),
-            ("ubuntu", False, True, [*sudo, "disable", "--now", "ssh.service", "ssh.socket"]),
+            ("fedora", False, False, [*sudo, "disable", "--now", "sshd.service"]),
+            ("fedora", True, True, [*sudo, "enable", "--now", "sshd.socket"]),
+            ("fedora", False, True, [*sudo, "disable", "--now", "sshd.service", "sshd.socket"]),
         ):
             with self.subTest(system=system, enable=enable, socket=socket):
                 self.assertEqual(toggle(system, enable, socket), expected)
         self.assertEqual(self.helper["ssh_package"](""), "openssh-server")
         self.assertEqual(self.helper["ssh_package"]("arch"), "openssh")
         self.assertEqual(self.helper["ssh_package"]("fedora"), "openssh-server")
-        self.assertEqual(self.helper["ssh_package"]("ubuntu"), "openssh-server")
 
     def test_ssh_system_follows_id_and_id_like_and_defaults_for_unknown(self):
         ssh_system = self.helper["ssh_system"]
@@ -314,8 +313,8 @@ class MaintenanceTests(unittest.TestCase):
             ({"ID": "fedora"}, "fedora"),
             ({"ID": "arch"}, "arch"),
             ({"ID": "manjaro", "ID_LIKE": "arch"}, "arch"),
-            ({"ID": "ubuntu"}, "ubuntu"),
-            ({"ID": "linuxmint", "ID_LIKE": "ubuntu debian"}, "ubuntu"),
+            ({"ID": "ubuntu"}, ""),
+            ({"ID": "linuxmint", "ID_LIKE": "ubuntu debian"}, ""),
             ({"ID": "rocky", "ID_LIKE": "rhel centos fedora"}, "fedora"),
             ({"ID": "gentoo"}, ""),
             ({}, ""),
@@ -326,9 +325,9 @@ class MaintenanceTests(unittest.TestCase):
 
     def test_ssh_server_status_counts_the_socket_and_reports_unknown(self):
         status = self.helper["ssh_server_status"]
-        socket = ("/usr/bin/systemctl", "is-enabled", "ssh.socket")
-        service = ("/usr/bin/systemctl", "is-active", "ssh.service")
-        listening = ("/usr/bin/systemctl", "is-active", "ssh.socket")
+        socket = ("/usr/bin/systemctl", "is-enabled", "sshd.socket")
+        service = ("/usr/bin/systemctl", "is-active", "sshd.service")
+        listening = ("/usr/bin/systemctl", "is-active", "sshd.socket")
         for outputs, expected in (
             ({socket: (0, "enabled\n"), listening: (0, "active\n"), service: (3, "inactive\n")}, (True, True)),
             ({socket: (0, "enabled\n"), listening: (3, "inactive\n"), service: (3, "failed\n")}, (True, False)),
@@ -340,7 +339,7 @@ class MaintenanceTests(unittest.TestCase):
         ):
             with self.subTest(outputs=outputs):
                 with patch.dict(status.__globals__, {"subprocess": FakeRun(outputs).module()}):
-                    self.assertEqual(status("ubuntu"), expected)
+                    self.assertEqual(status("fedora"), expected)
 
     def test_probe_reads_the_state_from_the_exit_codes_of_inactive_units(self):
         probe = self.helper["probe"]
@@ -348,14 +347,14 @@ class MaintenanceTests(unittest.TestCase):
         # systemctl exits 3 for an inactive service, 1 for a disabled unit file and 4 for a
         # unit it does not know: the state travels in its stdout, so the probe accepts those.
         process = FakeRun({
-            ("/usr/bin/systemctl", "is-enabled", "ssh.socket"): (1, "disabled\n"),
-            ("/usr/bin/systemctl", "is-active", "ssh.service"): (3, "inactive\n"),
+            ("/usr/bin/systemctl", "is-enabled", "sshd.socket"): (1, "disabled\n"),
+            ("/usr/bin/systemctl", "is-active", "sshd.service"): (3, "inactive\n"),
         })
         with patch.dict(status.__globals__, {"subprocess": process.module()}):
-            self.assertEqual(status("debian"), (True, False))
+            self.assertEqual(status("fedora"), (True, False))
         self.assertEqual([args for args, _kwargs in process.calls if args[1] == "is-active"],
-                         [("/usr/bin/systemctl", "is-active", "ssh.service"),
-                          ("/usr/bin/systemctl", "is-active", "ssh.socket")])
+                         [("/usr/bin/systemctl", "is-active", "sshd.service"),
+                          ("/usr/bin/systemctl", "is-active", "sshd.socket")])
         failing = FakeRun({("tool",): (3, "output\n")})
         with patch.dict(probe.__globals__, {"subprocess": failing.module()}):
             self.assertEqual(probe("tool", accepted_exit_codes=(0, 3)), "output\n")
@@ -371,10 +370,10 @@ class MaintenanceTests(unittest.TestCase):
             self.assertEqual(action(""), 7)
             self.assertEqual(action("x"), 2)
         install.assert_called_once_with("install-packages", ["openssh-server"])
-        socket = ("/usr/bin/systemctl", "is-enabled", "ssh.socket")
+        socket = ("/usr/bin/systemctl", "is-enabled", "sshd.socket")
         unit_probe = ("/usr/bin/systemctl", "is-active", "sshd.service")
-        service = ("/usr/bin/systemctl", "is-active", "ssh.service")
-        listening = ("/usr/bin/systemctl", "is-active", "ssh.socket")
+        service = ("/usr/bin/systemctl", "is-active", "sshd.service")
+        listening = ("/usr/bin/systemctl", "is-active", "sshd.socket")
         sudo = ["/usr/bin/sudo", "--", "/usr/bin/systemctl"]
 
         def translate(key, **args):
@@ -410,25 +409,25 @@ class MaintenanceTests(unittest.TestCase):
         self.assertIn("startmenu.ssh_warning 2222", out.getvalue())
         # An unreadable configuration drops the port claim from the notice.
         confirm, process = Mock(return_value=0), FakeRun({service: (3, "inactive\n")})
-        with patch.dict(globals_, {"available": lambda _path: True, "ssh_system": lambda: "ubuntu",
+        with patch.dict(globals_, {"available": lambda _path: True, "ssh_system": lambda: "fedora",
                                    "subprocess": process.module(), "ssh_ports": lambda: None,
                                    "confirm_command": confirm, "t": translate}):
             self.assertEqual(action(""), 0)
         self.assertEqual(confirm.call_args.kwargs,
                          {"warning": "startmenu.ssh_warning_unknown", "warning_args": {}})
         for outputs, argv, label, warning in (
-            ({service: (3, "inactive\n")}, [*sudo, "enable", "--now", "ssh.service"],
+            ({service: (3, "inactive\n")}, [*sudo, "enable", "--now", "sshd.service"],
              "startmenu.ssh_enable", "startmenu.ssh_warning"),
-            ({service: (0, "active\n")}, [*sudo, "disable", "--now", "ssh.service"],
+            ({service: (0, "active\n")}, [*sudo, "disable", "--now", "sshd.service"],
              "startmenu.ssh_disable", ""),
             ({socket: (0, "enabled\n"), listening: (0, "active\n"), service: (3, "inactive\n")},
-             [*sudo, "disable", "--now", "ssh.service", "ssh.socket"], "startmenu.ssh_disable", ""),
+             [*sudo, "disable", "--now", "sshd.service", "sshd.socket"], "startmenu.ssh_disable", ""),
             ({socket: (0, "enabled\n"), listening: (3, "inactive\n"), service: (3, "failed\n")},
-             [*sudo, "enable", "--now", "ssh.socket"], "startmenu.ssh_enable", "startmenu.ssh_warning"),
+             [*sudo, "enable", "--now", "sshd.socket"], "startmenu.ssh_enable", "startmenu.ssh_warning"),
         ):
             confirm, process = Mock(return_value=0), FakeRun(outputs)
             with self.subTest(outputs=outputs), patch.dict(globals_, {
-                "available": lambda _path: True, "ssh_system": lambda: "ubuntu",
+                "available": lambda _path: True, "ssh_system": lambda: "fedora",
                 "subprocess": process.module(), "ssh_ports": lambda: ("2222",),
                 "confirm_command": confirm, "t": translate,
             }):
@@ -468,7 +467,7 @@ class MaintenanceTests(unittest.TestCase):
 
         install, confirm = Mock(), Mock()
         with patch.dict(action.__globals__, {
-            "available": lambda _path: False, "ssh_system": lambda: "ubuntu",
+            "available": lambda _path: False, "ssh_system": lambda: "fedora",
             "package_context": lambda _installing: None, "execute_packages": install,
             "confirm_command": confirm, "t": translate,
         }), patch("sys.stdout", io.StringIO()) as out:
@@ -525,7 +524,7 @@ class MaintenanceTests(unittest.TestCase):
     def test_run_dispatches_the_ssh_server_entry(self):
         main = self.helper["main"]
         confirm, process = Mock(return_value=0), FakeRun({
-            ("/usr/bin/systemctl", "is-enabled", "ssh.socket"): (4, "not-found\n"),
+            ("/usr/bin/systemctl", "is-enabled", "sshd.socket"): (4, "not-found\n"),
             ("/usr/bin/systemctl", "is-active", "sshd.service"): (3, "inactive\n"),
         })
         with patch("os.geteuid", return_value=1000), patch("builtins.input", return_value=""), \

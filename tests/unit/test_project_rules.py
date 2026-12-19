@@ -29,9 +29,19 @@ written into the repository configuration, other ways to enable repositories and
 npm) and downloads executed from Python in the same line or the next ones. The installs chosen by
 the user in shell/modules/startmenu/maintenance.py (npm with --ignore-scripts and --prefix, the
 Steam flatpakref built from the FLATHUB constant) are the only approved ones.
+
+Logical lines also join after `&&`, `||` and `|` (not markdown table rows nor YAML `run: |`). Flows over
+several lines are found too: a download written to a file and run in a later line without a checksum
+or signature check in between, `curl x | source /dev/stdin`, `x=$(curl …)` run with `eval "$x"`, a
+third-party `git clone` followed by its installer, a `.repo` written without a downloader, repositories
+enabled with `--set-enabled`/`--enablerepo` outside the official ids, `pip`/`pipx`/`gem`/`go`/`snap`/`brew`
+installs, the SwayFX commands (`blur enable`, `shadows enable`) and keys. Rule 9 covers any other
+system or desktop as a reference (Windows, macOS, Apple, Android, ChromeOS, Ubuntu, Debian, GNOME, KDE…) in
+comparisons, lists of systems and `X does it` phrases.
 """
 
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -73,8 +83,14 @@ APPROVED_FLATPAK_REMOTE = {
 }
 FLATPAK_REMOTE_VERBS = ("remote-add", "remote-modify")
 
-SWAYFX_TOKENS = ("swayfx", "layer_effects", "blur_radius", "scenefx", "corner_radius")
+# Keys and commands that only SwayFX (and its scene library) understands; stock Sway has none of them.
+SWAYFX_TOKENS = ("swayfx", "layer_effects", "blur_radius", "scenefx", "corner_radius", "smart_corner_radius",
+                 "blur_passes", "blur_xray", "blur_noise", "blur_brightness", "blur_contrast", "blur_saturation",
+                 "shadow_blur_radius", "shadow_color", "shadow_offset", "shadow_inactive_color", "shadows_on_csd",
+                 "default_dim_inactive", "dim_inactive", "dim_inactive_colors")
 SWAYFX_VARIANT = re.compile(r"sway[-_ ]fx|scene[-_ ]?fx", re.IGNORECASE)  # `sway-fx`, `Sway FX`, `libscenefx`
+# `blur enable`, `shadows disable`, `shadow toggle`: the SwayFX commands, also as `swaymsg blur enable`.
+SWAYFX_COMMAND = re.compile(r"(?<![\w-])(?:blur|shadows?)\s+(?:enable|disable|toggle)(?![\w-])", re.IGNORECASE)
 PACKAGE_MANAGERS = ("dnf", "dnf5", "microdnf", "yum", "rpm", "zypper", "rpm-ostree")
 PACKAGE_INSTALL_VERBS = ("install", "localinstall", "reinstall", "upgrade", "update", "swap",
                          "--install", "--upgrade", "--freshen", "--import")  # `rpm --import https://…` trusts a key
@@ -91,8 +107,25 @@ OFFICIAL_REPO_IDS = ("fedora", "updates", "updates-testing", "rawhide", "fedora-
 ENABLED_VALUES = ("1", "true", "yes", "on")
 # Language package managers: installing from them is a third-party source (PyPI, npm, crates.io), only the
 # installs that the user chooses in the start menu are approved (Codex/OpenCode/Pi with npm, in maintenance.py).
-LANGUAGE_MANAGERS = ("pip", "pip3", "pipx", "uv", "npm", "pnpm", "yarn", "gem", "cargo")
+LANGUAGE_MANAGERS = ("pip", "pip3", "pipx", "uv", "npm", "pnpm", "yarn", "gem", "cargo", "go", "snap", "brew")
 NPM_INSTALL_WORDS = ("install", "i", "add")
+# Managers whose install is a third-party source even without a URL (PyPI, RubyGems, the Go proxy, the Snap
+# store, Homebrew). `install` (`get` for go) has to be the first word after the manager (options skipped), so
+# that prose like "go to the menu and install it" is not a finding.
+FIRST_WORD_INSTALL_MANAGERS = {"pip": ("install",), "pip3": ("install",), "pipx": ("install",),
+                               "gem": ("install",), "go": ("install", "get"), "snap": ("install",),
+                               "brew": ("install",)}
+COMMON_WORD_MANAGERS = ("gem", "go", "snap", "brew")  # ordinary words too: only `<manager> install` counts
+# The only approved pip install: a CI workflow putting one analysis tool, at an exact version, into a
+# temporary venv of the runner (never the user's system). The whole line has to be this and nothing else.
+CI_PINNED_PIP = re.compile(
+    r'\s*"\$RUNNER_TEMP/[A-Za-z0-9_-]+/bin/pip" install --disable-pip-version-check '
+    r'[A-Za-z][A-Za-z0-9_-]*==\d+(?:\.\d+)+\s*')
+# `dnf config-manager --set-enabled x`, `dnf --enablerepo=x`: only the official Fedora ids stay allowed.
+ENABLE_REPO_FLAGS = ("--set-enabled", "--setenabled", "--enable", "--enablerepo")
+REPO_CONFIG_TOOLS = ("config-manager", "yum-config-manager") + PACKAGE_MANAGERS
+# The project's own repository: the documented quick install clones it and runs its installer.
+OWN_REPOSITORY = "https://github.com/gsus67/swayshell"
 
 # AGENTS.md rule 8: tools of other distributions (and ufw, which the firewall panel detects as one
 # of its two backends) may appear only in the files listed here, only these words, and only in a file
@@ -169,6 +202,35 @@ DOWNLOAD_AND_RUN = re.compile(
 REPO_DIR = re.compile(r"(?<![\w-])(?:yum\.)?repos\.d(?![\w-])", re.IGNORECASE)
 REPO_FILE = re.compile(r"\.repo(?![\w-])", re.IGNORECASE)
 FILE_WRITE = re.compile(r"\btee\b|\s>>?\s*[^\s&]|\s--output\b|\s-[A-Za-z]*[oO](?=[\s/])", re.IGNORECASE)
+# The same definition written without any downloader: `tee /etc/yum.repos.d/x.repo`, `cp x.repo /etc/yum.repos.d/`,
+# `Path(...).write_text(...)` into a `.repo` file, `open("x.repo", "w")`.
+REPO_WRITE = re.compile(r"\btee\b|\s>>?\s*[^\s&]|\.write(?:_text|_bytes|lines)?\s*\("
+                        r"|\b(?:copyfile|copy2?|cp|mv|install|rsync|sponge|dd)\b"
+                        r"|\bopen\s*\([^)]*[\"'][wax][bt]?\+?[\"']", re.IGNORECASE)
+
+# `curl x | source /dev/stdin`, `curl x | . /dev/stdin`, `| source -`: sourcing standard input is running the download.
+PIPE_TO_SOURCE = re.compile(rf"(?<!\|)\|&?\s*{WRAPPER}[\"']?(?:source|\.)\s+[\"']?(?:/dev/stdin|/dev/fd/0|/proc/self/fd/0|-)"
+                            rf"[\"']?(?![\w/.-])", re.IGNORECASE)
+# `x=$(curl …)`, `x=\"$(wget -qO- …)\"`: a variable that holds a download, run later with `eval \"$x\"`,
+# `source`, `sh -c \"$x\"`, `sh <<< \"$x\"` or `echo \"$x\" | sh`.
+ASSIGN_FETCH = re.compile(rf"(?<![\w$])([A-Za-z_]\w*)=[\"']?{SUBSTITUTION}\s*{WRAPPER}{FETCH}(?![\w-])", re.IGNORECASE)
+COMMAND_START = r"(?:^|[;&|(]|\bthen\b|\bdo\b)\s*"
+# A third-party `git clone <url>` (the project's own repository is the documented quick install) and what runs
+# afterwards: a script through a shell, `source`, a path (`./install.sh`, `~/src/x/install.sh`) or a build tool.
+GIT_CLONE = re.compile(rf"(?<![\w-])git(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+clone(?![\w-])(?P<args>{ARGS}*)", re.IGNORECASE)
+CLONE_RUN = re.compile(
+    rf"{COMMAND_START}{WRAPPER}(?:(?:{SHELL_CMD}\s+(?:-[\w-]+\s+)*|(?:source|\.)\s+)[\"']?[^\s\"';&|-]"
+    rf"|[\"']?(?:\./|[^\s\"';&|]*/)[^\s\"';&|]|(?:make|gmake|cmake|meson|ninja)(?![\w-]))", re.IGNORECASE)
+# A download is checked, not run blindly, when a checksum/signature tool follows (documented install procedure).
+VERIFY_COMMAND = re.compile(r"(?<![\w-])(?:sha(?:1|224|256|384|512)sum|shasum|b2sum|md5sum|cksum|gpgv?|minisign|cosign"
+                            r"|signify)(?![\w-])", re.IGNORECASE)
+VERIFY_FLAG = re.compile(r"(?<![\w-])(?:--check|-c|--status|--verify|-V|verify(?:-\w+)?)(?![\w-])")
+DOWNLOAD_TOOLS = ("curl", "wget", "aria2c")
+SHELL_PUNCTUATION = frozenset("&|;()")
+GIT_OPTIONS_WITH_VALUE = ("--depth", "-b", "--branch", "-o", "--origin", "-c", "--config", "--reference",
+                          "--separate-git-dir", "-j", "--jobs", "--filter", "--template", "-u", "--upload-pack",
+                          "--shallow-since", "--shallow-exclude")
+SHELL_WINDOW = 12  # logical lines after a download in which its execution is still the same flow
 
 # Downloads executed from Python on one line (`exec(urlopen(u).read())`, `urlretrieve(u, f); os.system(f)`) or
 # an execution within the next lines after a download call (`urlretrieve(u, f)` … `os.system(f)`).
@@ -183,17 +245,38 @@ PY_WINDOW = 12
 # only the OS and desktop names (`macOS`, `Windows 11`, `the Mac dock`, `macOS-style`, KDE, GNOME…) and a
 # comparative phrase followed by the system name are. `Windows`, `Mac`, `Win` and `Plasma` are case
 # sensitive so that "like windows" about application windows and a MAC address are not findings.
-OTHER_SYSTEM = (r"(?:(?-i:Windows)|(?-i:Windows)[\s-]?(?:1[01]|[78]|XP|Vista)|(?-i:Win)\s?1[01]|(?-i:W1[01])|"
+# Other desktops, phones and distributions that are named as a reference (`como en Ubuntu`, `like ChromeOS`,
+# `como el Finder`, `al estilo de Apple`). Alone they are not a finding: only after a comparative phrase, in a
+# list of systems or as `X-style`.
+EXTRA_SYSTEMS = (r"(?-i:Apple)|(?-i:iOS|iPadOS|iPhone|iPad)|android|chrome\s?os|ubuntu|debian|linux\s+mint|opensuse|"
+                 r"pop!?_?os|elementary\s+os|manjaro|lxqt|budgie|pantheon|deepin|(?-i:Finder|Spotlight|Launchpad)")
+OTHER_SYSTEM = (r"(?:(?-i:Windows|WINDOWS)|(?-i:Windows)[\s-]?(?:1[01]|[78]|XP|Vista)|(?-i:Win)\s?1[01]|(?-i:W1[01])|"
                 r"(?-i:Mac)(?!\s+addr)|(?-i:Macintosh)|mac\s?os(?:\s?x)?|os\s?x|"
-                r"(?-i:Plasma)|kde|gnome|cinnamon|xfce|hyprland)(?![\w-])")
+                r"(?-i:Plasma)|kde|gnome|cinnamon|xfce|hyprland|" + EXTRA_SYSTEMS + r")(?![\w-])")
 COMPARISON = (r"(?:como(?:\s+(?:en|hace|hacen|lo\s+hace|lo\s+hacen))?|igual\s+que(?:\s+en)?|lo\s+mismo\s+que(?:\s+en)?|"
-              r"al\s+estilo\s+de|estilo|tipo|similar\s+a|parecid[oa]s?\s+a|semejante\s+a|a\s+lo|a\s+la|à\s+la|"
+              r"(?:al\s+|con\s+el\s+|en\s+el\s+)?estilo(?:\s+(?:de|del))?|tipo|similar\s+a|parecid[oa]s?\s+(?:a|al)|"
+              r"semejante\s+a|a\s+lo|a\s+la|à\s+la|"
               r"like|as\s+in|as\s+on|similar\s+to|resembl(?:es?|ed|ing)|reminiscent\s+of|style\s+of|inspired\s+by|"
               r"inspirad[oa]\s+en|modeled\s+(?:on|after)|modelad[oa]\s+(?:en|sobre)|copied\s+from|copiad[oa]\s+de|"
-              r"clone\s+of|clon\s+de|mimic(?:s|king)?|imita(?:ndo)?)")
-# `como el de macOS`, `like the Mac dock`, `like the one in Windows`, `like the way Windows does`.
+              r"clone\s+of|clon\s+de|mimic(?:s|king)?|imita(?:ndo)?|"
+              r"basad[oa]s?\s+en|se\s+parec(?:e|en|ía|ían)\s+(?:a|al)|parecerse\s+(?:a|al)|a\s+diferencia\s+de|"
+              r"(?:diferente|distint[oa])s?\s+(?:de|a|al)|(?:mejor|peor|más\s+\w+|menos\s+\w+)\s+que|equivalente\s+a|"
+              r"comparad[oa]s?\s+con|en\s+comparaci[óo]n\s+con|en\s+contraste\s+con|frente\s+a|respecto\s+(?:a|al)|"
+              r"en\s+vez\s+de|en\s+lugar\s+de|usuari[oa]s?\s+(?:de|en)|(?:gente|personas)\s+(?:de|que\s+usan?)|"
+              r"based\s+on|unlike|same\s+as|equivalent\s+to|compared\s+(?:to|with)|in\s+contrast\s+(?:to|with)|"
+              r"as\s+opposed\s+to|different\s+(?:from|than|to)|(?:better|worse|(?:more|less)\s+\w+)\s+than|"
+              r"instead\s+of|rather\s+than|versus|vs\.?|users?\s+(?:of|on|from)|people\s+(?:on|from|using))")
+# `como el de macOS`, `like the Mac dock`, `like the one in Windows`, `like the way Windows does`,
+# `mejor que en Windows`, `better than on macOS`.
 ARTICLE = r"(?:(?:el|la|los|las|the)\s+(?:(?:one|ones|way|de|del)\s+)?(?:(?:in|on|of|de|en)\s+)?)?"
-OTHER_SYSTEM_COMPARISON = re.compile(rf"(?<![\w-]){COMPARISON}\s+{ARTICLE}{OTHER_SYSTEM}", re.IGNORECASE)
+OTHER_SYSTEM_COMPARISON = re.compile(rf"(?<![\w-]){COMPARISON}(?:\s+(?:en|in|on))?\s+{ARTICLE}{OTHER_SYSTEM}",
+                                     re.IGNORECASE)
+# `Windows y GNOME`, `macOS, KDE`, `Windows/macOS`, `GNOME or KDE`: two systems named together, and
+# `Windows lo hace así`, `macOS hace lo mismo`: the other system as the example to follow.
+SYSTEM_SEPARATOR = r"(?:\s*[,/&+]\s*|\s+(?:y|e|o|u|and|or|vs\.?|versus)\s+)"
+OTHER_SYSTEM_LIST = re.compile(rf"(?<![\w-]){OTHER_SYSTEM}(?:{SYSTEM_SEPARATOR}{OTHER_SYSTEM})+", re.IGNORECASE)
+OTHER_SYSTEM_ACTION = re.compile(
+    rf"(?<![\w-]){OTHER_SYSTEM}\s+(?:(?:lo\s+)?(?:hace|hacen)|(?:does|do)\s+(?:it|this|that))(?![\w-])", re.IGNORECASE)
 OTHER_SYSTEM_NAME = re.compile(
     r"(?<![\w-])(?:mac\s?os(?:\s?x)?(?!\w)|[Ww]indows[\s-]?(?:11|10)(?![\w-])"
     r"|(?-i:Windows)[\s-]?(?:8(?:\.1)?|7|XP|Vista)(?![\w-])|(?-i:Win)\s?1[01](?![\w-])|(?-i:W(?:10|11))(?![\w-])"
@@ -209,8 +292,9 @@ OTHER_SYSTEM_NAME = re.compile(
     re.IGNORECASE)
 # `macOS-style`, `Windows-style`, `KDE-like`, `GNOME-inspired`, `Mac-style`.
 OTHER_SYSTEM_STYLED = re.compile(
-    r"(?<![\w-])(?:mac\s?os(?:\s?x)?|(?-i:Mac)|(?-i:Windows)(?:\s?(?:11|10))?|(?-i:Win)\s?1[01]|(?-i:Plasma)"
-    r"|kde|gnome|cinnamon|xfce|hyprland)-(?:style|styled|like|inspired|clone)(?![\w-])", re.IGNORECASE)
+    r"(?<![\w-])(?:mac\s?os(?:\s?x)?|(?-i:Mac)|(?-i:Windows|WINDOWS)(?:\s?(?:11|10))?|(?-i:Win)\s?1[01]|(?-i:Plasma)"
+    r"|kde|gnome|cinnamon|xfce|hyprland|" + EXTRA_SYSTEMS + r")-(?:style|styled|like|inspired|clone)(?![\w-])",
+    re.IGNORECASE)
 
 GIT = shutil.which("git")  # absolute path: ruff S607 (partial path) stays clean
 
@@ -275,7 +359,7 @@ def copr_activation_finding(name, toks):
             at = index + 2 if nxt in COPR_VERBS else index + 1
             targets.append(toks[at] if at < len(toks) else None)
         if word in ("config-manager", "yum-config-manager"):
-            for k in range(index + 1, min(index + 3, len(lowered))):
+            for k in range(index + 1, len(lowered)):  # `config-manager --save --addrepo x` too, not only the next words
                 # dnf5 `addrepo`, `--addrepo=`, dnf4 `--add-repo`, `--from-repofile`: dashes are not significant.
                 if lowered[k].lstrip("-").replace("-", "") in ("addrepo", "fromrepofile"):
                     targets.append(toks[k + 1] if k + 1 < len(toks) else None)
@@ -321,6 +405,10 @@ def repository_source_finding(toks):
             return "release package of a third-party repository"
         if "--import" in lowered and any(n in FETCHERS for n in names):
             return "key downloaded and imported into the package manager"
+    if any(n in REPO_CONFIG_TOOLS for n in names):
+        for index, flag in enumerate(lowered):
+            if flag in ENABLE_REPO_FLAGS and (lowered[index + 1:index + 2] or [""])[0] not in OFFICIAL_REPO_IDS:
+                return "third-party repository enabled with an enable flag"
     if "setopt" in lowered or "--setopt" in lowered:
         for index in range(len(lowered) - 1):
             repo = lowered[index][:-len(".enabled")]
@@ -330,6 +418,11 @@ def repository_source_finding(toks):
     return None
 
 
+def is_ci_pinned_pip(name, line):
+    return (name.startswith(".github/workflows/") and name.endswith(".yml")
+            and CI_PINNED_PIP.fullmatch(line) is not None)
+
+
 def language_package_finding(name, toks):
     """`pip install https://…`, `npm install -g`, `cargo install`: packages that are not from Fedora."""
     names = base_names(toks)
@@ -337,13 +430,17 @@ def language_package_finding(name, toks):
         if word not in LANGUAGE_MANAGERS:
             continue
         rest = names[index + 1:]
-        installs = "install" in rest or (word in ("npm", "pnpm", "yarn") and any(r in rest for r in NPM_INSTALL_WORDS))
-        if not installs:
+        installs = ("install" in rest or (word == "go" and "get" in rest)
+                    or (word in ("npm", "pnpm", "yarn") and any(r in rest for r in NPM_INSTALL_WORDS)))
+        first = next((r for r in rest if not r.startswith("-")), "")
+        if not installs or (word in COMMON_WORD_MANAGERS and first not in FIRST_WORD_INSTALL_MANAGERS[word]):
             continue
         if any(SOURCE_URL.search(t) for t in toks[index + 1:]):
             return "package installed from a URL"
         if word == "cargo":
             return "cargo install (crates are not Fedora packages)"
+        if first in FIRST_WORD_INSTALL_MANAGERS.get(word, ()):
+            return f"{word} {first} (packages outside the Fedora repositories)"
         if word in ("npm", "pnpm", "yarn") and any(r in ("-g", "--global") for r in rest):
             # The approved flow: AI tools the user chooses, always with --ignore-scripts and a user prefix.
             if name == MAINTENANCE and "--ignore-scripts" in rest and "--prefix" in rest:
@@ -374,10 +471,11 @@ def flatpak_install_finding(name, toks):
 
 def repo_download_finding(line):
     """A download that ends up in the repository configuration (`/etc/yum.repos.d`, `*.repo`)."""
-    if not FETCH_WORD.search(line):
-        return None
-    if REPO_DIR.search(line) or (REPO_FILE.search(line) and FILE_WRITE.search(line)):
+    if FETCH_WORD.search(line) and (REPO_DIR.search(line) or (REPO_FILE.search(line) and FILE_WRITE.search(line))):
         return "download written into the repository configuration"
+    # No downloader needed: a `.repo` file or `/etc/yum.repos.d` written by `tee`, `cp`, `write_text`, `open(.., "w")`.
+    if (REPO_DIR.search(line) or REPO_FILE.search(line)) and REPO_WRITE.search(line):
+        return "repository definition written into the repository configuration"
     return None
 
 
@@ -420,13 +518,16 @@ def line_findings(name, line):
     for snippet in APPROVED_SNIPPETS.get(name, ()):
         line = line.replace(snippet, " ")
     toks = tokens(line)
+    language_toks = [] if is_ci_pinned_pip(name, line) else toks
     for word in WORD.findall(line):
         if word.lower() in SWAYFX_TOKENS:
             yield f"{word!r} (SwayFX)"
     for match in SWAYFX_VARIANT.finditer(line):
         yield f"{match.group(0)!r} (SwayFX)"
+    for match in SWAYFX_COMMAND.finditer(line):
+        yield f"{match.group(0)!r} (SwayFX)"
     for check in (package_url_install_finding(toks), flatpak_remote_finding(name, toks),
-                  repository_source_finding(toks), language_package_finding(name, toks),
+                  repository_source_finding(toks), language_package_finding(name, language_toks),
                   flatpak_install_finding(name, toks), repo_download_finding(line)):
         if check:
             yield check
@@ -441,9 +542,11 @@ def line_findings(name, line):
     finding = copr_activation_finding(name, toks)
     if finding:
         yield finding
-    match = PIPE_TO_SHELL.search(line)
-    if match and FETCH_WORD.search(line[:match.start()]):
-        yield "download piped to a shell"
+    for pipe in (PIPE_TO_SHELL, PIPE_TO_SOURCE):
+        match = pipe.search(line)
+        if match and FETCH_WORD.search(line[:match.start()]):
+            yield "download piped to a shell"
+            break
     if SHELL_SUBSTITUTION.search(line):
         yield "download substituted into a shell"
     if DOWNLOAD_AND_RUN.search(line):
@@ -451,12 +554,24 @@ def line_findings(name, line):
     if name.endswith(".py") and PY_DOWNLOAD.search(line) and PY_RUN.search(line):
         yield "download executed from Python"
     if (OTHER_SYSTEM_COMPARISON.search(line) or OTHER_SYSTEM_NAME.search(line)
-            or OTHER_SYSTEM_STYLED.search(line)):
+            or OTHER_SYSTEM_STYLED.search(line) or OTHER_SYSTEM_LIST.search(line)
+            or OTHER_SYSTEM_ACTION.search(line)):
         yield "comparison with another system (AGENTS.md rule 9)"
 
 
+def continues_on_next_line(line):
+    """A shell line that ends in `&&`, `||` or a pipe goes on in the next one. A markdown table row (starts with
+    `|`) and a YAML block header (`run: |`, `- |`) end in a pipe without continuing."""
+    stripped = line.rstrip()
+    if stripped.endswith(("&&", "||")):
+        return True
+    return (stripped.endswith("|") and not stripped.lstrip().startswith("|")
+            and not stripped.endswith((": |", "- |")))
+
+
 def logical_lines(text):
-    """Join backslash continuations; findings point at the first line of each logical line."""
+    """Join backslash continuations and lines ending in `&&`, `||` or `|`; findings point at the first line of
+    each logical line."""
     joined = []
     buffer = ""
     start = 0
@@ -467,6 +582,9 @@ def logical_lines(text):
             buffer += raw.rstrip()[:-1] + " "
             continue
         buffer += raw
+        if continues_on_next_line(raw):
+            buffer += " "
+            continue
         joined.append((start, buffer))
         buffer = ""
     if buffer:
@@ -490,12 +608,162 @@ def python_download_findings(name, lines):
             yield number, "download executed from Python"
 
 
+def shell_words(line):
+    """Words and operators (`&&`, `|`, `;`, `>`) of a shell line; an unbalanced quote falls back to a split."""
+    lexer = shlex.shlex(line.replace("`", " "), posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        return list(lexer)
+    except ValueError:
+        return line.split()
+
+
+def shell_segments(line):
+    """The simple commands of a logical line, split at `&&`, `||`, `;`, `|`, `&` and parentheses."""
+    segments, current = [], []
+    for word in shell_words(line):
+        if word and set(word) <= SHELL_PUNCTUATION:
+            if current:
+                segments.append(current)
+            current = []
+        else:
+            current.append(word)
+    if current:
+        segments.append(current)
+    return segments
+
+
+def command_name(word):
+    return word.rsplit("/", 1)[-1]
+
+
+def url_file_name(url):
+    """The file name that `wget URL` or `curl -O URL` saves under: the last path component, without the query."""
+    rest = url.split("?", 1)[0].split("#", 1)[0].split("://", 1)[-1].rstrip("/")
+    return rest.rsplit("/", 1)[-1] if "/" in rest else ""
+
+
+def fetch_file_names(tool, args):
+    """File names that curl, wget or aria2c write for these arguments: `-o f`, `--output f`, `-O f` (wget),
+    `> f`, `-O`/`--remote-name` (the name of the URL) and wget/aria2c without options (the name of the URL)."""
+    if "--spider" in args:
+        return []
+    names = []
+    remote = False
+    output_letter = "O" if tool == "wget" else "o"
+    for index, arg in enumerate(args):
+        following = args[index + 1] if index + 1 < len(args) else ""
+        if arg in (">", ">>", "--output", "--output-document", "--out"):
+            names.append(following)
+        elif arg.startswith(("--output=", "--output-document=", "--out=")):
+            names.append(arg.split("=", 1)[1])
+        elif arg in ("--remote-name", "--remote-name-all"):
+            remote = True
+        elif arg.startswith("-") and not arg.startswith("--"):
+            letters = arg[1:]
+            if letters.endswith(output_letter):
+                names.append(following)
+            elif letters.endswith("O-"):
+                names.append("-")  # `wget -qO- URL` writes to standard output
+            if tool == "curl" and "O" in letters:
+                remote = True
+    urls = [arg for arg in args if REMOTE_URL.match(arg)]
+    if (remote and tool == "curl") or (not names and tool in ("wget", "aria2c")):
+        names += [file_name for file_name in map(url_file_name, urls) if file_name]
+    return [n for n in names if n and n != "-" and not n.startswith(("/dev/", "&", "$("))]
+
+
+def downloaded_names(line):
+    """Files that the downloads of one logical line write (including `curl x | tee f`)."""
+    names = []
+    fetched = False
+    for segment in shell_segments(line):
+        commands = [command_name(word) for word in segment]
+        tools = [i for i, word in enumerate(commands) if word in DOWNLOAD_TOOLS]
+        if tools:
+            fetched = True
+            names += fetch_file_names(commands[tools[0]], segment[tools[0] + 1:])
+        elif fetched and "tee" in commands[:2]:
+            names += [word for word in segment[commands.index("tee") + 1:] if not word.startswith("-")]
+    return names
+
+
+def execution_pattern(file_name):
+    """A command that runs this file: `bash f`, `sudo sh -e f`, `source f`, `. f`, `./f`, `/tmp/d/f`."""
+    base = re.escape(file_name.rsplit("/", 1)[-1])
+    target = rf"[\"']?(?:[^\s\"';&|]*/)?{base}[\"']?(?![\w./-])"
+    return re.compile(rf"{COMMAND_START}{WRAPPER}(?:(?:{SHELL_CMD}\s+(?:-[\w-]+\s+)*|(?:source|\.)\s+){target}"
+                      rf"|[\"']?[^\s\"';&|]*/{base}[\"']?(?![\w./-]))", re.IGNORECASE)
+
+
+def is_run_in_later_lines(file_name, later_lines):
+    """Does one of the following lines run the downloaded file without a checksum or signature check first?
+    The documented install procedure (download, `sha256sum --check`, then run) is not a finding."""
+    base = file_name.rsplit("/", 1)[-1]
+    if not base:
+        return False
+    runner = execution_pattern(file_name)
+    for text in later_lines:
+        if VERIFY_COMMAND.search(text) and (base in text or VERIFY_FLAG.search(text)):
+            return False
+        if runner.search(text):
+            return True
+    return False
+
+
+def variable_run_patterns(variable):
+    """Ways to run the content of `$variable`: `eval "$x"`, `source "$x"`, `sh -c "$x"`, `sh <<< "$x"`,
+    `echo "$x" | sh`."""
+    reference = r"[\"']?\$\{?" + re.escape(variable) + r"\}?[\"']?(?!\w)"
+    return (re.compile(rf"{COMMAND_START}(?:eval|source|\.)\s+{reference}", re.IGNORECASE),
+            re.compile(rf"{COMMAND_START}{WRAPPER}{SHELL_CMD}\s+(?:-\w+\s+)*-\w*c\s+{reference}", re.IGNORECASE),
+            re.compile(rf"{COMMAND_START}{WRAPPER}{SHELL_CMD}\s*<<<\s*{reference}", re.IGNORECASE),
+            re.compile(rf"{COMMAND_START}(?:echo|printf)\s+{ARGS}*?{reference}{ARGS}*\|&?\s*{WRAPPER}[\"']?{SHELL_CMD}",
+                       re.IGNORECASE))
+
+
+def is_variable_run(variable, same_line_rest, later_lines):
+    patterns = variable_run_patterns(variable)
+    return any(pattern.search(text) for text in [same_line_rest, *later_lines] for pattern in patterns)
+
+
+def third_party_clone_end(line):
+    """Where the arguments of a `git clone` of a repository that is not the project's own end, else None."""
+    for match in GIT_CLONE.finditer(line):
+        for word in match.group("args").split():
+            word = word.strip("\"'")
+            if SOURCE_URL.search(word) or word.startswith("git@"):
+                if re.sub(r"(?:\.git)?/?$", "", word) != OWN_REPOSITORY:
+                    return match.end()
+                break
+    return None
+
+
+def shell_flow_findings(lines):
+    """Downloads whose result runs in a later logical line (`curl -o f u` … `bash f`; `x=$(curl u)` … `eval "$x"`;
+    a third-party `git clone u` … `./install.sh`, also on the same line for the variable and clone forms)."""
+    for index, (number, line) in enumerate(lines):
+        later = [text for _, text in lines[index + 1:index + 1 + SHELL_WINDOW]]
+        if FETCH_WORD.search(line):
+            if any(is_run_in_later_lines(file_name, later) for file_name in downloaded_names(line)):
+                yield number, "download executed by a shell in a later line"
+            for match in ASSIGN_FETCH.finditer(line):
+                if is_variable_run(match.group(1), line[match.end():], later):
+                    yield number, "download stored in a variable and executed"
+        clone_end = third_party_clone_end(line)
+        if clone_end is not None and (CLONE_RUN.search(line, clone_end) or any(CLONE_RUN.search(t) for t in later)):
+            yield number, "cloned third-party repository executed by a shell"
+
+
 def findings(name):
     lines = read_logical_lines(ROOT / name)
     for number, line in lines:
         for item in line_findings(name, line):
             yield f"{name}:{number}: {item}"
     for number, item in python_download_findings(name, lines):
+        yield f"{name}:{number}: {item}"
+    for number, item in shell_flow_findings(lines):
         yield f"{name}:{number}: {item}"
     guard = arch_guard_finding(name, (ROOT / name).read_text(encoding="utf-8", errors="replace"))
     if guard:
@@ -837,9 +1105,9 @@ class ProjectRulesTests(unittest.TestCase):
                        "pipx install https://x/y.whl", "npm install https://x/y.tgz", "npm install -g @x/y",
                        "npm i -g typescript", "npm install --global x", "cargo install ripgrep",
                        "cargo install --git https://x/y", "pnpm add -g x", "uv pip install https://x/y.whl",
-                       'subprocess.run([pip, "install", "https://x/y.whl"])'):
+                       'subprocess.run([pip, "install", "https://x/y.whl"])', "pip install --upgrade ruff==0.17.7"):
             self.assertTrue(list(line_findings("shell/x.py", sample)), sample)
-        for sample in ("npm uninstall -g --ignore-scripts x", "npm install", "pip install --upgrade ruff==0.17.7",
+        for sample in ("npm uninstall -g --ignore-scripts x", "npm install",
                        "pip list", "cargo build", "cargo --version", "| Python 3 y pip | python3, python3-pip |",
                        "Codex usa npm con el prefijo de usuario"):
             self.assertEqual([], list(line_findings("shell/x.py", sample)), sample)
@@ -925,6 +1193,195 @@ class ProjectRulesTests(unittest.TestCase):
                        "para quien llega por primera vez", "windows 7 times", "OSX_HELPER and BIOS X",
                        "the Macro", "el MAC de la tarjeta", "W1100 is a model", "resembles a window"):
             self.assertEqual([], list(line_findings("docs/x.md", sample)), sample)
+
+    def test_comparisons_with_any_other_system_in_every_phrasing(self):
+        for sample in ("con el estilo de Windows", "basado en Windows", "se parece a Windows",
+                       "a diferencia de Windows", "mejor que en Windows", "compared to GNOME",
+                       "para usuarios de Windows", "como en Ubuntu", "like ChromeOS", "como el Finder",
+                       "al estilo de Apple", "como en WINDOWS", "Windows y GNOME lo hace así",
+                       "Windows lo hace así", "macOS hace lo mismo", "Windows does it this way",
+                       "unlike macOS", "versus KDE", "instead of GNOME", "in contrast to Windows",
+                       "as opposed to Windows", "frente a Windows", "en lugar de macOS", "better than macOS",
+                       "users of Windows", "diferente de Windows", "equivalente a macOS", "same as Windows",
+                       "en comparación con Windows", "based on Android", "similar a Debian", "como en iOS",
+                       "Windows y macOS", "Windows/macOS", "GNOME or KDE", "Ubuntu, Debian", "Apple-style",
+                       "ChromeOS-like", "Android-inspired", "como en el Spotlight"):
+            self.assertTrue(list(line_findings("docs/x.md", sample)), sample)
+
+    def test_other_system_names_that_are_not_comparisons(self):
+        for sample in ("Programas de Windows (.exe) con Wine", "Run the .exe with Proton", "icono de Windows",
+                       "máquina virtual de Windows", "Windows virtual machine", "Windows-only program",
+                       "like windows in the taskbar", "Copy files from Windows to the shared folder",
+                       "Windows does not start", "Windows or Linux", "the Windows ISO", "ubuntu-latest",
+                       "apple-touch-icon.png", "android-chrome-192x192.png", "Debian packages are not used",
+                       "Apple and oranges", "the Finder window", "like Macros", "GNOME and Linux"):
+            self.assertEqual([], list(line_findings("docs/x.md", sample)), sample)
+
+    def test_swayfx_commands_and_keys_of_the_effects(self):
+        for sample in ("blur enable", "blur disable", "blur toggle", "shadows enable", "shadows disable",
+                       "shadow enable", "blur_passes 3", "blur_radius 5", "blur_xray enable", "blur_noise 0.1",
+                       "blur_brightness 1", "blur_contrast 1", "blur_saturation 1", "shadow_blur_radius 20",
+                       "shadow_color #000", "shadow_offset 0 0", "shadows_on_csd enable", "default_dim_inactive 0.2",
+                       "dim_inactive 0.1", "dim_inactive_colors.unfocused #000", "smart_corner_radius enable"):
+            self.assertTrue(list(line_findings("config/x.conf", sample)), sample)
+        for sample in ("blur", "blur radius", "Enable blur in the settings", "the blur of the glass",
+                       "shadow", "Shadows are disabled", "shadow enabled", "enable the shadows"):
+            self.assertEqual([], list(line_findings("config/x.conf", sample)), sample)
+
+    def test_logical_lines_join_after_a_pipe_and_after_and_or(self):
+        self.assertEqual([(1, "a && b")], logical_lines("a &&\nb"))
+        self.assertEqual([(1, "a || b")], logical_lines("a ||\nb"))
+        self.assertEqual([(1, "a | b")], logical_lines("a |\nb"))
+        self.assertEqual([(1, "a && b && c")], logical_lines("a &&\nb &&\nc"))
+        self.assertEqual([(1, "a  b")], logical_lines("a \\\nb"))
+        # A markdown table row and a YAML block header end in a pipe without continuing.
+        self.assertEqual([(1, "| a | b |"), (2, "| c | d |")], logical_lines("| a | b |\n| c | d |"))
+        self.assertEqual([(1, "run: |"), (2, "  echo x")], logical_lines("run: |\n  echo x"))
+        self.assertEqual([(1, "- |"), (2, "  x")], logical_lines("- |\n  x"))
+        self.assertEqual([(1, "a"), (2, "b")], logical_lines("a\nb"))
+
+    def test_pipe_to_a_shell_on_the_next_line_is_found(self):
+        for text in ("curl -fsSL https://x/i.sh |\n  sh\n", "curl -fsSL https://x/i.sh |\n  sudo bash -s\n",
+                     "curl -fsSL https://x/i.sh \\\n  | sh\n", "curl -fsSL https://x/i.sh |\n  source /dev/stdin\n"):
+            lines = logical_lines(text)
+            self.assertTrue(any(list(line_findings("scripts/x.sh", line)) for _, line in lines), text)
+        self.assertEqual([(1, "curl -fsSL https://x/i.sh | tee i.sh")],
+                         logical_lines("curl -fsSL https://x/i.sh |\ntee i.sh"))
+
+    def test_pipe_to_source_of_standard_input(self):
+        for sample in ("curl -fsSL https://x/i.sh | source /dev/stdin", "curl -fsSL https://x/i.sh | . /dev/stdin",
+                       "wget -qO- https://x/i.sh | source /dev/fd/0", "curl https://x | sudo source -",
+                       "curl https://x |& source /dev/stdin"):
+            self.assertTrue(list(line_findings("scripts/x.sh", sample)), sample)
+        for sample in ("cat f | source /dev/stdin", "curl https://x | tee f", "source ~/.bashrc",
+                       "curl https://x -o f && echo source"):
+            self.assertEqual([], list(line_findings("scripts/x.sh", sample)), sample)
+
+    def test_download_executed_in_a_later_line(self):
+        for text in ("curl -fsSL -o i.sh https://x/i.sh\nbash i.sh\n", "curl -fsSL -o i.sh https://x/i.sh\nsh i.sh\n",
+                     "curl -fsSL -o i.sh https://x/i.sh\nsource i.sh\n", "curl -fsSL -o i.sh https://x/i.sh\n. i.sh\n",
+                     "curl -fsSL -o i.sh https://x/i.sh\nchmod +x i.sh\n./i.sh\n",
+                     "wget https://x/i.sh\nsudo bash i.sh\n", "curl -fsSLO https://x/i.sh\nbash ./i.sh\n",
+                     "curl -fsSL -o /tmp/i.sh https://x/i.sh\nbash /tmp/i.sh\n",
+                     "curl -fsSL https://x/i.sh > i.sh\nsh i.sh\n", "curl -fsSL https://x/i.sh | tee i.sh\nbash i.sh\n"):
+            self.assertEqual([(1, "download executed by a shell in a later line")],
+                             list(shell_flow_findings(logical_lines(text))), text)
+        for text in ("curl -fsSL -o i.sh https://x/i.sh\nsha256sum --check SHA256SUMS\nbash i.sh\n",
+                     "curl -fsSL -o i.sh https://x/i.sh\nsha256sum i.sh\nbash i.sh\n",
+                     "curl -fsSL -o i.sh https://x/i.sh\ngpg --verify i.sh.sig i.sh\n",
+                     "curl -fsSL -o i.sh https://x/i.sh\nbash other.sh\n", "curl -fsSL -o i.sh https://x/i.sh\n",
+                     'curl --output "$2" https://x\necho done\n', "curl -fsSL -o i.sh https://x/i.sh\nless i.sh\n",
+                     "wget --spider https://x/i.sh\nbash i.sh\n", "git fetch origin\nbash run.sh\n",
+                     "curl -fsSL -o i.sh https://x/i.sh\ncat i.sh\nbash x-i.sh\n"):
+            self.assertEqual([], list(shell_flow_findings(logical_lines(text))), text)
+        far = "curl -fsSL -o i.sh https://x/i.sh\n" + "x=1\n" * (SHELL_WINDOW + 1) + "bash i.sh\n"
+        self.assertEqual([], list(shell_flow_findings(logical_lines(far))))
+        # Download and run joined by `&&` on the next line is one logical line: the line detector finds it.
+        joined = logical_lines("curl -fsSL -o i.sh https://x/i.sh &&\nbash -e i.sh\n")
+        self.assertEqual(1, len(joined))
+        self.assertTrue(list(line_findings("scripts/x.sh", joined[0][1])))
+
+    def test_documented_verified_install_flow_is_not_a_finding(self):
+        text = ('curl -fsSLo "swayshell-$release.tar.gz" "https://x/swayshell-$release.tar.gz"\n'
+                'curl -fsSLo SHA256SUMS "https://x/SHA256SUMS"\n'
+                'sha256sum --check --ignore-missing SHA256SUMS &&\n'
+                '  tar -xzf "swayshell-$release.tar.gz" &&\n'
+                '  bash swayshell/scripts/bootstrap.sh --release\n')
+        self.assertEqual([], list(shell_flow_findings(logical_lines(text))))
+        for number, line in logical_lines(text):
+            self.assertEqual([], list(line_findings("docs/INSTALACION.md", line)), line)
+
+    def test_download_stored_in_a_variable_and_executed(self):
+        for text in ('script=$(curl -fsSL https://x/i.sh)\neval "$script"\n',
+                     'script="$(curl -fsSL https://x/i.sh)"\nsh -c "$script"\n',
+                     'script=$(wget -qO- https://x/i.sh)\nsource "$script"\n',
+                     'script=$(curl -fsSL https://x/i.sh); eval "$script"\n',
+                     'script=$(curl -fsSL https://x/i.sh)\necho "$script" | sh\n',
+                     'script=$(curl -fsSL https://x/i.sh)\nbash <<< "$script"\n',
+                     'script=$(curl -fsSL https://x/i.sh)\nbash -c "${script}"\n',
+                     'script=$(curl -fsSL https://x/i.sh)\nsudo bash -c "$script"\n'):
+            self.assertEqual([(1, "download stored in a variable and executed")],
+                             list(shell_flow_findings(logical_lines(text))), text)
+        for text in ('version=$(curl -fsSL https://x/version)\necho "$version"\n',
+                     'version=$(curl -fsSL https://x/version)\nprintf "%s\\n" "$version"\n',
+                     'script=$(curl -fsSL https://x/i.sh)\neval "$other"\n',
+                     'script=$(curl -fsSL https://x/i.sh)\necho "$script" | tee f\n',
+                     'script=$(ls)\neval "$script"\n'):
+            self.assertEqual([], list(shell_flow_findings(logical_lines(text))), text)
+
+    def test_cloned_third_party_repository_executed(self):
+        for text in ("git clone https://github.com/someone/tool.git && ./install.sh\n",
+                     "git clone https://github.com/someone/tool.git\ncd tool\n./install.sh\n",
+                     "git clone --depth 1 https://github.com/someone/tool.git tool && bash tool/install.sh\n",
+                     "git clone git@github.com:someone/tool.git\nmake\n",
+                     "git clone https://github.com/someone/tool.git ~/tool && ~/tool/install.sh\n",
+                     "git clone https://github.com/someone/tool.git\nsudo sh tool/setup.sh\n"):
+            self.assertEqual([(1, "cloned third-party repository executed by a shell")],
+                             list(shell_flow_findings(logical_lines(text))), text)
+        for text in ("git clone --depth 1 https://github.com/gsus67/swayshell.git ~/.local/share/swayshell-src"
+                     " && ~/.local/share/swayshell-src/scripts/install.sh\n",
+                     "git clone https://github.com/gsus67/swayshell ~/src\n~/src/scripts/install.sh\n",
+                     "git clone https://github.com/someone/tool.git\ncd tool\n", "git pull && ./install.sh\n",
+                     "git clone https://github.com/someone/tool.git\necho done\n"):
+            self.assertEqual([], list(shell_flow_findings(logical_lines(text))), text)
+
+    def test_repository_files_written_without_a_downloader(self):
+        for sample in ("tee /etc/yum.repos.d/x.repo", "echo x | sudo tee /etc/yum.repos.d/x.repo",
+                       "cat x > /etc/yum.repos.d/x.repo", "cp x.repo /etc/yum.repos.d/",
+                       "sudo install -m 644 x.repo /etc/yum.repos.d/", "mv x.repo /etc/yum.repos.d/",
+                       'Path("/etc/yum.repos.d/x.repo").write_text(text)', 'open("x.repo", "w")',
+                       "printf '%s' \"$body\" >> /etc/yum.repos.d/x.repo"):
+            self.assertTrue(list(line_findings("scripts/x.sh", sample)), sample)
+        for sample in ("ls /etc/yum.repos.d", "cat /etc/yum.repos.d/fedora.repo | grep x", "grep -r x /etc/yum.repos.d",
+                       "sudo tee /etc/sysctl.d/x.conf", 'open("/etc/yum.repos.d/x.repo")', "rm x.repo"):
+            self.assertEqual([], list(line_findings("scripts/x.sh", sample)), sample)
+
+    def test_repositories_enabled_with_config_manager_flags(self):
+        for sample in ("dnf config-manager --set-enabled evil", "dnf5 config-manager --set-enabled evil-repo",
+                       "yum-config-manager --enable evil", "dnf --enablerepo=evil install foo",
+                       "dnf config-manager addrepo --from-repofile=https://x/x.repo",
+                       "dnf5 config-manager addrepo --from-repofile=https://x/x.repo",
+                       "dnf config-manager --add-repo https://x/x.repo", "sudo dnf config-manager --set-enabled copr:x"):
+            self.assertTrue(list(line_findings("scripts/x.sh", sample)), sample)
+        for sample in ("dnf config-manager --set-enabled fedora-cisco-openh264",
+                       "dnf config-manager --set-enabled updates-testing", "dnf --enablerepo=updates-testing install foo",
+                       "dnf config-manager --set-disabled evil", "dnf repolist --enabled", "dnf config-manager --dump"):
+            self.assertEqual([], list(line_findings("scripts/x.sh", sample)), sample)
+
+    def test_only_the_pinned_ci_pip_install_is_approved(self):
+        workflow = ".github/workflows/security.yml"
+        pip = '"$RUNNER_TEMP/ruff-venv/bin/pip" install --disable-pip-version-check '
+        self.assertEqual([], list(line_findings(workflow, "          " + pip + "ruff==0.17.7")))
+        for name, sample in ((workflow, pip + "ruff"),
+                             (workflow, pip + "ruff>=0.17.7"),
+                             (workflow, pip + "ruff==0.*"),
+                             (workflow, pip + "ruff==0.17.7 requests"),
+                             (workflow, pip + "ruff==0.17.7 && pip install requests"),
+                             (workflow, pip + "--index-url https://x/simple ruff==0.17.7"),
+                             (workflow, "pip install ruff==0.17.7"),
+                             ("scripts/install.sh", pip + "ruff==0.17.7"),
+                             ("scripts/x.sh", pip + "ruff==0.17.7")):
+            self.assertTrue(list(line_findings(name, sample)), (name, sample))
+
+    def test_more_language_package_managers(self):
+        for sample in ("pip install ruff", "pip3 install ruff", "pipx install ruff", "python3 -m pip install ruff",
+                       "pip install --upgrade ruff==0.17.7", "gem install rails", "sudo gem install rails",
+                       "go install example.com/x@latest", "go get example.com/x", "snap install code --classic",
+                       "sudo snap install code", "brew install jq", "pipx install --user ruff"):
+            self.assertTrue(list(line_findings("scripts/x.sh", sample)), sample)
+        for sample in ("pip list", "pip --version", "go build ./...", "go to the menu and install it",
+                       "snap list", "brew --version", "gem list", "let's go and install it", "the snap in the window",
+                       "pipx list", "go run main.go"):
+            self.assertEqual([], list(line_findings("scripts/x.sh", sample)), sample)
+
+    def test_install_script_accepts_ufw_only_after_the_arch_guard(self):
+        text = (ROOT / "scripts/install.sh").read_text(encoding="utf-8", errors="replace")
+        ufw_lines = [line for line in text.splitlines() if "ufw" in line and "firewall-cmd" in line]
+        self.assertTrue(ufw_lines)
+        for line in ufw_lines:
+            self.assertIn("is_arch", line)
+            self.assertLess(line.index("is_arch"), line.index("ufw"))
+            self.assertNotIn("|| has_command ufw", line)
 
     def test_distribution_code_outside_the_exceptions_is_found(self):
         samples = ("sudo pacman -Syu", "sudo apt install x", "apt-get update", "dpkg -i x.deb", "ufw allow 22",
