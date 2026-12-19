@@ -452,6 +452,11 @@ function barPositions() {
     return ["top", "right", "bottom", "left"];
 }
 
+// Two layout states with the same bar settings differ only in which modules there are and where they go.
+function sameBar(previous, next) {
+    return JSON.stringify(previous.bar) === JSON.stringify(next.bar);
+}
+
 function layoutState(candidate) {
     const bar = candidate.bar;
     return {lang: candidate.lang, layout: candidate.layout, modules: candidate.modules,

@@ -192,6 +192,19 @@ class IconTests(unittest.TestCase):
                     # Plain Unicode shared with the fallback table needs no Nerd font.
                     self.assertTrue(ord(char) < 0x2800 or any(ord(char) in span for span in allowed))
 
+    def test_every_startmenu_tool_has_its_own_glyph(self):
+        panel = (ROOT / "shell/modules/startmenu/Panel.qml").read_text(encoding="utf-8")
+        tools = set(re.findall(r'\["[\w-]+", "(tool-[\w-]+)"', panel))
+        self.assertIn("tool-krita", tools)
+        for name in ("unicode", "nerd"):
+            with self.subTest(icon_set=name):
+                glyphs = table(name)
+                wanted = tools | {"windows-vm"}
+                self.assertFalse(wanted - glyphs.keys())
+                self.assertEqual(len({glyphs[tool] for tool in wanted}), len(wanted))
+        # Krita draws: a paint brush, not the eyedropper next to it in the font.
+        self.assertEqual(table("nerd")["tool-krita"], r"\uF1FC")
+
     @unittest.skipUnless(shutil.which("fc-list") and shutil.which("fc-query"), "fontconfig requerido")
     def test_startmenu_glyphs_exist_in_an_installed_nerd_font(self):
         faces = subprocess.run(  # noqa: S603 - resolved fc-list, fixed format
@@ -214,7 +227,8 @@ class IconTests(unittest.TestCase):
         endpoints = [tuple(int(part, 16) for part in bounds.split("-")) for bounds in ranges]
         nerd = table("nerd")
         for key in ("download", "trash", "package", "web", "flatpak", "chat", "aur", "shell-update",
-                    "tools", "appearance", "timezone", "energy"):
+                    "tools", "appearance", "timezone", "energy", "palette", "windows-vm",
+                    *sorted(name for name in nerd if name.startswith("tool-"))):
             codepoint = ord(json.loads('"' + nerd[key] + '"'))
             with self.subTest(icon=key, codepoint=hex(codepoint)):
                 self.assertTrue(any(bounds[0] <= codepoint <= bounds[-1] for bounds in endpoints))
