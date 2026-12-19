@@ -1,16 +1,21 @@
 """The centred search palette of the Crystal theme."""
 
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from io import StringIO
 import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell")
+CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
 
 
 class SearchPaletteTests(unittest.TestCase):
@@ -49,10 +54,34 @@ class SearchPaletteTests(unittest.TestCase):
         after_guard = handler[handler.index(guard) + len(guard):]
         self.assertNotIn("return true", after_guard)
         self.assertNotIn("return false", after_guard)
-        # The CLI counts any answer of the IPC call as done for `search`, unlike `task-view`.
-        cli = (ROOT / "bin/swayshellctl").read_text(encoding="utf-8")
-        self.assertIn('"search": ("toggleSearch",)', cli)
-        self.assertEqual(cli.count('result.stdout.strip() == "false"'), 1)
+
+    def run_cli(self, action, stdout):
+        """Run the real CLI with one answer from the shell's IPC; return its exit code and the IPC call."""
+        answer = subprocess.CompletedProcess([], 0, stdout=stdout, stderr="")
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ, {"XDG_CONFIG_HOME": directory}, clear=True))
+            stack.enter_context(patch("sys.argv", ["swayshellctl", action]))
+            stack.enter_context(patch("shutil.which", return_value="/usr/bin/quickshell"))
+            runner = stack.enter_context(patch("subprocess.run", return_value=answer))
+            stack.enter_context(redirect_stdout(StringIO()))
+            stack.enter_context(redirect_stderr(StringIO()))
+            try:
+                code = CLI["main"]()
+            except (CLI["ConfigError"], SystemExit) as error:
+                code = error.code if isinstance(error, SystemExit) else 1
+        return code, runner.call_args_list
+
+    def test_cli_counts_any_answer_as_done_for_search_unlike_task_view(self):
+        # `toggleSearch` is void, so whatever the shell answers means it ran; `toggleTaskView` answers
+        # false when the view is not available, and that must reach the user as a failure.
+        for action, method in (("search", "toggleSearch"), ("task-view", "toggleTaskView")):
+            for answer in ("", "true\n", "false\n"):
+                with self.subTest(action=action, answer=answer):
+                    code, calls = self.run_cli(action, answer)
+                    self.assertEqual(len(calls), 1)
+                    command = calls[0].args[0]
+                    self.assertEqual(command[-3:], ["call", "swayshell", method])
+                    self.assertEqual(code, 1 if (action == "task-view" and answer == "false\n") else 0)
 
     def test_managed_shortcut_is_free_in_the_base_config(self):
         base = (ROOT / "config/sway-base.conf").read_text(encoding="utf-8")

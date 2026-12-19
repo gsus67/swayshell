@@ -162,17 +162,17 @@ has_command() {
 }
 
 # Arch-only code stays hidden elsewhere: Fedora also packages pacman, so the command proves nothing.
+arch_system=
 is_arch() {
-    local key value file=${SWAYSHELL_OS_RELEASE:-/etc/os-release}
-    [[ -r $file ]] || return 1
-    while IFS='=' read -r key value || [[ -n $key ]]; do
-        value=${value//[\"\']/}
-        case $key in
-            ID) [[ $value == arch ]] && return 0 ;;
-            ID_LIKE) [[ " $value " == *" arch "* ]] && return 0 ;;
-        esac
-    done < "$file"
-    return 1
+    # The decision lives in the start menu's maintenance module, which reads os-release; asked once.
+    if [[ -z $arch_system ]]; then
+        arch_system=no
+        if [[ -n $translator ]] &&
+            "$translator" -B "$root/shell/modules/startmenu/maintenance.py" is-arch 2>/dev/null; then
+            arch_system=yes
+        fi
+    fi
+    [[ $arch_system == yes ]]
 }
 
 has_font() {

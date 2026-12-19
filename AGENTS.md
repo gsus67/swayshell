@@ -33,17 +33,50 @@ archivos versionados de `.github/`, `bin/`, `config/`, `docs/`, `examples/`,
 fuera `AGENTS.md` y `CHANGELOG.md` (deben citar los términos prohibidos para
 enunciar las reglas y su historial) y `tests/` (esa prueba cita los patrones que
 detecta). No omite ningún archivo en silencio: los que no son UTF-8 se leen con
-`errors="replace"`. Detecta SwayFX (`swayfx`, `layer_effects`, `blur_radius`),
-cualquier activación de COPR (`dnf copr enable`, también en listas, con
-tabuladores o con `config-manager addrepo`) y descargas ejecutadas por un shell
-(`curl … | sh`, `bash <(curl …)`, `sh -c "$(curl …)"`, descargar a un fichero y
-ejecutarlo en la misma línea lógica). Una tubería sin descarga previa (`x | sh`)
-ejecuta contenido local y no es un hallazgo. La única excepción de COPR es
-`jdxcode/mise`, limitada a `shell/modules/startmenu/maintenance.py` y a sus
-literales exactos con límites de token (`jdxcode/mise-evil`, `evil/jdxcode/mise`
-o `…:jdxcode:mise-evil` fallan). También comprueba la regla 9 en los mismos
-archivos: detecta `macOS`, `Windows 11` y las comparaciones («como en», «igual
-que en», «al estilo de», «like», «as in», «similar to»… seguidas de `Windows` o
-`macOS`); no es un hallazgo hablar de programas, de la máquina virtual o de
-ventanas de Windows (`Select a Windows program`). No comprueba la regla 2
-(sondeos): eso lo cubre la revisión (regla 7).
+`errors="replace"`.
+
+Regla 1. Detecta SwayFX (`swayfx`, `sway-fx`, `scenefx`, `layer_effects`,
+`blur_radius`, `corner_radius`), cualquier activación de COPR (`dnf copr enable`,
+también en listas, con tabuladores o con `config-manager`/`yum-config-manager`
+`--add-repo`, `addrepo` o `--from-repofile`), la instalación de un paquete desde
+una URL (`dnf install https://…rpm`, `rpm -ivh https://…`), cualquier
+`flatpak remote-add` o `remote-modify` y las descargas ejecutadas por un shell:
+`curl … | sh` (también hacia `python`, `perl`, `ruby` o `node`, y con `sudo -u root`,
+`env`, `-E` o `--` delante), `bash <(curl …)`, `eval`, `source` o `.` con
+`"$(curl …)"` (también con `<<<`), `sh -c "$(curl …)"` y descargar a un fichero
+(`-o`, `--output` o una redirección) y ejecutarlo en la misma línea lógica
+(`&& sh f`, `; bash f`, `chmod +x f && ./f`, `source f`). Una tubería sin descarga
+previa (`x | sh`) ejecuta contenido local y no es un hallazgo. Las únicas
+excepciones son: COPR `jdxcode/mise`, limitada a
+`shell/modules/startmenu/maintenance.py` y a sus literales exactos con límites de
+token (`jdxcode/mise-evil`, `evil/jdxcode/mise` o `…:jdxcode:mise-evil` fallan), y
+el remoto Flathub de usuario de ese mismo archivo
+(`flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`;
+cualquier otro remoto, o el mismo en otro archivo, falla).
+
+Regla 9, en los mismos archivos. Detecta los nombres `macOS`, `Windows 10`,
+`Windows 11` (también en minúsculas) y `Win10`/`Win11`, `Mac dock`/`Mac menu bar`,
+las formas `macOS-style`, `Windows-like`, `KDE-inspired`… y las frases comparativas
+(«como (en)», «igual que (en)», «al estilo de», «tipo», «like», «as in», «similar
+to», «inspired by», «modeled after», «copied from»…, con o sin artículo) seguidas
+de `Windows`, `Mac`, `macOS`, `KDE`, `GNOME`, `Plasma`, `Cinnamon`, `Xfce` o
+`Hyprland`. No es un hallazgo hablar de programas, de la máquina virtual o de
+ventanas de Windows (`Select a Windows program`), de una dirección MAC ni de
+`gnome-keyring`: `Windows`, `Mac` y `Plasma` distinguen mayúsculas.
+
+Regla 8, solo en el código (`.py`, `.sh`, `.qml`, `.js` y `bin/`; no en docs,
+i18n ni README, que explican las distribuciones admitidas). Detecta `pacman`,
+`pacman-conf`, `paccache`, `makepkg`, `yay`, `paru`, `apt`, `apt-get`, `dpkg` y
+`ufw` como palabra completa fuera de la lista exacta de archivos y palabras
+aprobados (`APPROVED_ARCH_CODE` en la prueba: `scripts/install.sh`,
+`shell/modules/about/system_details.py`, `lib/swayshell/system_information.py`,
+`shell/modules/startmenu/cleanup.py`, `shell/modules/startmenu/maintenance.py`
+y los archivos del panel de cortafuegos), y comprueba que cada archivo aprobado
+conserve su marca de detección de distribución. `ufw` está permitido en el panel
+de cortafuegos porque es uno de sus dos motores (con firewalld) y está empaquetado
+en Fedora. La comprobación es por archivo: que la detección envuelva cada uso
+concreto sigue siendo cosa de la revisión (regla 7).
+
+No comprueba la regla 2 (sondeos): eso lo cubre la revisión (regla 7). Tampoco es
+un análisis semántico: son patrones, y una forma nueva de eludirlos exige ampliar
+la prueba, con un caso positivo y uno negativo.

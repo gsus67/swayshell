@@ -18,8 +18,9 @@ Item {
     readonly property var brightness: brightnessLoader.item
 
     readonly property bool wifiReady: network?.available === true && network.hasWifi
-    // The gamma capability is checked only after the user opens the controls (checkGamma).
+    // The gamma capability is checked only after the panel opens (panelOpened).
     property bool gammaRequested: false
+    property bool gammaPending: false
     readonly property bool nightlightReady: nightlight?.available === true
         && (nightlight.active || gammaLoader.item?.supported !== false)
     readonly property bool probingGamma: gammaLoader.item?.busy === true
@@ -44,9 +45,24 @@ Item {
             Qt.callLater(controls.stopIfUnused);
     }
 
-    // Called when the user opens the controls; a running Night Light needs no check.
+    // The panel calls this when it opens, however it was opened (click, IPC or shortcut), and calls
+    // panelClosed when it goes away. The check runs once per opening: at once, or as soon as the Night
+    // Light tool reports in while the panel is still open. It never runs on close or on a timer.
+    function panelOpened(): void {
+        gammaPending = true;
+        checkGamma();
+    }
+
+    function panelClosed(): void {
+        gammaPending = false;
+    }
+
+    // A running Night Light needs no check.
     function checkGamma(): void {
-        if (!running || nightlight?.available !== true || nightlight.active)
+        if (!running || !gammaPending || nightlight?.available !== true)
+            return;
+        gammaPending = false;
+        if (nightlight.active)
             return;
         if (gammaLoader.item)
             gammaLoader.item.refresh();
@@ -59,7 +75,17 @@ Item {
             return;
         running = false;
         gammaRequested = false;
+        gammaPending = false;
         hostServices = {};
+    }
+
+    // The Night Light tool may report in after the panel opened.
+    Connections {
+        target: controls.nightlight
+        ignoreUnknownSignals: true
+        function onAvailableChanged(): void {
+            controls.checkGamma();
+        }
     }
 
     Loader {

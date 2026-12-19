@@ -6,7 +6,7 @@ Requisito: Fedora con `git`. Copia y pega este único bloque en una terminal
 dentro de tu sesión gráfica:
 
 ```sh
-git clone --depth 1 --branch v0.1.118 https://github.com/gsus67/swayshell.git ~/.local/share/swayshell-src && ~/.local/share/swayshell-src/scripts/install.sh
+git clone --depth 1 --branch v0.1.119 https://github.com/gsus67/swayshell.git ~/.local/share/swayshell-src && ~/.local/share/swayshell-src/scripts/install.sh
 ```
 
 1. El instalador pide la contraseña de `sudo` en la terminal e instala lo mínimo.

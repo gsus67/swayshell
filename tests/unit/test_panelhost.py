@@ -600,12 +600,112 @@ ShellRoot {
         self.assertIn("clip: Theme.panelRadius > 0", panel_body)
         self.assertIn("border.width: Theme.floatingPanels ? 1 : Theme.borderWidth", panel_body)
         self.assertIn("border.color: Theme.floatingPanels ? Theme.panelOutline : Theme.accent", panel_body)
+        smoke =(ROOT / "tests/smoke/shell.qml").read_text(encoding="utf-8")
+        self.assertNotIn("PopupWindow", smoke)
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar PanelHost")
+    def test_quickshell_panels_have_no_blur_property_and_no_glass_window(self):
+        # The real Theme and the real PanelHost (only its window type is swapped): the panels are one
+        # opaque window, with no blur setting in the theme and no second window behind the panel.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            shell.mkdir()
+            (shell / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+            (shell / "ui").symlink_to(ROOT / "shell/ui", target_is_directory=True)
+            (root / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+            (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (shell / "ProbeHost.qml").write_text(probe_host(), encoding="utf-8")
+            (shell / "TestPanel.qml").write_text("""
+import QtQuick
+
+Item {
+    required property var settings
+    required property var screen
+    required property var services
+    implicitWidth: 240
+    implicitHeight: 120
+}
+""", encoding="utf-8")
+            (shell / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    QtObject { id: appearance; property bool running: false }
+
+    ProbeHost {
+        id: host
+        services: ({appearance})
+    }
+
+    function report() {
+        const keys = [];
+        for (const key in Theme)
+            keys.push(key);
+        host.toggle({id: "probe", settings: {}, panel: Qt.resolvedUrl("TestPanel.qml")},
+                    Quickshell.screens[0], 100, 30, "top");
+        return {blur: Theme.panelBlur === undefined, blurry: keys.filter(key => /blur/i.test(key)),
+                open: host.isOpen, themeKeys: keys.length};
+    }
+
+    // Every path ends the process: a failure is reported, never left running.
+    Timer {
+        interval: 200
+        running: true
+        onTriggered: {
+            try {
+                console.log("GLASS " + JSON.stringify(root.report()));
+            } catch (error) {
+                console.log("GLASS_ERROR " + error);
+            }
+            Qt.quit();
+        }
+    }
+
+    Timer {
+        interval: 8000
+        running: true
+        onTriggered: {
+            console.log("GLASS_ERROR watchdog");
+            Qt.exit(1);
+        }
+    }
+}
+""", encoding="utf-8")
+            env = {**os.environ, "HOME": directory, "QT_QPA_PLATFORM": "offscreen",
+                   "QT_QPA_PLATFORMTHEME": "generic", "QT_QUICK_BACKEND": "software",
+                   "XDG_RUNTIME_DIR": directory, "XDG_CACHE_HOME": directory,
+                   "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            try:
+                result = subprocess.run(  # noqa: S603 - resolved quickshell, fixed local QML test
+                    [QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                    env=env, capture_output=True, text=True, timeout=20,
+                )
+            except subprocess.TimeoutExpired as error:
+                self.fail(f"Panel probe timed out\n{error.stdout!r}\n{error.stderr!r}")
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertNotIn("GLASS_ERROR", output)
+            for error in ("ReferenceError", "TypeError", "Binding loop"):
+                self.assertNotIn(error, output)
+            report = json.loads(next(line.split("GLASS ", 1)[1]
+                                     for line in output.splitlines() if "GLASS " in line))
+            self.assertTrue(report["open"], report)
+            # Enumerating the singleton must really list its properties, or the next check proves nothing.
+            self.assertGreater(report["themeKeys"], 20, report)
+            self.assertTrue(report["blur"], "Theme tiene una propiedad panelBlur")
+            self.assertEqual(report["blurry"], [])
+            self.assertEqual(probe_host().count("FloatingWindow {"), 1,
+                             "el panel es una sola ventana, sin ventana de cristal")
+        # The window type is swapped above, so the layer-shell namespace is checked on the real file.
+        source = (ROOT / "shell/core/PanelHost.qml").read_text(encoding="utf-8")
         self.assertNotIn("swayshell-panel-glass", source)
         self.assertNotIn("panelBlur", source)
         self.assertEqual(source.count("PanelWindow {"), 1)
-
-        smoke = (ROOT / "tests/smoke/shell.qml").read_text(encoding="utf-8")
-        self.assertNotIn("PopupWindow", smoke)
 
     @unittest.skipUnless(QS, "quickshell requerido para probar PanelHost")
     def test_quickshell_panel_host_resizes_and_handles_clicks_inside_backdrop(self):

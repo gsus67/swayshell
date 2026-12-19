@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
+from swayshell import shell_update
 from swayshell.foot_theme import stub_ini, theme_ini
 
 # Executables of the base system the installer already requires (systemd, coreutils, util-linux,
@@ -117,6 +118,88 @@ class InstallTests(unittest.TestCase):
 
     def cli(self, *args):
         return self.run_command(ROOT / "bin/swayshellctl", *args)
+
+    def git(self, directory, *args):
+        environment = {"PATH": os.defpath, "HOME": str(self.home), "LC_ALL": "C",
+                       "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+        return subprocess.run(  # noqa: S603 - absolute Git, minimal environment, fixed arguments
+            [shell_update.GIT, "-C", str(directory), "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+             "-c", "commit.gpgsign=false", *args],
+            env=environment, capture_output=True, check=True, text=True, timeout=60,
+        ).stdout
+
+    def release_source(self):
+        """A repository with the project's files at a commit tagged v0.1.119, and a later untagged commit."""
+        source = self.home / "release-source"
+        for name in filter(None, self.git(ROOT, "ls-files", "-co", "--exclude-standard", "-z").split("\0")):
+            origin = ROOT / name
+            if origin.is_file() or origin.is_symlink():
+                (source / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(origin, source / name, follow_symlinks=False)
+        self.git(source, "init", "-q", "-b", "main")
+        self.git(source, "add", "-A")
+        self.git(source, "commit", "-q", "-m", "release")
+        self.git(source, "tag", "v0.1.119")
+        self.git(source, "commit", "-q", "--allow-empty", "-m", "after the release")
+        return source
+
+    def release_clone(self, destination, *, detached_untagged=False):
+        """A clone of the release as the quick install makes it, with the official origin URL."""
+        source = self.release_source()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if detached_untagged:
+            self.git(self.home, "clone", "-q", "--branch", "v0.1.119", f"file://{source}", str(destination))
+            self.git(destination, "checkout", "-q", "--detach", self.git(source, "rev-parse", "HEAD").strip())
+        else:
+            self.git(self.home, "clone", "-q", "--depth", "1", "--branch", "v0.1.119",
+                     f"file://{source}", str(destination))
+        self.git(destination, "config", "remote.origin.url", shell_update.ORIGIN)
+        return destination
+
+    def accepted_by_updates(self, clone):
+        """What the menu update and the bootstrap require: a branch tracking origin, with nothing modified."""
+        return shell_update.checkout_state(shell_update.locate(clone))
+
+    def test_release_clone_is_not_accepted_for_updates_before_the_installer_runs(self):
+        clone = self.release_clone(self.home / ".local/share/swayshell-src")
+        self.assertEqual(self.git(clone, "branch", "--show-current").strip(), "")
+        with self.assertRaises(shell_update.UpdateError):
+            self.accepted_by_updates(clone)
+
+    def test_installer_leaves_a_release_tag_clone_on_main_tracking_origin(self):
+        clone = self.release_clone(self.home / ".local/share/swayshell-src")
+        result = self.run_command(clone / "scripts/install.sh", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git(clone, "symbolic-ref", "-q", "HEAD").strip(), "refs/heads/main")
+        ref, upstream, head = self.accepted_by_updates(clone)
+        self.assertEqual((ref, upstream), ("refs/heads/main", "refs/heads/main"))
+        self.assertEqual(head, self.git(clone, "rev-parse", "HEAD").strip())
+        self.assertEqual(self.git(clone, "describe", "--tags", "--exact-match", "HEAD").strip(), "v0.1.119")
+        # Running it again changes nothing.
+        self.assertEqual(self.run_command(clone / "scripts/install.sh", "--yes").returncode, 0)
+        self.assertEqual(self.accepted_by_updates(clone), (ref, upstream, head))
+
+    def test_dry_run_does_not_touch_a_release_tag_clone(self):
+        clone = self.release_clone(self.home / ".local/share/swayshell-src")
+        result = self.run_command(clone / "scripts/install.sh", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git(clone, "branch", "--show-current").strip(), "")
+
+    def test_clone_without_an_exact_release_tag_stays_rejected(self):
+        clone = self.release_clone(self.home / ".local/share/swayshell-src", detached_untagged=True)
+        result = self.run_command(clone / "scripts/install.sh", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git(clone, "branch", "--show-current").strip(), "")
+        self.assertEqual(self.git(clone, "branch", "--list", "main").strip(), "")
+        with self.assertRaises(shell_update.UpdateError):
+            self.accepted_by_updates(clone)
+
+    def test_a_release_clone_outside_the_official_source_path_stays_untouched(self):
+        clone = self.release_clone(self.home / "elsewhere/swayshell")
+        result = self.run_command(clone / "scripts/install.sh", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git(clone, "branch", "--show-current").strip(), "")
+        self.assertEqual(self.git(clone, "branch", "--list", "main").strip(), "")
 
     def test_parent_links_outside_home_are_rejected_before_writes(self):
         with tempfile.TemporaryDirectory() as outside:
@@ -1245,7 +1328,7 @@ class InstallTests(unittest.TestCase):
             with self.subTest(user_config=user_config):
                 self.write_sway_config(user_config)
                 self.assertEqual(self.install().returncode, 0)
-                installed =self.sway_config.read_bytes()
+                installed = self.sway_config.read_bytes()
                 self.assertNotIn(b"layer_effects", installed)
                 self.assertNotIn(b"blur_radius 8", installed)
                 self.assertEqual(installed.count(b"blur_radius 4"), user_config.count(b"blur_radius 4"))

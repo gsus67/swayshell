@@ -6,6 +6,9 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "startmenu"))
 
 
 def command(*args):
@@ -55,19 +58,10 @@ def displays():
     return ", ".join(modes[:8])
 
 
-def is_arch(os_release=Path("/etc/os-release")):
-    """Whether os-release names Arch; Fedora also ships pacman files, so only this decides."""
-    try:
-        lines = os_release.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return False
-    for line in lines:
-        key, _, value = line.partition("=")
-        if key == "ID" and value.strip().strip("\"'").lower() == "arch":
-            return True
-        if key == "ID_LIKE" and "arch" in value.strip().strip("\"'").lower().split():
-            return True
-    return False
+def is_arch():
+    """Whether this is Arch; Fedora also ships pacman files, so only the start menu's os-release decision counts."""
+    import maintenance
+    return maintenance.is_arch()
 
 
 def package_count(arch=None, pacman=Path("/var/lib/pacman/local")):

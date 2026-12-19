@@ -6,7 +6,18 @@ intermedias no tienen sección propia.
 Las mejoras reducen riesgos concretos; sus límites se describen en el
 [modelo de amenazas](docs/MODELO-AMENAZAS.md).
 
-## Sin publicar
+## v0.1.119
+
+- **Versión del proyecto en `VERSION`.** El archivo `VERSION` (`0.1.119`) fija la
+  versión; la instalación rápida del README y de `docs/INSTALACION.md` clona
+  `v0.1.119`, la primera etiqueta cuyo instalador deja la copia en `main`
+  siguiendo a `origin`, como exigen las actualizaciones del menú y el bootstrap.
+  Las pruebas comparan la etiqueta del README con `VERSION`, no con las etiquetas
+  de Git, y ejecutan el instalador real sobre un clon con etiqueta.
+- **Una sola detección de Arch.** El instalador y el panel «Acerca de» usan
+  `distribution()` de `shell/modules/startmenu/maintenance.py` (subcomando
+  `is-arch` en el instalador). Se quita el gancho `SWAYSHELL_OS_RELEASE`, y un
+  `os-release` ilegible cuenta como sistema que no es Arch, sin errores.
 
 - **Reglas del proyecto en el repositorio.** `AGENTS.md` fija las reglas
   obligatorias (solo Sway y repositorios oficiales de Fedora, sin sondeos al

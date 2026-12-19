@@ -2,7 +2,8 @@ import QtQuick
 import qs.core
 
 // Asks the compositor whether an output offers a gamma ramp. It runs only when the user opens the
-// controls (refresh is called by QuickSettings): never at startup and never on a timer.
+// controls (QuickSettings loads it when the panel opens and calls refresh on later openings): never at
+// startup, never on close and never on a timer.
 Item {
     id: probe
 

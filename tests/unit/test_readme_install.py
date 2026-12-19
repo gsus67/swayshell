@@ -2,7 +2,6 @@
 
 import json
 import re
-import subprocess
 import unittest
 from pathlib import Path
 
@@ -18,15 +17,9 @@ def quick_commands(name):
     return [block.strip() for block in FENCE.findall(text) if "git clone" in block]
 
 
-def release_tags():
-    # The project has no version file: the version is the latest vX.Y.Z git tag.
-    try:
-        listing = subprocess.run(["git", "-C", str(ROOT), "tag", "--list", "v*"], capture_output=True,
-                                 check=True, text=True).stdout
-    except (OSError, subprocess.CalledProcessError):
-        return []
-    return sorted((tuple(map(int, m.groups())), tag) for tag in listing.split()
-                  if (m := TAG.fullmatch(tag)))
+def project_version():
+    """The version in the VERSION file; never read from Git tags, which a CI checkout may not have."""
+    return (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 
 
 class QuickInstallTest(unittest.TestCase):
@@ -60,15 +53,18 @@ class QuickInstallTest(unittest.TestCase):
         self.assertEqual(self.command("README.md"), self.command("docs/INSTALACION.md"))
 
     def test_branch_is_the_project_version(self):
-        match = BRANCH.search(self.command("README.md"))
-        self.assertIsNotNone(match)
-        tag = match.group(1)
-        self.assertRegex(tag, TAG)
-        tags = release_tags()
-        if not tags:
-            self.skipTest("no release tags in this checkout")
-        self.assertIn(tag, [name for _, name in tags])
-        self.assertEqual(tag, tags[-1][1], "the quick install must use the latest release tag")
+        version = project_version()
+        self.assertRegex(f"v{version}", TAG)
+        for name in ("README.md", "docs/INSTALACION.md"):
+            with self.subTest(name=name):
+                match = BRANCH.search(self.command(name))
+                self.assertIsNotNone(match)
+                self.assertEqual(match.group(1), f"v{version}",
+                                 "the quick install must clone the tag of the version in VERSION")
+
+    def test_the_changelog_has_a_section_for_the_project_version(self):
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertRegex(changelog, rf"(?m)^## v{re.escape(project_version())}$")
 
     def test_verified_procedure_kept_after_the_quick_install(self):
         for name in ("README.md", "docs/INSTALACION.md"):
@@ -82,16 +78,10 @@ class QuickInstallTest(unittest.TestCase):
 
 
 class InstallerAdoptsReleaseCloneTest(unittest.TestCase):
-    """`git clone --branch vX.Y.Z` is detached; updates need a local main tracking origin."""
+    """`git clone --branch vX.Y.Z` is detached; updates need a local main tracking origin.
 
-    def test_installer_creates_tracking_main(self):
-        script = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
-        self.assertIn("$home_real/.local/share/swayshell-src", script)
-        for fragment in ("switch -q -c main", "config branch.main.remote origin",
-                         "config branch.main.merge refs/heads/main"):
-            self.assertIn(fragment, script)
-        # It runs after the dry run exits, so --dry-run never changes the clone.
-        self.assertLess(script.index("message install.dry_wait"), script.index("\nadopt_release_clone\n"))
+    The installer's behavior on a real tagged clone is tested in tests/unit/test_install.py.
+    """
 
     def test_warning_is_translated(self):
         for language in ("es", "en"):

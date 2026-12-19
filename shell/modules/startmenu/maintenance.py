@@ -465,7 +465,8 @@ def arch_manager(*, stable=False):
 def os_release():
     try:
         return platform.freedesktop_os_release()
-    except OSError:
+    except (OSError, UnicodeError):
+        # Missing or unreadable (permissions, invalid UTF-8): no known distribution.
         return {}
 
 
@@ -477,6 +478,10 @@ def distribution():
     if os_id == "arch" or "arch" in os_info.get("ID_LIKE", "").split():
         return "arch"
     return ""
+
+
+def is_arch():
+    return distribution() == "arch"
 
 
 def ssh_system():
@@ -3037,6 +3042,8 @@ def has_foot_parent():
 
 
 def main(arguments):
+    if arguments == ["is-arch"]:
+        return 0 if is_arch() else 1
     if arguments == ["installer-arch"]:
         context = package_context(True)
         return 0 if context and context[0] == PACMAN else 1

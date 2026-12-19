@@ -56,8 +56,12 @@ class QuickSettingsTests(unittest.TestCase):
                 (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             mod = root / "modules/quicksettings"
             shutil.copytree(MODULE, mod)
+            # Each run of the check leaves one line, so the tests can count how many times it ran.
             (mod / "gamma_probe.py").write_text(
-                "from pathlib import Path\nPath(__file__).with_name('gamma-ran').write_text('1')\nraise SystemExit(0)\n")
+                "from pathlib import Path\n"
+                "with Path(__file__).with_name('gamma-runs').open('a') as runs:\n"
+                "    runs.write('run\\n')\n"
+                "raise SystemExit(0)\n")
             # The path is always redirected; without the fake there is no brightness control.
             backlight = root / "brightnessctl"
             script = f"""#!{sys.executable}
@@ -82,14 +86,17 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
                                  .replace("interval: 10000", "interval: 100"))
             shell = root / "shell.qml"
             shell.write_text(template.replace("WIDGET_URL", json.dumps((mod / "Widget.qml").as_uri()))
-                             .replace("PANEL_URL", json.dumps((mod / "Panel.qml").as_uri())))
+                             .replace("PANEL_URL", json.dumps((mod / "Panel.qml").as_uri()))
+                             .replace("GAMMA_URL", json.dumps((mod / "GammaProbe.qml").as_uri()))
+                             .replace("RUNS_URL", json.dumps((mod / "gamma-runs").as_uri())))
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QML_XHR_ALLOW_FILE_READ": "1",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
             result = subprocess.run(  # noqa: S603 - resolved Quickshell, fixed local test fixture
                 [QS, "-p", str(shell), "--no-color"], env=env,
-                capture_output=True, text=True, timeout=12,
+                capture_output=True, text=True, timeout=20,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -104,8 +111,10 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
             self.assertEqual(json.loads((root / "brightness-write.json").read_text()), [
                 "--machine-readable", "--class=backlight", "--device", "test_backlight", "--min-value=1", "set", "1%",
             ])
-            # The gamma check ran once the user opened the controls.
-            self.assertTrue((root / "modules/quicksettings/gamma-ran").is_file())
+            # The QML probe counts the runs as it goes (one per opening of the panel, none at startup, on
+            # close or while waiting); the last step instantiates GammaProbe by itself and may add one.
+            runs = (root / "modules/quicksettings/gamma-runs").read_text().splitlines()
+            self.assertIn(len(runs), (2, 3))
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_eleven_and_crystal_tiles_and_bar_status(self):
@@ -183,8 +192,8 @@ ShellRoot {
     property bool wifiHardware: false
     property var calls: []
     property int opens: 0
-    property bool gammaChecked: false
     property int phase: -1
+    property double since: 0
     property double dragCheckedAt: 0
     readonly property var services: ({network: network, bluetooth: bluetooth, nightlight: nightlight,
         audio: audio, battery: battery, power: power})
@@ -348,7 +357,7 @@ ShellRoot {
         }
     }
     Timer {
-        interval: 8000
+        interval: 16000
         running: true
         onTriggered: {
             console.error("Tiempo agotado en fase " + root.phase);
@@ -377,17 +386,13 @@ ShellRoot {
             require(!find(panel.item, "output") && !find(panel.item, "input") && !find(panel.item, "stream"),
                 "se ofreció una fuente o dispositivo ficticio");
             require(find(panel.item, "brightness").visible, "debe mostrar brillo válido");
+            // The panel is open but there is no Night Light tool yet: nothing to check.
+            require(!settings.gammaRequested, "sin luz nocturna no se comprueba el gamma");
             hardware = true;
             phase++;
         } else if (phase === 1 && settings.nightlightReady && !settings.probingGamma) {
-            if (!gammaChecked) {
-                // The tile is there from the declared tool alone; no check ran at startup or on a timer.
-                require(!settings.gammaRequested, "sin comprobación de gamma antes de abrir los controles");
-                gammaChecked = true;
-                widget.togglePanel();
-                require(settings.gammaRequested, "abrir los controles comprueba el gamma");
-                return;
-            }
+            // The panel was already open when the Night Light tool reported in: the check ran then, once.
+            require(settings.gammaRequested, "con los controles abiertos se comprueba el gamma");
             require(!find(panel.item, "wifi").visible, "Wi-Fi sin adaptador");
             wifiHardware = true;
             for (const name of ["wifi", "bluetooth", "nightlight", "volume", "output",
@@ -454,6 +459,32 @@ ShellRoot {
             require(JSON.stringify(calls) === JSON.stringify(["wifi:true", "bluetooth", "nightlight",
                 "output", "volume:0.64", "input", "input_volume:0.5", "stream_volume:1.5", "mute:firefox"]),
                 "acciones: " + calls);
+            // Opening the panel checked the gamma once; closing it (phase 7) checked nothing.
+            require(runs() === 1, "una sola comprobación de gamma al abrir: " + runs());
+            nightlight.active = false;
+            since = Date.now();
+            phase++;
+        } else if (phase === 9 && Date.now() - since > 500) {
+            // The panel is closed and the widgets stay alive: no timer or startup path asks again.
+            require(runs() === 1, "esperar con el panel cerrado no comprueba el gamma: " + runs());
+            // Opening without the bar button (IPC or shortcut) never goes through togglePanel.
+            panel.open();
+            since = Date.now();
+            phase++;
+        } else if (phase === 10 && Date.now() - since > 1200) {
+            require(opens === 1, "la apertura sin botón no pasa por el widget");
+            require(runs() === 2, "abrir sin botón comprueba el gamma una vez: " + runs());
+            panel.active = false;
+            since = Date.now();
+            phase++;
+        } else if (phase === 11 && Date.now() - since > 500) {
+            require(runs() === 2, "cerrar el panel no comprueba el gamma: " + runs());
+            const probeComponent = Qt.createComponent(GAMMA_URL);
+            require(probeComponent.status === Component.Ready, "GammaProbe carga: " + probeComponent.errorString());
+            const probe = probeComponent.createObject(panel);
+            const found = timers(probe);
+            probe.destroy();
+            require(found.length === 0, "GammaProbe no puede tener temporizador: " + found.length);
             second.active = false;
             require(settings.widgets === 1 && settings.running, "quitar una pantalla conserva servicios");
             primary.active = false;
@@ -465,6 +496,28 @@ ShellRoot {
             });
             phase++;
         }
+    }
+
+    // Number of gamma checks so far: the fixture helper appends one line per run.
+    function runs() {
+        const request = new XMLHttpRequest();
+        request.open("GET", RUNS_URL, false);
+        request.send();
+        return request.responseText.split("\n").filter(line => line !== "").length;
+    }
+
+    // Repeating or one-shot timers below item. The runner's own deadline bounds its single child.
+    function timers(item) {
+        let found = [];
+        for (const child of item.data) {
+            if (child.executable !== undefined)
+                continue;
+            if (typeof child.interval === "number" && child.repeat !== undefined && child.triggered !== undefined)
+                found.push(child);
+            if (child.data)
+                found = found.concat(timers(child));
+        }
+        return found;
     }
 }
 '''

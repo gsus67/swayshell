@@ -24,7 +24,10 @@ Item {
     implicitWidth: Theme.quickSettingsWidth
     implicitHeight: Math.min(Theme.quickSettingsMaxHeight, contents.implicitHeight + 2 * Theme.spacing)
 
+    // The host loads this panel when it opens, whatever opened it (bar click, IPC or shortcut), and
+    // unloads it when it closes: loading it is the one moment the gamma capability is checked.
     Component.onDestruction: {
+        panel.controls?.panelClosed();
         if (panel.brightness)
             panel.brightness.dragging = false;
     }
@@ -51,7 +54,10 @@ Item {
     }
     onBluetoothChanged: refreshBluetooth()
     onLooseBluetoothOffChanged: refreshBluetooth()
-    Component.onCompleted: refreshBluetooth()
+    Component.onCompleted: {
+        refreshBluetooth();
+        panel.controls.panelOpened();
+    }
     // The panel keeps the keyboard-focused control in view with any theme: the Wi-Fi and Bluetooth
     // lists follow the loose modules, so they can show up with the classic theme too.
     readonly property Item focusedItem: panel.Window.activeFocusItem

@@ -320,6 +320,58 @@ class SettingsTests(unittest.TestCase):
                 self.assertEqual(self.run_cli(layout, "undo")[0], 0, self.err.getvalue())
                 self.assertEqual(self.config(), original)
 
+    def test_tiles_snapshot_does_not_take_a_false_for_the_original_when_the_copy_has_no_switch(self):
+        # The copy names the tile with only section and order: it does not say whether the tile had a
+        # switch, so a `false` in raw may be one an earlier run of `tiles` wrote and is not remembered.
+        tiles_snapshot = CLI["tiles_snapshot"]
+        saved = {"version": 1, "modules": {"network": {"section": "right", "order": 3},
+                                           "bluetooth": {"section": "left", "order": 1}}}
+        result = tiles_snapshot(saved, {"modules": {"network": {"enabled": False}, "bluetooth": {"enabled": True}}})
+
+        self.assertEqual(result["modules"]["network"], {"section": "right", "order": 3})
+        # A `true` cannot be that run's own: it is the user's switch and it is remembered.
+        self.assertEqual(result["modules"]["bluetooth"], {"section": "left", "order": 1, "enabled": True})
+        # The copy given is not changed in place.
+        self.assertEqual(saved["modules"]["bluetooth"], {"section": "left", "order": 1})
+
+    def test_tiles_snapshot_leaves_the_empty_entry_alone_even_when_raw_has_a_switch_on(self):
+        # The empty entry says the tile had no switch. Later the user turns it on: that `true` is theirs
+        # now, not the tile's original, and the copy still says "no switch" so `undo` removes it.
+        tiles_snapshot = CLI["tiles_snapshot"]
+        saved = {"version": 1, "modules": {"audio": {}, "nightlight": {}, "network": {"enabled": False}}}
+        raw = {"modules": {"audio": {"enabled": True}, "nightlight": {"enabled": False},
+                           "network": {"enabled": True}}}
+        result = tiles_snapshot(saved, raw)
+
+        self.assertEqual(result["modules"]["audio"], {})
+        self.assertEqual(result["modules"]["nightlight"], {})
+        # A copy that already has the switch keeps it too.
+        self.assertEqual(result["modules"]["network"], {"enabled": False})
+        # What no entry knows is completed: its switch, or an empty entry when it had none.
+        result = tiles_snapshot({"version": 1, "modules": {}},
+                                {"modules": {"bluetooth": {"enabled": False}, "audio": {"enabled": True}}})
+        self.assertEqual(result["modules"], {"bluetooth": {"enabled": False}, "audio": {"enabled": True},
+                                             "network": {}, "nightlight": {}})
+
+    def test_layout_tiles_keeps_a_tile_without_switch_empty_after_the_user_turns_it_on(self):
+        for layout in ("eleven-layout", "crystal-layout"):
+            with self.subTest(layout=layout):
+                shutil.rmtree(self.root / "state", ignore_errors=True)
+                original = {"version": 1, "modules": {"network": {"enabled": False}}}
+                self.write_config(original)
+                self.assertEqual(self.run_cli(layout, "apply")[0], 0, self.err.getvalue())
+                copy = self.root / f"state/swayshell/{layout}.json"
+                self.forget_tile_switches(copy, network=False)
+                self.assertEqual(self.run_cli(layout, "tiles")[0], 0, self.err.getvalue())
+
+                # Bluetooth had no switch; `tiles` turned it off; the user turns it on and runs `tiles` again.
+                self.assertEqual(self.run_cli("enable", "bluetooth")[0], 0, self.err.getvalue())
+                self.assertEqual(self.run_cli(layout, "tiles")[0], 0, self.err.getvalue())
+
+                self.assertEqual(json.loads(copy.read_text())["modules"].get("bluetooth"), {})
+                self.assertEqual(self.run_cli(layout, "undo")[0], 0, self.err.getvalue())
+                self.assertEqual(self.config(), original)
+
     def test_layout_tiles_completes_the_copy_even_when_the_tiles_are_already_off(self):
         original = {"version": 1, "modules": {key: {"enabled": False} for key in self.tiles_off}}
         for layout in ("eleven-layout", "crystal-layout"):
