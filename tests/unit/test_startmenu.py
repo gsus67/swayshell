@@ -575,7 +575,7 @@ class DesktopEntryTests(unittest.TestCase):
             "rustdesk": {"id": "com.rustdesk.RustDesk", "icon": ""},
             "roblox": {"id": "org.vinegarhq.Sober", "icon": ""},
             "ai": {"antigravity": "", "claude": "installed", "grok": "", "codex": "", "hermes": "",
-                   "chatgpt": "", "opencode": "", "pi": ""},
+                   "chatgpt": "", "opencode": "", "pi": "installed"},
             "removals": {"packages": True, "user_packages": True, "messaging": ["telegram", "whatsapp"],
                          "ai": ["pi"]},
             "gpus": ["AMD Radeon"], "zones": ["America/Mexico_City", "Europe/Madrid", "UTC"],
@@ -721,7 +721,7 @@ class DesktopEntryTests(unittest.TestCase):
             self.assertEqual(command[command.index("--") + 1:], [
                 "/usr/bin/python3", "-B", str(menu / "maintenance.py"), entrypoint, "en", action, value,
             ])
-        # "All applications": Enter installed Lutris and its right click removed Pi a second time.
+        # Root search: Enter installed Lutris. "All applications": the right click removed Pi a second time.
         launches = [json.loads(line) for line in (self.root / "launches.log").read_text().splitlines()]
         self.assertEqual(launches.count(["lutris", ""]), 1)
         self.assertEqual(launches.count(["remove-ai", "pi"]), 2)
@@ -794,6 +794,14 @@ ShellRoot {
         list.forceLayout();
         list.currentIndex = index;
         return findButton(list.itemAtIndex(index), panel.visibleEntries[index].id, "objectName");
+    }
+
+    // What the user sees and what a screen reader hears, not just the row properties.
+    function showsInstalled(row) {
+        const installed = I18n.t("startmenu.app_installed");
+        const label = row && findButton(row, installed, "text");
+        return !!label && label.visible && label.width > 0
+            && row.Accessible.description.split(" · ").includes(installed);
     }
 
     function removeItem(menu) {
@@ -1230,7 +1238,7 @@ ShellRoot {
                 phase++;
             } else if (phase === 1 && host.isOpen && panel.pages.apps.length === 5 && panel.pages.modules.length) {
                 root.require(panel.categories.map(entry => entry.id).join(",") ===
-                    "apps,install,remove,gaming,update,appearance,modules,system,first-steps,energy", "wrong Spanish root order");
+                    "apps,install,remove,update,appearance,modules,system,first-steps,energy", "wrong Spanish root order");
                 root.require(!panel.categories.some(entry => entry.id === "security"),
                     "Security must not be a first-level category");
                 const securityIds = ["firewall", "disks", "autologin"];
@@ -1426,8 +1434,9 @@ ShellRoot {
                 root.require(panel.pages.system.find(entry => entry.id === "cleanup")?.label === "Limpieza"
                     && panel.pages.system.find(entry => entry.id === "exe-saves")?.label === "Guardados de .exe",
                     "System must include the localized labels for Cleanup and EXE saves");
-                root.require(panel.categories.find(entry => entry.id === "gaming").icon === "gamepad"
-                    && Icons.glyph("gamepad"), "Gaming lacks its gamepad icon");
+                root.require(!panel.categories.some(entry => entry.id === "gaming")
+                    && panel.pages.install.find(entry => entry.id === "install-gaming").icon === "gamepad"
+                    && Icons.glyph("gamepad"), "Games live only under Install, with their gamepad icon");
                 const entries = panel.categories.concat(panel.pages.install, panel.pages.system, panel.pages.security, panel.pages.update);
                 for (const [entry, icon] of Object.entries({install: "download", remove: "trash",
                     "install-packages": "package", "install-web-apps": "web", "install-flatpak": "flatpak",
@@ -1477,7 +1486,7 @@ ShellRoot {
                     "Power must follow First steps with standard row spacing");
                 host.move(steps, steps.width / 2, 1);
                 host.move(steps);
-                root.require(steps.selected && list.currentIndex === 8, "mouse motion did not select First steps");
+                root.require(steps.selected && list.currentIndex === 7, "mouse motion did not select First steps");
                 host.press(Qt.Key_Down);
                 root.require(energy.selected && !steps.selected, "keyboard did not take over pointer selection");
                 panel.setPage("root");
@@ -1704,7 +1713,7 @@ ShellRoot {
                        && panel.currentChoice("bar-position") === "left") {
                 root.require(panel.page === "root", "reopening did not reset navigation");
                 root.require(panel.categories.map(entry => entry.id).join(",") ===
-                    "apps,install,remove,gaming,update,appearance,modules,system,first-steps,energy", "wrong English root order");
+                    "apps,install,remove,update,appearance,modules,system,first-steps,energy", "wrong English root order");
                 root.require(power.hibernateChecks === 2 && panel.powerActions.some(entry => entry.id === "hibernate"),
                     "reopening did not refresh or expose supported hibernation");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "appearance"));
@@ -2184,6 +2193,19 @@ ShellRoot {
                 widget.widget.togglePanel();
                 phase = 16;
             } else if (phase === 16 && host.isOpen && panel.maintenanceData.terminal) {
+                // The search from the root hides the same empty Remove sections as the Remove page.
+                const loadedData = panel.maintenanceData;
+                const removeSearch = root.findButton(panel, "menuSearch", "objectName");
+                const removeFound = () => panel.visibleEntries.filter(entry => entry.page === "remove")
+                    .map(entry => entry.id);
+                panel.testMaintenance.data = Object.assign({}, loadedData, {removals: {}, ai: {}});
+                removeSearch.text = "messaging";
+                root.require(panel.visibleEntries.length > 0 && removeFound().length === 0,
+                    "Root search must not offer empty Remove sections");
+                panel.testMaintenance.data = loadedData;
+                root.require(removeFound().includes("remove-messaging"),
+                    "Root search must offer a Remove section with content");
+                removeSearch.text = "";
                 panel.activate(panel.menuEntries.find(entry => entry.id === "remove"));
                 const originalMaintenance = panel.maintenanceData;
                 for (const arch of [false, true]) {
@@ -2213,6 +2235,8 @@ ShellRoot {
                 }
                 // Nothing installed at all: installed AI CLIs without an uninstaller would show an informative manual row.
                 panel.testMaintenance.data = Object.assign({}, originalMaintenance, {aur_supported: true, removals: {}, ai: {}});
+                root.require(panel.menuEntries.map(entry => entry.id).join(",") === "nothing-to-remove",
+                    "Remove must not offer empty sections");
                 for (const section of panel.pages.remove) {
                     panel.activate(section);
                     const [empty] = panel.menuEntries;
@@ -2225,6 +2249,8 @@ ShellRoot {
                     root.require(panel.page === "remove", section.id + " must return to Remove");
                 }
                 panel.testMaintenance.data = originalMaintenance;
+                root.require(panel.menuEntries.map(entry => entry.id).join(",")
+                    === "remove-packages,remove-messaging,remove-ai", "Remove must list only sections with content");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "remove-messaging"));
                 root.require(panel.page === "remove-messaging"
                     && panel.menuEntries.map(entry => entry.id).join(",") === "telegram,whatsapp"
@@ -2247,10 +2273,13 @@ ShellRoot {
                 widget.widget.togglePanel();
                 phase = 18;
             } else if (phase === 18 && host.isOpen && panel.maintenanceData.terminal) {
-                panel.activate(panel.menuEntries.find(entry => entry.id === "gaming"));
+                panel.activate(panel.menuEntries.find(entry => entry.id === "install"));
+                panel.activate(panel.menuEntries.find(entry => entry.id === "install-gaming"));
                 phase = 19;
-            } else if (phase === 19 && host.isOpen && panel.interactive(panel.menuEntries[0])) {
-                root.require(panel.page === "gaming" && panel.menuEntries.map(entry => entry.id).join(",")
+            // Reopening reloads the catalog: wait for it, or it would replace the applications injected below.
+            } else if (phase === 19 && host.isOpen && panel.interactive(panel.menuEntries[0])
+                    && !panel.apps.loading && !panel.apps.refreshPending) {
+                root.require(panel.page === "install-gaming" && panel.menuEntries.map(entry => entry.id).join(",")
                     === "steam,heroic,lutris,battlenet,roblox,xbox-cloud-gaming,geforce-now,proton-ge,corsair-hub",
                     "wrong Gaming subentries");
                 const cloudGames = panel.menuEntries.filter(entry => ["xbox-cloud-gaming", "geforce-now"].includes(entry.id));
@@ -2258,15 +2287,25 @@ ShellRoot {
                     && cloudGames.every(entry => entry.description
                         === I18n.t("startmenu.game_" + entry.id.replace(/-/g, "_") + "_description")),
                     "Cloud games must show the compatibility note");
-                for (const name of ["gaming", "install-gaming"]) {
-                    const roblox = panel.pages[name].find(entry => entry.id === "roblox");
-                    root.require(roblox?.label === "Roblox (Sober)"
-                        && roblox.description === I18n.t("startmenu.game_roblox_description")
-                        && roblox.desktopIds[0] === "org.vinegarhq.Sober.desktop"
-                        && roblox.iconNames[0] === "org.vinegarhq.Sober", "Roblox must show its warning and app icon");
-                }
+                const roblox = panel.pages["install-gaming"].find(entry => entry.id === "roblox");
+                root.require(roblox?.label === "Roblox (Sober)"
+                    && roblox.description === I18n.t("startmenu.game_roblox_description")
+                    && roblox.desktopIds[0] === "org.vinegarhq.Sober.desktop"
+                    && roblox.iconNames[0] === "org.vinegarhq.Sober", "Roblox must show its warning and app icon");
                 const list = root.findButton(panel, "menuList", "objectName");
-                panel.setPage("gaming", 3);
+                const gamesData = panel.maintenanceData;
+                panel.testMaintenance.data = Object.assign({}, gamesData,
+                    {removals: Object.assign({}, gamesData.removals, {gaming: ["steam"]})});
+                list.forceLayout();
+                const steamRow = root.findButton(panel, "steam", "objectName");
+                root.require(panel.menuEntries[0].installedGame && !panel.interactive(panel.menuEntries[0])
+                    && steamRow?.opacity < 1 && root.showsInstalled(steamRow)
+                    && panel.unavailableReason(panel.menuEntries[0]) === "",
+                    "An installed game must be dimmed, inert and say so");
+                host.press(Qt.Key_Return);
+                root.require(host.isOpen && !panel.testMaintenance.launching, "An installed game was installed again");
+                panel.testMaintenance.data = gamesData;
+                panel.setPage("install-gaming", 3);
                 list.forceLayout();
                 const battlenetRow = root.findButton(panel, "battlenet", "objectName");
                 root.require(battlenetRow && !panel.interactive(panel.menuEntries[3]) && battlenetRow.opacity < 1
@@ -2279,8 +2318,60 @@ ShellRoot {
                 root.require(panel.interactive(panel.menuEntries[3])
                     && root.findButton(panel, "battlenet", "objectName")?.opacity === 1,
                     "Battle.net must be interactive when Lutris is installed");
-                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {lutris: false});
-                panel.setPage("gaming", 0);
+                // Installed Proton-GE and Battle.net are not catalog apps: inert in their pages and in search.
+                const launchers = panel.apps.entries;
+                const offered = [["install-gaming", "proton-ge"], ["compatibility", "proton-ge"],
+                    ["install-gaming", "battlenet"]];
+                const listed = (level, id) => {
+                    panel.setPage(level);
+                    return panel.menuEntries.find(entry => entry.id === id);
+                };
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {lutris: true,
+                    removals: Object.assign({}, panel.removals, {proton_ge: false})});
+                for (const [level, id] of offered) {
+                    const entry = listed(level, id);
+                    root.require(!entry.installedGame && panel.interactive(entry),
+                        "A missing game must be installable: " + level + " " + id);
+                }
+                const searches = [["Proton-GE", "proton-ge", "compatibility,install-gaming"],
+                    ["Battle.net", "battlenet", "install-gaming"]];
+                const searched = (query, id) => {
+                    panel.setPage("root");
+                    panel.searchField.text = query;
+                    return panel.matches.filter(entry => entry.id === id);
+                };
+                for (const [query, id, levels] of searches) {
+                    const found = searched(query, id);
+                    root.require(found.map(entry => entry.page).sort().join(",") === levels
+                        && found.every(entry => !entry.installedGame && panel.interactive(entry)),
+                        "Search must offer a missing game: " + query);
+                }
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
+                    {removals: Object.assign({}, panel.removals, {proton_ge: true})});
+                panel.apps.entries = launchers.concat([{id: "net.lutris.battlenet.desktop", name: "Battle.net",
+                    path: "", generic: "", keywords: [], icon: ""}]);
+                const installed = entry => entry.installedGame && !panel.interactive(entry)
+                    && entry.detail === I18n.t("startmenu.app_installed") && panel.unavailableReason(entry) === "";
+                for (const [level, id] of offered) {
+                    root.require(installed(listed(level, id)),
+                        "An installed game must be inert: " + level + " " + id);
+                    root.require(root.showsInstalled(root.listRow(panel, entry => entry.id === id)),
+                        "An installed game row must say that it is installed: " + level + " " + id);
+                }
+                for (const [query, id, levels] of searches) {
+                    const found = searched(query, id);
+                    root.require(found.map(entry => entry.page).sort().join(",") === levels && found.every(installed),
+                        "Search must show an installed game as installed: " + query);
+                    const row = root.listRow(panel, entry => entry.id === id);
+                    root.require(row.opacity < 1 && root.showsInstalled(row) && panel.statusMessage === "",
+                        "The installed search row must be dimmed and say so: " + query);
+                    host.press(Qt.Key_Return);
+                    root.require(host.isOpen && !panel.testMaintenance.launching,
+                        "Search installed an installed game again: " + query);
+                }
+                panel.apps.entries = launchers;
+                panel.testMaintenance.data = Object.assign({}, gamesData, {lutris: false});
+                panel.setPage("install-gaming", 0);
                 host.press(Qt.Key_Return);
                 phase = 20;
             } else if (phase === 20 && !host.isOpen) {
@@ -2501,7 +2592,7 @@ ShellRoot {
                 phase = 80;
             } else if (phase === 80 && host.isOpen && !panel.testMaintenance.loading) {
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {flatpak: true, flathub: true});
-                panel.setPage("gaming");
+                panel.setPage("install-gaming");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "heroic"));
                 phase = 81;
             } else if (phase === 81 && !host.isOpen) {
@@ -2514,7 +2605,7 @@ ShellRoot {
                 widget.widget.togglePanel();
                 phase = 82;
             } else if (phase === 82 && host.isOpen && !panel.testMaintenance.loading) {
-                panel.setPage("gaming");
+                panel.setPage("install-gaming");
                 panel.activate(panel.menuEntries.find(entry => entry.id === "xbox-cloud-gaming"));
                 phase = 83;
             } else if (phase === 83 && !host.isOpen) {
@@ -2542,6 +2633,22 @@ ShellRoot {
                 panel.back();
                 root.require(panel.page === "install" && panel.visibleEntries[root.findButton(panel, "menuList", "objectName").currentIndex]?.id === "tools",
                     "Back from Tools must select Tools in Install");
+                const searchVm = (page, ids) => {
+                    const interfaceLanguage = I18n.language;
+                    for (const language of ["es", "en"]) {
+                        I18n.language = language;
+                        for (const query of ["máquina virtual", "virtual machine"]) {
+                            panel.setPage(page);
+                            panel.searchField.text = query;
+                            for (const id of ids)
+                                root.require(panel.matches.filter(entry => entry.id === id).length === 1,
+                                    "Search must find the Windows VM row: " + language + " " + query + " " + id);
+                        }
+                    }
+                    I18n.language = interfaceLanguage;
+                    panel.setPage("tools");
+                };
+                searchVm("root", ["windows-vm"]);
                 panel.setPage("tools");
                 const bitwarden = panel.menuEntries.find(entry => entry.id === "bitwarden");
                 root.require(bitwarden?.label === "Bitwarden" && bitwarden.desktopIds[0] === "com.bitwarden.desktop.desktop"
@@ -2561,7 +2668,8 @@ ShellRoot {
                     "LocalSend must show its firewall note and app icon in Install → Tools");
                 const toolsData = panel.maintenanceData;
                 const vm = () => panel.pages.tools.find(entry => entry.id === "windows-vm");
-                root.require(vm().label === "Windows virtual machine" && !vm().catalogAction
+                root.require(vm().label === "Windows" && vm().icon === "windows-vm" && vm().appIcon === false
+                    && !vm().catalogAction
                     && vm().description === I18n.t("startmenu.windows_vm_description")
                     && vm().desktopIds[0] === "swayshell-windows-vm.desktop" && panel.interactive(vm()),
                     "Without a virtual machine the row must offer to install it");
@@ -2574,6 +2682,8 @@ ShellRoot {
                     && panel.pages["remove-tools"].some(entry => entry.id === "remove-windows-vm"
                         && entry.app === "tools:windows_vm"),
                     "Remove → Tools must offer the Windows VM");
+                searchVm("root", ["stop-windows-vm", "repair-windows-vm"]);
+                searchVm("remove", ["remove-windows-vm"]);
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData,
                     {windows_vm_reason: "startmenu.windows_vm_kvm"});
                 for (const id of ["windows-vm", "stop-windows-vm", "repair-windows-vm"]) {
@@ -2722,10 +2832,15 @@ ShellRoot {
                 host.click(claude, claude.width / 2, claude.height / 2, Qt.RightButton);
                 root.require(!claudeMenu.visible, "Right click without any action must not open a menu");
                 search.text = "lutris";
+                root.require(!panel.visibleEntries.some(entry => entry.app === "gaming:lutris"),
+                    "All applications must not list an app that is not installed");
+                panel.setPage("root");
+                search.text = "lutris";
                 const lutris = root.listRow(panel, entry => entry.app === "gaming:lutris");
-                root.require(lutris.entry.detail === "Available" && lutris.entry.catalogAction === "install"
-                    && panel.visibleEntries.filter(entry => entry.app === "gaming:lutris").length === 1,
-                    "The All applications search must find an installable app once");
+                root.require(lutris.entry.detail === "Install" && lutris.entry.catalogAction === "install"
+                    && panel.visibleEntries.filter(entry => entry.app === "gaming:lutris").length === 1
+                    && panel.visibleEntries[0].app === "gaming:lutris",
+                    "The root search must find an installable app once, first");
                 host.press(Qt.Key_Return);
                 phase = 911;
             } else if (phase === 911 && !host.isOpen) {
@@ -2735,6 +2850,8 @@ ShellRoot {
                 panel.setPage("all-apps");
                 root.findButton(panel, "menuSearch", "objectName").text = "pi";
                 const pi = root.listRow(panel, entry => entry.app === "ai:pi");
+                root.require(pi.entry.detail === "Installed" && pi.entry.catalogAction === "open",
+                    "An installed AI CLI without a launcher must be listed and only open");
                 host.click(pi, pi.width / 2, pi.height / 2, Qt.RightButton);
                 const menu = root.childObject(pi, "applicationMenu");
                 const remove = root.removeItem(menu);

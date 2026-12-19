@@ -287,7 +287,9 @@ ShellRoot {
                         && nextLayout.bar.position === root.runtime.bar.position;
                     const keepEditor = panelHost.panelItem?.editingBarLayout === true && sameContext
                         && JSON.stringify(nextEntry.settings) === JSON.stringify(openEntry.settings);
-                    const keepSettingsPanel = panelHost.panelItem?.keepOpenOnSettingsChange === true && sameContext;
+                    const keepSettingsPanel = panelHost.panelItem?.keepOpenOnSettingsChange === true && sameContext
+                        && (panelHost.panelItem.keepOpenOnBarChange !== false
+                            || Resolved.sameBar(root.runtime, nextLayout));
                     if (keepSettingsPanel)
                         panelHost.updateEntry(nextEntry);
                     else if (!keepEditor)

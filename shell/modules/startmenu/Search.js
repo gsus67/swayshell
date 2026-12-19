@@ -114,9 +114,10 @@ function contextual(rows, context) {
     return result;
 }
 
-// "All applications": the installed application rows plus the installable catalog rows, one row per app, sorted by
-// name, each saying whether it is installed. Dedupe and state are the ones of contextual(). A catalog row that
-// replaces an application row also takes its name and keywords, so searching for them still finds it.
+// "All applications": only what is installed, one row per app, sorted by name. That is the application rows plus
+// the catalog rows whose app is installed (an AI CLI has no launcher of its own). Dedupe and state are the ones of
+// contextual(). A catalog row that replaces an application row also takes its name and keywords, so searching for
+// them still finds it.
 function allApps(applications, catalog, context, locale) {
     const replaced = {};
     for (const row of applications) {
@@ -125,6 +126,7 @@ function allApps(applications, catalog, context, locale) {
             replaced[twin.app] = (replaced[twin.app] ?? []).concat(row.label, row.aliases ?? []);
     }
     return contextual(applications.concat(catalog), context)
+        .filter(row => !row.app || ["installed", "present"].includes(context.state(row)))
         .map(row => Object.assign({}, row, {divider: false, parentLabel: ""},
             row.app ? {} : {detail: context.labels.installed},
             replaced[row.app] ? {aliases: (row.aliases ?? []).concat(replaced[row.app])} : {}))

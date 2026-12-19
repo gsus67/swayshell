@@ -42,7 +42,8 @@ abren un terminal flotante para revisar y confirmar la operación. Instalar
 ofrece las dependencias que falten. Flatpak muestra nombres y resúmenes de las
 aplicaciones, y Compatibilidad abre archivos `.exe` y `.msi` con Wine.
 **Instalar → AI** usa logotipos empaquetados en el repositorio (`shell/icons/web`), sin red ni caché.
-**Eliminar → Gaming** quita Steam, Lutris o Proton-GE. **Eliminar → Módulos**
+**Eliminar → Gaming** quita juegos y lanzadores, como Steam o Lutris, y
+**Eliminar → Compatibilidad** quita Proton-GE. **Eliminar → Módulos**
 permite desactivar módulos integrados y archivar módulos de usuario.
 **Sistema → Aplicaciones predeterminadas** ofrece Mousepad, imv y mpv.
 El instalador también los ofrece como paquetes opcionales.

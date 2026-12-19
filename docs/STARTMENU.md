@@ -42,8 +42,8 @@ para que la raíz quepa en el 90 % de la altura de la pantalla.
 
 El buscador recibe el foco al abrir y conserva su tamaño y posición dentro
 del menú en todos los niveles. El primer nivel sigue el orden Aplicaciones,
-Instalar, Eliminar, Gaming, Actualizar, Apariencia, Módulos, Sistema, Primeros
-pasos y Energía en ambos idiomas. Los iconos
+Instalar, Eliminar, Actualizar, Apariencia, Módulos, Sistema, Primeros pasos y
+Energía en ambos idiomas. Los juegos están en **Instalar → Gaming**. Los iconos
 usan Nerd Fonts v3 cuando hay una fuente compatible y tienen alternativa Unicode.
 La cabecera muestra el título del submenú hasta que empiezas a escribir.
 La búsqueda recorre todo el árbol desde cualquier submenú. Las coincidencias
@@ -70,14 +70,15 @@ juegos y herramientas) y muestra una sola fila por aplicación:
 - Mientras el sistema comprueba lo instalado no se ofrece instalar ni abrir.
 
 **Todas las aplicaciones**, la primera fila de **Aplicaciones**, junta las
-aplicaciones instaladas y las del catálogo instalable sin repetir ninguna,
-ordenadas por nombre. En el diseño Eleven la abre también el botón del mismo
-nombre. Su buscador filtra solo esa lista y cada fila indica **Instalada** o
-**Disponible**. Un clic o Intro abre la aplicación instalada o instala la que
-falta, con las mismas acciones de Instalar en una terminal flotante. El clic
-derecho ofrece **Eliminar**, con la confirmación habitual, en las aplicaciones
-del catálogo que tienen desinstalador; para el resto no aparece. Volver regresa
-a Aplicaciones.
+aplicaciones instaladas, incluidas las del catálogo que no tienen acceso directo
+(como las CLI de IA), sin repetir ninguna y ordenadas por nombre. Lo que no está
+instalado no aparece: se instala desde **Instalar** o desde la búsqueda general.
+En el diseño Eleven la abre también el botón del mismo nombre. Su buscador filtra
+solo esa lista y cada fila indica **Instalada**. Un clic o Intro abre la
+aplicación, salvo en las instaladas que no tienen lanzador ni nada que abrir:
+esas filas solo informan. El clic derecho ofrece **Eliminar**, con la
+confirmación habitual, en las aplicaciones del catálogo que tienen
+desinstalador; para el resto no aparece. Volver regresa a Aplicaciones.
 
 Mueve el ratón sobre una fila o pulsa ↑ o ↓ para cambiar la selección.
 Al abrir o cambiar de página, un puntero quieto conserva la selección que
@@ -89,6 +90,7 @@ flotante y responder «¿Instalar X? [S/n]». Hibernar sin swap solo muestra el 
 Los terminales de mantenimiento muestran el título de la acción en el idioma del
 menú y presentan el comando antes de pedir confirmación.
 Los interruptores de Módulos se accionan desde cualquier punto de su fila.
+Accionar un interruptor no cierra el menú.
 → abre el submenú
 seleccionado con el campo vacío. El botón Atrás del ratón sube un nivel y
 deja abierto el menú en la raíz.
@@ -173,7 +175,8 @@ Solo con `theme.name: "eleven"`, la primera pantalla de Inicio se organiza así:
 3. **Recomendados**: las últimas aplicaciones abiertas y, hasta completar seis,
    otras instaladas. Cada una lleva debajo «Abierta hace poco», su nombre
    genérico o «Aplicación instalada».
-4. **Más opciones**: las categorías, plegadas hasta que se pulsa.
+4. **Más opciones**: las categorías, plegadas hasta que se pulsa. El menú
+   recuerda si la dejaste abierta o cerrada.
 5. **Pie** con el usuario, que abre Sistema, y el botón de energía.
 
 Tab y las flechas izquierda y derecha recorren los controles visibles en ese
@@ -544,10 +547,13 @@ marcar varios paquetes, flechas para cambiar de selección y Esc para cancelar.
 Dentro del menú, Esc, Retroceso y el botón Atrás del ratón suben un nivel.
 
 **Eliminar** sigue el orden de **Instalar**. Las secciones son Paquetes, Web
-apps, Flatpak, AUR (solo en Arch), Mensajería, Gaming, Compatibilidad, AI y
-Desarrollo (que incluye LocalSend). Módulos aparece al final de Eliminar. Cada sección
-vacía muestra **Nada que eliminar**. Al elegir un elemento instalado, el
-terminal flotante muestra el comando y pide confirmación antes de ejecutarlo.
+apps, Flatpak, AUR (solo en Arch), Mensajería, Gaming, Compatibilidad, AI,
+Herramientas (que incluye LocalSend), Desarrollo y Creación y streaming.
+Módulos aparece al final de Eliminar. Solo se listan las secciones con algo que
+quitar, en el menú y en la búsqueda, así que van apareciendo según instalas
+cosas; si no hay ninguna, se muestra **Nada que eliminar**. Al elegir un
+elemento instalado, el terminal flotante muestra el comando y pide confirmación
+antes de ejecutarlo.
 
 - **Paquetes** usa `dnf5 list --available` en Fedora y `pacman -Slq` en Arch
   para instalar desde repositorios oficiales estables habilitados y
@@ -638,7 +644,7 @@ Instalar usa los orígenes configurados y los helpers instalados.
 
 ### Máquina virtual de Windows
 
-Está en **Instalar → Herramientas → Máquina virtual de Windows**. Antes de
+Está en **Instalar → Herramientas → Windows**, con el icono de Windows. Antes de
 crearla, esa fila la instala; con el acceso directo creado, muestra **Abrir**.
 Cuando hay algo que quitar, el mismo submenú ofrece además **Detener** y
 **Reparar**, y **Eliminar → Herramientas** ofrece quitarla. Sin x86_64 o sin
@@ -717,6 +723,9 @@ opcionales y conserva las asociaciones existentes cuando corresponden a una
 aplicación compatible con la función.
 
 ### Instalar → Desarrollo
+
+Cada elemento de **Desarrollo** y de **Creación y streaming** lleva su propio
+icono.
 
 **mise** es una dependencia. Si falta, `scripts/install.sh` ofrece instalarla
 en una terminal flotante cuando hay una sesión de Sway. Si ejecutaste el
@@ -889,6 +898,10 @@ iniciar pueden necesitar que las vuelvas a abrir.
 
 ## Gaming
 
+Los juegos están solo en **Instalar → Gaming**. Lo ya instalado sigue en la
+lista, atenuado y marcado como instalado: pulsarlo no hace nada. El resto se ve
+normal y al pulsarlo se instala. Quitarlos sigue en **Eliminar → Gaming**.
+
 El orden es: Steam, Epic Games (Heroic), Lutris, Battle.net, Roblox, los juegos
 en la nube (Xbox y GeForce NOW) y, al final, los complementos (Proton-GE y
 Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
@@ -905,11 +918,10 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
 - **Battle.net (Lutris)** ejecuta `lutris lutris:battlenet` sin `sudo` tras
   confirmar en el terminal flotante para usar el script oficial de `lutris.net`
   con el instalador oficial de Blizzard. Si falta Lutris, la entrada permanece
-  visible atenuada e indica cómo instalarlo. Es la excepción de **Todas las
-  aplicaciones**: no figura como **Disponible**, porque el menú no puede
-  comprobar si Battle.net ya está instalado (Lutris no siempre crea un acceso
-  directo y su nombre puede variar). Si hay un acceso directo en el sistema,
-  aparece como cualquier otra aplicación instalada.
+  visible atenuada e indica cómo instalarlo. El menú solo sabe que Battle.net
+  está instalado si hay un acceso directo (Lutris no siempre lo crea y su nombre
+  puede variar); entonces aparece en **Todas las aplicaciones** como cualquier
+  otra y su fila de **Gaming** queda atenuada.
 - **Roblox (Sober)** instala `org.vinegarhq.Sober` desde Flathub. Sober es un
   cliente no oficial de terceros para Roblox en Linux. La entrada usa el icono
   de la aplicación instalada, de la caché local de Flathub o el favicon oficial
@@ -921,10 +933,14 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   El terminal flotante muestra el comando y pide confirmación antes de crear el
   acceso local. La descripción de cada entrada avisa de que puede fallar.
   Chromium usa sus cabeceras y su agente de usuario habituales.
-- **Proton-GE (Steam)** está en **Gaming** y en **Instalar → Compatibilidad**. El
-  terminal ofrece instalar Steam y preparar Flathub si hacen falta. El
-  complemento se instala en el mismo ámbito de Flatpak que Steam. El terminal
-  identifica la compilación comunitaria y pide una confirmación adicional.
+- **Proton-GE (Steam)** está en **Instalar → Gaming** y en **Instalar →
+  Compatibilidad**. El terminal ofrece instalar Steam y preparar Flathub si
+  hacen falta. El complemento se instala en el mismo ámbito de Flatpak que
+  Steam. El terminal identifica la compilación comunitaria y pide una
+  confirmación adicional. Una vez instalado, sus dos filas quedan atenuadas e
+  inertes con **Instalada**, también en la búsqueda (igual que **Battle.net**
+  cuando tiene su acceso directo); se actualiza desde **Actualizar** y se quita
+  en **Eliminar → Compatibilidad**.
 - **Corsair Hub** abre [Corsair Web Hub](https://help.corsair.com/hc/en-us/articles/41336737122961-Corsair-Web-Hub)
   en Chromium o un navegador compatible. Solo funciona con los modelos recientes
   de la lista de Corsair. En Linux, el terminal muestra la regla udev antes de

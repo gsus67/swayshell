@@ -202,17 +202,21 @@ assert.deepEqual(Search.contextual(Search.search(appIndex, "root", "rustdesk"), 
     removing: true, isRemoval: appRemoval, state: stateOf, labels: catalogLabels, catalogRow: catalogOf,
 }).map(row => [row.id, row.catalogAction]), [["remove-rustdesk", "remove"]]);
 
-// All applications: installed apps and catalog together, one row per app, sorted by name, each with its status.
+// All applications: only what is installed, one row per app, sorted by name, each saying so.
 const everything = Search.allApps(appPages.apps.map(entry => ({...entry, page: "apps"})),
     appIndex.filter(item => item.entry.app && !appRemoval(item.entry)).map(item => item.entry), {
         removing: false, isRemoval: appRemoval, catalogRow: catalogOf,
         state: row => stateOf(row, {launcher: entry => entry.app !== "gaming:corsair-hub"}),
-        labels: {install: "Disponible", open: "Instalada", loading: "Cargando", installed: "Instalada"},
+        labels: {open: "Instalada", installed: "Instalada"},
     }, "es");
 assert.deepEqual(everything.map(row => [row.id, row.catalogAction, row.detail]), [
-    ["corsair-hub", "install", "Disponible"], ["gimp.desktop", undefined, "Instalada"],
-    ["rustdesk", "open", "Instalada"], ["steam", "open", "Instalada"],
+    ["gimp.desktop", undefined, "Instalada"], ["rustdesk", "open", "Instalada"], ["steam", "open", "Instalada"],
 ]);
+// Nothing that is still unknown or missing slips in.
+for (const state of ["missing", "loading"])
+    assert.deepEqual(Search.allApps([], [steam], {
+        removing: false, isRemoval: () => false, state: () => state, labels: catalogLabels,
+    }, "es"), [], state);
 assert.ok(everything.every(row => row.divider === false && row.parentLabel === ""));
 assert.deepEqual(ids(Search.filterRows(everything, "steam", "es")), ["steam", "gimp.desktop"]);
 assert.deepEqual(ids(Search.filterRows(everything, "rust", "es")), ["rustdesk"]);
@@ -225,7 +229,7 @@ const telegram = Search.allApps(
     [telegramRow], {
         removing: false, isRemoval: () => false, state: () => "installed",
         catalogRow: row => row.page === "apps" ? telegramRow : null,
-        labels: {install: "Disponible", open: "Instalada", loading: "Cargando", installed: "Instalada"},
+        labels: {open: "Instalada", installed: "Instalada"},
     }, "es");
 assert.deepEqual(ids(telegram), ["telegram"]);
 for (const query of ["messenger", "chat", "desktop", "telegram"])
@@ -261,6 +265,42 @@ assert.ok(panel.includes('catalogEntry("tools", appItem(id, "startmenu.rustdesk"
 assert.ok(panel.includes('id === "chatgpt" ? ["chatgpt.desktop"]'));
 assert.ok(/const launcher = catalogLauncher\(entry\);\s+if \(launcher\) \{\s+apps\.launch\(launcher, panel\);\s+return;\s+\}\s+if \(group === "ai"\)/.test(panel));
 assert.ok(panel.includes('"startmenu.ai_remove_manual"'));
+// Games only under Install; Remove lists what has content; switches keep the menu open.
+assert.ok(!panel.includes('item("gaming"') && panel.includes('item("install-gaming"'));
+assert.ok(panel.includes("function installGameRow(") && panel.includes("function hasRemovals("));
+assert.ok(panel.includes("readonly property bool keepOpenOnSettingsChange: true"));
+assert.ok(panel.includes("readonly property bool keepOpenOnBarChange: false"));
+// Runs the shell's own reload branch: a switch keeps the menu open, a change to the bar itself closes it.
+const shell = fs.readFileSync(path.join(__dirname, "../../shell/shell.qml"), "utf8");
+const reloadStart = shell.indexOf("const nextLayout = Resolved.layoutState(candidate);");
+const reloadEnd = shell.indexOf("root.loadedRevision", reloadStart);
+assert.ok(reloadStart > 0 && reloadEnd > reloadStart);
+const shellModules = Object.fromEntries(["startmenu", "battery", "clock"].map(id =>
+    [id, {panel: id + "/Panel.qml", settings: {}, enabled: true}]));
+const base = {lang: "es", layout: {right: ["clock"]}, modules: shellModules,
+    bar: {position: "top", height: 30, margin: 0, taskbarGrouping: "always", dragReorder: true,
+        look: "flat", style: "full", overflow: []}};
+function reload(change, panelItem, moduleName = "startmenu") {
+    const calls = [];
+    const candidate = structuredClone(base);
+    change(candidate);
+    require("node:vm").runInNewContext(shell.slice(reloadStart, reloadEnd), {
+        Resolved: {layoutState: state => state, sameBar: (a, b) => resolved.sameBar(a, b)},
+        candidate, I18n: {selectedLanguage: "es"},
+        root: {runtime: structuredClone(base), loadedRevision: "1"},
+        panelHost: {entry: {id: moduleName, ...shellModules[moduleName]}, panelItem,
+            updateEntry: () => calls.push("update"), unload: () => calls.push("close")},
+    });
+    return calls;
+}
+const menu = {keepOpenOnSettingsChange: true, keepOpenOnBarChange: false};
+assert.deepEqual(reload(next => { next.modules.clock.enabled = false; next.layout.right = []; }, menu), ["update"]);
+for (const [key, value] of [["height", 40], ["style", "floating"], ["overflow", ["clock"]],
+    ["taskbarGrouping", "never"], ["position", "bottom"]])
+    assert.deepEqual(reload(next => { next.bar[key] = value; }, menu), ["close"], key);
+// The battery panel declares only the first property, so it stays open as before.
+assert.deepEqual(reload(next => { next.bar.height = 40; }, {keepOpenOnSettingsChange: true}, "battery"), ["update"]);
+assert.deepEqual(reload(next => { next.modules.clock.enabled = false; }, {}, "battery"), ["close"]);
 const service = fs.readFileSync(path.join(__dirname, "../../shell/core/MaintenanceService.qml"), "utf8");
 assert.ok(service.includes('"open-ai"'));
 const eleven = fs.readFileSync(path.join(__dirname, "../../shell/modules/startmenu/ElevenLayout.qml"), "utf8");

@@ -40,7 +40,11 @@ Singleton {
         "system-update": "⤒\uFE0E", "module-toggle": "⏼\uFE0E", "wallpaper": "🖼\uFE0E", "robot": "🤖",
         "firewall": "🔥\uFE0E", "vpn-active": "🔒\uFE0E", "vpn-inactive": "🔓\uFE0E",
         "profile-power-saver": "▽", "profile-balanced": "◇", "profile-performance": "△",
-        "windows-vm": "⧉\uFE0E", "terminal": ">_", "text-editor": "✎", "video": "▶\uFE0E", "font": "Aa",
+        "tool-git": "git", "tool-toolchain": "cc", "tool-python": "Py", "tool-nodejs": "JS", "tool-neovim": "Vi",
+        "tool-ripgrep": "rg", "tool-jq": "{}", "tool-gh": "gh", "tool-obs-studio": "Ob", "tool-kdenlive": "Kd",
+        "tool-audacity": "Au", "tool-gimp": "Gi", "tool-inkscape": "Is", "tool-krita": "Kr", "tool-blender": "Bl",
+        "tool-handbrake": "Hb", "tool-ffmpeg": "ff",
+        "windows-vm": "❖\uFE0E", "terminal": ">_", "text-editor": "✎", "video": "▶\uFE0E", "font": "Aa",
         "notifications": "🔔\uFE0E", "notifications-off": "🔕\uFE0E",
         "system-menu": "◈"
     })
@@ -62,7 +66,7 @@ Singleton {
         "suspend": "", "hibernate": "", "logout": "", "reboot": "\uDB81\uDF09", "gamepad": "\uF11B",
         "download": "\uF019", "trash": "\uF1F8", "package": "\uF187", "web": "\uF0AC",
         "flatpak": "\uDB80\uDF28", "chat": "\uF075", "aur": "\uF120", "shell-update": "\uDB81\uDEB0",
-        "system": "\uF108", "energy": "\uF1E6", "palette": "\uF1FC", "theme-source": "\uF07C",
+        "system": "\uF108", "energy": "\uF1E6", "palette": "\uDB80\uDFD8", "theme-source": "\uF07C",
         "folder": "\uF07B", "home": "\uF015", "drive": "\uDB80\uDECA", "usb-drive": "\uF287",
         "optical-drive": "\uDB81\uDDEE",
         "bar-style": "\uF03A", "background-mode": "\uF24D", "background-color": "\uF043", "groups": "\uF0C0",
@@ -73,7 +77,12 @@ Singleton {
         "system-update": "\uF093", "module-toggle": "\uF204", "wallpaper": "\uF03E", "robot": "\uDB81\uDEA9",
         "firewall": "\uF06D", "vpn-active": "\uF023", "vpn-inactive": "\uF09C",
         "profile-power-saver": "\uF06C", "profile-balanced": "\uF24E", "profile-performance": "\uF0E7",
-        "windows-vm": "\uDB80\uDF79", "terminal": "\uDB80\uDD8D", "text-editor": "\uF15C", "video": "\uF03D", "font": "\uF031",
+        "tool-git": "\uF1D3", "tool-toolchain": "\uDB82\uDCEA", "tool-python": "\uDB80\uDF20",
+        "tool-nodejs": "\uDB80\uDF99", "tool-neovim": "\uF121", "tool-ripgrep": "\uF002", "tool-jq": "\uDB81\uDE26",
+        "tool-gh": "\uF09B", "tool-obs-studio": "\uF192", "tool-kdenlive": "\uF008", "tool-audacity": "\uF025",
+        "tool-gimp": "\uF0D0", "tool-inkscape": "\uF040", "tool-krita": "\uF1FC", "tool-blender": "\uF1B2",
+        "tool-handbrake": "\uF0EC", "tool-ffmpeg": "\uF1C8",
+        "windows-vm": "\uDB81\uDDB3", "terminal": "\uDB80\uDD8D", "text-editor": "\uF15C", "video": "\uF03D", "font": "\uF031",
         "notifications": "\uF0F3", "notifications-off": "\uF1F6",
         "system-menu": "◈"
     })

@@ -518,9 +518,12 @@ class WebIconsTests(unittest.TestCase):
                     "mesa", "localsend", "bitwarden", "rustdesk"):
             self.assertIn(f'webIcon("{key}")', panel)
         # Lazy first-open icon fetch must cover every app/service submenu.
-        for page in ("gaming", "install-gaming", "ai", "remove-ai", "install-messaging", "remove-messaging",
+        # Only the keys of iconPageGroups count: a page name elsewhere in the panel fetches nothing.
+        groups = re.search(r"iconPageGroups: \(\{(.*?)\}\)", panel, re.S)[1]
+        pages = {quoted or bare for quoted, bare in re.findall(r'(?:"([\w-]+)"|(\w+)):', groups)}
+        for page in ("install-gaming", "ai", "remove-ai", "install-messaging", "remove-messaging",
                      "install", "development", "tools", "remove-tools", "compatibility", "drivers"):
-            self.assertIn(page, panel)
+            self.assertIn(page, pages)
 
     @unittest.skipUnless(shutil.which("node"), "node requerido")
     def test_app_icon_priority_keeps_installed_desktop_icon_over_cached_favicon_and_generic(self):
