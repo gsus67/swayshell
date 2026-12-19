@@ -1473,6 +1473,7 @@
   "startmenu.ssh_server": "SSH server",
   "startmenu.ssh_active": "Active",
   "startmenu.ssh_inactive": "Inactive",
+  "startmenu.ssh_unknown": "Unknown",
   "startmenu.ssh_missing": "Not installed",
   "startmenu.ssh_enable": "Enable SSH server",
   "startmenu.ssh_disable": "Disable SSH server",

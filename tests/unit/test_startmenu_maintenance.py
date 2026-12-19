@@ -273,6 +273,21 @@ class MaintenanceTests(unittest.TestCase):
         self.assertIs(caps["ssh"]["active"], False)
         self.assertFalse([args for args, _kwargs in process.calls if args[:1] == ("/usr/bin/systemctl",)])
 
+    def test_capabilities_keep_an_unreadable_ssh_state_unknown(self):
+        capabilities = self.helper["capabilities"]
+        socket = ("/usr/bin/systemctl", "is-enabled", "sshd.socket")
+        service = ("/usr/bin/systemctl", "is-active", "sshd.service")
+        for outputs, expected in (
+            ({socket: (4, "not-found\n"), service: (1, "")}, None),
+            ({socket: (4, "not-found\n"), service: (3, "inactive\n")}, False),
+        ):
+            with self.subTest(expected=expected), patch.dict(capabilities.__globals__, {
+                "manager": lambda: "", "distribution": lambda: "fedora", "available": lambda _path: True,
+                "subprocess": FakeRun(outputs).module(), "ssh_system": lambda: "fedora",
+                "flathub_scope": lambda: None, "package_context": lambda _installing: None,
+            }):
+                self.assertIs(capabilities()["ssh"]["active"], expected)
+
     def test_ssh_server_maps_the_unit_the_state_and_the_sudo_command(self):
         ssh_unit = self.helper["ssh_unit"]
         self.assertEqual([ssh_unit(system) for system in ("fedora", "arch", "")],

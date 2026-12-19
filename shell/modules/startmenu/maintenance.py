@@ -606,8 +606,9 @@ def capabilities(*, include_removals=False):
     flathub = flathub_scope()
     ssh_system_name = ssh_system()
     sshd = available(SSH_SERVER)
+    # None is an unreadable state: the menu reports it as unknown, never as stopped.
     ssh_up = ssh_server_status(ssh_system_name)[1] if sshd else False
-    ssh = {"unit": ssh_unit(ssh_system_name), "installed": sshd, "active": sshd and ssh_up is True}
+    ssh = {"unit": ssh_unit(ssh_system_name), "installed": sshd, "active": ssh_up}
     data = {
         "distribution": system,
         "native_installer": system in {"arch", "fedora"},

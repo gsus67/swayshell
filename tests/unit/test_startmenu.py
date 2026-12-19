@@ -186,8 +186,12 @@ class ProportionTests(unittest.TestCase):
         self.assertIn('maintenance.run("ssh-server", "")', panel_source)
         self.assertIn("Requirements.actionReason(entry.id", panel_source)
         self.assertIn("terminal: maintenanceData.terminal", panel_source)
-        for key in ("startmenu.ssh_active", "startmenu.ssh_inactive", "startmenu.ssh_missing"):
+        for key in ("startmenu.ssh_active", "startmenu.ssh_inactive", "startmenu.ssh_unknown",
+                    "startmenu.ssh_missing"):
             self.assertIn(f'I18n.t("{key}")', panel_source)
+        # Only a known False reads as stopped: null (unreadable) falls through to unknown.
+        self.assertIn('maintenanceData.ssh.active === true ? I18n.t("startmenu.ssh_active")', panel_source)
+        self.assertIn('maintenanceData.ssh.active === false ? I18n.t("startmenu.ssh_inactive")', panel_source)
         for language, label, default in (("es", "Servidor SSH", "22 por defecto"),
                                          ("en", "SSH server", "22 by default")):
             messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
@@ -195,6 +199,7 @@ class ProportionTests(unittest.TestCase):
                 self.assertEqual(messages["startmenu.ssh_server"], label)
                 self.assertTrue(messages["startmenu.ssh_active"])
                 self.assertTrue(messages["startmenu.ssh_inactive"])
+                self.assertTrue(messages["startmenu.ssh_unknown"])
                 # The notice reports the port read from the configuration and the row keeps
                 # it to one short line without claiming a default port.
                 self.assertIn("{port}", messages["startmenu.ssh_warning"])

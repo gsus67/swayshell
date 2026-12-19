@@ -421,7 +421,9 @@ FocusScope {
                 description: I18n.t("startmenu.ssh_menu_note"),
                 detail: maintenance.loading ? ""
                     : !maintenanceData.ssh?.installed ? I18n.t("startmenu.ssh_missing")
-                    : maintenanceData.ssh.active ? I18n.t("startmenu.ssh_active") : I18n.t("startmenu.ssh_inactive")
+                    : maintenanceData.ssh.active === true ? I18n.t("startmenu.ssh_active")
+                    : maintenanceData.ssh.active === false ? I18n.t("startmenu.ssh_inactive")
+                    : I18n.t("startmenu.ssh_unknown")
             }),
             item("exe-saves", "startmenu.game_exe_saves", "package", "EXE saves Proton"),
             item("security", "security.title", "locked", "Security Seguridad", true)
