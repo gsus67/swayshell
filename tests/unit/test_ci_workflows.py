@@ -83,6 +83,14 @@ class CiPolicyTest(unittest.TestCase):
         self.assertRegex(runs[0], r"^runuser -u runner-test -- env .*\bHOME=/home/runner-test +python3 -m unittest$")
         self.assertLess(text.index("useradd -m runner-test"), text.index("runuser -u runner-test"))
 
+    def test_unit_shows_qml_console_log(self):
+        # Sin esta regla, el Quickshell de Fedora calla console.log y las pruebas QML no ven sus marcas.
+        text = (WORKFLOWS / "unit.yml").read_text(encoding="utf-8")
+        self.assertRegex(text, r"(?m)^ +QT_LOGGING_RULES: qml\.debug=true$")
+        commands = [line.strip() for line in text.replace("\\\n", " ").splitlines()]
+        run, = [line for line in commands if "python3 -m unittest" in line]
+        self.assertIn('QT_LOGGING_RULES="$QT_LOGGING_RULES"', run)
+
     def test_pull_request_types_react_to_labels(self):
         for name in list(FAST) + list(SLOW):
             text = (WORKFLOWS / name).read_text(encoding="utf-8")

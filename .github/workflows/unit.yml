@@ -35,6 +35,8 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
           XDG_RUNTIME_DIR: /tmp/xdg-runtime
+          # El Quickshell de Fedora no imprime console.log por defecto y las pruebas QML leen esas marcas.
+          QT_LOGGING_RULES: qml.debug=true
         run: |
           set -euo pipefail
           useradd -m runner-test
@@ -43,4 +45,5 @@ jobs:
           runuser -u runner-test -- env HOME=/home/runner-test \
             git config --global --add safe.directory "$GITHUB_WORKSPACE"
           runuser -u runner-test -- env QT_QPA_PLATFORM="$QT_QPA_PLATFORM" \
-            XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" HOME=/home/runner-test python3 -m unittest
+            XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" QT_LOGGING_RULES="$QT_LOGGING_RULES" \
+            HOME=/home/runner-test python3 -m unittest

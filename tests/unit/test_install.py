@@ -66,6 +66,9 @@ class InstallTests(unittest.TestCase):
         self.executable("sway", "exit 0\n")
         self.executable("swaybg", "exit 0\n")
         self.executable("foot", "exit 0\n")
+        # Never reach the real sudo from a test: with a terminal as stdin its password prompt
+        # discards the answer typed ahead for the next question.
+        self.executable("sudo", "exit 1\n")
         self.executable("fc-list", 'printf "Cascadia Mono NF\\nNoto Sans Symbols 2\\n"\n')
         self.executable("swaymsg", 'printf "%s\\n" "$*" >> "$HOME/swaymsg.log"\n')
         self.executable("pgrep", '[ -f "$HOME/waybar-running" ]\n')
@@ -463,6 +466,7 @@ class InstallTests(unittest.TestCase):
         self.env["PATH"] = str(self.tools)
         self.executable("git", "exit 0\n")
         (self.tools / "foot").unlink()
+        (self.tools / "sudo").unlink()
         self.write_sway_config(b"set $mod Mod4\n")
         result = self.install("--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -123,7 +123,8 @@ Rectangle {
 
                 // Scale ticks and labels.
                 const ticks = SpeedModel.dialTicks(gauge.scaleMax);
-                ctx.font = Core.Theme.labelFontSize + "px " + JSON.stringify(Core.Theme.fontFamily);
+                // The generic family covers a theme font that is not installed.
+                ctx.font = Core.Theme.labelFontSize + "px " + JSON.stringify(Core.Theme.fontFamily) + ", sans-serif";
                 ctx.fillStyle = gauge.rgba(Core.Theme.muted, 1);
                 ctx.strokeStyle = gauge.rgba(Core.Theme.muted, 0.6);
                 ctx.lineWidth = 1.5;
