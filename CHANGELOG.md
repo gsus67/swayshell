@@ -7,6 +7,20 @@ sección propia.
 Las mejoras reducen riesgos concretos; sus límites se describen en el
 [modelo de amenazas](docs/MODELO-AMENAZAS.md).
 
+## Sin publicar
+
+- **La VPN recuerda cómo la dejaste.** Los perfiles WireGuard quedaban con la
+  autoconexión de NetworkManager activada y apagarlos no la cambiaba, así que
+  volvían a conectarse en cada inicio. Ahora cada interruptor guarda la elección
+  en `connection.autoconnect` y un perfil recién importado queda desconectado
+  hasta que lo enciendas, también si el archivo se acorta mientras se importa y
+  el panel avisa del fallo. Si no se puede guardar, o el perfil importado sigue
+  conectado, el panel lo avisa (un perfil importado se intenta desconectar aunque
+  falle el guardado), y tras una acción fallida vuelve a leer el estado real.
+  Apagar un túnel que ya estaba inactivo también guarda la elección. No se sondea
+  nada al arrancar. Los perfiles creados con otras herramientas o importados
+  antes conservan su autoconexión hasta que uses su interruptor.
+
 ## v0.1.119
 
 - **Versión del proyecto en `VERSION`.** El archivo `VERSION` (`0.1.119`) fija la

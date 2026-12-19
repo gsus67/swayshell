@@ -589,6 +589,7 @@
   "vpn.invalid_file": "Introduce la ruta absoluta de un archivo .conf regular de menos de 64 KiB, sin enlaces simbólicos. Su nombre debe empezar por un nombre de interfaz válido.",
   "vpn.import_failed": "NetworkManager no pudo importar el archivo.",
   "vpn.action_failed": "No se pudo cambiar el estado del túnel WireGuard.",
+  "vpn.remember_failed": "No se pudo guardar tu elección: al iniciar, el túnel puede no quedar como lo dejaste.",
   "module.power.name": "Energía",
   "module.quicksettings.name": "Ajustes rápidos",
   "module.startmenu.name": "Menú de inicio",
