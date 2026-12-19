@@ -313,6 +313,13 @@ queda intacta.
 **Sistema → Guardados de .exe** abre la ventana para crear y restaurar copias
 de las partidas de juegos ejecutados como `.exe`.
 
+**Sistema → Servidor SSH** muestra si el servidor está activo y pide
+confirmación en el terminal flotante antes de cambiarlo. Si falta, ofrece
+instalarlo. Al activar usa solo `sshd.service`; al desactivar detiene y
+deshabilita `sshd.service` y también `sshd.socket`, si existe, porque un socket
+activo mantiene el puerto abierto. Si no se puede leer el estado, no ofrece
+activarlo. No abre puertos en el cortafuegos.
+
 Las acciones de mantenimiento del terminal muestran su resultado al terminar
 y se cierran automáticamente si se cancelan.
 

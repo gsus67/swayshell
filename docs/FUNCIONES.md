@@ -46,6 +46,8 @@ aplicaciones, y Compatibilidad abre archivos `.exe` y `.msi` con Wine.
 permite desactivar módulos integrados y archivar módulos de usuario.
 **Sistema → Aplicaciones predeterminadas** ofrece Mousepad, imv y mpv.
 El instalador también los ofrece como paquetes opcionales.
+**Sistema → Servidor SSH** activa `sshd.service` o desactiva el servidor,
+incluido `sshd.socket` si existe, con confirmación en la terminal flotante.
 En **Instalar → Desarrollo → mise** puedes revisar y confirmar la instalación
 en la terminal flotante. Se instala como paquete del sistema: en Arch desde el
 repositorio Extra y en Fedora desde el COPR `jdxcode/mise` con `dnf`.

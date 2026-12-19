@@ -496,24 +496,35 @@ def ssh_state(output):
 
 
 def ssh_socket_present(output):
-    """sshd.socket exists when systemd reports a unit file state other than "not-found"."""
+    """True/False whether sshd.socket exists ("not-found" does not), None when the probe failed."""
     state = output.strip()
-    return bool(state) and state != "not-found"
+    return None if not state else state != "not-found"
+
+
+def ssh_socket():
+    """Whether systemd has a sshd.socket unit file; None when that cannot be read."""
+    # is-enabled exits 1 for a disabled unit and 4 for one that does not exist.
+    return ssh_socket_present(probe(SYSTEMCTL, "is-enabled", SSH_SOCKET, accepted_exit_codes=(0, 1, 4)))
 
 
 def ssh_server_status(system):
     """Return (listening, active): whether sshd.socket is active and whether the server is.
 
-    The socket is only observed: an active one counts as an active server. Otherwise the
-    service decides, and active is None when its state is unknown.
+    An active socket or service counts as an active server. When neither is known to be
+    active and one of them cannot be read, active is None.
     """
-    # is-active exits 3 for an inactive unit and 4 when it is not loaded; is-enabled exits
-    # 1 for a disabled unit. Their stdout is the state, so accept those codes too.
-    present = ssh_socket_present(probe(SYSTEMCTL, "is-enabled", SSH_SOCKET, accepted_exit_codes=(0, 1)))
-    units = (ssh_unit(system), SSH_SOCKET) if present else (ssh_unit(system),)
-    states = [ssh_state(probe(SYSTEMCTL, "is-active", unit, accepted_exit_codes=(0, 3, 4))) for unit in units]
-    listening = present and states[-1] is True
-    return listening, True if listening else states[0]
+    # is-active exits 3 for an inactive unit and 4 when it is not loaded. Its stdout is the
+    # state, so accept those codes too.
+    present = ssh_socket()
+    service = ssh_state(probe(SYSTEMCTL, "is-active", ssh_unit(system), accepted_exit_codes=(0, 3, 4)))
+    # Only a socket that systemd says does not exist is skipped.
+    socket = False if present is False else ssh_state(
+        probe(SYSTEMCTL, "is-active", SSH_SOCKET, accepted_exit_codes=(0, 3, 4)))
+    if socket:
+        return True, True
+    if service:
+        return False, True
+    return False, None if socket is None else service
 
 
 def ssh_ports(config=SSH_CONFIG):
@@ -556,9 +567,16 @@ def ssh_ports(config=SSH_CONFIG):
     return tuple(ports) if ports else ("22",)
 
 
-def ssh_toggle_command(system, enable):
-    """One argv: enable or disable the server's service; the socket is never touched."""
-    return [SUDO, "--", SYSTEMCTL, "enable" if enable else "disable", "--now", ssh_unit(system)]
+def ssh_toggle_command(system, enable, socket=True):
+    """One argv: enable the service, or disable it together with sshd.socket.
+
+    An active socket keeps the port open after the service stops. socket=False leaves it
+    out when the unit does not exist, so systemctl is not asked to disable a missing one.
+    """
+    units = [ssh_unit(system)]
+    if socket and not enable:
+        units.append(SSH_SOCKET)
+    return [SUDO, "--", SYSTEMCTL, "enable" if enable else "disable", "--now", *units]
 
 
 def manager():
@@ -2828,11 +2846,15 @@ def execute_ssh_server(value):
         # The package already started the server: only report the port it listens on.
         print(t(warning, **warning_args))
         return 0
-    args = ssh_toggle_command(system, enable)
+    # When the socket's existence cannot be read it is still named: a visible systemctl
+    # error is better than a port left open.
+    args = ssh_toggle_command(system, enable, socket=enable or ssh_socket() is not False)
 
     def recheck():
-        # Refuse when the server reached the requested state while the prompt waited.
-        return args if ssh_server_status(system)[1] != enable else None
+        # Refuse when the state cannot be read or the server already reached the requested
+        # one while the prompt waited.
+        current = ssh_server_status(system)[1]
+        return args if current is not None and current != enable else None
 
     return confirm_command(args, t("startmenu.ssh_enable" if enable else "startmenu.ssh_disable"),
                            "startmenu.source_local", recheck,

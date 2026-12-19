@@ -43,9 +43,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `install`, los comandos de SwayFX y cualquier otro sistema nombrado como
   referencia.
 - **Servicio SSH solo de Fedora y Arch.** El menú de mantenimiento activa y
-  desactiva `sshd.service` en Fedora y en Arch, sin ramas de Debian/Ubuntu. Si
-  `sshd.socket` está activo, el servidor cuenta como activo y el aviso no toma
-  el puerto de `sshd_config`. El cortafuegos acepta `ufw` solo en Arch.
+  desactiva `sshd.service` en Fedora y en Arch, sin ramas de Debian/Ubuntu. Al
+  desactivar detiene también `sshd.socket`, si existe, para que el puerto no
+  siga abierto; al activar solo usa `sshd.service`. Si `sshd.socket` está activo,
+  el servidor cuenta como activo y el aviso no toma el puerto de `sshd_config`.
+  Si no se puede leer el estado, no se ofrece activar. El cortafuegos acepta
+  `ufw` solo en Arch.
 - **Reglas del proyecto en el repositorio.** `AGENTS.md` fija las reglas
   obligatorias (solo Sway y repositorios oficiales de Fedora, sin sondeos al
   arrancar, sin telemetría, sin merge con CI en rojo ni sin revisión
