@@ -235,11 +235,32 @@ FocusScope {
     }
     readonly property var appearanceParents: ({
         "appearance-bar": "appearance", "appearance-panels": "appearance", "appearance-theme": "appearance",
-        "appearance-fonts": "appearance", "taskbar-grouping": "appearance-bar", style: "appearance-bar", bgmode: "appearance-bar",
+        "appearance-fonts": "appearance", "appearance-layout": "appearance",
+        "taskbar-grouping": "appearance-bar", style: "appearance-bar", bgmode: "appearance-bar",
         "panel-bgmode": "appearance-panels", "panel-mode": "appearance-panels",
         themes: "appearance-theme", accents: "appearance-theme",
         "shell-font": "appearance-fonts", "bar-position": "appearance-bar", "menu-position": "appearance-bar", "dock-position": "appearance-bar"
     })
+    // The arrangement that belongs to the theme in use: "eleven", "crystal" or none.
+    readonly property string themeLayout: Resolved.isEleven(configuration.data?.themeName) ? "eleven"
+        : Resolved.isCrystal(configuration.data?.themeName) ? "crystal" : ""
+    // Applying belongs to the theme; removing is offered whenever there is a copy to go back to.
+    readonly property var layoutRows: {
+        const data = configuration.data;
+        const rows = [];
+        if (themeLayout === "eleven")
+            rows.push(item("eleven-layout", "startmenu.eleven_layout", "bar-style", "Eleven layout"));
+        else if (themeLayout === "crystal")
+            rows.push(item("crystal-layout", "startmenu.crystal_layout", "bar-style", "Crystal layout dock"));
+        if (data?.crystalLayoutUndo)
+            rows.push(item("crystal-layout-undo", "startmenu.crystal_layout_undo", "discard", "Remove Crystal layout"));
+        if (data?.elevenLayoutUndo)
+            rows.push(item("eleven-layout-undo", "startmenu.eleven_layout_undo", "discard", "Remove Eleven layout"));
+        return rows;
+    }
+    // Removing the last copy under a theme without a layout would leave an empty page behind.
+    onLayoutRowsChanged: if (page === "appearance-layout" && configuration.data && !layoutRows.length)
+        setPage("appearance")
     readonly property var fontFamilies: Icons.families.filter(family => family !== "auto" && Resolved.fontName(family))
     readonly property var backgroundModes: ["auto", "transparent", "glass", "solid"]
     readonly property var choices: ({
@@ -465,13 +486,11 @@ FocusScope {
             item("appearance-panels", "startmenu.appearance_panels", "background-mode", "Panels", true),
             item("appearance-theme", "startmenu.theme", "appearance", "Theme", true),
             item("appearance-fonts", "startmenu.appearance_fonts", "font", "Fonts", true),
-            item("wallpapers", "wallpaper.title", "wallpaper", "Wallpapers Backgrounds", true),
-            item("eleven-layout", "startmenu.eleven_layout", "bar-style", "Eleven layout")
-        ].concat(configuration.data?.elevenLayoutUndo
-            ? [item("eleven-layout-undo", "startmenu.eleven_layout_undo", "discard", "Undo Eleven layout")] : [],
-            [item("crystal-layout", "startmenu.crystal_layout", "bar-style", "Crystal layout dock")],
-            configuration.data?.crystalLayoutUndo
-            ? [item("crystal-layout-undo", "startmenu.crystal_layout_undo", "discard", "Undo Crystal layout")] : []),
+            item("wallpapers", "wallpaper.title", "wallpaper", "Wallpapers Backgrounds", true)
+        ].concat(layoutRows.length ? [item("appearance-layout", "startmenu.appearance_layout", "bar-style",
+            "Layout" + (themeLayout === "crystal" ? " Crystal dock" : themeLayout === "eleven" ? " Eleven" : ""),
+            true)] : []),
+        "appearance-layout": layoutRows,
         "appearance-bar": [
             Object.assign(item("tasks", "module.tasks.name", "application", "Taskbar windows pinned apps"), {
                 module: configuration.data?.modules?.find(entry => entry.id === "tasks")

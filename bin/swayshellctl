@@ -46,13 +46,13 @@ TRANSACTION_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 FIRST_STEPS_ATTEMPTS = 30
 # What a bar arrangement replaces.
 LAYOUT_BAR_KEYS = ("position", "margin", "background", "groups", *SECTIONS)
-
-
 # Modules the quicksettings panel already shows as tiles; the arrangements turn the loose ones off.
 QUICKSETTINGS_TILES = ("network", "bluetooth", "nightlight", "audio")
 # Loose modules an unpublished intermediate version also treated as tiles; a copy it wrote may still
 # carry their old `enabled` switch, which is dropped when the copy is read.
 RETIRED_TILES = ("battery", "brightness")
+# Containers an undo copy nests at most: the copy, `bar` or `layout`, its list of islands, an island.
+COPY_MAX_DEPTH = 4
 
 
 class Arrangement(NamedTuple):
@@ -586,12 +586,13 @@ def has_undo_copy(state_dir, name):
     return path.is_file() and not path.is_symlink()
 
 
-def arrange_for_theme(name, chosen, defaults, config_dir, state_dir):
+def arrange_for_theme(name, chosen, defaults, config_dir, state_dir, switched):
     """Chain the arrangement `name` onto chosen, a config that already names its theme.
 
-    Returns None when the bar stays as it is. Otherwise returns the configuration() result, the
-    (copy path, content) to keep for undo or None, the other arrangement's spent copy or None, and
-    the snapshot it undoes or None: the caller reports its restored tiles once the change is saved.
+    `switched` says the theme was not the one in use. Returns None when the bar stays as it is.
+    Otherwise returns the configuration() result, the (copy path, content) to keep for undo or
+    None, the list of spent copies of the other arrangement, and the list of snapshots undone:
+    the caller reports their restored tiles once the change is saved.
     """
     preset = ARRANGEMENTS[name]
     other_name = next(key for key in ARRANGEMENTS if key != name)
@@ -599,19 +600,66 @@ def arrange_for_theme(name, chosen, defaults, config_dir, state_dir):
     copy_path = state_dir / preset.copy
     other_path = state_dir / other.copy
     applied = os.path.lexists(copy_path)
-    # Eleven is always on top of Crystal: its copy means the bar is already its own.
-    if applied and name == "eleven-layout":
-        return None
-    result = spent = undo = saved = None
-    if os.path.lexists(other_path):
-        saved = read_arrangement_snapshot(other, other_path)
-        result = configuration(chosen, defaults, config_dir, "appearance", arrangement=(other, "undo", saved))
-        chosen, spent = result[2], other_path
-    if not applied:
+    # Eleven is always on top of Crystal: with Eleven's copy, Crystal's stays underneath.
+    on_top = applied and name == "eleven-layout"
+    result = undo = None
+    spent, restored = [], []
+    if not on_top and os.path.lexists(other_path):
+        undone = undo_for_theme(other, chosen, defaults, config_dir, state_dir)
+        if undone is not None:
+            result, saved = undone
+            chosen = result[2]
+            spent.append(other_path)
+            restored.append(saved)
+        elif other_name == "eleven-layout":
+            # Copies only unwind in order: Crystal cannot be arranged while Eleven's stays on top.
+            return None
+    # A copy left by an earlier choice does not mean the bar still is arranged: coming from another
+    # theme arranges it again and keeps that copy. Choosing the theme in use keeps manual changes.
+    if not applied or (switched and not spent):
         result = configuration(chosen, defaults, config_dir, "appearance", arrangement=(preset, "apply", None))
-        if result[2] != chosen:
+        if not applied and result[2] != chosen:
             undo = (copy_path, arrangement_snapshot(preset, retire_bar_modules(chosen)))
-    return None if result is None else (result, undo, spent, saved)
+    return None if result is None else (result, undo, spent, restored)
+
+
+def undo_for_theme(preset, chosen, defaults, config_dir, state_dir):
+    """Return the configuration() result of undoing preset's copy on chosen, and the snapshot.
+
+    A copy that cannot be read or gives an invalid config only warns and returns None: it stays
+    where it is and does not block the theme.
+    """
+    path = state_dir / preset.copy
+    try:
+        saved = read_arrangement_snapshot(preset, path)
+        result = configuration(chosen, defaults, config_dir, "appearance", arrangement=(preset, "undo", saved))
+    except (ConfigError, OSError) as error:
+        print(plain_text(f"{path.name}: {error}", 180), file=sys.stderr)
+        return None
+    return result, saved
+
+
+def release_arrangements(chosen, defaults, config_dir, state_dir):
+    """Unwind every applied arrangement, newest first, for a theme that brings none.
+
+    Returns the last configuration() result or None, the spent copies and their snapshots. A copy
+    that cannot be used stays where it is, as do the ones underneath (they only unwind in order).
+    """
+    result = None
+    spent, restored = [], []
+    for name in ("eleven-layout", "crystal-layout"):
+        preset = ARRANGEMENTS[name]
+        path = state_dir / preset.copy
+        if not os.path.lexists(path):
+            continue
+        undone = undo_for_theme(preset, chosen, defaults, config_dir, state_dir)
+        if undone is None:
+            break
+        result, saved = undone
+        chosen = result[2]
+        spent.append(path)
+        restored.append(saved)
+    return result, spent, restored
 
 
 def change_overflow(raw, current, modules, errors, operation, module_id):
@@ -786,6 +834,14 @@ def report_restored_tiles(saved):
         print(t("cli.layout_switches_restored", ids=", ".join(saved.restored)), file=sys.stderr)
 
 
+def nested_deeper(value, levels):
+    """True if value holds containers more than `levels` deep; the walk itself goes no further."""
+    if not isinstance(value, (dict, list)):
+        return False
+    items = value.values() if isinstance(value, dict) else value
+    return levels == 0 or any(nested_deeper(item, levels - 1) for item in items)
+
+
 def read_arrangement_snapshot(preset, path, missing=None):
     """The saved copy at path; `missing` is the message key when there is none (default: nothing to undo)."""
     check_runtime_file(path)
@@ -799,6 +855,8 @@ def read_arrangement_snapshot(preset, path, missing=None):
         saved = discard_retired_tile_switches(saved)
     top_keys = {"version", "bar", "layout", "modules"} | ({"dock"} if preset.dock else set())
     if not (isinstance(saved, dict) and set(saved) <= top_keys
+            # A deeper copy would pass the checks below and exhaust the stack when it is copied.
+            and not nested_deeper(saved, COPY_MAX_DEPTH)
             and type(saved.get("version")) is int and saved["version"] == 1
             and isinstance(saved.get("modules"), dict)
             and isinstance(saved.get("layout", {}), dict)
@@ -1326,6 +1384,7 @@ def parse_args():
     apply.add_argument("--setting", action="append", nargs=3,
                        metavar=(id_metavar, t("cli.key_metavar"), value_metavar),
                        default=[], help=t("cli.apply_setting_help"))
+    apply.add_argument("--keep-layout", action="store_true", help=t("cli.keep_layout_help"))
     setting = commands.add_parser("set", help=t("cli.set_help"))
     setting_commands = setting.add_subparsers(dest="key", required=True)
     choice_argument(setting_commands.add_parser("lang", help=t("cli.set_lang_help")),
@@ -1654,12 +1713,16 @@ def execute(args, config_dir):
                 raise
             print(t("cli.safe_start", error=plain_text(str(error), 180)), file=sys.stderr)
             runtime, report, changed = configuration(fresh, defaults, config_dir, args.action, safe=True)
-        undo = spent = None
+        undo = None
+        spent, restored = [], []
         theme = None
-        if args.action == "appearance" and args.key == "theme" and not args.keep_layout:
-            theme = canonical_theme_name(args.value)
+        if args.action in {"apply", "appearance"} and not prepare and not getattr(args, "keep_layout", False):
+            chosen_themes = [value for key, value in appearance if key == "theme"]
+            if chosen_themes:
+                theme = canonical_theme_name(chosen_themes[-1])
         # Applying twice changes nothing and must not replace the original copy.
         if preset is not None and args.operation == "tiles":
+            restored = [saved]
             remembered = tiles_snapshot(saved, retire_bar_modules(raw))
             # Also when the config stays as it is: the copy may still lack the tiles' original switches.
             if changed != raw or remembered != saved:
@@ -1668,19 +1731,31 @@ def execute(args, config_dir):
                 and not os.path.lexists(copy_path)):
             undo = (copy_path, arrangement_snapshot(preset, retire_bar_modules(raw)))
         elif arrangement is not None and args.operation == "undo":
-            spent = copy_path
-        elif theme in THEME_ARRANGEMENTS:
-            arranged = arrange_for_theme(THEME_ARRANGEMENTS[theme], changed, defaults, config_dir, state_dir)
-            if arranged is not None:
-                (runtime, report, changed), undo, spent, saved = arranged
+            spent, restored = [copy_path], [saved]
+        elif theme is not None:
+            rearranged = None
+            if theme in THEME_ARRANGEMENTS:
+                switched = _peek_theme(raw, defaults, config_dir)[1] != theme
+                arranged = arrange_for_theme(THEME_ARRANGEMENTS[theme], changed, defaults, config_dir,
+                                             state_dir, switched)
+                if arranged is not None:
+                    rearranged, undo, spent, restored = arranged
+            else:
+                rearranged, spent, restored = release_arrangements(changed, defaults, config_dir, state_dir)
+            if rearranged is not None:
+                runtime, report, changed = rearranged
+                # What was asked for explicitly wins over the arrangement: set it again on top.
+                runtime, report, changed = configuration(changed, defaults, config_dir, "apply",
+                                                         appearance=appearance, toggles=toggles)
         if undo is not None:
             publish_arrangement(*undo, state_path, runtime, config_path, changed, executable)
         else:
             publish(state_path, runtime, config_path, changed, executable, prepare=prepare)
-        if spent is not None:
-            spent.unlink()
-            sync_directory(spent.parent)
-        report_restored_tiles(saved)
+        for copy in spent:
+            copy.unlink()
+            sync_directory(copy.parent)
+        for copy in restored:
+            report_restored_tiles(copy)
         sway_colors = changed is None or any(
             key in {"theme", "theme.source", "accent", "panelMode", "font"} for key, _ in appearance
         )

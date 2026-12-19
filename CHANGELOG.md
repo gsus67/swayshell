@@ -101,8 +101,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
      `eleven-layout undo`). Si `battery` o `brightness` tienen el manifiesto roto,
      `tiles` falla sin escribir nada (la copia conserva sus interruptores); solo
      avisa de los módulos que realmente reactivó.
-  4. El menú de Inicio de Eleven se ancla a la esquina izquierda de la pantalla
-     (abajo con la barra abajo, arriba con la barra arriba).
 
 - **`swayshellctl`: mensajes, ayuda y validación revisados.**
   1. `first-steps` explica por qué falla (sin Quickshell o sin respuesta del
@@ -171,6 +169,25 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
      `searchPalette` para evitar el aviso «Member palette … overrides»; el
      aspecto no cambia. `toggleSearch` sigue sin avisar fuera de Crystalshell
      (queda documentado en `shell/shell.qml` y fijado por una prueba).
+
+- **Temas y disposición.**
+  - Aplicar un tema con disposición (`eleven`, `crystalshell`) aplica su
+    disposición también con `swayshellctl apply --appearance theme …` y al volver
+    al tema tras usar otro. Elegir un tema sin disposición quita la aplicada;
+    `--keep-layout` (en `appearance` y en `apply`) deja la barra como está. Los
+    ajustes de apariencia y los `--enable`/`--disable` del mismo comando mandan
+    sobre la disposición. Una copia para deshacer dañada o ilegible no impide
+    cambiar de tema: se avisa y se conserva. Con la de Eleven dañada no se aplica
+    Crystal, porque las copias solo se deshacen en orden. `undo` y `tiles`
+    rechazan como no válida una copia anidada en exceso en lugar de fallar.
+  - **Inicio → Apariencia → Disposición** aparece con uno de esos temas, y
+    también mientras quede una disposición aplicada, para poder quitarla con
+    «Quitar disposición».
+  - Cada tema tiene su fondo de pantalla predeterminado (clave opcional
+    `wallpaper`); sin la clave, o si falta el archivo, se usa el de swayshell. Un
+    fondo elegido por el usuario se respeta.
+  - Con Eleven y Crystal, los paneles se abren junto a su módulo de la barra, y
+    el menú de inicio, junto a su botón (ya no en la esquina de la pantalla).
 
 - **Instalador (ventana): cuatro correcciones de la revisión de seguridad.**
   1. La ventana ahora **muestra los paquetes obligatorios que faltan** (sway,

@@ -21,9 +21,6 @@ Scope {
     // The search palette is always centred, wherever the Start menu opens.
     readonly property bool centered: shownId === "task-view"
         || (shownId === "startmenu" && (startMenuPosition === "center" || panelItem?.searchPalette === true))
-    // Eleven's Start menu hugs the left corner of the screen, wherever its button sits on a horizontal
-    // bar: at the bottom-left with a bottom bar, at the top-left under a top bar.
-    readonly property bool pinnedStart: Theme.eleven && shownId === "startmenu" && !centered
     readonly property bool isOpen: entry !== null && panelItem !== null
     readonly property Item panelItem: content.item as Item
     readonly property bool externalDialogOpen: panelItem?.wallpaperDialogOpen === true
@@ -149,23 +146,19 @@ Scope {
             id: panel
 
             readonly property int contentInset: Theme.panelRadius > 0 ? Math.ceil(Theme.panelRadius / 2) : 0
-            // Eleven centres along the bar, except its Start menu on a horizontal bar, which geometry
-            // pins to the left screen corner (pinnedStart). Crystal stays under the widget that opened the
-            // panel, 8 px away from the screen edges, or centred when there is no room for that margin.
+            // Eleven and Crystal panels, the Start menu included, stay next to the widget that opened
+            // them, the theme's panel gap away from the screen edges, or centred when there is no room for it.
             readonly property real along: {
+                if (!Theme.eleven && !Theme.crystal)
+                    return host.along;
                 const side = BarGeometry.vertical(host.position);
                 const extent = side ? backdrop.height : backdrop.width;
-                if (Theme.eleven)
-                    return extent / 2;
-                if (!Theme.crystal)
-                    return host.along;
                 const half = Math.min(side ? implicitHeight : implicitWidth, extent) / 2;
-                const margin = Math.min(8, extent / 2 - half);
+                const margin = Math.min(Theme.panelGap, extent / 2 - half);
                 return Math.max(half + margin, Math.min(host.along, extent - half - margin));
             }
             readonly property var geometry: BarGeometry.panelRect(host.position, along, host.edge,
-                Qt.size(backdrop.width, backdrop.height), Qt.size(implicitWidth, implicitHeight), host.centered,
-                host.pinnedStart ? Theme.panelGap : undefined)
+                Qt.size(backdrop.width, backdrop.height), Qt.size(implicitWidth, implicitHeight), host.centered)
             visible: host.panelItem !== null
             x: geometry.x
             y: geometry.y

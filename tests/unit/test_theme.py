@@ -155,6 +155,69 @@ console.log(JSON.stringify({
             )
             self.assertEqual(checked.returncode, 0, checked.stderr)
 
+    def test_each_bundled_theme_names_a_bundled_wallpaper(self):
+        for path in sorted((ROOT / "themes").glob("*.json")):
+            with self.subTest(theme=path.stem):
+                wallpaper = validate_theme(load_json(path))["wallpaper"]
+                self.assertTrue((ROOT / "assets/wallpapers" / wallpaper).is_file())
+
+    def test_theme_wallpaper_is_a_bundled_file_name(self):
+        theme = load_json(ROOT / "themes" / f"{DEFAULT_THEME}.json")
+        for value in ("/etc/x.png", "../x.png", "x.png; exec id", "x.png\n", "x.svg", 1, None):
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                validate_theme({**theme, "wallpaper": value})
+
+    def test_a_theme_without_its_own_picture_shows_the_default_image(self):
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        line, image = autostart["default_desktop_line"], autostart["DEFAULT_IMAGE"]
+        self.assertEqual(autostart["theme_wallpaper"]({"wallpaper": "missing.png"}), line(image))
+        with tempfile.TemporaryDirectory() as directory:
+            config_dir = Path(directory) / "swayshell"
+            (config_dir / "themes").mkdir(parents=True)
+            custom = load_json(ROOT / "themes" / f"{DEFAULT_THEME}.json")
+            del custom["wallpaper"]
+            (config_dir / "themes/mi-tema.json").write_text(json.dumps(custom), encoding="utf-8")
+            (config_dir / "config.json").write_text(json.dumps(
+                {"version": 1, "theme": {"source": "builtin", "name": "mi-tema"}}), encoding="utf-8")
+            palette = autostart["sway_palette"](config_dir)
+        # The bundled theme that fills the gaps must not lend its picture.
+        self.assertNotIn("wallpaper", palette)
+        self.assertEqual(autostart["theme_wallpaper"](palette), line(image))
+
+    def test_installing_writes_the_wallpaper_of_the_theme_in_use(self):
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        line, image = autostart["default_desktop_line"], autostart["DEFAULT_IMAGE"]
+        with tempfile.TemporaryDirectory() as directory:
+            path, config_dir = Path(directory) / "config", Path(directory) / "swayshell"
+            config_dir.mkdir()
+            path.write_bytes(b"set $mod Mod4\n")
+            (config_dir / "config.json").write_text(json.dumps({"version": 1, "theme": "eleven"}), encoding="utf-8")
+
+            autostart["update"](path, uninstall=False, dry_run=False, keybindings=config_dir / "keybindings.conf")
+
+            self.assertIn(line(image.with_name("eleven-horizon.png")), path.read_bytes().splitlines())
+
+    def test_theme_change_replaces_only_the_default_wallpaper(self):
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        begin, end, marker = autostart["BEGIN"], autostart["END"], autostart["DEFAULT_WALLPAPER"]
+        old, new, own = b"output * bg /a.png fill", b"output * bg /b.png fill", b"output * bg /own.png fill"
+        cases = {
+            "default": (b"", [marker, old], True, new),
+            "picture chosen by the user": (b"", [marker, old, own], False, new),
+            "wallpaper outside the block": (own + b"\n", [marker, old], False, new),
+            "block without the marker": (b"", [own], False, own),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config"
+            for name, (outside, block, shown, expected) in cases.items():
+                with self.subTest(case=name):
+                    path.write_bytes(outside + b"\n".join((begin, *block, end, b"")))
+                    effective = autostart["update_client_colors"](path, [], wallpaper=new)
+                    lines = path.read_bytes().splitlines()
+                    self.assertIn(expected, lines)
+                    self.assertEqual(own in lines, own in block or own in outside)
+                    self.assertEqual(new in effective, shown)
+
     def test_sway_palette_uses_custom_theme_named_accents(self):
         autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
         bundled = load_json(ROOT / "themes" / f"{DEFAULT_THEME}.json")
