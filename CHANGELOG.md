@@ -9,6 +9,22 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.120
+
+- **Menú de Inicio: correcciones.**
+  - **Todas las aplicaciones** muestra solo lo instalado; lo que falta se instala
+    desde **Instalar** o desde la búsqueda general.
+  - Cada elemento de **Instalar → Desarrollo** y **Creación y streaming** tiene
+    su icono. **Krita** lleva un pincel, y **Acento** y el paso de tema, una
+    paleta.
+  - La máquina virtual aparece como **Windows**, con el icono de Windows.
+  - Los juegos quedan solo en **Instalar → Gaming**: los instalados se ven
+    atenuados y no hacen nada al pulsarlos. **Eliminar → Gaming** se mantiene.
+  - Accionar un interruptor ya no cierra el menú.
+  - **Eliminar** solo lista las secciones con algo que quitar, también en la
+    búsqueda.
+  - **Más opciones** (diseño Eleven) recuerda si estaba abierta o cerrada.
+
 - **La VPN recuerda cómo la dejaste.** Los perfiles WireGuard quedaban con la
   autoconexión de NetworkManager activada y apagarlos no la cambiaba, así que
   volvían a conectarse en cada inicio. Ahora cada interruptor guarda la elección
@@ -202,20 +218,6 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
     fondo elegido por el usuario se respeta.
   - Con Eleven y Crystal, los paneles se abren junto a su módulo de la barra, y
     el menú de inicio, junto a su botón (ya no en la esquina de la pantalla).
-
-- **Menú de Inicio: correcciones.**
-  - **Todas las aplicaciones** muestra solo lo instalado; lo que falta se instala
-    desde **Instalar** o desde la búsqueda general.
-  - Cada elemento de **Instalar → Desarrollo** y **Creación y streaming** tiene
-    su icono. **Krita** lleva un pincel, y **Acento** y el paso de tema, una
-    paleta.
-  - La máquina virtual aparece como **Windows**, con el icono de Windows.
-  - Los juegos quedan solo en **Instalar → Gaming**: los instalados se ven
-    atenuados y no hacen nada al pulsarlos. **Eliminar → Gaming** se mantiene.
-  - Accionar un interruptor ya no cierra el menú.
-  - **Eliminar** solo lista las secciones con algo que quitar, también en la
-    búsqueda.
-  - **Más opciones** (diseño Eleven) recuerda si estaba abierta o cerrada.
 
 - **Instalador (ventana): cuatro correcciones de la revisión de seguridad.**
   1. La ventana ahora **muestra los paquetes obligatorios que faltan** (sway,
