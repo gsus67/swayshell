@@ -1,5 +1,6 @@
 {
   "name": "retro-terminal",
+  "wallpaper": "swayshell-maple-1.png",
   "base": "#e6000000",
   "surface": "#141414",
   "text": "#cdd6f4",

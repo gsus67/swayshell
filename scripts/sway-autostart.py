@@ -22,10 +22,10 @@ from swayshell.config import (
 from swayshell.foot_theme import apply_foot_theme
 from swayshell.i18n import LANGUAGES, argparse_messages, t, using_language
 from swayshell.sway_config import (
-    BEGIN, DEFAULT_WALLPAPER, END, append_block, block_bounds, config_lock, expand_config, logical_lines,
-    preserved_wallpaper_lines, split_block, write_file,
+    BEGIN, DEFAULT_WALLPAPER, END, WALLPAPER, append_block, block_bounds, config_lock, expand_config,
+    logical_lines, preserved_wallpaper_lines, split_block, write_file,
 )
-from swayshell.wallpapers import default_desktop_line, listener_lines
+from swayshell.wallpapers import DEFAULT_IMAGE, default_desktop_line, listener_lines
 
 
 DISABLED = b"#swayshell-disabled# "
@@ -133,6 +133,8 @@ def sway_palette(config_dir):
             loaded, _ = load_theme(default_name, config_dir, lang=defaults["lang"])
     theme = config["theme"]
     bundled = load_json(ROOT / "themes" / f"{DEFAULT_THEME}.json")
+    # A theme without a picture of its own shows DEFAULT_IMAGE, not the one of the theme filling its gaps.
+    bundled.pop("wallpaper", None)
     mode = config["bar"]["panelMode"]
     light = (loaded.get("panelMode", "dark") if mode == "auto" else mode) == "light"
     palette = {**bundled, **loaded}
@@ -256,7 +258,28 @@ def replacement_includes(words):
     return replacements if removed else None
 
 
-def default_wallpaper(content, source):
+def theme_wallpaper(palette):
+    """The managed default wallpaper line: the bundled picture the theme names."""
+    image = DEFAULT_IMAGE.with_name(palette.get("wallpaper") or DEFAULT_IMAGE.name)
+    return default_desktop_line(image if image.is_file() else DEFAULT_IMAGE)
+
+
+def set_theme_wallpaper(lines, begin, end, source, line):
+    """Point the managed default wallpaper at `line`. True when that changes what is shown."""
+    for index in range(begin + 1, end - 1):
+        if lines[index].rstrip(b"\r\n") == DEFAULT_WALLPAPER and lines[index + 1].startswith(WALLPAPER):
+            break
+    else:
+        return False
+    if lines[index + 1].rstrip(b"\r\n") == line:
+        return False
+    lines[index + 1] = line + b"\n"
+    # The user's own picture, after ours in the block or outside it, stays on screen.
+    chosen = any(later.startswith(WALLPAPER) for later in lines[index + 2:end])
+    return not chosen and bool(default_wallpaper(b"".join(lines[:begin] + lines[end + 1:]), source))
+
+
+def default_wallpaper(content, source, picture=None):
     try:
         content = expand_config(content.decode(), source, None)["config"].encode()
     except (OSError, ValueError, RuntimeError):
@@ -277,7 +300,7 @@ def default_wallpaper(content, source):
             output_block = False
         elif directive in (b"exec", b"exec_always") and direct_program(line.lstrip()[len(directive):]) == "swaybg":
             return []
-    return [DEFAULT_WALLPAPER, default_desktop_line()]
+    return [DEFAULT_WALLPAPER, picture or default_desktop_line()]
 
 
 def inspect_config(content, *, keep_original_bar):
@@ -420,10 +443,11 @@ def effective_colors(colors, before, after, source):
     return [rule for rule in colors if rule.split(b" ", 1)[0] not in redefined]
 
 
-def update_client_colors(path, colors=None, *, preview=False):
+def update_client_colors(path, colors=None, *, preview=False, wallpaper=None):
     """Refresh appearance rules in an existing managed block.
 
     Return the color rules still in effect after the user's own lines, or None without a block.
+    A theme wallpaper line that changes what is shown is returned with them.
     """
     if not path.exists():
         return None
@@ -440,6 +464,8 @@ def update_client_colors(path, colors=None, *, preview=False):
         return None
     begin, end = bounds
     effective = effective_colors(colors, lines[:begin], lines[end + 1:], target) if colors else []
+    if wallpaper is not None and set_theme_wallpaper(lines, begin, end, target, wallpaper):
+        effective = [*effective, wallpaper]
     seen = {LEGACY_FLOAT_MAINTENANCE, LEGACY_UTILITY_BORDER, *LEGACY_PANEL_EFFECTS}
     rules = WINDOW_RULES
     commands = tuple(line.split(b" ", 1)[0] + b" " for line in colors or ())
@@ -478,7 +504,9 @@ def apply_client_colors(colors):
     if not swaymsg or not os.environ.get("SWAYSOCK"):
         return
     try:
-        subprocess.run(  # noqa: S603 - fixed Sway IPC commands with validated colors
+        # Colors are six-digit RGB; a wallpaper line comes from default_desktop_line, which rejects
+        # paths with quotes or separators.
+        subprocess.run(  # noqa: S603 - fixed Sway IPC commands, arguments validated by their builders
             [swaymsg, "-q", "; ".join(rule.decode() for rule in colors)], check=False, timeout=3,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
@@ -551,9 +579,10 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
         if not keybindings.is_absolute() or any(char in str(keybindings) for char in "\r\n;,"):
             raise ValueError(t("autostart.regular_file"))
         preserved = preserved_wallpaper_lines(original) if parts is not None else []
-        wallpaper = default_wallpaper(converted, target) + preserved
+        palette = sway_palette(keybindings.parent)
+        wallpaper = default_wallpaper(converted, target, theme_wallpaper(palette)) + preserved
         wallpaper += listener_lines(b"\n".join([converted, *preserved]))
-        updated = with_block(converted, keybindings, client_colors(sway_palette(keybindings.parent)),
+        updated = with_block(converted, keybindings, client_colors(palette),
                              wallpaper,
                              bindings=missing_default_bindings(converted, target, keybindings))
         if not check:
@@ -635,13 +664,16 @@ def main():
                     colors = client_colors(palette)
                     paths = (args.path,) if args.path else (config_dir.with_name("sway") / "config",
                                                             Path.home() / ".sway/config")
-                    results = [update_client_colors(path, colors, preview=preview) for path in paths]
+                    wallpaper = theme_wallpaper(palette)
+                    results = [update_client_colors(path, colors, preview=preview, wallpaper=wallpaper)
+                               for path in paths]
                     # An explicit --path targets another setup: leave the real session and foot alone.
                     if not preview and args.path is None:
                         # Without a managed block the session keeps the user's own colors.
                         managed = [result for result in results if result is not None]
                         # A class the user redefines in any managed config is left alone.
-                        live = [rule for rule in colors if managed and all(rule in result for result in managed)]
+                        live = [rule for rule in (*colors, wallpaper)
+                                if managed and all(rule in result for result in managed)]
                         if live:
                             apply_client_colors(live)
                         try:

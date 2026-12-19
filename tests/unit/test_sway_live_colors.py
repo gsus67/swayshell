@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -68,6 +69,22 @@ class SwayLiveColorTests(unittest.TestCase):
         self.config.write_bytes(b"client.focused #111111 #222222 #333333\n" + BEGIN + b"\n" + END + b"\n")
         self.colors_only()
         self.assertIn("client.focused", self.sent_classes())
+
+    def test_the_theme_wallpaper_reaches_the_session_only_when_it_changes(self):
+        (self.root / "swayshell").mkdir()
+        (self.root / "swayshell/config.json").write_text(json.dumps({"version": 1, "theme": "eleven"}))
+        self.config.write_bytes(BEGIN + b"\n# swayshell default wallpaper\noutput * bg #000000 solid_color\n"
+                                + END + b"\n")
+        self.colors_only()
+        written = [line for line in self.config.read_text().splitlines() if line.startswith("output * bg ")]
+        self.assertEqual(len(written), 1)
+        self.assertIn("eleven-horizon.png", written[0])
+        _, commands = self.log.read_text().splitlines()
+        self.assertEqual(commands.split("; ")[-1], written[0])
+
+        self.log.unlink()
+        self.colors_only()
+        self.assertNotIn("output", self.log.read_text())
 
     def test_nothing_is_sent_without_a_sway_session(self):
         self.colors_only(socket=None)

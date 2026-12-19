@@ -140,6 +140,7 @@ Cada entrada es un par `[colorOscuro, colorClaro]` en formato `#RRGGBB`:
 | `panelMode` | `"dark"` o `"light"` | Paleta usada con `bar.panelMode: "auto"`. Usa `"dark"` si el tema omite esta clave |
 | `barHeight` | Entero `24`–`96` px | Altura de barra predeterminada si `config.json` no define `bar.height` |
 | `panelOpacity` | Número finito `0.0`–`1.0` | Multiplicador del alfa de los paneles cuando `config.json` omite `bar.panelOpacity` |
+| `wallpaper` | Nombre de archivo `png`, `jpg` o `jpeg` | [Fondo predeterminado](#fondo-predeterminado-de-cada-tema) del tema, entre los de `assets/wallpapers` |
 
 ## Ejemplo completo
 
@@ -326,24 +327,43 @@ Solo con Eleven, con cualquier `bar.look`:
 
 ### Disposición Eleven
 
-Elegir el tema `eleven` (desde **Inicio → Apariencia** o con
-`swayshellctl appearance theme eleven`) aplica esta disposición, sin pedir
-confirmación:
+Elegir el tema `eleven` (desde **Inicio → Apariencia**, con
+`swayshellctl appearance theme eleven` o con
+`swayshellctl apply --appearance theme eleven`) aplica esta disposición, sin
+pedir confirmación:
 
 - si la [disposición Crystal](#disposición-crystal) estaba aplicada, primero la
   deshace, de modo que el orden queda como el de Eleven;
-- si la disposición Eleven ya estaba aplicada, no cambia la barra ni sustituye
-  la copia con la que se deshace;
-- salir del tema no la deshace: usa `undo`.
+- si `eleven` ya es el tema en uso y la disposición está aplicada, no cambia la
+  barra ni sustituye la copia con la que se deshace;
+- si vuelves a `eleven` desde otro tema y la copia sigue ahí (por ejemplo, tras
+  usar `--keep-layout`), ordena la barra de nuevo y conserva esa copia;
+- elegir un tema que no trae disposición la quita, igual que `undo`.
+
+Lo que indiques en el mismo comando con `--appearance`, `--enable` o `--disable`
+manda sobre la disposición:
+
+```bash
+swayshellctl apply --appearance theme eleven --appearance position top
+```
 
 Para elegir el tema sin mover la barra:
 
 ```bash
 swayshellctl appearance theme eleven --keep-layout
+swayshellctl apply --appearance theme eleven --keep-layout
 ```
 
-También se aplica aparte, con cualquier tema, desde **Inicio → Apariencia →
-Disposición Eleven** (pide confirmación) o desde la terminal:
+Una copia para deshacer dañada o ilegible no impide cambiar de tema: se avisa
+por la salida de errores y la copia se conserva. Al elegir `eleven` con la copia
+de Crystal dañada, Eleven se aplica encima. Como las copias solo se deshacen en
+orden (primero la de Eleven), con la copia de Eleven dañada elegir
+`crystalshell` cambia el tema sin mover la barra. Al elegir un tema sin
+disposición, la copia dañada y las que queden debajo se conservan sin deshacer.
+
+Con el tema `eleven` aplicado también está en **Inicio → Apariencia →
+Disposición** (aplicar pide confirmación); desde la terminal funciona con
+cualquier tema:
 
 ```bash
 swayshellctl eleven-layout apply
@@ -367,11 +387,14 @@ swayshellctl eleven-layout undo
   posiciones intermedias quedan vacías y se quita `bar.groups`.
 
 **Activa la barra de tareas (`tasks`), los ajustes rápidos (`quicksettings`) y
-la bandeja del sistema (`tray`)**, que de fábrica están desactivados. No toca el
+la bandeja del sistema (`tray`)**, que de fábrica están desactivados.
+
+No toca el
 tema, el estilo, la altura, el acento ni la posición del menú. Si ya habías
 aplicado la disposición antes de que incluyera la bandeja, actívala con
-`swayshellctl enable tray` en lugar de repetir `apply`, que sustituiría la copia
-con la que se deshace; `undo` con esa copia antigua deja `tray` desactivado.
+`swayshellctl enable tray`. Repetir `apply` también la activa, vuelve a ordenar la
+barra y conserva la copia anterior; `undo` con esa copia antigua deja `tray`
+desactivado.
 
 **Apaga los módulos sueltos que el panel de ajustes rápidos ya integra**: `network`
 (Wi-Fi), `bluetooth`, `nightlight` (luz nocturna) y `audio` (sonido). Con el tema
@@ -385,7 +408,7 @@ apaga `battery` (es la única interfaz de los perfiles de energía) ni
 `brightness`.
 
 **Si ya habías aplicado la disposición antes de este cambio**, elegir de nuevo el
-tema no quita los módulos duplicados, porque la disposición ya está aplicada y su
+tema en uso no quita los módulos duplicados, porque la disposición ya está aplicada y su
 copia se conserva. Aplica solo ese paso, sin repetir `apply` ni tocar el resto de
 la barra:
 
@@ -416,7 +439,7 @@ configuración. `undo` (y `tiles`) los vuelve a activar si siguen en
 `enabled: false`, y avisa de cuáles ha reactivado; si ya estaban activos o sin
 interruptor no los toca.
 
-`undo`, o **Deshacer disposición Eleven** (sin confirmación), recupera esas
+`undo`, o **Quitar disposición Eleven** (sin confirmación), recupera esas
 claves de la barra y el estado de los siete módulos tal como estaban antes del
 último `apply` que cambió algo. Los cambios posteriores de tema y de otros
 módulos se conservan. La copia se guarda en
@@ -429,18 +452,15 @@ barra: en pantallas estrechas conviene desactivar o mover módulos del lado más
 
 Con Eleven (y con CrystalShell, ver su sección), el menú de Inicio y los paneles flotan:
 
-- se centran en horizontal sobre la pantalla, en lugar de seguir al botón que
-  los abre; con la barra a la izquierda o a la derecha se centran en vertical;
+- se abren junto al módulo que los llama: centrados sobre él (en barras
+  laterales, a su altura) y, si caben, a 12 px como mínimo de los bordes de la
+  pantalla a lo largo de la barra; si no, se centran;
 - quedan separados 12 px de la barra, con cualquier `bar.style`;
 - tienen un borde neutro de 1 px (sin el color de acento), sombra suave y las
   esquinas redondeadas del tema.
 
-El ajuste **Posición menú** se conserva: `button` deja Inicio junto a la barra y
-`center` lo pone en el centro de la pantalla. Con `button` y la barra arriba o
-abajo, Inicio no se centra como los demás paneles: se ancla a la esquina izquierda
-de la pantalla (abajo con la barra abajo, arriba con la barra arriba), a 12 px
-del borde, sin alinearse con el botón. Con la barra a la izquierda o a la
-derecha se centra en vertical como los paneles.
+El ajuste **Posición menú** se conserva: `button` (el predeterminado) abre
+Inicio junto al botón de Inicio, y `center` lo pone en el centro de la pantalla.
 
 ### Paleta
 
@@ -494,15 +514,17 @@ Con el teclado:
 
 El botón de la barra reúne los iconos de red, volumen y batería disponibles; la
 batería baja sin cargador se marca en rojo. Si no hay ninguno de los tres,
-muestra el icono genérico. Los módulos `network`, `audio` y `battery` siguen
-activos: si prefieres un solo botón, desactívalos con
-`swayshellctl disable <módulo>`.
+muestra el icono genérico. Las disposiciones Eleven y Crystal apagan los módulos
+sueltos `network` y `audio`, así que no se repiten junto a este botón. `battery`
+sigue en la barra: si prefieres un solo botón, desactívalo con
+`swayshellctl disable battery`. **No molestar** no tiene módulo propio: está en
+su mosaico y en el centro de notificaciones.
 
 ### Iconos ocultos
 
 Con el módulo `tray` activo, el cheurón junto a Ajustes rápidos aparece cuando
 hay iconos de bandeja o [módulos en la flecha](MODULOS.md#módulos-en-la-flecha)
-y abre un panel centrado como los demás de Eleven, con la rejilla de iconos, sus
+y abre un panel junto al cheurón, como los demás de Eleven, con la rejilla de iconos, sus
 menús y esos módulos. Los clics, el teclado y los límites están en
 [Bandeja del sistema](MODULOS.md#bandeja-del-sistema-opcional-tray).
 
@@ -537,13 +559,23 @@ Los botones se accionan con ratón, **Espacio** o **Intro**. Con el ajuste
 [`show-week-numbers`](MODULOS.md) del módulo `clock` aparece a la izquierda el
 número de semana ISO 8601: la semana pertenece al año de su jueves.
 
-### Fondo `assets/wallpapers/eleven-horizon.png`
+### Fondo predeterminado de cada tema
 
-El esquema de un tema no incluye fondos, así que el fondo del tema Eleven
-(`assets/wallpapers/eleven-horizon.png`, 2560x1440) se empaqueta junto al resto
-de fondos y se documenta su procedencia en `assets/wallpapers/CREDITS`. Para
-usarlo, elígelo en **Inicio → Apariencia → Fondos**, donde aparecen los fondos
-empaquetados junto a los de tus carpetas de imágenes.
+La clave opcional `wallpaper` de un tema nombra un fondo empaquetado en
+`assets/wallpapers` (solo el nombre del archivo: `png`, `jpg` o `jpeg`):
+
+| Tema | Fondo |
+| --- | --- |
+| `eleven` | `eleven-horizon.png` |
+| `crystalshell` | `crystalshell-1.png` |
+| `cielo` | `swayshell-aurora-fiordo.jpeg` |
+| `retro-terminal` | `swayshell-maple-1.png` |
+
+Al cambiar de tema, el fondo predeterminado del bloque gestionado de Sway pasa a
+ser el suyo. Un fondo elegido por ti (en **Inicio → Apariencia → Fondos** o en tu
+configuración de Sway) tiene prioridad y no se sustituye. Un tema sin la clave, o
+cuyo archivo no existe, usa `swayshell-maple-1.png`. La procedencia de cada
+imagen está en `assets/wallpapers/CREDITS`.
 
 ## Tema `crystalshell`
 
@@ -587,7 +619,7 @@ mosaicos, sin cambiar la distribución interna de los demás paneles.
   [centro de notificaciones](#centro-de-notificaciones) de Eleven, cada uno en
   su tarjeta. **No molestar** silencia los avisos no críticos, desde ese panel o
   desde su mosaico.
-- Elegir el tema aplica su disposición de la barra (ver «Disposición Eleven»); con `--keep-layout` no se toca. Alternar entre Eleven y Crystal descarta los cambios manuales de orden hechos después de aplicar la disposición.
+- Elegir el tema aplica su disposición de la barra (ver «Disposición Crystal»); con `--keep-layout` no se toca. Alternar entre Eleven y Crystal descarta los cambios manuales de orden hechos después de aplicar la disposición.
 
 | Clave del tema | Oscuro | Claro | Uso |
 | --- | --- | --- | --- |
@@ -606,20 +638,29 @@ el modo `transparent` quedan fuera de esa medida.
 
 ### Disposición Crystal
 
-Elegir el tema `crystalshell` (desde **Inicio → Apariencia** o con
-`swayshellctl appearance theme crystalshell`) aplica esta disposición, dock
-incluido, sin pedir confirmación:
+Elegir el tema `crystalshell` (desde **Inicio → Apariencia**, con
+`swayshellctl appearance theme crystalshell` o con
+`swayshellctl apply --appearance theme crystalshell`) aplica esta disposición,
+dock incluido, sin pedir confirmación:
 
 - si la [disposición Eleven](#disposición-eleven) estaba aplicada, primero la
-  deshace, de modo que el orden queda como el de Crystal;
-- si la disposición Crystal ya estaba aplicada, no la repite ni sustituye la
-  copia con la que se deshace;
-- salir del tema no la deshace: usa `undo`.
+  deshace, de modo que el orden queda como el de Crystal. Si la copia de Eleven
+  está dañada o no se puede leer, avisa, la conserva y cambia solo el tema;
+- si `crystalshell` ya es el tema en uso y la disposición está aplicada, no la
+  repite ni sustituye la copia con la que se deshace;
+- si vuelves a `crystalshell` desde otro tema y la copia sigue ahí, ordena la
+  barra de nuevo y conserva esa copia;
+- elegir un tema que no trae disposición la quita, igual que `undo`. Si una
+  copia está dañada, avisa y la conserva, junto con las que queden debajo.
 
-Con `swayshellctl appearance theme crystalshell --keep-layout` se elige el tema
-sin mover la barra ni encender el dock. La disposición también se aplica aparte,
-con cualquier tema, desde **Inicio → Apariencia → Disposición Crystal** (pide
-confirmación) o desde la terminal:
+Como en [Eleven](#disposición-eleven), `--appearance`, `--enable` y `--disable`
+del mismo comando mandan sobre la disposición.
+
+Con `--keep-layout` (en `swayshellctl appearance theme crystalshell` o en
+`swayshellctl apply --appearance theme crystalshell`) se elige el tema sin mover
+la barra ni encender el dock. Con el tema `crystalshell` aplicado la
+disposición también está en **Inicio → Apariencia → Disposición** (aplicar pide
+confirmación); desde la terminal funciona con cualquier tema:
 
 ```bash
 swayshellctl crystal-layout apply
@@ -657,7 +698,7 @@ swayshellctl crystal-layout undo
 No toca el tema, el estilo, la altura, el acento, `dock.autohide` ni la
 posición del menú.
 
-`undo`, o **Deshacer disposición Crystal** (sin confirmación), recupera esas
+`undo`, o **Quitar disposición Crystal** (sin confirmación), recupera esas
 claves de la barra, del dock y de los ocho módulos tal como estaban antes del
 último `apply` que cambió algo. Los cambios posteriores de tema y de otros
 módulos se conservan. La copia se guarda en
@@ -674,9 +715,9 @@ se deshacen siempre en orden, con Eleven encima de Crystal.
 ### Fondo `assets/wallpapers/crystalshell-1.png`
 
 Fondo abstracto original de 2560×1440 (degradado con láminas translúcidas),
-dibujado por `scripts/make-crystal-wallpaper.py` y sin metadatos. Elegir el tema
-no lo pone: se elige en **Inicio → Apariencia → Fondos**. Su procedencia está en
-`assets/wallpapers/CREDITS`.
+dibujado por `scripts/make-crystal-wallpaper.py` y sin metadatos. Es el
+[fondo predeterminado](#fondo-predeterminado-de-cada-tema) de este tema. Su
+procedencia está en `assets/wallpapers/CREDITS`.
 
 ## Límites
 
