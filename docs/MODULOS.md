@@ -792,7 +792,18 @@ candado cerrado indica que NetworkManager tiene al menos un túnel
 WireGuard activo. El estado se consulta al abrir el panel, al pulsar
 **Actualizar** y después de una acción en el panel.
 
-Los interruptores conectan y desconectan los perfiles de NetworkManager.
+Los interruptores conectan y desconectan los perfiles de NetworkManager y
+guardan la elección en su autoconexión: al iniciar, cada túnel cuyo
+interruptor hayas usado queda como lo dejaste. Los perfiles creados con
+otras herramientas o importados antes conservan su autoconexión hasta que
+uses su interruptor. Un perfil que importes ahora queda desconectado hasta
+que lo enciendas; si no se puede desconectar, el panel lo avisa. Si no se
+puede guardar la elección, intenta desconectarlo igualmente y avisa de que
+al iniciar puede no quedar así.
+Si NetworkManager tarda más de 18 segundos en importar, el panel informa del
+fallo aunque el perfil puede haber quedado añadido, con la autoconexión
+activada: si aparece en la lista, apaga su interruptor (si ya está apagado,
+enciéndelo y apágalo) para guardar que quede desconectado.
 Para importar uno, pulsa **Importar .conf**, introduce su ruta absoluta y
 confirma con el mismo botón. Usa un archivo regular de menos de 64 KiB,
 sin enlaces simbólicos, con un nombre de interfaz válido como `wg0.conf`.

@@ -1,7 +1,7 @@
 """WireGuard profiles managed by NetworkManager."""
 
 from collections import Counter
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 import json
 import os
 from pathlib import Path
@@ -21,6 +21,7 @@ MAX_CONFIG_SIZE = 64 * 1024
 MAX_NAME_SIZE = 255
 CONFIG_NAME = re.compile(r"[A-Za-z0-9_.+-]{1,15}\.conf")
 TERSE_FIELD = re.compile(r"(?:\\[:\\]|[^:\\])*")
+ADDED_UUID = re.compile(r"\(([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\) successfully added")
 OFFLINE_PROBE = ("--offline", "connection", "add", "type", "wireguard", "ifname", "wg-probe")
 
 
@@ -93,6 +94,11 @@ def list_connections():
     return parse_connections(output)
 
 
+def _set_autoconnect(selector, value, enabled):
+    _run_nmcli("connection", "modify", selector, value, "connection.autoconnect",
+               "yes" if enabled else "no", failure="vpn.remember_failed")
+
+
 def set_connection(action, name):
     if action not in {"up", "down"} or not valid_name(name):
         raise VpnError("vpn.invalid_name")
@@ -101,7 +107,20 @@ def set_connection(action, name):
                       failure="vpn.action_failed", capture=True)
     if kind.splitlines() != ["wireguard"]:
         raise VpnError("vpn.action_failed")
-    _run_nmcli("--wait", "15", "connection", action, "id", name, failure="vpn.action_failed")
+    try:
+        _run_nmcli("--wait", "15", "connection", action, "id", name, failure="vpn.action_failed")
+    except VpnError:
+        if action == "up":
+            raise
+        # "down" also fails on an inactive profile: the choice to keep it off still counts.
+        _set_autoconnect("id", name, False)
+        # If the list cannot be read either, the failure of "down" is the one to report.
+        with suppress(VpnError):
+            if not any(tunnel["name"] == name and tunnel["active"] for tunnel in list_connections()):
+                return
+        raise
+    # NetworkManager connects autoconnect profiles at startup: store the last choice there.
+    _set_autoconnect("id", name, action == "up")
 
 
 def _import_descriptor(descriptor, size, alias):
@@ -131,13 +150,47 @@ def _import_descriptor(descriptor, size, alias):
         os.close(writer)
         raise VpnError("vpn.import_failed") from None
     try:
-        _run_nmcli("connection", "import", "type", "wireguard", "file", str(alias),
-                   failure="vpn.import_failed", descriptors=(reader,))
+        output = _run_nmcli("connection", "import", "type", "wireguard", "file", str(alias),
+                            failure="vpn.import_failed", capture=True, descriptors=(reader,))
     finally:
         os.close(reader)
         pump.join()
     if remaining:
+        # The file shrank, but nmcli added a profile anyway: it must not stay connected.
+        # Without its UUID, _keep_off reports that the choice could not be saved;
+        # any other failure of _keep_off yields to the truncated import.
+        try:
+            _keep_off(output)
+        except VpnError as error:
+            if str(error) == "vpn.remember_failed":
+                raise
         raise VpnError("vpn.import_failed")
+    return output
+
+
+def _keep_off(output):
+    # NetworkManager adds imported profiles with autoconnect on and activates them at once.
+    added = ADDED_UUID.search(output)
+    if not added:
+        raise VpnError("vpn.remember_failed")
+    down = ("--wait", "15", "connection", "down", "uuid", added[1])
+    try:
+        _set_autoconnect("uuid", added[1], False)
+    except VpnError:
+        # It must not stay connected either way; the failed save is the one to report.
+        with suppress(VpnError):
+            _run_nmcli(*down, failure="vpn.action_failed")
+        raise
+    try:
+        _run_nmcli(*down, failure="vpn.action_failed")
+    except VpnError:
+        # "down" also fails on an inactive profile: only one still active, or unknown, is a failure.
+        with suppress(VpnError):
+            active = _run_nmcli("-t", "-g", "UUID", "connection", "show", "--active",
+                                failure="vpn.action_failed", capture=True)
+            if added[1] not in active.splitlines():
+                return
+        raise
 
 
 def import_config(source):
@@ -165,9 +218,10 @@ def import_config(source):
             # nmcli derives the interface name from the basename. The private directory
             # holds only an alias to the pipe, with no configuration bytes on disk.
             directory = resources.enter_context(tempfile.TemporaryDirectory(prefix="swayshell-vpn-"))
-            _import_descriptor(input_fd, info.st_size, Path(directory) / path.name)
+            output = _import_descriptor(input_fd, info.st_size, Path(directory) / path.name)
     except (OSError, ValueError):
         raise VpnError("vpn.invalid_file") from None
+    _keep_off(output)
 
 
 def snapshot(arguments):
@@ -195,15 +249,18 @@ def snapshot(arguments):
                 if not any(tunnel["name"] == name and tunnel["actionable"] for tunnel in tunnels):
                     raise VpnError("vpn.invalid_name")
                 set_connection(action, name)
-                tunnels = list_connections()
             case ["import", source]:
                 import_config(source)
-                tunnels = list_connections()
             case _:
                 raise VpnError("vpn.action_failed")
     except VpnError as error:
         result["message"] = str(error)
-        if result["message"] in {"vpn.list_failed", "vpn.daemon_unavailable"}:
+    if arguments != ["list"]:
+        # A failed action may still have changed the tunnel: read the real state again.
+        try:
+            tunnels = list_connections()
+        except VpnError as error:
+            result["message"] = result["message"] or str(error)
             return result
     result.update(tunnels=tunnels, active=any(tunnel["active"] for tunnel in tunnels))
     return result
