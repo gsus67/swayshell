@@ -49,6 +49,10 @@ FocusScope {
     readonly property var power: services?.power
     readonly property var appearance: services?.appearance
     readonly property bool editingBarLayout: page === "groups" && !confirming
+    // A switch that rewrites the configuration must not close the menu it lives in. A switch leaves the bar
+    // settings alone: height, style, overflow or grouping changes rebuild the bar and still close the menu.
+    readonly property bool keepOpenOnSettingsChange: true
+    readonly property bool keepOpenOnBarChange: false
     readonly property var wallpapers: power?.wallpapers
     property string wallpaperTarget: "desktop"
     property string wallpaperMode: "fill"
@@ -87,13 +91,12 @@ FocusScope {
         item("apps", "startmenu.apps", "apps", "Apps Applications", true, 0),
         item("install", "startmenu.install", "download", "Install Packages", true, 1),
         item("remove", "startmenu.remove", "trash", "Remove Uninstall Packages", true, 2),
-        item("gaming", "startmenu.gaming", "gamepad", "Gaming Games", true, 3),
-        item("update", "startmenu.update", "update", "Update Maintenance", true, 4),
-        item("appearance", "startmenu.appearance", "appearance", "Appearance", true, 5),
-        item("modules", "settings.modules", "setup", "Modules", true, 6),
-        item("system", "startmenu.system", "system", "System", true, 7),
-        item("first-steps", "startmenu.first_steps", "about", "First steps", true, 8),
-        item("energy", "module.power.name", "energy", "Power Energy", true, 9)
+        item("update", "startmenu.update", "update", "Update Maintenance", true, 3),
+        item("appearance", "startmenu.appearance", "appearance", "Appearance", true, 4),
+        item("modules", "settings.modules", "setup", "Modules", true, 5),
+        item("system", "startmenu.system", "system", "System", true, 6),
+        item("first-steps", "startmenu.first_steps", "about", "First steps", true, 7),
+        item("energy", "module.power.name", "energy", "Power Energy", true, 8)
     ].sort((a, b) => a.order - b.order)
     // A short guide for someone new here: every step opens something that already exists.
     readonly property var firstStepRows: {
@@ -155,7 +158,7 @@ FocusScope {
         orphans: "remove", coredumps: "warning", journal: "text-editor"
     })
     readonly property var iconPageGroups: ({
-        gaming: "gaming", "install-gaming": "gaming", "remove-gaming": "gaming", ai: "ai", "remove-ai": "ai",
+        "install-gaming": "gaming", "remove-gaming": "gaming", ai: "ai", "remove-ai": "ai",
         "install-messaging": "messaging", "remove-messaging": "messaging",
         install: "install", remove: "install", "remove-flatpak": "install", "remove-aur": "install",
         development: "development", "remove-development": "development",
@@ -170,19 +173,19 @@ FocusScope {
     })
     // [tool, glyph] and [tool, glyph, desktop ids]; the icon of an installed app comes from its own launcher.
     readonly property var developmentTools: [
-        ["git", "terminal"], ["toolchain", "setup"], ["python", "terminal"], ["nodejs", "terminal"],
-        ["neovim", "text-editor"], ["ripgrep", "terminal"], ["jq", "terminal"], ["gh", "terminal"]
+        ["git", "tool-git"], ["toolchain", "tool-toolchain"], ["python", "tool-python"], ["nodejs", "tool-nodejs"],
+        ["neovim", "tool-neovim"], ["ripgrep", "tool-ripgrep"], ["jq", "tool-jq"], ["gh", "tool-gh"]
     ]
     readonly property var creationTools: [
-        ["obs-studio", "video", ["com.obsproject.Studio.desktop"]],
-        ["kdenlive", "video", ["org.kde.kdenlive.desktop"]],
-        ["audacity", "audio-high", ["audacity.desktop", "org.audacityteam.Audacity.desktop"]],
-        ["gimp", "wallpaper", ["gimp.desktop", "org.gimp.GIMP.desktop"]],
-        ["inkscape", "wallpaper", ["org.inkscape.Inkscape.desktop"]],
-        ["krita", "wallpaper", ["org.kde.krita.desktop"]],
-        ["blender", "video", ["blender.desktop"]],
-        ["handbrake", "video", ["fr.handbrake.ghb.desktop", "ghb.desktop"]],
-        ["ffmpeg", "video", []]
+        ["obs-studio", "tool-obs-studio", ["com.obsproject.Studio.desktop"]],
+        ["kdenlive", "tool-kdenlive", ["org.kde.kdenlive.desktop"]],
+        ["audacity", "tool-audacity", ["audacity.desktop", "org.audacityteam.Audacity.desktop"]],
+        ["gimp", "tool-gimp", ["gimp.desktop", "org.gimp.GIMP.desktop"]],
+        ["inkscape", "tool-inkscape", ["org.inkscape.Inkscape.desktop"]],
+        ["krita", "tool-krita", ["org.kde.krita.desktop"]],
+        ["blender", "tool-blender", ["blender.desktop"]],
+        ["handbrake", "tool-handbrake", ["fr.handbrake.ghb.desktop", "ghb.desktop"]],
+        ["ffmpeg", "tool-ffmpeg", []]
     ]
     property var defaultEntries: []
     property var webIcons: ({})
@@ -320,8 +323,8 @@ FocusScope {
             rustdeskEntry("rustdesk"),
             ...(nativeInstaller || maintenanceData.windows_vm || removals.windows_vm ? [windowsVmRow()] : []),
             ...(removals.windows_vm ? [
-                item("stop-windows-vm", "startmenu.stop_windows_vm", "windows-vm", "Windows VM Podman"),
-                item("repair-windows-vm", "startmenu.repair_windows_vm", "windows-vm", "Windows VM Podman")
+                item("stop-windows-vm", "startmenu.stop_windows_vm", "windows-vm", "Windows virtual machine VM Podman"),
+                item("repair-windows-vm", "startmenu.repair_windows_vm", "windows-vm", "Windows virtual machine VM Podman")
             ] : [])
         ],
         "install-gaming": installGames,
@@ -405,7 +408,7 @@ FocusScope {
                 Object.assign(rustdeskEntry("remove-rustdesk"), {removalAction: "remove-rustdesk"})
             ] : []),
             ...(removals.windows_vm ? [catalogEntry("tools",
-                item("remove-windows-vm", "startmenu.remove_windows_vm", "windows-vm", "Windows VM Podman"),
+                item("remove-windows-vm", "startmenu.remove_windows_vm", "windows-vm", "Windows virtual machine VM Podman"),
                 "windows_vm")] : [])
         ]),
         "remove-modules": removalPicker("remove-modules", removals.modules, "module-toggle"),
@@ -544,7 +547,6 @@ FocusScope {
             item("drivers", "startmenu.drivers", "gpu", "Drivers GPU", true),
             item("firmware", "startmenu.firmware", "firmware", "fwupd fwupdmgr")
         ],
-        gaming: installGames,
         timezone: (maintenanceData.zones ?? []).map(zone => ({
             id: zone, label: zone, icon: "timezone", aliases: [zone.replace(/[/_]/g, " ")]
         })),
@@ -590,27 +592,34 @@ FocusScope {
         ]
         : page === "all-apps" ? allAppsRows
         : searchPalette && page === "root" ? elevenPinned.concat(elevenRecommended)
-        : (pages[page] ?? []).map(entry => Object.assign({page}, entry))
+        : (page === "remove" ? removeSections : pages[page] ?? [])
+            .map(entry => installGameRow(Object.assign({page}, entry)))
+    // Remove only offers the sections that hold something, so they show up as things get installed.
+    readonly property var removeSections: removalEntries((pages.remove ?? []).filter(section => hasRemovals(section.id)))
+
+    function hasRemovals(section: string): bool {
+        return (pages[section] ?? []).some(entry => entry.id !== "nothing-to-remove");
+    }
     readonly property bool removing: page === "remove" || page in removalParents
-    // Installed applications and the installable catalog together; only built while its page is open.
+    // Installed applications, plus installed catalog apps without a launcher; only built while its page is open.
     readonly property var allAppsRows: page !== "all-apps" ? [] : Search.allApps(applicationRows,
         searchIndex.filter(item => item.entry.app && !isRemovalRow(item.entry)).map(item => item.entry),
         catalogContext(false, {
-            install: I18n.t("startmenu.app_available"), open: I18n.t("startmenu.app_installed"),
-            loading: I18n.t("startmenu.maintenance_loading"), installed: I18n.t("startmenu.app_installed")
+            open: I18n.t("startmenu.app_installed"), installed: I18n.t("startmenu.app_installed")
         }), I18n.selectedLanguage)
     readonly property var matches: !filtering || wallpaperInput ? []
         : page === "all-apps" ? Search.filterRows(allAppsRows, search.text, I18n.selectedLanguage)
         : Search.contextual(Search.search(searchIndex, "root", search.text,
-            // The guide's steps lead to rows that search already finds.
-            entry => entry.id !== "nothing-to-remove" && entry.page !== "first-steps", I18n.selectedLanguage)
+            // The guide's steps lead to rows that search already finds, and empty Remove sections are not listed.
+            entry => entry.id !== "nothing-to-remove" && entry.page !== "first-steps"
+                && !(entry.page === "remove" && !hasRemovals(entry.id)), I18n.selectedLanguage)
             .map(entry => entry.parentLabel ? entry : Object.assign(entry, {
                 parentLabel: I18n.t("startmenu.search_root_path")
             })), catalogContext(removing, {
                 install: I18n.t("startmenu.install"), open: I18n.t("taskbar.open"),
                 remove: I18n.t("startmenu.remove"), loading: I18n.t("startmenu.maintenance_loading"),
                 installed: I18n.t("startmenu.ai_installed")
-            }))
+            })).map(entry => installGameRow(entry))
     readonly property var visibleEntries: !filtering || wallpaperInput ? menuEntries
         : calculationRows.concat(customEntries, matches)
     readonly property string armedAction: power?.armedAction ?? ""
@@ -649,8 +658,9 @@ FocusScope {
         if (page === "apps" || page === "all-apps") {
             if (apps.loading) return I18n.t("startmenu.loading");
             if (apps.failed) return I18n.t("startmenu.load_failed");
-            // "All applications" still lists the catalog when nothing is installed.
-            if (page === "apps" && apps.entries.length === 0) return I18n.t("startmenu.empty");
+            // "All applications" can still list an AI CLI when there is no launcher at all.
+            if (!filtering && apps.entries.length === 0 && (page === "apps" || visibleEntries.length === 0))
+                return I18n.t("startmenu.empty");
         }
         if (page === "update" || page === "timezone" || page === "drivers" || page === "ai") {
             if (maintenance.loading) return I18n.t("startmenu.maintenance_loading");
@@ -777,8 +787,12 @@ FocusScope {
     }
 
     function windowsVmEntry(id: string): var {
-        return catalogEntry("tools", appItem(id, "startmenu.windows_vm", ["swayshell-windows-vm.desktop"],
-            ["computer"], "Windows VM RDP Podman", "windows-vm"), "windows_vm");
+        // Always the Windows glyph: our launcher ships a generic theme icon.
+        const entry = appItem(id, "startmenu.windows_vm_row", ["swayshell-windows-vm.desktop"],
+            [], "Windows virtual machine VM RDP Podman", "windows-vm");
+        // The row label is just "Windows": search must also find it by the full name.
+        const aliases = entry.aliases.concat(I18n.t("startmenu.windows_vm"), I18n.fallback["startmenu.windows_vm"] ?? "");
+        return catalogEntry("tools", Object.assign(entry, {appIcon: false, aliases}), "windows_vm");
     }
 
     // Installs (or resumes an install) until our launcher exists; then it opens the machine.
@@ -1128,7 +1142,8 @@ FocusScope {
                 autologin: "security",
                 "cleanup-choose": "cleanup-cache", "cleanup-others": "cleanup-choose"})[page] ?? "root";
         // A disk unplugged while its actions were open has no row left: select the first one.
-        setPage(parent, Math.max(0, pages[parent].findIndex(entry => entry.id === page)));
+        const rows = parent === "remove" ? removeSections : pages[parent];
+        setPage(parent, Math.max(0, rows.findIndex(entry => entry.id === page)));
     }
 
     // Installed apps are opened, never reinstalled; nothing is offered until the system probe has finished.
@@ -1186,9 +1201,30 @@ FocusScope {
         }
     }
 
+    function installGameRow(entry: var): var {
+        return installedGame(entry)
+            ? Object.assign({}, entry, {installedGame: true, detail: I18n.t("startmenu.app_installed")}) : entry;
+    }
+
+    // Install only installs what is missing: an installed game, or Proton-GE (also listed in Compatibility), stays
+    // listed, dimmed and inert, both in its page and in search. Search rows of catalog apps carry their own catalog
+    // action (Open) and keep it; Battle.net and Proton-GE are not catalog apps.
+    function installedGame(entry: var): bool {
+        const level = entry.page ?? page;
+        if (entry.catalogAction !== undefined)
+            return false;
+        if (entry.id === "proton-ge" && (level === "install-gaming" || level === "compatibility"))
+            return Boolean(removals.proton_ge);
+        if (level !== "install-gaming")
+            return false;
+        if (entry.id === "battlenet")
+            return !!catalogLauncher(entry);
+        return !!entry.app && ["installed", "present"].includes(catalogState(entry));
+    }
+
     function interactive(entry: var): bool {
         const reason = unavailableReason(entry);
-        return !entry.displayOnly && (!reason
+        return !entry.displayOnly && !installedGame(entry) && (!reason
             || !((entry.page ?? page) in removalParents) && !!installableComponent(reason));
     }
 
@@ -1221,6 +1257,9 @@ FocusScope {
 
     function unavailableReason(entry: var): string {
         const level = entry.page ?? page;
+        // Nothing to report: an installed game is inert, not unavailable.
+        if (entry.installedGame)
+            return "";
         if (entry.catalogAction === "open") {
             if (!String(entry.app).startsWith("ai:") || catalogLauncher(entry))
                 return "";
@@ -1277,7 +1316,7 @@ FocusScope {
             return "settings.working";
         if (entry.id === "cleanup-clean-cache" && markedCaches.length === 0)
             return "cleanup.mark_first";
-        if (entry.id === "battlenet" && (level === "gaming" || level === "install-gaming")) {
+        if (entry.id === "battlenet" && level === "install-gaming") {
             if (maintenance.loading) return "startmenu.maintenance_loading";
             if (!maintenanceData.lutris) return "startmenu.lutris_missing";
             return maintenanceData.foot ? "" : "startmenu.foot_missing";
@@ -1293,7 +1332,7 @@ FocusScope {
             return actionReason;
         if (entry.id === "install-mise")
             return maintenanceReason(entry, level);
-        if (["install", "install-gaming", "install-messaging", "ai", "compatibility", "gaming"].includes(level))
+        if (["install", "install-gaming", "install-messaging", "ai", "compatibility"].includes(level))
             return "";
         if (entry.id === "thispc" || entry.id === "task-manager") {
             if (maintenance.loading) return "startmenu.maintenance_loading";
@@ -1442,7 +1481,7 @@ FocusScope {
             return;
         }
         const installAction = entry.id === "install-default"
-            || !entry.submenu && ["install", "install-gaming", "gaming", "compatibility", "ai", "install-messaging"].includes(level);
+            || !entry.submenu && ["install", "install-gaming", "compatibility", "ai", "install-messaging"].includes(level);
         if (installAction && !maintenanceData.foot) {
             localMessage = "startmenu.foot_missing";
             return;
@@ -1568,7 +1607,7 @@ FocusScope {
                 wallpapers.run("apply", [wallpaperTarget, "solid", entry.color]);
             else
                 wallpapers.run("apply", [wallpaperTarget, wallpaperMode, entry.path ?? search.text]);
-        } else if (level === "gaming" || level === "install-gaming" || level === "compatibility") {
+        } else if (level === "install-gaming" || level === "compatibility") {
             maintenance.run(entry.id, "");
         } else if (level === "ai") {
             maintenance.run("install-ai", entry.id);
@@ -2149,7 +2188,9 @@ FocusScope {
                     label: entry.label
                     contextLabel: entry.parentLabel || entry.mode
                         || (!entry.current && !entry.displayOnly ? entry.description ?? "" : "")
-                    unavailable: !entry.displayOnly && !!reason && reason !== "startmenu.ai_installed"
+                    unavailable: !entry.displayOnly && (!!reason && reason !== "startmenu.ai_installed"
+                        || panel.installedGame(entry))
+                    showDetailWhenUnavailable: !!entry.installedGame
                     switchVisible: !!entry.cacheFolder || !!entry.dockKey || typeof entry.module?.enabled === "boolean"
                     switchChecked: entry.cacheFolder?.marked ?? entry.switchOn
                         ?? (entry.module ? configuration.checked(entry.module) : false)
@@ -2184,8 +2225,15 @@ FocusScope {
                     Accessible.role: switchVisible ? Accessible.CheckBox
                         : interactive ? Accessible.Button : Accessible.StaticText
                     Accessible.name: label
-                    Accessible.description: panel.reasonText(entry) || entry.parentLabel || entry.description
-                        || contextLabel || (entry.current ? I18n.t("wallpaper.current") : "")
+                    Accessible.description: {
+                        const explanation = panel.reasonText(entry) || entry.parentLabel || entry.description
+                            || contextLabel || (entry.current ? I18n.t("wallpaper.current") : "");
+                        // Also the painted detail, without its ✓ and > marks.
+                        const painted = unavailable && !showDetailWhenUnavailable ? ""
+                            : detail.replace(/^✓\s*|\s*>$/g, "");
+                        return [explanation, painted].filter((part, at, parts) => part && parts.indexOf(part) === at)
+                            .join(" · ");
+                    }
                     Accessible.onPressAction: activate()
 
                     function activate(): void {

@@ -15,6 +15,8 @@ Item {
     property string detailIcon: ""
     property string contextLabel: ""
     property bool unavailable: false
+    // A dimmed row hides its detail unless the detail is what explains the dimming.
+    property bool showDetailWhenUnavailable: false
     property bool switchVisible: false
     property bool switchChecked: false
     property bool switchInteractive: false
@@ -158,7 +160,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         visible: text !== ""
         width: row.plainDetail ? Math.min(implicitWidth, row.width * 0.55) : implicitWidth
-        text: row.unavailable ? "" : row.menuStyle ? row.detail : Theme.plainText(row.detail, 80)
+        text: row.unavailable && !row.showDetailWhenUnavailable ? "" : row.menuStyle ? row.detail : Theme.plainText(row.detail, 80)
         textFormat: Text.PlainText
         elide: Text.ElideRight
         horizontalAlignment: Text.AlignRight

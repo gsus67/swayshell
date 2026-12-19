@@ -14,6 +14,7 @@ Scope {
     property var launchingOrigin: null
     readonly property var pinnedIds: preferences.pinned ?? []
     readonly property var recentIds: preferences.recent ?? []
+    readonly property bool moreOpen: preferences.moreOpen === true
     property bool preferencesFailed: false
     property bool launchResultPending: false
     onPreferencesEnabledChanged: if (preferencesEnabled) preference("list", "")
@@ -31,13 +32,25 @@ Scope {
         if (preferencesEnabled && entries.some(app => app.id === entry.id)) preference("toggle", entry.id);
     }
 
+    // Applied at once so the menu does not wait for the file to be written.
+    function setMoreOpen(open: bool): void {
+        preferences = Object.assign({}, preferences, {moreOpen: open});
+        if (preferencesEnabled) preference(open ? "expand" : "collapse", "");
+    }
+
     ScriptProcess {
         id: preferenceRunner
         script: "modules/startmenu/preferences.py"
         onExited: code => {
             apps.preferencesFailed = code !== 0;
             if (code === 0) {
-                try { apps.preferences = JSON.parse(text); }
+                try {
+                    const next = JSON.parse(text);
+                    // A write still waiting in the queue wins over what was just read.
+                    const pending = apps.preferenceQueue.filter(item => ["expand", "collapse"].includes(item.action)).pop();
+                    if (pending) next.moreOpen = pending.action === "expand";
+                    apps.preferences = next;
+                }
                 catch (error) { apps.preferencesFailed = true; }
             }
             if (apps.launchResultPending && !apps.preferenceQueue.length) {

@@ -16,7 +16,7 @@ FocusScope {
     readonly property int pageSize: columns * pinnedRows
     readonly property int pageCount: Math.max(1, Math.ceil(controller.elevenPinned.length / pageSize))
     property int pinnedPage: 0
-    property bool moreOpen: false
+    readonly property bool moreOpen: controller.applications.moreOpen
     property bool revealMore: false
     onPageCountChanged: pinnedPage = Math.min(pinnedPage, pageCount - 1)
 
@@ -296,7 +296,7 @@ FocusScope {
                 onActiveFocusChanged: if (activeFocus) layout.rememberFocus(moreOptions)
                 onClicked: {
                     layout.revealMore = !layout.moreOpen;
-                    layout.moreOpen = !layout.moreOpen;
+                    layout.controller.applications.setMoreOpen(!layout.moreOpen);
                 }
                 contentItem: Text {
                     text: I18n.t("startmenu.more_options") + (layout.moreOpen ? "  ▾" : "  ›")

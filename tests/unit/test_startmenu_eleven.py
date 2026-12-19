@@ -34,6 +34,18 @@ class PreferenceTests(unittest.TestCase):
             self.assertEqual((state / "applications.json").stat().st_mode & 0o777, 0o600)
             self.assertEqual([path.name for path in state.iterdir()], ["applications.json"])
 
+    def test_more_options_is_remembered(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = {"XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            update = PREFERENCES["update"]
+            update("toggle", "editor.desktop", env)
+            self.assertIs(update("expand", environment=env)["moreOpen"], True)
+            self.assertIs(update("list", environment=env)["moreOpen"], True)
+            self.assertEqual(update("recent", "files.desktop", env)["pinned"], ["editor.desktop"])
+            self.assertIs(update("list", environment=env)["moreOpen"], True)
+            self.assertNotIn("moreOpen", update("collapse", environment=env))
+            self.assertNotIn("moreOpen", update("list", environment=env))
+
     def test_invalid_ids_and_symlinks_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             env = {"XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
@@ -52,32 +64,133 @@ class PreferenceTests(unittest.TestCase):
     @unittest.skipUnless(QS, "Quickshell requerido")
     def test_live_layout_keyboard_shared_actions_and_theme_change(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            session = root / "shell"
-            session.mkdir()
-            for name in ("core", "ui", "modules", "icons"):
-                (session / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
-            for name in ("i18n", "themes", "bin", "lib"):
-                (root / name).symlink_to(ROOT / name, target_is_directory=True)
-            (session / "shell.qml").write_text(PROBE, encoding="utf-8")
-            # The probe waits for installed applications; a bare system may have none.
-            applications = root / "data" / "applications"
-            applications.mkdir(parents=True)
-            for name in ("editor", "files"):
-                (applications / f"swayshell-probe-{name}.desktop").write_text(
-                    f"[Desktop Entry]\nType=Application\nName=Probe {name}\nExec=/usr/bin/true\n", encoding="utf-8")
-            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
-                   "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": str(root / "config"),
-                   "XDG_STATE_HOME": str(root / "state"), "XDG_DATA_HOME": str(root / "data")}
-            env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, local probe written here
-                [QS, "-p", str(session / "shell.qml"), "--no-color"],
-                capture_output=True, text=True, timeout=15, env=env)
-            output = result.stdout + result.stderr
-            self.assertEqual(result.returncode, 0, output)
-            self.assertIn("ELEVEN_OK", output)
-            self.assertNotIn("TypeError", output)
-            self.assertNotIn("ReferenceError", output)
+            self.run_probe(*probe_session(directory, PROBE), "ELEVEN_OK")
+
+    @unittest.skipUnless(QS, "Quickshell requerido")
+    def test_more_options_survives_reopening_the_menu(self):
+        with tempfile.TemporaryDirectory() as directory:
+            command, env = probe_session(directory, MORE_PROBE)
+            self.run_probe(command, env, "MORE_OK")
+            self.run_probe(command, {**env, "PROBE_REOPEN": "1"}, "MORE_OK")
+
+    def run_probe(self, command, env, marker):
+        result = subprocess.run(  # noqa: S603 - resolved quickshell, local probe written here
+            command, capture_output=True, text=True, timeout=15, env=env)
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn(marker, output)
+        self.assertNotIn("TypeError", output)
+        self.assertNotIn("ReferenceError", output)
+
+
+def probe_session(directory, probe):
+    """A throwaway shell tree that runs the probe with its own config, state and applications."""
+    root = Path(directory)
+    session = root / "shell"
+    session.mkdir()
+    for name in ("core", "ui", "modules", "icons"):
+        (session / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+    for name in ("i18n", "themes", "bin", "lib"):
+        (root / name).symlink_to(ROOT / name, target_is_directory=True)
+    (session / "shell.qml").write_text(probe, encoding="utf-8")
+    # The probes wait for installed applications; a bare system may have none.
+    applications = root / "data" / "applications"
+    applications.mkdir(parents=True)
+    for name in ("editor", "files"):
+        (applications / f"swayshell-probe-{name}.desktop").write_text(
+            f"[Desktop Entry]\nType=Application\nName=Probe {name}\nExec=/usr/bin/true\n", encoding="utf-8")
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+           "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": str(root / "config"),
+           "XDG_STATE_HOME": str(root / "state"), "XDG_DATA_HOME": str(root / "data")}
+    env.pop("WAYLAND_DISPLAY", None)
+    return [QS, "-p", str(session / "shell.qml"), "--no-color"], env
+
+
+# The real preference writes, never faked: the queue, and More options across two shell runs.
+MORE_PROBE = r'''
+import QtQuick
+import QtTest
+import Quickshell
+import qs.core
+import "modules/startmenu" as Start
+ShellRoot {
+    id: root
+    readonly property bool reopening: Quickshell.env("PROBE_REOPEN") === "1"
+    property int changes: 0
+    property bool watching: false
+    property bool bounced: false
+    function check(value, message) { if (!value) throw new Error(message); }
+    TestCase { id: keys; when: false }
+    QtObject {
+        id: power
+        property string armedAction: ""
+        property bool busy: false
+        property string message: ""
+        property string lockReason: ""
+        function refreshHibernate() {}
+        function can(action) { return action !== "hibernate" && action !== "suspend"; }
+        function needsConfirmation(action) { return action !== "lock"; }
+        function arm(action) { armedAction = action; }
+        function cancel() { armedAction = ""; }
+    }
+    Window {
+        visible: true; width: 800; height: 700
+        Start.Panel {
+            id: panel
+            width: implicitWidth; height: implicitHeight
+            settings: ({}); screen: ({width: 800, height: 700}); services: ({power})
+        }
+    }
+    Connections {
+        target: panel.applications
+        function onPreferencesChanged() { root.changes++; }
+        function onMoreOpenChanged() { if (root.watching && panel.applications.moreOpen) root.bounced = true; }
+    }
+    Timer {
+        running: true; interval: 100; repeat: true
+        property int phase: 0
+        property int ticks: 0
+        property int seen: 0
+        onTriggered: {
+            if (++ticks > 70) { console.error("MORE_TIMEOUT", phase); Qt.exit(1); return; }
+            // keys.* spins the event loop: stop so this handler is not re-entered midway.
+            running = false;
+            try {
+                const view = panel.children.find(child => child.children?.some(c => c.objectName === "elevenView"))
+                    ?.children.find(child => child.objectName === "elevenView")?.item;
+                const categories = () => view.controls().some(c => c.objectName === "eleven-update");
+                if (phase === 0) {
+                    Theme.themeName = "eleven";
+                    phase++;
+                } else if (phase === 1 && view && panel.elevenHome && root.changes > 0) {
+                    if (root.reopening) {
+                        root.check(view.moreOpen && categories(), "More options stays open after reopening");
+                        console.log("MORE_OK"); Qt.quit(); return;
+                    }
+                    root.check(!view.moreOpen, "Categories start collapsed");
+                    // The second write waits behind the first, which must not undo it on screen.
+                    seen = root.changes;
+                    panel.applications.setMoreOpen(true);
+                    panel.applications.setMoreOpen(false);
+                    root.watching = true;
+                    phase++;
+                } else if (phase === 2 && root.changes >= seen + 4) {
+                    root.check(!root.bounced && !view.moreOpen, "A queued write wins over the one just read");
+                    root.watching = false;
+                    seen = root.changes;
+                    view.controls().find(c => c.objectName === "elevenMoreOptions").forceActiveFocus();
+                    keys.keyClick(Qt.Key_Return);
+                    root.check(view.moreOpen && categories(), "More options opens");
+                    phase++;
+                } else if (phase === 3 && root.changes >= seen + 2) {
+                    console.log("MORE_OK"); Qt.quit(); return;
+                }
+                running = true;
+            } catch (error) { console.error(error); Qt.exit(1); }
+        }
+    }
+}
+'''
 
 
 PROBE = r'''
@@ -183,6 +296,11 @@ ShellRoot {
                     const field = panel.searchField;
                     field.text = "zzzz-no-such-app";
                     root.check(panel.visibleEntries.length === 0, "All applications search can be empty");
+                    const installed = panel.applications.entries;
+                    panel.applications.entries = [];
+                    root.check(panel.statusMessage === I18n.t("startmenu.no_results"),
+                        "A filter without matches says so, even with no launchers");
+                    panel.applications.entries = installed;
                     field.text = target.label;
                     const index = panel.visibleEntries.findIndex(row => row.id === target.id);
                     root.check(panel.page === "all-apps" && index >= 0, "All applications search finds an app");
@@ -234,6 +352,8 @@ ShellRoot {
                     root.check(recommended[0].subtitle !== "Editor" && recommended[1].subtitle === "Editor",
                         "Recent apps say so");
                     const more = view.controls().find(c => c.objectName === "elevenMoreOptions");
+                    // The rest assigns fake preferences: a pending write must not read the real ones over them.
+                    panel.applications.preferencesEnabled = false;
                     root.check(!names().includes("eleven-update"), "Categories start collapsed");
                     more.forceActiveFocus();
                     keys.keyClick(Qt.Key_Return);
