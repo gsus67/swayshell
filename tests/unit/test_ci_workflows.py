@@ -57,6 +57,40 @@ class CiPolicyTest(unittest.TestCase):
         self.assertIn('sha256sum "$archive" > SHA256SUMS', text)
         self.assertIn('"$work/$archive" "$work/SHA256SUMS"', text)
 
+    def test_release_fails_when_tag_differs_from_version(self):
+        text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("< VERSION", text)
+        self.assertIn('[[ $RELEASE_TAG == "v$version" ]]', text)
+        self.assertLess(text.index('"v$version"'), text.index("gh release create"))
+        self.assertNotIn("git tag", text)
+        self.assertNotIn("git push", text)
+
+    def test_unit_runs_in_official_fedora_with_quickshell(self):
+        text = (WORKFLOWS / "unit.yml").read_text(encoding="utf-8")
+        self.assertRegex(text, r"image: registry\.fedoraproject\.org/fedora:\S+")
+        self.assertRegex(text, r"dnf install -y [^\n]*\\\n(?:[^\n]*\\\n)*[^\n]*\bquickshell\b")
+        self.assertIn("command -v quickshell", text)
+        for forbidden in ("copr", "curl", "wget", "--add-repo", "addrepo", "rpmfusion"):
+            self.assertNotIn(forbidden, text.lower())
+        self.assertLess(text.index("dnf install"), text.index("python3 -m unittest"))
+
+    def test_unit_runs_without_root(self):
+        # El instalador y las operaciones del proyecto rechazan root.
+        text = (WORKFLOWS / "unit.yml").read_text(encoding="utf-8")
+        commands = [line.strip() for line in text.replace("\\\n", " ").splitlines()]
+        runs = [line for line in commands if "python3 -m unittest" in line]
+        self.assertEqual(len(runs), 1)
+        self.assertRegex(runs[0], r"^runuser -u runner-test -- env .*\bHOME=/home/runner-test +python3 -m unittest$")
+        self.assertLess(text.index("useradd -m runner-test"), text.index("runuser -u runner-test"))
+
+    def test_unit_shows_qml_console_log(self):
+        # Sin esta regla, el Quickshell de Fedora calla console.log y las pruebas QML no ven sus marcas.
+        text = (WORKFLOWS / "unit.yml").read_text(encoding="utf-8")
+        self.assertRegex(text, r"(?m)^ +QT_LOGGING_RULES: qml\.debug=true$")
+        commands = [line.strip() for line in text.replace("\\\n", " ").splitlines()]
+        run, = [line for line in commands if "python3 -m unittest" in line]
+        self.assertIn('QT_LOGGING_RULES="$QT_LOGGING_RULES"', run)
+
     def test_pull_request_types_react_to_labels(self):
         for name in list(FAST) + list(SLOW):
             text = (WORKFLOWS / name).read_text(encoding="utf-8")

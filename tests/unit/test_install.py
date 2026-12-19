@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
+from swayshell import shell_update
 from swayshell.foot_theme import stub_ini, theme_ini
 
 # Executables of the base system the installer already requires (systemd, coreutils, util-linux,
@@ -65,6 +66,9 @@ class InstallTests(unittest.TestCase):
         self.executable("sway", "exit 0\n")
         self.executable("swaybg", "exit 0\n")
         self.executable("foot", "exit 0\n")
+        # Never reach the real sudo from a test: with a terminal as stdin its password prompt
+        # discards the answer typed ahead for the next question.
+        self.executable("sudo", "exit 1\n")
         self.executable("fc-list", 'printf "Cascadia Mono NF\\nNoto Sans Symbols 2\\n"\n')
         self.executable("swaymsg", 'printf "%s\\n" "$*" >> "$HOME/swaymsg.log"\n')
         self.executable("pgrep", '[ -f "$HOME/waybar-running" ]\n')
@@ -117,6 +121,107 @@ class InstallTests(unittest.TestCase):
 
     def cli(self, *args):
         return self.run_command(ROOT / "bin/swayshellctl", *args)
+
+    def git(self, directory, *args):
+        environment = {"PATH": os.defpath, "HOME": str(self.home), "LC_ALL": "C",
+                       "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+        return subprocess.run(  # noqa: S603 - absolute Git, minimal environment, fixed arguments
+            [shell_update.GIT, "-C", str(directory), "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+             "-c", "commit.gpgsign=false", *args],
+            env=environment, capture_output=True, check=True, text=True, timeout=60,
+        ).stdout
+
+    def release_source(self):
+        """A repository with the project's files at a commit tagged v0.1.119, and a later untagged commit."""
+        source = self.home / "release-source"
+        for name in filter(None, self.git(ROOT, "ls-files", "-co", "--exclude-standard", "-z").split("\0")):
+            origin = ROOT / name
+            if origin.is_file() or origin.is_symlink():
+                (source / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(origin, source / name, follow_symlinks=False)
+        self.git(source, "init", "-q", "-b", "main")
+        self.git(source, "add", "-A")
+        self.git(source, "commit", "-q", "-m", "release")
+        self.git(source, "tag", "v0.1.119")
+        self.git(source, "commit", "-q", "--allow-empty", "-m", "after the release")
+        return source
+
+    def latest_clone(self, destination):
+        """A clone as the quick install makes it now: `git clone --depth 1`, no tag, so it is on main."""
+        source = self.release_source()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        self.git(self.home, "clone", "-q", "--depth", "1", f"file://{source}", str(destination))
+        self.git(destination, "config", "remote.origin.url", shell_update.ORIGIN)
+        return destination
+
+    def release_clone(self, destination, *, detached_untagged=False):
+        """A clone at a release tag, as an earlier quick install made it, with the official origin URL."""
+        source = self.release_source()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if detached_untagged:
+            self.git(self.home, "clone", "-q", "--branch", "v0.1.119", f"file://{source}", str(destination))
+            self.git(destination, "checkout", "-q", "--detach", self.git(source, "rev-parse", "HEAD").strip())
+        else:
+            self.git(self.home, "clone", "-q", "--depth", "1", "--branch", "v0.1.119",
+                     f"file://{source}", str(destination))
+        self.git(destination, "config", "remote.origin.url", shell_update.ORIGIN)
+        return destination
+
+    def accepted_by_updates(self, clone):
+        """What the menu update and the bootstrap require: a branch tracking origin, with nothing modified."""
+        return shell_update.checkout_state(shell_update.locate(clone))
+
+    def test_quick_install_clone_is_already_on_main_tracking_origin_and_stays_so(self):
+        clone = self.latest_clone(self.home / ".local/share/swayshell-src")
+        self.assertEqual(self.git(clone, "symbolic-ref", "-q", "HEAD").strip(), "refs/heads/main")
+        before = self.accepted_by_updates(clone)
+        self.assertEqual(before[:2], ("refs/heads/main", "refs/heads/main"))
+        result = self.run_command(clone / "scripts/install.sh", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git(clone, "symbolic-ref", "-q", "HEAD").strip(), "refs/heads/main")
+        self.assertEqual(self.accepted_by_updates(clone), before)
+        self.assertEqual(self.git(clone, "branch", "--list").split(), ["*", "main"])
+
+    def test_release_clone_is_not_accepted_for_updates_before_the_installer_runs(self):
+        clone = self.release_clone(self.home / ".local/share/swayshell-src")
+        self.assertEqual(self.git(clone, "branch", "--show-current").strip(), "")
+        with self.assertRaises(shell_update.UpdateError):
+            self.accepted_by_updates(clone)
+
+    def test_installer_leaves_a_release_tag_clone_on_main_tracking_origin(self):
+        clone = self.release_clone(self.home / ".local/share/swayshell-src")
+        result = self.run_command(clone / "scripts/install.sh", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git(clone, "symbolic-ref", "-q", "HEAD").strip(), "refs/heads/main")
+        ref, upstream, head = self.accepted_by_updates(clone)
+        self.assertEqual((ref, upstream), ("refs/heads/main", "refs/heads/main"))
+        self.assertEqual(head, self.git(clone, "rev-parse", "HEAD").strip())
+        self.assertEqual(self.git(clone, "describe", "--tags", "--exact-match", "HEAD").strip(), "v0.1.119")
+        # Running it again changes nothing.
+        self.assertEqual(self.run_command(clone / "scripts/install.sh", "--yes").returncode, 0)
+        self.assertEqual(self.accepted_by_updates(clone), (ref, upstream, head))
+
+    def test_dry_run_does_not_touch_a_release_tag_clone(self):
+        clone = self.release_clone(self.home / ".local/share/swayshell-src")
+        result = self.run_command(clone / "scripts/install.sh", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git(clone, "branch", "--show-current").strip(), "")
+
+    def test_clone_without_an_exact_release_tag_stays_rejected(self):
+        clone = self.release_clone(self.home / ".local/share/swayshell-src", detached_untagged=True)
+        result = self.run_command(clone / "scripts/install.sh", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git(clone, "branch", "--show-current").strip(), "")
+        self.assertEqual(self.git(clone, "branch", "--list", "main").strip(), "")
+        with self.assertRaises(shell_update.UpdateError):
+            self.accepted_by_updates(clone)
+
+    def test_a_release_clone_outside_the_official_source_path_stays_untouched(self):
+        clone = self.release_clone(self.home / "elsewhere/swayshell")
+        result = self.run_command(clone / "scripts/install.sh", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git(clone, "branch", "--show-current").strip(), "")
+        self.assertEqual(self.git(clone, "branch", "--list", "main").strip(), "")
 
     def test_parent_links_outside_home_are_rejected_before_writes(self):
         with tempfile.TemporaryDirectory() as outside:
@@ -361,6 +466,7 @@ class InstallTests(unittest.TestCase):
         self.env["PATH"] = str(self.tools)
         self.executable("git", "exit 0\n")
         (self.tools / "foot").unlink()
+        (self.tools / "sudo").unlink()
         self.write_sway_config(b"set $mod Mod4\n")
         result = self.install("--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -900,6 +1006,61 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, stub_ini(fragment).encode())
 
+    def test_is_arch_does_not_cache_a_no_while_python_is_missing(self):
+        # Python can be installed later by the installer itself: asking before that must not
+        # leave a cached "no" behind. Run the real functions with a stand-in interpreter.
+        text = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        declaration = re.search(r"^arch_system=$", text, re.MULTILINE)
+        function = re.search(r"^is_arch\(\) \{.*?^\}", text, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(declaration, "arch_system= not found in scripts/install.sh")
+        self.assertIsNotNone(function, "is_arch() not found in scripts/install.sh")
+        with tempfile.TemporaryDirectory() as directory:
+            stand_in = Path(directory) / "python3"
+            stand_in.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            stand_in.chmod(0o700)
+            refusing = Path(directory) / "refusing"
+            refusing.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            refusing.chmod(0o700)
+            harness = "\n".join((
+                declaration.group(0), function.group(0), 'root=/nonexistent', 'translator=',
+                'if is_arch; then echo before=yes; else echo before=no; fi',
+                'translator=$1',
+                'if is_arch; then echo after=yes; else echo after=no; fi',
+                'translator=$2',
+                'if is_arch; then echo cached=yes; else echo cached=no; fi',
+            ))
+            result = subprocess.run(  # noqa: S603 - fixed bash running the extracted is_arch()
+                ["bash", "-c", harness, "is_arch", str(stand_in), str(refusing)],  # noqa: S607 - fixed bash
+                capture_output=True, check=False, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # Without Python nothing is decided; once it exists the answer is asked and then kept.
+        self.assertEqual(result.stdout.split(), ["before=no", "after=yes", "cached=yes"])
+
+    def test_is_arch_caches_a_no_once_python_has_answered(self):
+        text = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        declaration = re.search(r"^arch_system=$", text, re.MULTILINE)
+        function = re.search(r"^is_arch\(\) \{.*?^\}", text, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(declaration)
+        self.assertIsNotNone(function)
+        with tempfile.TemporaryDirectory() as directory:
+            refusing = Path(directory) / "refusing"
+            refusing.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            refusing.chmod(0o700)
+            accepting = Path(directory) / "accepting"
+            accepting.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            accepting.chmod(0o700)
+            harness = "\n".join((
+                declaration.group(0), function.group(0), 'root=/nonexistent', 'translator=$1',
+                'if is_arch; then echo first=yes; else echo first=no; fi',
+                'translator=$2',
+                'if is_arch; then echo second=yes; else echo second=no; fi',
+            ))
+            result = subprocess.run(  # noqa: S603 - fixed bash running the extracted is_arch()
+                ["bash", "-c", harness, "is_arch", str(refusing), str(accepting)],  # noqa: S607 - fixed bash
+                capture_output=True, check=False, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.split(), ["first=no", "second=no"])
+
     def test_sway_managed_block_imports_the_portal_environment(self):
         original = b"set $mod Mod4\n"
         self.write_sway_config(original)
@@ -1236,44 +1397,29 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.sway_config.read_bytes(), original)
         self.assertTrue(palette.is_file())
 
-    def test_panel_blur_preserves_user_blur_radius(self):
-        blur_only = b"exec_always --no-startup-id swaymsg -q 'layer_effects swayshell-panel-glass blur enable'"
-        blur_with_radius = blur_only + b" && swaymsg -q 'blur_radius 8'"
-        included = self.sway_config.parent / "fx.conf"
-        included.parent.mkdir(parents=True, exist_ok=True)
-        included.write_bytes(b"blur_radius 6\n")
-        for user_config, expects_radius in (
-            (b"set $mod Mod4\n", True),
-            (b"# blur_radius 4\n", True),
-            (b"blur_radius 4\n", False),
-            (b"include fx.conf\n", False),
-            (b"exec_always swaymsg -q 'blur_radius 5'\n", False),
-        ):
+    def test_managed_block_has_no_panel_effects_and_removes_the_old_ones(self):
+        legacy = (b"exec_always --no-startup-id swaymsg -q 'layer_effects swayshell-panel-glass blur enable'",
+                  b"exec_always --no-startup-id swaymsg -q 'layer_effects swayshell-panel-glass blur enable'"
+                  b" && swaymsg -q 'blur_radius 8'")
+        end_marker = b"# END swayshell (scripts/install.sh)"
+        for user_config in (b"set $mod Mod4\n", b"blur_radius 4\n"):
             with self.subTest(user_config=user_config):
-                self.sway_config.write_bytes(user_config)
-                result = self.install()
-                self.assertEqual(result.returncode, 0, result.stderr)
-                managed = self.sway_config.read_bytes().split(b"# BEGIN swayshell", 1)[1]
-                self.assertIn(blur_only, managed)
-                if expects_radius:
-                    self.assertIn(blur_with_radius, managed)
-                else:
-                    self.assertNotIn(b"blur_radius 8", managed)
-                result = self.cli("apply")
-                self.assertEqual(result.returncode, 0, result.stderr)
-                managed_after = self.sway_config.read_bytes().split(b"# BEGIN swayshell", 1)[1]
-                self.assertEqual(blur_with_radius in managed_after, expects_radius)
-                self.assertIn(blur_only, managed_after)
-
-        # Adding blur_radius after installation makes apply drop the managed default.
-        self.sway_config.write_bytes(b"set $mod Mod4\n")
-        self.assertEqual(self.install().returncode, 0)
-        self.assertIn(blur_with_radius, self.sway_config.read_bytes())
-        self.sway_config.write_bytes(b"blur_radius 3\n" + self.sway_config.read_bytes())
-        self.assertEqual(self.cli("apply").returncode, 0)
-        managed = self.sway_config.read_bytes().split(b"# BEGIN swayshell", 1)[1]
-        self.assertIn(blur_only, managed)
-        self.assertNotIn(b"blur_radius 8", managed)
+                self.write_sway_config(user_config)
+                self.assertEqual(self.install().returncode, 0)
+                installed = self.sway_config.read_bytes()
+                self.assertNotIn(b"layer_effects", installed)
+                self.assertNotIn(b"blur_radius 8", installed)
+                self.assertEqual(installed.count(b"blur_radius 4"), user_config.count(b"blur_radius 4"))
+                end = installed.index(end_marker)
+                for old in legacy:
+                    with self.subTest(old=old):
+                        stale = installed[:end] + old + b"\n" + installed[end:]
+                        self.sway_config.write_bytes(stale)
+                        self.assertEqual(self.cli("apply").returncode, 0)
+                        self.assertEqual(self.sway_config.read_bytes(), installed)
+                        self.sway_config.write_bytes(stale)
+                        self.assertEqual(self.install().returncode, 0)
+                        self.assertEqual(self.sway_config.read_bytes(), installed)
 
     def test_warns_about_direct_bar_execs_and_leaves_them_intact(self):
         original = (b'exec --no-startup-id "/usr/bin/waybar" -l error\n'

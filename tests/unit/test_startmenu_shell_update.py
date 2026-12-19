@@ -2,7 +2,9 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import runpy
+import shlex
 import shutil
 import signal
 import stat
@@ -676,6 +678,71 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(status, 0, output)
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), latest)
         self.assertEqual(self.git(primary, "rev-parse", "HEAD"), self.original)
+
+    def release_clone(self):
+        """A `git clone --depth 1 --branch <tag>` of the upstream in the official source path, adopted by install.sh."""
+        home = (self.root / "home").resolve()
+        destination = home / ".local/share/swayshell-src"
+        destination.parent.mkdir(parents=True)
+        self.git(self.root, "clone", "-q", "--depth", "1", "--branch", "v0.0.1", "--",
+                 f"file://{self.upstream}", str(destination))
+        self.git(destination, "remote", "set-url", "origin", shell_update.ORIGIN)
+        self.assertEqual(self.git(destination, "rev-parse", "--is-shallow-repository"), "true")
+        self.assertEqual(subprocess.run(  # noqa: S603 - absolute Git on the fixture clone
+            ["/usr/bin/git", "-C", str(destination), "symbolic-ref", "-q", "HEAD"],
+            capture_output=True, check=False).returncode, 1, "a clone at a tag starts detached")
+        text = (Path(__file__).resolve().parents[2] / "scripts/install.sh").read_text(encoding="utf-8")
+        functions = [re.search(rf"^{name}\(\) \{{.*?^\}}", text, re.MULTILINE | re.DOTALL)
+                     for name in ("release_git", "adopt_release_clone")]
+        self.assertTrue(all(functions), "release_git/adopt_release_clone not found in scripts/install.sh")
+        harness = "\n".join(("set -euo pipefail", "message() { printf '%s\\n' \"$1\" >&2; }",
+                             *(match.group(0) for match in functions),
+                             f"root={shlex.quote(str(destination))}", "adopt_release_clone"))
+        result = subprocess.run(  # noqa: S603 - fixed bash running the extracted installer functions
+            ["bash", "-c", harness], capture_output=True, text=True, check=False,  # noqa: S607 - fixed bash
+            env={"PATH": os.environ["PATH"], "HOME": str(home)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        return destination
+
+    def test_shallow_release_clone_adopted_by_the_installer_updates_to_the_new_release(self):
+        # Installer: clone --depth 1 --branch vX.Y.Z -> local main tracking origin; then both the
+        # start menu update and bootstrap.sh must move main to the next published commit.
+        clone = self.release_clone()
+        self.assertEqual(self.git(clone, "symbolic-ref", "-q", "HEAD"), "refs/heads/main")
+        self.assertEqual(self.git(clone, "config", "branch.main.remote"), "origin")
+        self.assertEqual(self.git(clone, "config", "branch.main.merge"), "refs/heads/main")
+        self.assertEqual(self.git(clone, "rev-parse", "HEAD"), self.original)
+        self.clone = clone
+        latest = self.newer_version()
+        status, output, _ = self.run_update("y")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.git(clone, "rev-parse", "refs/heads/main"), latest)
+        self.assertEqual(self.git(clone, "rev-parse", "HEAD"), latest)
+        self.assertTrue((clone / "new").is_file())
+        self.assertEqual(self.actions.read_text(), "apply\nrestart\n")
+
+    def test_shallow_release_clone_adopted_by_the_installer_updates_with_the_bootstrap_commands(self):
+        # scripts/bootstrap.sh: fetch --no-tags origin refs/heads/main, is-ancestor, merge --ff-only.
+        clone = self.release_clone()
+        latest = self.newer_version()
+        # The test origin is the local upstream; the commands are the ones of bootstrap.sh.
+        self.git(clone, "remote", "set-url", "origin", f"file://{self.upstream}")
+        # Popen bypasses the patched subprocess.run, which only serves the update under test.
+        with subprocess.Popen(  # noqa: S603 - absolute Git with the isolated environment of the fixture
+                ["/usr/bin/git", "-C", str(clone), "fetch", "--no-tags", "--no-recurse-submodules",
+                 "origin", "refs/heads/main"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+                     "GIT_ALLOW_PROTOCOL": "file"}) as fetch:
+            _, error = fetch.communicate()
+        self.assertEqual(fetch.returncode, 0, error)
+        self.assertEqual(self.git(clone, "rev-parse", "FETCH_HEAD"), latest)
+        ancestor = subprocess.run(  # noqa: S603 - absolute Git on the fixture clone
+            ["/usr/bin/git", "-C", str(clone), "merge-base", "--is-ancestor", "HEAD", "FETCH_HEAD"],
+            capture_output=True, check=False)
+        self.assertEqual(ancestor.returncode, 0, ancestor.stderr)
+        self.git(clone, "merge", "--ff-only", "--no-overwrite-ignore", "FETCH_HEAD")
+        self.assertEqual(self.git(clone, "rev-parse", "refs/heads/main"), latest)
 
     def test_head_is_rechecked_after_fetch_before_merge(self):
         self.newer_version()

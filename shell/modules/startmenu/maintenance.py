@@ -32,7 +32,7 @@ import exe_handler
 import exe_thumbnail
 import windows_vm
 from webicons import CACHE_EXTENSIONS, bundled_icons, favicon, resolve_icons
-from swayshell import shell_update, vpn
+from swayshell import distro, shell_update, vpn
 from swayshell.config import atomic_json, configured_language, identifier, load_json, xdg_dir
 from swayshell.i18n import confirm, current_language, t, using_language
 from swayshell.manifest import MODULE_SOURCE_FILE, discover, plain_text
@@ -46,8 +46,8 @@ FWUPDMGR = "/usr/bin/fwupdmgr"
 SYSTEMCTL = "/usr/bin/systemctl"
 SSH_SERVER = "/usr/sbin/sshd"
 SSH_CONFIG = "/etc/ssh/sshd_config"
-SSH_SOCKET = "ssh.socket"
-SSH_UNITS = {"fedora": "sshd.service", "arch": "sshd.service", "debian": "ssh.service", "ubuntu": "ssh.service"}
+SSH_SOCKET = "sshd.socket"
+SSH_UNITS = {"fedora": "sshd.service", "arch": "sshd.service"}
 NOTIFY = "/usr/bin/notify-send"
 DNF = "/usr/bin/dnf"
 DNF5 = "/usr/bin/dnf5"
@@ -463,20 +463,16 @@ def arch_manager(*, stable=False):
 
 
 def os_release():
-    try:
-        return platform.freedesktop_os_release()
-    except OSError:
-        return {}
+    return distro.os_release()
 
 
 def distribution():
-    os_info = os_release()
-    os_id = os_info.get("ID", "")
-    if os_id == "fedora":
-        return "fedora"
-    if os_id == "arch" or "arch" in os_info.get("ID_LIKE", "").split():
-        return "arch"
-    return ""
+    # Looked up here so that callers (and tests) replacing os_release() keep deciding the result.
+    return distro.distribution_of(os_release())
+
+
+def is_arch():
+    return distribution() == "arch"
 
 
 def ssh_system():
@@ -500,19 +496,35 @@ def ssh_state(output):
 
 
 def ssh_socket_present(output):
-    """ssh.socket exists when systemd reports a unit file state other than "not-found"."""
+    """True/False whether sshd.socket exists ("not-found" does not), None when the probe failed."""
     state = output.strip()
-    return bool(state) and state != "not-found"
+    return None if not state else state != "not-found"
+
+
+def ssh_socket():
+    """Whether systemd has a sshd.socket unit file; None when that cannot be read."""
+    # is-enabled exits 1 for a disabled unit and 4 for one that does not exist.
+    return ssh_socket_present(probe(SYSTEMCTL, "is-enabled", SSH_SOCKET, accepted_exit_codes=(0, 1, 4)))
 
 
 def ssh_server_status(system):
-    """Return (socket, active) for the server; active is None when no probe knows the state."""
-    # is-active exits 3 for an inactive unit and 4 when it is not loaded; is-enabled exits
-    # 1 for a disabled unit. Their stdout is the state, so accept those codes too.
-    socket = ssh_socket_present(probe(SYSTEMCTL, "is-enabled", SSH_SOCKET, accepted_exit_codes=(0, 1)))
-    units = (ssh_unit(system), SSH_SOCKET) if socket else (ssh_unit(system),)
-    states = [ssh_state(probe(SYSTEMCTL, "is-active", unit, accepted_exit_codes=(0, 3, 4))) for unit in units]
-    return socket, True if True in states else (False if False in states else None)
+    """Return (listening, active): whether sshd.socket is active and whether the server is.
+
+    An active socket or service counts as an active server. When neither is known to be
+    active and one of them cannot be read, active is None.
+    """
+    # is-active exits 3 for an inactive unit and 4 when it is not loaded. Its stdout is the
+    # state, so accept those codes too.
+    present = ssh_socket()
+    service = ssh_state(probe(SYSTEMCTL, "is-active", ssh_unit(system), accepted_exit_codes=(0, 3, 4)))
+    # Only a socket that systemd says does not exist is skipped.
+    socket = False if present is False else ssh_state(
+        probe(SYSTEMCTL, "is-active", SSH_SOCKET, accepted_exit_codes=(0, 3, 4)))
+    if socket:
+        return True, True
+    if service:
+        return False, True
+    return False, None if socket is None else service
 
 
 def ssh_ports(config=SSH_CONFIG):
@@ -555,11 +567,16 @@ def ssh_ports(config=SSH_CONFIG):
     return tuple(ports) if ports else ("22",)
 
 
-def ssh_toggle_command(system, enable, socket=False):
-    """One argv: enable the unit that serves the port, or disable it and its socket."""
-    unit = ssh_unit(system)
-    targets = [SSH_SOCKET] if enable and socket else [unit, SSH_SOCKET] if socket else [unit]
-    return [SUDO, "--", SYSTEMCTL, "enable" if enable else "disable", "--now", *targets]
+def ssh_toggle_command(system, enable, socket=True):
+    """One argv: enable the service, or disable it together with sshd.socket.
+
+    An active socket keeps the port open after the service stops. socket=False leaves it
+    out when the unit does not exist, so systemctl is not asked to disable a missing one.
+    """
+    units = [ssh_unit(system)]
+    if socket and not enable:
+        units.append(SSH_SOCKET)
+    return [SUDO, "--", SYSTEMCTL, "enable" if enable else "disable", "--now", *units]
 
 
 def manager():
@@ -589,8 +606,9 @@ def capabilities(*, include_removals=False):
     flathub = flathub_scope()
     ssh_system_name = ssh_system()
     sshd = available(SSH_SERVER)
+    # None is an unreadable state: the menu reports it as unknown, never as stopped.
     ssh_up = ssh_server_status(ssh_system_name)[1] if sshd else False
-    ssh = {"unit": ssh_unit(ssh_system_name), "installed": sshd, "active": sshd and ssh_up is True}
+    ssh = {"unit": ssh_unit(ssh_system_name), "installed": sshd, "active": ssh_up}
     data = {
         "distribution": system,
         "native_installer": system in {"arch", "fedora"},
@@ -2813,26 +2831,31 @@ def execute_ssh_server(value):
         if status != 0:
             # None is a declined installation: stop instead of toggling an absent server.
             return status
-    socket, active = ssh_server_status(system)
+    listening, active = ssh_server_status(system)
     if active is None:
         # A failed or timed out probe never becomes "Activar": read the state again before deciding.
-        socket, active = ssh_server_status(system)
+        listening, active = ssh_server_status(system)
         if active is None:
             print(t("startmenu.maintenance_unavailable"))
             return 1
     enable = not active
-    ports = ssh_ports()
+    # An active socket sets its own ListenStream: the port in sshd_config would not apply.
+    ports = None if listening else ssh_ports()
     warning = "startmenu.ssh_warning" if ports else "startmenu.ssh_warning_unknown"
     warning_args = {"port": ", ".join(ports)} if ports else {}
     if not installed and not enable:
         # The package already started the server: only report the port it listens on.
         print(t(warning, **warning_args))
         return 0
-    args = ssh_toggle_command(system, enable, socket)
+    # When the socket's existence cannot be read it is still named: a visible systemctl
+    # error is better than a port left open.
+    args = ssh_toggle_command(system, enable, socket=enable or ssh_socket() is not False)
 
     def recheck():
-        # Refuse when the server reached the requested state while the prompt waited.
-        return args if ssh_server_status(system)[1] != enable else None
+        # Refuse when the state cannot be read or the server already reached the requested
+        # one while the prompt waited.
+        current = ssh_server_status(system)[1]
+        return args if current is not None and current != enable else None
 
     return confirm_command(args, t("startmenu.ssh_enable" if enable else "startmenu.ssh_disable"),
                            "startmenu.source_local", recheck,
@@ -3037,6 +3060,8 @@ def has_foot_parent():
 
 
 def main(arguments):
+    if arguments == ["is-arch"]:
+        return 0 if is_arch() else 1
     if arguments == ["installer-arch"]:
         context = package_context(True)
         return 0 if context and context[0] == PACMAN else 1

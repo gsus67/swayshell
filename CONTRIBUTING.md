@@ -20,6 +20,13 @@ Desde la raíz del repositorio, ejecuta la suite con la biblioteca estándar:
 python3 -m unittest discover -s tests/unit -t .
 ```
 
+Las pruebas de la lógica de la barra en JavaScript se ejecutan con Node.js:
+
+```sh
+node tests/unit/layout.test.js
+node tests/unit/drag.test.js
+```
+
 Para una regresión concreta, por ejemplo la política de CI:
 
 ```sh

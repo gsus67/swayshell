@@ -360,10 +360,15 @@ ShellRoot {
         }
 
         // The centred search palette of crystalshell: the Start panel without its home view.
+        // Outside Crystalshell (or with the session locked) this returns without opening anything and
+        // without telling the caller: it stays `void` on purpose, because `swayshellctl search` and the
+        // $mod+p shortcut treat any answer of the IPC call as done, and a `bool` like toggleTaskView's
+        // would need a new message and exit code in the CLI. tests/unit/test_startmenu_palette.py pins
+        // this behaviour, so changing it is a decision, not an accident.
         function toggleSearch(): void {
             if (sessionLockScreen.locked || !Theme.crystal)
                 return;
-            if (panelHost.isOpen && panelHost.entry?.id === "startmenu" && panelHost.panelItem.palette) {
+            if (panelHost.isOpen && panelHost.entry?.id === "startmenu" && panelHost.panelItem.searchPalette) {
                 panelHost.close();
                 return;
             }

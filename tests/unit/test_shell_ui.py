@@ -1076,14 +1076,14 @@ ShellRoot {
                     activeLabel: secure.contextLabel, lock: secure.detailIcon,
                     secureSignal: secure.icon, openSignal: open.icon, openLock: open.detailIcon
                 }));
-                visibleItems(panel).find(item => item.label === "Hotspot").clicked();
+                visibleItems(panel).find(item => item.label === "Punto de acceso").clicked();
                 return step++;
             }
             if (step === 4) {
                 const items = visibleItems(panel);
                 const edit = items.find(item => item.label === "Editar ajustes");
                 const dnsFirst = items.find(item => item.text === "Proveedor DNS").mapToItem(panel, 0, 0).y
-                    < items.find(item => item.label === "Hotspot").mapToItem(panel, 0, 0).y;
+                    < items.find(item => item.label === "Punto de acceso").mapToItem(panel, 0, 0).y;
                 edit.clicked();
                 console.log("HOTSPOT " + JSON.stringify({dnsFirst,
                     inactive: items.some(item => item.text === "Inactivo"),
@@ -1142,7 +1142,7 @@ ShellRoot {
             messages = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
             dns_labels = [label for key, label in messages.items() if key.startswith("network.dns_")]
             self.assertEqual([label for label in actual["labels"] if label], [
-                *dns_labels, "Wi-Fi", "Hotspot", "Cableado",
+                *dns_labels, "Wi-Fi", messages["network.tab_hotspot"], "Cableado",
                 "Wired", messages["network.ipv4_no_profile"],
             ])
             self.assertEqual(len(actual["metrics"]), 8)

@@ -5,6 +5,10 @@ from .i18n import normalize_language, t, using_language
 from .manifest import setting_value
 
 
+# Optional packages that do the same job: having either one is enough to drop the notice.
+INTERCHANGEABLE_PACKAGES = {"wlsunset": ("gammastep",), "gammastep": ("wlsunset",)}
+
+
 def resolve(config, modules, errors, theme, installed=None):
     lang = normalize_language(config.get("lang"))
     with using_language(lang):
@@ -47,7 +51,8 @@ def _resolve(config, modules, errors, theme, installed, lang):
         missing = [package for package in packages.get("required", [])
                    if enabled and installed is not None and not installed(package)]
         optional = [package for package in packages.get("optional", [])
-                    if enabled and installed is not None and not installed(package)]
+                    if enabled and installed is not None and not installed(package)
+                    and not any(installed(other) for other in INTERCHANGEABLE_PACKAGES.get(package, ()))]
         entry = {
             "id": module_id, "name": name, "network": module["network"], "enabled": enabled,
             "status": "disabled", "reason": t("resolve.disabled") if authorized else t("cli.module_trust_required", id=module_id),

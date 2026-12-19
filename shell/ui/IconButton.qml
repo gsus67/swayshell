@@ -124,6 +124,11 @@ Rectangle {
                 font.family: button.compact ? Theme.barFontFamily : Theme.fontFamily
                 font.pixelSize: button.textSize
                 font.bold: button.highlighted && !button.flatControl && !button.externalSurface
+                // Two stacked lines must fit the control, however tall the installed font draws them:
+                // each takes at most half of it and overflows evenly, unclipped, into the font's padding.
+                height: button.detail === "" ? implicitHeight
+                    : Math.min(implicitHeight, Math.floor(Theme.controlHeight / 2))
+                verticalAlignment: Text.AlignVCenter
             }
             Text {
                 id: detailLine
@@ -134,6 +139,8 @@ Rectangle {
                 textFormat: Text.PlainText
                 color: caption.color
                 font: caption.font
+                height: Math.min(implicitHeight, Math.floor(Theme.controlHeight / 2))
+                verticalAlignment: Text.AlignVCenter
             }
         }
     }

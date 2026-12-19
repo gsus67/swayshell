@@ -16,9 +16,34 @@ concurrency:
 jobs:
   unit:
     runs-on: ubuntu-latest
+    # Imagen oficial de Fedora: Quickshell sale de los repositorios oficiales,
+    # asi las pruebas QML se ejecutan en lugar de omitirse.
+    container:
+      image: registry.fedoraproject.org/fedora:latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Exercise Python and QML state validation regressions
+      - name: Install dependencies from the official Fedora repositories
         run: |
+          set -euo pipefail
+          dnf install -y --setopt=install_weak_deps=False \
+            git python3 python3-gobject-base nodejs quickshell qt6-qtdeclarative-devel \
+            bash coreutils diffutils findutils tar gzip procps-ng util-linux shadow-utils which
+          command -v quickshell
           command -v node
-          python3 -m unittest
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # El proyecto se niega a ejecutarse como root: las pruebas van con un usuario sin privilegios.
+      - name: Exercise Python and QML state validation regressions
+        env:
+          QT_QPA_PLATFORM: offscreen
+          XDG_RUNTIME_DIR: /tmp/xdg-runtime
+          # El Quickshell de Fedora no imprime console.log por defecto y las pruebas QML leen esas marcas.
+          QT_LOGGING_RULES: qml.debug=true
+        run: |
+          set -euo pipefail
+          useradd -m runner-test
+          chown -R runner-test:runner-test "$GITHUB_WORKSPACE"
+          install -d -m 700 -o runner-test -g runner-test "$XDG_RUNTIME_DIR"
+          runuser -u runner-test -- env HOME=/home/runner-test \
+            git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          runuser -u runner-test -- env QT_QPA_PLATFORM="$QT_QPA_PLATFORM" \
+            XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" QT_LOGGING_RULES="$QT_LOGGING_RULES" \
+            HOME=/home/runner-test python3 -m unittest

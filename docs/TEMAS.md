@@ -204,9 +204,6 @@ cerrados (`swayshellctl` lo ve así) y no reciben teclado ni ratón; si se vuelv
 abrir el mismo, la animación se invierte sin desaparecer. Abrir otro panel o
 cambiar la disposición lo quita al instante. El Dock se oculta sin animación.
 
-El desenfoque del panel no se desplaza: se ve en la posición final desde que
-empieza la entrada hasta que termina la salida.
-
 La misma opción gobierna la [ampliación de iconos del Dock](MODULOS.md#dock) de
 `crystalshell`.
 
@@ -356,7 +353,8 @@ swayshellctl eleven-layout undo
 `apply` cambia solo la barra:
 
 - posición inferior, sin margen, y fondo automático en modo y color;
-- todos los módulos ordenados como en Windows 11, cada uno por separado:
+- todos los módulos, cada uno por separado: monitores a la izquierda, Inicio y
+  tareas en el centro, esquina de la bandeja a la derecha:
 
   | Sección | Orden |
   |---|---|
@@ -375,8 +373,51 @@ aplicado la disposición antes de que incluyera la bandeja, actívala con
 `swayshellctl enable tray` en lugar de repetir `apply`, que sustituiría la copia
 con la que se deshace; `undo` con esa copia antigua deja `tray` desactivado.
 
+**Apaga los módulos sueltos que el panel de ajustes rápidos ya integra**: `network`
+(Wi-Fi), `bluetooth`, `nightlight` (luz nocturna) y `audio` (sonido). Con el tema
+Eleven, ese panel muestra sus mosaicos y, debajo, la lista de redes Wi-Fi y de
+dispositivos Bluetooth emparejados; mantener también los módulos sueltos duplicaba
+los controles. Esas listas no dependen del tema sino del módulo suelto: cada una
+aparece solo mientras su módulo (`network` o `bluetooth`) está apagado, también con
+el tema clásico, donde el panel las muestra con el mismo foco de teclado que con
+los mosaicos; con el módulo suelto activo no se listan, para no duplicarlo. No
+apaga `battery` (es la única interfaz de los perfiles de energía) ni
+`brightness`.
+
+**Si ya habías aplicado la disposición antes de este cambio**, elegir de nuevo el
+tema no quita los módulos duplicados, porque la disposición ya está aplicada y su
+copia se conserva. Aplica solo ese paso, sin repetir `apply` ni tocar el resto de
+la barra:
+
+```bash
+swayshellctl eleven-layout tiles
+```
+
+Hace lo mismo que `swayshellctl disable network bluetooth nightlight audio`
+(puedes usar este comando, o `disable <módulo>` solo para los que quieras apagar),
+y además guarda en la copia el interruptor original de cada uno de esos módulos
+sueltos: `enabled: true`, `enabled: false` o ninguno (un módulo sin interruptor
+queda anotado como tal en la copia). `undo` devuelve exactamente ese estado, sea
+cual sea, también el `enabled: false` explícito, y quita el `enabled` de los que no
+lo tenían. Si la copia ya recuerda un módulo, `tiles` no lo vuelve a anotar, así que
+repetirlo no toma por original el `enabled: false` que escribió una ejecución
+anterior. Falla sin cambiar nada si no hay una disposición aplicada. Para volver a
+verlos en la barra: `swayshellctl enable <módulo>`.
+
+Una copia guardada por una versión que no registraba esos interruptores se completa
+con `tiles` a partir de la configuración actual: lo que tengan ahí (`true` o
+`false` explícito, o ninguno) pasa a ser lo que `undo` devuelve. Si todos están ya
+apagados, `tiles` no cambia la configuración pero sí completa la copia.
+
+`battery` y `brightness` ya no son módulos sueltos de este paso: `apply` y `tiles`
+no los tocan. Una copia escrita por una versión intermedia puede recordar
+`enabled: true` para ellos, porque esa versión los dejó apagados en la
+configuración. `undo` (y `tiles`) los vuelve a activar si siguen en
+`enabled: false`, y avisa de cuáles ha reactivado; si ya estaban activos o sin
+interruptor no los toca.
+
 `undo`, o **Deshacer disposición Eleven** (sin confirmación), recupera esas
-claves de la barra y el estado de los tres módulos tal como estaban antes del
+claves de la barra y el estado de los siete módulos tal como estaban antes del
 último `apply` que cambió algo. Los cambios posteriores de tema y de otros
 módulos se conservan. La copia se guarda en
 `~/.local/state/swayshell/eleven-layout.json` y se borra al deshacer.
@@ -394,8 +435,12 @@ Con Eleven (y con CrystalShell, ver su sección), el menú de Inicio y los panel
 - tienen un borde neutro de 1 px (sin el color de acento), sombra suave y las
   esquinas redondeadas del tema.
 
-El ajuste **Posición menú** se conserva: `button` deja Inicio junto a la barra,
-centrado como los paneles, y `center` lo pone en el centro de la pantalla.
+El ajuste **Posición menú** se conserva: `button` deja Inicio junto a la barra y
+`center` lo pone en el centro de la pantalla. Con `button` y la barra arriba o
+abajo, Inicio no se centra como los demás paneles: se ancla a la esquina izquierda
+de la pantalla (abajo con la barra abajo, arriba con la barra arriba), a 12 px
+del borde, sin alinearse con el botón. Con la barra a la izquierda o a la
+derecha se centra en vertical como los paneles.
 
 ### Paleta
 
@@ -428,16 +473,16 @@ Paleta del tema (modo claro):
 Con Eleven, el panel de Ajustes rápidos cambia sus interruptores por
 mosaicos en tres columnas (CrystalShell usa los mismos en dos; ver
 [su sección](#tema-crystalshell)): **Wi-Fi**, **Bluetooth**, **Luz nocturna**,
-**Sonido** (silencia la salida y muestra el volumen), **Micrófono** (lo
-silencia) y **No molestar** (ver
+**Sonido** (silencia la salida y muestra el volumen) y **Micrófono** (lo
+silencia). **No molestar** no tiene mosaico aquí: su interruptor está en el
+centro de notificaciones del panel del reloj (ver
 [Notificaciones](NOTIFICACIONES.md#no-molestar-e-historial-eleven-y-crystalshell)).
 Debajo quedan los deslizadores de volumen y brillo y, a continuación, las
 salidas, la entrada, las fuentes de audio, la batería y los avisos de siempre.
 
 Cada mosaico y control aparece solo si el equipo lo tiene: sin adaptador Wi-Fi
 no hay mosaico Wi-Fi, sin salida de audio no hay mosaico de sonido, la luz
-nocturna requiere control gamma y «No molestar» requiere el servicio de
-notificaciones.
+nocturna requiere control gamma.
 
 Con el teclado:
 
@@ -513,8 +558,6 @@ mosaicos, sin cambiar la distribución interna de los demás paneles.
   altura) y, si caben, dejan al menos 8 px con los bordes de la pantalla a lo
   largo de la barra; si no, se centran. Con Inicio en el centro de la pantalla,
   sigue ahí.
-- En modo cristal, el desenfoque se recoge un poco hacia dentro para que no
-  asome por las esquinas redondeadas.
 
 - Modo oscuro de forma predeterminada; `bar.panelMode: "light"` usa la paleta
   clara.
@@ -529,8 +572,8 @@ mosaicos, sin cambiar la distribución interna de los demás paneles.
   antiguas pueden tener `transparent`. Para ver el cristal, ejecuta
   `swayshellctl appearance background.mode auto`.
 - La transparencia automática en cristal es del 16 % en la barra y en los
-  paneles (otros temas usan 40 % y 20 %), para que el texto siga legible sin
-  desenfoque. Con `panels.background.mode: "auto"`, los paneles siguen a la
+  paneles (otros temas usan 40 % y 20 %), para que el texto siga legible sobre
+  cualquier fondo. Con `panels.background.mode: "auto"`, los paneles siguen a la
   barra. Si fijas un porcentaje, manda el tuyo.
 - El botón de Inicio usa el color de acento y mide al menos 40 px de ancho.
 - Ajustes rápidos muestra en un solo botón los iconos de red, volumen y batería
@@ -583,10 +626,10 @@ swayshellctl crystal-layout apply
 swayshellctl crystal-layout undo
 ```
 
-`apply` cambia solo la barra, el dock y cuatro módulos:
+`apply` cambia solo la barra, el dock y ocho módulos:
 
 - barra arriba, sin margen, y fondo automático en modo y color;
-- todos los módulos ordenados como en macOS, cada uno por separado, con el
+- todos los módulos, cada uno por separado, con el
   [menú del sistema](MODULOS.md#menú-del-sistema-solo-crystalshell)
   (`systemmenu`) y el de sesión (`power`) junto a Inicio y el reloj en el extremo
   derecho:
@@ -603,13 +646,19 @@ swayshellctl crystal-layout undo
   sistema** (`systemmenu`), los **ajustes rápidos** (`quicksettings`) y la
   **bandeja** (`tray`);
 - **apaga la barra de tareas** (`tasks`), porque el dock la sustituye. Si la
-  vuelves a encender, aparece junto a los espacios de trabajo.
+  vuelves a encender, aparece junto a los espacios de trabajo;
+- **apaga los módulos sueltos que los ajustes rápidos ya integran**: `network`
+  (Wi-Fi), `bluetooth`, `nightlight` y `audio`. No apaga `battery` ni
+  `brightness`. Si ya habías aplicado la disposición antes de este cambio, aplica
+  solo este paso con `swayshellctl crystal-layout tiles` (sin repetir `apply`; ver
+  [Disposición Eleven](#disposición-eleven)); falla sin cambiar nada si no hay una
+  disposición aplicada.
 
 No toca el tema, el estilo, la altura, el acento, `dock.autohide` ni la
 posición del menú.
 
 `undo`, o **Deshacer disposición Crystal** (sin confirmación), recupera esas
-claves de la barra, del dock y de los cuatro módulos tal como estaban antes del
+claves de la barra, del dock y de los ocho módulos tal como estaban antes del
 último `apply` que cambió algo. Los cambios posteriores de tema y de otros
 módulos se conservan. La copia se guarda en
 `~/.local/state/swayshell/crystal-layout.json` y se borra al deshacer. Si ya
@@ -617,8 +666,10 @@ habías aplicado la disposición antes de que incluyera el menú del sistema,
 actívalo con `swayshellctl enable systemmenu`.
 
 Mientras exista la copia de la [disposición Eleven](#disposición-eleven),
-`crystal-layout` se niega a aplicar y a deshacer: ejecuta antes
-`swayshellctl eleven-layout undo`. Así las dos se deshacen siempre en orden.
+`crystal-layout` se niega a aplicar, a deshacer y también a ejecutar `tiles`
+(que reescribe la copia de Crystal con lo que la configuración dice ahora, cambios
+de Eleven incluidos): ejecuta antes `swayshellctl eleven-layout undo`. Así las dos
+se deshacen siempre en orden, con Eleven encima de Crystal.
 
 ### Fondo `assets/wallpapers/crystalshell-1.png`
 

@@ -71,35 +71,46 @@ class ThemeTests(unittest.TestCase):
             colors = [b"client.focused #abcdef #abcdef #abcdef #abcdef #abcdef"]
             fresh = autostart["with_block"](b"", Path("keys"), colors, [], bindings=[])
             self.assertIn(rule + b"\n" + border + b"\n", fresh)
-            self.assertIn(autostart["PANEL_BLUR"] + b"\n", fresh)
+            self.assertNotIn(b"layer_effects", fresh)
             refresh(path, colors)
             refresh(path, colors)
             expected = b"\n".join((legacy_border, autostart["BEGIN"], autostart["FLOAT_ABOUT"], autostart["FLOAT_MAINTENANCE"],
                                   autostart["END"], b""))
             self.assertEqual(path.read_bytes(), expected.replace(autostart["END"], b"\n".join((
-                rule, border, autostart["PANEL_BLUR"], *colors, autostart["END"],
+                rule, border, *colors, autostart["END"],
             ))))
 
-    def test_sway_sets_the_blur_radius_only_if_layer_effects_is_supported(self):
-        blur = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))["PANEL_BLUR"].decode()
-        prefix = "exec_always --no-startup-id "
-        self.assertTrue(blur.startswith(prefix))
-        with tempfile.TemporaryDirectory() as directory:
-            swaymsg = Path(directory) / "swaymsg"
-            swaymsg.write_text('#!/bin/sh\nprintf "%s\\n" "$2"\n'
-                               'test "$2" = "blur_radius 8" || test "$HAS_LAYER_EFFECTS" = 1\n')
-            swaymsg.chmod(0o700)
-            for supported in (False, True):
-                with self.subTest(supported=supported):
-                    result = subprocess.run(  # noqa: S603 - fixed shell and project-owned Sway rule
-                        ["/bin/sh", "-c", blur.removeprefix(prefix)], check=False, capture_output=True, text=True,
-                        env={**os.environ, "PATH": directory, "HAS_LAYER_EFFECTS": str(int(supported))},
-                    )
-                    expected = ["layer_effects swayshell-panel-glass blur enable"]
-                    if supported:
-                        expected.append("blur_radius 8")
-                    self.assertEqual(result.stdout.splitlines(), expected)
-                    self.assertEqual(result.returncode, 0 if supported else 1)
+    def test_sway_refresh_removes_the_panel_effects_of_earlier_releases(self):
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        colors = [b"client.focused #abcdef #abcdef #abcdef #abcdef #abcdef"]
+        for old in autostart["LEGACY_PANEL_EFFECTS"]:
+            with self.subTest(old=old), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "config"
+                path.write_bytes(b"\n".join((autostart["BEGIN"], old, autostart["END"], b"")))
+                autostart["update_client_colors"](path, colors)
+                updated = path.read_bytes()
+                self.assertNotIn(b"layer_effects", updated)
+                self.assertNotIn(b"blur", updated)
+                self.assertIn(autostart["FLOAT_ABOUT"], updated)
+
+    def test_sway_refresh_keeps_the_colors_where_the_installer_wrote_them(self):
+        autostart = runpy.run_path(str(ROOT / "scripts/sway-autostart.py"))
+        old = [b"client.focused #111111 #111111 #111111 #111111 #111111",
+               b"client.urgent #222222 #222222 #222222 #222222 #222222"]
+        new = [b"client.focused #abcdef #abcdef #abcdef #abcdef #abcdef",
+               b"client.urgent #fedcba #fedcba #fedcba #fedcba #fedcba"]
+        wallpaper = [b"# swayshell default wallpaper", b"output * bg #000000 solid_color"]
+        for legacy in (None, *autostart["LEGACY_PANEL_EFFECTS"]):
+            with self.subTest(legacy=legacy), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "config"
+                clean = autostart["with_block"](b"set $mod Mod4\n", Path("keys"), old, wallpaper, bindings=[])
+                expected = autostart["with_block"](b"set $mod Mod4\n", Path("keys"), new, wallpaper, bindings=[])
+                end = clean.index(autostart["END"])
+                path.write_bytes(clean if legacy is None else clean[:end] + legacy + b"\n" + clean[end:])
+                autostart["update_client_colors"](path, new)
+                self.assertEqual(path.read_bytes(), expected)
+                autostart["update_client_colors"](path, new)
+                self.assertEqual(path.read_bytes(), expected)
 
     def test_terminal_overrides_use_theme_and_valid_foot_options(self):
         node = shutil.which("node")
@@ -562,7 +573,6 @@ ShellRoot {
     function snapshot() {
         return {
             panelAlpha: Theme.panelAlpha,
-            blur: Theme.panelBlur,
             barAlpha: Theme.barBackground.a,
             ink: String(Theme.text),
             r: panelSurface.color.r,
@@ -633,7 +643,6 @@ ShellRoot {
             for index, (state, alpha) in enumerate(zip(states, expected)):
                 with self.subTest(index=index, alpha=alpha):
                     self.assertAlmostEqual(state["panelAlpha"], alpha, places=6)
-                    self.assertEqual(state["blur"], index in (4, 5, 10, 14, 15))
                     self.assertAlmostEqual(state["a"], alpha, places=3)
                     self.assertAlmostEqual(state["r"], state["baseR"], places=3)
                     self.assertAlmostEqual(state["g"], state["baseG"], places=3)

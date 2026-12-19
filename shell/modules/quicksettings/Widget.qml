@@ -30,6 +30,6 @@ BarModule {
         quickSettings.attach(services);
         registered = true;
     }
-    onServicesChanged: if (registered) quickSettings.hostServices = services
+    onServicesChanged: if (registered) quickSettings.hostServices = services ?? ({})
     Component.onDestruction: if (registered && quickSettings) quickSettings.detach()
 }

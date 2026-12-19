@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -55,7 +56,12 @@ class QuickSettingsTests(unittest.TestCase):
                 (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             mod = root / "modules/quicksettings"
             shutil.copytree(MODULE, mod)
-            (mod / "gamma_probe.py").write_text("raise SystemExit(0)\n")
+            # Each run of the check leaves one line, so the tests can count how many times it ran.
+            (mod / "gamma_probe.py").write_text(
+                "from pathlib import Path\n"
+                "with Path(__file__).with_name('gamma-runs').open('a') as runs:\n"
+                "    runs.write('run\\n')\n"
+                "raise SystemExit(0)\n")
             # The path is always redirected; without the fake there is no brightness control.
             backlight = root / "brightnessctl"
             script = f"""#!{sys.executable}
@@ -74,20 +80,28 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
             if backlight_present:
                 backlight.write_text(script)
                 backlight.chmod(0o700)
+            # A Timer added to the panel, whatever its interval, would fire during the waits of the probes
+            # below: every interval outside Backlight.qml (shortened separately) becomes 100 ms.
+            for name in ("QuickSettings.qml", "Panel.qml", "Widget.qml", "GammaProbe.qml"):
+                source = mod / name
+                source.write_text(re.sub(r"interval:\s*\d+", "interval: 100", source.read_text()))
             component = mod / "Backlight.qml"
             component.write_text(component.read_text()
                                  .replace('"/usr/bin/brightnessctl"', json.dumps(str(backlight)))
                                  .replace("interval: 10000", "interval: 100"))
             shell = root / "shell.qml"
             shell.write_text(template.replace("WIDGET_URL", json.dumps((mod / "Widget.qml").as_uri()))
-                             .replace("PANEL_URL", json.dumps((mod / "Panel.qml").as_uri())))
+                             .replace("PANEL_URL", json.dumps((mod / "Panel.qml").as_uri()))
+                             .replace("GAMMA_URL", json.dumps((mod / "GammaProbe.qml").as_uri()))
+                             .replace("RUNS_URL", json.dumps((mod / "gamma-runs").as_uri())))
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QML_XHR_ALLOW_FILE_READ": "1",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
             env.pop("WAYLAND_DISPLAY", None)
             result = subprocess.run(  # noqa: S603 - resolved Quickshell, fixed local test fixture
                 [QS, "-p", str(shell), "--no-color"], env=env,
-                capture_output=True, text=True, timeout=12,
+                capture_output=True, text=True, timeout=20,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
@@ -102,6 +116,32 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
             self.assertEqual(json.loads((root / "brightness-write.json").read_text()), [
                 "--machine-readable", "--class=backlight", "--device", "test_backlight", "--min-value=1", "set", "1%",
             ])
+            # The QML probe counts the runs as it goes (one per opening of the panel, none at startup, on
+            # close or while waiting); the last step instantiates GammaProbe by itself, which adds exactly one.
+            runs = (root / "modules/quicksettings/gamma-runs").read_text().splitlines()
+            self.assertEqual(len(runs), 3)
+
+    def test_the_panel_declares_no_timer_that_could_start_the_gamma_check(self):
+        # Only the brightness reader polls; a Timer elsewhere would reach refresh() on a schedule.
+        timer = re.compile(r"\b(?:Timer|SystemClock)\s*\{")
+        for path in sorted(MODULE.glob("*.qml")):
+            with self.subTest(file=path.name):
+                found = bool(timer.search(path.read_text(encoding="utf-8")))
+                self.assertEqual(found, path.name == "Backlight.qml")
+
+    def test_a_late_close_of_the_outgoing_panel_and_a_missing_guard_are_fixed_in_the_source(self):
+        panel = (MODULE / "Panel.qml").read_text(encoding="utf-8")
+        self.assertIn("panel.controls?.panelOpened();", panel)
+        self.assertNotIn("panel.controls.panelOpened", panel)
+        self.assertIn("panel.controls?.panelClosed();", panel)
+        controls = (MODULE / "QuickSettings.qml").read_text(encoding="utf-8")
+        self.assertIn("onNightlightChanged: checkGamma()", controls)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_gamma_check_follows_a_replaced_night_light_and_a_late_panel_close(self):
+        with self.run_panel(QML_GAMMA_LIFECYCLE, "GAMMA_LIFECYCLE_PASSED") as root:
+            runs = (root / "modules/quicksettings/gamma-runs").read_text().splitlines()
+            self.assertEqual(len(runs), 2)
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_eleven_and_crystal_tiles_and_bar_status(self):
@@ -111,6 +151,35 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
                     template = QML_ELEVEN.replace("MINIMAL", json.dumps(minimal)).replace("STYLE", json.dumps(style))
                     with self.run_panel(template, "QUICK_SETTINGS_ELEVEN_PASSED", backlight_present=not minimal):
                         pass
+
+    # The keys, the roles, the heights and the reveal of the Wi-Fi and Bluetooth rows are checked with real
+    # rows in QML_PANEL (checkLists, checkListHeights, checkRevealStaysInside, checkRowsAnswerTheKeyboard).
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_list_row_hover_highlights_only_rows_that_can_act(self):
+        # A real pointer over real rows: a row that keeps the focus highlight without being able to act
+        # (a connected network, a busy service) must not light up under the pointer, as a row that can does.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "probe"
+            root.mkdir()
+            for name in ("i18n", "themes"):
+                (root.parent / name).symlink_to(ROOT / name, target_is_directory=True)
+            for name in ("core", "ui"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            (root / "shell.qml").write_text(QML_LIST_ROW_HOVER)
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory}
+            env.pop("WAYLAND_DISPLAY", None)
+            result = subprocess.run(  # noqa: S603 - resolved Quickshell, fixed local test fixture
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=env,
+                capture_output=True, text=True, timeout=12,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn("LIST_ROW_HOVER_PASSED", output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Cannot assign", "Unable to assign"):
+                self.assertNotIn(error, output)
 
     def test_gamma_probe_uses_real_ramps_and_releases_controls(self):
         probe = SimpleNamespace(**runpy.run_path(MODULE / "gamma_probe.py"))
@@ -151,7 +220,9 @@ ShellRoot {
     property var calls: []
     property int opens: 0
     property int phase: -1
+    property double since: 0
     property double dragCheckedAt: 0
+    property var probeInstance: null
     readonly property var services: ({network: network, bluetooth: bluetooth, nightlight: nightlight,
         audio: audio, battery: battery, power: power})
 
@@ -187,7 +258,9 @@ ShellRoot {
         property bool powered: false
         property bool busy: false
         property string message: ""
+        property var devices: []
         function setPower() { powered = !powered; root.record("bluetooth"); }
+        function refreshDevices() {}
     }
     QtObject {
         id: nightlight
@@ -312,7 +385,7 @@ ShellRoot {
         }
     }
     Timer {
-        interval: 8000
+        interval: 16000
         running: true
         onTriggered: {
             console.error("Tiempo agotado en fase " + root.phase);
@@ -341,9 +414,13 @@ ShellRoot {
             require(!find(panel.item, "output") && !find(panel.item, "input") && !find(panel.item, "stream"),
                 "se ofreció una fuente o dispositivo ficticio");
             require(find(panel.item, "brightness").visible, "debe mostrar brillo válido");
+            // The panel is open but there is no Night Light tool yet: nothing to check.
+            require(!settings.gammaRequested, "sin luz nocturna no se comprueba el gamma");
             hardware = true;
             phase++;
         } else if (phase === 1 && settings.nightlightReady && !settings.probingGamma) {
+            // The panel was already open when the Night Light tool reported in: the check ran then, once.
+            require(settings.gammaRequested, "con los controles abiertos se comprueba el gamma");
             require(!find(panel.item, "wifi").visible, "Wi-Fi sin adaptador");
             wifiHardware = true;
             for (const name of ["wifi", "bluetooth", "nightlight", "volume", "output",
@@ -410,6 +487,38 @@ ShellRoot {
             require(JSON.stringify(calls) === JSON.stringify(["wifi:true", "bluetooth", "nightlight",
                 "output", "volume:0.64", "input", "input_volume:0.5", "stream_volume:1.5", "mute:firefox"]),
                 "acciones: " + calls);
+            // Opening the panel checked the gamma once; closing it (phase 7) checked nothing.
+            require(runs() === 1, "una sola comprobación de gamma al abrir: " + runs());
+            nightlight.active = false;
+            since = Date.now();
+            phase++;
+        } else if (phase === 9 && Date.now() - since > 500) {
+            // The panel is closed and the widgets stay alive: no timer or startup path asks again.
+            require(runs() === 1, "esperar con el panel cerrado no comprueba el gamma: " + runs());
+            // Opening without the bar button (IPC or shortcut) never goes through togglePanel.
+            panel.open();
+            since = Date.now();
+            phase++;
+        } else if (phase === 10 && Date.now() - since > 1200) {
+            require(opens === 1, "la apertura sin botón no pasa por el widget");
+            require(runs() === 2, "abrir sin botón comprueba el gamma una vez: " + runs());
+            panel.active = false;
+            since = Date.now();
+            phase++;
+        } else if (phase === 11 && Date.now() - since > 500) {
+            require(runs() === 2, "cerrar el panel no comprueba el gamma: " + runs());
+            const probeComponent = Qt.createComponent(GAMMA_URL);
+            require(probeComponent.status === Component.Ready, "GammaProbe carga: " + probeComponent.errorString());
+            probeInstance = probeComponent.createObject(panel);
+            // Only the runner's own deadline may exist below the probe; any other Timer is a schedule.
+            const found = timers(probeInstance, false).filter(entry => !entry.insideRunner);
+            require(found.length === 0, "GammaProbe no puede tener temporizador: " + found.length);
+            since = Date.now();
+            phase++;
+        } else if (phase === 12 && Date.now() - since > 1200) {
+            // Creating the probe by itself checked once, and nothing else did.
+            require(runs() === 3, "instanciar GammaProbe comprueba una sola vez: " + runs());
+            probeInstance.destroy();
             second.active = false;
             require(settings.widgets === 1 && settings.running, "quitar una pantalla conserva servicios");
             primary.active = false;
@@ -421,6 +530,188 @@ ShellRoot {
             });
             phase++;
         }
+    }
+
+    // Number of gamma checks so far: the fixture helper appends one line per run.
+    function runs() {
+        const request = new XMLHttpRequest();
+        request.open("GET", RUNS_URL, false);
+        request.send();
+        return request.responseText.split("\n").filter(line => line !== "").length;
+    }
+
+    // Repeating or one-shot timers below item, each marked with whether it sits inside a runner (an item with
+    // an executable), whose own deadline bounds its single child.
+    function timers(item, insideRunner) {
+        let found = [];
+        for (const child of item.data) {
+            const runner = insideRunner || child.executable !== undefined;
+            if (typeof child.interval === "number" && child.repeat !== undefined && child.triggered !== undefined)
+                found.push({timer: child, insideRunner: insideRunner});
+            if (child.data)
+                found = found.concat(timers(child, runner));
+        }
+        return found;
+    }
+}
+'''
+
+
+# The fake services of the panel probe, reused by the lifecycle probe below.
+_SERVICE_MOCKS = QML_PANEL[QML_PANEL.index("    QtObject {\n        id: network"):QML_PANEL.index("    Item {\n        width: 390")]
+
+QML_GAMMA_LIFECYCLE = r'''
+pragma ComponentBehavior: Bound
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+    property bool hardware: false
+    property bool wifiHardware: false
+    property var calls: []
+    property int phase: -1
+    property double since: 0
+    property var services: ({network: network, bluetooth: bluetooth, nightlight: nightlight,
+        audio: audio, battery: battery, power: power})
+
+    function record(call) { calls = calls.concat([call]); }
+    function require(condition, message) {
+        if (!condition)
+            throw new Error(message + " (fase " + phase + ")");
+    }
+''' + _SERVICE_MOCKS + r'''
+    // The Night Light object a host can swap in: it already reports itself available.
+    QtObject {
+        id: readyNightlight
+        property bool available: true
+        property bool active: false
+        function toggle() {}
+    }
+
+    Item {
+        width: 390
+        height: 440
+        Loader {
+            id: primary
+            sourceComponent: hostComponent
+        }
+        Loader {
+            id: panel
+            width: parent.width
+            height: parent.height
+            active: false
+            function open() {
+                setSource(PANEL_URL, {settings: {}, screen: null, services: root.services});
+                active = true;
+            }
+        }
+    }
+    Component {
+        id: hostComponent
+        ModuleHost {
+            entry: ({id: "quicksettings", widget: WIDGET_URL, panel: PANEL_URL, settings: {}})
+            screen: null
+            services: root.services
+        }
+    }
+
+    Timer {
+        interval: 25
+        running: true
+        repeat: true
+        onTriggered: {
+            try {
+                root.verify();
+            } catch (error) {
+                console.error(error);
+                Qt.exit(1);
+            }
+        }
+    }
+    Timer {
+        interval: 14000
+        running: true
+        onTriggered: {
+            console.error("Tiempo agotado en fase " + root.phase);
+            Qt.exit(2);
+        }
+    }
+
+    function verify() {
+        const settings = primary.item?.widget?.quickSettings;
+        if (phase === -1 && settings?.running && settings.widgets === 1) {
+            require(settings.nightlight === nightlight && settings.nightlight.available === false,
+                "la herramienta de luz nocturna aún no informa");
+            panel.open();
+            require(panel.item && settings.gammaPending && !settings.gammaRequested,
+                "abrir sin herramienta deja la comprobación pendiente");
+            // The host swaps the object for one that is already available: no availability signal follows.
+            services = {network: network, bluetooth: bluetooth, nightlight: readyNightlight,
+                audio: audio, battery: battery, power: power};
+            since = Date.now();
+            phase++;
+        } else if (phase === 0 && Date.now() - since > 100) {
+            require(settings.nightlight === readyNightlight, "el host sustituyó la herramienta");
+            require(settings.gammaRequested && !settings.gammaPending,
+                "una herramienta sustituida y ya disponible resuelve la comprobación pendiente");
+            since = Date.now();
+            phase++;
+        } else if (phase === 1 && Date.now() - since > 1200) {
+            require(runs() === 1, "la herramienta sustituida comprobó el gamma una vez: " + runs());
+            // Back to the unavailable tool; the panel closes and reopens in one turn, so the outgoing one
+            // is unloaded only afterwards.
+            services = {network: network, bluetooth: bluetooth, nightlight: nightlight,
+                audio: audio, battery: battery, power: power};
+            panel.active = false;
+            panel.open();
+            since = Date.now();
+            phase++;
+        } else if (phase === 2 && Date.now() - since > 400) {
+            require(panel.item, "el panel se reabrió");
+            require(settings.gammaPending,
+                "el cierre diferido del panel saliente no borra el pendiente de la reapertura");
+            require(runs() === 1, "sin herramienta disponible no se comprueba: " + runs());
+            hardware = true;
+            since = Date.now();
+            phase++;
+        } else if (phase === 3 && Date.now() - since > 1200) {
+            require(runs() === 2, "al informar la herramienta se comprueba la reapertura una vez: " + runs());
+            require(!settings.gammaPending, "la comprobación consume el pendiente");
+            hardware = false;
+            // A second opening followed by the late close of an earlier panel: one panel is still open.
+            settings.panelOpened();
+            require(settings.gammaPending, "otra apertura deja la comprobación pendiente");
+            settings.panelClosed();
+            require(settings.gammaPending, "un cierre tardío con otro panel abierto conserva el pendiente");
+            panel.active = false;
+            since = Date.now();
+            phase++;
+        } else if (phase === 4 && Date.now() - since > 400) {
+            require(!settings.gammaPending, "al cerrarse el último panel se descarta el pendiente");
+            hardware = true;
+            since = Date.now();
+            phase++;
+        } else if (phase === 5 && Date.now() - since > 800) {
+            require(runs() === 2, "sin panel abierto la herramienta al informar no comprueba el gamma: " + runs());
+            console.log("GAMMA_LIFECYCLE_PASSED");
+            // The host and the panel go away before their services do, as on a real shutdown.
+            panel.active = false;
+            primary.active = false;
+            phase++;
+            since = Date.now();
+        } else if (phase === 6 && Date.now() - since > 300) {
+            Qt.exit(0);
+        }
+    }
+
+    // Number of gamma checks so far: the fixture helper appends one line per run.
+    function runs() {
+        const request = new XMLHttpRequest();
+        request.open("GET", RUNS_URL, false);
+        request.send();
+        return request.responseText.split("\n").filter(line => line !== "").length;
     }
 }
 '''
@@ -445,6 +736,9 @@ ShellRoot {
     property bool hasBattery: !minimal
     property var calls: []
     property int phase: 0
+    property int refreshed: 0
+    property int listStep: 0
+    property var listBackup: []
     readonly property var services: ({network: network, bluetooth: bluetooth, nightlight: nightlight,
         audio: audio, battery: battery, power: power, notifications: minimal ? null : dnd})
 
@@ -482,7 +776,12 @@ ShellRoot {
         property string error: ""
         property string icon: "N"
         property string status: "Casa"
+        property var networks: []
+        property var wifiProfiles: []
         function setWifi(value) { wifiEnabled = value; root.record("wifi"); }
+        function refresh(scan) { root.record("refresh:" + scan); }
+        function connectProfile(uuid) { root.record("connect:" + uuid); }
+        function wifiSignalIcon(signal) { return "S"; }
     }
     QtObject {
         id: bluetooth
@@ -490,7 +789,11 @@ ShellRoot {
         property bool powered: false
         property bool busy: false
         property string message: ""
+        property var devices: []
+        property int refreshes: 0
         function setPower() { powered = !powered; root.record("bluetooth"); }
+        function refreshDevices() { refreshes++; }
+        function toggleDevice(address) { root.record("device:" + address); }
     }
     QtObject {
         id: nightlight
@@ -579,10 +882,307 @@ ShellRoot {
 
     function tile(name) { return find(panel.item, "eleven-" + name); }
     function shownTiles() {
-        return ["wifi", "bluetooth", "nightlight", "sound", "microphone", "dnd"]
+        return ["wifi", "bluetooth", "nightlight", "sound", "microphone"]
             .filter(name => tile(name).visible);
     }
     function top(item) { return item.mapToItem(panel.item, 0, 0).y; }
+    function findAll(item, name, found = []) {
+        if (item.objectName === name)
+            found.push(item);
+        for (const child of item.children)
+            findAll(child, name, found);
+        return found;
+    }
+    // Fill both lists; the rows exist as soon as the models change.
+    function checkLists() {
+        network.networks = [
+            {ssid: "Casa", signal: 80, secured: true, active: true},
+            {ssid: "Vecino", signal: 60, secured: true, active: false},
+            {ssid: "Cafe", signal: 50, secured: false, active: false},
+            {ssid: "Hotel", signal: 40, secured: false, active: false},
+            {ssid: "Bar", signal: 30, secured: false, active: false},
+        ];
+        network.wifiProfiles = [{name: "Casa", uuid: "u-casa"}, {name: "Cafe", uuid: "u-cafe"}];
+        bluetooth.devices = [
+            {name: "Auriculares", address: "AA", connected: true},
+            {name: "Raton", address: "BB", connected: false},
+            {name: "Teclado", address: "CC", connected: false},
+            {name: "Mando", address: "DD", connected: false},
+        ];
+        bluetooth.powered = true;
+        require(bluetooth.refreshes >= 1, "el panel no pide los dispositivos al abrir: " + bluetooth.refreshes);
+        const wifiList = find(panel.item, "wifiList");
+        const btList = find(panel.item, "bluetoothList");
+        require(wifiList.visible && btList.visible, "listas ocultas con mosaicos");
+
+        const rows = findAll(wifiList, "wifiNetwork");
+        require(rows.length === 5 && rows[0].label === "Casa" && rows[1].label === "Vecino", "filas Wi-Fi: " + rows.length);
+        // Only a saved profile that is not already active can be joined.
+        require(!rows[0].joinable && !rows[1].joinable && rows[2].joinable && !rows[3].joinable, "filas unibles");
+        // The «Connected» line takes the taller row; the others keep their own height.
+        require(rows[0].height === Theme.menuDetailHeight && rows[1].height === rows[1].implicitHeight
+            && rows[0].height > rows[1].height, "alto de las filas Wi-Fi: " + rows[0].height + " " + rows[1].height);
+        // Only a row that can be joined is announced as a button.
+        require(rows[2].Accessible.role === Accessible.Button && rows[1].Accessible.role === Accessible.StaticText
+            && rows[0].Accessible.role === Accessible.StaticText, "rol de las filas Wi-Fi");
+        const before = calls.length;
+        rows[0].connect();
+        rows[1].connect();
+        rows[3].connect();
+        require(calls.length === before, "conecta sin perfil guardado o ya activa: " + calls);
+        rows[2].connect();
+        require(calls.length === before + 1 && calls[before] === "connect:u-cafe", "conexión al perfil: " + calls);
+        find(panel.item, "wifiRefresh").clicked();
+        require(calls[calls.length - 1] === "refresh:true", "actualizar Wi-Fi: " + calls);
+        network.busy = true;
+        require(!find(panel.item, "wifiRefresh").interactive && !rows[2].joinable, "Wi-Fi ocupado");
+        rows[2].connect();
+        require(calls[calls.length - 1] === "refresh:true", "conecta con la red ocupada: " + calls);
+        network.busy = false;
+
+        const devices = findAll(btList, "bluetoothDevice");
+        require(devices.length === 4 && devices[0].label === "Auriculares", "filas Bluetooth: " + devices.length);
+        require(devices[0].height === Theme.menuDetailHeight && devices[1].height === devices[1].implicitHeight
+            && devices[0].height > devices[1].height, "alto de las filas Bluetooth: " + devices[0].height);
+        require(devices[1].Accessible.role === Accessible.Button, "rol de un dispositivo disponible");
+        devices[1].toggle();
+        require(calls[calls.length - 1] === "device:BB", "dispositivo Bluetooth: " + calls);
+        bluetooth.busy = true;
+        require(!devices[1].joinable && devices[1].Accessible.role === Accessible.StaticText, "dispositivo ocupado");
+        devices[1].toggle();
+        require(calls[calls.length - 1] === "device:BB" && calls.filter(call => call === "device:BB").length === 1,
+            "dispositivo ocupado actúa: " + calls);
+        bluetooth.busy = false;
+        checkRevealStaysInside();
+    }
+    // The panel only scrolls what it owns: a control outside its contents, in a Flickable of its own, is left alone.
+    function checkRevealStaysInside() {
+        const foreign = Qt.createQmlObject(
+            "import QtQuick; Flickable { visible: false; width: 50; height: 20; contentHeight: 300; "
+            + "Item { objectName: 'far'; y: 200; width: 10; height: 10 } }", panel);
+        const far = find(foreign, "far");
+        require(far !== null, "no se creó el control ajeno");
+        panel.item.reveal(far);
+        require(foreign.contentY === 0, "el panel desplaza un Flickable ajeno: " + foreign.contentY);
+        foreign.destroy();
+    }
+    function relayout(scroll) {
+        const column = scroll.contentItem.children.find(child => typeof child.forceLayout === "function");
+        require(column, "no hay columna de filas");
+        column.forceLayout();
+    }
+    // The first three rows of a list fit whole inside its viewport, which shows them from the top.
+    function threeRowsFit(scroll, rowName, name, connected) {
+        relayout(scroll);
+        const rows = findAll(scroll, rowName);
+        const where = name + (connected ? " con la fila conectada primero" : " sin fila conectada");
+        require(rows.length >= 3, where + ": filas: " + rows.length);
+        require(rows[0].height === (connected ? Theme.menuDetailHeight : rows[0].implicitHeight),
+            where + ": alto de la primera fila: " + rows[0].height);
+        require(scroll.contentY === 0, where + ": desplazada: " + scroll.contentY);
+        const bottom = rows[2].mapToItem(scroll, 0, 0).y + rows[2].height;
+        require(bottom <= scroll.height, where + ": la tercera fila queda cortada " + (bottom - scroll.height) + " px");
+    }
+    // The lists stay short and scroll, so the sliders below them remain in view.
+    function checkListHeights() {
+        for (const name of ["wifiScroll", "bluetoothScroll"]) {
+            const scroll = find(panel.item, name);
+            require(scroll.height <= panel.item.listMaxHeight, name + " alto: " + scroll.height);
+        }
+        // The first three rows show whole, with the taller row of a connected network or device first and
+        // without it: the gaps between the rows count too, or the third one is cut by what they add up to.
+        const wifiData = network.networks;
+        const deviceData = bluetooth.devices;
+        for (const connected of [true, false]) {
+            network.networks = wifiData.map(item => Object.assign({}, item, {active: connected && item.active}));
+            bluetooth.devices = deviceData.map(item => Object.assign({}, item, {connected: connected && item.connected}));
+            threeRowsFit(find(panel.item, "wifiScroll"), "wifiNetwork", "Wi-Fi", connected);
+            threeRowsFit(find(panel.item, "bluetoothScroll"), "bluetoothDevice", "Bluetooth", connected);
+        }
+        network.networks = wifiData;
+        bluetooth.devices = deviceData;
+        for (const name of ["wifiScroll", "bluetoothScroll"])
+            relayout(find(panel.item, name));
+        const wifi = find(panel.item, "wifiScroll");
+        require(wifi.contentHeight > wifi.height, "la lista Wi-Fi no desplaza");
+        require(top(find(panel.item, "volume")) > top(find(panel.item, "wifiList")) + wifi.height,
+            "el volumen queda sobre la lista");
+    }
+    // A row past the third one, reached with the keyboard, is scrolled into view in its own list and
+    // in the panel: Enter would otherwise act on a row nobody can see.
+    // `where` names the theme in the messages. The Wi-Fi and Bluetooth lists go through the same checks
+    // in every theme, so the tiled and the classic phases both call this.
+    function checkListFocusScroll(where) {
+        if (!network.wifiProfiles.some(profile => profile.name === "Bar"))
+            network.wifiProfiles = [...network.wifiProfiles, {name: "Bar", uuid: "u-bar"}];
+        const wifiRow = findAll(find(panel.item, "wifiList"), "wifiNetwork")[4];
+        const deviceRow = findAll(find(panel.item, "bluetoothList"), "bluetoothDevice")[3];
+        require(wifiRow.label === "Bar" && wifiRow.joinable && wifiRow.activeFocusOnTab, "fila Wi-Fi enfocable " + where);
+        require(deviceRow.label === "Mando" && deviceRow.activeFocusOnTab, "fila Bluetooth enfocable " + where);
+        // The panel's own scroll: the first Flickable above the lists.
+        let outer = find(panel.item, "wifiScroll").parent;
+        while (outer.contentY === undefined)
+            outer = outer.parent;
+        require(outer.contentY === 0, "el panel no parte arriba " + where + ": " + outer.contentY);
+        const cases = [[find(panel.item, "wifiScroll"), wifiRow], [find(panel.item, "bluetoothScroll"), deviceRow]];
+        for (const [inner, row] of cases) {
+            require(inner.contentY === 0 && row.mapToItem(inner, 0, 0).y > inner.height,
+                "la fila ya se veía " + where + ": " + row.label);
+            require(!row.highlighted, "la fila resaltada sin foco " + where + ": " + row.label);
+            row.forceActiveFocus();
+            require(row.activeFocus && row.highlighted, "la fila con foco no se resalta " + where + ": " + row.label);
+            const y = row.mapToItem(inner, 0, 0).y;
+            require(inner.contentY > 0 && y >= 0 && y + row.height <= inner.height + 1,
+                "no desplaza la lista al foco " + where + ": " + row.label + " " + y);
+            const outerY = row.mapToItem(outer, 0, 0).y;
+            require(outerY >= 0 && outerY + row.height <= outer.height + 1,
+                "no desplaza el panel al foco " + where + ": " + row.label + " " + outerY);
+        }
+        // Back to the first row: the list returns to the top.
+        findAll(find(panel.item, "bluetoothList"), "bluetoothDevice")[0].forceActiveFocus();
+        require(cases[1][0].contentY === 0, "la lista no vuelve arriba: " + cases[1][0].contentY);
+        // The panel is not recreated between phases: leave the lists and the panel at the top so a
+        // later phase (the classic theme one) starts from the same scroll state.
+        for (const [inner] of cases)
+            inner.contentY = 0;
+        outer.contentY = 0;
+    }
+    // The Flickable of the panel itself: the first one above the lists.
+    function panelScroll() {
+        let outer = find(panel.item, "wifiScroll").parent;
+        while (outer.contentY === undefined)
+            outer = outer.parent;
+        return outer;
+    }
+    function listKinds() {
+        return {
+            wifi: {name: "Wi-Fi", list: "wifiList", scroll: "wifiScroll", rows: "wifiNetwork", model: network,
+                key: "networks", index: 4, label: "Bar", idle: 2, change: {signal: 31}},
+            bluetooth: {name: "Bluetooth", list: "bluetoothList", scroll: "bluetoothScroll", rows: "bluetoothDevice",
+                model: bluetooth, key: "devices", index: 3, label: "Mando", idle: 1, change: {connected: true}}
+        };
+    }
+    function listRows(kind) { return findAll(find(panel.item, kind.list), kind.rows); }
+    function requireRowInView(kind, row, where) {
+        const inner = find(panel.item, kind.scroll);
+        const outer = panelScroll();
+        const y = row.mapToItem(inner, 0, 0).y;
+        require(inner.contentY > 0 && y >= 0 && y + row.height <= inner.height + 1,
+            "la lista " + kind.name + " no muestra la fila enfocada " + where + ": " + inner.contentY + " " + y);
+        const outerY = row.mapToItem(outer, 0, 0).y;
+        require(outerY >= 0 && outerY + row.height <= outer.height + 1,
+            "el panel no muestra la fila enfocada " + where + ": " + outerY);
+    }
+    // A scan that changes some signal, or a reconnection, assigns the whole list again and the rows are
+    // rebuilt. The row past the third one that had the keyboard focus must get it back, and be in view
+    // once the rows are placed (the Column does that later than the rebuild); if its network or device
+    // is gone, the first row takes the focus. The row that has the focus also stays highlighted and
+    // reachable with Tab while the service is busy.
+    // One step per tick: start* focuses the row and assigns the list, check* looks at the result.
+    function startListRefocus(kind, gone) {
+        const rows = listRows(kind);
+        const row = rows[kind.index];
+        require(rows.length === (kind.model[kind.key]).length && row.label === kind.label,
+            "fila enfocable " + kind.name + ": " + rows.length);
+        row.forceActiveFocus();
+        require(row.activeFocus, "la fila no toma el foco: " + kind.name);
+        if (!gone) {
+            kind.model.busy = true;
+            const idle = rows[kind.idle];
+            require(!row.joinable && row.activeFocus && row.highlighted && row.activeFocusOnTab,
+                "la fila enfocada pierde el resaltado o el Tab con el servicio ocupado: " + kind.name);
+            require(find(row, "rowBackground").border.width === Theme.borderWidth,
+                "la fila enfocada sin borde de foco con el servicio ocupado: " + kind.name);
+            require(!idle.activeFocusOnTab && !idle.highlighted, "la fila sin foco sigue en el Tab ocupado: " + kind.name);
+            kind.model.busy = false;
+        }
+        const entries = kind.model[kind.key];
+        listBackup = entries;
+        // The list that is assigned must differ from the current one, or the Repeater keeps its rows and
+        // nothing is rebuilt: when the row is not lost, its own entry changes (a new signal, a device that
+        // connects), as a scan or a reconnection does.
+        kind.model[kind.key] = entries.filter((entry, index) => !gone || index !== kind.index)
+            .map((entry, index) => Object.assign({}, entry, !gone && index === kind.index ? kind.change : {}));
+    }
+    function checkListRefocus(kind, gone) {
+        const rows = listRows(kind);
+        const inner = find(panel.item, kind.scroll);
+        if (gone) {
+            require(rows.length === listBackup.length - 1 && rows[0].activeFocus,
+                "el foco no pasa a la primera fila de " + kind.name + ": " + rows.length);
+            require(inner.contentY === 0, "la lista " + kind.name + " no vuelve arriba: " + inner.contentY);
+            kind.model[kind.key] = listBackup;
+        } else {
+            require(rows.length === listBackup.length && rows[kind.index].label === kind.label
+                && rows[kind.index].activeFocus, "el foco no vuelve a la fila de " + kind.name);
+            requireRowInView(kind, rows[kind.index], "tras asignar la lista otra vez");
+            kind.model[kind.key] = listBackup;
+        }
+    }
+    function stepListRefocus() {
+        const kinds = listKinds();
+        const steps = [
+            () => startListRefocus(kinds.wifi, false),
+            () => { checkListRefocus(kinds.wifi, false); startListRefocus(kinds.wifi, true); },
+            () => { checkListRefocus(kinds.wifi, true); startListRefocus(kinds.bluetooth, false); },
+            () => { checkListRefocus(kinds.bluetooth, false); startListRefocus(kinds.bluetooth, true); },
+            () => checkListRefocus(kinds.bluetooth, true),
+            // The lists are whole again and everything back at the top for the next phases.
+            () => {
+                for (const kind of [kinds.wifi, kinds.bluetooth])
+                    find(panel.item, kind.scroll).contentY = 0;
+                panelScroll().contentY = 0;
+            }
+        ];
+        if (listStep < steps.length)
+            steps[listStep++]();
+        return listStep >= steps.length;
+    }
+    // The border drawn around a row with the keyboard focus belongs to the rows that act on Enter or a
+    // click (the Wi-Fi and Bluetooth lists); the rest keep their look.
+    function checkFocusBorderOnlyOnActionableRows() {
+        const toggle = find(panel.item, "wifi");
+        toggle.forceActiveFocus();
+        require(toggle.activeFocus && toggle.switchInteractive && !toggle.actionable && toggle.highlighted,
+            "interruptor Wi-Fi sin foco");
+        require(find(toggle, "rowBackground").border.width === (toggle.cardRow ? Theme.borderWidth : 0),
+            "borde de foco en una fila que no actúa por sí sola: " + find(toggle, "rowBackground").border.width);
+        // A row that can join, and the connected one (it cannot): both show where the keyboard focus is,
+        // but only the first one reacts to the pointer (hover and hand cursor follow `actionable`).
+        const rows = listRows(listKinds().wifi);
+        for (const [index, joinable] of [[2, true], [0, false]]) {
+            const row = rows[index];
+            row.forceActiveFocus();
+            require(row.activeFocus && row.joinable === joinable && row.actionable === joinable
+                && row.highlighted && find(row, "rowBackground").border.width === Theme.borderWidth,
+                "borde de foco en la lista Wi-Fi: " + row.label);
+        }
+        panelScroll().contentY = 0;
+    }
+    // Space, Return and Enter on the row with the focus act once each; one that cannot act now ignores them.
+    function checkRowsAnswerTheKeyboard() {
+        const cases = [
+            [listRows(listKinds().wifi)[2], "connect:u-cafe", network],
+            [listRows(listKinds().bluetooth)[1], "device:BB", bluetooth],
+        ];
+        for (const [row, call, model] of cases) {
+            row.forceActiveFocus();
+            for (const key of [Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter]) {
+                const before = calls.filter(entry => entry === call).length;
+                keys.keyClick(key);
+                require(calls.filter(entry => entry === call).length === before + 1,
+                    "tecla " + key + " en " + row.label + ": " + calls);
+            }
+            // A busy service blocks the row: the keys do nothing.
+            model.busy = true;
+            const busyCalls = calls.length;
+            for (const key of [Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter])
+                keys.keyClick(key);
+            model.busy = false;
+            require(calls.length === busyCalls, "la fila ocupada responde al teclado: " + calls);
+        }
+        panelScroll().contentY = 0;
+    }
     function statusIcons() {
         return ["statusNetwork", "statusVolume", "statusBattery"].map(name => find(bar.item, name))
             .filter(icon => icon && icon.visible);
@@ -634,7 +1234,7 @@ ShellRoot {
             const item = tile(name);
             item.forceActiveFocus();
             for (const key of [Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter]) {
-                // Switching the night light off starts a new gamma probe: the tile is busy meanwhile.
+                // The tile may still be busy with an earlier action.
                 for (let tries = 0; tries < 60 && !item.interactive; tries++)
                     keys.wait(50);
                 require(press(key) === 1, "tecla " + key + " en " + name + ": " + calls);
@@ -653,17 +1253,11 @@ ShellRoot {
             move("wifi", Qt.Key_Down, "nightlight");
             move("nightlight", Qt.Key_Up, "wifi");
             move("bluetooth", Qt.Key_Down, "sound");
-            move("sound", Qt.Key_Down, "dnd");
-            move("microphone", Qt.Key_Right, "dnd");
-            move("dnd", Qt.Key_Up, "sound");
             move("microphone", Qt.Key_Down, "microphone");
         } else {
             move("nightlight", Qt.Key_Right, "sound");
             move("bluetooth", Qt.Key_Down, "microphone");
             move("microphone", Qt.Key_Up, "bluetooth");
-            move("nightlight", Qt.Key_Down, "dnd");
-            move("microphone", Qt.Key_Right, "dnd");
-            move("dnd", Qt.Key_Up, "nightlight");
             move("sound", Qt.Key_Down, "sound");
         }
         move("wifi", Qt.Key_Up, "wifi");
@@ -745,8 +1339,20 @@ ShellRoot {
             return false;
         if (!minimal && (!settings.brightness.available || !settings.nightlightReady || settings.probingGamma))
             return false;
-        panel.setSource(PANEL_URL, {settings: {}, screen: null, services: root.services});
+        panel.setSource(PANEL_URL, {settings: {}, screen: null, services: panelServices(false)});
         return true;
+    }
+
+    // What the panel sees of the loose Wi-Fi and Bluetooth modules: off like in the Eleven/Crystal
+    // layout, or still active.
+    // LIMIT OF THIS HARNESS: in the shell the panel and the shared controls (QuickSettings) get the same
+    // map, so with the loose module off the controls load their own service. Here the controls keep the
+    // bar's map, with the mocks, so they have data either way, and only the panel sees this one. The
+    // panel's own conditions (looseNetworkOff, looseBluetoothOff, the Bluetooth refresh) are tested
+    // faithfully; what is not is the controls switching to a service of their own when the module is off.
+    function panelServices(loose) {
+        return Object.assign({}, services, {network: loose ? network : {moduleEnabled: false},
+                                            bluetooth: loose ? bluetooth : null});
     }
 
     function verifyMinimal() {
@@ -761,6 +1367,7 @@ ShellRoot {
             require(!bar.item.quickSettings.brightness.available, "brillo sin brightnessctl");
             require(find(panel.item, "elevenTiles").visible, "rejilla oculta");
             require(!find(panel.item, "bluetooth").visible, "interruptor clásico con mosaicos");
+            require(bluetooth.refreshes >= 1, "el panel no pide los dispositivos al abrir");
             require(JSON.stringify(shownTiles()) === '["bluetooth"]', "mosaicos: " + shownTiles());
             require(tile("bluetooth").x === 0 && tile("bluetooth").y === 0, "hueco de un mosaico ausente");
             require(!bar.item.showsStatus && statusIcons().length === 0, "tira sin estados");
@@ -805,19 +1412,19 @@ ShellRoot {
             phase++;
         } else if (phase === 2) {
             const grid = find(panel.item, "elevenTiles");
-            require(grid.visible && shownTiles().length === 6, "mosaicos: " + shownTiles());
+            require(grid.visible && shownTiles().length === 5, "mosaicos: " + shownTiles());
+            // The switch lives in the notification centre of the clock panel, so the service being there
+            // adds no tile here: a second control for the same state would be a duplicate.
+            require(dnd.doNotDisturb === false && !find(panel.item, "eleven-dnd"), "No molestar duplicado");
             for (const name of ["wifi", "bluetooth", "nightlight"])
                 require(!find(panel.item, name).visible, "interruptor clásico con mosaicos: " + name);
-            const [wifi, bt, night, sound, mic, quiet] = shownTiles().map(tile);
+            const [wifi, bt, night, sound, mic] = shownTiles().map(tile);
             if (crystal) {
-                require(wifi.y === bt.y && night.y === sound.y && mic.y === quiet.y
-                    && night.y > wifi.y && mic.y > night.y, "filas");
-                require(wifi.x < bt.x && night.x === wifi.x && mic.x === wifi.x
-                    && sound.x === bt.x && quiet.x === bt.x, "columnas");
+                require(wifi.y === bt.y && night.y === sound.y && night.y > wifi.y && mic.y > night.y, "filas");
+                require(wifi.x < bt.x && night.x === wifi.x && mic.x === wifi.x && sound.x === bt.x, "columnas");
             } else {
                 require(wifi.y === bt.y && bt.y === night.y && sound.y === mic.y && sound.y > wifi.y, "filas");
                 require(wifi.x < bt.x && bt.x < night.x && sound.x === wifi.x && mic.x === bt.x, "columnas");
-                require(quiet.y === sound.y && quiet.x === night.x, "sitio de No molestar");
             }
             const circle = item => find(item, "tileCircle");
             require(find(wifi, "tileBackground").radius === (crystal ? Theme.controlRadius : 6), "radio");
@@ -832,13 +1439,7 @@ ShellRoot {
             }
             for (const name of ["volumeCard", "brightnessCard"])
                 require(find(panel.item, name).border.width === (crystal ? 1 : 0), "tarjeta: " + name);
-            require(!quiet.active && quiet.status === I18n.t("common.off"), "estado de No molestar");
-            quiet.clicked();
-            require(dnd.doNotDisturb && quiet.active && quiet.status === I18n.t("common.on"),
-                "No molestar sin activar");
-            quiet.clicked();
-            require(!dnd.doNotDisturb && !quiet.active, "No molestar sin apagar");
-            require([wifi, bt, night, sound, mic, quiet].every(item => item.x + item.width <= grid.width
+            require([wifi, bt, night, sound, mic].every(item => item.x + item.width <= grid.width
                 && item.height >= (crystal ? 48 : 72)), "tamaño de los mosaicos");
             for (const name of ["volume", "volumeMute", "brightness", "output", "inputVolume", "inputMute",
                                 "input", "stream", "streamMute", "streamVolume", "battery"])
@@ -867,11 +1468,19 @@ ShellRoot {
             require(Qt.colorEqual(statusIcons()[2].color, Theme.barForeground), "batería normal");
             checkKeyboard();
             checkScroll();
+            checkLists();
             battery.percent = 10;
             battery.entries = [{charging: false, status: "Discharging"}];
             phase++;
         } else if (phase === 3) {
-            require(Qt.colorEqual(statusIcons()[2].color, Theme.critical), "batería crítica");
+            if (listStep === 0) {
+                checkListHeights();
+                checkListFocusScroll("en un tema con mosaicos");
+                require(Qt.colorEqual(statusIcons()[2].color, Theme.critical), "batería crítica");
+            }
+            // The lists are assigned again a few times: each step needs the rows placed in between.
+            if (!stepListRefocus())
+                return;
             bar.item.vertical = true;
             phase++;
         } else if (phase === 4) {
@@ -889,9 +1498,11 @@ ShellRoot {
         } else if (phase === 7) {
             requireStrip(1, false);
             require(!tile("sound").visible && !tile("microphone").visible, "mosaicos de audio sin audio");
-            // The remaining tiles close the gap: No molestar becomes the fourth one.
-            require(crystal ? tile("dnd").y === tile("nightlight").y && tile("dnd").x === tile("bluetooth").x
-                : tile("dnd").y > tile("wifi").y && tile("dnd").x === tile("wifi").x, "hueco sin audio");
+            // The remaining tiles close the gap left by the audio ones.
+            require(JSON.stringify(shownTiles()) === '["wifi","bluetooth","nightlight"]', "mosaicos sin audio");
+            require(crystal ? tile("nightlight").y > tile("wifi").y && tile("nightlight").x === tile("wifi").x
+                : tile("nightlight").y === tile("wifi").y && tile("nightlight").x > tile("bluetooth").x,
+                "hueco sin audio");
             bar.item.vertical = true;
             phase++;
         } else if (phase === 8) {
@@ -901,9 +1512,170 @@ ShellRoot {
             phase++;
         } else if (phase === 9) {
             requireClassic();
+            // The lists follow the loose modules, not the theme. Data is still loaded from before.
+            require(network.wifiEnabled && bluetooth.powered && network.networks.length > 0
+                && bluetooth.devices.length > 0, "sin datos para las listas");
+            // Loose modules off (the layout turned them off) in the classic theme: the lists are the only way in.
+            require(find(panel.item, "wifiList").visible && find(panel.item, "bluetoothList").visible,
+                "listas ocultas con el módulo suelto apagado en el tema clásico");
+            require(findAll(panel.item, "wifiNetwork").length === 5
+                && findAll(panel.item, "bluetoothDevice").length === 4, "filas en el tema clásico");
+            // Keyboard focus on a row past the third one scrolls its list and the panel here too.
+            checkListFocusScroll("en el tema clásico");
+            checkFocusBorderOnlyOnActionableRows();
+            checkRowsAnswerTheKeyboard();
+            // The loose modules are active again: no duplicate lists, whatever the theme.
+            refreshed = bluetooth.refreshes;
+            panel.item.services = panelServices(true);
+            phase++;
+        } else if (phase === 10) {
+            requireClassic();
+            require(!find(panel.item, "wifiList").visible && !find(panel.item, "bluetoothList").visible,
+                "listas duplicadas con el módulo suelto activo en el tema clásico");
+            require(find(panel.item, "wifiNetwork") === null && find(panel.item, "bluetoothDevice") === null,
+                "filas con el módulo suelto activo en el tema clásico");
+            // The loose Bluetooth module reads the devices itself: the panel does not ask again.
+            require(bluetooth.refreshes === refreshed, "el panel pide dispositivos con el módulo suelto activo");
+            Theme.themeName = crystal ? "crystalshell" : "eleven";
+            phase++;
+        } else if (phase === 11) {
+            require(find(panel.item, "elevenTiles").visible, "rejilla oculta");
+            require(!find(panel.item, "wifiList").visible && !find(panel.item, "bluetoothList").visible,
+                "listas duplicadas con el módulo suelto activo en un tema con mosaicos");
+            require(find(panel.item, "wifiNetwork") === null && find(panel.item, "bluetoothDevice") === null,
+                "filas con el módulo suelto activo en un tema con mosaicos");
+            // Off again, with the same tiled theme: the lists come back.
+            panel.item.services = panelServices(false);
+            phase++;
+        } else if (phase === 12) {
+            require(find(panel.item, "wifiList").visible && find(panel.item, "bluetoothList").visible,
+                "listas ocultas con el módulo suelto apagado en un tema con mosaicos");
+            require(findAll(panel.item, "wifiNetwork").length === 5
+                && findAll(panel.item, "bluetoothDevice").length === 4, "filas en un tema con mosaicos");
+            require(bluetooth.refreshes > refreshed, "el panel no pide dispositivos al apagarse el módulo suelto");
             return true;
         }
         return false;
+    }
+}
+'''
+
+QML_LIST_ROW_HOVER = r'''
+import QtQuick
+import QtTest
+import Quickshell
+import qs.core
+import qs.ui
+
+ShellRoot {
+    id: root
+
+    function require(condition, message) {
+        if (!condition)
+            throw new Error(message);
+    }
+
+    TestCase { id: pointer; when: false }
+
+    Window {
+        id: win
+        visible: true
+        width: 320
+        height: 300
+        Column {
+            Repeater {
+                model: 4
+                ListRow {
+                    required property int index
+                    objectName: "row" + index
+                    width: 320
+                    height: 60
+                    label: "Fila " + index
+                    // 0 acts on a click, 1 keeps the focus highlight without acting, 2 is a switch, 3 is plain.
+                    actionable: index === 0
+                    focusHighlight: index === 1
+                    switchVisible: index === 2
+                    switchInteractive: index === 2
+                    activeFocusOnTab: true
+                }
+            }
+        }
+    }
+
+    function find(item, name) {
+        if (item.objectName === name)
+            return item;
+        for (const child of item.children) {
+            const match = find(child, name);
+            if (match)
+                return match;
+        }
+        return null;
+    }
+    function row(index) { return find(win.contentItem, "row" + index); }
+    function over(index) {
+        const item = row(index);
+        pointer.mouseMove(item, item.width / 2, item.height / 2);
+    }
+
+    function verify() {
+        const rows = [0, 1, 2, 3].map(row);
+        require(rows.every(item => item && item.height === 60), "filas: " + rows);
+        // The pointer sits outside every row first: nothing is highlighted.
+        pointer.mouseMove(win.contentItem, 5, 290);
+        require(rows.every(item => !item.highlighted), "resaltada sin puntero");
+        // The pointer really tracks: the row that acts lights up.
+        over(0);
+        require(rows[0].highlighted, "la fila accionable no se resalta al pasar el puntero");
+        require(!rows[1].highlighted && !rows[2].highlighted && !rows[3].highlighted, "resaltan otras filas");
+        // A row that only keeps the focus highlight, or is plain, does not.
+        over(1);
+        require(!rows[0].highlighted, "la fila accionable sigue resaltada fuera del puntero");
+        require(!rows[1].highlighted, "la fila con foco no accionable se resalta al pasar el puntero");
+        over(3);
+        require(!rows[3].highlighted, "una fila simple se resalta al pasar el puntero");
+        // A row that becomes actionable while the pointer already rests on it lights up without a new move.
+        over(3);
+        rows[3].actionable = true;
+        require(rows[3].highlighted, "la fila que pasa a ser accionable no se resalta bajo el puntero");
+        rows[3].actionable = false;
+        require(!rows[3].highlighted, "la fila que deja de ser accionable sigue resaltada");
+        over(2);
+        require(rows[2].highlighted, "la fila con interruptor no se resalta al pasar el puntero");
+        // The keyboard focus still marks the row that cannot act, and the plain one stays unmarked.
+        over(3);
+        rows[1].forceActiveFocus();
+        require(rows[1].activeFocus && rows[1].highlighted, "la fila con foco no accionable pierde el resalte del foco");
+        rows[3].forceActiveFocus();
+        require(rows[3].activeFocus && !rows[3].highlighted && !rows[1].highlighted, "resalte de foco en una fila simple");
+        pointer.mouseMove(win.contentItem, 5, 290);
+        return true;
+    }
+
+    Timer {
+        interval: 100
+        running: true
+        repeat: true
+        property int ticks: 0
+        onTriggered: {
+            if (++ticks > 60) {
+                console.error("Tiempo agotado");
+                Qt.exit(2);
+                return;
+            }
+            if (!win.visible || ticks < 3)
+                return;
+            // pointer.* spins the event loop: do not re-enter.
+            running = false;
+            try {
+                root.verify();
+                console.log("LIST_ROW_HOVER_PASSED");
+                Qt.exit(0);
+            } catch (error) {
+                console.error(error);
+                Qt.exit(1);
+            }
+        }
     }
 }
 '''
