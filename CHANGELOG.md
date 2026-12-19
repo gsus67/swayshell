@@ -9,6 +9,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **La VPN solo se muestra conectada si el túnel responde.** El candado cerrado
+  exige que la interfaz WireGuard haya recibido tráfico. Un túnel activo que
+  todavía no ha recibido nada usa un tercer estado, **VPN conectando / sin
+  respuesta**, con otro icono y el color de aviso, también indicado en su fila
+  del panel. La serie de comprobaciones solo corre mientras haya un túnel activo
+  sin respuesta: cada acción en el panel (abrirlo, actualizar, conectar,
+  desconectar o importar) permite como mucho cinco cada 2 s y tres cada 15 s,
+  aunque se cierre el panel. Al arrancar no hay ninguna. La comprobación no
+  sustituye el aviso de una acción fallida.
+
 ## v0.1.120
 
 - **Menú de Inicio: correcciones.**

@@ -20,6 +20,10 @@ FOOT = "/usr/bin/foot"
 MAX_CONFIG_SIZE = 64 * 1024
 MAX_NAME_SIZE = 255
 CONFIG_NAME = re.compile(r"[A-Za-z0-9_.+-]{1,15}\.conf")
+MAX_DEVICE_SIZE = 15
+# The kernel rule for interface names, which also keeps the name a single path component.
+DEVICE_NAME = re.compile(r"[^/: \t\n\v\f\r\0]+")
+SYS_NET = Path("/sys/class/net")
 TERSE_FIELD = re.compile(r"(?:\\[:\\]|[^:\\])*")
 ADDED_UUID = re.compile(r"\(([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\) successfully added")
 OFFLINE_PROBE = ("--offline", "connection", "add", "type", "wireguard", "ifname", "wg-probe")
@@ -48,11 +52,25 @@ def _connection_rows(output):
             yield tuple(re.sub(r"\\([:\\])", r"\1", field) for field in fields.groups())
 
 
+def received_traffic(device):
+    """Whether the interface has received bytes: it exists before the peer ever answers."""
+    if (not DEVICE_NAME.fullmatch(device) or device in {".", ".."}
+            or len(device.encode("utf-8", "replace")) > MAX_DEVICE_SIZE):
+        return False
+    try:
+        with open(SYS_NET / device / "statistics" / "rx_bytes", "rb") as counter:
+            return int(counter.read(32)) > 0
+    except (OSError, ValueError):
+        return False
+
+
 def parse_connections(output):
     rows = list(_connection_rows(output))
     counts = Counter(name for name, _, _ in rows)
     return [
-        {"name": name, "active": device not in ("", "--"), "actionable": counts[name] == 1}
+        {"name": name, "active": device not in ("", "--"),
+         "connected": device not in ("", "--") and received_traffic(device),
+         "actionable": counts[name] == 1}
         for name, kind, device in rows if kind == "wireguard" and valid_name(name)
     ]
 
@@ -225,7 +243,8 @@ def import_config(source):
 
 
 def snapshot(arguments):
-    result = {"tunnels": [], "active": None, "message": "", "dependency": "", "installable": False}
+    result = {"tunnels": [], "active": None, "connected": None, "message": "", "dependency": "",
+              "installable": False}
     if not executable(NMCLI):
         result["dependency"] = "vpn.nmcli_missing"
     elif not wireguard_supported():
@@ -262,7 +281,8 @@ def snapshot(arguments):
         except VpnError as error:
             result["message"] = result["message"] or str(error)
             return result
-    result.update(tunnels=tunnels, active=any(tunnel["active"] for tunnel in tunnels))
+    result.update(tunnels=tunnels, active=any(tunnel["active"] for tunnel in tunnels),
+                  connected=any(tunnel["connected"] for tunnel in tunnels))
     return result
 
 

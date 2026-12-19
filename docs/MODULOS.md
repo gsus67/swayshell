@@ -788,9 +788,20 @@ clave. No usa red, no registra nada y no escribe archivos.
 ### VPN WireGuard (opcional)
 
 Activa **VPN** en **Módulos** para mostrar el candado en la barra. El
-candado cerrado indica que NetworkManager tiene al menos un túnel
-WireGuard activo. El estado se consulta al abrir el panel, al pulsar
-**Actualizar** y después de una acción en el panel.
+candado cerrado indica que al menos un túnel WireGuard está activo en
+NetworkManager y ha recibido tráfico. Si la interfaz está levantada pero
+todavía no ha llegado nada del otro extremo, la barra muestra un tercer
+estado, **VPN conectando / sin respuesta**, con otro icono y el color de
+aviso. Un perfil sin `PersistentKeepalive` puede seguir así hasta que algo
+envíe datos por el túnel.
+
+El estado se consulta al abrir el panel, al pulsar **Actualizar** y
+después de una acción en el panel. Mientras un túnel activo siga sin
+respuesta, se vuelve a comprobar de forma acotada: cinco veces cada 2 s y
+tres más cada 15 s. Esa serie termina aunque cierres el panel y después se
+detiene, hasta que lo abras de nuevo, pulses **Actualizar** o hagas otra
+acción en él. Al arrancar no se programa ninguna comprobación. Una vez
+detenida la serie, el candado conserva el último estado consultado.
 
 Los interruptores conectan y desconectan los perfiles de NetworkManager y
 guardan la elección en su autoconexión: al iniciar, cada túnel cuyo

@@ -54,9 +54,14 @@ Item {
             delegate: ListRow {
                 required property var modelData
                 width: tunnels.width - Theme.spacing
-                height: Math.max(implicitHeight, Theme.rowHeight)
+                // implicitHeight does not count the second line.
+                height: contextLabel !== "" ? Theme.menuDetailHeight : Math.max(implicitHeight, Theme.rowHeight)
                 label: Theme.plainText(modelData.name, 120)
-                contextLabel: modelData.actionable ? "" : I18n.t("vpn.duplicate_name")
+                readonly property bool unanswered: modelData.active && !modelData.connected
+                // The second line is a single one: a duplicate that does not answer has its own short text.
+                contextLabel: !modelData.actionable
+                    ? I18n.t(unanswered ? "vpn.duplicate_unanswered" : "vpn.duplicate_name")
+                    : unanswered ? I18n.t("vpn.state_connecting") : ""
                 switchVisible: true
                 switchChecked: modelData.active
                 switchInteractive: modelData.actionable && !panel.busy
