@@ -4,8 +4,10 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
+import time
 import unittest
 
 
@@ -150,67 +152,163 @@ class PolkitSecurityTests(unittest.TestCase):
         entry = source(ROOT / "shell/polkit.qml")
         self.assertEqual(entry.count("PolkitAgentService {"), 1)
         self.assertIn("blocked: true", entry)
-        self.assertIn("agent.blocked = blocked", entry)
+        self.assertIn("agent.blocked = message.blocked", entry)
         self.assertIn("agent.blocked = true", entry)
+        self.assertIn("ExecStartPre=/usr/bin/rm -f -- %t/swayshell-polkit.sock", agent_unit)
         self.assertIn("onVisibleChanged: if (visible) Qt.callLater", source(WINDOW))
         self.assertIn("onVisibleChanged: if (visible) Qt.callLater", source(PROMPT))
 
 
+class PolkitChannelTests(unittest.TestCase):
+    def test_shell_talks_to_the_agent_over_a_socket_and_launches_no_process(self):
+        controller = source(CORE / "PolkitAgentController.qml")
+        for forbidden in ("Process", "quickshell", "ipc", "execDetached", "Quickshell.exec", "sender", "sync()"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, controller)
+        self.assertEqual(controller.count("Socket {"), 1)
+        self.assertIn("/swayshell-polkit.sock", controller)
+        self.assertIn('startsWith("/")', controller)
+        # No timer may do work per tick other than writing to the open socket or retrying a closed one.
+        timers = re.findall(r"Timer \{(.*?)\n    \}", controller, re.S)
+        self.assertEqual(len(timers), 2)
+        heartbeat, retry = timers
+        self.assertIn("interval: 1000", heartbeat)
+        self.assertIn("running: socket.connected", heartbeat)
+        self.assertIn('controller.send("ping")', heartbeat)
+        self.assertIn("if (socket.connected)", retry)
+        self.assertEqual(controller.count("console.warn"), 2)
+        self.assertIn("outageReported", retry)
+
+    def test_agent_listens_on_a_private_socket_instead_of_ipc(self):
+        entry = source(ROOT / "shell" / "polkit.qml")
+        self.assertNotIn("IpcHandler", entry)
+        self.assertEqual(entry.count("SocketServer {"), 1)
+        self.assertIn('runtimeDirectory + "/swayshell-polkit.sock"', entry)
+        self.assertIn('startsWith("/")', entry)
+        self.assertIn("typeof message.blocked !== \"boolean\"", entry)
+        self.assertIn("typeof message.output !== \"string\"", entry)
+        self.assertIn("maximumLine", entry)
+        self.assertEqual(entry.count("interval: 3000"), 1)
+
+    def test_nothing_in_the_repository_calls_the_agent_through_quickshell_ipc(self):
+        for path in (ROOT / "shell").rglob("*.qml"):
+            with self.subTest(path=path.name):
+                text = source(path)
+                self.assertNotIn('"ipc"', text)
+                self.assertNotIn('target: "polkit"', text)
+
+
 class PolkitPromptQmlTests(unittest.TestCase):
-    @unittest.skipUnless(QS, "quickshell requerido para probar IPC")
-    def test_controller_queues_lock_updates_as_literal_arguments(self):
+    @staticmethod
+    def environment(directory):
+        return {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+
+    @staticmethod
+    def controller_shell(base, script):
+        (base / "Controller.qml").write_text(source(CORE / "PolkitAgentController.qml"), encoding="utf-8")
+        (base / "shell.qml").write_text(f'''import QtQuick
+import Quickshell
+ShellRoot {{
+    Controller {{ id: controller }}
+    Timer {{
+        interval: 2500; running: true
+        onTriggered: {{
+            {script}
+        }}
+    }}
+    Timer {{ interval: 4600; running: true; onTriggered: Qt.quit() }}
+}}
+''', encoding="utf-8")
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar el canal con el agente")
+    def test_controller_writes_state_only_on_change_plus_heartbeat_over_the_socket(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
-            controller = source(CORE / "PolkitAgentController.qml")
-            controller = controller.replace("Process {", "FakeProcess {")
-            controller = controller.replace("id: controller", "id: controller\n    property alias process: sender")
-            (base / "Controller.qml").write_text(controller)
-            (base / "FakeProcess.qml").write_text('''import QtQuick
-QtObject {
-    property var command: []
-    property bool running: false
-    signal exited(int code, int status)
-}
-''')
-            (base / "shell.qml").write_text('''import QtQuick
-import Quickshell
-ShellRoot {
-    Controller { id: controller }
-    Timer {
-        interval: 10; running: true
-        onTriggered: {
-            try {
-                const process = controller.process;
-                if (!process.running) throw new Error("initial update missing");
-                controller.blocked = true;
-                controller.focusedOutput = "$literal; output";
-                if (!controller.pending) throw new Error("lock update lost while busy");
-                process.running = false;
-                process.exited(0, 0);
-                const cmd = process.command;
-                if (cmd[0] !== "/usr/bin/quickshell" || cmd[1] !== "ipc"
-                    || cmd[2] !== "-p" || !cmd[3].endsWith("/polkit.qml")
-                    || JSON.stringify(cmd.slice(4)) !== JSON.stringify(
-                        ["call", "polkit", "update", "true", "$literal; output"]))
-                    throw new Error("unsafe or incorrect IPC arguments");
-                controller.blocked = false;
-                process.running = false;
-                process.exited(0, 0);
-                if (process.command[7] !== "false") throw new Error("unlock update lost");
-                console.log("POLKIT_CONTROLLER_OK");
-                Qt.quit();
-            } catch (error) { console.error(error.message); Qt.exit(1); }
-        }
-    }
-}
-''')
-            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
-                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
-                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            self.controller_shell(base, 'controller.blocked = true; controller.blocked = true; '
+                                        'controller.focusedOutput = "$literal; output"; controller.dismiss();')
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.addCleanup(server.close)
+            server.bind(str(base / "swayshell-polkit.sock"))
+            server.listen(1)
+            server.settimeout(10)
+            process = subprocess.Popen([QS, "-p", str(base / "shell.qml"), "--no-color"],
+                                       env=self.environment(directory), text=True,
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.addCleanup(process.kill)
+            connection, _ = server.accept()
+            connection.settimeout(10)
+            received = b""
+            while True:
+                chunk = connection.recv(4096)
+                if not chunk:
+                    break
+                received += chunk
+            output, _ = process.communicate(timeout=15)
+            self.assertEqual(process.returncode, 0, output)
+            lines = received.decode().splitlines()
+            states = [line for line in lines if line != "ping"]
+            self.assertEqual(states[0], '{"blocked":false,"output":""}')
+            self.assertEqual(states[1], '{"blocked":true,"output":""}')
+            self.assertEqual(states[2], '{"blocked":true,"output":"$literal; output"}')
+            # Two changes plus one explicit dismiss(); the repeated blocked=true does not resend.
+            self.assertEqual(len(states), 4, lines)
+            self.assertEqual(states[3], states[2])
+            self.assertGreaterEqual(lines.count("ping"), 2, lines)
+            self.assertNotIn("no se pudo contactar", output)
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar el canal con el agente")
+    def test_controller_retries_without_processes_and_reports_the_outage_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            self.controller_shell(base, "")
             result = subprocess.run([QS, "-p", str(base / "shell.qml"), "--no-color"],
-                                    env=env, text=True, capture_output=True, timeout=15)
+                                    env=self.environment(directory), text=True, capture_output=True, timeout=20)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("POLKIT_CONTROLLER_OK", result.stdout + result.stderr)
+            self.assertEqual((result.stdout + result.stderr).count("no se pudo contactar"), 1,
+                             result.stdout + result.stderr)
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar el canal con el shell")
+    def test_agent_accepts_only_valid_lines_on_a_0600_socket_and_blocks_when_they_stop(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            entry = source(ROOT / "shell" / "polkit.qml").replace("import qs.core\n", "")
+            entry = entry.replace("PolkitAgentService {", "FakeService {")
+            (base / "shell.qml").write_text(entry, encoding="utf-8")
+            (base / "FakeService.qml").write_text('''import QtQuick
+QtObject {
+    property string focusedOutput: ""
+    property bool blocked: false
+    onBlockedChanged: console.log("AGENT blocked=" + blocked + " output=" + focusedOutput)
+}
+''', encoding="utf-8")
+            process = subprocess.Popen([QS, "-p", str(base / "shell.qml"), "--no-color"],
+                                       env=self.environment(directory), text=True, umask=0o077,
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.addCleanup(process.kill)
+            path = base / "swayshell-polkit.sock"
+            client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.addCleanup(client.close)
+            for _ in range(100):
+                try:
+                    client.connect(str(path))
+                    break
+                except OSError:
+                    time.sleep(0.1)
+            else:
+                self.fail("el agente no abrió el socket")
+            self.assertEqual(path.stat().st_mode & 0o077, 0)  # solo el propietario
+            for line in ('{"blocked":false,"output":"DP-1"}', "ping", "garbage", '{"blocked":"no","output":1}',
+                         '{"blocked":false}', "null", "x" * 4000, '{"blocked":false,"output":"DP-2"}'):
+                client.sendall(line.encode() + b"\n")
+            time.sleep(4.5)
+            process.terminate()
+            output, _ = process.communicate(timeout=15)
+            states = [line for line in output.splitlines() if line.startswith("AGENT ") or " AGENT " in line]
+            self.assertTrue(any("blocked=false output=DP-1" in line for line in states), output)
+            self.assertFalse(any("output=1" in line for line in states), output)
+            self.assertTrue(states[-1].endswith("blocked=true output=DP-2"), output)
 
     @unittest.skipUnless(QS, "quickshell requerido para probar el agente de polkit")
     def test_service_handles_reentrant_cancel_completion_and_lock(self):
