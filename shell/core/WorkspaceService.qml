@@ -38,7 +38,12 @@ Scope {
     I3IpcListener {
         subscriptions: ["window", "workspace"]
         onIpcEvent: event => {
-            const change = JSON.parse(event.data).change;
+            let change;
+            try {
+                change = JSON.parse(event.data).change;
+            } catch (error) {
+                return;
+            }
             if (["new", "close", "move", "floating", "init", "empty", "rename", "reload"].includes(change))
                 refresh.start();
         }
