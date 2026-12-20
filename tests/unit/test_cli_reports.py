@@ -84,6 +84,42 @@ class CliReportTests(unittest.TestCase):
                                patches={"shell_ipc": lambda *a, **k: answered})
         self.assertEqual(code, 0, self.err.getvalue())
 
+    def test_first_steps_stays_away_once_dismissed_and_returns_when_shown_again(self):
+        asked = []
+
+        def answer(*args, **kwargs):
+            asked.append(args)
+            return subprocess.CompletedProcess([], 0, stdout="true\n", stderr="")
+
+        # Not dismissed yet: the shell is asked once.
+        code, _ = self.run_cli("first-steps", which=lambda _name: "/usr/bin/quickshell", patches={"shell_ipc": answer})
+        self.assertEqual((code, len(asked)), (0, 1), self.err.getvalue())
+        # The user's choice is saved in the user's configuration file.
+        code, _ = self.run_cli("set", "first-steps", "dismissed")
+        self.assertEqual(code, 0, self.err.getvalue())
+        self.assertEqual(json.loads(self.config_path().read_text())["firstSteps"], {"dismissed": True})
+        # From then on every session start exits cleanly without looking for the shell or asking it.
+        asked.clear()
+        for _ in range(2):
+            code, _ = self.run_cli("first-steps", which=lambda _name: None, patches={"shell_ipc": answer})
+            self.assertEqual((code, asked), (0, []), self.err.getvalue())
+        self.assertEqual(self.calls, [])
+        # Showing it again is a choice too.
+        code, _ = self.run_cli("set", "first-steps", "shown")
+        self.assertEqual(code, 0, self.err.getvalue())
+        code, _ = self.run_cli("first-steps", which=lambda _name: "/usr/bin/quickshell", patches={"shell_ipc": answer})
+        self.assertEqual((code, len(asked)), (0, 1), self.err.getvalue())
+
+    def test_dismissed_first_steps_keeps_the_rest_of_the_configuration_and_is_reported_to_the_shell(self):
+        self.write_config({"version": 1, "theme": "dark"})
+        code, _ = self.run_cli("set", "first-steps", "dismissed")
+        self.assertEqual(code, 0, self.err.getvalue())
+        saved = json.loads(self.config_path().read_text())
+        self.assertEqual((saved["theme"], saved["firstSteps"]), ("dark", {"dismissed": True}))
+        code, output = self.run_cli("list", "--settings")
+        self.assertEqual(code, 0, self.err.getvalue())
+        self.assertIs(json.loads(output)["firstStepsDismissed"], True)
+
     # B2
     def test_restart_failure_is_reported_in_the_selected_language_with_the_systemctl_detail(self):
         stderr = "Failed to connect to bus:\n\tNo medium found\x1b\x07"
