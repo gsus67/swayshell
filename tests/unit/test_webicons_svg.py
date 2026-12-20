@@ -1293,6 +1293,191 @@ class WebIconsSvgTests(unittest.TestCase):
             "\u00a0".encode("utf-8") + root + b"</svg>",
         ))
 
+    def test_nothing_beyond_the_tilde_is_taken_by_a_value_pattern(self):
+        # U+007F, the controls from U+0080, spaces, digits and letters of other scripts and an astral
+        # character, put at each place of a valid value and in the place of each of its characters.
+        # A pattern that loses its re.ASCII flag or its explicit class (a "\d", a "\w", a "\s" or a
+        # "." in its place) takes some of them. Only an id and its references may hold letters and
+        # digits of any language, so there they are tried with what a Unicode "\w" does not take.
+        beyond = ("\x7f", "\x80", "\x9f", "\xa0", "\xd7", "\xff", "\u0100", "\u0661", "\u2003", "\u2028",
+                  "\u3000", "\uff11", "\U0001d7d8", "\U0001f600")
+        not_word = ("\x7f", "\x80", "\x9f", "\xa0", "\xd7", "\u2003", "\u2028", "\u3000", "\U0001f600")
+        gradient = '<linearGradient id="g"/>'
+
+        def edits(seed, characters):
+            for at in range(len(seed) + 1):
+                for character in characters:
+                    yield seed[:at] + character + seed[at:]
+                    if at < len(seed):
+                        yield seed[:at] + character + seed[at + 1:]
+
+        table = (
+            ('<path fill="{}"/>', "red", beyond),
+            ('<path fill="{}"/>', "#1a2B3c", beyond),
+            ('<path fill="{}"/>', "#12345678", beyond),
+            ('<path fill="{}"/>', "rgb(1,2,3)", beyond),
+            ('<path fill="{}"/>', "hsla(1,2%,.5,1)", beyond),
+            ('<path stop-color="{}"/>', "Z", beyond),
+            ('<path fill-rule="{}"/>', "evenodd", beyond),
+            ('<g gradientUnits="{}"/>', "userSpaceOnUse", beyond),
+            ('<g version="{}"/>', "1.1", beyond),
+            ('<g preserveAspectRatio="{}"/>', "xMidYMid meet", beyond),
+            ('<path opacity="{}"/>', "0.5", beyond),
+            ('<path opacity="{}"/>', "-1.5E-3", beyond),
+            ('<path opacity="{}"/>', "+.5e1", beyond),
+            ('<path x="{}"/>', "10px", beyond),
+            ('<path x="{}"/>', "5%", beyond),
+            ('<path stroke-width="{}"/>', "1.5", beyond),
+            ('<path stroke-miterlimit="{}"/>', "4", beyond),
+            ('<path style="{}"/>', "fill:red;stroke:#fff;opacity:.5", beyond),
+            ('<g transform="{}"/>', "translate(1,2) scale(2) rotate(1 2 3) matrix(1 0 0 1 0 0)", beyond),
+            ('<linearGradient gradientTransform="{}"/>', "scale(2) translate(1 2)", beyond),
+            ('<path d="{}"/>', "M1 2L3,4h5V6c1 1 2 2 3 3A1 1 0 0 1 2 2z", beyond),
+            ('<polygon points="{}"/>', "1,2 3,4 5.5,-6", beyond),
+            ('<svg viewBox="{}"/>', "0 0 24 24", beyond),
+            ('<svg viewBox="0 0 8 8" width="{}" height="8"/>', "8px", beyond),
+            ('<svg width="{}" height="8"/>', "8px", beyond),
+            ('<svg viewBox="0 0 8 8" xmlns="{}"/>', "http://www.w3.org/2000/svg", beyond),
+            ('<g id="{}"/>', "a1_.:-b", not_word),
+            (gradient + '<linearGradient href="{}"/>', "#g", not_word),
+            (gradient + '<path fill="{}"/>', "url(#g)", not_word),
+            ('<clipPath id="g"><rect/></clipPath><g clip-path="{}"/>', "url(#g)", not_word),
+        )
+        for body, seed, characters in table:
+            with self.subTest(body=body, seed=seed):
+                self.assert_values(body, [seed], lambda value: True)
+                self.assert_values(body, set(edits(seed, characters)), lambda value: False)
+
+    def test_every_limit_holds_to_the_hundredth(self):
+        def document(template, value):
+            body = template.format(value)
+            return body.encode() if body.startswith("<svg") else make_svg(body)
+
+        # Where the value goes, the last one that passes and the first one that does not: one hundredth
+        # over each limit, so that any wider limit (or a "<" turned into a "<=" in its place) lets it in.
+        limits = (
+            # The scale of all the transforms together, in each way that makes one.
+            ('<g transform="scale({})"/>', "64", "64.01"),
+            ('<g transform="scale({})"/>', "-64", "-64.01"),
+            ('<g transform="scale(1 {})"/>', "64", "64.01"),
+            ('<g transform="scale({} 1)"/>', "64", "64.01"),
+            ('<g transform="matrix({0} 0 0 {0} 0 0)"/>', "64", "64.01"),
+            ('<g transform="matrix(0 {0} {0} 0 0 0)"/>', "64", "64.01"),
+            ('<g transform="scale(8)"><g transform="scale({})"/></g>', "8", "8.01"),
+            ('<g transform="scale(8) scale({})"/>', "8", "8.01"),
+            # Any number of the geometry, in every place and unit that takes one.
+            ('<path x="{}"/>', "100000", "100000.01"),
+            ('<path x="{}"/>', "-100000", "-100000.01"),
+            ('<path x="{}px"/>', "100000", "100000.01"),
+            ('<path x="{}pc"/>', "6250", "6250.01"),
+            ('<path x="{}in"/>', "1041.66", "1041.67"),
+            ('<path opacity="{}"/>', "100000", "100000.01"),
+            ('<path opacity="{}"/>', "-100000", "-100000.01"),
+            ('<path stroke-width="{}"/>', "100000", "100000.01"),
+            ('<path style="stroke-width:{}"/>', "100000", "100000.01"),
+            ('<path style="opacity:{}"/>', "100000", "100000.01"),
+            ('<g transform="translate({})"/>', "100000", "100000.01"),
+            ('<g transform="translate({})"/>', "-100000", "-100000.01"),
+            ('<g transform="translate(0 {})"/>', "100000", "100000.01"),
+            ('<g transform="matrix(1 0 0 1 {} 0)"/>', "100000", "100000.01"),
+            ('<g transform="matrix(1 0 0 1 0 {})"/>', "-100000", "-100000.01"),
+            ('<g transform="rotate(0 0 {})"/>', "100000", "100000.01"),
+            ('<linearGradient gradientTransform="translate({})"/>', "100000", "100000.01"),
+            ('<linearGradient gradientTransform="translate({})"/>', "-100000", "-100000.01"),
+            ('<svg viewBox="{} 0 8 8"/>', "100000", "100000.01"),
+            ('<svg viewBox="0 {} 8 8"/>', "-100000", "-100000.01"),
+            # The sides of the viewBox and of the document, at both ends.
+            ('<svg viewBox="0 0 {} 8"/>', "4096", "4096.01"),
+            ('<svg viewBox="0 0 8 {}"/>', "4096", "4096.01"),
+            ('<svg viewBox="0 0 {} 8"/>', "1", "0.99"),
+            ('<svg viewBox="0 0 8 {}"/>', "1", "0.99"),
+            ('<svg viewBox="0 0 8 8" width="{}"/>', "4096", "4096.01"),
+            ('<svg viewBox="0 0 8 8" height="{}"/>', "4096", "4096.01"),
+            ('<svg viewBox="0 0 8 8" width="{}"/>', "1", "0.99"),
+            ('<svg viewBox="0 0 8 8" height="{}"/>', "1", "0.99"),
+            ('<svg viewBox="0 0 8 8" width="{}in"/>', "42.66", "42.67"),
+            ('<svg viewBox="0 0 8 8" width="{}%"/>', "100", "100.01"),
+            ('<svg width="{}" height="8"/>', "4096", "4096.01"),
+            ('<svg width="8" height="{}"/>', "4096", "4096.01"),
+            ('<svg width="{}" height="8"/>', "1", "0.99"),
+            ('<svg width="8" height="{}"/>', "1", "0.99"),
+            # The miter limit, in its own units and from below.
+            ('<path stroke-miterlimit="{}"/>', "10", "10.01"),
+            ('<path stroke-miterlimit="{}"/>', "10", "10.001"),
+            ('<path stroke-miterlimit="{}px"/>', "10", "10.01"),
+            ('<path stroke-miterlimit="{}pc"/>', "0.625", "0.626"),
+            ('<path stroke-miterlimit="{}%"/>', "0.24", "0.25"),
+            ('<path style="stroke-miterlimit:{}"/>', "10", "10.01"),
+            ('<path stroke-miterlimit="{}"/>', "0", "-0.01"),
+            ('<path style="stroke-miterlimit:{}"/>', "0", "-0.01"),
+            # A painted stroke may cover a quarter of the view (8 of 32), with every transform applied.
+            ('<path stroke="red" stroke-width="{}"/>', "8", "8.01"),
+            ('<path stroke="red" stroke-width="{}px"/>', "8", "8.01"),
+            ('<path stroke="red" stroke-width="{}%"/>', "8", "8.01"),
+            ('<path style="stroke:red;stroke-width:{}"/>', "8", "8.01"),
+            ('<g transform="scale(2)"><path stroke="red" stroke-width="{}"/></g>', "4", "4.01"),
+            ('<g stroke="red" transform="scale({})"/>', "8", "8.01"),
+            ('<svg viewBox="0 0 4096 4096" stroke="red" stroke-width="{}"/>', "1024", "1024.01"),
+            ('<svg viewBox="0 0 24 24" stroke="red" stroke-width="{}"/>', "6", "6.01"),
+        )
+        for template, last, first in limits:
+            with self.subTest(template=template, last=last, first=first):
+                self.assertIs(self.webicons["_valid_svg"](document(template, last)), True, "the last value")
+                self.assertIs(self.webicons["_valid_svg"](document(template, first)), False, "the first over")
+        # A number of d or points reaches 128 sides of the view, and never more than 100000.
+        for side, limit in ((1, 128), (32, 4096), (781, 99968), (782, 100000), (4096, 100000)):
+            for body in ('<path d="M{} 0"/>', '<path d="M0 -{}"/>', '<polygon points="0 {}"/>',
+                         '<polyline points="-{} 0"/>'):
+                with self.subTest(side=side, body=body):
+                    template = f'<svg viewBox="0 0 {side} 1">{body}</svg>'
+                    self.assertIs(self.webicons["_valid_svg"](document(template, limit)), True)
+                    self.assertIs(self.webicons["_valid_svg"](document(template, f"{limit}.01")), False)
+
+    def test_pattern_classes_quantifiers_and_the_exponent_lookahead_are_exact(self):
+        def check(template, accepted, rejected):
+            self.assert_values(template, accepted, lambda value: True)
+            self.assert_values(template, rejected, lambda value: False)
+
+        # A hex colour has three to eight digits, whatever its place; each end of each range counts, and
+        # so does each character beside it ("/" and ":" around 0-9, "@" and "G" around A-F, "`" and "g"
+        # around a-f), at every place of a colour.
+        digits = "a1B2c3D4" * 2
+        ends = ["#" + "0" * at + digit + "0" * (5 - at) for at in range(6) for digit in "09afAF"]
+        beside = ["#" + "0" * at + other + "0" * (5 - at) for at in range(6) for other in "/:@G`g"]
+        sizes = {length: "#" + digits[:length] for length in range(12)}
+        for template in ('<path fill="{}"/>', '<path style="fill:{}"/>'):
+            check(template,
+                  [sizes[length] for length in range(3, 9)] + ends,
+                  [sizes[length] for length in (0, 1, 2, 9, 10, 11)] + beside)
+        # Letters of a colour word and of a keyword, with their neighbours in ASCII.
+        for template in ('<path fill="{}"/>', '<path style="fill:{}"/>'):
+            check(template, ["a", "z", "A", "Z", "red", "aZ", "zA"],
+                  ["@", "[", "`", "{", "a@", "[a", "re`d", "a{", "z{", "a/", "a1", "a_", "a b"])
+        check('<path fill-rule="{}"/>', ["a", "z", "A", "Z", "-", "even-odd", "-a-", "Z-a"],
+              ["", "@", "[", "`", "{", "_", "0", "9", "a1", "a b", "a_", "/"])
+        check('<g version="{}"/>', ["0", "9", ".", "1.2", "09"],
+              ["", "/", ":", "1/", "1:", "/1", ":1", "a", "1a", "1 1"])
+        check('<path fill="{}"/>', ["rgb(1)", "rgba(1)", "hsl(1)", "hsla(1)", "rgb(09.,%)", "rgb(1 2,3)"],
+              ["rgb(/)", "rgb(:)", "rgb(1/)", "rgb(1:)", "rgb()", "rgb(1)x", "rgbaa(1)", "rgb(a)"])
+        # Digits of a number, its sign and its point, the part after it and one or two of the exponent.
+        check('<path opacity="{}"/>', ["0", "9", "09", "0.9", "9.0", ".9", "+1", "-1"],
+              ["", "/", ":", "1/", "1:", "/1", ":1", ".", "1.", "a", "+", "-", "1.2.3", "--1", "+-1"])
+        exponents = ["0e1", "0e12", "0E+12", "0e-12", "1e-1", "1E-99", "1e+1"]
+        check('<path opacity="{}"/>', exponents,
+              ["1e", "1E", "1e+", "1e-", "0e123", "0E123", "0e-123", "0e+123", "0e1.5", "1e1e1"])
+        # Only a lookahead keeps a third digit of an exponent out of a path, where a number that ends
+        # sooner is followed by more numbers: without it "0e123" would read as "0e12" and "3".
+        for template in ('<path d="M{} 0"/>', '<polygon points="{} 0"/>'):
+            check(template, ["0e1", "0e12", "0E+12", "0e-12", "0E-12"],
+                  ["0e123", "0E123", "0e-123", "0E+123", "0e+123"])
+        check('<g transform="scale({})"/>', ["0e1", "0e12", "0E-12"], ["0e123", "0e-123", "0E+123"])
+        # Each pattern that repeats needs one character at least.
+        check('<g id="{}"/>', ["a", "_", "-", ".", ":", "a1_.:-"], ["", " ", "a b"])
+        gradient = '<linearGradient id="g"/>'
+        check(gradient + '<linearGradient href="{}"/>', ["#g"], ["", "#", "g", "##g", "# g", "#g "])
+        check(gradient + '<path fill="{}"/>', ["url(#g)"],
+              ["url(#)", "url()", "url(g)", "url(#g", "url #g)", "url(#g)x", "url(#g) ", " url(#g)"])
+
     def test_bundled_icons_pass_validation(self):
         icons = sorted((ROOT / "shell/icons/web").glob("*.svg"))
         self.assertTrue(icons)
