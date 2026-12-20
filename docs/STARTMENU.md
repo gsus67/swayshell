@@ -794,18 +794,37 @@ respuesta o el fin de la entrada cancelan la operación. El terminal muestra
 el resultado y, al completar o fallar, espera
 a que pulses Intro para cerrar.
 
-- Antigravity, Claude y Grok ejecutan sus instaladores oficiales como tu
-  usuario. [Claude Code](https://code.claude.com/docs/en/overview) · [Grok Build](https://docs.grok.com/build/overview)
+Cada herramienta usa el método oficial de su fabricante, aprobado de forma
+expresa (regla 1 de `AGENTS.md`). Nada se descarga ni se ejecuta al arrancar ni
+sin una acción tuya. Antigravity, Claude, Grok y Hermes descargan su
+instalador por HTTPS a un archivo temporal privado, muestran su ruta, su
+SHA-256 y el comando, y preguntan antes de ejecutarlo; el archivo se elimina al
+terminar. Con npm, el terminal muestra el comando completo y pregunta antes de
+ejecutarlo.
+
+- Antigravity, Claude y Grok ejecutan sus instaladores oficiales con `bash` como
+  tu usuario: `https://antigravity.google/cli/install.sh`,
+  `https://claude.ai/install.sh` y `https://x.ai/cli/install.sh`.
+  [Claude Code](https://code.claude.com/docs/en/overview) · [Grok Build](https://docs.grok.com/build/overview)
 - Codex usa npm con el prefijo de usuario `~/.local`, incluye las dependencias
   opcionales de cada plataforma y omite los scripts de instalación con
-  `--ignore-scripts`. [Codex CLI](https://openai.com/codex/)
-- Hermes instala la aplicación como tu usuario. Al terminar, el terminal indica
-  que puedes abrirla con `hermes desktop`. [Hermes Agent](https://github.com/NousResearch/hermes-agent/blob/main/scripts/install.sh)
+  `--ignore-scripts` (paquete `@openai/codex`). [Codex CLI](https://openai.com/codex/)
+- Hermes instala la aplicación con `bash` como tu usuario desde
+  `https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh`,
+  que sigue la rama `main`: su contenido puede cambiar entre instalaciones, así
+  que revisa el SHA-256 y el archivo antes de confirmar. Al terminar, el terminal
+  indica que puedes abrirla con `hermes desktop`.
+  [Hermes Agent](https://github.com/NousResearch/hermes-agent/blob/main/scripts/install.sh)
 - ChatGPT instala la vista previa oficial para Fedora 43 y 44. Con el adaptador
-  DNF disponible, el terminal descarga el RPM de `x86_64` o `aarch64` a un
-  directorio temporal privado. Muestra el SHA-256 y los metadatos si `rpm` está
-  disponible, pide confirmación y solicita permisos con `sudo`. Instala con
-  `dnf5 --no-plugins`. La descarga se elimina al terminar. La opción aparece
+  DNF disponible, el terminal descarga el RPM de `x86_64` o `aarch64` desde
+  `https://persistent.oaistatic.com/codex-app-prod/linux/rpm/latest/chatgpt.<arch>.rpm`
+  a un directorio temporal privado. Muestra el SHA-256, los metadatos y el
+  resultado de `rpm -K`, pide confirmación y solicita permisos con `sudo`. Si
+  falta `rpm` o esa comprobación falla, no instala. Que pase no garantiza el
+  origen: en un RPM sin firma solo se validan los resúmenes, así que puede
+  pasar, y en uno firmado no se comprueba qué clave lo firmó; revisa lo que
+  muestra el terminal antes de confirmar.
+  Instala con `dnf5 --no-plugins`. La descarga se elimina al terminar. La opción aparece
   en sistemas y arquitecturas compatibles.
   [ChatGPT para Linux](https://learn.chatgpt.com/docs/linux/linux-app)
 - OpenCode usa npm con el prefijo de usuario `~/.local` (`opencode-ai`), incluye

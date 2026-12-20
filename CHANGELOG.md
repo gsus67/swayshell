@@ -9,6 +9,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Herramientas de IA: lista aprobada explícita.** La regla 1 de `AGENTS.md`
+  enumera cada herramienta del menú Instalar → AI con su método y su fuente
+  (Antigravity, Claude, Grok y Hermes con su instalador oficial, ChatGPT con su
+  RPM, y Codex, OpenCode y Pi con npm). Las pruebas fallan si se añade o cambia
+  una herramienta o una URL sin aprobarla, o si cambia el código Python que
+  nombra `curl`, `wget`, `npm` o un shell como orden (en las formas y con los
+  límites que describe `AGENTS.md`). No cambia el comportamiento del menú.
+
 - **VPN: eliminar perfiles WireGuard e importar con selector de archivos.** El
   panel permite eliminar un perfil tras confirmarlo (la confirmación se descarta
   si cambia el estado de los túneles) e importar un `.conf` elegido con el
