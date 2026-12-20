@@ -1,11 +1,14 @@
+import io
 from pathlib import Path
 import os
 import runpy
+import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zlib
 
 
@@ -104,7 +107,7 @@ class BundledIconsTests(unittest.TestCase):
         (icons / "tiny.png").write_bytes(rgba_png(32, 32))
         (icons / "wide.png").write_bytes(rgba_png(128, 16))
         (icons / "fake.svg").write_bytes(b"not an image")
-        (icons / "evil.svg").write_bytes(b'<svg xmlns="http://www.w3.org/2000/svg"><script>x</script></svg>')
+        (icons / "evil.svg").write_bytes(SVG.replace(b"</svg>", b"<script>x</script></svg>"))
         (self.root / "outside.png").write_bytes(rgba_png(128, 128))
         os.symlink(self.root / "outside.png", icons / "link.png")
         bundled_icon = self.webicons["bundled_icon"]
@@ -113,6 +116,15 @@ class BundledIconsTests(unittest.TestCase):
         for name in ("tiny", "wide", "fake", "evil", "link", "missing", "../outside", "UP", ""):
             self.assertIsNone(bundled_icon(name, icons), name)
         self.assertEqual(set(self.webicons["bundled_icons"](["good", "tiny", "vector"], icons)), {"good", "vector"})
+
+    def test_bundled_icon_over_the_size_limit_is_rejected(self):
+        icons = self.root / "web"
+        icons.mkdir()
+        limit = 256 * 1024
+        (icons / "full.png").write_bytes(rgba_png(128, 128).ljust(limit, b"\0"))
+        (icons / "heavy.png").write_bytes(rgba_png(128, 128).ljust(limit + 1, b"\0"))
+        self.assertIsNotNone(self.webicons["bundled_icon"]("full", icons))
+        self.assertIsNone(self.webicons["bundled_icon"]("heavy", icons))
 
     def test_runtime_uses_packaged_icons_without_network_or_cache(self):
         icons = self.root / "web"
@@ -140,6 +152,103 @@ class BundledIconsTests(unittest.TestCase):
         self.assertIn("MIN_RASTER_EDGE", source)
         for entry_id in ("codex", "chatgpt", "signal"):
             self.assertIn(f'"{entry_id}"', source)
+
+    def bundle_script(self):
+        # The script imports the start menu modules by name: forget them afterwards.
+        with patch.object(sys, "path", [str(MODULE), *sys.path]), patch.dict(sys.modules):
+            return runpy.run_path(str(ROOT / "scripts/bundle-icons.py"))
+
+    def test_converting_a_tile_icon_is_bounded_in_time(self):
+        script = self.bundle_script()
+        limit = 30  # seconds for each conversion, as docs/STARTMENU.md states
+        errors = (subprocess.TimeoutExpired("tool", limit), subprocess.CalledProcessError(1, "tool"))
+        for error in errors:
+            # The three calls: rsvg-convert, then magick twice.
+            for failing in range(3):
+                timeouts = []
+
+                def run(command, **options):
+                    timeouts.append(options.get("timeout"))
+                    if len(timeouts) == failing + 1:
+                        # As the real run: without check, a failing tool only reports its status.
+                        if isinstance(error, subprocess.CalledProcessError) and not options.get("check"):
+                            return subprocess.CompletedProcess(command, error.returncode)
+                        raise error
+                    output = command[command.index("-o") + 1] if "-o" in command else command[-1]
+                    Path(output.removeprefix("PNG32:")).write_bytes(rgba_png(64, 64))
+
+                with self.subTest(error=type(error).__name__, failing=failing), \
+                        patch.object(shutil, "which", lambda name: name), patch.object(subprocess, "run", run):
+                    self.assertEqual(script["glyph_mask"](".svg", SVG, "light"), ("", b""))
+                    self.assertEqual(timeouts, [limit] * (failing + 1))
+
+    def test_the_conversion_tools_get_their_exact_arguments(self):
+        script = self.bundle_script()
+        cases = ((".svg", "light", "black", []), (".png", "dark", "white", ["-negate"]))
+        for extension, tile, background, negate in cases:
+            data = SVG if extension == ".svg" else rgba_png(96, 80)
+            commands, sources, options = [], [], []
+
+            def run(command, **given):
+                commands.append(command)
+                options.append(given)
+                if command[0] == "rsvg-convert":
+                    sources.append(Path(command[-1]).read_bytes())
+                    Path(command[command.index("-o") + 1]).write_bytes(rgba_png(96, 80))
+                else:
+                    Path(command[-1].removeprefix("PNG32:")).write_bytes(rgba_png(96, 80))
+
+            with self.subTest(extension=extension, tile=tile), \
+                    patch.object(shutil, "which", lambda name: name), patch.object(subprocess, "run", run):
+                self.assertEqual(script["glyph_mask"](extension, data, tile)[0], ".png")
+                work = Path(commands[-1][-1].removeprefix("PNG32:")).parent
+                source, raster, mask = work / f"source{extension}", work / "raster.png", work / "mask.png"
+                expected = []
+                if extension == ".svg":
+                    expected.append(["rsvg-convert", "-w", "512", "-a", "-o", str(raster), str(source)])
+                    self.assertEqual(sources, [data])
+                else:
+                    raster = source
+                expected.append(["magick", str(raster), "-background", background, "-alpha", "remove", "-alpha", "off",
+                                 "-colorspace", "Gray", "-auto-level", *negate, str(mask)])
+                expected.append(["magick", "-size", "96x80", "xc:black", str(mask), "-alpha", "off",
+                                 "-compose", "CopyOpacity", "-composite", f"PNG32:{work / 'glyph.png'}"])
+                self.assertEqual(commands, expected)
+                self.assertEqual(options, [{"check": True, "timeout": 30}] * len(expected))
+
+    def test_a_rejected_conversion_stores_nothing_even_when_forced(self):
+        main = self.bundle_script()["main"]
+        icons = self.root / "web"
+        icons.mkdir()
+        good = rgba_png(128, 128)
+        (icons / "codex.png").write_bytes(good)
+        store = Mock()
+        replaced = {"best_remote": lambda *_: (".svg", SVG), "normalize": lambda *_: ("", b""), "store": store}
+        rejected = "".join(f"{entry_id}: icon rejected, its conversion failed or took too long\n"
+                           for entry_id in ("codex", "grok"))
+        # The script works on BUNDLED_DIR: never let this test reach the icons of the repository.
+        with patch.object(main.__globals__["webicons"], "BUNDLED_DIR", icons), \
+                patch.dict(main.__globals__, replaced):
+            for arguments in (["codex", "grok"], ["--force", "codex", "grok"]):
+                with self.subTest(arguments=arguments), patch.object(sys, "stdout", io.StringIO()) as output:
+                    self.assertEqual(main(arguments), 1)
+                    self.assertEqual(output.getvalue(), rejected)
+                    store.assert_not_called()
+                    self.assertEqual([path.name for path in icons.iterdir()], ["codex.png"])
+                    self.assertEqual((icons / "codex.png").read_bytes(), good)
+
+    def test_a_converted_icon_is_stored(self):
+        main = self.bundle_script()["main"]
+        icons = self.root / "web"
+        good = rgba_png(128, 128)
+        replaced = {"best_remote": lambda *_: (".svg", SVG), "normalize": lambda *_: (".png", good)}
+        # The real store writes the file, in a temporary BUNDLED_DIR.
+        with patch.object(main.__globals__["webicons"], "BUNDLED_DIR", icons), \
+                patch.dict(main.__globals__, replaced), patch.object(sys, "stdout", io.StringIO()) as output:
+            self.assertEqual(main(["codex"]), 0)
+        self.assertEqual([path.name for path in icons.iterdir()], ["codex.png"])
+        self.assertEqual((icons / "codex.png").read_bytes(), good)
+        self.assertEqual(output.getvalue(), "codex: wrote codex.png (128x128)\n")
 
 
 if __name__ == "__main__":
