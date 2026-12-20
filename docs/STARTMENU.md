@@ -574,9 +574,27 @@ antes de ejecutarlo.
   Al confirmar la instalación, intenta guardar el favicon HTTPS del sitio en
   el directorio del lanzador. Si no puede obtenerlo, usa un icono genérico del
   tema. Las aplicaciones de escritorio usan su icono local original.
-  El terminal distingue un nombre no válido, una URL no válida y una URL
-  que ya tiene acceso. Eliminar ofrece los accesos de swayshell con la clave
-  `X-Swayshell-WebApp=true` y pide confirmación.
+  El terminal distingue un nombre no válido, una URL no válida, una URL
+  que ya tiene acceso y una ventana que ya reclama otro acceso. Eliminar ofrece
+  los accesos de swayshell con la clave `X-Swayshell-WebApp=true` y pide
+  confirmación.
+  Cada acceso declara en `StartupWMClass` el nombre que Chromium, Chrome o Brave
+  dan a la ventana, para que la barra muestre su icono. Como ese nombre incluye
+  el perfil, el acceso siempre se abre en el perfil `Default` del navegador
+  (`--profile-directory=Default`). Los accesos creados antes no declaran la
+  clase: para que la tengan, elimínalos y vuelve a crearlos.
+  El nombre sale del servidor y la ruta, así que no se crea un segundo acceso que
+  solo cambie el puerto, la consulta, el fragmento o las mayúsculas respecto a
+  otro. Al crear se consulta además el catálogo de aplicaciones de escritorio, y
+  tampoco se crea si otra aplicación, ajena a swayshell, ya declara esa clase.
+  Como el navegador reescribe algunas direcciones antes de nombrar la
+  ventana, al crear también se rechazan como URL no válida: segmentos `.` o `..`
+  y `%2e` en la ruta; direcciones IPv4 que no estén escritas como cuatro números
+  decimales sin ceros a la izquierda (`127.1`, `0x7f.0.0.1`, `2130706433`,
+  `010.0.0.1`), incluido cualquier servidor cuya última etiqueta sea un número; y,
+  entre corchetes, todo lo que no sea una dirección IPv6, los identificadores de
+  zona y las IPv6 con una IPv4 incrustada (`::ffff:1.2.3.4`). Un acceso antiguo
+  con una de estas formas se puede eliminar.
 - **Flatpak** usa primero el remoto Flathub del usuario y luego el del sistema.
   Si falta Flatpak o el remoto, el terminal flotante ofrece prepararlos para
   tu usuario. Pulsa **Actualizar** en la ventana para ver el catálogo, que muestra el
