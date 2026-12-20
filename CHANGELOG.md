@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Pantalla: restaurar el modo sin confirmar al cerrar el panel (auditoría
+  M4).** El panel recuerda el último modo confirmado de cada pantalla hasta que
+  una escritura de modo acierta a restablecerlo o se confirma un modo, también
+  tras un fallo y en varias pantallas, y lo restaura al cerrarse. Volver a
+  elegir ese modo reintenta la restauración sin pedir confirmación.
+
 - **Correcciones de la auditoría (B2, B3).** `JSON.parse` protegido en `SystemInfoService` y
   `WorkspaceService` (conservan el estado anterior ante una línea dañada) y
   `ConfigurationWriterService` solo pasa variables de entorno definidas.

@@ -1,18 +1,24 @@
 """Módulo display: manifiesto, parsers puros, validación de argumentos y CLI con ejecutor inyectado."""
 
+import fcntl
 from importlib.util import module_from_spec, spec_from_file_location
 from io import StringIO
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE_DIR = ROOT / "shell/modules/display"
+QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell.manifest import validate_manifest
@@ -119,7 +125,6 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("onConfirmed: panel.keepMode()", panel)
         self.assertRegex(panel, r"panel\.revertLeft <= 0\)\s*panel\.revertMode\(\)")
         # Cerrar el panel durante la cuenta atrás también restaura el modo anterior.
-        self.assertRegex(panel, r"Component\.onDestruction:[^}]*pendingMode\.previous\][^}]*startDetached\(\)")
         self.assertIn("startDetached", (ROOT / "shell/core/ScriptProcess.qml").read_text())
         self.assertIn("pendingMode !== null", re.search(r"property bool busy:.*", panel).group(0))
 
@@ -130,6 +135,217 @@ class ManifestTests(unittest.TestCase):
         self.assertRegex(panel, r"Timer \{\s*interval: 3000\s*repeat: true\s*running: !panel\.busy\s*"
                                 r"onTriggered: panel\.refresh\(\)")
         self.assertIn("Component.onCompleted: refresh()", panel)
+
+
+# Sustituye a display_cli.py: registra las escrituras y sigue el guion de cada caso.
+FAKE_CLI = '''
+import fcntl, json, os, signal, sys, time
+from pathlib import Path
+fixture = Path(os.environ["DISPLAY_FIXTURE"])
+args = sys.argv[1:]
+behaviour = "ok"
+with (fixture / "lock").open("w") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    state = json.loads((fixture / "state.json").read_text())
+    if args != ["status"]:
+        with (fixture / "writes.log").open("a") as log:
+            log.write(json.dumps(args) + "\\n")
+        if state["plan"]:
+            behaviour = state["plan"].pop(0)
+        if behaviour == "ok" and args[0] == "mode":
+            for output in state["outputs"]:
+                if output["name"] == args[1]:
+                    output["mode"] = args[2]
+        (fixture / "state.json").write_text(json.dumps(state))
+if args == ["status"]:
+    print(json.dumps({"ok": True, "keyboard": None, "outputs": state["outputs"]}))
+elif behaviour == "hang":
+    time.sleep(5)
+elif behaviour == "kill":
+    os.kill(os.getpid(), signal.SIGKILL)
+elif behaviour == "fail":
+    print(json.dumps({"ok": False, "error": "display.error_timeout"}))
+    sys.exit(1)
+else:
+    print(json.dumps({"ok": True}))
+'''
+
+# Ejecuta los pasos del caso sobre el panel real y lo destruye con «close».
+DRIVER = '''
+import QtQuick
+import Quickshell
+import "modules/display" as Display
+
+ShellRoot {
+    id: driver
+    property var steps: JSON.parse(Quickshell.env("DISPLAY_STEPS"))
+
+    function writes(): int {
+        const request = new XMLHttpRequest();
+        request.open("GET", "file://" + Quickshell.env("DISPLAY_FIXTURE") + "/writes.log", false);
+        request.send();
+        return request.responseText.split("\\n").length - 1;
+    }
+
+    Loader {
+        id: loader
+        sourceComponent: Component {
+            Display.Panel {
+                settings: ({})
+                services: ({})
+                screen: null
+                width: 400
+                height: 600
+            }
+        }
+    }
+
+    Timer {
+        interval: 40
+        repeat: true
+        running: true
+        property int grace: 0
+        onTriggered: {
+            if (driver.steps.length === 0) {
+                if (++grace > 25) {
+                    console.info("DISPLAY_DONE");
+                    Qt.quit();
+                }
+                return;
+            }
+            const [verb, value] = driver.steps[0].split(":");
+            const panel = loader.item;
+            if (verb === "idle" && (panel.busy || panel.outputs.length === 0)) return;
+            if (verb === "confirm" && !panel.confirmingMode) return;
+            if (verb === "writes" && driver.writes() < Number(value)) return;
+            if (verb === "change") panel.changeMode(panel.outputs[Number(value)]);
+            else if (verb === "retry") {
+                // Se mira en el mismo turno: una escritura rápida no puede ocultar la pregunta.
+                panel.changeMode(panel.outputs[Number(value)]);
+                if (panel.pendingMode !== null) console.info("DISPLAY_PROMPTED");
+            }
+            else if (verb === "keep") panel.keepMode();
+            else if (verb === "revert") panel.revertMode();
+            else if (verb === "scale") panel.apply(["scale", panel.outputs[0].name, "2"]);
+            else if (verb === "close") loader.active = false;
+            driver.steps.shift();
+        }
+    }
+}
+'''
+
+
+@unittest.skipUnless(QS, "quickshell requerido para probar el comportamiento del panel")
+class PanelRestoreTests(unittest.TestCase):
+    A = ["mode", "eDP-1", "a2"]
+    A_AGAIN = ["mode", "eDP-1", "a3"]
+    BACK_A = ["mode", "eDP-1", "a1"]
+    B = ["mode", "HDMI-A-1", "b2"]
+    BACK_B = ["mode", "HDMI-A-1", "b1"]
+    SCALE = ["scale", "eDP-1", "2"]
+    CHANGE = ["idle", "change:0", "confirm"]
+    FAILED_REVERT = CHANGE + ["revert", "idle"]
+    CHANGE_B = ["change:1", "confirm"]
+
+    def run_panel(self, plan, steps, count):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shell = root / "shell"
+            module = shell / "modules" / "display"
+            module.mkdir(parents=True)
+            for name in ("core", "ui"):
+                (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            (root / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+            (module / "Panel.qml").symlink_to(MODULE_DIR / "Panel.qml")
+            (module / "display_cli.py").write_text(FAKE_CLI, encoding="utf-8")
+            (shell / "shell.qml").write_text(DRIVER, encoding="utf-8")
+            outputs = [{"name": name, "make": "", "model": "", "scale": 1, "mode": modes[0], "modes": modes}
+                       for name, modes in (("eDP-1", ["a1", "a2", "a3"]), ("HDMI-A-1", ["b1", "b2"]))]
+            (root / "state.json").write_text(json.dumps({"plan": plan, "outputs": outputs}), encoding="utf-8")
+            log = root / "writes.log"
+            log.touch()
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "XDG_RUNTIME_DIR": str(root), "XDG_CONFIG_HOME": str(root), "XDG_CACHE_HOME": str(root),
+                   "DISPLAY_FIXTURE": str(root), "DISPLAY_STEPS": json.dumps(steps),
+                   "QML_XHR_ALLOW_FILE_READ": "1"}
+            env.pop("WAYLAND_DISPLAY", None)
+            try:
+                result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+                    [QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env,
+                    capture_output=True, text=True, timeout=20,
+                )
+            except subprocess.TimeoutExpired as error:
+                self.fail(log.read_text() + (error.stdout or b"").decode(errors="replace")[-2500:])
+            output = result.stdout + result.stderr
+            self.assertIn("DISPLAY_DONE", output)
+            # La restauración se lanza separada: puede acabar después que el shell.
+            deadline = time.monotonic() + 5
+            while len(log.read_text().splitlines()) < count and time.monotonic() < deadline:
+                time.sleep(0.05)
+            # Espera a que el último sustituto suelte el directorio antes de borrarlo.
+            with (root / "lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            return [json.loads(line) for line in log.read_text().splitlines()], output
+
+    def test_closing_restores_only_unconfirmed_modes(self):
+        # nombre: (guion del CLI, pasos antes de cerrar, escrituras, restauraciones al cerrar)
+        cases = {
+            "first change in progress": (["hang"], ["idle", "change:0", "writes:1"], [self.A], [self.BACK_A]),
+            "countdown": ([], self.CHANGE, [self.A], [self.BACK_A]),
+            "kept": ([], self.CHANGE + ["keep"], [self.A], []),
+            "mid revert": (["ok", "hang"], self.CHANGE + ["revert", "writes:2"],
+                           [self.A, self.BACK_A], [self.BACK_A]),
+            "revert succeeded": ([], self.FAILED_REVERT, [self.A, self.BACK_A], []),
+            "revert failed": (["ok", "fail"], self.FAILED_REVERT, [self.A, self.BACK_A], [self.BACK_A]),
+            "revert killed": (["ok", "kill"], self.FAILED_REVERT, [self.A, self.BACK_A], [self.BACK_A]),
+            "change failed": (["fail"], ["idle", "change:0", "idle"], [self.A], [self.BACK_A]),
+            "change killed": (["kill"], ["idle", "change:0", "idle"], [self.A], [self.BACK_A]),
+            "scale after failed revert": (
+                ["ok", "fail"], self.FAILED_REVERT + ["scale", "idle"],
+                [self.A, self.BACK_A, self.SCALE], [self.BACK_A]),
+            "failed revert twice": (
+                ["ok", "fail", "ok", "fail"], self.FAILED_REVERT + ["change:0", "confirm", "revert", "idle"],
+                [self.A, self.BACK_A, self.A_AGAIN, self.BACK_A], [self.BACK_A]),
+            "new mode kept after failed revert": (
+                ["ok", "fail"], self.FAILED_REVERT + ["change:0", "confirm", "keep"],
+                [self.A, self.BACK_A, self.A_AGAIN], []),
+            "other output kept": (
+                ["ok", "fail"], self.FAILED_REVERT + self.CHANGE_B + ["keep"],
+                [self.A, self.BACK_A, self.B], [self.BACK_A]),
+            "other output reverted": (
+                ["ok", "fail"], self.FAILED_REVERT + self.CHANGE_B + ["revert", "idle"],
+                [self.A, self.BACK_A, self.B, self.BACK_B], [self.BACK_A]),
+            "other output in countdown": (
+                ["ok", "fail"], self.FAILED_REVERT + self.CHANGE_B,
+                [self.A, self.BACK_A, self.B], [self.BACK_A, self.BACK_B]),
+            "back to the first output": (
+                ["ok", "fail"],
+                self.FAILED_REVERT + self.CHANGE_B + ["keep", "idle", "change:0", "confirm", "revert", "idle"],
+                [self.A, self.BACK_A, self.B, self.A_AGAIN, self.BACK_A], []),
+        }
+        for name, (plan, steps, writes, restored) in cases.items():
+            with self.subTest(case=name):
+                self.check_writes(plan, steps, writes, restored)
+
+    def check_writes(self, plan, steps, writes, restored):
+        got, output = self.run_panel(plan, steps + ["close"], len(writes) + len(restored))
+        self.assertEqual(got[:len(writes)], writes, got)
+        # Las restauraciones van separadas y su orden no está garantizado.
+        self.assertEqual(sorted(got[len(writes):]), sorted(restored), got)
+        return output
+
+    def test_returning_to_the_confirmed_mode_retries_without_asking(self):
+        # HDMI-A-1 solo tiene dos modos: tras fallar la reversión, el siguiente es el confirmado.
+        steps = ["idle", *self.CHANGE_B, "revert", "idle", "retry:1", "idle"]
+        writes = [self.B, self.BACK_B, self.BACK_B]
+        cases = {
+            "retry failed": (["ok", "fail", "fail"], [self.BACK_B]),
+            "retry succeeded": (["ok", "fail"], []),
+        }
+        for name, (plan, restored) in cases.items():
+            with self.subTest(case=name):
+                output = self.check_writes(plan, steps, writes, restored)
+                self.assertNotIn("DISPLAY_PROMPTED", output)
 
 
 class ParserTests(unittest.TestCase):

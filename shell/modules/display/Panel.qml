@@ -21,6 +21,9 @@ Item {
     property bool recheck: false
     // Cambio de modo a la espera de confirmación: {name, mode, previous}.
     property var pendingMode: null
+    // Pantalla -> último modo confirmado, mientras pueda no ser el aplicado. Se borra al
+    // conservar un modo o cuando una escritura acierta a restablecerlo.
+    property var confirmedModes: ({})
     readonly property int revertSeconds: 15
     property int revertLeft: 0
     readonly property bool confirmingMode: pendingMode !== null && revertCountdown.running
@@ -52,12 +55,19 @@ Item {
         const mode = nextMode(output);
         if (busy || mode === "" || output.mode === "" || mode === output.mode)
             return;
-        pendingMode = {name: output.name, mode: mode, previous: output.mode};
+        // Volver al modo confirmado reintenta la restauración: no hay nada que confirmar.
+        if (mode !== confirmedModes[output.name]) {
+            if (confirmedModes[output.name] === undefined)
+                confirmedModes[output.name] = output.mode;
+            pendingMode = {name: output.name, mode: mode, previous: confirmedModes[output.name]};
+        }
         apply(["mode", output.name, mode]);
     }
 
     function keepMode(): void {
         revertCountdown.stop();
+        if (pendingMode !== null)
+            delete confirmedModes[pendingMode.name];
         pendingMode = null;
     }
 
@@ -82,12 +92,13 @@ Item {
     }
 
     Component.onCompleted: refresh()
-    // Si el panel se cierra durante la cuenta atrás, el modo anterior se restaura igualmente.
+    // Al cerrar el panel se restaura todo modo sin confirmar (cuenta atrás, restauración en
+    // curso o fallida): el escritor muere con el panel, así que se lanza por separado.
     Component.onDestruction: {
-        if (pendingMode === null)
-            return;
-        reverter.arguments = ["mode", pendingMode.name, pendingMode.previous];
-        reverter.startDetached();
+        for (const [name, mode] of Object.entries(confirmedModes)) {
+            reverter.arguments = ["mode", name, mode];
+            reverter.startDetached();
+        }
     }
 
     // Detecta pantallas conectadas o retiradas mientras el panel está abierto.
@@ -146,11 +157,16 @@ Item {
             } catch (failure) {
                 panel.writeError = panel.errorKey("");
             }
+            // Reversión o reintento logrado: la pantalla ya está en su modo confirmado.
+            const [command, name, value] = writer.arguments;
+            if (ok && command === "mode" && value === panel.confirmedModes[name])
+                delete panel.confirmedModes[name];
             if (panel.pendingMode !== null && !revertCountdown.running) {
                 if (ok) {
                     panel.revertLeft = panel.revertSeconds;
                     revertCountdown.start();
                 } else {
+                    // Sway pudo aplicar el modo antes del fallo: su entrada sigue pendiente.
                     panel.pendingMode = null;
                 }
             }
