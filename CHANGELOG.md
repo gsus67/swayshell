@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Sin sondeo de fondos al arrancar con pantalla de bloqueo propia (auditoría M2a, #164).**
+  `WallpaperService` ya no lanza `wallpapers.py probe` (que podía invocar `quickshell ipc`)
+  cuando `PowerService` usa la pantalla de bloqueo nativa, porque ese resultado se
+  ignoraba. La propiedad `probeLock` gobierna el sondeo; sin pantalla de bloqueo propia
+  el comportamiento no cambia.
+
 - **Capturas: carpeta de imágenes del usuario y fallos de grim (auditoría B6).** Las
   capturas se guardan en `Screenshots` dentro de `XDG_PICTURES_DIR` (leído como texto
   de `user-dirs.dirs`, sin ejecutarlo; solo `$HOME/...` o rutas dentro de `$HOME` sin

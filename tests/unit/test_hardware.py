@@ -473,6 +473,7 @@ ShellRoot {
             (mock / "WallpaperService.qml").write_text('''import QtQuick
 QtObject {
     property string lockReason: ""
+    property bool probeLock: true
     readonly property bool running: false
     signal finished(string action, string message)
     function run(action, args) {

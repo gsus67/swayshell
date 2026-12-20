@@ -14,6 +14,7 @@ Scope {
         desktop: catalogEntry(configuredCurrent.desktop),
         lock: catalogEntry(configuredCurrent.lock)
     })
+    property bool probeLock: true
     property string lockReason: "settings.working"
     property string messageKey: ""
     signal finished(string action, string message)
@@ -52,7 +53,7 @@ Scope {
     Process {
         id: probe
         command: ["/usr/bin/python3", "-B", service.helper, "probe"]
-        running: true
+        running: service.probeLock
         stdout: StdioCollector { id: probeOutput }
         onExited: (code, status) => {
             service.lockReason = service.result(probeOutput.text, code, status).reason ?? "wallpaper.lock_failed";
