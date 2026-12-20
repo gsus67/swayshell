@@ -2947,7 +2947,7 @@ def execute(action, value):
             if action == "remove-game":
                 return execute_gaming_removal(value) if value in GAMING_REMOVABLE else 2
             if action == "install-component":
-                if value not in COMPONENTS:
+                if value not in COMPONENTS or (value == "yay" and not is_arch()):
                     return 2
                 if value == "windows-vm" and component_available(value):
                     print(t("startmenu.windows_vm_installed"))
