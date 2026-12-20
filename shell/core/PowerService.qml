@@ -68,6 +68,7 @@ Item {
     Timer { id: expiry; interval: 5000; onTriggered: service.cancel() }
     Core.WallpaperService {
         id: background
+        probeLock: !service.lockScreen
         onFinished: (action, message) => {
             if (action === "lock")
                 service.messageKey = message;
