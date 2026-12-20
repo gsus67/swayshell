@@ -837,10 +837,19 @@ Si NetworkManager tarda más de 18 segundos en importar, el panel informa del
 fallo aunque el perfil puede haber quedado añadido, con la autoconexión
 activada: si aparece en la lista, apaga su interruptor (si ya está apagado,
 enciéndelo y apágalo) para guardar que quede desconectado.
-Para importar uno, pulsa **Importar .conf**, introduce su ruta absoluta y
-confirma con el mismo botón. Usa un archivo regular de menos de 64 KiB,
-sin enlaces simbólicos, con un nombre de interfaz válido como `wg0.conf`.
-swayshell entrega el archivo a NetworkManager, que gestiona las claves.
+
+Para importar uno, pulsa **Importar .conf**, introduce su ruta absoluta o
+usa **Elegir archivo…** para buscarlo en el selector del sistema, que solo
+rellena la ruta, y confirma con **Importar .conf**. Usa un archivo regular
+de menos de 64 KiB, sin enlaces simbólicos, con un nombre de interfaz
+válido como `wg0.conf`. swayshell entrega el archivo a NetworkManager, que
+gestiona las claves.
+
+**Eliminar** borra un perfil desconectado de NetworkManager tras confirmarlo;
+no se puede deshacer. Desconecta el túnel antes: los perfiles activos o con
+nombre duplicado no muestran el botón. La confirmación se descarta si el
+estado de los túneles se actualiza mientras está abierta. Si NetworkManager
+tarda o informa de un fallo pero el perfil ya no existe, se da por eliminado.
 
 Si faltan dependencias, **Instalar soporte WireGuard** abre una terminal
 flotante en las distribuciones compatibles. La terminal muestra el
