@@ -3,7 +3,9 @@
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from html.parser import HTMLParser
+from itertools import chain
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -12,6 +14,7 @@ import struct
 import subprocess
 import tempfile
 from urllib.parse import urljoin, urlsplit, urlunsplit
+from xml.parsers import expat
 
 from icon_colors import MAX_EDGE, PNG_SIGNATURE, classify_icon
 
@@ -25,15 +28,87 @@ BUNDLED_EXTENSIONS = (".svg", ".png")
 BUNDLED_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 MIN_RASTER_EDGE = 64
 ICON_TONES = ("color", "dark", "light")
-SVG_PROLOG = re.compile(r"(?:\s+|<\?xml\b.*?\?>|<!--.*?-->)", re.IGNORECASE | re.DOTALL)
-SVG_START = re.compile(r"<svg(?:\s|>|/)")
-SVG_FORBIDDEN = re.compile(
-    r"<!\s*(?:doctype|entity)\b"
-    r"|<\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject)\b"
-    r"|(?<![a-z0-9_.-])(?:xlink:)?href\s*=\s*(?:['\"]\s*)?(?:https?:|file:|//|javascript:)"
-    r"|url\s*\(\s*['\"]?\s*(?:https?:|file:|//)",
-    re.IGNORECASE,
-)
+# SVG allowlist: whatever is not listed here is refused. Nothing in it can repeat or filter other
+# content, so the drawing cost stays within the limits below.
+SVG_GRADIENTS = frozenset(("linearGradient", "radialGradient"))
+SVG_ELEMENTS = SVG_GRADIENTS | frozenset((
+    "svg", "g", "defs", "stop", "clipPath", "title", "desc",
+    "path", "rect", "circle", "ellipse", "line", "polyline", "polygon",
+))
+SVG_LENGTHS = frozenset((
+    "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "fx", "fy", "x1", "y1", "x2", "y2",
+    "offset", "opacity", "fill-opacity", "stroke-opacity", "stop-opacity", "stroke-width",
+    "stroke-miterlimit",
+))
+SVG_COLORS = frozenset(("fill", "stroke", "color", "stop-color"))
+SVG_KEYWORDS = frozenset((
+    "fill-rule", "clip-rule", "stroke-linecap", "stroke-linejoin", "gradientUnits",
+    "spreadMethod", "clipPathUnits", "preserveAspectRatio",
+))
+# Properties a style attribute may set, always without url().
+SVG_STYLE_PROPERTIES = SVG_COLORS | frozenset((
+    "opacity", "fill-opacity", "stroke-opacity", "stop-opacity", "fill-rule", "clip-rule",
+    "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray",
+))
+SVG_NAMESPACES = {
+    "xmlns": "http://www.w3.org/2000/svg",
+    "xmlns:svg": "http://www.w3.org/2000/svg",
+    "xmlns:xlink": "http://www.w3.org/1999/xlink",
+}
+# Allowed transform functions and how many arguments each one takes.
+SVG_TRANSFORMS = {"matrix": (6,), "translate": (1, 2), "scale": (1, 2), "rotate": (1, 3)}
+# Digits after a point, and an exponent of two digits at most: a reader may drop a value such as "1."
+# or "0e999", and then paint with the one it inherits.
+SVG_NUMBER = re.compile(r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d{1,2}(?!\d))?", re.ASCII)
+SVG_LENGTH = re.compile(rf"({SVG_NUMBER.pattern})(px|pt|pc|mm|cm|in|%)?", re.ASCII)
+SVG_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}|[a-zA-Z]+|(?:rgb|hsl)a?\([0-9.,%\s]+\)", re.ASCII)
+SVG_KEYWORD = re.compile(r"[a-zA-Z-]+")
+SVG_ID = re.compile(r"[\w.:-]+")
+SVG_HREF = re.compile(r"#([\w.:-]+)")
+SVG_URL = re.compile(r"url\(#([\w.:-]+)\)")
+SVG_VERSION = re.compile(r"[0-9.]+")
+# A side of a document that has no viewBox: no percentages and no physical units.
+SVG_PIXELS = re.compile(rf"{SVG_NUMBER.pattern}(?:px)?", re.ASCII)
+# Only alignments that keep the whole view inside the icon: no "slice" and no "none".
+SVG_ASPECT = re.compile(r"x(?:Min|Mid|Max)Y(?:Min|Mid|Max)(?: meet)?")
+# The only spaces of XML and CSS. Python also strips others, which a reader may not take as such.
+SVG_SPACES = " \t\r\n"
+SVG_SEPARATORS = frozenset(SVG_SPACES + ",")
+SVG_TRANSFORM = re.compile(rf"(matrix|translate|scale|rotate)[{SVG_SPACES}]*\(([^()]*)\)", re.ASCII)
+# Functions apart by spaces and one comma at most, with no comma before the first or after the last.
+SVG_TRANSFORM_LIST = re.compile(
+    rf"[{SVG_SPACES}]*(?:{SVG_TRANSFORM.pattern}"
+    rf"(?:[{SVG_SPACES}]*(?:,[{SVG_SPACES}]*)?{SVG_TRANSFORM.pattern})*[{SVG_SPACES}]*)?", re.ASCII)
+# Numbers apart by spaces or by one comma. At a comma that leads or repeats, a reader may drop
+# the whole list, and so paint without the transform that was measured.
+SVG_NUMBER_LIST = re.compile(
+    rf"[{SVG_SPACES}]*{SVG_NUMBER.pattern}"
+    rf"(?:(?:[{SVG_SPACES}]*,[{SVG_SPACES}]*|[{SVG_SPACES}]+){SVG_NUMBER.pattern})*[{SVG_SPACES}]*", re.ASCII)
+# A reader may cut a long number in two and read other values. No run of digits reaches its cut.
+SVG_LONG_NUMBER = re.compile(r"[0-9]{33}")
+SVG_PATH_COMMANDS = frozenset("MmZzLlHhVvCcSsQqTtAa")
+SVG_MAX_ELEMENTS = 1000
+SVG_MAX_DEPTH = 32
+SVG_MAX_STOPS = 128
+SVG_MAX_PATH_NUMBERS = 8_000  # in all d and points attributes together
+SVG_MAX_PATH_COMMANDS = 8_000  # likewise: a command without numbers costs some readers too
+SVG_MAX_CLIP_USES = 64
+SVG_MAX_CLIP_DEPTH = 4  # elements with a clip-path, one inside another
+SVG_MAX_CLIP_WORK = 8_000  # elements, numbers and commands of a clipPath, added up over all its uses
+# A number of d or points, in larger sides of the view. The flags of an arc may be written against the
+# coordinate that follows ("1112" for 1, 1 and 12) and are then measured as one number: keep room for it.
+SVG_MAX_REACH = 128
+SVG_MAX_VALUE = 100_000  # any number of the geometry
+SVG_MAX_STROKE_SHARE = 0.25  # of the larger side of the view, with every transform applied
+SVG_MAX_MITER = 10
+SVG_MAX_VIEW = 4096  # sides of the viewBox and of the document
+SVG_MAX_SCALE = 64  # of all the nested transforms together
+# Pixels in one unit, so that a unit cannot get past a limit. A percentage counts against the
+# largest viewport, except in a stroke width: there a point is worth a hundredth of the view of
+# the document, and never less than a unit, since some readers paint 25% as 25 units.
+SVG_UNITS = {None: 1, "px": 1, "pt": 4 / 3, "pc": 16, "mm": 96 / 25.4, "cm": 96 / 2.54, "in": 96,
+             "%": SVG_MAX_VIEW / 100}
+XML_ENCODINGS = ("utf-8", "us-ascii", "iso-8859-1")
 
 
 APPLE_ICON_RELS = ("apple-touch-icon", "apple-touch-icon-precomposed")
@@ -79,53 +154,232 @@ def download(curl, url, limit):
     return response.stdout if response.returncode == 0 and len(response.stdout) <= limit else b""
 
 
-class SvgValidator(HTMLParser):
+def _require(condition):
+    if not condition:
+        raise ValueError("SVG outside the allowlist")
+
+
+def _svg_numbers(value):
+    _require(SVG_NUMBER_LIST.fullmatch(value))
+    numbers = [float(number) for number in SVG_NUMBER.findall(value)]
+    _require(all(abs(number) <= SVG_MAX_VALUE for number in numbers))
+    return numbers
+
+
+def _path_size(value, reach):
+    """How many numbers and how many commands a d or points attribute holds, none past reach."""
+    numbers = SVG_NUMBER.findall(value)
+    rest = SVG_NUMBER.sub("", value)
+    _require(set(rest) <= SVG_SEPARATORS | SVG_PATH_COMMANDS)
+    _require(all(abs(float(number)) <= reach for number in numbers))
+    return len(numbers), sum(character in SVG_PATH_COMMANDS for character in rest)
+
+
+def _transform_scale(value):
+    """The most a list of transforms can enlarge a length."""
+    _require(SVG_TRANSFORM_LIST.fullmatch(value))
+    scale = 1.0
+    for name, arguments in SVG_TRANSFORM.findall(value):
+        numbers = _svg_numbers(arguments)
+        _require(len(numbers) in SVG_TRANSFORMS[name])
+        if name == "scale":
+            scale *= max(map(abs, numbers))
+        elif name == "matrix":
+            a, b, c, d = numbers[:4]
+            squares = a * a + b * b + c * c + d * d
+            spread = math.sqrt(max(squares * squares - 4 * (a * d - b * c) ** 2, 0))
+            scale *= math.sqrt((squares + spread) / 2)
+    return scale
+
+
+def _length(value, percent=SVG_UNITS["%"]):
+    """A length in pixels, a percentage being worth that many for each point."""
+    match = SVG_LENGTH.fullmatch(value)
+    _require(match)
+    return float(match[1]) * (percent if match[2] == "%" else SVG_UNITS[match[2]])
+
+
+def _valid_property(name, value):
+    if name == "stroke-miterlimit":
+        # A long miter makes each corner of an outline cover far more than the stroke does.
+        return 0 <= _length(value) <= SVG_MAX_MITER
+    if name == "stroke-width":
+        # A negative width is an error: a reader may drop it and paint with the inherited one.
+        return 0 <= _length(value) <= SVG_MAX_VALUE
+    if name in SVG_LENGTHS:
+        return abs(_length(value)) <= SVG_MAX_VALUE
+    if name in SVG_COLORS:
+        return bool(SVG_COLOR.fullmatch(value))
+    if name == "preserveAspectRatio":
+        # The others enlarge the view past what the stroke limit is measured against.
+        return bool(SVG_ASPECT.fullmatch(value))
+    if name in SVG_KEYWORDS:
+        return bool(SVG_KEYWORD.fullmatch(value))
+    if name == "version":
+        return bool(SVG_VERSION.fullmatch(value))
+    # Dashes multiply the outlines to draw: only their absence is accepted.
+    return name in ("stroke-dasharray", "clip-path") and value == "none"
+
+
+def _style_declarations(value):
+    """The (name, colon, value) of each declaration of a style attribute."""
+    declarations = value.split(";")
+    # Only what follows the last ";" may be empty, and a value keeps its trailing spaces so that it
+    # is refused: a reader may drop such declarations and paint with the inherited value.
+    if not declarations[-1].strip(SVG_SPACES):
+        declarations.pop()
+    for declaration in declarations:
+        name, colon, text = declaration.partition(":")
+        yield name.strip(SVG_SPACES), colon, text.lstrip(SVG_SPACES)
+
+
+def _valid_style(value):
+    return all(colon and name in SVG_STYLE_PROPERTIES and _valid_property(name, text)
+               for name, colon, text in _style_declarations(value))
+
+
+def _document_view(attrs):
+    """Check the size of the document and return the larger side of its view."""
+    lengths = [_length(attrs[name]) for name in ("width", "height") if name in attrs]
+    _require(all(1 <= length <= SVG_MAX_VIEW for length in lengths))
+    if "viewBox" not in attrs:
+        # Width and height are then the view, and a reader may take 100% or 8pc as far fewer
+        # units than the pixels they stand for, which would widen every stroke.
+        _require(all(SVG_PIXELS.fullmatch(attrs.get(name, "")) for name in ("width", "height")))
+        return max(lengths)
+    # A reader may split it only at spaces and commas, and ignore one such as "0-0 8 8".
+    box = _svg_numbers(attrs["viewBox"])
+    _require(len(box) == 4 and all(1 <= side <= SVG_MAX_VIEW for side in box[2:]))
+    return max(box[2:])
+
+
+class SvgValidator:
+    """Check the document as an XML reader sees it and raise ValueError at the first excess."""
+
     def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.first_tag = ""
-        self.safe = True
+        # accumulated scale, clipPath ids around, clip-path depth, stroke width, stroke painted
+        self.stack = [(1.0, None, 0, 1.0, False)]
+        self.view = 0
+        self.elements = self.stops = self.numbers = self.commands = 0
+        self.ids = {}
+        self.paints, self.clips, self.links, self.linked = [], [], [], set()
+        self.work = {}  # what drawing each clipPath costs
 
-    def handle_starttag(self, tag, attrs):
-        local_tag = tag.rsplit(":", 1)[-1].lower()
-        if not self.first_tag:
-            self.first_tag = local_tag
-        if local_tag in {"script", "foreignobject"}:
-            self.safe = False
-        for name, value in attrs:
-            local = name.rsplit(":", 1)[-1].lower()
-            if local.startswith("on"):
-                self.safe = False
-            if local == "href":
-                target = (value or "").strip().lower()
-                if target.startswith(("http:", "https:", "file:", "//", "javascript:")):
-                    self.safe = False
+    def parse(self, text):
+        parser = expat.ParserCreate()
+        parser.XmlDeclHandler = self.declaration
+        # A DOCTYPE stops the parser before it can declare any entity.
+        parser.StartDoctypeDeclHandler = parser.ProcessingInstructionHandler = self.refuse
+        parser.StartElementHandler = self.start
+        parser.EndElementHandler = self.end
+        parser.Parse(text, True)
+        _require(len(self.clips) <= SVG_MAX_CLIP_USES)
+        _require(all(self.ids.get(ref) == "clipPath" for ref in self.clips))
+        _require(sum(self.work.get(ref, 0) for ref in self.clips) <= SVG_MAX_CLIP_WORK)
+        _require(all(self.ids.get(ref) in SVG_GRADIENTS for ref in chain(self.paints, self.links)))
+        # A gradient takes its stops from one that borrows from no other: no chains, no cycles.
+        _require(self.linked.isdisjoint(self.links))
 
-    def handle_decl(self, decl):
-        self.safe = False
+    def declaration(self, _version, encoding, _standalone):
+        # Another reader could decode the same bytes differently (UTF-7, for instance).
+        _require(not encoding or encoding.lower() in XML_ENCODINGS)
 
-    def unknown_decl(self, data):
-        if not data.startswith("CDATA["):
-            self.safe = False
+    def refuse(self, *_args):
+        _require(False)
+
+    def start(self, tag, attrs):
+        scale, clips, depth, width, painted = self.stack[-1]
+        root = len(self.stack) == 1
+        self.elements += 1
+        self.stops += tag == "stop"
+        _require(tag in SVG_ELEMENTS and (tag == "svg") == root)
+        _require(len(self.stack) <= SVG_MAX_DEPTH and self.elements <= SVG_MAX_ELEMENTS)
+        _require(self.stops <= SVG_MAX_STOPS)
+        if tag == "clipPath":
+            clips = (*(clips or ()), attrs.get("id"))
+        depth += attrs.get("clip-path", "none") != "none"
+        _require(depth <= SVG_MAX_CLIP_DEPTH)
+        self.cost(clips, 1)
+        if root:
+            self.view = _document_view(attrs)
+        for name, value in attrs.items():
+            _require(not SVG_LONG_NUMBER.search(value))
+            if name == "transform":
+                # A reader may not apply it to the root, and then a wide stroke is painted without it.
+                _require(not root)
+                scale *= _transform_scale(value)
+                _require(scale <= SVG_MAX_SCALE)
+            else:
+                self.attribute(tag, name, value, clips)
+        if "id" in attrs and ("href" in attrs or "xlink:href" in attrs):
+            self.linked.add(attrs["id"])
+        width, painted = self.stroke(attrs, width, painted)
+        # Outlining and filling a wide stroke costs far more than the path it follows.
+        _require(not painted or width * scale <= self.view * SVG_MAX_STROKE_SHARE)
+        self.stack.append((scale, clips, depth, width, painted))
+
+    def stroke(self, attrs, width, painted):
+        """The stroke width of an element and whether it paints one, from what it inherits."""
+        declared = list(attrs.items())
+        declared += [(name, text) for name, _colon, text in _style_declarations(attrs.get("style", ""))]
+        # Readers may differ on which declaration wins: take the most expensive one.
+        paints = [value for name, value in declared if name == "stroke"]
+        if paints:
+            painted = any(painted if value == "inherit" else value != "none" for value in paints)
+        widths = [_length(value, max(self.view / 100, 1)) for name, value in declared if name == "stroke-width"]
+        return max(widths, default=width), painted
+
+    def cost(self, clips, amount):
+        for clip in clips or ():
+            self.work[clip] = self.work.get(clip, 0) + amount
+
+    def attribute(self, tag, name, value, clips):
+        if name == "id":
+            _require(SVG_ID.fullmatch(value) and value not in self.ids)
+            self.ids[value] = tag
+        elif name in ("href", "xlink:href"):
+            link = SVG_HREF.fullmatch(value)
+            _require(link and tag in SVG_GRADIENTS)
+            self.links.append(link[1])
+        elif name == "clip-path" and value != "none":
+            url = SVG_URL.fullmatch(value)
+            # Never inside a clipPath, so clipping cannot recurse.
+            _require(url and clips is None)
+            self.clips.append(url[1])
+        elif name in ("fill", "stroke") and (url := SVG_URL.fullmatch(value)):
+            self.paints.append(url[1])
+        elif name in ("d", "points"):
+            numbers, commands = _path_size(value, min(self.view * SVG_MAX_REACH, SVG_MAX_VALUE))
+            self.cost(clips, numbers + commands)
+            self.numbers += numbers
+            self.commands += commands
+            _require(self.numbers <= SVG_MAX_PATH_NUMBERS and self.commands <= SVG_MAX_PATH_COMMANDS)
+        elif name == "style":
+            _require(_valid_style(value))
+        elif name == "gradientTransform":
+            _transform_scale(value)
+        elif name in SVG_NAMESPACES:
+            _require(value == SVG_NAMESPACES[name])
+        elif name == "viewBox":
+            _require(tag == "svg")
+        else:
+            _require(_valid_property(name, value))
+
+    def end(self, _tag):
+        self.stack.pop()
 
 
 def _valid_svg(data):
     if not 0 < len(data) <= ICON_MAX_BYTES or b"\x00" in data:
         return False
     try:
-        text = data.decode("utf-8").lstrip("\ufeff")
-    except UnicodeDecodeError:
+        SvgValidator().parse(data.decode("utf-8-sig"))
+        # Readers get these bytes as they are and with namespaces: they refuse an undeclared prefix or
+        # anything before the XML declaration. Only after the validation, which refuses any DOCTYPE.
+        expat.ParserCreate(namespace_separator=" ").Parse(data, True)
+    except (expat.ExpatError, ValueError):
         return False
-    if SVG_FORBIDDEN.search(text):
-        return False
-    pos = 0
-    while match := SVG_PROLOG.match(text, pos):
-        pos = match.end()
-    if not SVG_START.match(text, pos):
-        return False
-    validator = SvgValidator()
-    validator.feed(text)
-    validator.close()
-    return validator.safe and validator.first_tag == "svg"
+    return True
 
 
 def _detect_icon(data):
@@ -222,8 +476,11 @@ def _discover_icons(curl, url, valid_url, *, page_only=False):
     if _direct_icon_url(parsed):
         return (_get_image(curl, page) if valid_url(page) else None), {}
     links = IconLinks()
-    links.feed(download(curl, page, HTML_MAX_BYTES).decode("utf-8", errors="replace"))
-    links.close()
+    try:
+        links.feed(download(curl, page, HTML_MAX_BYTES).decode("utf-8", errors="replace"))
+        links.close()
+    except (ValueError, AssertionError):
+        pass  # A malformed page (huge character reference) keeps the links read and the fallback.
     manifest_icon = None
     if links.manifest and (manifest := _same_origin_url(page, links.manifest, valid_url)):
         for target in _manifest_targets(curl, manifest, valid_url):
@@ -241,7 +498,10 @@ def _discover_icons(curl, url, valid_url, *, page_only=False):
 
 
 def favicon(curl, url, valid_url, *, page_only=False):
-    image, _ = _discover_icons(curl, url, valid_url, page_only=page_only)
+    try:
+        image, _ = _discover_icons(curl, url, valid_url, page_only=page_only)
+    except (OSError, ValueError, RuntimeError):
+        return "", b""
     return image[:2] if image else ("", b"")
 
 
@@ -251,6 +511,23 @@ def raster_size(data):
     return None
 
 
+def _read_regular(path):
+    """Up to one byte over the icon limit of a regular file, never through a link, or b""."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            # Checked before fdopen, which fails on a directory and leaves the descriptor open.
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return b""
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                data = stream.read(ICON_MAX_BYTES + 1)
+                return data if len(data) <= ICON_MAX_BYTES else b""
+        finally:
+            os.close(fd)
+    except OSError:
+        return b""
+
+
 def bundled_icon(entry_id, directory=None):
     """Return the repository-packaged icon for an entry id, or None. Never touches the network."""
     base = BUNDLED_DIR if directory is None else Path(directory)
@@ -258,18 +535,7 @@ def bundled_icon(entry_id, directory=None):
         return None
     for extension in BUNDLED_EXTENSIONS:
         candidate = base / f"{entry_id}{extension}"
-        try:
-            fd = os.open(candidate, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        except OSError:
-            continue
-        try:
-            with os.fdopen(fd, "rb") as stream:
-                if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                    continue
-                data = stream.read(ICON_MAX_BYTES + 1)
-        except OSError:
-            continue
-        found, accepted = _detect_icon(data)
+        found, accepted = _detect_icon(_read_regular(candidate))
         if found != extension or not accepted:
             continue
         size = raster_size(accepted)
@@ -315,6 +581,13 @@ def _safe_cache_dir(directory, *, create=False):
         os.close(fd)
 
 
+def _read_cached(candidate):
+    """Cached bytes that still pass today's validation, or b""."""
+    data = _read_regular(candidate)
+    found, accepted = _detect_icon(data)
+    return accepted if found == candidate.suffix else b""
+
+
 def _cache_file(resolved, key):
     for extension in CACHE_EXTENSIONS:
         candidate = resolved / f"{key}{extension}"
@@ -323,8 +596,8 @@ def _cache_file(resolved, key):
         except OSError:
             continue
         if (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
-                and 0 < info.st_size <= ICON_MAX_BYTES):
-            return candidate
+                and 0 < info.st_size <= ICON_MAX_BYTES and (data := _read_cached(candidate))):
+            return candidate, data
     return None
 
 
@@ -334,24 +607,15 @@ def _cached_record(resolved, key):
             variants = {}
             for shade in ("dark", "light"):
                 if variant := _cache_file(resolved, f"{key}-variant-{shade}"):
-                    variants[shade] = {"source": variant.as_uri(), "tone": shade}
-            return {"source": image.as_uri(), "tone": tone, "variants": variants}
+                    variants[shade] = {"source": variant[0].as_uri(), "tone": shade}
+            return {"source": image[0].as_uri(), "tone": tone, "variants": variants}
     return None
 
 
 def _legacy_record(resolved, url):
-    if resolved is None or (image := _cache_file(resolved, cache_key(url))) is None:
+    if resolved is None or (cached := _cache_file(resolved, cache_key(url))) is None:
         return None
-    try:
-        fd = os.open(image, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, "rb") as stream:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                return None
-            data = stream.read(ICON_MAX_BYTES + 1)
-    except OSError:
-        return None
-    if not 0 < len(data) <= ICON_MAX_BYTES:
-        return None
+    image, data = cached
     return {"source": image.as_uri(), "tone": classify_icon(image.suffix, data), "variants": {}}
 
 
