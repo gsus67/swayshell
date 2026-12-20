@@ -12,7 +12,29 @@ ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
 
 
+def strip_qml_comments(source):
+    """Quita los comentarios // y /* */ sin tocar lo que haya dentro de una cadena."""
+    pattern = r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|//[^\n]*|/\*[\s\S]*?\*/"""
+    return re.sub(pattern, lambda m: m.group(1) or " " + "\n" * m.group(0).count("\n"), source)
+
+
 class ShellSourceTests(unittest.TestCase):
+    def test_script_process_reports_signal_deaths_and_stops_with_its_owner(self):
+        source = strip_qml_comments((ROOT / "shell/core/ScriptProcess.qml").read_text(encoding="utf-8"))
+        # Listas completas: ningún otro manejador puede emitir el código sin mirar el estado.
+        self.assertEqual(re.findall(r"\bonExited:\s*(.+?)\s*$", source, re.M),
+                         ["(code, status) => root.exited(status === 0 ? code : -1)"])
+        # Sin comentarios, «exited» aparece solo dos veces: la declaración de la señal y la
+        # emisión de onExited. Cualquier otra mención (sin «root.», con «.call» o entre
+        # corchetes) falla; un nombre compuesto en tiempo de ejecución no se detecta.
+        self.assertEqual(len(re.findall(r"\bexited\b", source)), 2)
+        self.assertEqual(re.findall(r"\bstdinEnabled:\s*(.+?)\s*$", source, re.M), ["false"])
+        self.assertEqual(re.findall(r"\bComponent\.onDestruction:\s*(.+?)\s*$", source, re.M),
+                         ["process.running = false"])
+        # El lanzamiento aparte no depende del hijo que se detiene al destruir.
+        self.assertRegex(source, r"function startDetached\(\): void \{\s*"
+                                 r"Quickshell\.execDetached\(process\.command\);\s*\}")
+
     def test_themed_slider_declares_a_hand_cursor(self):
         source = (ROOT / "shell/ui/ThemedSlider.qml").read_text(encoding="utf-8")
         self.assertRegex(source, r"(?m)^Slider \{[\s\S]*?\n    HoverHandler \{[^}]*"
