@@ -12,10 +12,33 @@ Reglas obligatorias para cualquier persona o agente que cambie este repositorio.
    velocidad, solo al pulsarlo el usuario; (d) código futuro de Arch, solo
    protegido por la detección de distribución (regla 8); (e) las instalaciones que
    el usuario elige: el remoto Flatpak/Flathub de usuario, Flatpak y Steam
-   (`.flatpakref` construido con la constante `FLATHUB`), `npm install -g` de
-   Codex/OpenCode (con `--ignore-scripts` y `--prefix`), Proton-GE y la imagen de
+   (`.flatpakref` construido con la constante `FLATHUB`), Proton-GE, la imagen de
    la máquina virtual de Windows (`podman pull …@sha256:…`, fijada por digest en
-   `shell/modules/startmenu/windows_vm.py`).
+   `shell/modules/startmenu/windows_vm.py`) y las herramientas de IA de la lista
+   siguiente, cada una solo con el método oficial de su fabricante y la fuente que
+   aquí figuran (nombre · método · fuente):
+
+   - `antigravity` · `bash` · `https://antigravity.google/cli/install.sh`
+   - `claude` · `bash` · `https://claude.ai/install.sh`
+   - `grok` · `bash` · `https://x.ai/cli/install.sh`
+   - `hermes` · `bash` · `https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh`
+   - `chatgpt` · `rpm` · `https://persistent.oaistatic.com/codex-app-prod/linux/rpm/latest/chatgpt.<arch>.rpm`
+   - `codex` · `npm` · `@openai/codex`
+   - `opencode` · `npm` · `opencode-ai`
+   - `pi` · `npm` · `@earendil-works/pi-coding-agent`
+
+   `bash` es el instalador oficial descargado por HTTPS a un archivo temporal
+   privado y ejecutado con `/usr/bin/bash` como el usuario (nunca por tubería);
+   `rpm`, el paquete descargado e instalado con `sudo dnf5` si `rpm -K` no
+   falla. Esa comprobación no garantiza el origen: en un RPM sin firma solo se
+   validan los resúmenes, así que puede pasar, y en uno firmado no se comprueba
+   qué clave lo firmó. `npm` es `npm install -g` con `--ignore-scripts` y
+   `--prefix ~/.local` (instalar y actualizar). Todas piden confirmación antes de ejecutar o instalar
+   nada; los instaladores `bash` y el RPM muestran además el SHA-256 de lo
+   descargado (con `npm`, que descarga él mismo, se muestra el comando completo).
+   Ninguna se descarga ni se ejecuta al arrancar ni sin una acción del usuario.
+   Añadir una herramienta o cambiar su método o su URL exige la aprobación del
+   usuario.
 2. **Sin sondeos.** Ningún comando de prueba al arrancar para detectar
    capacidades: la configuración declara lo que hay, no se averigua ejecutando.
 3. **Sin telemetría ni conexiones externas.** Nunca desactivar SELinux,
@@ -84,6 +107,121 @@ cualquier otro remoto, o el mismo en otro archivo, falla); `npm install -g` con
 `--ignore-scripts` y `--prefix`, y el `.flatpakref` de Steam construido con la
 constante `FLATHUB`, también solo en ese archivo. Cualquier otra fuente externa
 exige ampliar la lista de la regla 1 con la aprobación del usuario.
+
+Las herramientas de IA se comprueban además sobre el árbol sintáctico, porque la
+URL, la lista de argumentos y la ejecución están lejos entre sí: `AI_TOOLS`
+(nombres, métodos y fuentes) debe coincidir con la lista de la regla 1(e) y con
+`APPROVED_AI_TOOLS` de la prueba. El binario de cada herramienta es su nombre,
+salvo `agy` para `antigravity`. Cada línea de esa lista, y cualquier otra viñeta
+de la regla 1, debe tener exactamente el formato ``- `nombre` · `método` · `fuente` ``.
+`AI_TOOLS` es un diccionario literal de tuplas que su
+archivo solo lee como `x in AI_TOOLS` (o `not in`), `for … in AI_TOOLS` (o `.items()`),
+`AI_TOOLS[x]` y `AI_TOOLS.get(x)`: cualquier otro uso, y cualquier mención desde
+otro archivo de código Python, falla. El texto completo de la regla 1 debe
+coincidir con `APPROVED_RULE_1` de la prueba (sin contar los saltos de línea):
+una herramienta añadida en prosa, en una tabla o en otra viñeta, o una condición
+reescrita, falla. Ningún archivo de código puede nombrar la URL (`http`, `https`,
+`ftp` o `ftps`) de un instalador ajena a la lista: lo es la que lleva en cualquier
+parte una de las extensiones `.sh`, `.bash`, `.rpm`, `.deb`, `.py`, `.run`, `.ps1`
+o `.appimage`, y la que nombra un archivo (último tramo de la ruta, consulta o
+fragmento) con una extensión distinta de `.git`, `.html`, `.json`, `.png` y
+`.svg`. Tras el nombre del servidor, una extensión cuenta si tiene al menos una
+letra (`.7z` sí, el `.0` de `v1.0` no) y no la sigue una letra, un número, `_` ni
+otra extensión: valen una variable, `\n`, `,`, `;`, `|`, `]`, `@` o `-`. En el
+nombre del servidor tampoco puede seguirla `-` ni `.` y más texto. La URL se lee
+entera, con sus paréntesis y sus variables `{…}`, `${…}` y `$(…)`; fuera de estas,
+termina en un espacio, una comilla, `<`, `>`, `}` o un `)` sin su `(`, y `%XX` se
+decodifica una vez. Se busca línea a línea. No ve, por ejemplo, una URL concatenada,
+partida en varias líneas, escrita con escapes de cadena, con uno de esos finales
+antes de la extensión, cuya extensión o esquema salgan de una variable, con otro
+esquema o codificada dos veces, ni una URL sin extensión de archivo o con una
+extensión no citada seguida de más ruta.
+Además,
+en el código Python de `bin/`, `lib/`, `scripts/` y `shell/`, lo que nombra como
+orden un programa de esta lista cerrada: descarga (`curl`, `wget`, `wget2`,
+`aria2c`), ejecutores de paquetes (`npm`, `npx`, `pnpm`, `pnpx`, `yarn`, `bun`,
+`bunx`, `uv`, `uvx`, `pipx`, `deno`, `corepack`) y shells (`bash`, `rbash`, `sh`,
+`dash`, `ash`, `zsh`, `ksh`, `mksh`, `csh`, `tcsh`, `fish`, `yash`, `busybox`,
+`pwsh`), debe coincidir texto a texto, por archivo y función, con
+`APPROVED_PROCESS_REFERENCES`: listas y tuplas (con la constante, la ruta
+absoluta o `which()`, o con el nombre, o una línea de órdenes que empiece por
+él, en cualquier posición que no siga a un gestor de paquetes), asignaciones del
+programa, claves y valores de diccionario, valores por defecto de parámetros,
+argumentos de `subprocess`, `exec*`, `spawn*`, `append`, `insert` (por posición
+o con `args=`, `argv=`, `file=`, `path=` o `program=`) o `executable=`, y toda
+llamada con `shell=` distinto de `False` (también por posición en
+`subprocess`), y toda llamada con algún argumento, por posición o por nombre,
+a `os.system`, `os.popen`, `getoutput`, `getstatusoutput` o
+`create_subprocess_shell`, y toda cadena que sea el nombre en mayúsculas de la
+constante de uno de esos programas (`globals()["BASH"]`,
+`getattr(webicons, "CURL")`). Lee texto, `bytes` y
+f-strings sin variables, y los argumentos de
+`map(available, …)` (la tupla que solo pregunta si existen no es una orden).
+Lee también
+lo que dan `or`, `… if … else …`, `:=`, `str()`, `Path()` y `os.fspath()`, y los
+nombres importados (`from … import` o `import … as`): cuentan el nombre escrito y
+todos los nombres reales que el archivo le asigna al importar. De una llamada a
+`subprocess` (`subprocess.…`, `import subprocess as …` o `from subprocess import
+…`) lee además el `**`, que es un hallazgo salvo que sea un diccionario literal de
+claves constantes (o varios elegidos con `or` o `… if … else …`) sin `shell`,
+`executable` ni `args`. La prueba lee el código, no los valores: no ve, por ejemplo, un nombre
+construido al ejecutar (concatenado, `shlex.split`, `globals()["AI_" +
+"TOOLS"]`), un nombre a secas guardado en una variable, un diccionario o un valor
+por defecto, una función que devuelve el programa (`return BASH`), el programa
+dentro de un conjunto o de una comprensión o entregado a una llamada no citada
+(`functools.partial`, `appendleft`), `which(cmd=…)`, una ruta transformada por un
+método o una función (`Path(BASH).resolve()`, `os.path.realpath(BASH)`), los
+argumentos desempaquetados con `*`, una función o un módulo
+renombrados por asignación (`r = subprocess.run`, `sp = subprocess`), el programa
+pasado a otra función propia, una línea de órdenes pegada a su opción
+(`--split-string=bash x`), un programa fuera de la lista cerrada (como `python`
+o `perl`), la ejecución directa del archivo descargado ni un cambio del contenido
+de una variable ya aprobada (como `path` en `[BASH, str(path)]`).
+
+Parte de esos huecos la cubren listas blancas sobre el mismo código Python. Son
+una red de seguridad estática, no un analizador completo: toda
+ruta de programa (`/usr/bin/`, `/usr/sbin/`, `/bin/`, `/sbin/`,
+`/usr/local/bin/`, `/usr/libexec/`) escrita en una cadena debe estar en
+`APPROVED_PROGRAM_PATHS`; el programa escrito a secas en la propia llamada de
+`subprocess`, `os.exec*`, `os.spawn*`, `os.posix_spawn*` o
+`create_subprocess_exec` debe ser una de esas rutas (también `executable`, por
+nombre o por posición en `run`, `Popen`, `call`, `check_call` y `check_output`);
+`shutil.which` solo busca
+los nombres de `APPROVED_WHICH` o en los sitios de `APPROVED_DYNAMIC_WHICH`; y
+cada mención de una tabla con programas (`AI_TOOLS`, `COMPONENTS`,
+`CORE_PACKAGES`; también `COMPONENTS['curl'][0]`), salvo `in` y `not in`, debe
+estar en `APPROVED_HOLDER_READS`, y una tabla nueva de módulo o de clase, asignada
+con `=` o `:=` (también con `dict(…)`), debe añadirse a `PROGRAM_HOLDERS`. Los
+límites que se citan en esta sección son ejemplos, no exhaustivos: un detector
+estático siempre tendrá otra forma que no ve. Quedan, por ejemplo: un programa,
+una ruta o el nombre de una tabla construidos al ejecutar; una variable cambiada
+después de una lectura aprobada (como `binary` de `COMPONENTS`); un programa fuera
+de la lista cerrada y sin ruta pasado a una función del repositorio; una tabla
+construida dentro de una función o con otra llamada (`OrderedDict(…)`,
+`SimpleNamespace(…)`); y el código que no es Python. Eso queda para la revisión,
+igual que los casos siguientes.
+
+Casos de las listas blancas que no se detectan (ejemplos, no exhaustivos):
+- el argv o el programa escrito como otra expresión (envuelto en una llamada,
+  cortado, repetido, indexado, en una comprensión, desempaquetado o a la derecha de
+  una concatenación, de la que solo se lee el lado izquierdo):
+  `subprocess.run(list(["evil", u]))`, `subprocess.run(["evil", u][:])`,
+  `subprocess.run(["evil"] * 1)`, `subprocess.run([["evil"][0], u])`,
+  `subprocess.run([x for x in ("evil", u)])`, `subprocess.run(*[["evil", u]])`,
+  `subprocess.run([] + ["evil"])`.
+- una función o un módulo obtenidos por su nombre escrito, sin asignarlos:
+  `getattr(os, "system")(line)`, `getattr(subprocess, "run")(["evil"])`,
+  `getattr(shutil, "which")("evil")`, `__import__("subprocess").run(["evil"])` o
+  `which("evil")` tras `from shutil import *`.
+- una tabla nueva de módulo ligada sin `=` ni `:=`, que no se exige en
+  `PROGRAM_HOLDERS`: `for T in ({"a": "npm"},):`.
+- una URL escrita con escapes de cadena: `"https:\/\/evil.example/i.sh"`,
+  `"https://evil.example/i.\x73h"`, `"https://evil.example/i\u002esh"`.
+- una ruta precedida sin separación por una letra, un número, `_`, `.`, `~` o `-`,
+  como la pegada a su opción: `"-x/usr/bin/evil"`.
+- un argv guardado en una variable antes de ejecutarlo, si su programa está fuera
+  de la lista cerrada y no lleva ruta o la lleva fuera de los directorios citados:
+  `argv = ["/opt/evil", u]`.
 
 Regla 9, en los mismos archivos. Detecta los nombres `macOS`, `Windows 10`,
 `Windows 11` (también en minúsculas) y `Win10`/`Win11`, `Mac dock`/`Mac menu bar`,

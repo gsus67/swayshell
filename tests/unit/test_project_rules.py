@@ -27,8 +27,10 @@ written into the repository configuration, other ways to enable repositories and
 (--repofrompath, setopt enabled=1, rpm --import with a download, third-party release packages),
 `flatpak install` from a URL or a file, language package managers (URL installs, cargo, global
 npm) and downloads executed from Python in the same line or the next ones. The installs chosen by
-the user in shell/modules/startmenu/maintenance.py (npm with --ignore-scripts and --prefix, the
-Steam flatpakref built from the FLATHUB constant) are the only approved ones.
+the user are the only approved ones: in shell/modules/startmenu/maintenance.py, npm with
+--ignore-scripts and --prefix, the Steam flatpakref built from the FLATHUB constant and the AI tools of
+AGENTS.md rule 1e (official `bash` installers, the ChatGPT RPM and npm packages), among the other
+exceptions of that rule.
 
 Logical lines also join after `&&`, `||` and `|` (not markdown table rows nor YAML `run: |`). Flows over
 several lines are found too: a download written to a file and run in a later line without a checksum
@@ -38,15 +40,38 @@ enabled with `--set-enabled`/`--enablerepo` outside the official ids, `pip`/`pip
 installs, the SwayFX commands (`blur enable`, `shadows enable`) and keys. Rule 9 covers any other
 system or desktop as a reference (Windows, macOS, Apple, Android, ChromeOS, Ubuntu, Debian, GNOME, KDE…) in
 comparisons, lists of systems and `X does it` phrases.
+
+The AI tools are checked from the syntax tree, since their URL, argument list and execution are lines
+apart: AI_TOOLS must be exactly the list approved here and in AGENTS.md rule 1 and only be read in the known
+ways (see code_ai_tools), the text of that rule must be APPROVED_RULE_1, the code that names one of
+PROCESS_NAMES (a closed list of downloaders, package runners and shells) as a command must match, text by text,
+the one approved for each file and function (see process_references for the forms it reads; it does not follow
+values), and no other installer URL may appear.
+
+Whitelists cover what those lists of names miss: every program path written in the Python code, every literal
+program given to subprocess or os.exec/spawn, every use of shutil.which and every read of a table that holds a
+program (PROGRAM_HOLDERS) must be approved, and a URL may only end in a data extension (DATA_EXTENSIONS).
+
+Limits of the whitelists, not seen (examples, not exhaustive): a program name, path or table name built at run
+time; a variable changed after an approved read (`binary` of COMPONENTS in component_available); a name without a
+path, outside PROCESS_NAMES, anywhere but written as the program of the call that runs it or of which() (a list
+stored in a variable, an argument of a function of this repository); an argv or program written as another
+expression; a function or module obtained by its written name; a table built inside a function or bound without
+`=` or `:=`; a URL with string escapes, without a file extension, with the unlisted extension before more path,
+concatenated, split in lines or with its extension in a variable; program checks in code that is not Python.
 """
 
+import ast
+import inspect
 import re
 import shlex
 import shutil
 import subprocess
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[2]
 SCANNED_DIRS = (".github/", "bin/", "config/", "docs/", "examples/", "i18n/", "lib/",
@@ -106,7 +131,8 @@ OFFICIAL_REPO_IDS = ("fedora", "updates", "updates-testing", "rawhide", "fedora-
                      "fedora-modular", "updates-modular", "updates-testing-modular")
 ENABLED_VALUES = ("1", "true", "yes", "on")
 # Language package managers: installing from them is a third-party source (PyPI, npm, crates.io), only the
-# installs that the user chooses in the start menu are approved (Codex/OpenCode/Pi with npm, in maintenance.py).
+# installs that the user chooses in the start menu are approved (the npm entries of APPROVED_AI_TOOLS, AGENTS.md
+# rule 1e, in maintenance.py).
 LANGUAGE_MANAGERS = ("pip", "pip3", "pipx", "uv", "npm", "pnpm", "yarn", "gem", "cargo", "go", "snap", "brew")
 NPM_INSTALL_WORDS = ("install", "i", "add")
 # Managers whose install is a third-party source even without a URL (PyPI, RubyGems, the Go proxy, the Snap
@@ -770,8 +796,1247 @@ def findings(name):
         yield f"{name}: {guard}"
 
 
+# AGENTS.md rule 1(e): the AI tools the user may choose to install, with their exact method and source.
+# Adding or changing one needs the user's approval, written both here and in AGENTS.md.
+APPROVED_AI_TOOLS = {
+    "antigravity": ("bash", "https://antigravity.google/cli/install.sh"),
+    "claude": ("bash", "https://claude.ai/install.sh"),
+    "grok": ("bash", "https://x.ai/cli/install.sh"),
+    "hermes": ("bash", "https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh"),
+    "chatgpt": ("rpm", "https://persistent.oaistatic.com/codex-app-prod/linux/rpm/latest/chatgpt.<arch>.rpm"),
+    "codex": ("npm", "@openai/codex"),
+    "opencode": ("npm", "opencode-ai"),
+    "pi": ("npm", "@earendil-works/pi-coding-agent"),
+}
+# The whole text of AGENTS.md rule 1, compared without line breaks: a tool or an exception added as prose, a
+# table row or another bullet, or a condition reworded, is a finding. Changing it needs the user's approval.
+APPROVED_RULE_1 = """
+**Solo componentes oficiales.** Únicamente Sway y los repositorios oficiales de
+Fedora. Prohibido SwayFX, forks, COPR o repositorios de terceros, descargas
+externas y `curl | sh` (o equivalentes). Las únicas excepciones aprobadas por
+el usuario son estas (lista única; la prueba y el resto del texto remiten a ella):
+(a) COPR `jdxcode/mise` (mise no existe en Fedora oficial), solo por acción
+explícita del usuario con aviso; (b) umu-launcher, solo por instalación fácil
+iniciada por el usuario, con SHA256 fijado, nunca automática; (c) el test de
+velocidad, solo al pulsarlo el usuario; (d) código futuro de Arch, solo
+protegido por la detección de distribución (regla 8); (e) las instalaciones que
+el usuario elige: el remoto Flatpak/Flathub de usuario, Flatpak y Steam
+(`.flatpakref` construido con la constante `FLATHUB`), Proton-GE, la imagen de
+la máquina virtual de Windows (`podman pull …@sha256:…`, fijada por digest en
+`shell/modules/startmenu/windows_vm.py`) y las herramientas de IA de la lista
+siguiente, cada una solo con el método oficial de su fabricante y la fuente que
+aquí figuran (nombre · método · fuente):
+
+- `antigravity` · `bash` · `https://antigravity.google/cli/install.sh`
+- `claude` · `bash` · `https://claude.ai/install.sh`
+- `grok` · `bash` · `https://x.ai/cli/install.sh`
+- `hermes` · `bash` · `https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh`
+- `chatgpt` · `rpm` · `https://persistent.oaistatic.com/codex-app-prod/linux/rpm/latest/chatgpt.<arch>.rpm`
+- `codex` · `npm` · `@openai/codex`
+- `opencode` · `npm` · `opencode-ai`
+- `pi` · `npm` · `@earendil-works/pi-coding-agent`
+
+`bash` es el instalador oficial descargado por HTTPS a un archivo temporal
+privado y ejecutado con `/usr/bin/bash` como el usuario (nunca por tubería);
+`rpm`, el paquete descargado e instalado con `sudo dnf5` si `rpm -K` no
+falla. Esa comprobación no garantiza el origen: en un RPM sin firma solo se
+validan los resúmenes, así que puede pasar, y en uno firmado no se comprueba
+qué clave lo firmó. `npm` es `npm install -g` con `--ignore-scripts` y
+`--prefix ~/.local` (instalar y actualizar). Todas piden confirmación antes de ejecutar o instalar
+nada; los instaladores `bash` y el RPM muestran además el SHA-256 de lo
+descargado (con `npm`, que descarga él mismo, se muestra el comando completo).
+Ninguna se descarga ni se ejecuta al arrancar ni sin una acción del usuario.
+Añadir una herramienta o cambiar su método o su URL exige la aprobación del
+usuario.
+"""
+# The command each one installs (AGENTS.md rule 1): its own name, except antigravity's.
+APPROVED_AI_BINARIES = {**{name: name for name in APPROVED_AI_TOOLS}, "antigravity": "agy"}
+AI_METHODS = {"script": "bash", "npm": "npm", "rpm": "rpm"}  # AI_TOOLS installer -> method named in AGENTS.md
+AI_LIST_HEADER = "(nombre · método · fuente):"
+AI_LIST_LINE = re.compile(r"\s*- `([^`]+)` · `([^`]+)` · `([^`]+)`")
+LIST_ITEM = re.compile(r"\s*(?:[-*+]|\d+[.)])\s")
+
+# Programs that download or run what was downloaded. The code naming one as a command is recorded, as written,
+# per file and function, wherever it is run later; new or changed code is a finding until reviewed and added here.
+# The list is closed: a name outside it is only seen by the program whitelists below.
+PROCESS_NAMES = ("curl", "wget", "wget2", "aria2c", "npm", "bash", "rbash", "sh", "dash", "ash", "zsh", "ksh",
+                 "mksh", "csh", "tcsh", "fish", "yash", "busybox", "pwsh",
+                 # package runners: they download a package and run it
+                 "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "uv", "uvx", "pipx", "deno", "corepack")
+PROGRAM_CONSTANTS = frozenset(name.upper() for name in PROCESS_NAMES)  # `globals()["BASH"]` reads BASH too
+PATH_CALLS = ("str", "Path", "fspath")  # they give the same program back
+SHELL_CALLS = ("system", "popen", "getoutput", "getstatusoutput", "create_subprocess_shell")  # always a shell
+# Ordinary words too: a bare call is os.system or os.popen only if imported from os (`popen` may stand for Popen).
+OS_SHELL_CALLS = ("system", "popen")
+# What `from os import *` and `from subprocess import *` bind, of what runs a program.
+STAR_CALLS = {"os": OS_SHELL_CALLS,
+              "subprocess": ("run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput")}
+# Calls that run their arguments or add them to an argument list (also every exec*, spawn* and posix_spawn*).
+SINK_CALLS = ("run", "Popen", "popen", "call", "check_call", "check_output", "create_subprocess_exec", "append",
+              "insert")
+SINK_PREFIXES = ("exec", "spawn", "posix_spawn")
+# The keywords that give those calls a program or its arguments (executable= is read in every call).
+PROGRAM_KEYWORDS = ("args", "argv", "file", "path", "program")
+# The subprocess calls that take Popen's arguments, and the position of shell= among them.
+POPEN_CALLS = ("run", "Popen", "call", "check_call", "check_output")
+SHELL_POSITION = 8
+EXECUTABLE_POSITION = 2
+APPROVED_PROCESS_REFERENCES = {
+    # CURL, BASH and NPM themselves, plus the two COMPONENTS entries that install curl and npm from Fedora.
+    (MAINTENANCE, "<module>"): (
+        "CURL = '/usr/bin/curl'", "BASH = '/usr/bin/bash'", "NPM = '/usr/bin/npm'",
+        "(NPM, 'npm', ('npm',))", "('npm',)", "(CURL, 'curl', ('curl',))", "('curl',)",
+        # AI_TOOLS entries installed with npm: method names, not commands.
+        "('codex', 'npm', '@openai/codex')", "('opencode', 'npm', 'opencode-ai')",
+        "('pi', 'npm', '@earendil-works/pi-coding-agent')",
+    ),
+    (MAINTENANCE, "verified_umu_asset"): (  # rule 1b: SHA-256 pinned release asset
+        ("[CURL, '-q', '-fsSL', '--proto', '=https', '--proto-redir', '=https', '--max-time', '120', "
+         "'--max-filesize', '10485760', '--', f'{UMU_RELEASE_URL}/{filename}']"),
+    ),
+    (MAINTENANCE, "install_ai_script"): (  # rule 1e: shows and runs the confirmed script
+        "[BASH, str(path)]", "[BASH, str(path)]",
+    ),
+    (MAINTENANCE, "execute_ai"): (  # rule 1e: npm lookup, npm install and the HTTPS download
+        "npm = shutil.which('npm')",
+        ("[npm, 'install', '-g', '--ignore-scripts', '--include=optional', '--prefix', "
+         "str(Path.home() / '.local'), target]"),
+        "[CURL, '-q', '-fsSL', '--proto', '=https', '--proto-redir', '=https', '--', target]",
+    ),
+    (MAINTENANCE, "ai_removal_command"): (
+        "[npm, 'uninstall', '-g', '--ignore-scripts', '--prefix', str(Path.home() / '.local'), target]",
+    ),
+    (MAINTENANCE, "npm_binary"): ("found = shutil.which('npm') or ''",),  # only looks npm up
+    (MAINTENANCE, "tool_update_steps"): (  # rule 1e: npm update of the installed AI tools
+        "[npm, 'install', '-g', '--ignore-scripts', '--include=optional', '--prefix', prefix, f'{target}@latest']",
+    ),
+    # `**options` hides what subprocess receives: here the literal dict of stdin, stdout, timeout and check.
+    ("shell/modules/startmenu/launch.py", "main"): (
+        ("subprocess.run(launch_command(path, systemd_run, os.environ, window), stderr=subprocess.PIPE, "
+         "env={**os.environ, 'LC_ALL': 'C'}, **options)"),
+        "subprocess.run(launch_command(path, None, os.environ, window), stderr=subprocess.DEVNULL, **options)",
+    ),
+    ("shell/modules/startmenu/webicons.py", "<module>"): ("CURL = '/usr/bin/curl'",),
+    # Defaults naming curl: the program `download` runs for favicons.
+    ("shell/modules/startmenu/webicons.py", "cached_favicon"): (
+        "url, *, curl=CURL, valid_url=None, directory=None, fetch=True",
+    ),
+    ("shell/modules/startmenu/webicons.py", "resolve_icons"): (
+        "items, *, curl=CURL, valid_url=None, directory=None, fetch=True, page_only=()",
+    ),
+    ("shell/modules/startmenu/webicons.py", "download"): (  # favicons: data, never executed
+        "[curl, '-q', '-fgsS', '--proto', '=https', '--max-time', '5', '--max-filesize', str(limit), '--', url]",
+    ),
+    ("shell/modules/startmenu/exe_handler.py", "main"): (  # the repository's own run-exe.sh
+        "['/usr/bin/bash', str(RUN_EXE), str(path)]",
+    ),
+}
+# Whitelist of every program path the Python code may write, in any string. Adding one is a reviewed change.
+APPROVED_PROGRAM_PATHS = frozenset(
+    [f"/usr/bin/{name}" for name in """
+        audacity bash blender brave brave-browser brave-browser-beta brave-browser-nightly brave-browser-stable btop
+        bwrap chromium chromium-browser cp curl dnf dnf5 env fastfetch ffmpeg find findmnt firewall-cmd flatpak foot
+        fwupdmgr fzf gcc gdbus gh ghb gimp gio git google-chrome google-chrome-beta google-chrome-stable
+        google-chrome-unstable gsettings icotool inkscape install journalctl jq kdenlive krita lsblk lspci lutris
+        make makepkg mise mkdir mount mv nmcli node notify-send npm nvim obs paccache pacman pacman-conf pactl paru
+        pip3 pkexec podman python3 rg rm rmdir rpm sdl-freerdp sdl-freerdp3 stat sudo swaymsg systemctl systemd-run
+        thunar timedatectl top udevadm udisksctl ufw umu-run update-desktop-database wg wrestool xdg-mime xdg-open
+        xdg-settings xdg-terminal-exec xfconf-query xfreerdp xfreerdp3 yay""".split()]
+    + [f"/usr/sbin/{name}" for name in ("firewall-cmd", "restorecon", "semanage", "sshd", "ufw")]
+    + [f"/bin/{name}" for name in ("firewall-cmd", "gdbus", "systemctl", "ufw")]
+    + [f"/sbin/{name}" for name in ("firewall-cmd", "ufw")]
+    + ["/usr/local/bin/umu-run"])
+APPROVED_PATH_TEMPLATES = {(MAINTENANCE, "/usr/bin/{}")}  # the web apps of Fedora packages in COMPONENTS
+# A path under bin, sbin or libexec inside any string; `~/.local/bin/…` is not one (a word comes before it).
+PROGRAM_PATH = re.compile(r"(?<![\w.~-])/(?:(?:usr/)?(?:local/)?s?bin|usr/libexec)/[\w.+{}-]*")
+# The programs `which()` may look up anywhere, and the reviewed places where it receives something else.
+APPROVED_WHICH = ("btop", "git", "magick", "mise", "npm", "qs", "quickshell", "rsvg-convert", "swaymsg",
+                  "systemctl", "systemd-run")
+APPROVED_DYNAMIC_WHICH = {
+    (MAINTENANCE, "ai_status"): ("shutil.which(binary)",),  # the approved AI tools
+    (MAINTENANCE, "ai_open_check"): ("shutil.which(binary)",),
+    ("lib/swayshell/wallpapers.py", "executable"): ("shutil.which(name)",),
+    ("lib/swayshell/system_information.py", "package_installed"): ("shutil.which(tool)",),  # pacman or rpm
+    ("lib/swayshell/firewall.py", "read_activity"): ("which or shutil.which",),  # ss and journalctl
+}
+RUN_CALLS = ("run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput")
+OS_PROGRAM_CALL = re.compile(r"(?:exec[lv]p?e?|spawn[lv]p?e?|posix_spawnp?)")
+# Tables that name download or shell programs: reading one gets the program without writing its name, so every
+# mention is recorded, per file and function, except membership tests (`x in COMPONENTS`).
+PROGRAM_HOLDERS = ("AI_TOOLS", "COMPONENTS", "CORE_PACKAGES")
+APPROVED_HOLDER_READS = {
+    (MAINTENANCE, "capabilities"): ("for name in AI_TOOLS",),
+    (MAINTENANCE, "component_command"): ("binary, _, packages = COMPONENTS[component]",),
+    (MAINTENANCE, "component_available"): ("binary, _, packages = COMPONENTS[component]",),
+    (MAINTENANCE, "install_umu_rpm"): ("COMPONENTS['umu'][1]",),
+    (MAINTENANCE, "install_umu_zipapp"): ("COMPONENTS['umu'][1]",),
+    (MAINTENANCE, "ensure_component"): ("COMPONENTS[component][1]",),
+    (MAINTENANCE, "removable_tools"): ("CORE_PACKAGES",),
+    (MAINTENANCE, "ai_status"): ("binary, installer, _ = AI_TOOLS[name]",),
+    (MAINTENANCE, "execute_ai"): ("_, installer, target = AI_TOOLS[name]",),
+    (MAINTENANCE, "ai_removal_command"): ("entry = AI_TOOLS.get(name)",),
+    (MAINTENANCE, "execute_ai_removal"): ("entry = AI_TOOLS.get(name)",),
+    (MAINTENANCE, "ai_open_check"): ("entry = AI_TOOLS.get(name)",),
+    (MAINTENANCE, "tool_update_steps"): ("for name, tool_bin, installer, target in AI_TOOLS.items()",),
+    (MAINTENANCE, "removal_inventory"): ("for name in AI_TOOLS",),
+    (MAINTENANCE, "execute"): ("COMPONENTS[value][1]",),
+    (MAINTENANCE, "main"): ("AI_TOOLS[value][1]",),
+}
+# (as AGENTS.md states it, as the docstring of unapproved_programs states it, code that goes unseen).
+# Examples, not exhaustive: a static detector always has one more form it does not see.
+WHITELIST_LIMITS = (
+    ('el argv o el programa escrito como otra expresión (envuelto en una llamada, cortado, repetido, indexado, en '
+     'una comprensión, desempaquetado o a la derecha de una concatenación, de la que solo se lee el lado '
+     'izquierdo): `subprocess.run(list(["evil", u]))`, `subprocess.run(["evil", u][:])`, '
+     '`subprocess.run(["evil"] * 1)`, `subprocess.run([["evil"][0], u])`, '
+     '`subprocess.run([x for x in ("evil", u)])`, `subprocess.run(*[["evil", u]])`, '
+     '`subprocess.run([] + ["evil"])`.',
+     'an argv or program written as another expression (wrapped in a call, sliced, repeated, indexed, in a '
+     'comprehension, unpacked or on the right of a concatenation, of which only the left side is read): '
+     '`subprocess.run(list(["evil", u]))`, `subprocess.run(["evil", u][:])`, `subprocess.run(["evil"] * 1)`, '
+     '`subprocess.run([["evil"][0], u])`, `subprocess.run([x for x in ("evil", u)])`, '
+     '`subprocess.run(*[["evil", u]])`, `subprocess.run([] + ["evil"])`.',
+     ('subprocess.run(list(["evil", u]))', 'subprocess.run(["evil", u][:])', 'subprocess.run(["evil"] * 1)',
+      'subprocess.run([["evil"][0], u])', 'subprocess.run([x for x in ("evil", u)])',
+      'subprocess.run(*[["evil", u]])', 'subprocess.run([] + ["evil"])')),
+    ('una función o un módulo obtenidos por su nombre escrito, sin asignarlos: `getattr(os, "system")(line)`, '
+     '`getattr(subprocess, "run")(["evil"])`, `getattr(shutil, "which")("evil")`, '
+     '`__import__("subprocess").run(["evil"])` o `which("evil")` tras `from shutil import *`.',
+     'a function or module obtained by its written name, without assigning it: `getattr(os, "system")(line)`, '
+     '`getattr(subprocess, "run")(["evil"])`, `getattr(shutil, "which")("evil")`, '
+     '`__import__("subprocess").run(["evil"])` or `which("evil")` after `from shutil import *`.',
+     ('getattr(os, "system")(line)', 'getattr(subprocess, "run")(["evil"])', 'getattr(shutil, "which")("evil")',
+      '__import__("subprocess").run(["evil"])', 'from shutil import *\nwhich("evil")')),
+    ('una tabla nueva de módulo ligada sin `=` ni `:=`, que no se exige en `PROGRAM_HOLDERS`: '
+     '`for T in ({"a": "npm"},):`.',
+     'a new module table bound without `=` or `:=`, which PROGRAM_HOLDERS is not required to list: '
+     '`for T in ({"a": "npm"},):`.',
+     ('for T in ({"a": "npm"},):\n    subprocess.run([T["a"], u])',)),
+    (r'una URL escrita con escapes de cadena: `"https:\/\/evil.example/i.sh"`, `"https://evil.example/i.\x73h"`, '
+     r'`"https://evil.example/i\u002esh"`.',
+     r'a URL written with string escapes: `"https:\/\/evil.example/i.sh"`, `"https://evil.example/i.\x73h"`, '
+     r'`"https://evil.example/i\u002esh"`.',
+     (r'u = "https:\/\/evil.example/i.sh"', r'u = "https://evil.example/i.\x73h"',
+      r'u = "https://evil.example/i\u002esh"')),
+    ('una ruta precedida sin separación por una letra, un número, `_`, `.`, `~` o `-`, como la pegada a su '
+     'opción: `"-x/usr/bin/evil"`.',
+     'a path right after a letter, a digit, `_`, `.`, `~` or `-`, such as one stuck to its option: '
+     '`"-x/usr/bin/evil"`.',
+     ('subprocess.run(argv + ["-x/usr/bin/evil"])',)),
+    ('un argv guardado en una variable antes de ejecutarlo, si su programa está fuera de la lista cerrada y no '
+     'lleva ruta o la lleva fuera de los directorios citados: `argv = ["/opt/evil", u]`.',
+     'an argv stored in a variable before it runs, when its program is outside the closed list and has no path '
+     'or one outside the directories of PROGRAM_PATH: `argv = ["/opt/evil", u]`.',
+     ('argv = ["/opt/evil", u]\nsubprocess.run(argv)',)),
+)
+URL_START = re.compile(r"(?:https?|ftps?)://", re.IGNORECASE)
+URL_DELIMITERS = "\"'`<>}"  # besides whitespace and an unpaired `)`; an unpaired `}` closes what holds the URL
+INSTALLER_NAMES = r"\.(?:sh|bash|rpm|deb|py|run|ps1|appimage)"
+# An extension ends before any non-word character, a variable or the end, unless the name goes on to another one.
+EXTENSION_END = r"(?!\w|\.\d*[A-Za-z])"
+HOST_INSTALLER = re.compile(rf"{INSTALLER_NAMES}(?![\w-]|\.\w)", re.IGNORECASE)  # `www.sh-cdn.example` is a host
+PATH_INSTALLER = re.compile(rf"{INSTALLER_NAMES}{EXTENSION_END}", re.IGNORECASE)
+CLOSERS = {"{": "}", "(": ")"}
+# Whitelist of the extensions a file named by a URL in the code may have: data, never run.
+DATA_EXTENSIONS = ("git", "html", "json", "png", "svg")
+FILE_EXTENSION = re.compile(rf"\.(\d*[A-Za-z]\w*){EXTENSION_END}")  # a letter at least: `7z`, not the `.0` of v1.0
+
+
+def rule_one(agents_text):
+    return " ".join(agents_text.partition("\n1. ")[2].partition("\n2. ")[0].split())
+
+
+def agents_ai_tools(text):
+    """The `name · method · source` entries of rule 1 in AGENTS.md and the lines of that list that are not one.
+    The list is the block under its header; a list item anywhere else in rule 1 is read as part of it too."""
+    rule = text.partition("\n1. ")[2].partition("\n2. ")[0]
+    before, _, after = rule.partition(AI_LIST_HEADER)
+    block, _, rest = after.lstrip("\n").partition("\n\n")
+    lines = [*block.splitlines(), *filter(LIST_ITEM.match, [*before.splitlines(), *rest.splitlines()])]
+    matches = [(line, AI_LIST_LINE.fullmatch(line)) for line in lines]
+    return [match.groups() for _, match in matches if match], [line for line, match in matches if not match]
+
+
+def is_name(node, name):
+    return isinstance(node, ast.Name) and node.id == name
+
+
+def ai_tools_reads(tree):
+    """The AI_TOOLS names in a known read: `x in AI_TOOLS`, `for x in AI_TOOLS`, `for … in AI_TOOLS.items()`,
+    `AI_TOOLS[x]` and `AI_TOOLS.get(x)`. Its values are tuples of constants, so none of these can change it."""
+    reads = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare):
+            reads += [right for operator, right in zip(node.ops, node.comparators)
+                      if isinstance(operator, (ast.In, ast.NotIn))]
+        elif isinstance(node, (ast.For, ast.comprehension)):
+            loop = node.iter
+            if isinstance(loop, ast.Call) and isinstance(loop.func, ast.Attribute) and loop.func.attr == "items":
+                loop = loop.func.value
+            reads.append(loop)
+        elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
+            reads.append(node.value)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get":
+            reads.append(node.func.value)
+    return {id(node) for node in reads if is_name(node, "AI_TOOLS")}
+
+
+def ai_tools_uses(tree, allowed):
+    """The lines where AI_TOOLS appears other than as one of the `allowed` names: as a name, an attribute, an
+    import, a parameter or the string "AI_TOOLS" (`globals()["AI_TOOLS"]`)."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            if node.id == "AI_TOOLS" and id(node) not in allowed:
+                yield node.lineno
+            continue
+        for _, value in ast.iter_fields(node):
+            if "AI_TOOLS" in (value if isinstance(value, list) else [value]):
+                yield getattr(node, "lineno", 0)
+
+
+def code_ai_tools(source):
+    """AI_TOOLS as written in the code: one literal dict of tuples that the file only reads in the known ways.
+    A name built at run time (`globals()["AI_" + "TOOLS"]`) is not seen."""
+    tree = ast.parse(source)
+    definitions = [node for node in tree.body
+                   if isinstance(node, ast.Assign) and len(node.targets) == 1 and is_name(node.targets[0], "AI_TOOLS")]
+    if len(definitions) != 1:
+        raise ValueError("AI_TOOLS must be defined exactly once")
+    value = definitions[0].value
+    if not (isinstance(value, ast.Dict) and all(
+            isinstance(entry, ast.Tuple) and all(isinstance(item, ast.Constant) for item in entry.elts)
+            for entry in value.values)):
+        raise ValueError("AI_TOOLS must be a literal dict of tuples of constants")
+    allowed = ai_tools_reads(tree) | {id(definitions[0].targets[0])}
+    for line in ai_tools_uses(tree, allowed):
+        raise ValueError(f"AI_TOOLS is used other than by a known read at line {line}")
+    tools = {}
+    for name, (binary, installer, target) in ast.literal_eval(definitions[0].value).items():
+        if installer == "rpm":
+            target = f"{target}/{name}.<arch>.rpm"
+        tools[name] = (binary, AI_METHODS.get(installer, installer), target)
+    return tools
+
+
+def ai_tools_findings(source, agents_text):
+    listed, unread = agents_ai_tools(agents_text)
+    documented = {name: (method, target) for name, method, target in listed}
+    found = [f"AGENTS.md line of the AI tools list not read: {line.strip()}" for line in unread]
+    if len(documented) != len(listed):
+        found.append("AGENTS.md lists a tool twice")
+    if documented != APPROVED_AI_TOOLS:
+        found.append("AGENTS.md list differs from the approved AI tools")
+    try:
+        tools = code_ai_tools(source)
+    except ValueError as error:
+        return [*found, str(error)]
+    approved = {name: (APPROVED_AI_BINARIES[name], *entry) for name, entry in APPROVED_AI_TOOLS.items()}
+    for name in sorted(tools.keys() | approved.keys()):
+        if tools.get(name) != approved.get(name):
+            found.append(f"AI tool {name!r} differs from the approved list: {tools.get(name)}")
+    return found
+
+
+def real_names(node, imported):
+    """Every name `node` may stand for: the one written and, if imported, each real name bound to it."""
+    if isinstance(node, ast.Name):
+        return {node.id, *(name for _, name in imported.get(node.id, ()))}
+    return {node.attr} if isinstance(node, ast.Attribute) else set()
+
+
+def text_of(node):
+    """The text of a str or bytes constant or of an f-string without variables, else None."""
+    if isinstance(node, ast.JoinedStr) and all(isinstance(part, ast.Constant) for part in node.values):
+        return "".join(part.value for part in node.values)
+    if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
+        return node.value if isinstance(node.value, str) else node.value.decode("utf-8", "replace")
+    return None
+
+
+def program_words(node, imported):
+    """What a value may name as a program: `bash` for BASH, webicons.BASH and "/usr/bin/bash"."""
+    text = text_of(node)
+    if text is not None:
+        return {text.rsplit("/", 1)[-1]}
+    return {name.lower() for name in real_names(node, imported)} or {None}
+
+
+def assigned_values(node, imported):
+    """The values an expression may give: each side of `a or b` and `a if c else b`, and what `:=`, str(),
+    Path(), os.fspath() or an f-string of one value pass on."""
+    if isinstance(node, ast.BoolOp):
+        return [item for value in node.values for item in assigned_values(value, imported)]
+    if isinstance(node, ast.IfExp):
+        return [*assigned_values(node.body, imported), *assigned_values(node.orelse, imported)]
+    if isinstance(node, ast.NamedExpr):
+        return assigned_values(node.value, imported)
+    if isinstance(node, ast.JoinedStr) and len(node.values) == 1 and isinstance(node.values[0], ast.FormattedValue):
+        return assigned_values(node.values[0].value, imported)
+    if isinstance(node, ast.Call) and len(node.args) == 1 and real_names(node.func, imported) & set(PATH_CALLS):
+        return assigned_values(node.args[0], imported)
+    return [node]
+
+
+def is_bare_program(node):
+    """A string whose first word is a program: "bash", or a command line such as the one `env -S` takes."""
+    words = (text_of(node) or "").split(maxsplit=1)
+    return bool(words) and words[0].rsplit("/", 1)[-1] in PROCESS_NAMES
+
+
+def is_process_reference(node, imported):
+    """A program by constant name, absolute path or `which()`; bare strings depend on where they are."""
+    if isinstance(node, (ast.Name, ast.Attribute)):
+        return isinstance(node.ctx, ast.Load) and any(
+            name.lower() in PROCESS_NAMES for name in real_names(node, imported))
+    if isinstance(node, (ast.Constant, ast.JoinedStr)):
+        return is_bare_program(node) and text_of(node).startswith("/")
+    if isinstance(node, ast.Call) and "which" in real_names(node.func, imported):
+        return any(is_bare_program(value) for arg in node.args for value in assigned_values(arg, imported))
+    return False
+
+
+def may_be_reference(node, imported):
+    return any(is_process_reference(value, imported) for value in assigned_values(node, imported))
+
+
+def may_be_bare(node, imported):
+    return any(map(is_bare_program, assigned_values(node, imported)))
+
+
+def names_a_command(elements, imported):
+    """A bare program name anywhere in the list, since any earlier element may run it (sudo, env, runuser…).
+    Only after a package manager is it a package name (`[SUDO, DNF5, "install", "curl"]`)."""
+    for element in elements:
+        if may_be_bare(element, imported):
+            return True
+        if all(program_words(value, imported) <= set(PACKAGE_MANAGERS)
+               for value in assigned_values(element, imported)):
+            return False
+    return False
+
+
+def imported_names(tree):
+    """{local name: {(module, real name)}} of every `from … import` and `import … as` of the file (module "" for
+    the latter). A name bound twice keeps both. `from os|subprocess import *` binds the calls that matter."""
+    names = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        module = node.module if isinstance(node, ast.ImportFrom) else ""
+        for alias in node.names:
+            if alias.name == "*":
+                for name in STAR_CALLS.get(module, ()):
+                    names.setdefault(name, set()).add((module, name))
+            else:
+                names.setdefault(alias.asname or alias.name, set()).add((module, alias.name))
+    return names
+
+
+def is_false(node):
+    return isinstance(node, ast.Constant) and node.value is False
+
+
+def may_pass_shell(keyword, imported):
+    """`shell=` other than False, also inside a literal `**` dict."""
+    if keyword.arg == "shell":
+        return not is_false(keyword.value)
+    return keyword.arg is None and any(
+        isinstance(key, ast.Constant) and key.value in ("shell", "executable", "args")
+        for value in assigned_values(keyword.value, imported) if isinstance(value, ast.Dict) for key in value.keys)
+
+
+def calls_subprocess(call, imported):
+    """`subprocess.run`, also through `import subprocess as sp`, or a name imported from subprocess."""
+    if isinstance(call.func, ast.Attribute):
+        return "subprocess" in real_names(call.func.value, imported)
+    return isinstance(call.func, ast.Name) and any(
+        module == "subprocess" for module, _ in imported.get(call.func.id, ()))
+
+
+def hides_keywords(call, imported):
+    """A call to subprocess with a `**` that may be other than a literal dict of constant keys: it may hold
+    shell= or executable=."""
+    return calls_subprocess(call, imported) and any(
+        keyword.arg is None and not all(
+            isinstance(value, ast.Dict) and all(isinstance(key, ast.Constant) for key in value.keys)
+            for value in assigned_values(keyword.value, imported))
+        for keyword in call.keywords)
+
+
+def passes_shell_by_position(call, imported):
+    """shell= given by position to a subprocess call that takes Popen's arguments."""
+    return (calls_subprocess(call, imported) and bool(real_names(call.func, imported) & set(POPEN_CALLS))
+            and len(call.args) > SHELL_POSITION and not is_false(call.args[SHELL_POSITION]))
+
+
+def passes_a_command(call, imported):
+    """os.system and similar, `shell=`, or a program given to a call that runs it or builds an argument list."""
+    if (any(may_pass_shell(keyword, imported) for keyword in call.keywords) or hides_keywords(call, imported)
+            or passes_shell_by_position(call, imported)):
+        return True
+    names = real_names(call.func, imported)
+    if isinstance(call.func, ast.Name):
+        bindings = {("", call.func.id), *imported.get(call.func.id, ())}
+    else:
+        bindings = {("os", name) for name in names}  # `x.system(…)`, whatever the module is called
+    shell = any(name in SHELL_CALLS and (name not in OS_SHELL_CALLS or module == "os") for module, name in bindings)
+    if shell and (call.args or call.keywords):  # any argument, by position or by name
+        return True
+    values = [keyword.value for keyword in call.keywords if keyword.arg == "executable"]
+    if any(name in SINK_CALLS or name.startswith(SINK_PREFIXES) for name in names):
+        values += [*call.args, *(keyword.value for keyword in call.keywords if keyword.arg in PROGRAM_KEYWORDS)]
+    return any(may_be_reference(value, imported) or may_be_bare(value, imported) for value in values)
+
+
+def process_references(source):
+    """{function: [code]} of what names a download or shell program as a command, as `ast.unparse` writes it:
+    lists and tuples, assignments of the program, dict keys and values, parameter defaults, calls that run it and
+    any string that is the name of its constant (`getattr(webicons, "CURL")`).
+    Only the names of PROCESS_NAMES count, and that list is closed. A program read from a table by subscript
+    (`COMPONENTS['npm'][0]`) is not seen here: holder_reads records it.
+    It reads the code, not the values. Limits, not seen (examples, not exhaustive; AGENTS.md cites them too):
+    names built at run time;
+    bare strings stored in variables, dicts or defaults; functions or modules renamed by assignment (`r = run`,
+    `sp = subprocess`); a function that returns the program (`return BASH`); the program inside a set or a
+    comprehension, or given to a function not listed here (`functools.partial`, `appendleft`); `which(cmd=…)`;
+    a path transformed by a method or function (`Path(BASH).resolve()`, `os.path.realpath(BASH)`); `*`
+    arguments and later changes of a variable."""
+    found = {}
+    tree = ast.parse(source)
+    imported = imported_names(tree)
+
+    def visit(node, scope):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            scope = node.name
+        children = ast.iter_child_nodes(node)
+        if isinstance(node, ast.Call) and is_name(node.func, "map") and node.args and is_name(node.args[0], "available"):
+            # `map(available, (CURL, BASH))` only asks whether they exist: that tuple is no command, but what
+            # it holds is read.
+            children = [inner for arg in node.args[1:]
+                        for inner in (arg.elts if isinstance(arg, (ast.List, ast.Tuple)) else [arg])]
+        hit = False
+        if isinstance(node, (ast.List, ast.Tuple)):
+            hit = (any(may_be_reference(element, imported) for element in node.elts)
+                   or names_a_command(node.elts, imported))
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
+            hit = may_be_reference(node.value, imported)
+        elif isinstance(node, ast.Call):
+            hit = passes_a_command(node, imported)
+        elif isinstance(node, (ast.Dict, ast.arguments)):
+            held = ([*node.keys, *node.values] if isinstance(node, ast.Dict)
+                    else [*node.defaults, *node.kw_defaults])
+            hit = any(may_be_reference(value, imported) for value in held)
+        elif isinstance(node, ast.Constant):
+            hit = text_of(node) in PROGRAM_CONSTANTS
+        if hit:
+            found.setdefault(scope, []).append(ast.unparse(node))
+        for child in children:
+            visit(child, scope)
+
+    visit(tree, "<module>")
+    return found
+
+
+def scoped_nodes(tree):
+    """(node, name of the innermost function or "<module>") of every node under `tree`."""
+    def walk(parent, scope):
+        if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            scope = parent.name
+        for child in ast.iter_child_nodes(parent):
+            yield child, scope
+            yield from walk(child, scope)
+
+    yield from walk(tree, "<module>")
+
+
+def parent_nodes(tree):
+    return {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+
+
+def outside_functions(node):
+    for child in ast.iter_child_nodes(node):
+        if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            yield child
+            yield from outside_functions(child)
+
+
+def module_holders(source):
+    """The names of the module or class level tables, bound with `=` or `:=`, that hold a download or shell
+    program."""
+    tree = ast.parse(source)
+    imported = imported_names(tree)
+    containers = (ast.List, ast.Tuple, ast.Dict, ast.Set, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+    found = set()
+    for node in outside_functions(tree):
+        if not isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) or node.value is None:
+            continue
+        inner = list(ast.walk(node.value))
+        if (any(isinstance(item, containers)
+                or isinstance(item, ast.Call) and "dict" in real_names(item.func, imported) for item in inner)
+                and any(is_process_reference(item, imported) or is_bare_program(item) for item in inner)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            found |= {name.id for target in targets for name in ast.walk(target) if isinstance(name, ast.Name)}
+    return found
+
+
+def target_text(target):
+    """A target without the parentheses of its tuples, which Python versions write differently."""
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return ", ".join(map(target_text, target.elts))
+    return ast.unparse(target)
+
+
+def holder_read(node, parents):
+    """What is read from a table mentioned at `node`, or None for a membership test."""
+    parent = parents[id(node)]
+    while (isinstance(parent, (ast.Subscript, ast.Attribute)) and parent.value is node
+           or isinstance(parent, ast.Call) and parent.func is node):
+        node, parent = parent, parents[id(parent)]
+    if (isinstance(parent, ast.Compare) and node in parent.comparators
+            and all(isinstance(operator, (ast.In, ast.NotIn)) for operator in parent.ops)):
+        return None
+    if isinstance(parent, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and parent.value is node:
+        targets = parent.targets if isinstance(parent, ast.Assign) else [parent.target]
+        return f"{' = '.join(map(target_text, targets))} = {ast.unparse(node)}"
+    if isinstance(parent, (ast.For, ast.AsyncFor, ast.comprehension)) and parent.iter is node:
+        return f"for {target_text(parent.target)} in {ast.unparse(node)}"
+    return ast.unparse(node)
+
+
+def holder_reads(source):
+    """{function: [code]} of every mention of a table that holds a download or shell program: by name, attribute,
+    import or a string with its name."""
+    tree = ast.parse(source)
+    imported = imported_names(tree)
+    parents = parent_nodes(tree)
+    holders = set(PROGRAM_HOLDERS) | module_holders(source)
+    found = {}
+    for node, scope in scoped_nodes(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            if any(alias.name in holders for alias in node.names):
+                found.setdefault(scope, []).append(ast.unparse(node))
+            continue
+        if isinstance(node, ast.Name):
+            hit = isinstance(node.ctx, ast.Load) and bool(real_names(node, imported) & holders)
+        elif isinstance(node, ast.Attribute):
+            hit = node.attr in holders
+        else:
+            hit = isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in holders
+        text = holder_read(node, parents) if hit else None
+        if text:
+            found.setdefault(scope, []).append(text)
+    return found
+
+
+def which_uses(source):
+    """{function: [code]} of each `shutil.which` that is not a direct lookup of an approved program."""
+    tree = ast.parse(source)
+    imported = imported_names(tree)
+    parents = parent_nodes(tree)
+    found = {}
+    for node, scope in scoped_nodes(tree):
+        if isinstance(node, ast.Attribute):
+            mention = node.attr == "which" and "shutil" in real_names(node.value, imported)
+        else:
+            mention = (isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+                       and ("shutil", "which") in imported.get(node.id, ()))
+        if not mention:
+            continue
+        parent = parents[id(node)]
+        if isinstance(parent, ast.Call) and parent.func is node:
+            looked = [*parent.args[:1], *(keyword.value for keyword in parent.keywords if keyword.arg == "cmd")]
+            if looked and all(text_of(value) in APPROVED_WHICH
+                              for argument in looked for value in assigned_values(argument, imported)):
+                continue
+        found.setdefault(scope, []).append(ast.unparse(parent))
+    return found
+
+
+def path_mentions(tree):
+    """Every program path written in a string; the variables of an f-string read as `{}`."""
+    parts = {id(part) for node in ast.walk(tree) if isinstance(node, ast.JoinedStr)
+             for part in node.values if isinstance(part, ast.Constant)}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            text = "".join(part.value if isinstance(part, ast.Constant) else "{}" for part in node.values)
+        else:
+            text = None if id(node) in parts else text_of(node)
+        if text is not None:
+            yield from PROGRAM_PATH.findall(text)
+
+
+def launched_programs(node, imported):
+    """The literal programs an argument list or command line starts with."""
+    for value in assigned_values(node, imported):
+        if isinstance(value, ast.Starred):
+            yield from launched_programs(value.value, imported)
+        elif isinstance(value, ast.BinOp) and isinstance(value.op, ast.Add):
+            yield from launched_programs(value.left, imported)
+        elif isinstance(value, (ast.List, ast.Tuple)):
+            if value.elts and isinstance(value.elts[0], ast.Starred):
+                yield from launched_programs(value.elts[0], imported)
+            elif value.elts:
+                for item in assigned_values(value.elts[0], imported):
+                    text = text_of(item)
+                    if text is not None:
+                        yield text
+        else:
+            yield from (text_of(value) or "").split(maxsplit=1)[:1]
+
+
+def launches(call, imported):
+    """The literal programs a subprocess, os.exec*, os.spawn* or create_subprocess_exec call starts."""
+    names = real_names(call.func, imported)
+    values = [keyword.value for keyword in call.keywords if keyword.arg == "executable"]
+    position, keywords = None, ()
+    if "create_subprocess_exec" in names or (names & set(RUN_CALLS) and calls_subprocess(call, imported)):
+        position, keywords = 0, ("args", "program")
+    elif any(map(OS_PROGRAM_CALL.fullmatch, names)):
+        position = 1 if any(name.startswith("spawn") for name in names) else 0
+        keywords = ("file", "path")
+    if position is not None:
+        values += call.args[position:position + 1]
+        values += [keyword.value for keyword in call.keywords if keyword.arg in keywords]
+    if names & set(POPEN_CALLS) and calls_subprocess(call, imported):  # `Popen(argv, -1, "/opt/x")`
+        values += call.args[EXECUTABLE_POSITION:EXECUTABLE_POSITION + 1]
+    return [program for value in values for program in launched_programs(value, imported)]
+
+
+def unapproved_programs(name, source):
+    r"""Program paths outside the approved list, written in any string, and literal programs run without one.
+
+    A static safety net, not a complete analyzer; what it does not see is left to review.
+
+    Known cases not detected (examples, not exhaustive):
+    - an argv or program written as another expression (wrapped in a call, sliced, repeated, indexed, in a
+      comprehension, unpacked or on the right of a concatenation, of which only the left side is read):
+      `subprocess.run(list(["evil", u]))`, `subprocess.run(["evil", u][:])`, `subprocess.run(["evil"] * 1)`,
+      `subprocess.run([["evil"][0], u])`, `subprocess.run([x for x in ("evil", u)])`,
+      `subprocess.run(*[["evil", u]])`, `subprocess.run([] + ["evil"])`.
+    - a function or module obtained by its written name, without assigning it: `getattr(os, "system")(line)`,
+      `getattr(subprocess, "run")(["evil"])`, `getattr(shutil, "which")("evil")`,
+      `__import__("subprocess").run(["evil"])` or `which("evil")` after `from shutil import *`.
+    - a new module table bound without `=` or `:=`, which PROGRAM_HOLDERS is not required to list:
+      `for T in ({"a": "npm"},):`.
+    - a URL written with string escapes: `"https:\/\/evil.example/i.sh"`, `"https://evil.example/i.\x73h"`,
+      `"https://evil.example/i\u002esh"`.
+    - a path right after a letter, a digit, `_`, `.`, `~` or `-`, such as one stuck to its option:
+      `"-x/usr/bin/evil"`.
+    - an argv stored in a variable before it runs, when its program is outside the closed list and has no path
+      or one outside the directories of PROGRAM_PATH: `argv = ["/opt/evil", u]`.
+    """
+    tree = ast.parse(source)
+    imported = imported_names(tree)
+    for path in path_mentions(tree):
+        if path not in APPROVED_PROGRAM_PATHS and (name, path) not in APPROVED_PATH_TEMPLATES:
+            yield f"{name}: program path outside the approved list: {path}"
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            for program in launches(node, imported):
+                if program not in APPROVED_PROGRAM_PATHS:
+                    yield f"{name}: program run outside the approved list: {program}"
+
+
+def placeholder_end(line, start):
+    """The index after the bracket that closes the one at `start`, skipping quoted text; None if it stays open."""
+    depth, quote = 0, ""
+    for index in range(start, len(line)):
+        char = line[index]
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'`":
+            quote = char
+        elif char == line[start]:
+            depth += 1
+        elif char == CLOSERS[line[start]]:
+            depth -= 1
+            if not depth:
+                return index + 1
+    return None
+
+
+def unlisted_extension(shape):
+    """Whether the file a URL names (its last path segment, query or fragment) has an extension that is not one of
+    DATA_EXTENSIONS. A host has no file: `https://claude.ai/`."""
+    path, *extra = re.split(r"[?#]", shape)
+    files = [path.rstrip("/").rpartition("/")[2]] if "/" in path.rstrip("/") else []
+    files += [value for part in extra for value in re.split(r"[&=;/]", part)]
+    return any(extension.lower() not in DATA_EXTENSIONS
+               for file in files for extension in FILE_EXTENSION.findall(file))
+
+
+def installer_urls(line):
+    """The installer URLs named in a line, whole: an installer extension anywhere in them, or a file with an
+    extension that is not a data one. A `{…}`, `${…}` or `$(…)` placeholder is part of the URL with whatever it
+    holds; the extension has to be written outside of them. Parentheses are part of the URL too, except a `)`
+    without its `(` in it: that one closes what holds the URL. `%XX` is decoded once before reading extensions."""
+    for start in URL_START.finditer(line):
+        index, shape, depth = start.end(), "", 0
+        while index < len(line):
+            char = line[index]
+            end = None
+            if char == "{" or line.startswith("$(", index):
+                end = placeholder_end(line, index + (char == "$"))
+            if end:
+                shape, index = shape + "{}", end
+            elif char.isspace() or char in URL_DELIMITERS or (char == ")" and not depth):
+                break
+            else:
+                depth += (char == "(") - (char == ")")
+                shape, index = shape + char, index + 1
+        shape = unquote(shape)  # `i%2Esh` names i.sh
+        host = re.split(r"[/?#]", shape, maxsplit=1)[0]
+        if HOST_INSTALLER.search(host) or PATH_INSTALLER.search(shape, len(host)) or unlisted_extension(shape):
+            yield line[start.start():index].rstrip(".,;:")  # punctuation of the sentence or command
+
+
+def installer_url_findings(name, text):
+    approved_urls = {target for method, target in APPROVED_AI_TOOLS.values() if method == "bash"}
+    for number, line in enumerate(text.splitlines(), 1):
+        for url in installer_urls(line):
+            if url not in approved_urls:
+                yield f"{name}:{number}: installer URL outside the approved list: {url}"
+
+
+def python_sources():
+    for name in scanned_names():
+        if not name.startswith(("bin/", "lib/", "scripts/", "shell/")):
+            continue
+        text = (ROOT / name).read_text(encoding="utf-8", errors="replace")
+        first = text.partition("\n")[0]
+        if name.endswith(".py") or (first.startswith("#!") and "python" in first):
+            yield name, text
+
+
 class ProjectRulesTests(unittest.TestCase):
     MAINTENANCE = MAINTENANCE
+
+    def test_ai_tools_are_exactly_the_approved_list_of_agents_md(self):
+        source = (ROOT / MAINTENANCE).read_text(encoding="utf-8")
+        agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertEqual([], ai_tools_findings(source, agents), "AGENTS.md rule 1e")
+
+    def test_ai_tools_changes_without_approval_are_found(self):
+        source = (ROOT / MAINTENANCE).read_text(encoding="utf-8")
+        agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        entry = '    "pi": ("pi", "npm", "@earendil-works/pi-coding-agent"),\n'
+        for old, new in ((entry, entry + '    "new": ("new", "npm", "new-cli"),\n'),
+                         (entry, ""),
+                         ("AI_TOOLS = {", "AI_TOOLS = TOOLS = {"),  # an alias that could add a tool
+                         ("https://claude.ai/install.sh", "https://claude.ai.example/install.sh"),
+                         ('"@openai/codex"', '"@openai/codex-evil"'),
+                         ('"script", "https://claude.ai/install.sh"', '"rpm", "https://claude.ai/install.sh"'),
+                         (entry, entry + "}\nAI_TOOLS = {\n"),
+                         ("AI_URLS = {", 'AI_TOOLS["new"] = ("new", "npm", "x")\nAI_URLS = {'),
+                         ("AI_URLS = {", "AI_TOOLS.update(EXTRA)\nAI_URLS = {"),
+                         ("AI_URLS = {", "AI_TOOLS |= EXTRA\nAI_URLS = {"),
+                         ("AI_URLS = {", "tools = AI_TOOLS\nAI_URLS = {"),
+                         ("AI_URLS = {", "tools: dict = AI_TOOLS\nAI_URLS = {"),
+                         ("AI_URLS = {", "(z := AI_TOOLS)\nAI_URLS = {"),
+                         ("AI_URLS = {", "z, y = AI_TOOLS, 1\nAI_URLS = {"),
+                         ("AI_URLS = {", 'dict.update(AI_TOOLS, {"n": 1})\nAI_URLS = {'),
+                         ("AI_URLS = {", 'globals()["AI_TOOLS"]["n"] = 1\nAI_URLS = {'),
+                         ("AI_URLS = {", "from other import AI_TOOLS\nAI_URLS = {"),
+                         ("AI_URLS = {", "from other import tools as AI_TOOLS\nAI_URLS = {"),
+                         ("AI_URLS = {", "change(AI_TOOLS)\nAI_URLS = {"),
+                         ("AI_URLS = {", "del AI_TOOLS['pi']\nAI_URLS = {"),
+                         ("AI_URLS = {", "def change(AI_TOOLS):\n    pass\nAI_URLS = {"),
+                         ("AI_URLS = {", "for x in AI_TOOLS.popitem():\n    pass\nAI_URLS = {"),
+                         ("AI_URLS = {", "def change():\n    global AI_TOOLS\nAI_URLS = {"),
+                         # only `in` and `not in` are known comparisons, each for its own right side
+                         ("AI_URLS = {", "z == AI_TOOLS\nAI_URLS = {"),
+                         ("AI_URLS = {", "z != AI_TOOLS\nAI_URLS = {"),
+                         ("AI_URLS = {", "z in y == AI_TOOLS\nAI_URLS = {"),
+                         # .items() only to loop over it, .get() and no other method
+                         ("AI_URLS = {", "for x in AI_TOOLS.values():\n    pass\nAI_URLS = {"),
+                         ("AI_URLS = {", "z = AI_TOOLS.items()\nAI_URLS = {"),
+                         ("AI_URLS = {", "AI_TOOLS.pop(z)\nAI_URLS = {"),
+                         (entry,'    "pi": ["pi", "npm", "@earendil-works/pi-coding-agent"],\n')):
+            self.assertIn(old, source)
+            self.assertTrue(ai_tools_findings(source.replace(old, new, 1), agents), new)
+        # each known read on its own is accepted
+        for read in ("z in AI_TOOLS", "z not in AI_TOOLS", "for z in AI_TOOLS:\n    pass",
+                     "for z in AI_TOOLS.items():\n    pass", "[z for z in AI_TOOLS]",
+                     "[z for z in AI_TOOLS.items()]", "AI_TOOLS[z]", "AI_TOOLS.get(z)"):
+            self.assertEqual([], ai_tools_findings(f"{source}\n{read}\n", agents), read)
+        for name, binary in APPROVED_AI_BINARIES.items():
+            old = f'"{name}": ("{binary}",'
+            self.assertIn(old, source)
+            self.assertTrue(ai_tools_findings(source.replace(old, f'"{name}": ("evil",', 1), agents), name)
+        for twice_or_never in (source + "\nAI_TOOLS = {}\n", "x = 1"):
+            with self.assertRaisesRegex(ValueError, "defined exactly once"):
+                code_ai_tools(twice_or_never)
+        line = "- `pi` · `npm` · `@earendil-works/pi-coding-agent`"
+        url = "https://evil.example/install.sh"
+        self.assertIn(line, agents)
+        unread = [f"{line}\n   - `new` · `bash` · {url}",  # no backticks
+                  f"{line}\n   - `new` · `bash` · `{url}` (nuevo)",  # text after the source
+                  f"{line}\n   * `new` · `bash` · `{url}`",  # another bullet
+                  f"{line}\n     también {url}"]  # a continuation line
+        # An item after a blank line still belongs to the list.
+        unread += [f"{line}\n\n   {mark} `new` · `bash` · {url}" for mark in ("-", "*", "+", "3.", "3)")]
+        for new in unread:
+            found = ai_tools_findings(source, agents.replace(line, new, 1))
+            self.assertTrue(any("not read" in item for item in found), new)
+        # So does one written before the header of the list.
+        self.assertIn(AI_LIST_HEADER, agents)
+        early = agents.replace(AI_LIST_HEADER, f"\n   - `new` · `bash` · {url}\n\n   {AI_LIST_HEADER}", 1)
+        self.assertTrue(any("not read" in item for item in ai_tools_findings(source, early)))
+        added = f"{line}\n\n   - `new` · `bash` · `{url}`"
+        self.assertTrue(ai_tools_findings(source, agents.replace(line, added, 1)), added)
+        for old, new in (("https://x.ai/cli/install.sh", "https://x.ai/install.sh"),
+                         ("- `pi` · `npm`", "- `pi` · `bash`"),
+                         ("- `grok` ·", "- `grok-2` ·"),
+                         (line, line + "\n   " + line)):
+            self.assertIn(old, agents)
+            self.assertTrue(ai_tools_findings(source, agents.replace(old, new, 1)), new)
+
+    def test_ai_tools_is_not_touched_from_other_code(self):
+        found = [f"{name}:{line}" for name, text in python_sources() if name != MAINTENANCE
+                 for line in ai_tools_uses(ast.parse(text), set())]
+        self.assertEqual([], found, "AGENTS.md rule 1e")
+        for sample in ('maintenance.AI_TOOLS["n"] = 1', 'maintenance["AI_TOOLS"].clear()',
+                       "from maintenance import AI_TOOLS"):
+            self.assertTrue(list(ai_tools_uses(ast.parse(sample), set())), sample)
+
+    def test_download_and_shell_argument_lists_are_only_the_approved_ones(self):
+        found = {(name, scope): sorted(code) for name, text in python_sources()
+                 for scope, code in process_references(text).items()}
+        approved = {key: sorted(code) for key, code in APPROVED_PROCESS_REFERENCES.items()}
+        self.assertEqual(approved, found, "AGENTS.md rule 1: review the new or changed download or shell")
+
+    def test_download_and_shell_argument_lists_are_found_far_from_the_calls(self):
+        for sample in ('args = [CURL, "-fsSL", url]\n' + "x = 1\n" * 50 + "subprocess.run(args)",
+                       "argv = (BASH, path)", 'argv = [SUDO, "--", "/usr/bin/bash", path]',
+                       'argv = ["curl", url]', 'argv = [shutil.which("wget"), url]', "tool = CURL",
+                       "argv = [webicons.CURL, url]", 'argv = [npm, "install", "-g", name]',
+                       'argv = [SUDO, "--", "bash", path]', 'argv = ["sudo", "bash", path]',
+                       'argv = ["sudo", "-u", "root", "bash"]', 'argv = ["/usr/bin/env", "bash", path]',
+                       'argv = ["env", "curl", url]', 'argv = ["bash"]', 'subprocess.run(("bash",))',
+                       "cmd.append(CURL)", 'cmd.insert(0, "bash")', "subprocess.run(argv, executable=BASH)",
+                       "os.execv(BASH, args)", 'os.execlp("bash", "bash", path)', 'subprocess.Popen("sh")',
+                       'os.system("bash " + path)', 'subprocess.run("curl https://example.org", shell=True)',
+                       "tool = found or NPM", "os.popen(line)", "from os import popen\npopen(line)",
+                       "from os import system as launch\nlaunch(line)", "from os import *\nsystem(line)",
+                       "getoutput(line)", 'popen("sh")', "popen(BASH)",
+                       'argv = [shutil.which("bash") or "x", p]', "argv = [BASH if c else D, p]",
+                       "argv = [str(BASH), p]", "argv = [Path(BASH), p]", "argv = [os.fspath(CURL), url]",
+                       'argv = [f"{BASH}", p]', 'argv = ["x" or "bash", p]', "tool = str(BASH)",
+                       "subprocess.run(str(BASH))", "cmd.append(x or CURL)", 'cmd.append("sh" if c else d)',
+                       'from shutil import which\nargv = [which("curl"), u]',
+                       'from shutil import which as w\nargv = [w("curl"), u]',
+                       "from subprocess import run as r\nr(BASH)", "from subprocess import getoutput as g\ng(x)",
+                       "from os import execv as e\ne(BASH, a)", "from webicons import CURL as C\nargv = [C, url]",
+                       'argv = ["runuser", "-u", user, "--", "bash"]', 'argv = ["nsenter", "-t", pid, "sh"]',
+                       'argv = ["env", "-S", "bash x"]', 'argv = ["dash", path]', 'argv = [shutil.which("zsh")]',
+                       'subprocess.run(line, **{"shell": True})', "subprocess.run(line, **options)",
+                       'subprocess.run(line, **({"shell": True} if c else {}))',
+                       'subprocess.run(line, **({} if c else {"executable": x}))',
+                       "subprocess.run(line, **({} if c else options))",
+                       "subprocess.run(line, **(options if c else {}))",
+                       'subprocess.run(line, **({"input": d} if c else {**options}))',
+                       'subprocess.run(line, **({} if c else {"args": x} if d else {}))',
+                       'launch(line, **({"shell": True} if c else options))',
+                       'tool = ("codex", "npm", "@openai/codex")',
+                       # aliases of str(), Path(), fspath(); a local name may be bound to more than one thing
+                       "from pathlib import Path as P\nsubprocess.run([P(BASH), p])",
+                       "from os import fspath as f\nargv = [f(CURL), url]",
+                       "from tools import SHELL_PATH as BASH\nargv = [BASH, p]",
+                       "from subprocess import run as r\nr(BASH)\nfrom x import other as r",
+                       'from tools import env as DNF5\nargv = [DNF5, "bash", p]',
+                       # `**` in a call to subprocess, however it was imported
+                       "from subprocess import run\nrun(line, **options)",
+                       "from subprocess import run as r\nr(line, **options)",
+                       "from subprocess import *\nrun(line, **options)",
+                       "from subprocess import Popen\nPopen(line, **(options or {}))",
+                       "import subprocess as sp\nsp.run(line, **options)",
+                       "import subprocess as sp\nsp.run(line, **options)\nimport other as sp",
+                       'launch(line, **(options or {"shell": True}))',
+                       # one sample for each way of reading the code
+                       "subprocess.run(line, shell=True)", "argv = [D if c else BASH, p]", 'argv = [(t := "bash"), p]',
+                       'argv = [shutil.which(x or "curl"), u]', 'argv = [DNF5 if c else "env", "bash", p]',
+                       "map(run, (BASH,))", "f(t := BASH)", "tool: str = BASH", "subprocess.run(args=BASH)",
+                       # the map exemption reads its arguments
+                       "map(available, (subprocess.run([BASH, p]),))", "map(available, [[BASH, p]])",
+                       "map(available, subprocess.check_output(BASH))",
+                       # bytes, dict keys and values, parameter defaults
+                       'argv = [b"/usr/bin/bash", p]', 'argv = [b"bash", p]', 'tool = b"/usr/bin/curl"',
+                       'tools = {"x": BASH}', "tools = {BASH: 1}", 'tools = {"x": "/usr/bin/bash"}',
+                       "lambda tool=BASH: tool", "lambda *, tool=BASH: tool",
+                       # arguments by name: any one of a shell call, and the program of a sink
+                       "os.system(command=x)", "os.popen(cmd=x)", "subprocess.getoutput(cmd=x)",
+                       "subprocess.getstatusoutput(cmd=x)", 'os.system(**{"command": x})',
+                       'os.popen(**{"cmd": x})', 'subprocess.getoutput(**{"cmd": x})',
+                       'subprocess.getstatusoutput(**{"cmd": x})', "asyncio.create_subprocess_shell(cmd=x)",
+                       "from os import system\nsystem(command=x)", "os.spawnv(mode=0, file=BASH, args=a)",
+                       'os.spawnv(mode=0, file="bash", args=a)', "asyncio.create_subprocess_exec(program=BASH)",
+                       "os.execve(path=BASH, argv=a, env=e)", "pty.spawn(argv=BASH)",
+                       # f-strings without variables
+                       'argv = [f"/usr/bin/bash", p]', 'argv = [f"bash", p]', 'tool = f"/usr/bin/curl"',
+                       # a call is no package manager; only map() has the exemption of `available`
+                       'argv = [wrapper(), "bash", p]', "subprocess.run(available, (BASH, p))",
+                       # shell= by position
+                       "from subprocess import run as r\nr(x, -1, None, None, None, None, None, True, True)",
+                       # which() with more than the program; shell= among other keys of a `**`
+                       'tool = shutil.which("curl", os.X_OK)',
+                       'subprocess.run(line, **{"check": True, "shell": True})',
+                       # a program constant read by its name, as a string
+                       'argv = [globals()["BASH"], p]', 'argv = [getattr(webicons, "CURL"), u]',
+                       'subprocess.run([vars(maintenance)["NPM"], "exec", "evil"])', 'run(getattr(m, b"BASH"))'):
+            found = process_references(sample)
+            self.assertEqual(["<module>"], list(found), sample)
+            self.assertEqual(1, len(found["<module>"]), sample)
+        self.assertEqual({"run": ["[CURL, url]"]}, process_references("def run(url):\n    a = [CURL, url]\n"))
+        self.assertEqual({"run": ["[CURL, url]"]},
+                         process_references("async def run(url):\n    a = [CURL, url]\n"))
+        self.assertEqual({"f": ["tool=BASH"]}, process_references("def f(tool=BASH):\n    pass\n"))
+        for sample in ('names = {"base", "bash"}', "ok = all(map(available, (CURL, BASH)))", 'status = {"a": "curl"}',
+                       'argv = [DNF5, "install", "curl"]', 'argv = [SUDO, DNF5, "install", "curl"]',
+                       'ok = installer == "npm"', "platform.system()", 'argv = ["the shell", str(path)]',
+                       'subprocess.run(argv, **{"check": True})',
+                       'subprocess.run(argv, **({"input": data, "stdout": PIPE} if args == write else {}))',
+                       "subprocess.run(args, shell=False, check=False)", 'missing = not shutil.which("npm")',
+                       "def connect(client, popen):\n    popen(rdp_argv(client), stdin=PIPE)", "system(plan)",
+                       "subprocess.run(argv, input=BASH)", 'argv = [f"dnf5", "install", "curl"]',
+                       "from os import path\npopen(argv)", 'from tools import DNF5\nargv = [DNF5, "install", "curl"]',
+                       "from other import run\nrun(line, **options)", "def f(run):\n    run(line, **options)",
+                       'import subprocess as sp\nsp.run(argv, **{"check": True})',
+                       'from subprocess import run\nrun(argv, **{"check": True})',
+                       "ok = map(available, [CURL, BASH])", 'argv = [b"dnf5", "install", "curl"]',
+                       "def f(a, *, b):\n    pass",
+                       "subprocess.run(argv, -1, None, None, None, None, None, True, False)",
+                       "subprocess.run(argv, -1, None, None, None, None, None, True)",
+                       "other.run(argv, -1, None, None, None, None, None, True, True)",
+                       "subprocess.other(argv, -1, None, None, None, None, None, True, True)",
+                       # an f-string with more than the value is another word; only which() looks a program up;
+                       # only `**` passes the keys of a dict
+                       'argv = [f"{BASH}-completion", p]', 'tool = f"{CURL}-config"', 'name = describe("curl")',
+                       'subprocess.run(argv, env={"args": "x"})',
+                       # only the exact name of the constant
+                       'x = "BASHRC"', 'ok = name == "Bash"', 'x = "a BASH script"'):
+            self.assertEqual({}, process_references(sample), sample)
+
+    def test_every_name_the_detector_reads_has_its_own_sample(self):
+        # The names are written again here on purpose: removing one from the detector's lists must fail.
+        samples = [f'argv = ["{program}", x]' for program in (
+            "curl", "wget", "wget2", "aria2c", "npm", "bash", "rbash", "sh", "dash", "ash", "zsh", "ksh", "mksh",
+            "csh", "tcsh", "fish", "yash", "busybox", "pwsh", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "uv",
+            "uvx", "pipx", "deno", "corepack")]
+        samples += [f'getattr(module, "{constant}")' for constant in (
+            "CURL", "WGET", "WGET2", "ARIA2C", "NPM", "BASH", "RBASH", "SH", "DASH", "ASH", "ZSH", "KSH", "MKSH",
+            "CSH", "TCSH", "FISH", "YASH", "BUSYBOX", "PWSH", "NPX", "PNPM", "PNPX", "YARN", "BUN", "BUNX", "UV",
+            "UVX", "PIPX", "DENO", "COREPACK")]
+        samples += [f"x.{call}(line)" for call in ("getoutput", "getstatusoutput", "create_subprocess_shell")]
+        samples += [f"os.{call}(line)" for call in ("system", "popen")]
+        samples += [f"from os import *\n{call}(line)" for call in ("system", "popen")]
+        samples += [f"{call}(BASH)" for call in (
+            "run", "Popen", "popen", "call", "check_call", "check_output", "create_subprocess_exec", "append",
+            "insert")]
+        samples += [f"os.{call}(BASH, a)" for call in ("execv", "spawnv", "posix_spawn")]
+        samples += [f"os.spawnv({keyword}=BASH)"
+                    for keyword in ("args", "argv", "executable", "file", "path", "program")]
+        samples += [f"from subprocess import *\n{call}(**options)" for call in (
+            "run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput")]
+        samples += [f"subprocess.{call}(argv, -1, None, None, None, None, None, True, True)"
+                    for call in ("run", "Popen", "call", "check_call", "check_output")]
+        # shell= is a finding unless it is the constant False: a variable or a 0 too, by name and by position.
+        for value in ("flag", "0"):
+            samples += [f"subprocess.run(argv, shell={value})",
+                        f"subprocess.run(argv, -1, None, None, None, None, None, True, {value})"]
+        for sample in samples:
+            self.assertEqual(1, len(process_references(sample).get("<module>", [])), sample)
+
+    def test_a_change_inside_an_approved_command_is_found(self):
+        source = (ROOT / MAINTENANCE).read_text(encoding="utf-8")
+        old = "subprocess.run([BASH, str(path)], check=False)"
+        self.assertIn(old, source)
+        changed = source.replace(old, 'subprocess.run([BASH, "/tmp/other"], check=False)', 1)
+        self.assertNotEqual(process_references(source), process_references(changed))
+
+    def test_no_installer_url_outside_the_approved_list(self):
+        found = [item for name in scanned_names() if is_code(name)
+                 for item in installer_url_findings(
+                     name, (ROOT / name).read_text(encoding="utf-8", errors="replace"))]
+        self.assertEqual([], found, "AGENTS.md rule 1e")
+        for sample in ('URL = "https://evil.example/install.sh"', 'x = "https://x.ai/cli/install2.sh"',
+                       "u = 'https://x/app.rpm'", '"https://x/i.py?a=1"', 'f"https://x/{v}/setup.run"',
+                       *(f'"https://x/app.{extension}"' for extension in (
+                           "sh", "bash", "rpm", "deb", "py", "run", "ps1", "appimage")),
+                       # placeholders hold anything: calls, spaces, quotes, braces
+                       'f"https://evil.example/{name}.{os.uname().machine}.rpm"',
+                       'f"https://evil.example/{get(x)}/install.sh"', 'f"https://evil.example/{a + b}.sh"',
+                       "`https://evil.example/${f(a)}/install.sh`", """f"https://evil.example/{d['k']}/i.sh" """,
+                       """f"https://evil.example/{d['}']}/i.sh" """, 'f"https://evil.example/{f({1: {2: 3}})}/i.sh"',
+                       '"https://evil.example/$(uname -m)/install.sh"', '"https://evil.example/$(a $(b))/i.sh"',
+                       '"https://evil.example/{/install.sh"', """f'https://evil.example/{d["}"]}/i.sh' """,
+                       'f"https://evil.example/{d[`}`]}/i.sh"', '"HTTPS://evil.example/I.SH"',
+                       # the whole URL is compared: an approved one with anything after it is another URL
+                       '"https://claude.ai/install.sh?x=1"', '"https://claude.ai/install.sh{x}"',
+                       '"https://claude.ai/install.sh/raw"',
+                       # a path after the file name still downloads it, and plain HTTP counts too
+                       '"https://evil.example/app.rpm/download"', '"https://evil.example/install.sh/raw"',
+                       '"http://evil.example/install.sh"',
+                       # parentheses are part of the URL: paired, nested or left open
+                       '"https://evil.example/(a)/i.sh"', '"https://evil.example/a_(b_(c))/i.sh"',
+                       '"https://evil.example/(a/i.sh"', '"https://claude.ai/install.sh(1)"',
+                       # every URL of a line, not only the first
+                       '"https://claude.ai/install.sh https://evil.example/i.sh"',
+                       # only the quote that opened a quoted text closes it
+                       """f"https://evil.example/{d['a}b']}/i.sh" """,
+                       """f'https://evil.example/{d["a'}b"]}/i.sh' """,
+                       # a placeholder keeps what follows the extension apart from it
+                       'f"https://evil.example/a.sh{x}md"',
+                       # any other extension that is not a data one: in the file, the query or the fragment
+                       *(f'"https://evil.example/i.{extension}"' for extension in (
+                           "zsh", "ksh", "fish", "pl", "rb", "whl", "exe", "tar.zst", "ZSH", "unknown")),
+                       '"https://evil.example/i.zsh/"', '"https://evil.example/i.pl?x=1"',
+                       '"https://evil.example/get?file=i.whl"', '"https://evil.example/get#i.ksh"',
+                       # whatever follows the extension that is not a word character, or a variable
+                       r'"https://evil.example/i.zsh\n"', 'f"https://evil.example/i.zsh{q}"',
+                       *(f'"https://evil.example/i.zsh{tail}"'
+                         for tail in (",x", ";x", "|x", "]", "@v1", "%20", "-latest", ".1")),
+                       '"https://evil.example/i.sh-latest"', '"https://evil.example/i.sh-latest/raw"',
+                       '"https://evil.example/i.sh,x/raw"', r'"https://evil.sh\n"', '"https://evil.sh:8080"',
+                       # an extension that starts with a digit, a percent-encoded dot, FTP
+                       '"https://evil.example/i.7z"', '"https://evil.example/i%2Esh"',
+                       '"https://evil.example/i%2ezsh"', '"ftp://evil.example/i.sh"', '"ftps://evil.example/i.zsh"'):
+            self.assertTrue(list(installer_url_findings("lib/x.py", sample)), sample)
+        for sample in ('"https://claude.ai/install.sh"', '"https://claude.ai/"', '"https://x/a.svg"',
+                       '"https://www.sh.example/page"', 'f"https://x/{self.run}/status"',
+                       "# from https://claude.ai/install.sh.", "curl https://claude.ai/install.sh;",
+                       "${URL:-https://claude.ai/install.sh}", "(https://claude.ai/install.sh)",
+                       # what ends a URL or is punctuation after it
+                       "curl https://claude.ai/install.sh -o x", "'https://claude.ai/install.sh'",
+                       "`https://claude.ai/install.sh`", "<https://claude.ai/install.sh>",
+                       "https://claude.ai/install.sh<in",
+                       "# https://claude.ai/install.sh, or", "# https://claude.ai/install.sh: it",
+                       # an unpaired `)` ends the URL, also after a paired one (the declared limit)
+                       '"(https://x/(a))/b.sh"', '"https://evil.example/)/i.sh"',
+                       # an extension split by a placeholder is not written outside of it
+                       'f"https://x/a.{v}sh"',
+                       # data files, versions and a host without a file
+                       '"https://x/a.git"', '"https://x/a.html#top"', '"https://x/a.json"', '"https://x/a.PNG?v=1.2.3"',
+                       '"https://evil.example"', '"https://x/v1.0"', '"https://x/metalink?repo=$channel"',
+                       # what follows a data extension, a name that goes on to another extension, a version
+                       r'"https://x/a.json\n"', '"https://x/a.git,x"', '"https://x/org.example.App.json"',
+                       '"https://x/v1.2.3-4"', r'"https://claude.ai\n"', '"https://www.sh-cdn.example/page"',
+                       '"https://x/a%20b.json"'):
+            self.assertEqual([], list(installer_url_findings("lib/x.py", sample)), sample)
+        # every line is read, and the finding says which one
+        text = '"https://evil.example/a.sh"\nx = 1\n"https://evil.example/b.sh"\n'
+        self.assertEqual(["lib/x.py:1: installer URL outside the approved list: https://evil.example/a.sh",
+                          "lib/x.py:3: installer URL outside the approved list: https://evil.example/b.sh"],
+                         list(installer_url_findings("lib/x.py", text)))
+
+    def test_rule_1_of_agents_md_is_the_approved_text(self):
+        agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        approved = " ".join(APPROVED_RULE_1.split())
+        self.assertEqual(approved, rule_one(agents), "AGENTS.md rule 1 changed without approval")
+        for old, new in (("\n2. ", "\n\n   También `evil`, instalado con npm.\n2. "),  # prose
+                         ("\n2. ", "\n\n   | evil | npm | evil |\n2. "),  # table row
+                         ("\n2. ", "\n\n   • `evil` · `npm` · `evil`\n2. "),  # another bullet
+                         ("nunca por tubería", "por tubería")):
+            self.assertIn(old, agents, old)
+            self.assertNotEqual(approved, rule_one(agents.replace(old, new, 1)), new)
+
+    def test_the_python_code_runs_only_approved_programs(self):
+        found = [item for name, source in python_sources() for item in unapproved_programs(name, source)]
+        self.assertEqual([], found, "AGENTS.md rule 1")
+        for sample in ('x = "/usr/bin/wget2"', 'x = "/usr/bin/rbash"', 'x = "/usr/bin/yash"',
+                       'x = "/usr/bin/evil-runner"', 'x = f"/usr/bin/{tool}"', 'x = "run /usr/local/bin/evil now"',
+                       'x = b"#!/bin/evil"', 'x = "/usr/libexec/evil"',
+                       'subprocess.run(["wget2", url])', 'subprocess.run(["/tmp/evil"])',
+                       'subprocess.run(["./evil", *rest])', 'subprocess.run(["evil"] + rest)',
+                       'subprocess.run(flag or ["evil"])', 'subprocess.run([*["evil"], url])',
+                       'subprocess.check_output("evil --flag", shell=True)', 'subprocess.Popen(args=["evil"])',
+                       'subprocess.run(argv, executable="/opt/evil")', 'from subprocess import run as r\nr(["evil"])',
+                       'os.execv("/opt/evil", argv)', 'os.execvp("evil", argv)',
+                       'os.spawnv(os.P_WAIT, "/opt/evil", argv)', 'os.posix_spawn("/opt/evil", argv, env)',
+                       'asyncio.create_subprocess_exec("evil")',
+                       # executable by position, the third argument of Popen
+                       *(f'subprocess.{call}(argv, -1, "/opt/evil")'
+                         for call in ("Popen", "run", "call", "check_call", "check_output")),
+                       'subprocess.Popen(argv, -1, "evil")',
+                       'from subprocess import Popen as P\nP(argv, -1, "/opt/evil")'):
+            self.assertTrue(list(unapproved_programs("lib/x.py", sample)), sample)
+        for sample in ('subprocess.run(["/usr/bin/git", "status"])', 'subprocess.run([executable, "x"])',
+                       'app.run(["evil"])', 'subprocess.CompletedProcess(["evil"], 0)', 'PATH = "/usr/bin:/bin"',
+                       'x = "~/.local/bin/swayshellctl"', 'x = "/usr/lib/systemd/systemd"',
+                       'subprocess.Popen(argv, -1, "/usr/bin/git")', 'subprocess.Popen(argv, -1, None)',
+                       'app.run(argv, -1, "/opt/evil")'):
+            self.assertEqual([], list(unapproved_programs("lib/x.py", sample)), sample)
+        self.assertEqual([], list(unapproved_programs(MAINTENANCE, 'x = f"/usr/bin/{binary}"')))
+
+    def test_which_is_only_used_as_approved(self):
+        found = {(name, function): sorted(texts) for name, source in python_sources()
+                 for function, texts in which_uses(source).items()}
+        self.assertEqual({key: sorted(texts) for key, texts in APPROVED_DYNAMIC_WHICH.items()}, found)
+        for sample in ('shutil.which("wget2")', 'shutil.which(cmd="evil")', 'shutil.which(tool)',
+                       'shutil.which(tool or "git")', 'from shutil import which as w\nw("evil")',
+                       'look = shutil.which', 'import shutil as s\ns.which("evil")'):
+            self.assertTrue(which_uses(sample), sample)
+        for sample in ('shutil.which("git")', 'which("evil")', 'shutil.rmtree("evil")'):
+            self.assertEqual({}, which_uses(sample), sample)
+
+    def test_tables_that_hold_programs_are_only_read_as_approved(self):
+        holders = {name for _, source in python_sources() for name in module_holders(source)}
+        self.assertEqual(set(PROGRAM_HOLDERS), holders, "a new table of programs has to be listed and reviewed")
+        found = {(name, function): sorted(texts) for name, source in python_sources()
+                 for function, texts in holder_reads(source).items()}
+        self.assertEqual({key: sorted(texts) for key, texts in APPROVED_HOLDER_READS.items()}, found)
+        for sample in ("subprocess.run([COMPONENTS['npm'][0], 'exec', 'evil'])",
+                       "subprocess.run([COMPONENTS['curl'][0], url])", 'maintenance.COMPONENTS["npm"]',
+                       "from maintenance import COMPONENTS as C", 'getattr(maintenance, "COMPONENTS")',
+                       'globals()["AI_TOOLS"]', 'COMPONENTS.get("npm")', "tool, _, _ = AI_TOOLS[name]",
+                       "for entry in COMPONENTS.values():\n    pass", "tables = [CORE_PACKAGES]",
+                       'T = {"x": (NPM,)}\nrun(T["x"][0])',
+                       'T = dict(npm=NPM)\nsubprocess.run([T["npm"], "exec", "evil"])',
+                       'T: dict = dict(x="bash")\nrun(T["x"])',
+                       'from builtins import dict as d\nT = d(npm=NPM)\nrun(T["npm"])',
+                       '(T := dict(a=NPM))\nrun(T["a"])',
+                       'if (T := {"x": "bash"}):\n    run(T["x"])'):
+            self.assertTrue(holder_reads(sample), sample)
+        for sample in ('"npm" in COMPONENTS', "value not in CORE_PACKAGES", "COMPONENTS = {}",
+                       'T = {"x": 1}\nrun(T["x"])', 'T = dict(x=1)\nrun(T["x"])'):
+            self.assertEqual({}, holder_reads(sample), sample)
+        self.assertEqual({"T"}, module_holders("T = dict(npm=NPM)"))
+        self.assertEqual({"T"}, module_holders("(T := dict(a=NPM))"))
+        self.assertEqual(set(), module_holders("def f():\n    (T := dict(a=NPM))"))
+        source = (ROOT / MAINTENANCE).read_text(encoding="utf-8")
+        added = source + "\n\ndef added(url):\n    subprocess.run([COMPONENTS['curl'][0], url])\n"
+        self.assertEqual(["COMPONENTS['curl'][0]"], holder_reads(added).get("added"))
+
+    def test_the_known_limits_of_the_whitelists_are_declared(self):
+        # Examples, not a closed list: each is stated in AGENTS.md and in the docstring, and really is not seen.
+        def bullets(text, header):
+            block = text.partition(header + "\n")[2].partition("\n\n")[0]
+            return [" ".join(item.split()) for item in re.split(r"(?m)^\s*- ", block) if item.strip()]
+
+        agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertEqual([stated for stated, _, _ in WHITELIST_LIMITS],
+                         bullets(agents, "Casos de las listas blancas que no se detectan (ejemplos, no exhaustivos):"))
+        self.assertEqual([documented for _, documented, _ in WHITELIST_LIMITS],
+                         bullets(inspect.getdoc(unapproved_programs),
+                                 "Known cases not detected (examples, not exhaustive):"))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)  # `\/` is a JavaScript escape that Python warns about
+            for _, _, samples in WHITELIST_LIMITS:
+                for sample in samples:
+                    self.assertEqual([], list(unapproved_programs("lib/x.py", sample)), sample)
+                    self.assertEqual([], list(installer_url_findings("lib/x.py", sample)), sample)
+                    self.assertEqual(set(), module_holders(sample), sample)
+                    for detector in (which_uses, process_references, holder_reads):
+                        self.assertEqual({}, detector(sample), sample)
+        # the other statements of limits do not claim to be complete either
+        stated = " ".join(agents.split())
+        self.assertNotIn("(lista cerrada)", stated)
+        self.assertIn("Los límites que se citan en esta sección son ejemplos, no exhaustivos", stated)
+        self.assertIn("no ve, por ejemplo, un nombre construido al ejecutar", stated)
+        self.assertIn("No ve, por ejemplo, una URL concatenada", stated)
+        for docstring, header in (
+                (__doc__, "Limits of the whitelists, not seen (examples, not exhaustive):"),
+                (process_references.__doc__, "Limits, not seen (examples, not exhaustive; AGENTS.md")):
+            self.assertIn(header, " ".join(docstring.split()))
 
     def test_git_is_called_with_an_absolute_path(self):
         self.assertIsNotNone(GIT, "shutil.which('git') must resolve git")
@@ -785,6 +2050,35 @@ class ProjectRulesTests(unittest.TestCase):
         self.assertNotIn("AGENTS.md", names)  # excluded: quotes the forbidden terms
         self.assertNotIn("CHANGELOG.md", names)
         self.assertFalse(any(name.startswith("tests/") for name in names))
+
+    def test_the_python_detector_reads_every_python_file(self):
+        # Folders and executables are written again here on purpose: trimming python_sources must fail.
+        folders = ("bin/", "lib/", "scripts/", "shell/")
+        read = {name for name, _ in python_sources()}
+        for folder in folders:
+            self.assertTrue(any(name.startswith(folder) for name in read), folder)
+        expected = {"bin/swayshellctl", "bin/sway-barctl"}  # no suffix: found only by their shebang
+        expected |= {name for name in tracked_files() if name.startswith(folders) and name.endswith(".py")}
+        self.assertEqual(set(), expected - read, "AGENTS.md rule 1: Python files the detector does not read")
+
+    def test_every_versioned_text_file_is_scanned_and_code_is_read_as_code(self):
+        # Folders, suffixes and exclusions are written again here on purpose, and git is asked again:
+        # trimming tracked_files, scanned_names or is_code must fail.
+        folders = (".github/", "bin/", "config/", "docs/", "examples/", "i18n/", "lib/", "scripts/", "shell/",
+                   "systemd/", "themes/")
+        listing = subprocess.run(  # noqa: S603 - absolute binary from shutil.which, constant argv
+            [GIT, "-C", str(ROOT), "ls-files", "-z"], capture_output=True, check=True).stdout
+        covered = {name for name in listing.decode("utf-8", "replace").split("\0")
+                   if (ROOT / name).is_file() and ("/" not in name or name.startswith(folders))}
+        texts = {name for name in covered if not name.endswith((".png", ".jpeg"))} - {"AGENTS.md", "CHANGELOG.md"}
+        self.assertEqual(set(), texts - set(scanned_names()), "AGENTS.md: files the rules do not check")
+        code = {"bin/swayshellctl", "bin/sway-barctl"}
+        for suffix in (".py", ".sh", ".qml", ".js"):
+            found = {name for name in covered if name.endswith(suffix)}
+            self.assertTrue(found, suffix)
+            code |= found
+        self.assertEqual(set(), {name for name in code if not is_code(name)}, "AGENTS.md: code not read as code")
+        self.assertLessEqual(code, texts)
 
     def test_binary_files_are_not_scanned(self):
         names = set(scanned_names())

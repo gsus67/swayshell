@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shlex
 import shutil
 import stat
 import subprocess
@@ -1255,7 +1256,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             prompt.side_effect = ["n"]
             self.assertEqual(main(argv), 0)
             process.assert_not_called()
-            self.assertIn("opencode-ai", output.getvalue())
+            self.assertIn(shlex.join(expected), output.getvalue())
             self.assertIn("Cancelado.", output.getvalue())
 
             process.return_value.returncode = 0
