@@ -9,6 +9,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Pruebas del validador SVG de los iconos web (#167).** Nuevas pruebas en
+  `tests/unit/test_webicons_svg.py`: cualquier carácter más allá de `~` (U+007F, controles
+  U+0080–U+009F, espacios, cifras y letras de otras escrituras) se rechaza en cada patrón
+  salvo en los ids y sus referencias; cada límite (escala 64, valor máximo, `miterlimit`,
+  `viewBox`, tamaño del documento, grosor del trazo y alcance de `d`/`points`) se acepta justo
+  en el límite y se rechaza una centésima por encima; y las clases, los cuantificadores y la
+  anticipación del exponente de los patrones se comprueban en sus extremos. Sin cambios en
+  `shell/`.
+
 - **Sin sondeo de fondos al arrancar con pantalla de bloqueo propia (auditoría M2a, #164).**
   `WallpaperService` ya no lanza `wallpapers.py probe` (que podía invocar `quickshell ipc`)
   cuando `PowerService` usa la pantalla de bloqueo nativa, porque ese resultado se
