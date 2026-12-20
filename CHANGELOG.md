@@ -10,7 +10,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 - **VPN: icono discreto de WireGuard (#170).** El panel VPN y el indicador de la barra
-  muestran una marca propia de WireGuard (`shell/icons/vpn/wireguard.svg`, un escudo con
+  muestran un icono propio del proyecto para los túneles WireGuard (no es el logotipo de WireGuard) (`shell/icons/vpn/wireguard.svg`, un escudo con
   una W dibujado para el proyecto, sin descargas ni dependencias) mediante `Icons.wireguardSource`.
   En la barra sustituye al candado solo mientras un túnel WireGuard está activo o
   levantado sin respuesta (el color sigue indicando el estado) y el aviso añade
