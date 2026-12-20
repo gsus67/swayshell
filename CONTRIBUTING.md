@@ -41,7 +41,10 @@ real ni la política de autorización del equipo.
 ## Depurar la interfaz
 
 Quickshell 0.2.1 oculta la salida de `console.log` de QML. Para verla, arranca el
-shell con `QT_LOGGING_RULES=qml.debug=true`.
+shell con `QT_LOGGING_RULES=qml.debug=true`. Como `systemd` arranca la unidad
+`swayshell.service`, una variable antepuesta al comando no le llega: añádela con
+`systemctl --user edit swayshell.service` (sección `[Service]`, línea
+`Environment=QT_LOGGING_RULES=qml.debug=true`) y reinicia la unidad.
 
 ## Comprobaciones
 
