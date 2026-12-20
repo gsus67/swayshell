@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import tempfile
@@ -174,7 +175,9 @@ class PolkitChannelTests(unittest.TestCase):
         heartbeat, retry = timers
         self.assertIn("interval: 1000", heartbeat)
         self.assertIn("running: socket.connected", heartbeat)
-        self.assertIn('controller.send("ping")', heartbeat)
+        # The heartbeat carries the full state line, never a bare keep-alive the agent could not recover from.
+        self.assertIn("controller.dismiss()", heartbeat)
+        self.assertNotIn("ping", controller)
         self.assertIn("if (socket.connected)", retry)
         self.assertEqual(controller.count("console.warn"), 2)
         self.assertIn("outageReported", retry)
@@ -189,6 +192,11 @@ class PolkitChannelTests(unittest.TestCase):
         self.assertIn("typeof message.output !== \"string\"", entry)
         self.assertIn("maximumLine", entry)
         self.assertEqual(entry.count("interval: 3000"), 1)
+        self.assertNotIn("ping", entry)
+        self.assertIn("onConnectedChanged", entry)
+        # The only place that lowers the block is a validated state line; the watchdog and a closed socket raise it.
+        self.assertEqual(len(re.findall(r"agent\.blocked = false", entry)), 0)
+        self.assertEqual(entry.count("agent.blocked = message.blocked"), 1)
 
     def test_nothing_in_the_repository_calls_the_agent_through_quickshell_ipc(self):
         for path in (ROOT / "shell").rglob("*.qml"):
@@ -223,7 +231,7 @@ ShellRoot {{
 ''', encoding="utf-8")
 
     @unittest.skipUnless(QS, "quickshell requerido para probar el canal con el agente")
-    def test_controller_writes_state_only_on_change_plus_heartbeat_over_the_socket(self):
+    def test_controller_writes_state_on_change_and_repeats_it_as_the_heartbeat_over_the_socket(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             self.controller_shell(base, 'controller.blocked = true; controller.blocked = true; '
@@ -248,14 +256,21 @@ ShellRoot {{
             output, _ = process.communicate(timeout=15)
             self.assertEqual(process.returncode, 0, output)
             lines = received.decode().splitlines()
-            states = [line for line in lines if line != "ping"]
-            self.assertEqual(states[0], '{"blocked":false,"output":""}')
-            self.assertEqual(states[1], '{"blocked":true,"output":""}')
-            self.assertEqual(states[2], '{"blocked":true,"output":"$literal; output"}')
-            # Two changes plus one explicit dismiss(); the repeated blocked=true does not resend.
-            self.assertEqual(len(states), 4, lines)
-            self.assertEqual(states[3], states[2])
-            self.assertGreaterEqual(lines.count("ping"), 2, lines)
+            initial = '{"blocked":false,"output":""}'
+            locked = '{"blocked":true,"output":""}'
+            final = '{"blocked":true,"output":"$literal; output"}'
+            # Every line is a full state line: there is no bare keep-alive any more.
+            self.assertNotIn("ping", lines)
+            self.assertTrue(set(lines) <= {initial, locked, final}, lines)
+            # Heartbeats repeat the current state, so collapse consecutive repeats to see the transitions.
+            transitions = [line for index, line in enumerate(lines) if index == 0 or line != lines[index - 1]]
+            self.assertEqual(transitions, [initial, locked, final], lines)
+            self.assertEqual(lines[0], initial)
+            # Both changes happen in one handler; the repeated blocked=true does not write an extra line.
+            self.assertEqual(lines.count(locked), 1, lines)
+            # The change, the explicit dismiss() and at least one heartbeat while the state is unchanged.
+            self.assertGreaterEqual(lines.count(final), 3, lines)
+            self.assertGreaterEqual(lines.count(initial), 2, lines)
             self.assertNotIn("no se pudo contactar", output)
 
     @unittest.skipUnless(QS, "quickshell requerido para probar el canal con el agente")
@@ -299,7 +314,7 @@ QtObject {
             else:
                 self.fail("el agente no abrió el socket")
             self.assertEqual(path.stat().st_mode & 0o077, 0)  # solo el propietario
-            for line in ('{"blocked":false,"output":"DP-1"}', "ping", "garbage", '{"blocked":"no","output":1}',
+            for line in ('{"blocked":false,"output":"DP-1"}', "ping", "garbage",  # "ping" is no longer a command '{"blocked":"no","output":1}',
                          '{"blocked":false}', "null", "x" * 4000, '{"blocked":false,"output":"DP-2"}'):
                 client.sendall(line.encode() + b"\n")
             time.sleep(4.5)
@@ -309,6 +324,62 @@ QtObject {
             self.assertTrue(any("blocked=false output=DP-1" in line for line in states), output)
             self.assertFalse(any("output=1" in line for line in states), output)
             self.assertTrue(states[-1].endswith("blocked=true output=DP-2"), output)
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar la recuperación del agente")
+    def test_agent_blocked_by_the_watchdog_recovers_on_the_next_heartbeat_of_the_real_shell(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            agent_dir = base / "agent"
+            shell_dir = base / "shell"
+            agent_dir.mkdir()
+            shell_dir.mkdir()
+            entry = source(ROOT / "shell" / "polkit.qml").replace("import qs.core\n", "")
+            entry = entry.replace("PolkitAgentService {", "FakeService {")
+            (agent_dir / "shell.qml").write_text(entry, encoding="utf-8")
+            (agent_dir / "FakeService.qml").write_text('''import QtQuick
+QtObject {
+    property string focusedOutput: ""
+    property bool blocked: false
+    onBlockedChanged: console.log("AGENT blocked=" + blocked + " output=" + focusedOutput)
+}
+''', encoding="utf-8")
+            # The real controller, unlocked, with no timer that could quit while it is suspended.
+            (shell_dir / "Controller.qml").write_text(source(CORE / "PolkitAgentController.qml"), encoding="utf-8")
+            (shell_dir / "shell.qml").write_text('''import QtQuick
+import Quickshell
+ShellRoot {
+    Controller { }
+}
+''', encoding="utf-8")
+            environment = self.environment(directory)
+            agent = subprocess.Popen([QS, "-p", str(agent_dir / "shell.qml"), "--no-color"],
+                                     env=environment, text=True, umask=0o077,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.addCleanup(agent.kill)
+            for _ in range(100):
+                if (base / "swayshell-polkit.sock").exists():
+                    break
+                time.sleep(0.1)
+            else:
+                self.fail("el agente no abrió el socket")
+            controller = subprocess.Popen([QS, "-p", str(shell_dir / "shell.qml"), "--no-color"],
+                                          env=environment, text=True,
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.addCleanup(controller.kill)
+            time.sleep(2.5)  # connected, unlocked state delivered, heartbeat running
+            # A shell thread stuck for more than 3 s: the connection stays open but nothing is written.
+            controller.send_signal(signal.SIGSTOP)
+            time.sleep(4.5)
+            controller.send_signal(signal.SIGCONT)
+            time.sleep(3)  # the resumed shell sends only its heartbeat (the state did not change)
+            agent.terminate()
+            output, _ = agent.communicate(timeout=15)
+            controller.terminate()
+            controller.wait(timeout=15)
+            states = [line.split("AGENT ", 1)[1] for line in output.splitlines() if "AGENT blocked=" in line]
+            # Fail closed at start, unlocked by the shell, blocked by the watchdog, lifted by the next heartbeat.
+            self.assertEqual(states, ["blocked=true output=", "blocked=false output=",
+                                      "blocked=true output=", "blocked=false output="], output)
 
     @unittest.skipUnless(QS, "quickshell requerido para probar el agente de polkit")
     def test_service_handles_reentrant_cancel_completion_and_lock(self):

@@ -4,9 +4,10 @@ import Quickshell.Io
 
 // Keeps the separate authentication unit informed over one persistent private Unix socket in the user's runtime
 // directory (no processes are launched). A state line {"blocked":bool,"output":string} is written when the
-// connection is made and whenever a value changes; "ping" is written every second so the agent can tell a
-// hung shell from a quiet one. The agent blocks itself when the lines stop. While disconnected the socket is
-// retried every two seconds and the outage is logged once.
+// connection is made, whenever a value changes and every second as the heartbeat, so the agent can tell a
+// hung shell from a quiet one and recovers on its own at the next heartbeat after it blocked itself. The agent
+// blocks itself when the lines stop. While disconnected the socket is retried every two seconds and the
+// outage is logged once.
 Scope {
     id: controller
     property string focusedOutput: ""
@@ -44,12 +45,12 @@ Scope {
         }
     }
 
-    // Heartbeat over the open socket.
+    // Heartbeat over the open socket: the full current state, never a bare keep-alive.
     Timer {
         interval: 1000
         running: socket.connected
         repeat: true
-        onTriggered: controller.send("ping")
+        onTriggered: controller.dismiss()
     }
 
     // Reconnect after an authentication-service restart, including while locked. It only acts while disconnected.

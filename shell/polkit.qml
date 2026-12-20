@@ -11,16 +11,13 @@ ShellRoot {
     readonly property string runtimeDirectory: Quickshell.env("XDG_RUNTIME_DIR") || ""
     readonly property string socketPath: runtimeDirectory.startsWith("/")
         ? runtimeDirectory + "/swayshell-polkit.sock" : ""
-    // A state line is {"blocked":bool,"output":string}; "ping" is the shell's heartbeat. Anything else is ignored.
+    // A state line is {"blocked":bool,"output":string}; the shell repeats it every second as its heartbeat, so a
+    // watchdog block is lifted by the next line. Anything else is ignored.
     readonly property int maximumLine: 256
 
     function receive(line: string): void {
         if (line.length > maximumLine)
             return;
-        if (line === "ping") {
-            watchdog.restart();
-            return;
-        }
         let message = null;
         try {
             message = JSON.parse(line);
@@ -45,6 +42,11 @@ ShellRoot {
         active: root.socketPath !== ""
         path: root.socketPath
         handler: Socket {
+            // Fail closed at once when the shell goes away (the watchdog covers a silent but connected one).
+            onConnectedChanged: {
+                if (!connected)
+                    agent.blocked = true;
+            }
             parser: SplitParser {
                 onRead: line => root.receive(line)
             }
