@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Capturas: carpeta de imágenes del usuario y fallos de grim (auditoría B6).** Las
+  capturas se guardan en `Screenshots` dentro de `XDG_PICTURES_DIR` (leído como texto
+  de `user-dirs.dirs`, sin ejecutarlo; solo `$HOME/...` o rutas dentro de `$HOME` sin
+  `..`, si no `~/Pictures`), sin crear `~/Pictures` con permisos 0700 donde la carpeta
+  es `~/Imágenes`. Ctrl+Print ya no devuelve éxito cuando grim falla: usa un archivo
+  temporal privado y no llama a wl-copy con datos vacíos.
+
 - **Preferencias de aplicaciones del menú (auditoría B7).** Se ignoran `XDG_CONFIG_HOME` y `XDG_STATE_HOME` relativos, las escrituras de `applications.json` se serializan con un bloqueo (`.applications.lock`, 0600) para que dos procesos no pierdan entradas, y fijar una aplicación cuando ya hay 48 se rechaza con error en vez de descartarla en silencio (desfijar sigue funcionando; el menú ya muestra el aviso de preferencias).
 
 - **Aplicaciones web con icono propio en la barra.** Cada acceso nuevo declara en

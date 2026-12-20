@@ -30,12 +30,19 @@ Con varios reproductores se controla el que está reproduciendo; si no hay
 ninguno, el primero en pausa; y si tampoco, el primero listado por busctl.
 Si varios reproducen a la vez, gana el primero listado.
 
-Las capturas solo funcionan con la sesión desbloqueada. Se guardan en
-`~/Pictures/Screenshots/swayshell-<fecha>-<identificador>.png`, con permisos
-privados, y se notifica la ruta después de guardarlas. Cancelar la selección
+Las capturas solo funcionan con la sesión desbloqueada. Se guardan en la
+subcarpeta `Screenshots` de la carpeta de imágenes del usuario
+(`XDG_PICTURES_DIR` de `~/.config/user-dirs.dirs`, normalmente `~/Pictures` o
+`~/Imágenes`) como `swayshell-<fecha>-<identificador>.png`, con permisos privados,
+y se notifica la ruta después de guardarlas. El archivo `user-dirs.dirs` solo se lee
+como texto, nunca se ejecuta: se acepta un valor que empiece por `$HOME/` o una ruta
+absoluta dentro de `$HOME`, sin `..`; si falta o no es válido se usa `~/Pictures`.
+Solo la subcarpeta `Screenshots` se crea con permisos 0700; una carpeta de imágenes
+que ya exista conserva sus permisos y, si hay que crearla, se crea con los normales. Cancelar la selección
 no crea una captura. Print y Shift+Print no copian al portapapeles.
-Ctrl+Print solo copia la imagen PNG al portapapeles: no guarda archivo ni
-notifica. Necesita grim y wl-copy (paquete wl-clipboard); sin ellos no hace
+Ctrl+Print solo copia la imagen PNG al portapapeles: no guarda ninguna captura ni
+notifica; usa un archivo temporal privado que borra al terminar, y si grim o
+wl-copy fallan termina con error en lugar de copiar datos vacíos. Necesita grim y wl-copy (paquete wl-clipboard); sin ellos no hace
 nada. wl-clipboard no forma parte del grupo opcional de capturas: el
 instalador lo ofrece con el grupo opcional del punto de acceso.
 El instalador ofrece grim y slurp como paquetes opcionales; si faltan,

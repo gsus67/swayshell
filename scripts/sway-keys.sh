@@ -39,9 +39,18 @@ fi
 
 command -v grim >/dev/null 2>&1 || exit 0
 if [ "$1" = clip ]; then
-    # Full screen straight to the clipboard; nothing is written to disk.
+    # Full screen to the clipboard through a private temporary file, never the
+    # screenshots folder. Without pipefail a pipeline hides grim's status, so each
+    # step is checked on its own and wl-copy never receives empty data.
     command -v wl-copy >/dev/null 2>&1 || exit 0
-    grim - | wl-copy --type image/png
+    runtime=${XDG_RUNTIME_DIR:-}
+    { [ -d "$runtime" ] && [ -w "$runtime" ]; } || runtime=/tmp
+    clip=$(mktemp "$runtime/swayshell-clip-XXXXXX")
+    trap 'rm -f -- "$clip"' EXIT
+    trap 'exit 1' HUP INT TERM
+    grim - >"$clip"
+    [ -s "$clip" ] || exit 1
+    wl-copy --type image/png <"$clip"
     exit
 fi
 geometry=
@@ -51,8 +60,47 @@ if [ "$1" = region ]; then
     [ -n "$geometry" ] || exit 0
 fi
 
-directory=$HOME/Pictures/Screenshots
-mkdir -p -- "$directory"
+# The pictures folder comes from XDG_PICTURES_DIR. The file is data: it is parsed
+# line by line, never executed or sourced, and only "$HOME/..." or an absolute path
+# under $HOME without ".." is accepted; anything else falls back to ~/Pictures.
+pictures=$HOME/Pictures
+userdirs=${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs
+if [ -r "$userdirs" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+        case $line in
+            'XDG_PICTURES_DIR="'*'"') ;;
+            *) continue ;;
+        esac
+        value=${line#'XDG_PICTURES_DIR="'}
+        value=${value%'"'}
+        # Validate only the part after $HOME, as written in the file. The single
+        # quotes are deliberate: the file holds the literal text $HOME.
+        # shellcheck disable=SC2016
+        case $value in
+            '$HOME/'*) rest=${value#'$HOME/'} ;;
+            "$HOME"/*) rest=${value#"$HOME"/} ;;
+            *) continue ;;
+        esac
+        while :; do
+            case $rest in
+                */) rest=${rest%/} ;;
+                *) break ;;
+            esac
+        done
+        case /$rest/ in
+            *[\\\`\$\"]* | */../* | */./*) continue ;;
+            //) continue ;;
+        esac
+        pictures=$HOME/$rest
+    done <"$userdirs"
+fi
+directory=$pictures/Screenshots
+# Existing folders keep their permissions: a missing parent is created with normal
+# ones and only the final folder is private.
+if [ ! -d "$directory" ]; then
+    [ -d "$pictures" ] || (umask 022 && mkdir -p -- "$pictures")
+    mkdir -m 0700 -- "$directory" || [ -d "$directory" ]
+fi
 file=$(mktemp "$directory/swayshell-$(date +%Y%m%d-%H%M%S)-XXXXXX.png")
 saved=false
 trap 'if [ "$saved" = false ]; then rm -f -- "$file"; fi' EXIT

@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -34,8 +35,10 @@ class SwayKeysTests(unittest.TestCase):
         path.chmod(0o700)
 
     def run_helper(self, action):
-        return subprocess.run([str(HELPER), action], env=self.env, capture_output=True,
-                              text=True, check=False)
+        # cwd is the fake home so a relative `touch x` from an evaluated value lands
+        # on the marker the tests watch.
+        return subprocess.run([str(HELPER), action], env=self.env, cwd=str(self.home),
+                              capture_output=True, text=True, check=False)
 
     def captures(self):
         return list((self.home / "Pictures/Screenshots").glob("swayshell-*.png"))
@@ -85,7 +88,7 @@ class SwayKeysTests(unittest.TestCase):
                 self.assertIn(f"notify <{title}>\n", self.log.read_text())
 
     def test_clip_copies_full_screen_png_without_file_or_notification(self):
-        # grim and wl-copy run concurrently in a pipeline, so each gets its own log.
+        # wl-copy reads a temporary file after grim finishes, but each stub keeps its own log.
         self.stub("wl-copy", 'printf "wl-copy <%s>\\n" "$@" >> "$LOG.wl-copy"\n'
                   'printf "stdin <%s>\\n" "$(cat)" >> "$LOG.wl-copy"\n')
         self.stub("grim", 'printf "grim <%s>\\n" "$@" >> "$LOG"\nprintf PNGDATA\n')
@@ -96,6 +99,91 @@ class SwayKeysTests(unittest.TestCase):
         self.assertEqual(Path(f"{self.log}.wl-copy").read_text(),
                          "wl-copy <--type>\nwl-copy <image/png>\nstdin <PNGDATA>\n")
         self.assertFalse((self.home / "Pictures").exists())
+
+    def test_clip_fails_without_calling_wl_copy_when_grim_fails(self):
+        self.stub("wl-copy", 'printf "wl-copy\\n" >> "$LOG.wl-copy"\ncat >/dev/null\n')
+        self.stub("grim", 'printf "grim <%s>\\n" "$@" >> "$LOG"\nprintf PARTIAL\nexit 3\n')
+        runtime = self.home / "runtime"
+        runtime.mkdir()
+        self.env["XDG_RUNTIME_DIR"] = str(runtime)
+        result = self.run_helper("clip")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(Path(f"{self.log}.wl-copy").exists())
+        self.assertEqual(list(runtime.iterdir()), [])
+        self.assertFalse((self.home / "Pictures").exists())
+
+    def test_clip_with_empty_grim_output_fails_without_calling_wl_copy(self):
+        self.stub("wl-copy", 'printf "wl-copy\\n" >> "$LOG.wl-copy"\ncat >/dev/null\n')
+        self.stub("grim", "exit 0\n")
+        result = self.run_helper("clip")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(Path(f"{self.log}.wl-copy").exists())
+
+    def test_clip_reports_wl_copy_failure_and_removes_temporary_file(self):
+        runtime = self.home / "runtime"
+        runtime.mkdir()
+        self.env["XDG_RUNTIME_DIR"] = str(runtime)
+        self.stub("grim", "printf PNGDATA\n")
+        self.stub("wl-copy", "cat >/dev/null\nexit 4\n")
+        self.assertNotEqual(self.run_helper("clip").returncode, 0)
+        self.assertEqual(list(runtime.iterdir()), [])
+
+    def write_user_dirs(self, text):
+        path = self.home / ".config/user-dirs.dirs"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def test_screenshots_use_xdg_pictures_dir_without_creating_pictures(self):
+        self.write_user_dirs('# comment\nXDG_PICTURES_DIR="$HOME/Imágenes"\n')
+        result = self.run_helper("full")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        folder = self.home / "Imágenes/Screenshots"
+        self.assertEqual(len(list(folder.glob("swayshell-*.png"))), 1)
+        self.assertFalse((self.home / "Pictures").exists())
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(folder.parent.stat().st_mode & 0o777, 0o755)
+
+    def test_existing_pictures_folder_keeps_its_permissions(self):
+        pictures = self.home / "Imágenes"
+        pictures.mkdir(mode=0o750)
+        pictures.chmod(0o750)
+        self.write_user_dirs('XDG_PICTURES_DIR="$HOME/Imágenes"\n')
+        self.assertEqual(self.run_helper("full").returncode, 0)
+        self.assertEqual(pictures.stat().st_mode & 0o777, 0o750)
+        self.assertEqual((pictures / "Screenshots").stat().st_mode & 0o777, 0o700)
+
+    def test_absolute_xdg_pictures_dir_under_home_is_accepted(self):
+        self.write_user_dirs(f'XDG_PICTURES_DIR="{self.home}/Fotos/"\n')
+        self.assertEqual(self.run_helper("full").returncode, 0)
+        self.assertEqual(len(list((self.home / "Fotos/Screenshots").glob("swayshell-*.png"))), 1)
+
+    def test_untrusted_user_dirs_is_never_executed_and_falls_back_to_pictures(self):
+        marker = self.home / "x"
+        outside = Path(self.home.parent) / "outside"
+        for index, text in enumerate((
+                f'XDG_PICTURES_DIR="$(touch {marker.name})"\n',
+                'XDG_PICTURES_DIR="$HOME/$(touch x)"\n',
+                'XDG_PICTURES_DIR="$HOME/`touch x`"\n',
+                'XDG_PICTURES_DIR="$HOME/../escape"\n',
+                'XDG_PICTURES_DIR="$HOME/a/../b"\n',
+                f'XDG_PICTURES_DIR="{outside}"\n',
+                'XDG_PICTURES_DIR="$HOME"\n',
+                'XDG_PICTURES_DIR="$HOME/"\n',
+                'XDG_PICTURES_DIR="relative/dir"\n',
+                'XDG_PICTURES_DIR="$HOME/back\\\\slash"\n',
+                'touch x\nXDG_PICTURES_DIR=$HOME/Fotos\n',
+        )):
+            with self.subTest(index=index, text=text):
+                self.write_user_dirs(text)
+                for entry in self.home.iterdir():
+                    if entry.name != ".config":
+                        shutil.rmtree(entry)
+                self.assertEqual(self.run_helper("full").returncode, 0)
+                self.assertFalse(marker.exists())
+                self.assertFalse(outside.exists())
+                self.assertFalse((self.home / "escape").exists())
+                self.assertFalse((self.home / "Fotos").exists())
+                self.assertEqual(len(self.captures()), 1)
 
     def test_clip_without_wl_copy_exits_quietly(self):
         self.env["PATH"] = str(self.bin)
