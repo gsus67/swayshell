@@ -1,16 +1,41 @@
-"""Build the floating terminal's Fastfetch report from the live shell palette."""
+"""Facts about the installed system: the package check and the Fastfetch report."""
 
 from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 
+from swayshell.distro import is_arch
 from swayshell.i18n import t
 
 
 PALETTE = re.compile(r"#[0-9a-fA-F]{6}")
+# Module manifests name Fedora packages; these are the ones Arch names or splits differently.
+# On Arch bluetoothctl is in bluez-utils, which does not depend on the daemon in bluez: both are needed.
+ARCH_PACKAGE_NAMES = {
+    "python3": ("python",), "python3-gobject-base": ("python-gobject",), "NetworkManager": ("networkmanager",),
+    "bluez": ("bluez", "bluez-utils"),
+}
+
+
+def local_package_names(name):
+    """This distribution's packages for the one a manifest names; also what messages must show."""
+    return ARCH_PACKAGE_NAMES.get(name, (name,)) if is_arch() else (name,)
+
+
+def package_installed(name):
+    """Whether this distribution's package database has all that a manifest name stands for."""
+    tool, query = ("pacman", "-Qq") if is_arch() else ("rpm", "-q")
+    executable = shutil.which(tool)
+    if executable is None:
+        return False
+    return subprocess.run(  # noqa: S603 - tool resolved on PATH, validated package name after --
+        [executable, query, "--", *local_package_names(name)], stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, timeout=5, check=False,
+    ).returncode == 0
 
 
 def command_output(args):

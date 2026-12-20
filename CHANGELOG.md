@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Arch: los módulos ya encuentran sus paquetes.** La comprobación de paquetes
+  de cada módulo solo preguntaba a `rpm`: en Arch el menú de inicio quedaba fuera
+  por paquetes «ausentes» y todos los opcionales se daban por no instalados.
+  Ahora en Arch se consulta `pacman` con los nombres de Arch, los avisos muestran
+  esos nombres y el instalador exige y ofrece `python-gobject` y `glib2`. Para
+  Bluetooth se comprueban y ofrecen `bluez` y `bluez-utils` (`bluetoothctl`).
 - **Audio: elegir cualquier salida o entrada.** El panel de audio y los ajustes
   rápidos muestran, además de los dispositivos, los puertos de cada uno (altavoz,
   auriculares…) y las salidas o entradas que requieren cambiar el perfil de la

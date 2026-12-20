@@ -24,7 +24,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
-from swayshell import shell_update
+from swayshell import shell_update, system_information
 from swayshell.config import (
     APPEARANCE_KEYS, ConfigError, DEFAULT_THEME, MAX_ORDER, SECTIONS, atomic_bytes, atomic_json,
     canonical_theme_name, change_appearance, change_first_steps, change_screen_off, configured_language,
@@ -146,15 +146,7 @@ def state_lock(directory):
         yield
 
 
-@cache
-def package_installed(name):
-    rpm = shutil.which("rpm")
-    if rpm is None:
-        return False
-    return subprocess.run(  # noqa: S603 - rpm resolved on PATH, validated package name after --
-        [rpm, "-q", "--", name], stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL, timeout=5, check=False,
-    ).returncode == 0
+package_installed = cache(system_information.package_installed)
 
 
 def unrelated_to_modules(args):
@@ -166,6 +158,11 @@ def unrelated_to_modules(args):
             and not (args.enable or args.disable or args.setting))
 
 
+def package_list(names):
+    """Manifest package names as the user has to type them on this distribution."""
+    return ", ".join(local for name in names for local in system_information.local_package_names(name))
+
+
 def status_output(report, *, all_modules=False, pending_trust=True):
     for entry in report:
         if (all_modules or entry["status"] in {"missing", "error"}
@@ -175,9 +172,9 @@ def status_output(report, *, all_modules=False, pending_trust=True):
             marker = t("cli.module_external") if entry.get("external") else ""
             print(f'{entry["id"]}{marker}: {plain_text(entry["reason"], 160)}{position}')
         if entry.get("missing"):
-            print(t("cli.required_packages", packages=", ".join(entry["missing"])))
+            print(t("cli.required_packages", packages=package_list(entry["missing"])))
         if entry.get("optional"):
-            print(t("cli.optional_packages", packages=", ".join(entry["optional"])))
+            print(t("cli.optional_packages", packages=package_list(entry["optional"])))
 
 
 def shell_ipc(executable, method, *arguments, timeout):
@@ -1073,8 +1070,8 @@ def module_info(module, source):
     print(t("cli.module_info_id", id=module["id"]))
     print(t("cli.module_info_name", name=plain_text(module["name"], 80)))
     print(t("cli.module_info_source", source=plain_text(str(source), 240)))
-    required = ", ".join(module["packages"].get("required", [])) or t("cli.none")
-    optional = ", ".join(module["packages"].get("optional", [])) or t("cli.none")
+    required = package_list(module["packages"].get("required", [])) or t("cli.none")
+    optional = package_list(module["packages"].get("optional", [])) or t("cli.none")
     print(t("cli.module_info_permissions",
             network=t("cli.yes") if module["network"] else t("cli.no"),
             required=required, optional=optional))

@@ -39,6 +39,14 @@ caracteres imprimibles. Si el módulo usa red, declara `network: true` y
 requerido. Informa de los paquetes ausentes para que el usuario decida si
 instalarlos desde los repositorios oficiales.
 
+Los manifiestos usan siempre los nombres de Fedora. En Arch la CLI consulta
+`pacman` y traduce los que allí se llaman distinto: `python3` (`python`),
+`python3-gobject-base` (`python-gobject`) y `NetworkManager` (`networkmanager`).
+`bluez` equivale allí a dos paquetes, `bluez` (el demonio) y `bluez-utils`
+(`bluetoothctl`), y hacen falta ambos. Los demás nombres se consultan tal cual.
+Los avisos y la información del módulo muestran los nombres de la distribución en
+uso.
+
 ## Crear e instalar un módulo
 
 1. Ejecuta `swayshellctl module new saludo` para crear `saludo/` en tu

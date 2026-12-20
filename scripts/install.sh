@@ -178,6 +178,11 @@ is_arch() {
     [[ $arch_system == yes ]]
 }
 
+# Arch splits BlueZ: bluetoothctl comes from bluez-utils, which does not depend on the daemon in bluez.
+split_bluez() {
+    is_arch && has_command pacman
+}
+
 has_font() {
     has_command fc-list || return 1
     local kind=$1 line family
@@ -221,9 +226,16 @@ available() {
             done
             return 1
             ;;
-        bluez) has_command bluetoothctl ;;
-        python3-gobject-base|glib2|xdg-desktop-portal|xdg-desktop-portal-wlr|xdg-desktop-portal-gtk|gnome-keyring|libsecret|google-noto-color-emoji-fonts)
+        bluez) if split_bluez; then pacman -Qq -- bluez >/dev/null 2>&1; else has_command bluetoothctl; fi ;;
+        bluez-utils) has_command bluetoothctl ;;
+        xdg-desktop-portal|xdg-desktop-portal-wlr|xdg-desktop-portal-gtk|gnome-keyring|libsecret|google-noto-color-emoji-fonts)
             has_command rpm && rpm -q -- "$1" >/dev/null 2>&1 ;;
+        python3-gobject-base|glib2)
+            local package=$1
+            if [[ $package == python3-gobject-base ]]; then package=python-gobject; fi
+            { has_command rpm && rpm -q -- "$1" >/dev/null 2>&1; } ||
+                { is_arch && has_command pacman && pacman -Qq -- "$package" >/dev/null 2>&1; }
+            ;;
         nightlight) has_command wlsunset || has_command gammastep ;;
         firewall-cmd) has_command firewall-cmd || { is_arch && { has_command ufw || [[ -x /usr/sbin/ufw ]]; }; } ;;
         # tuned-ppd serves the same D-Bus API without the command and conflicts with power-profiles-daemon.
@@ -271,7 +283,8 @@ detect_package_manager() {
             [xdg-desktop-portal-gtk]=xdg-desktop-portal-gtk [gnome-keyring]=gnome-keyring [libsecret]=libsecret
             [google-noto-color-emoji-fonts]=google-noto-color-emoji-fonts
             [nerd-font]=cascadia-mono-nf-fonts [symbols-font]=google-noto-sans-symbols-2-fonts
-            [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [nightlight]=gammastep
+            # Fedora ships bluetoothctl in bluez itself, so both keys name that package.
+            [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [bluez-utils]=bluez [nightlight]=gammastep
             [fastfetch]=fastfetch [fzf]=fzf [fuzzel]=fuzzel [thunar]=Thunar [gvfs]=gvfs [papirus]=papirus-icon-theme
             [tumbler]=tumbler [thunar-archive-plugin]=thunar-archive-plugin [file-roller]=file-roller [gvfs-smb]=gvfs-smb
             [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils
@@ -311,8 +324,9 @@ detect_package_manager() {
         [[ $sudo_bin = /* ]] || sudo_bin=$PWD/$sudo_bin
         # The SELinux tools come from the AUR on Arch; they are mapped but never offered.
         packages=([quickshell]=quickshell [sway]=sway [swaybg]=swaybg [foot]=foot [git]=git [python3]=python
+            [python3-gobject-base]=python-gobject [glib2]=glib2
             [nerd-font]=ttf-nerd-fonts-symbols-mono [symbols-font]=noto-fonts
-            [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [nightlight]=gammastep
+            [chromium]=chromium [flatpak]=flatpak [btop]=btop [bluez]=bluez [bluez-utils]=bluez-utils [nightlight]=gammastep
             [fastfetch]=fastfetch [fzf]=fzf [fuzzel]=fuzzel [thunar]=thunar [gvfs]=gvfs [papirus]=papirus-icon-theme
             [tumbler]=tumbler [thunar-archive-plugin]=thunar-archive-plugin [file-roller]=file-roller [gvfs-smb]=gvfs-smb
             [mousepad]=mousepad [imv]=imv [mpv]=mpv [xdg-mime]=xdg-utils
@@ -457,7 +471,11 @@ collect_optionals() {
     collect_optional chromium chromium:Chromium
     collect_optional flatpak flatpak
     collect_optional btop btop
-    collect_optional bluez bluez
+    if split_bluez; then
+        collect_optional bluez bluez bluez-utils
+    else
+        collect_optional bluez bluez
+    fi
     collect_optional nightlight nightlight:wlsunset/gammastep
     collect_optional fastfetch fastfetch
     collect_optional fzf fzf
@@ -561,7 +579,7 @@ collect_required() {
     local dependency
     required=(quickshell sway swaybg foot python3)
     if [[ -e $root/.git ]]; then required+=(git); fi
-    if has_command rpm && [[ $(rpm -E %fedora 2>/dev/null) =~ ^[0-9]+$ ]]; then
+    if { has_command rpm && [[ $(rpm -E %fedora 2>/dev/null) =~ ^[0-9]+$ ]]; } || is_arch; then
         required+=(python3-gobject-base glib2)
     fi
     missing=()
@@ -582,6 +600,7 @@ collect_required() {
 # The package each missing required program comes from, as the window shows it.
 required_label() {
     case $1 in
+        python3-gobject-base) if is_arch; then printf 'python-gobject\n'; else printf '%s\n' "$1"; fi ;;
         papirus) printf 'papirus-icon-theme\n' ;;
         bwrap) printf 'bubblewrap\n' ;;
         icotool|wrestool) printf 'icoutils\n' ;;
@@ -743,7 +762,9 @@ else
     fi
     collect_required
     if (( ${#missing[@]} )); then
-        message install.missing_dependencies "dependencies=${missing[*]}" >&2
+        missing_labels=()
+        for dependency in "${missing[@]}"; do missing_labels+=("$(required_label "$dependency")"); done
+        message install.missing_dependencies "dependencies=${missing_labels[*]}" >&2
     fi
     if (( ${#missing[@]} || ${#missing_desktop_extras[@]} || ${#missing_icon_tools[@]} )); then
         if ! offer_packages required "${missing[@]}" -- "${missing_desktop_extras[@]}" "${missing_icon_tools[@]}" &&
@@ -753,7 +774,9 @@ else
         if ! $dry_run; then
             if ! python_available; then fail install.python_required; fi
             for dependency in "${missing[@]}"; do
-                if ! available "$dependency"; then fail install.missing_dependencies "dependencies=$dependency"; fi
+                if ! available "$dependency"; then
+                    fail install.missing_dependencies "dependencies=$(required_label "$dependency")"
+                fi
             done
             unavailable_desktop_extras=()
             for dependency in "${missing_desktop_extras[@]}"; do

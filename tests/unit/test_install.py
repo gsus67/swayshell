@@ -61,7 +61,14 @@ class InstallTests(unittest.TestCase):
         self.tools = self.home / "bin"
         self.tools.mkdir()
         self.log = self.home / "systemctl.log"
-        self.env["PATH"] = f'{self.tools}{os.pathsep}{os.defpath}'
+        # On an Arch host the installer asks pacman about packages: answer "installed" instead of the
+        # host's database. Kept apart from tools, so a PATH of tools alone still has no package manager.
+        self.package_db = self.home / "package-db"
+        self.package_db.mkdir()
+        pacman = self.package_db / "pacman"
+        pacman.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        pacman.chmod(0o700)
+        self.env["PATH"] = os.pathsep.join((str(self.tools), str(self.package_db), os.defpath))
         self.executable("quickshell", "exit 1\n")
         self.executable("sway", "exit 0\n")
         self.executable("swaybg", "exit 0\n")
@@ -463,7 +470,7 @@ class InstallTests(unittest.TestCase):
     def test_optional_tools_warn_without_running_or_blocking_installation(self):
         for name in ("bash", "python3", "dirname"):
             (self.tools / name).symlink_to(shutil.which(name))
-        self.env["PATH"] = str(self.tools)
+        self.env["PATH"] = os.pathsep.join((str(self.tools), str(self.package_db)))
         self.executable("git", "exit 0\n")
         (self.tools / "foot").unlink()
         (self.tools / "sudo").unlink()
@@ -1742,6 +1749,16 @@ class InstallTests(unittest.TestCase):
             for tool, package in expected.items():
                 with self.subTest(tool=tool, package=package):
                     self.assertEqual(package_map.get(tool), package)
+
+    def test_start_menu_dependencies_have_their_package_on_both_distributions(self):
+        fedora, arch = self.package_maps()
+        for key, names in (("python3", ("python3", "python")),
+                           ("python3-gobject-base", ("python3-gobject-base", "python-gobject")),
+                           ("glib2", ("glib2", "glib2")),
+                           ("bluez", ("bluez", "bluez")),
+                           ("bluez-utils", ("bluez", "bluez-utils"))):
+            with self.subTest(package=key):
+                self.assertEqual((fedora.get(key), arch.get(key)), names)
 
     def test_desktop_and_thunar_packages_have_the_same_name_on_both_distributions(self):
         expected = {"tumbler": "tumbler", "papirus": "papirus-icon-theme",

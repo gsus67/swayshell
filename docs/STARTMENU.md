@@ -3,7 +3,8 @@
 Actívalo con `swayshellctl enable startmenu`. El icono aparece a la derecha
 de forma predeterminada. Si la CLI indica que falta una dependencia, instala
 `python3`, `python3-gobject-base` y `glib2` desde los repositorios oficiales
-de Fedora.
+de Fedora (en Arch son `python`, `python-gobject` y `glib2`, desde sus
+repositorios oficiales).
 
 Con la configuración base de Sway incluida en swayshell, pulsa y suelta Super
 (izquierda o derecha) para abrir o cerrar el menú. Las combinaciones con Super

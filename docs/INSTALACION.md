@@ -123,7 +123,8 @@ destino resuelto. Los padres que redirigen fuera de HOME se rechazan antes
 de escribir. Para volver a un release anterior, repite el bootstrap con su etiqueta.
 
 El instalador comprueba `quickshell`, `sway`, `swaybg`, `foot`, `python3`,
-`python3-gobject-base` y `glib2`.
+`python3-gobject-base` y `glib2`. En Arch los tres últimos son los paquetes
+`python`, `python-gobject` y `glib2`.
 Git se pide solo al instalar o actualizar desde una copia Git.
 El bootstrap y el instalador abren el gestor de paquetes en una ventana
 flotante cuando pueden usar `foot` y `swaymsg` en una sesión activa de Sway.
