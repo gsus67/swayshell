@@ -851,7 +851,9 @@ de 16 o 32 px se rechazan: no se empaquetan ni se cargan. Para
 (re)generarlos con la mejor resolución disponible, ejecuta
 `python3 scripts/bundle-icons.py [id…]` con red; el script usa el `curl` del
 sistema, conserva el icono de mayor resolución y no sobrescribe uno bueno con uno
-peor. Las pruebas fallan si algún icono empaquetado es un PNG menor de 64 px.
+peor. Descarta los SVG que no cumplen la lista blanca descrita abajo: esas marcas
+hay que adaptarlas a mano. Las pruebas fallan si algún icono empaquetado es un
+PNG menor de 64 px o un SVG que no la cumple.
 
 Los iconos de aplicaciones conocidas del sistema (Archivos, Mousepad, mpv, foot,
 imv, btop, Chromium y los genéricos del tema) están en `shell/icons/system/`, con
@@ -872,9 +874,64 @@ icono local (`.desktop`, tema de iconos o caché local de Flatpak). Para obtener
 iconos web al abrir un grupo, swayshell usa el `curl` del sistema y consulta los
 enlaces de icono y el manifiesto de la página por HTTPS y en el mismo origen.
 El límite es de 512 KiB por página o manifiesto y 256 KiB por imagen PNG, ICO o
-SVG. Los PNG admiten hasta 512 × 512 píxeles. Los iconos se guardan en
-`${XDG_CACHE_HOME:-$HOME/.cache}/swayshell/webicons`. Las aperturas posteriores
-reutilizan la caché. Si falla la descarga, se muestra el icono de respaldo.
+SVG; los PNG admiten hasta 512 × 512 píxeles.
+
+Los SVG, también los empaquetados, se validan con una lista blanca: lo que no
+figura en ella se rechaza. Además deben ser XML bien formado para un lector con
+espacios de nombres: todo prefijo declarado (`xlink:href` exige `xmlns:xlink`) y
+nada antes de la declaración XML, salvo una marca de orden de bytes.
+
+- **Elementos:** `svg`, `g`, `path`, `rect`, `circle`, `ellipse`, `line`,
+  `polyline`, `polygon`, `defs`, `linearGradient`, `radialGradient`, `stop`,
+  `clipPath`, `title` y `desc`. Ya no se aceptan los SVG con filtros, máscaras,
+  patrones o `<use>`, ni con `<style>`, `<image>`, `<text>`, `<switch>`,
+  `<foreignObject>`, animaciones, scripts o metadatos de editor.
+- **Atributos:** solo los de geometría y presentación. `class`, los manejadores
+  de eventos y `xml:space` quedan fuera. `style` admite propiedades simples de
+  color, opacidad, relleno y trazo, nunca `url()`. No se admiten trazos
+  discontinuos. En `style` ningún valor acaba en espacio y la única declaración
+  vacía posible es la que sigue al último `;`: un pintor podría descartar esas
+  declaraciones y usar el valor heredado.
+- **Referencias:** `fill` y `stroke` pueden apuntar a un degradado del propio
+  documento (`url(#id)`) y un degradado puede tomar las paradas de otro (`href`),
+  sin cadenas ni ciclos. `clip-path` apunta a un `clipPath`, nunca desde dentro
+  de otro. No se admiten `DOCTYPE` ni instrucciones de procesamiento.
+- **Límites:** 1000 elementos, 32 niveles, 128 paradas de degradado, 8000
+  números y 8000 órdenes de trazado entre todos los `d` y `points`, 64 usos de
+  recortes, 4 elementos recortados uno dentro de otro, 100 000 como valor de
+  geometría y una ampliación de 64 al combinar las transformaciones anidadas. Las
+  unidades se convierten a píxeles antes de comparar. Cada número de `d` y
+  `points` mide además como mucho 128 veces el lado mayor de la vista. Cada uso de
+  un recorte cuenta los elementos, números y órdenes de su `clipPath`, y todos los
+  usos suman como mucho 8000. Estos límites no acotan el tiempo de pintado de todo
+  pintor: `scripts/bundle-icons.py` da 30 s a cada conversión y rechaza el icono
+  que no termina. Ningún número lleva más de 32 cifras seguidas: un pintor podría
+  partirlo en dos y leer otros valores. Los números de cada transformación y del
+  `viewBox` van separados por espacios o por una sola coma, sin coma inicial,
+  final ni doble, y entre dos transformaciones cabe como mucho una coma, ninguna
+  antes de la primera ni después de la última: un pintor podría ignorar la lista
+  entera. Todo punto va seguido de cifras y todo exponente tiene una o dos: un
+  pintor podría descartar `1.` o `0e999` y usar el valor heredado. Por el mismo
+  motivo, el grosor de un trazo no es negativo y la raíz no admite `transform`.
+- **Tamaño del documento:** los lados del `viewBox` y los de `width` y `height`
+  miden entre 1 y 4096. Sin `viewBox`, `width` y `height` son obligatorios y solo se
+  escriben sin unidad o en `px`: se rechazan los porcentajes y las unidades
+  físicas, que el pintor puede contar como muchas menos unidades y agrandar así
+  los trazos. `preserveAspectRatio` solo admite las alineaciones de `xMinYMin` a
+  `xMaxYMax`, con `meet` u omitido; `slice` y `none` se rechazan porque recortan o estiran la
+  vista.
+- **Trazos:** donde se pinta un trazo, su grosor (1 si no se indica), multiplicado
+  por la ampliación acumulada (medida sobre las transformaciones con la
+  separación descrita en «Límites»), no supera un cuarto del lado mayor del `viewBox`
+  (o de `width` y `height` si no lo hay); cada punto de un porcentaje cuenta como
+  una centésima de ese lado y nunca menos de una unidad.
+  `stroke-miterlimit` va de 0 a 10. Si un elemento declara el trazo varias veces
+  (atributo y `style`), basta con que una declaración lo pinte, y `inherit` cuenta
+  como lo heredado.
+
+Los iconos se guardan en `${XDG_CACHE_HOME:-$HOME/.cache}/swayshell/webicons`.
+Las aperturas posteriores reutilizan la caché, que se vuelve a validar al
+leerla. Si falla la descarga o el icono no se acepta, se muestra el de respaldo.
 
 **Corsair Hub** da prioridad al icono a color del manifiesto de su propia página.
 Elige el mayor icono con propósito `any` que respete los límites. Si solo están

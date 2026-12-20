@@ -3,6 +3,7 @@ Iconos empaquetados de swayshell (todos se instalan con el repositorio, sin red 
 web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/bundle-icons.py), fichero -> origen:
   add-flathub.png -> https://dl.flathub.org/assets/_next/public/apple-touch-icon.png
   antigravity.svg -> https://antigravity.google/
+    Adaptado: los desenfoques y la máscara del original se sustituyen por degradados radiales.
   battlenet.png -> https://lutris.net/games/icon/battlenet.png
   bitwarden.png -> https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/com.bitwarden.desktop.png
     Bitwarden, icono oficial distribuido por Flathub.
@@ -20,12 +21,15 @@ web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/
   install-mise.svg -> https://mise.jdx.dev/
   localsend.png -> https://raw.githubusercontent.com/localsend/localsend/main/app/assets/img/logo-512.png
   lutris.svg -> https://raw.githubusercontent.com/lutris/lutris/master/share/icons/hicolor/scalable/apps/net.lutris.Lutris.svg
+    Adaptado: se quitan los metadatos y las referencias url() de style pasan a atributos.
   mesa.svg -> https://docs.mesa3d.org/_static/logo.svg
   opencode.png -> https://opencode.ai/
   pi.svg -> https://pi.dev/
   remove-flatpak.png -> https://flatpak.org/img/apple-touch-icon.png
   roblox.png -> https://images.rbxcdn.com/905bd722ee0a6ceda3caacde54c0b081.png
   run-exe.svg -> https://raw.githubusercontent.com/wine-mirror/wine/master/dlls/wineandroid.drv/wine.svg
+    Adaptado: se quitan los filtros de desenfoque, los metadatos y los datos de editor, y las
+    referencias url() de style pasan a atributos.
   rustdesk.png -> https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/com.rustdesk.RustDesk.png
     RustDesk, icono oficial distribuido por Flathub; proyecto bajo AGPL-3.0.
   signal.png -> https://raw.githubusercontent.com/signalapp/Signal-Desktop/main/build/icons/png/512x512.png
@@ -33,6 +37,7 @@ web/      Iconos oficiales de cada proyecto o servicio (descargados por scripts/
   telegram.svg -> https://telegram.org/
   update-mise.svg -> https://mise.jdx.dev/
   whatsapp.svg -> https://static.whatsapp.net/rsrc.php/y1/r/FJbTMJqMap7.svg
+    Adaptado: la hoja de estilo y sus clases se sustituyen por el atributo fill.
   xbox-cloud-gaming.png -> https://assets.play.xbox.com/playxbox/static/media/manifest-icon-512.8ee22594.png
 system/   Copias de iconos de apps preinstaladas y de iconos genéricos de último recurso:
   thunar.svg, mousepad.svg   Proyecto Xfce, GPL-2.0-or-later (licenses/GPL-2.0.txt)

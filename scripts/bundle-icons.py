@@ -10,21 +10,19 @@ Only SVG or PNG icons whose smaller edge is at least MIN_RASTER_EDGE px are kept
 favicons of 16/32 px are rejected. Full-colour icons beat monochrome ones. An
 existing icon is replaced only by a better one unless --force is given.
 
-Before storing, normalize() makes icons that Qt cannot render or recolour usable: theme-dependent
-SVGs (prefers-color-scheme) are flattened to their light variant, and dark-tile or white-tile sources
-of single-colour marks are converted to a black glyph on transparent PNG so the shell recolours them
-per theme (needs rsvg-convert and magick for those entries).
+Downloads pass the same SVG allowlist as the shell: an SVG with style sheets, filters, masks, patterns
+or <use> is skipped, so such a mark has to be adapted by hand. Before storing, normalize() converts
+dark-tile or white-tile sources of single-colour marks to a black glyph on transparent PNG so the shell
+recolours them per theme (needs rsvg-convert and magick for those entries).
 """
 
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from urllib.parse import urlsplit
-from xml.etree import ElementTree
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,11 +75,10 @@ CANDIDATES = {
 # Single-colour marks shipped on a solid tile: light glyph on a dark tile ("light") or dark glyph on a
 # white tile ("dark"). They become a black glyph with alpha so the shell can ink them like text.
 GLYPH_ON_TILE = {"chatgpt": "light", "codex": "light", "grok": "light", "opencode": "light", "hermes": "dark"}
-# SVGs that carry light/dark variants through CSS: only the light variant (black on transparent) is kept.
-FLATTEN_SCHEME_SVG = {"pi", "install-mise", "update-mise"}
-SVG_NS = "http://www.w3.org/2000/svg"
 # Paths tried on the entry's own origin after the candidates and the page itself.
 WELL_KNOWN = ("/apple-touch-icon.png", "/apple-touch-icon-precomposed.png", "/favicon.svg", "/icon.svg")
+# Seconds for each conversion: a downloaded SVG within every limit can still keep a painter busy for minutes.
+RENDER_TIMEOUT = 30
 
 
 def score(extension, data):
@@ -105,34 +102,18 @@ def sources(entry_id, url):
     return (CANDIDATES.get(entry_id, ()), (url, *(origin + path for path in WELL_KNOWN)))
 
 
-def flatten_scheme_svg(data):
-    """Drop @media rules, hidden classes and the style element, inlining the remaining class fills."""
-    ElementTree.register_namespace("", SVG_NS)
-    root = ElementTree.fromstring(data)  # noqa: S314 - icon already accepted by webicons (no DTD or entities)
-    rules = {}
-    for style in root.iter(f"{{{SVG_NS}}}style"):
-        css = re.sub(r"@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", style.text or "")
-        for names, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
-            for name in re.findall(r"\.([\w-]+)", names):
-                rules.setdefault(name, {}).update(
-                    (key.strip(), value.strip())
-                    for key, _, value in (item.partition(":") for item in body.split(";")) if value)
-    parents = {child: parent for parent in root.iter() for child in parent}
-    for element in list(root.iter()):
-        declared = {}
-        for name in element.attrib.pop("class", "").split():
-            declared.update(rules.get(name, {}))
-        if declared.get("display") == "none":
-            parents[element].remove(element)
-        elif "fill" in declared:
-            element.set("fill", declared["fill"])
-    for style in list(root.iter(f"{{{SVG_NS}}}style")):
-        parents[style].remove(style)
-    return ElementTree.tostring(root, encoding="utf-8", xml_declaration=True)
-
-
 def glyph_mask(extension, data, tile):
-    """Black glyph on transparent 8-bit RGBA PNG whose alpha is the glyph coverage of the source."""
+    """Black glyph on transparent 8-bit RGBA PNG whose alpha is the glyph coverage of the source.
+
+    An icon that cannot be converted, or not in time, gives ("", b"").
+    """
+    try:
+        return _render_glyph(extension, data, tile)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return "", b""
+
+
+def _render_glyph(extension, data, tile):
     tools = (shutil.which("magick"), shutil.which("rsvg-convert") if extension == ".svg" else "-")
     if not all(tools):
         raise SystemExit("magick (and rsvg-convert for SVG sources) are required to convert tile icons")
@@ -141,24 +122,24 @@ def glyph_mask(extension, data, tile):
         source.write_bytes(data)
         raster = Path(work) / "raster.png"
         if extension == ".svg":
-            subprocess.run([tools[1], "-w", "512", "-a", "-o", str(raster), str(source)], check=True)  # noqa: S603
+            subprocess.run([tools[1], "-w", "512", "-a", "-o", str(raster), str(source)], check=True,  # noqa: S603
+                           timeout=RENDER_TIMEOUT)
         else:
             raster = source
         mask = Path(work) / "mask.png"
         flatten = ["-background", "black" if tile == "light" else "white", "-alpha", "remove", "-alpha", "off",
                    "-colorspace", "Gray", "-auto-level"]
         subprocess.run([tools[0], str(raster), *flatten, *(["-negate"] if tile == "dark" else []),  # noqa: S603
-                        str(mask)], check=True)
+                        str(mask)], check=True, timeout=RENDER_TIMEOUT)
         size = webicons.raster_size(raster.read_bytes()) or (512, 512)
         output = Path(work) / "glyph.png"
         subprocess.run([tools[0], "-size", f"{size[0]}x{size[1]}", "xc:black", str(mask), "-alpha", "off",  # noqa: S603
-                        "-compose", "CopyOpacity", "-composite", f"PNG32:{output}"], check=True)
+                        "-compose", "CopyOpacity", "-composite", f"PNG32:{output}"], check=True,
+                       timeout=RENDER_TIMEOUT)
         return ".png", output.read_bytes()
 
 
 def normalize(entry_id, extension, data):
-    if entry_id in FLATTEN_SCHEME_SVG and extension == ".svg":
-        return extension, flatten_scheme_svg(data)
     if entry_id in GLYPH_ON_TILE:
         return glyph_mask(extension, data, GLYPH_ON_TILE[entry_id])
     return extension, data
@@ -216,6 +197,10 @@ def main(arguments):
             failed.append(entry_id)
             continue
         extension, data = normalize(entry_id, extension, data)
+        if not extension:
+            print(f"{entry_id}: icon rejected, its conversion failed or took too long")
+            failed.append(entry_id)
+            continue
         old_path, old_extension, old_data = existing(directory, entry_id)
         if old_path and not force and not better((old_extension, old_data), (extension, data)):
             print(f"{entry_id}: kept {old_path.name}")

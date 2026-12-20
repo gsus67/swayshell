@@ -11,8 +11,9 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zlib
 
 
@@ -316,15 +317,252 @@ class WebIconsTests(unittest.TestCase):
         )
         self.assertEqual(list(target.iterdir()), [])
 
+    def assert_svg(self, expected, cases):
+        for name, body in cases.items():
+            with self.subTest(expected=expected, case=name):
+                self.assertIs(self.webicons["_valid_svg"](make_svg(body)), expected, body[:200])
+
+    def test_discovery_errors_never_escape(self):
+        page = "https://icons.example/"
+        ico = make_ico()
+        self.write_responses({page: b'<link rel="icon" href="/a.ico">', page + "favicon.ico": ico})
+        valid_url = self.maintenance["valid_web_url"]
+        favicon = self.webicons["favicon"]
+        resolve_icons = self.webicons["resolve_icons"]
+        with patch.object(self.webicons["IconLinks"], "feed", side_effect=AssertionError("boom")):
+            self.assertEqual(favicon(str(self.fake_curl), page, valid_url), (".ico", ico))
+        for error in (OSError, RuntimeError, ValueError):
+            with self.subTest(error=error.__name__):
+                with patch.dict(favicon.__globals__, {"_discover_icons": Mock(side_effect=error("boom"))}):
+                    self.assertEqual(favicon(str(self.fake_curl), page, valid_url), ("", b""))
+                with patch.dict(resolve_icons.__globals__, {"_resolve_favicon": Mock(side_effect=error("boom"))}):
+                    for items in ({"a": page}, {"a": page, "b": page + "b"}):
+                        self.assertEqual(resolve_icons(items, directory=self.cache), {})
+
+    def test_a_page_that_is_not_utf8_keeps_its_declared_icons(self):
+        page = "https://icons.example/"
+        icon = make_svg()
+        self.write_responses({
+            page: '<title>Caf\u00e9</title><link rel="icon" href="/icon.svg">'.encode("latin-1"),
+            page + "icon.svg": icon,
+        })
+        valid_url = self.maintenance["valid_web_url"]
+        self.assertEqual(self.webicons["favicon"](str(self.fake_curl), page, valid_url), (".svg", icon))
+
+    def test_page_only_never_takes_the_icon_of_the_domain(self):
+        page = "https://icons.example/app/"
+        ico = make_ico()
+        self.write_responses({page: b"<title>No icon</title>", "https://icons.example/favicon.ico": ico})
+        valid_url = self.maintenance["valid_web_url"]
+        favicon = self.webicons["favicon"]
+        self.assertEqual(favicon(str(self.fake_curl), page, valid_url, page_only=True), ("", b""))
+        self.assertEqual([call[-1] for call in self.curl_calls()], [page])
+        self.assertEqual(favicon(str(self.fake_curl), page, valid_url), (".ico", ico))
+
+    def test_huge_character_references_never_escape_as_errors(self):
+        reference = "&#" + "1" * 5000 + ";"
+        self.assert_svg(True, {"comment": f"<!-- {reference} -->"})
+        self.assert_svg(False, {"text": f"<title>{reference}</title>", "attribute": f'<g id="{reference}"/>'})
+        page = "https://icons.example/"
+        ico = make_ico()
+        self.write_responses({
+            page: f'<link rel="icon" href="{reference}">'.encode(),
+            page + "favicon.ico": ico,
+        })
+        valid_url = self.maintenance["valid_web_url"]
+        favicon = self.webicons["favicon"]
+        self.assertEqual(favicon(str(self.fake_curl), page, valid_url), (".ico", ico))
+        with patch.dict(favicon.__globals__, {"_discover_icons": Mock(side_effect=ValueError("boom"))}):
+            self.assertEqual(favicon(str(self.fake_curl), page, valid_url), ("", b""))
+
+    def test_cached_icons_are_validated_again_when_read(self):
+        url = "https://icons.example/"
+        cache_key = self.webicons["cache_key"]
+        current = cache_key(f"v2:site:{url}")
+        bad = make_svg('<image href="/usr/share/a.png"/>')
+        self.cache.mkdir(parents=True)
+
+        def lookup():
+            return self.webicons["cached_favicon"](url, directory=self.cache, fetch=False)
+
+        for name, data in (
+            (f"{current}-color.svg", bad),
+            (f"{cache_key(url)}.svg", bad),
+            (f"{current}-color.png", make_svg()),
+        ):
+            with self.subTest(refused=name):
+                path = self.cache / name
+                path.write_bytes(data)
+                self.assertEqual(lookup(), "")
+                path.unlink()
+        legacy = self.cache / f"{cache_key(url)}.svg"
+        legacy.write_bytes(make_svg())
+        self.assertEqual(lookup(), legacy.resolve().as_uri())
+        legacy.unlink()
+        valid = self.cache / f"{current}-color.svg"
+        valid.write_bytes(make_svg())
+        (self.cache / f"{current}-variant-dark.svg").write_bytes(bad)
+        record = self.webicons["resolve_icons"]({"a": url}, directory=self.cache, fetch=False)["a"]
+        self.assertEqual((record["source"], record["variants"]), (valid.resolve().as_uri(), {}))
+        variants = {}
+        for shade in ("dark", "light"):
+            variant = self.cache / f"{current}-variant-{shade}.svg"
+            variant.write_bytes(make_svg())
+            variants[shade] = {"source": variant.resolve().as_uri(), "tone": shade}
+        record = self.webicons["resolve_icons"]({"a": url}, directory=self.cache, fetch=False)["a"]
+        self.assertEqual(record["variants"], variants)
+
+    def test_a_cached_icon_keeps_the_tone_it_was_stored_with(self):
+        url = "https://icons.example/"
+        current = self.webicons["cache_key"](f"v2:site:{url}")
+        self.cache.mkdir(parents=True)
+        for tone in ("color", "dark", "light"):
+            with self.subTest(tone=tone):
+                path = self.cache / f"{current}-{tone}.svg"
+                path.write_bytes(make_svg())
+                record = self.webicons["resolve_icons"]({"a": url}, directory=self.cache, fetch=False)["a"]
+                self.assertEqual((record["source"], record["tone"]), (path.resolve().as_uri(), tone))
+                path.unlink()
+
+    def test_an_icon_of_the_old_cache_gets_the_tone_of_its_pixels(self):
+        url = "https://icons.example/"
+        legacy = self.cache / f"{self.webicons['cache_key'](url)}.svg"
+        self.cache.mkdir(parents=True)
+        for paint, tone in (("#000", "dark"), ("#fff", "light"), ("blue", "color")):
+            with self.subTest(tone=tone):
+                legacy.write_bytes(make_svg(f'<path fill="{paint}" d="M0 0L1 1"/>'))
+                record = self.webicons["resolve_icons"]({"a": url}, directory=self.cache, fetch=False)["a"]
+                self.assertEqual(record, {"source": legacy.resolve().as_uri(), "tone": tone, "variants": {}})
+
+    def test_a_cached_icon_is_read_up_to_the_size_limit(self):
+        url = "https://icons.example/"
+        current = self.webicons["cache_key"](f"v2:site:{url}")
+        path = self.cache / f"{current}-color.png"
+        self.cache.mkdir(parents=True)
+        limit = 256 * 1024
+        for size, expected in ((limit, path.resolve().as_uri()), (limit + 1, "")):
+            with self.subTest(size=size):
+                path.write_bytes(make_png().ljust(size, b"\0"))
+                found = self.webicons["cached_favicon"](url, directory=self.cache, fetch=False)
+                self.assertEqual(found, expected)
+
+    def test_a_cached_icon_that_cannot_be_opened_is_skipped(self):
+        url = "https://icons.example/"
+        cache_key = self.webicons["cache_key"]
+        self.cache.mkdir(parents=True)
+        unreadable = self.cache.resolve() / f"{cache_key(f'v2:site:{url}')}-color.svg"
+        legacy = self.cache.resolve() / f"{cache_key(url)}.svg"
+        unreadable.write_bytes(make_svg())
+        legacy.write_bytes(make_svg())
+        real_open = os.open
+
+        def refuse(path, *args, **kwargs):
+            if Path(path) == unreadable:
+                raise PermissionError(13, "denied")
+            return real_open(path, *args, **kwargs)
+
+        with patch.object(os, "open", refuse):
+            found = self.webicons["cached_favicon"](url, directory=self.cache, fetch=False)
+        self.assertEqual(found, legacy.as_uri())
+
+    def test_a_cache_directory_of_another_user_or_open_to_all_is_not_used(self):
+        url = "https://icons.example/"
+        self.cache.mkdir(parents=True)
+        icon = self.cache / f"{self.webicons['cache_key'](url)}.svg"
+        icon.write_bytes(make_svg())
+
+        def lookup():
+            return self.webicons["cached_favicon"](url, directory=self.cache, fetch=False)
+
+        self.cache.chmod(0o700)
+        self.assertEqual(lookup(), icon.resolve().as_uri())
+        self.cache.chmod(0o702)
+        self.assertEqual(lookup(), "")
+        self.cache.chmod(0o700)
+        # Only the directory changes owner: the files in it stay ours.
+        real_fstat, directory = os.fstat, self.cache.stat().st_ino
+
+        def foreign(fd):
+            info = real_fstat(fd)
+            if info.st_ino != directory:
+                return info
+            fields = list(info)
+            fields[stat.ST_UID] += 1
+            return os.stat_result(fields)
+
+        with patch.object(os, "fstat", foreign):
+            self.assertEqual(lookup(), "")
+
+    def test_a_cached_icon_of_another_user_is_not_used(self):
+        url = "https://icons.example/"
+        self.cache.mkdir(parents=True)
+        icon = self.cache.resolve() / f"{self.webicons['cache_key'](url)}.svg"
+        icon.write_bytes(make_svg())
+        real_lstat = Path.lstat
+
+        def foreign(path):
+            info = real_lstat(path)
+            if path != icon:
+                return info
+            fields = list(info)
+            fields[stat.ST_UID] += 1
+            return os.stat_result(fields)
+
+        with patch.object(Path, "lstat", foreign):
+            self.assertEqual(self.webicons["cached_favicon"](url, directory=self.cache, fetch=False), "")
+        self.assertEqual(self.webicons["cached_favicon"](url, directory=self.cache, fetch=False), icon.as_uri())
+
+    def test_a_packaged_icon_must_match_its_extension(self):
+        self.cache.mkdir(parents=True)
+        (self.cache / "wrong.png").write_bytes(make_svg())
+        self.assertIsNone(self.webicons["bundled_icon"]("wrong", self.cache))
+        (self.cache / "wrong.svg").write_bytes(make_svg())
+        record = self.webicons["bundled_icon"]("wrong", self.cache)
+        self.assertEqual(record["source"], (self.cache / "wrong.svg").resolve().as_uri())
+
+    def test_reading_an_icon_leaves_no_descriptor_open(self):
+        self.cache.mkdir(parents=True)
+        (self.cache / "folder.svg").mkdir()
+        (self.cache / "file.svg").write_bytes(make_svg())
+        before = len(os.listdir("/proc/self/fd"))
+        self.assertIsNone(self.webicons["bundled_icon"]("folder", self.cache))
+        self.assertIsNotNone(self.webicons["bundled_icon"]("file", self.cache))
+        self.assertEqual(len(os.listdir("/proc/self/fd")), before)
+
+    def test_a_fifo_is_never_read_as_an_icon(self):
+        self.cache.mkdir(parents=True)
+        os.mkfifo(self.cache / "pipe.svg")
+        holder = os.open(self.cache / "pipe.svg", os.O_RDWR)
+        try:
+            os.write(holder, make_svg())
+            self.assertIsNone(self.webicons["bundled_icon"]("pipe", self.cache))
+        finally:
+            os.close(holder)
+
+    def test_a_fifo_without_a_writer_does_not_block(self):
+        self.cache.mkdir(parents=True)
+        os.mkfifo(self.cache / "pipe.svg")
+        result = []
+        reader = threading.Thread(target=lambda: result.append(self.webicons["bundled_icon"]("pipe", self.cache)),
+                                  daemon=True)
+        reader.start()
+        reader.join(5)
+        blocked = reader.is_alive()
+        if blocked:  # A writer lets the reader go, so that the test fails instead of hanging.
+            os.close(os.open(self.cache / "pipe.svg", os.O_WRONLY | os.O_NONBLOCK))
+            reader.join(5)
+        self.assertFalse(blocked)
+        self.assertEqual(result, [None])
+
     def test_svg_favicons_accept_safe_svg_and_reject_active_or_external_content(self):
         valid_url = self.maintenance["valid_web_url"]
         cached_favicon = self.webicons["cached_favicon"]
         plain_svg = make_svg()
         prolog_svg = (
-            b"\xef\xbb\xbf  <?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            b"\xef\xbb\xbf<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
             b"<!-- safe icon -->\n"
             b'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 32 32">'
-            b'<defs><linearGradient id="g"/></defs><use xlink:href="#g" fill="url(#g)"/></svg>'
+            b'<defs><linearGradient id="g"/></defs><rect width="8" height="8" fill="url(#g)"/></svg>'
         )
         oversized_svg = make_svg("<g>" + ("a" * (256 * 1024 + 1)) + "</g>")
         self.write_responses({
@@ -342,7 +580,7 @@ class WebIconsTests(unittest.TestCase):
             "https://href-https.example/bad.svg": make_svg('<image href="https://other.example/x.png"/>'),
             "https://xlink-http.example/": b'<link rel="icon" href="/bad.svg">',
             "https://xlink-http.example/bad.svg": (
-                b'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+                b'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 8 8">'
                 b'<image xlink:href="http://other.example/x.png"/></svg>'
             ),
             "https://href-file.example/": b'<link rel="icon" href="/bad.svg">',

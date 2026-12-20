@@ -9,6 +9,24 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Iconos SVG con lista blanca.** Los SVG se leen como XML y solo admiten
+  formas, grupos, degradados y recortes, con atributos de geometría y
+  presentación y límites de tamaño y coste. Ya no se aceptan los SVG con filtros,
+  máscaras, patrones o `<use>`, ni con `<style>`, imágenes, texto, animaciones,
+  `class` o `DOCTYPE`, ni los mal formados (un prefijo sin declarar o algo antes
+  de la declaración XML), ni los que no tienen `viewBox` y miden en porcentaje o
+  en unidades físicas, ni `preserveAspectRatio` con `slice` o `none`, ni números
+  con más de 32 cifras seguidas, sin cifras tras el punto o con un exponente de
+  más de dos, ni comas sobrantes en una transformación, entre transformaciones o
+  en el `viewBox`, ni trazos de grosor negativo, ni `transform` en la raíz, ni
+  valores de `style` acabados en espacio o declaraciones vacías salvo tras el
+  último `;`, ni recortes o coordenadas de trazado por encima de sus límites; en su lugar se
+  muestra el icono de respaldo. Los iconos ya
+  guardados en caché se vuelven a validar al leerlos; los que no pasan se
+  descargan de nuevo. Los iconos empaquetados de Antigravity, Lutris, WhatsApp y
+  «Ejecutar .exe» se adaptaron a estas reglas. Detalles en
+  [docs/STARTMENU.md](docs/STARTMENU.md).
+
 - **AUR solo en Arch (auditoría B1).** `execute_catalog` (instalar AUR) y `execute_packages`
   (quitar AUR) devuelven 2 al inicio fuera de Arch, sin tocar ayudantes ni paquetes.
   Instalar el componente `yay` también devuelve 2 fuera de Arch, sin ejecutar nada ni
