@@ -32,6 +32,14 @@ Item {
             panel.brightness.dragging = false;
     }
 
+    function portsFor(node, input) {
+        return audio?.portsFor ? audio.portsFor(node, input) : [];
+    }
+
+    function otherPorts(input) {
+        return audio?.otherPorts ? audio.otherPorts(input) : [];
+    }
+
     // Eleven and Crystal replace the switches with the same tiles.
     readonly property bool tileLayout: Theme.eleven || Theme.crystal
     // The lists below stand in for the loose Wi-Fi and Bluetooth modules, whatever the theme: they only
@@ -58,6 +66,9 @@ Item {
         // First, so that the destruction hook always pairs with an opening.
         panel.controls?.panelOpened();
         refreshBluetooth();
+        // The panel is created on each opening: ports are never polled.
+        if (panel.audio?.refreshPorts)
+            panel.audio.refreshPorts();
     }
     // The panel keeps the keyboard-focused control in view with any theme: the Wi-Fi and Bluetooth
     // lists follow the loose modules, so they can show up with the classic theme too.
@@ -103,7 +114,10 @@ Item {
     // that has the focus is brought into view. When that network or device is gone (`lost`), the first
     // row takes the focus, or the panel itself when the list is empty, so the keyboard never ends up
     // on nothing.
-    function settleListFocus(repeater: var, rows: var, lost: bool): void {
+    function settleListFocus(repeater: var, rows: var, lost: bool, reason: int): void {
+        // The audio lists (RefocusRepeater) have rows with several controls; the others are one each.
+        if (repeater.layOut)
+            repeater.layOut(contents);
         rows.forceLayout();
         let focused = null;
         let first = null;
@@ -111,14 +125,14 @@ Item {
             const row = repeater.itemAt(index);
             if (!row)
                 continue;
-            first = first ?? row;
-            if (row.activeFocus)
-                focused = row;
+            focused = focused ?? (repeater.focusedIn ? repeater.focusedIn(row) : row.activeFocus ? row : null);
+            first = first ?? (repeater.controls ? repeater.controls(row)[0] ?? null : row);
         }
-        if (!focused && lost && !focusInside()) {
+        // The focus of a destroyed row may fall back to the list that scrolls it.
+        if (!focused && lost && (!focusInside() || panel.Window.activeFocusItem === scroll)) {
             focused = first;
             if (focused)
-                focused.forceActiveFocus();
+                focused.forceActiveFocus(reason);
             else
                 panel.forceActiveFocus();
         }
@@ -336,7 +350,7 @@ Item {
                                     Qt.callLater(() => {
                                         const lost = wifiRepeater.focusedSsid !== "";
                                         wifiRepeater.focusedSsid = "";
-                                        panel.settleListFocus(wifiRepeater, wifiRows, lost);
+                                        panel.settleListFocus(wifiRepeater, wifiRows, lost, Qt.OtherFocusReason);
                                     });
                                 }
                             }
@@ -437,7 +451,7 @@ Item {
                                     Qt.callLater(() => {
                                         const lost = bluetoothRepeater.focusedAddress !== "";
                                         bluetoothRepeater.focusedAddress = "";
-                                        panel.settleListFocus(bluetoothRepeater, bluetoothRows, lost);
+                                        panel.settleListFocus(bluetoothRepeater, bluetoothRows, lost, Qt.OtherFocusReason);
                                     });
                                 }
                             }
@@ -526,6 +540,18 @@ Item {
                 }
             }
 
+            Text {
+                objectName: "audioError"
+                visible: !!panel.audio?.portError
+                width: parent.width
+                text: panel.audio?.portError ? I18n.t(panel.audio.portError) : ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Theme.warning
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.labelFontSize
+            }
+
             Card {
                 objectName: "brightnessCard"
                 visible: !!panel.brightness?.available
@@ -562,32 +588,41 @@ Item {
             }
 
             Column {
+                id: outputSection
                 width: parent.width
                 spacing: Math.round(Theme.spacing / 2)
-                visible: panel.controls.outputs.length > 0
+                visible: panel.controls.outputs.length > 0 || panel.otherPorts(false).length > 0
 
                 ListRow {
                     width: parent.width
                     label: I18n.t("quicksettings.audio_output")
                     caption: true
                 }
-                Repeater {
+                RefocusRepeater {
+                    id: outputRows
                     model: panel.controls.outputs
-                    DeviceDelegate {
+                    onRebuilt: (lost, reason) => panel.settleListFocus(outputRows, outputSection, lost, reason)
+                    DeviceGroup {
                         required property var modelData
-                        objectName: "output"
                         width: contents.width
+                        rowName: "output"
                         node: modelData
                         active: modelData === panel.audio?.sink
                         input: false
                     }
                 }
+                OtherPorts {
+                    width: parent.width
+                    input: false
+                }
             }
 
             Column {
+                id: inputSection
                 width: parent.width
                 spacing: Math.round(Theme.spacing / 2)
                 visible: panel.controls.inputReady || panel.controls.inputs.length > 0
+                    || panel.otherPorts(true).length > 0
 
                 ListRow {
                     width: parent.width
@@ -618,20 +653,27 @@ Item {
                         onMoved: panel.audio.setVolume(panel.audio.source, value / 100)
                     }
                 }
-                Repeater {
+                RefocusRepeater {
+                    id: inputRows
                     model: panel.controls.inputs
-                    DeviceDelegate {
+                    onRebuilt: (lost, reason) => panel.settleListFocus(inputRows, inputSection, lost, reason)
+                    DeviceGroup {
                         required property var modelData
-                        objectName: "input"
                         width: contents.width
+                        rowName: "input"
                         node: modelData
                         active: modelData === panel.audio?.source
                         input: true
                     }
                 }
+                OtherPorts {
+                    width: parent.width
+                    input: true
+                }
             }
 
             Column {
+                id: streamSection
                 width: parent.width
                 spacing: Math.round(Theme.spacing / 2)
                 visible: panel.controls.streams.length > 0
@@ -641,8 +683,10 @@ Item {
                     label: I18n.t("audio.streams")
                     caption: true
                 }
-                Repeater {
+                RefocusRepeater {
+                    id: streamRows
                     model: panel.controls.streams.slice(0, 32)
+                    onRebuilt: (lost, reason) => panel.settleListFocus(streamRows, streamSection, lost, reason)
                     StreamDelegate {
                         required property var modelData
                         width: contents.width
@@ -712,19 +756,98 @@ Item {
         snapMode: Slider.SnapAlways
     }
 
-    component DeviceDelegate: ItemDelegate {
-        id: delegateItem
+    component DeviceGroup: Column {
+        id: group
         required property var node
         required property bool active
         required property bool input
+        required property string rowName
 
-        text: Theme.plainText(panel.audio?.nodeLabel
-            ? panel.audio.nodeLabel(node) : Levels.deviceLabel(node), 80)
+        spacing: Math.round(Theme.spacing / 2)
+
+        DeviceDelegate {
+            objectName: group.rowName
+            width: group.width
+            node: group.node
+            active: group.active
+            input: group.input
+        }
+        RefocusRepeater {
+            id: portRows
+            model: panel.portsFor(group.node, group.input)
+            onRebuilt: (lost, reason) => panel.settleListFocus(portRows, group, lost, reason)
+            DeviceDelegate {
+                required property var modelData
+                objectName: group.rowName + "Port"
+                width: group.width
+                indent: 2 * Theme.spacing
+                port: modelData
+                active: modelData.active
+                input: group.input
+            }
+        }
+    }
+
+    component OtherPorts: Column {
+        id: others
+        required property bool input
+        readonly property var entries: panel.otherPorts(input)
+
+        spacing: Math.round(Theme.spacing / 2)
+        visible: entries.length > 0
+
+        ListRow {
+            width: others.width
+            label: I18n.t(others.input ? "audio.other_inputs" : "audio.other_outputs")
+            caption: true
+        }
+        RefocusRepeater {
+            id: otherRows
+            model: others.entries.slice(0, 32)
+            onRebuilt: (lost, reason) => panel.settleListFocus(otherRows, others, lost, reason)
+            DeviceDelegate {
+                required property var modelData
+                objectName: others.input ? "inputOther" : "outputOther"
+                width: others.width
+                port: modelData
+                active: false
+                input: others.input
+            }
+        }
+    }
+
+    component DeviceDelegate: ItemDelegate {
+        id: delegateItem
+        // A row is either a PipeWire device (node) or one of its ports (port).
+        property var node: null
+        property var port: null
+        property int indent: 0
+        required property bool active
+        required property bool input
+
+        function label(): string {
+            if (!port)
+                return Theme.plainText(panel.audio?.nodeLabel
+                    ? panel.audio.nodeLabel(node) : Levels.deviceLabel(node), 80);
+            const name = Theme.plainText(Levels.portLabel(port), 80);
+            return port.available ? name : I18n.t("audio.port_unplugged", {name: name});
+        }
+
+        text: label()
         highlighted: active
+        // An ItemDelegate is left out of the Tab order by default, and so of the focus retention too.
+        focusPolicy: Qt.StrongFocus
+        Keys.onReturnPressed: event => { if (!event.isAutoRepeat) delegateItem.clicked(); }
+        Keys.onEnterPressed: event => { if (!event.isAutoRepeat) delegateItem.clicked(); }
         Accessible.role: Accessible.RadioButton
         Accessible.checkable: true
         Accessible.checked: highlighted
-        onClicked: panel.audio.select(node, input)
+        onClicked: {
+            if (port)
+                panel.audio.selectPort(port, input);
+            else
+                panel.audio.select(node, input);
+        }
 
         HoverHandler {
             enabled: delegateItem.enabled
@@ -732,7 +855,7 @@ Item {
         }
 
         contentItem: Text {
-            leftPadding: marker.width + delegateItem.spacing
+            leftPadding: delegateItem.indent + marker.width + delegateItem.spacing
             text: delegateItem.text
             textFormat: Text.PlainText
             elide: Text.ElideRight
@@ -743,7 +866,7 @@ Item {
         }
         Rectangle {
             id: marker
-            x: delegateItem.leftPadding
+            x: delegateItem.leftPadding + delegateItem.indent
             y: (delegateItem.height - height) / 2
             implicitWidth: Theme.audioMarkerSize
             implicitHeight: Theme.audioMarkerSize

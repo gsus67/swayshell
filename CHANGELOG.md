@@ -9,6 +9,33 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Audio: elegir cualquier salida o entrada.** El panel de audio y los ajustes
+  rápidos muestran, además de los dispositivos, los puertos de cada uno (altavoz,
+  auriculares…) y las salidas o entradas que requieren cambiar el perfil de la
+  tarjeta (HDMI, por ejemplo). Usa `pactl` (`pulseaudio-utils` en Fedora,
+  `libpulse` en Arch) solo al abrir el panel y al cambiar; sin él queda la lista
+  de dispositivos. Los puertos elegidos mientras `pactl` trabaja esperan su turno,
+  un dispositivo se usa al instante (y se vuelve a aplicar tras un cambio de
+  perfil), y por cada dirección gana el último clic. El instalador ofrece el
+  paquete que falte. Los paneles avisan si los puertos no se pueden leer o
+  cambiar, o si un cambio de perfil elimina el dispositivo que habías elegido y
+  no vuelve; las filas de dispositivos, puertos y aplicaciones conservan el foco
+  del teclado al actualizarse; y con dos tarjetas de nombre parecido cada una
+  mantiene sus propios puertos. Un fallo puntual al cambiar de perfil se
+  reintenta; cada petición tiene un único plazo de 15 segundos para empezar
+  intentos; y si el puerto no llega a usarse se vuelve al perfil anterior, con
+  hasta 3 intentos. Tras pedir un cambio de perfil, aunque no se pueda volver al
+  anterior, la lista se lee cuando la tarjeta declara el perfil que quedó puesto
+  (si el cambio o la restauración se rechazan o no responden a tiempo y no consta
+  cuál es, el que declare) y tiene sus dispositivos (no los que el perfil anterior
+  aún no ha retirado),
+  dentro del mismo plazo; también se espera a las salidas y entradas cuando se usa
+  un puerto del perfil activo cuyo dispositivo aún no estaba. Si la lectura de esa
+  lista falla, se reintenta; un cambio correcto sigue contando como correcto y, si
+  no se puede leer, los paneles conservan lo que sabían y avisan de que puede no
+  estar al día. Pasado el plazo no empieza ningún cambio de puerto ni de
+  predeterminado. Una fuente «monitor» no se ofrece como entrada.
+
 - **Modos de energía con `tuned-ppd`.** El panel de batería ya no los muestra
   deshabilitados cuando falta `powerprofilesctl`, y el instalador no ofrece
   `power-profiles-daemon` si `tuned-ppd` está instalado. Si el servicio de

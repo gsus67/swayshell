@@ -25,6 +25,15 @@ function deviceLabel(node) {
     return textValue(node.description) || textValue(node.nickname) || textValue(node.name);
 }
 
+// A port entry of audio_ports.py; the card name tells apart equal port names.
+function portLabel(entry) {
+    if (!entry || typeof entry !== "object")
+        return "";
+    const name = textValue(entry.label) || textValue(entry.port);
+    const detail = textValue(entry.detail);
+    return detail ? name + " · " + detail : name;
+}
+
 function streamLabel(node) {
     if (!node || typeof node !== "object")
         return "";

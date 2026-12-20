@@ -19,7 +19,46 @@ Item {
     implicitWidth: Theme.audioPanelWidth
     implicitHeight: Math.min(Theme.audioPanelMaxHeight, contents.implicitHeight + 2 * Theme.spacing)
 
+    // The panel is created on each opening: ports are never polled.
+    Component.onCompleted: if (audio?.refreshPorts) audio.refreshPorts()
+
+    function focusInside(): bool {
+        for (let item = panel.Window.activeFocusItem; item; item = item.parent)
+            if (item === panel)
+                return true;
+        return false;
+    }
+
+    // A row that had the focus (device, port or stream) was rebuilt. Once the new rows are placed, the
+    // focused one is scrolled into view; when it is gone (`lost`), the first row takes the focus, or
+    // the panel itself when the list is empty, so the keyboard never ends up on nothing.
+    function settleListFocus(repeater: var, lost: bool, reason: int): void {
+        repeater.layOut(contents);
+        let focused = null;
+        let first = null;
+        for (let index = 0; index < repeater.count; index++) {
+            const row = repeater.itemAt(index);
+            if (!row)
+                continue;
+            focused = focused ?? repeater.focusedIn(row);
+            first = first ?? repeater.controls(row)[0] ?? null;
+        }
+        // The focus of a destroyed row may fall back to the list that scrolls it.
+        if (!focused && lost && (!focusInside() || panel.Window.activeFocusItem === scroll)) {
+            focused = first;
+            if (focused)
+                focused.forceActiveFocus(reason);
+            else
+                panel.forceActiveFocus();
+        }
+        if (!focused)
+            return;
+        const top = focused.mapToItem(scroll.contentItem, 0, 0).y;
+        scroll.contentY = Math.max(0, Math.min(top, Math.max(scroll.contentY, top + focused.height - scroll.height)));
+    }
+
     Flickable {
+        id: scroll
         anchors.fill: parent
         anchors.margins: Theme.spacing
         clip: true
@@ -33,6 +72,18 @@ Item {
 
             width: parent.width - scrollBar.gutterWidth
             spacing: Theme.spacing
+
+            Text {
+                objectName: "audioError"
+                visible: !!panel.audio?.portError
+                width: parent.width
+                text: panel.audio?.portError ? I18n.t(panel.audio.portError) : ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Theme.warning
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.labelFontSize
+            }
 
             DeviceSection {
                 objectName: "outputSection"
@@ -80,8 +131,10 @@ Item {
                     font.pixelSize: Theme.labelFontSize
                 }
 
-                Repeater {
+                RefocusRepeater {
+                    id: streamRows
                     model: panel.streams.slice(0, 32)
+                    onRebuilt: (lost, reason) => panel.settleListFocus(streamRows, lost, reason)
 
                     StreamRow {
                         required property var modelData
@@ -100,6 +153,54 @@ Item {
         opacity: Theme.disabledControlOpacity
     }
 
+    component ChoiceRow: ItemDelegate {
+        id: choice
+
+        property int indent: 0
+
+        // An ItemDelegate is left out of the Tab order by default, and so of the focus retention too.
+        focusPolicy: Qt.StrongFocus
+        Keys.onReturnPressed: event => { if (!event.isAutoRepeat) choice.clicked(); }
+        Keys.onEnterPressed: event => { if (!event.isAutoRepeat) choice.clicked(); }
+        Accessible.role: Accessible.RadioButton
+        Accessible.checkable: true
+        Accessible.checked: highlighted
+
+        HoverHandler {
+            enabled: choice.enabled
+            cursorShape: Qt.PointingHandCursor
+        }
+
+        contentItem: Text {
+            leftPadding: choice.indent + marker.width + choice.spacing
+            text: choice.text
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            verticalAlignment: Text.AlignVCenter
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.bodyFontSize
+            font.bold: choice.highlighted
+            color: Theme.text
+        }
+
+        Rectangle {
+            id: marker
+            x: choice.leftPadding + choice.indent
+            y: (choice.height - height) / 2
+            implicitWidth: Theme.audioMarkerSize
+            implicitHeight: Theme.audioMarkerSize
+            radius: Theme.controlRadius
+            color: choice.highlighted ? Theme.panelInsetAccent : Theme.clear
+            border.width: Theme.borderWidth
+            border.color: Theme.accent
+        }
+
+        background: Rectangle {
+            radius: Theme.controlRadius
+            color: choice.hovered || choice.visualFocus ? Theme.panelInsetSurface : Theme.clear
+        }
+    }
+
     component DeviceSection: Column {
         id: control
 
@@ -112,8 +213,14 @@ Item {
         readonly property string volumeIcon: Icons.glyph(input
             ? (ready && !node.audio.muted ? "microphone" : "microphone-muted")
             : ready ? Levels.icon(node.audio.volume, node.audio.muted) : "audio-unavailable")
+        readonly property var others: audio?.otherPorts ? audio.otherPorts(input) : []
 
         spacing: Math.round(Theme.spacing / 2)
+
+        function portText(entry: var): string {
+            const name = Theme.plainText(Levels.portLabel(entry), 64);
+            return entry.available ? name : I18n.t("audio.port_unplugged", {name: name});
+        }
 
         ListRow {
             objectName: control.input ? "inputHeader" : "outputHeader"
@@ -164,55 +271,66 @@ Item {
             }
         }
 
-        Repeater {
+        RefocusRepeater {
+            id: deviceRows
             model: control.choices.slice(0, 32)
+            onRebuilt: (lost, reason) => panel.settleListFocus(deviceRows, lost, reason)
 
-            ItemDelegate {
-                id: deviceItem
+            Column {
+                id: deviceGroup
                 required property var modelData
-                objectName: control.input ? "inputDevice" : "outputDevice"
+                readonly property var devicePorts: control.audio?.portsFor
+                    ? control.audio.portsFor(modelData, control.input) : []
                 width: control.width
-                text: Theme.plainText(control.audio?.nodeLabel
-                    ? control.audio.nodeLabel(modelData) : Levels.deviceLabel(modelData), 64)
-                highlighted: modelData === control.node
-                Accessible.role: Accessible.RadioButton
-                Accessible.checkable: true
-                Accessible.checked: highlighted
-                onClicked: if (control.audio) control.audio.select(modelData, control.input)
+                spacing: control.spacing
 
-                HoverHandler {
-                    enabled: deviceItem.enabled
-                    cursorShape: Qt.PointingHandCursor
+                ChoiceRow {
+                    objectName: control.input ? "inputDevice" : "outputDevice"
+                    width: parent.width
+                    text: Theme.plainText(control.audio?.nodeLabel
+                        ? control.audio.nodeLabel(deviceGroup.modelData)
+                        : Levels.deviceLabel(deviceGroup.modelData), 64)
+                    highlighted: deviceGroup.modelData === control.node
+                    onClicked: if (control.audio) control.audio.select(deviceGroup.modelData, control.input)
                 }
 
-                contentItem: Text {
-                    leftPadding: marker.width + deviceItem.spacing
-                    text: deviceItem.text
-                    textFormat: Text.PlainText
-                    elide: Text.ElideRight
-                    verticalAlignment: Text.AlignVCenter
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.bodyFontSize
-                    font.bold: deviceItem.highlighted
-                    color: Theme.text
-                }
+                RefocusRepeater {
+                    id: portRows
+                    model: deviceGroup.devicePorts
+                    onRebuilt: (lost, reason) => panel.settleListFocus(portRows, lost, reason)
 
-                Rectangle {
-                    id: marker
-                    x: deviceItem.leftPadding
-                    y: (deviceItem.height - height) / 2
-                    implicitWidth: Theme.audioMarkerSize
-                    implicitHeight: Theme.audioMarkerSize
-                    radius: Theme.controlRadius
-                    color: deviceItem.highlighted ? Theme.panelInsetAccent : Theme.clear
-                    border.width: Theme.borderWidth
-                    border.color: Theme.accent
+                    ChoiceRow {
+                        required property var modelData
+                        objectName: control.input ? "inputPort" : "outputPort"
+                        width: deviceGroup.width
+                        indent: 2 * Theme.spacing
+                        text: control.portText(modelData)
+                        highlighted: modelData.active
+                        onClicked: control.audio.selectPort(modelData, control.input)
+                    }
                 }
+            }
+        }
 
-                background: Rectangle {
-                    radius: Theme.controlRadius
-                    color: deviceItem.hovered || deviceItem.visualFocus ? Theme.panelInsetSurface : Theme.clear
-                }
+        ListRow {
+            objectName: control.input ? "inputOthers" : "outputOthers"
+            width: parent.width
+            visible: control.others.length > 0
+            label: I18n.t(control.input ? "audio.other_inputs" : "audio.other_outputs")
+            caption: true
+        }
+
+        RefocusRepeater {
+            id: otherRows
+            model: control.others.slice(0, 32)
+            onRebuilt: (lost, reason) => panel.settleListFocus(otherRows, lost, reason)
+
+            ChoiceRow {
+                required property var modelData
+                objectName: control.input ? "inputOther" : "outputOther"
+                width: control.width
+                text: control.portText(modelData)
+                onClicked: control.audio.selectPort(modelData, control.input)
             }
         }
     }
