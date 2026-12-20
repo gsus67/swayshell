@@ -76,6 +76,18 @@ class ShellSourceTests(unittest.TestCase):
                                  r"\s*catch \(\w+\) \{" + ignored + r"\}"
                                  r"\s*\}")
 
+    def test_wallpaper_probe_does_not_start_when_the_session_lock_screen_is_used(self):
+        wallpaper = strip_qml_comments((ROOT / "shell/core/WallpaperService.qml").read_text(encoding="utf-8"))
+        power = strip_qml_comments((ROOT / "shell/core/PowerService.qml").read_text(encoding="utf-8"))
+        # El sondeo solo arranca si probeLock lo permite; por defecto se mantiene el comportamiento.
+        self.assertEqual(re.findall(r"\bproperty bool probeLock:\s*(.+?)\s*$", wallpaper, re.M), ["true"])
+        probe = re.search(r"Process \{\s*id: probe\b(.*?)\n    \}", wallpaper, re.S)
+        self.assertIsNotNone(probe)
+        self.assertEqual(re.findall(r"\brunning:\s*(.+?)\s*$", probe.group(1), re.M), ["service.probeLock"])
+        # Con pantalla de bloqueo propia, PowerService ignora ese resultado: no se lanza.
+        self.assertEqual(re.findall(r"\bprobeLock:\s*(.+?)\s*$", power, re.M), ["!service.lockScreen"])
+        self.assertIn('lockScreen ? "" : background.lockReason', power)
+
     def test_configuration_writer_only_forwards_defined_environment_variables(self):
         source = (ROOT / "shell/core/ConfigurationWriterService.qml").read_text(encoding="utf-8")
         names = ("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "SWAYSOCK")
