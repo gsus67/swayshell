@@ -226,6 +226,10 @@ available() {
             has_command rpm && rpm -q -- "$1" >/dev/null 2>&1 ;;
         nightlight) has_command wlsunset || has_command gammastep ;;
         firewall-cmd) has_command firewall-cmd || { is_arch && { has_command ufw || [[ -x /usr/sbin/ufw ]]; }; } ;;
+        # tuned-ppd serves the same D-Bus API without the command and conflicts with power-profiles-daemon.
+        powerprofilesctl) has_command powerprofilesctl ||
+            { has_command rpm && rpm -q -- tuned-ppd >/dev/null 2>&1; } ||
+            { is_arch && has_command pacman && pacman -Qq -- tuned-ppd >/dev/null 2>&1; } ;;
         gvfs|papirus|tumbler|thunar-archive-plugin|file-roller|gvfs-smb)
             local package=$1
             if [[ $package == papirus ]]; then package=papirus-icon-theme; fi

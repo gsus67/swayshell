@@ -174,7 +174,7 @@ son los de Fedora y Arch):
 | VPN | `wireguard-tools` | WireGuard |
 | Cortafuegos | `firewalld` | Panel del cortafuegos (en Arch también vale `ufw`) |
 | Controladores y firmware | `pciutils`, `fwupd` | Entradas del menú de inicio |
-| Energía y brillo | `power-profiles-daemon`, `brightnessctl` | Perfiles de energía y brillo |
+| Energía y brillo | `power-profiles-daemon` (no se ofrece si está `tuned-ppd`), `brightnessctl` | Perfiles de energía y brillo |
 | Audio | `pipewire`, `wireplumber` | Volumen y dispositivos |
 | Privilegios | `polkit`, `systemd-udev` (Fedora) o `systemd` (Arch) | `pkexec` y regla udev del dispositivo Corsair |
 | Bloqueo | `swaylock`, `swayidle`, `procps-ng` | Pantalla de bloqueo |

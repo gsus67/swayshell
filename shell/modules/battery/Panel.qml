@@ -32,8 +32,28 @@ Item {
         if (!pendingShowPercent)
             showPercent = settings?.["show-percent"] !== false;
     }
-    onProfilesChanged: if (profiles && profiles.refresh) profiles.refresh(true)
-    Component.onCompleted: if (profiles && profiles.refresh) profiles.refresh(true)
+    property var watched: null
+
+    // The service listens for mode changes only while this panel is open.
+    function watch(service): void {
+        if (service === watched)
+            return;
+        watched?.unwatch();
+        watched = service?.watch ? service : null;
+        watched?.watch();
+    }
+
+    onProfilesChanged: {
+        watch(profiles);
+        if (profiles && profiles.refresh)
+            profiles.refresh(true);
+    }
+    Component.onCompleted: {
+        watch(profiles);
+        if (profiles && profiles.refresh)
+            profiles.refresh(true);
+    }
+    Component.onDestruction: watch(null)
 
     function batteryState(state): string {
         switch (state) {
@@ -196,7 +216,8 @@ Item {
             Text {
                 objectName: "powerProfilesUnavailable"
                 width: parent.width
-                visible: !panel.profilesAvailable
+                // Hidden while the first reading is pending, so the panel does not jump.
+                visible: !panel.profiles || panel.profiles.unavailable === true
                 text: I18n.t("battery.profiles_unavailable")
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap

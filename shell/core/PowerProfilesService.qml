@@ -1,114 +1,208 @@
 import QtQuick
+import Quickshell.Io
 import qs.core as Core
 import "HardwareModel.js" as Model
 
 Item {
     id: service
 
-    property bool nativeEnabled: true
+    // Open panels showing the mode; changes are only listened for while there is one.
+    property int watchers: 0
+    property bool stale: false      // a change was announced while a command was running
+    property bool announced: false  // the reading in progress answers such an announcement
     property var snapshot: null
-    property string stage: ""
+    // The mode of the last reading that answered; "" is none of the three, null nothing read. A
+    // failed reading keeps it, to notice a change made while the service was not answering.
+    property var lastActive: null
+    property bool answered: false   // a reading has ended, with or without an answer
+    property string stage: ""       // "set", "list" or "confirm" (the reading after a set)
+    property string requested: ""   // the mode asked for, until a reading answers
+    property bool wanted: false
     property double nextAttempt: 0
     property int retryDelay: 30000
     property string messageKey: ""
     readonly property string message: Core.I18n.t(messageKey)
-    readonly property bool busy: runner.busy || stage !== ""
-    readonly property bool usingNative: nativeEnabled && upowerLoader.status === Loader.Ready
-        && upowerLoader.item !== null && upowerLoader.item.available
-    readonly property var effectiveSnapshot: {
-        if (snapshot === null)
-            return null;
-        if (usingNative && upowerLoader.item.activeProfile !== "") {
-            const offered = snapshot.profiles;
-            return {
-                active: upowerLoader.item.activeProfile,
-                profiles: offered,
-                hasPerformance: upowerLoader.item.hasPerformance && offered.includes("performance")
-            };
-        }
-        return snapshot;
-    }
-    readonly property var profileState: Model.powerProfileState(effectiveSnapshot)
+    readonly property bool busy: cliLoader.item?.busy === true || busLoader.item?.busy === true || stage !== ""
+    // Without the command, the D-Bus service is read and written with busctl.
+    readonly property bool commandMissing: cliLoader.item?.checked === true && !cliLoader.item.exists
+    readonly property var profileState: Model.powerProfileState(snapshot)
     readonly property bool available: profileState.available
+    // Not merely unread: a reading ended without an answer, or there is nothing to read with.
+    readonly property bool unavailable: !available && (answered
+        || (busLoader.item?.checked === true && !busLoader.item.exists))
     readonly property string activeProfile: profileState.active
     readonly property bool hasPerformance: profileState.hasPerformance
     readonly property var profiles: profileState.items
 
+    function source(): var {
+        return commandMissing ? busLoader.item : cliLoader.item;
+    }
+
     function failPoll(): void {
         if (snapshot !== null)
             snapshot = null;
+        // A change that cannot be read back is not reported as applied. A later reading settles it.
+        if (requested !== "")
+            messageKey = "battery.profile_failed";
         stage = "";
+        answered = true;
         nextAttempt = Date.now() + retryDelay;
         retryDelay = Math.min(300000, retryDelay * 2);
     }
 
+    // A reading asked for from outside (the panel opening) drops the old notice, and the change it
+    // was about, with the mode read before, unless that change is still running.
     function refresh(force = false): void {
-        if (!runner.exists || busy)
+        messageKey = "";
+        if (stage !== "set" && stage !== "confirm") {
+            requested = "";
+            lastActive = null;
+        }
+        read(force);
+    }
+
+    function read(force: bool, confirming = false): void {
+        wanted = true;
+        const command = source();
+        if (command === null || !command.exists || busy)
             return;
         if (!force && Date.now() < nextAttempt)
             return;
-        stage = "list";
-        if (!runner.run(["list"])) {
-            stage = "";
+        stage = confirming ? "confirm" : "list";
+        stale = false;
+        const args = commandMissing
+            ? Model.powerProfileBusArgs("get-property", ["ActiveProfile", "Profiles"]) : ["list"];
+        if (!command.run(args))
             failPoll();
-        }
     }
 
     function setProfile(profile: string): bool {
         if (!available || busy)
             return false;
-        const offered = effectiveSnapshot ? effectiveSnapshot.profiles : [];
-        const args = Model.powerProfileArgs(profile, offered);
+        let args = Model.powerProfileArgs(profile, snapshot.profiles);
         if (args === null)
             return false;
+        messageKey = "";
         if (profile === activeProfile)
             return true;
-        messageKey = "";
-        if (usingNative && upowerLoader.item.setProfile(profile))
-            return true;
+        if (commandMissing)
+            args = Model.powerProfileBusArgs("set-property", ["ActiveProfile", "s", profile]);
+        requested = profile;
         stage = "set";
-        if (runner.run(args))
+        const command = source();
+        if (command !== null && command.run(args))
             return true;
+        requested = "";
         stage = "";
         messageKey = "battery.profile_failed";
         return false;
     }
 
-    Loader {
-        id: upowerLoader
-        active: service.nativeEnabled && service.snapshot !== null
-        source: Qt.resolvedUrl("UPowerProfilesAdapter.qml")
+    function finished(code: int, data: string): void {
+        if (stage === "set") {
+            stage = "";
+            if (code !== 0)
+                messageKey = "battery.profile_failed";
+            // Accepted or not, show what the service really has.
+            read(true, true);
+            return;
+        }
+        stage = "";
+        const parsed = code !== 0 ? null
+            : commandMissing ? Model.parsePowerProfilesBus(data) : Model.parsePowerProfiles(data);
+        if (parsed === null) {
+            failPoll();
+        } else {
+            // A change made elsewhere drops the notice about an earlier one.
+            if (announced && lastActive !== null && lastActive !== parsed.active)
+                messageKey = "";
+            lastActive = parsed.active;
+            // The real value decides whether the change asked for failed. The change is kept until
+            // a reading answers, so the reading that follows a rejection still reports it, whatever
+            // was announced before or during that reading, unless it finds the mode applied.
+            if (requested !== "")
+                messageKey = parsed.active === requested ? "" : "battery.profile_failed";
+            requested = "";
+            if (JSON.stringify(snapshot) !== JSON.stringify(parsed))
+                snapshot = parsed;
+            answered = true;
+            retryDelay = 30000;
+            nextAttempt = 0;
+        }
+        // What was just read may be older than the last announcement.
+        if (stale && watchers > 0)
+            read(true);
+        else
+            announced = false;
     }
 
-    LocalRunner {
-        id: runner
-        executable: "/usr/bin/powerprofilesctl"
-        onCheckedChanged: if (checked && exists) service.refresh(true)
-        onFinished: (code, data) => {
-            if (service.stage === "set") {
-                service.stage = "";
-                if (code !== 0) {
-                    service.messageKey = "battery.profile_failed";
-                    return;
+    // The service said something changed: read the real value again.
+    function changed(): void {
+        announced = true;
+        if (busy)
+            stale = true;
+        else
+            read(true);
+    }
+
+    function watch(): void {
+        watchers += 1;
+    }
+
+    function unwatch(): void {
+        watchers = Math.max(0, watchers - 1);
+    }
+
+    // Quickshell's UPower support rejects a mode outside the three without announcing it, so the
+    // D-Bus signals themselves are followed. Each line only triggers a reading; none is parsed.
+    Loader {
+        active: service.watchers > 0
+        sourceComponent: Item {
+            Process {
+                id: monitor
+                command: ["/usr/bin/gdbus", "monitor", "--system",
+                    "--dest", "org.freedesktop.UPower.PowerProfiles",
+                    "--object-path", "/org/freedesktop/UPower/PowerProfiles"]
+                stdinEnabled: false
+                running: true
+                environment: ({LC_ALL: "C", LANG: "C"})
+                stdout: SplitParser {
+                    onRead: line => {
+                        // gdbus monitor prints the name line first and subscribes right after. The
+                        // reading that line asks for has to start a process and connect to the
+                        // bus, so it normally comes after the subscription. That head start is the
+                        // whole margin: nothing orders the two.
+                        if (line.startsWith("The name ") || line.includes(".PropertiesChanged "))
+                            service.changed();
+                    }
                 }
-                service.messageKey = "";
-                service.refresh(true);
-                return;
             }
-            service.stage = "";
-            if (code !== 0) {
-                service.failPoll();
-                return;
+            Component.onDestruction: {
+                if (monitor.running && Number(monitor.processId) > 0) monitor.signal(9);
             }
-            const parsed = Model.parsePowerProfiles(data);
-            if (parsed === null) {
-                service.failPoll();
-                return;
-            }
-            if (JSON.stringify(service.snapshot) !== JSON.stringify(parsed))
-                service.snapshot = parsed;
-            service.retryDelay = 30000;
-            service.nextAttempt = 0;
+        }
+    }
+
+    // Created when a refresh is first asked for (the panel opening), so neither the existence
+    // check nor a reading runs at startup.
+    Loader {
+        id: cliLoader
+        active: service.wanted
+        sourceComponent: LocalRunner {
+            executable: "/usr/bin/powerprofilesctl"
+            onCheckedChanged: if (checked && exists) service.refresh(true)
+            onFinished: (code, data) => service.finished(code, data)
+        }
+    }
+
+    // Created once the command is known to be missing.
+    Loader {
+        id: busLoader
+        active: service.commandMissing
+        sourceComponent: LocalRunner {
+            executable: "/usr/bin/busctl"
+            onCheckedChanged: if (checked && exists) service.refresh(true)
+            onFinished: (code, data) => service.finished(code, data)
         }
     }
 }

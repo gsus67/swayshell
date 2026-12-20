@@ -698,9 +698,23 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   estado y tiempo restante con `energy_now` y `power_now` (o `charge_now`,
   `charge_full` y `current_now`, sin mezclar unidades), incluye el interruptor
   para mostrar el porcentaje en la barra y ofrece los modos Ahorro,
-  Equilibrado y Rendimiento. Si falta el servicio de perfiles de energía,
-  los tres botones aparecen deshabilitados con un aviso. Si el servicio
-  está disponible, se habilitan los modos que ofrece.
+  Equilibrado y Rendimiento. Mientras dura la primera lectura los tres botones
+  están deshabilitados, sin aviso. Si falta el servicio de perfiles de energía
+  o no responde, siguen deshabilitados y aparece un aviso. Si el servicio
+  está disponible, se habilitan los modos que ofrece. El servicio D-Bus lo
+  presta `tuned-ppd` o `power-profiles-daemon`. Al arrancar no se ejecuta nada:
+  la primera comprobación y lectura ocurren al abrir el panel. Con
+  `/usr/bin/powerprofilesctl` la lista y los cambios pasan por él; sin ese
+  comando se leen y escriben en el servicio D-Bus con `/usr/bin/busctl`. Tras
+  cada cambio se vuelve a leer el valor real; si el cambio se
+  rechaza o no queda aplicado, el panel lo dice. El aviso se quita si la
+  primera lectura que responde muestra activo el modo pedido; si, ya leído el
+  modo tras el rechazo, se detecta otro cambio hecho desde fuera; al volver a
+  abrir el panel, y al pulsar un modo disponible. Solo mientras el panel está
+  abierto, `/usr/bin/gdbus monitor` escucha las señales del servicio y cada
+  cambio hecho desde fuera se vuelve a leer; al cerrarlo, el proceso termina.
+  Si el modo activo no es ninguno de los tres (`unknown` en `tuned-ppd`), no se
+  marca ninguno hasta que vuelve a serlo.
   Sin métricas opcionales válidas muestra «—»; el widget usa la primera batería.
 - `brightness` lee `/sys/class/backlight/*/{brightness,max_brightness}`.
   El panel muestra la cabecera **Brillo** sobre un deslizador del 1 al 100 %. Aplica el valor al soltarlo
@@ -1155,7 +1169,7 @@ señales mediante `qs.core` o `services`.
 - `I18n.qml` y `Theme.qml` cargan los catálogos y los datos del tema.
 - `AudioService.qml`, `CpuService.qml`, `GpuService.qml`, `MemoryService.qml`,
   `NetworkService.qml`, `NightlightService.qml`, `PowerProfilesService.qml`,
-  `UPowerProfilesAdapter.qml`, `SensorSource.qml` y
+  `SensorSource.qml` y
   `SysfsService.qml` integran los dispositivos y las lecturas del sistema.
 - `ApplicationService.qml` consulta el catálogo y lanza aplicaciones.
 - `ConfigurationService.qml` lee la configuración y comparte el borrador de módulos.

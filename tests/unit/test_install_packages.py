@@ -873,7 +873,8 @@ class InstallerPackagesTests(unittest.TestCase):
     def test_optional_dry_run_lists_all_missing_packages_and_their_reasons(self):
         for name in ("quickshell", "sway", "foot", "git", "curl", "pipewire"):
             self.stub(name)
-        self.stub("rpm", 'if [[ $1 == -E ]]; then echo 45; else [[ $3 != papirus-icon-theme ]]; fi\n')
+        self.stub("rpm", 'if [[ $1 == -E ]]; then echo 45; '
+                  'else [[ $3 != papirus-icon-theme && $3 != tuned-ppd ]]; fi\n')
         for name in ("fuzzel", "qrencode", "wl-copy", "nmcli", "ping", "wg", "firewall-cmd", "lspci", "fwupdmgr",
                      "powerprofilesctl", "brightnessctl", "wpctl", "pkexec", "udevadm", "swaylock", "swayidle",
                      "pgrep", "grim", "slurp", "notify-send", "bwrap", "icotool", "wrestool", "gio", "gsettings",
@@ -909,6 +910,37 @@ class InstallerPackagesTests(unittest.TestCase):
             self.assertEqual(optional.count(package), 1)
         self.assertNotIn("Unavailable.", result.stderr)
         self.assertFalse(self.log.exists())
+
+    def test_power_profiles_package_is_not_offered_when_tuned_ppd_provides_the_service(self):
+        for name in ("quickshell", "sway", "foot", "git"):
+            self.stub(name)
+        (self.bin / "powerprofilesctl").unlink()
+        for installed, offered in (("true", False), ("false", True)):
+            with self.subTest(tuned_ppd_installed=installed):
+                self.stub("rpm", 'if [[ $1 == -E ]]; then echo 45; '
+                          f'elif [[ $3 == tuned-ppd ]]; then {installed}; fi\n')
+                result = self.install("--dry-run")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("power-profiles-daemon" in result.stderr, offered, result.stderr)
+                self.assertFalse(self.log.exists())
+
+    def test_power_profiles_package_checks_tuned_ppd_with_pacman_only_on_arch(self):
+        for name in ("quickshell", "sway", "foot", "git"):
+            self.stub(name)
+        (self.bin / "powerprofilesctl").unlink()
+        self.stub("rpm", 'if [[ $1 == -E ]]; then echo 45; elif [[ $3 == tuned-ppd ]]; then false; fi\n')
+        original = self.install_script.read_text(encoding="utf-8")
+        self.assertIn("\narch_system=\n", original)
+        for arch, installed, offered in (("yes", "true", False), ("yes", "false", True), ("no", "true", True)):
+            with self.subTest(arch=arch, tuned_ppd_installed=installed):
+                # The distribution is decided here, not by the machine running the test.
+                self.install_script.write_text(
+                    original.replace("\narch_system=\n", f"\narch_system={arch}\n"), encoding="utf-8")
+                self.stub("pacman", f'if [[ $* == "-Qq -- tuned-ppd" ]]; then {installed}; else false; fi\n')
+                result = self.install("--dry-run")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("power-profiles-daemon" in result.stderr, offered, result.stderr)
+                self.assertFalse(self.log.exists())
 
     def test_dnf_uses_the_first_regular_fedora_key_for_both_repositories(self):
         self.existing_source()
