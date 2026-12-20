@@ -38,6 +38,11 @@ sesión gráfica adecuados. Un test omitido no valida ese comportamiento.
 Los dobles de procesos verifican decisiones locales, sin probar la instalación
 real ni la política de autorización del equipo.
 
+## Depurar la interfaz
+
+Quickshell 0.2.1 oculta la salida de `console.log` de QML. Para verla, arranca el
+shell con `QT_LOGGING_RULES=qml.debug=true`.
+
 ## Comprobaciones
 
 Usa las herramientas disponibles y registra su versión y resultado en el PR.

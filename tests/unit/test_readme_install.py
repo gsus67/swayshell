@@ -116,6 +116,10 @@ class ReadmeTest(unittest.TestCase):
             self.assertIn(needle, functions, needle)
         contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
         self.assertIn("node tests/unit/layout.test.js", contributing)
+        # Quickshell 0.2.1 hides console.log: the debugging note must name the switch that shows it.
+        self.assertIn("Quickshell 0.2.1", contributing)
+        self.assertIn("console.log", contributing)
+        self.assertIn("QT_LOGGING_RULES=qml.debug=true", contributing)
         self.assertIn("`codeql.yml`", (ROOT / "docs/CI.md").read_text(encoding="utf-8"))
 
 
