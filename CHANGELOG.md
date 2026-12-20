@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **RPM de ChatGPT: se rechaza un paquete sin firma (auditoría C02, #166).** `rpm -K`
+  sale con 0 cuando el paquete no está firmado y solo valida los resúmenes
+  (`digests OK`). Ahora la instalación exige `signatures OK` en su salida; sin ella
+  se cancela con un aviso (es/en) antes de pedir confirmación y de invocar `sudo`.
+  `rpm -qip` y `rpm -K` corren con `LC_ALL=C` para que no dependa del idioma (en
+  español un RPM firmado se rechazaba). No se añaden descargas ni claves.
+
 - **Pruebas del validador SVG de los iconos web (#167).** Nuevas pruebas en
   `tests/unit/test_webicons_svg.py`: cualquier carácter más allá de `~` (U+007F, controles
   U+0080–U+009F, espacios, cifras y letras de otras escrituras) se rechaza en cada patrón

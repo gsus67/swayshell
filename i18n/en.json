@@ -1384,6 +1384,7 @@
   "startmenu.ai_arch_unsupported": "ChatGPT does not support this machine architecture",
   "startmenu.ai_rpm_verifier_missing": "RPM verification is unavailable; installation cancelled.",
   "startmenu.ai_rpm_signature_failed": "RPM signature verification failed; installation cancelled.",
+  "startmenu.ai_rpm_unsigned": "The RPM is not signed with a trusted key (only digests were verified); installation cancelled.",
   "startmenu.ai_rpm_tools_missing": "curl and sudo are required",
   "startmenu.ai_package_install": "The package manager will install the package, and sudo will request permissions in this terminal.",
   "startmenu.ai_hermes_desktop": "Run: hermes desktop",

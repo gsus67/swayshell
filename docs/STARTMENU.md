@@ -838,10 +838,10 @@ ejecutarlo.
   `https://persistent.oaistatic.com/codex-app-prod/linux/rpm/latest/chatgpt.<arch>.rpm`
   a un directorio temporal privado. Muestra el SHA-256, los metadatos y el
   resultado de `rpm -K`, pide confirmación y solicita permisos con `sudo`. Si
-  falta `rpm` o esa comprobación falla, no instala. Que pase no garantiza el
-  origen: en un RPM sin firma solo se validan los resúmenes, así que puede
-  pasar, y en uno firmado no se comprueba qué clave lo firmó; revisa lo que
-  muestra el terminal antes de confirmar.
+  falta `rpm`, esa comprobación falla o el RPM no está firmado (la salida solo
+  trae `digests OK`, sin `signatures OK`), no instala. Que pase no garantiza el
+  origen: en un RPM firmado no se comprueba qué clave concreta lo firmó; revisa lo
+  que muestra el terminal antes de confirmar.
   Instala con `dnf5 --no-plugins`. La descarga se elimina al terminar. La opción aparece
   en sistemas y arquitecturas compatibles.
   [ChatGPT para Linux](https://learn.chatgpt.com/docs/linux/linux-app)
