@@ -55,6 +55,43 @@ class MaintenanceTests(unittest.TestCase):
     def setUpClass(cls):
         cls.helper = runpy.run_path(str(MODULE / "maintenance.py"))
 
+    def assert_refused_outside_arch(self, function, action):
+        for system in ("fedora", "debian", "ubuntu", "opensuse-tumbleweed"):
+            forbidden = {name: Mock(side_effect=AssertionError(name))
+                         for name in ("ensure_component", "ensure_aur_helper", "package_context")}
+            with (
+                self.subTest(system=system, action=action),
+                patch.dict(function.__globals__, {"os_release": lambda: {"ID": system}, **forbidden}),
+                patch("subprocess.run", side_effect=AssertionError("subprocess.run")) as run,
+                patch("subprocess.Popen", side_effect=AssertionError("subprocess.Popen")) as popen,
+                patch("builtins.input", side_effect=AssertionError("input")) as prompt,
+            ):
+                self.assertEqual(function(action), 2)
+                for mock in (*forbidden.values(), run, popen, prompt):
+                    mock.assert_not_called()
+
+    def test_aur_catalog_runs_only_on_arch(self):
+        execute_catalog = self.helper["execute_catalog"]
+        for action in ("install-aur", "remove-aur"):
+            self.assert_refused_outside_arch(execute_catalog, action)
+        component = Mock(return_value=7)
+        with patch.dict(execute_catalog.__globals__, {
+            "os_release": lambda: {"ID": "arch"}, "ensure_component": component,
+        }):
+            self.assertEqual(execute_catalog("install-aur"), 7)
+        component.assert_called_once_with("fzf")
+
+    def test_aur_removal_runs_only_on_arch(self):
+        execute_packages = self.helper["execute_packages"]
+        self.assert_refused_outside_arch(execute_packages, "remove-aur")
+        context = Mock(return_value=None)
+        with patch.dict(execute_packages.__globals__, {
+            "os_release": lambda: {"ID": "arch"}, "package_context": context,
+            "available": lambda _path: True,
+        }):
+            self.assertEqual(execute_packages("remove-aur"), 2)
+        context.assert_called_once_with(False)
+
     def test_zone_must_be_safe_and_present_in_current_listing(self):
         zones = self.helper["parse_zones"](
             "UTC\nAmerica/Mexico_City\nEtc/GMT+3\nUTC\n--help\n../UTC\nA//B\nUTC;id\n"

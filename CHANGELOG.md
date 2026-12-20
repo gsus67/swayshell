@@ -9,6 +9,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **AUR solo en Arch (auditoría B1).** `execute_catalog` (instalar AUR) y `execute_packages`
+  (quitar AUR) devuelven 2 al inicio fuera de Arch, sin tocar ayudantes ni paquetes.
+
 - **Herramientas de IA: lista aprobada explícita.** La regla 1 de `AGENTS.md`
   enumera cada herramienta del menú Instalar → AI con su método y su fuente
   (Antigravity, Claude, Grok y Hermes con su instalador oficial, ChatGPT con su
