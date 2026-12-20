@@ -1142,6 +1142,30 @@ class PackageMenuTests(unittest.TestCase):
                 self.assertEqual(list(self.helper["messaging_catalog"](False)), ["Telegram", "Signal", "Element"])
                 self.assertEqual(list(self.helper["messaging_catalog"](False))[-1], "WhatsApp (unofficial web app)")
 
+    def test_web_app_entry_declares_the_window_class_chromium_gives_it(self):
+        cases = (
+            ("/usr/bin/chromium", "https://web.whatsapp.com", "chrome-web.whatsapp.com__-Default"),
+            ("/usr/bin/google-chrome-stable", "https://WWW.Xbox.com:443/play?a=1#b",
+             "chrome-www.xbox.com__play-Default"),
+            ("/usr/bin/brave-browser", "https://example.org/a/b:c*d/", "brave-example.org__a_b_c_d_-Default"),
+            ("/usr/bin/chromium-browser", "https://[0:0::1]:8443/", "chrome-[__1]__-Default"),
+        )
+        for browser, url, window_class in cases:
+            with self.subTest(url=url), tempfile.TemporaryDirectory() as directory, patch.dict(self.functions, {
+                "web_app_directory": lambda: Path(directory), "available": lambda path: path == browser,
+            }):
+                self.assertEqual(self.helper["web_app_mutation"](["create", "--", "Editor", url, browser]), 0)
+                app_id = self.helper["web_app_id"](url)
+                entry = Path(directory) / app_id
+                lines = entry.read_text(encoding="utf-8").splitlines()
+                self.assertIn(f"StartupWMClass={window_class}", lines)
+                # The class ends in the profile name, so the entry has to fix the profile too.
+                self.assertIn(f'Exec={browser} "--app={url}" --profile-directory=Default', lines)
+                # Entries written by earlier versions have no StartupWMClass and stay manageable.
+                entry.write_text("".join(f"{line}\n" for line in lines if not line.startswith("StartupWMClass=")),
+                                 encoding="utf-8")
+                self.assertEqual(self.helper["web_app_entries"](), {app_id: "Editor"})
+
     def test_web_app_can_be_created_and_found_in_a_symlinked_applications_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -81,6 +81,32 @@ const alone = {window: {id: 4, active: true}, windows: [{id: 4, active: true}]};
 assert.equal(model.focusTarget(alone), alone.window);
 assert.equal(model.focusTarget({window: {id: 3}}).id, 3);
 assert.equal(model.focusTarget({application: editor, window: null, windows: []}), null);
+// Web shortcuts: the entry really written by maintenance.py must claim the window Chromium opens.
+const written = require('node:child_process').execFileSync('python3', ['-B', '-c', `
+import runpy, sys, tempfile
+from pathlib import Path
+from unittest.mock import patch
+root = Path(sys.argv[1])
+sys.path[:0] = [str(root / "lib"), str(root / "shell/modules/startmenu")]
+helper = runpy.run_path(str(root / "shell/modules/startmenu/maintenance.py"))
+with tempfile.TemporaryDirectory() as directory, patch.dict(helper["web_app_mutation"].__globals__, {
+        "web_app_directory": lambda: Path(directory), "available": lambda path: path == "/usr/bin/chromium"}):
+    url = "https://web.whatsapp.com"
+    assert helper["web_app_mutation"](["create", "--", "WhatsApp", url, "/usr/bin/chromium"]) == 0
+    app_id = helper["web_app_id"](url)
+    print(app_id)
+    print((Path(directory) / app_id).read_text(encoding="utf-8"))
+`, path.join(__dirname, '../..')], {encoding: 'utf8', timeout: 10000}).split('\n');
+const startupClass = written.find(line => line.startsWith('StartupWMClass='))?.slice('StartupWMClass='.length);
+const webApp = {id: written[0], startupClass};
+const browser = {id: 'chromium-browser.desktop', startupClass: 'Chromium-browser'};
+// Chromium ignores --class for --app windows and derives their app_id from the address and profile.
+const webWindow = {id: 20, appId: 'chrome-web.whatsapp.com__-Default'};
+assert.equal(model.application(webWindow, [browser, webApp]), webApp);
+assert.equal(model.application({appId: 'chromium-browser'}, [browser, webApp]), browser);
+const separate = clean(model.items([{id: 19, appId: 'chromium-browser'}, webWindow], [browser, webApp],
+    [], 'combined'));
+assert.deepEqual(separate.map(item => item.application?.id), [browser.id, webApp.id]);
 assert.equal(model.opensWindow({application: editor, windows: [{id: 1}, {id: 2}]}), true);
 assert.equal(model.opensWindow({application: editor, windows: [{id: 1}]}), false);
 assert.equal(model.opensWindow({application: null, windows: [{id: 1}, {id: 2}]}), false);

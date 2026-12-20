@@ -1676,6 +1676,18 @@ def web_app_id(url):
     return f"io.github.swayshell.WebApp.app{hashlib.sha256(url.encode()).hexdigest()[:32]}.desktop"
 
 
+def web_app_window_class(url, browser):
+    # Chromium names --app windows itself (--class does not apply), so the entry declares that same name.
+    parsed = urlsplit(url)
+    host = parsed.hostname
+    if ":" in host:
+        host = f"[{ipaddress.IPv6Address(host).compressed}]"
+    prefix = "brave" if Path(browser).name.startswith("brave") else "chrome"
+    path = parsed.path or "/"
+    name = re.sub(r"[*/:]", "_", f"{host}_{path}")
+    return f"{prefix}-{name}-Default"
+
+
 def web_app_directory():
     xdg = Path(os.environ.get("XDG_DATA_HOME", ""))
     return (xdg if xdg.is_absolute() else Path.home() / ".local/share") / "applications"
@@ -1818,8 +1830,10 @@ def web_app_mutation(arguments):
                     icon = icon_path
                 # Desktop Exec field codes use %% for a literal percent. The URL allowlist excludes quote escapes.
                 exec_url = url.replace("%", "%%")
-                entry.write(f'[Desktop Entry]\nType=Application\nName={name}\nExec={browser} "--app={exec_url}"\n'
-                            f'Icon={icon}\nTerminal=false\n{WEB_MARKER}=true\n{WEB_MARKER}URL={url}\n')
+                entry.write(f'[Desktop Entry]\nType=Application\nName={name}\n'
+                            f'Exec={browser} "--app={exec_url}" --profile-directory=Default\n'
+                            f'Icon={icon}\nTerminal=false\nStartupWMClass={web_app_window_class(url, browser)}\n'
+                            f'{WEB_MARKER}=true\n{WEB_MARKER}URL={url}\n')
                 entry.flush()
                 os.link(Path(entry.name).name, app_id, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
             return 0
