@@ -892,14 +892,25 @@ oscuro y claro y con `panels.background.mode` (`solid`, `glass`, `transparent`):
 | Fondo de ventana | `Theme.panelBackground` | Marco principal de `SecurityWindow.qml`. |
 | Fondo de tarjetas | `Theme.surfaceGlass` | Tarjetas de estado, formularios, alertas y filtros (`Card`). |
 | Fondo de controles internos | `Theme.controlFill(item)` / `Theme.panelInsetSurface` | Cajas de comando, filas de regla y campos dentro de tarjetas. |
-| Acento / protegido / activo | `Theme.accent` y `Theme.accentGlass` | Estado `Enforcing`, Cortafuegos activo, pestaña activa, interruptores activados y foco de teclado. |
+| Acento / activo | `Theme.accent` y `Theme.accentGlass` | Pestaña activa, interruptores activados y foco de teclado. |
+| Correcto / protegido (verde) | `Theme.success` (token nuevo) | Estado `Enforcing`, Cortafuegos activo, reglas de fábrica sanas y confirmaciones de éxito. |
 | Texto sobre acento | `Theme.accentText` / `Theme.controlAccentText(item)` | Etiquetas sobre botones o píldoras resaltadas (contraste garantizado). |
 | Texto principal | `Theme.text` | Títulos, descripciones en lenguaje llano y comandos exactos. |
 | Texto secundario | `Theme.muted` | Nombres técnicos (`httpd_can_network_connect`), fechas, subtítulos, etiquetas de sección y reglas de fábrica. |
-| Advertencia / confirmación | `Theme.warning` | Estado `Permissive`, Cortafuegos inactivo, alertas de `setroubleshoot`, bordes de `CommandConfirmationCard` y paquetes ausentes. |
-| Crítico / desprotegido | `Theme.critical` | Estado `Disabled` de SELinux o error grave de estado. |
+| Advertencia / regular (amarillo) | `Theme.warning` | Estado `Permissive`, Cortafuegos inactivo, alertas de `setroubleshoot`, bordes de `CommandConfirmationCard` y paquetes ausentes. |
+| Crítico / desprotegido (rojo) | `Theme.critical` | Estado `Disabled` de SELinux o error grave de estado. |
 | Borde sutil de tarjetas | `Qt.alpha(Theme.muted, 0.3)` / `Theme.panelOutline` | Separación ligera entre tarjetas sin ruido visual. |
 | Controles deshabilitados | `Theme.disabledControlOpacity` (`0.55`) | Botones e interruptores durante carga, lectura o modo `Disabled`. |
+
+**Semáforo de estado.** Además del tema, la interfaz usa la paleta clásica de
+los paneles de seguridad: **verde** para lo que está bien, **amarillo** para lo
+regular y **rojo** para lo grave. Nunca se comunica solo con el color: cada
+píldora lleva también icono y texto (`Enforcing`, `Permissive`, `Disabled`).
+Los tres colores salen de tokens del tema, de modo que se ajustan a cada tema,
+a modo claro y oscuro y garantizan contraste. `Theme.success` no existe hoy:
+se añade como clave `success` en los cuatro `themes/*.json` (valores oscuro y
+claro) con el mismo mecanismo `tone()` de `warning` y `critical`, en una PR
+previa y pequeña (PR 0 de 5.2).
 
 ### 4.2 Tipografía, radios y ritmo espacial
 
@@ -1081,6 +1092,7 @@ independiente comprobando las reglas 1, 2, 3 y 9 de `AGENTS.md`:
 
 | Orden | PR | Alcance concreto | Pruebas y criterios de aceptación |
 | --- | --- | --- | --- |
+| **PR 0** | **Token `Theme.success`** | Añadir la clave `success` (oscuro y claro) a los cuatro `themes/*.json` y `readonly property color success: tone("success", text)` en `shell/core/Theme.qml`, junto a `warning` y `critical`. | Prueba de que los cuatro temas definen `success` en ambos modos y de que el contraste frente a la superficie cumple el mínimo de `Theme.contrast`; sin colores fijos en QML. |
 | **PR 1** | **Componentes compartidos y endurecimiento de Cortafuegos** | Crear `SecurityCard.qml`, `CommandConfirmationCard.qml` y `MissingPackageCard.qml`. Adaptar `FirewallView.qml` y `lib/swayshell/firewall.py` para mostrar antes de confirmar la vista previa exacta de 3.1 (el `argv` con `pkexec` o, en `firewalld`, la llamada D-Bus real con método y parámetros) y `lib/swayshell/firewalld_dbus.py` para `preview_call`, y **eliminar la opción de desactivar `firewalld` y `ufw`** (incluido `ufw disable`, `StopUnit` y el despacho de `FirewallView.qml:202-203`). Añadir `shield`, `port` y `copy` en `Icons.qml`. | Pruebas unitarias de `preview_command` y `preview_call` (la vista previa coincide carácter a carácter con el `argv` o con los argumentos de la llamada D-Bus que recibe el ejecutor de prueba); prueba de que no existe `argv` de apagado (`disable`/`stop`) ni acción `set-enabled off` en ninguno de los dos motores, de que `StopUnit` no figura en `METHODS` ni en `WRITE_METHODS` y de que la activación de `firewalld` muestra la llamada D-Bus `StartUnit` sin caja de comando ni **Copiar**; prueba de las cadenas `firewall.confirm_disable`/`firewall.disabled_saved` retiradas con paridad es/en; pruebas QML de `CommandConfirmationCard` y `FirewallView`; `test_project_rules.py` en verde. |
 | **PR 2** | **Backend Python SELinux (solo lectura: resumen y booleanos)** | Crear `lib/swayshell/selinux.py` (lecturas `sestatus`, `getenforce`, `getsebool -a` y catálogo curado) y `shell/core/selinux_cli.py`. Registrar las rutas absolutas oficiales de SELinux en `tests/unit/test_project_rules.py`. | `tests/unit/test_selinux.py` con fixtures de `Enforcing`, `Permissive`, `Disabled`, `getsebool -a`, `UID 0`, caracteres de control y binarios ausentes; sin sondeos al importar. |
 | **PR 3** | **Ventana unificada `SecurityWindow.qml` y Resumen SELinux** | Crear `SelinuxService.qml`, `SecurityWindow.qml` y `SelinuxSummaryView.qml`. Integrar en `shell/shell.qml` (IPC `selinux`, `firewall`, `security` y cierre al bloquear pantalla) y añadir `SELinux` en `Inicio -> Sistema -> Seguridad`. | Pruebas de navegación lateral/adaptable, compatibilidad hacia atrás de `swayshell open firewall`, ausencia de sondeos al arrancar y modo solo lectura (con `setenforce 1` solo desde `Permissive`: constante `1` en el validador y comprobación previa de `getenforce`, sin reversión ofrecida). |
