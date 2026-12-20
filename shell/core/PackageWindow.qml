@@ -13,6 +13,8 @@ FloatingWindow {
     property string catalog: ""
     property string message: ""
     property var entries: []
+    // Catálogo de la lectura en curso; vacío si no hay ninguna vigente.
+    property string readerCatalog: ""
     property var selectedRefs: []
     property var webIcons: ({})
     property var fetchedIconGroups: ({})
@@ -27,7 +29,7 @@ FloatingWindow {
     readonly property bool localsend: catalog === "localsend"
     readonly property bool flatpak: singleApp || catalog === "flatpak-apps"
     readonly property bool needsFlathub: flatpak && !maintenance.data.flathub
-    readonly property bool loading: maintenance.loading || reader.running
+    readonly property bool loading: maintenance.loading || (reader.running && readerCatalog === catalog && visible)
     readonly property var filtered: {
         const query = search.text.trim().toLowerCase();
         return query ? entries.filter(entry => entry.name.toLowerCase().includes(query)
@@ -57,6 +59,15 @@ FloatingWindow {
         search.forceActiveFocus();
     }
 
+    // Detiene la lectura propia y la da por obsoleta: ya no cuenta como carga.
+    function stopReader(): void {
+        readerCatalog = "";
+        reader.running = false;
+    }
+
+    onVisibleChanged: if (!visible) stopReader()
+    onCatalogChanged: if (readerCatalog !== catalog) stopReader()
+
     function openFirewall(): void {
         const controller = firewall;
         const targetScreen = screen;
@@ -84,6 +95,7 @@ FloatingWindow {
                 }
             }
         } else if (!reader.running && !needsFlathub) {
+            readerCatalog = catalog;
             reader.arguments = [catalog];
             reader.running = true;
         }
@@ -146,7 +158,7 @@ FloatingWindow {
         onExited: code => {
             if (!window.visible)
                 return;
-            if (reader.arguments[0] !== window.catalog) {
+            if (window.readerCatalog !== window.catalog) {
                 Qt.callLater(window.reload);
                 return;
             }

@@ -35,6 +35,25 @@ class ShellSourceTests(unittest.TestCase):
         self.assertRegex(source, r"function startDetached\(\): void \{\s*"
                                  r"Quickshell\.execDetached\(process\.command\);\s*\}")
 
+    def test_package_window_stops_stale_reads_and_only_counts_the_current_one(self):
+        source = strip_qml_comments((ROOT / "shell/core/PackageWindow.qml").read_text(encoding="utf-8"))
+        # La carga solo cuenta una lectura del catálogo actual con la ventana visible.
+        self.assertRegex(source, r"readonly property bool loading: maintenance\.loading \|\| "
+                                 r"\(reader\.running && readerCatalog === catalog && visible\)")
+        # La lectura recuerda su catálogo al lanzarse, antes de arrancar el proceso.
+        self.assertRegex(source, r"readerCatalog = catalog;\s*reader\.arguments = \[catalog\];\s*"
+                                 r"reader\.running = true;")
+        # Cerrar o cambiar de catálogo detiene la lectura obsoleta y la invalida.
+        self.assertRegex(source, r"function stopReader\(\): void \{\s*readerCatalog = \"\";\s*"
+                                 r"reader\.running = false;\s*\}")
+        self.assertEqual(re.findall(r"\bonVisibleChanged:\s*(.+?)\s*$", source, re.M),
+                         ["if (!visible) stopReader()"])
+        self.assertEqual(re.findall(r"\bonCatalogChanged:\s*(.+?)\s*$", source, re.M),
+                         ["if (readerCatalog !== catalog) stopReader()"])
+        # Un resultado de otro catálogo se ignora y se relanza la lectura vigente.
+        self.assertRegex(source, r"if \(window\.readerCatalog !== window\.catalog\) \{\s*"
+                                 r"Qt\.callLater\(window\.reload\);\s*return;\s*\}")
+
     def test_services_guard_every_json_parse_against_invalid_data(self):
         for name in ("SystemInfoService", "WorkspaceService"):
             source = (ROOT / f"shell/core/{name}.qml").read_text(encoding="utf-8")

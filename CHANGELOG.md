@@ -39,6 +39,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `WorkspaceService` (conservan el estado anterior ante una línea dañada) y
   `ConfigurationWriterService` solo pasa variables de entorno definidas.
 
+- **Paquetes: cerrar la ventana detiene la lectura (auditoría M5).** Cerrar la ventana de paquetes o cambiar de catálogo detiene la lectura en curso, y la carga solo cuenta la lectura del catálogo actual con la ventana visible. El lector (`maintenance.py`) atiende SIGTERM saliendo con 143, de modo que `subprocess.run` mata también a su consulta `dnf5`/`flatpak` en vez de dejarla huérfana y sin límite. Antes, abrir enseguida otra vista dejaba el indicador de carga pegado hasta que acababa la lectura anterior (hasta 90 s).
+
 - **ScriptProcess: muerte por señal y parada al destruir (auditoría M3).** La muerte por señal de un script se notifica siempre como `exited(-1)`, en vez del número de señal, que se confundía con un código de salida normal. Al destruirse su dueño, ahora se envía antes SIGTERM al hijo (antes solo recibía el SIGKILL del destructor). El script no tiene entrada estándar; `startDetached` no cambia.
 
 - **Iconos SVG con lista blanca.** Los SVG se leen como XML y solo admiten

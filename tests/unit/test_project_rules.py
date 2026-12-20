@@ -980,7 +980,7 @@ APPROVED_HOLDER_READS = {
     (MAINTENANCE, "tool_update_steps"): ("for name, tool_bin, installer, target in AI_TOOLS.items()",),
     (MAINTENANCE, "removal_inventory"): ("for name in AI_TOOLS",),
     (MAINTENANCE, "execute"): ("COMPONENTS[value][1]",),
-    (MAINTENANCE, "main"): ("AI_TOOLS[value][1]",),
+    (MAINTENANCE, "dispatch"): ("AI_TOOLS[value][1]",),
 }
 # (as AGENTS.md states it, as the docstring of unapproved_programs states it, code that goes unseen).
 # Examples, not exhaustive: a static detector always has one more form it does not see.

@@ -15,6 +15,7 @@ import pwd
 import re
 import shlex
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -3131,7 +3132,24 @@ def has_foot_parent():
         return False
 
 
+def terminate(_signal, _frame):
+    # SIGTERM (p. ej. el panel de paquetes al cerrarse) debe propagarse como excepción: así
+    # subprocess.run mata a su hijo (dnf5, flatpak) en vez de dejarlo huérfano y sin límite.
+    sys.exit(128 + signal.SIGTERM)
+
+
 def main(arguments):
+    try:
+        previous = signal.signal(signal.SIGTERM, terminate)
+    except ValueError:  # fuera del hilo principal no se pueden instalar manejadores
+        return dispatch(arguments)
+    try:
+        return dispatch(arguments)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def dispatch(arguments):
     if arguments == ["is-arch"]:
         return 0 if is_arch() else 1
     if arguments == ["installer-arch"]:
