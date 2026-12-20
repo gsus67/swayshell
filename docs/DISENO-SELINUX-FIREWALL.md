@@ -49,6 +49,10 @@ explícitamente** cualquier patrón incompatible con swayshell y Fedora:
 - **Descartado:** colores fijos o diseño exclusivo en modo oscuro. Toda la
   interfaz se vincula a `Theme.*` para adaptarse a los cuatro temas de swayshell
   (`retro-terminal`, `cielo`, `crystalshell`, `eleven`) en modo claro y oscuro.
+- **Adoptado del tema:** las maquetas HTML solo ilustran la composición; sus
+  colores no se copian. Cada superficie, borde, texto y estado de la interfaz
+  real sale de `Theme.*` y cambia al instante al cambiar el tema de swayshell,
+  sin colores fijos ni hojas de estilo propias.
 
 ---
 
@@ -729,7 +733,7 @@ rama de `set_enabled` en la 250 y su mención en la comprobación `systemd` de
 interruptor de estado (`shell/core/FirewallView.qml:53-54,76-77,202-203,427-435`;
 el botón de activación de la línea 886 se conserva); el valor `off` de la acción `set-enabled`
 (`shell/core/FirewallService.qml:142-144`; ramas de
-`lib/swayshell/firewall.py:1468,1503`; puente `shell/core/firewall_cli.py`), que
+`lib/swayshell/firewall.py:1438-1439,1463,1501-1503`; puente `shell/core/firewall_cli.py`), que
 pasa a aceptar solo `on`; y las cadenas
 `firewall.confirm_disable` y `firewall.disabled_saved` en `i18n/es.json` y
 `i18n/en.json` (paridad). La prueba de aceptación comprueba que ningún `argv`
