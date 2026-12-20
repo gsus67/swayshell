@@ -966,6 +966,102 @@ class InstallerPackagesTests(unittest.TestCase):
                 self.assertNotIn(other, targets)
                 self.assertFalse(self.log.exists())
 
+    def gobject_system(self, system):
+        """A host of this distribution where only the Python bindings and GLib may be missing."""
+        # Every optional tool is present too, so no second package command is offered for them.
+        for name in ("quickshell", "sway", "foot", "git", "chromium", "flatpak", "btop", "bluetoothctl",
+                     "wlsunset", "fastfetch", "fzf", "thunar", "mousepad", "imv", "mpv", "xdg-mime"):
+            self.stub(name)
+        self.stub_fonts("Cascadia Mono NF", "Noto Sans Symbols 2")
+        (self.bin / "python3").unlink()
+        self.stub("python3", "if [[ $3 == is-arch || $3 == installer-arch ]]; then [[ $SYSTEM == arch ]]; exit; fi\n"
+                             f'exec {shlex.quote(sys.executable)} "$@"\n')
+        self.env["SYSTEM"] = system
+        if system == "arch":
+            (self.bin / "dnf").unlink()
+            (self.bin / "rpm").unlink()
+
+    def pacman_without(self, package):
+        self.stub("pacman", 'printf "%s\\n" "$*" >> "$HOME/pacman.log"\n'
+                            f'[[ $* != "-Qq -- {package}" ]]\n')
+
+    def test_arch_requires_and_offers_the_python_bindings_and_glib(self):
+        self.gobject_system("arch")
+        for absent in ("python-gobject", "glib2", "nothing"):
+            with self.subTest(absent=absent):
+                (self.home / "pacman.log").unlink(missing_ok=True)
+                self.pacman_without(absent)
+                result = self.install("--dry-run")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                calls = (self.home / "pacman.log").read_text().splitlines()
+                self.assertIn("-Qq -- python-gobject", calls)
+                self.assertIn("-Qq -- glib2", calls)
+                self.assertNotIn("python3-gobject-base", result.stderr)
+                commands = [shlex.split(line) for line in result.stderr.splitlines()
+                            if line.startswith(str(self.bin / "sudo"))]
+                if absent == "nothing":
+                    self.assertEqual(commands, [], result.stderr)
+                    continue
+                self.assertEqual([command[1:] for command in commands],
+                                 [["/usr/bin/pacman", "-S", "--needed", "--noconfirm", "--", absent]])
+                self.assertIn(f"Faltan dependencias obligatorias: {absent}.", result.stderr)
+                self.assertFalse(self.log.exists())
+
+    def test_arch_names_the_package_still_missing_after_the_transaction(self):
+        self.gobject_system("arch")
+        self.pacman_without("python-gobject")
+        self.floating_terminal()
+        # The transaction "succeeds" without installing anything.
+        self.stub("sudo")
+        result = self.install("--yes")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stderr.count("Faltan dependencias obligatorias: python-gobject."), 2, result.stderr)
+        self.assertNotIn("python3-gobject-base", result.stderr)
+
+    def test_fedora_offers_its_own_bindings_name_and_never_asks_pacman(self):
+        self.gobject_system("fedora")
+        self.stub("rpm", 'if [[ $1 == -E ]]; then echo 45; else [[ $3 != python3-gobject-base ]]; fi\n')
+        self.pacman_without("nothing")
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Faltan dependencias obligatorias: python3-gobject-base.", result.stderr)
+        command = next(line for line in result.stderr.splitlines() if line.startswith(str(self.bin / "sudo")))
+        self.assertEqual(shlex.split(command)[-1], "python3-gobject-base")
+        self.assertFalse((self.home / "pacman.log").exists())
+
+    def test_arch_checks_and_offers_bluez_and_bluez_utils(self):
+        self.gobject_system("arch")
+        # bluetoothctl on PATH stands for bluez-utils; pacman is asked about the daemon package.
+        for daemon, utils, offered in ((True, True, []), (False, True, ["bluez"]),
+                                       (True, False, ["bluez-utils"]), (False, False, ["bluez", "bluez-utils"])):
+            with self.subTest(bluez=daemon, bluez_utils=utils):
+                self.pacman_without("nothing" if daemon else "bluez")
+                if utils:
+                    self.stub("bluetoothctl")
+                else:
+                    (self.bin / "bluetoothctl").unlink(missing_ok=True)
+                result = self.install("--dry-run")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                commands = [shlex.split(line) for line in result.stderr.splitlines()
+                            if line.startswith(str(self.bin / "sudo"))]
+                if not offered:
+                    self.assertEqual(commands, [], result.stderr)
+                    continue
+                self.assertEqual([command[1:] for command in commands],
+                                 [["/usr/bin/pacman", "-S", "--needed", "--noconfirm", "--", *offered]])
+                self.assertIn(f"  - {' + '.join(offered)}. ", result.stderr)
+
+    def test_fedora_offers_only_bluez_for_bluetoothctl(self):
+        self.gobject_system("fedora")
+        (self.bin / "bluetoothctl").unlink()
+        self.pacman_without("nothing")
+        result = self.install("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        command = next(line for line in result.stderr.splitlines() if line.startswith(str(self.bin / "sudo")))
+        self.assertEqual(shlex.split(command)[-1], "bluez")
+        self.assertNotIn("bluez-utils", result.stderr)
+        self.assertFalse((self.home / "pacman.log").exists())
+
     def test_dnf_uses_the_first_regular_fedora_key_for_both_repositories(self):
         self.existing_source()
         self.share_key.touch()

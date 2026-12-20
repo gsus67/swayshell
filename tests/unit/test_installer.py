@@ -203,6 +203,8 @@ class InstallScriptWindowTests(unittest.TestCase):
         self.executable("fc-list", 'printf "Cascadia Mono NF\\nNoto Sans Symbols 2\\n"\n')
         # Never reach the real sudo from a test.
         self.executable("sudo", 'printf "%s\\n" "$*" >> "$HOME/sudo.log"\n')
+        # On an Arch host the installer asks pacman about packages: not the host's database.
+        self.executable("pacman", "exit 0\n")
 
     def executable(self, name, script):
         path = self.tools / name
@@ -391,8 +393,19 @@ class InstallScriptWindowTests(unittest.TestCase):
             with self.subTest(content=content):
                 self.assertEqual(self.required_package_checks(content), [])
                 self.assertEqual(self.sudo_calls(), [])
-                self.assertIn("papirus-icon-theme", [item["name"] for item in json.loads(
-                    (self.home / "catalog.json").read_text(encoding="utf-8"))["required"]])
+                names = [item["name"] for item in json.loads(
+                    (self.home / "catalog.json").read_text(encoding="utf-8"))["required"]]
+                self.assertIn("papirus-icon-theme", names)
+                self.assertNotIn("python3-gobject-base", names)
+
+    def test_a_system_that_is_neither_fedora_nor_arch_is_not_asked_for_their_gobject_packages(self):
+        # Neither package database has anything, so whatever the installer requires here gets listed.
+        self.assertEqual(self.required_package_checks('NAME="Other Linux"\nID=other\n'), [])
+        names = [item["name"] for item in json.loads(
+            (self.home / "catalog.json").read_text(encoding="utf-8"))["required"]]
+        self.assertIn("papirus-icon-theme", names)
+        for package in ("python3-gobject-base", "python-gobject", "glib2"):
+            self.assertNotIn(package, names)
 
     def test_arch_asks_pacman_about_the_required_packages(self):
         for text in ('ID=arch\n', 'ID=cachyos\nID_LIKE="arch"\n'):
@@ -400,6 +413,13 @@ class InstallScriptWindowTests(unittest.TestCase):
                 (self.home / "pacman.log").unlink(missing_ok=True)
                 calls = self.required_package_checks(text)
                 self.assertIn("-Qq -- papirus-icon-theme", calls)
+                self.assertIn("-Qq -- python-gobject", calls)
+                self.assertIn("-Qq -- glib2", calls)
+                names = [item["name"] for item in json.loads(
+                    (self.home / "catalog.json").read_text(encoding="utf-8"))["required"]]
+                self.assertIn("python-gobject", names)
+                self.assertIn("glib2", names)
+                self.assertNotIn("python3-gobject-base", names)
 
     def test_no_answer_in_time_goes_on_in_text_mode_without_buffered_keys(self):
         self.env["WAYLAND_DISPLAY"] = "wayland-test"
