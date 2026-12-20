@@ -198,6 +198,9 @@ class PolkitChannelTests(unittest.TestCase):
         self.assertEqual(len(re.findall(r"agent\.blocked = false", entry)), 0)
         self.assertEqual(entry.count("agent.blocked = message.blocked"), 1)
 
+    def test_documentation_describes_the_heartbeat_as_the_full_state_not_a_ping(self):
+        self.assertNotIn("ping", source(ROOT / "docs" / "polkit.md"))
+
     def test_nothing_in_the_repository_calls_the_agent_through_quickshell_ipc(self):
         for path in (ROOT / "shell").rglob("*.qml"):
             with self.subTest(path=path.name):
@@ -314,8 +317,12 @@ QtObject {
             else:
                 self.fail("el agente no abrió el socket")
             self.assertEqual(path.stat().st_mode & 0o077, 0)  # solo el propietario
-            for line in ('{"blocked":false,"output":"DP-1"}', "ping", "garbage",  # "ping" is no longer a command '{"blocked":"no","output":1}',
-                         '{"blocked":false}', "null", "x" * 4000, '{"blocked":false,"output":"DP-2"}'):
+            # The agent starts blocked: a valid line over the length limit would lift the block and be logged.
+            oversized = json.dumps({"blocked": False, "output": "A" * 300}, separators=(",", ":"))
+            self.assertGreater(len(oversized), 256)
+            # "ping" is no longer a command, so it is rejected like any other invalid line.
+            for line in (oversized, '{"blocked":false,"output":"DP-1"}', "ping", "garbage", '{"blocked":"no","output":1}',
+                         '{"blocked":false}', "null", '{"blocked":false,"output":"DP-2"}'):
                 client.sendall(line.encode() + b"\n")
             time.sleep(4.5)
             process.terminate()
@@ -323,6 +330,7 @@ QtObject {
             states = [line for line in output.splitlines() if line.startswith("AGENT ") or " AGENT " in line]
             self.assertTrue(any("blocked=false output=DP-1" in line for line in states), output)
             self.assertFalse(any("output=1" in line for line in states), output)
+            self.assertFalse(any("output=AAAA" in line for line in states), output)
             self.assertTrue(states[-1].endswith("blocked=true output=DP-2"), output)
 
     @unittest.skipUnless(QS, "quickshell requerido para probar la recuperación del agente")
