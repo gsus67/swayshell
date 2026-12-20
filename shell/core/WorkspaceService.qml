@@ -66,7 +66,8 @@ Scope {
 
         executable: "/usr/bin/swaymsg"
         outputLimit: 4194304
-        onCheckedChanged: if (exists) refresh.start()
+        // The first tree is read through run(), which looks for swaymsg just before it starts.
+        Component.onCompleted: refresh.start()
         onFinished: (code, data) => {
             if (code !== 0)
                 return;

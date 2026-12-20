@@ -147,6 +147,7 @@ Item {
     required property string executable
     property bool exists: true
     signal finished(int code, string data)
+    function check() {}
     function run(args) { console.log("ARGS " + args.join(" ")); finished(1, ""); return true; }
 }
 ''')
@@ -434,6 +435,7 @@ ShellRoot {
     LocalRunner {
         id: runner; executable: FIXTURE + "/tool"; timeoutMs: 200
         property int phase: 0
+        Component.onCompleted: check()
         onCheckedChanged: if (checked && exists) {
             runner.run(["ok"]);
             console.log("OVERLAP " + runner.run(["ok"]));
@@ -490,6 +492,7 @@ Item {
     property bool checked: false
     property int probes: 0
     signal finished(int code, string data)
+    function check() {}
     Component.onCompleted: checked = true
     function run(args) {
         if (args[5] === "CanHibernate") {
@@ -515,6 +518,7 @@ ShellRoot {
     Timer {
         interval: 100; running: true
         onTriggered: {
+            power.refreshHibernate();  // the panel opening: nothing is read when the service is created
             for (let probe = 0; probe < 6; probe++) {
                 power.arm("hibernate");
                 console.log("HIBERNATE_DENIED", !power.can("hibernate") && power.armedAction === "");

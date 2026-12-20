@@ -120,7 +120,16 @@ Item {
         id: detailsRunner
     }
 
-    onActiveChanged: if (active && detailsRunner.checked) detailsRunner.runDetails()
+    // The tools are looked for when the about panel is shown, not when the service is created.
+    function checkTools(): void {
+        detailsRunner.check(); fastfetch.check();
+    }
+    onActiveChanged: {
+        if (!active) return;
+        checkTools();
+        if (detailsRunner.checked) detailsRunner.runDetails();
+    }
+    Component.onCompleted: if (active) checkTools()
 
     FileView {
         id: osRelease

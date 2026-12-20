@@ -35,7 +35,7 @@ Item {
         return false;
     }
     function refresh(): void {
-        if (!runner.exists || busy || Date.now() < nextAttempt) return;
+        if (runner.missing || busy || Date.now() < nextAttempt) return;
         start("show", ["show"]);
     }
     function refreshDevices(): void {
@@ -62,7 +62,6 @@ Item {
     LocalRunner {
         id: runner
         executable: "/usr/bin/bluetoothctl"
-        onCheckedChanged: if (checked && exists) service.refresh()
         onFinished: (code, data) => {
             if (service.stage === "action") {
                 service.messageKey = code === 0 ? "" : "common.operation_failed";
@@ -90,7 +89,7 @@ Item {
     }
     Timer {
         interval: Math.max(5, Model.interval(service.settings.interval)) * 1000
-        running: true; repeat: true
+        running: true; repeat: true; triggeredOnStart: true
         onTriggered: service.refresh()
     }
 }

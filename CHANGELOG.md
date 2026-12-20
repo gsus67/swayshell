@@ -9,6 +9,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Sin sondeos al arrancar: la comprobación de ejecutables y `CanHibernate` esperan a su
+  panel (auditoría M2b, #179).** `LocalRunner` ya no lanza `test -x` al crearse: la
+  comprobación solo corre cuando alguien llama a `check()` o justo antes del primer `run()`
+  (que espera al resultado y termina con `finished(-1)` si falta el ejecutable). Cada
+  consumidor la pide al mostrarse: energía y menú de inicio al abrirse (junto con
+  `CanHibernate`, que ya no se lee al instanciar `PowerService`), Bluetooth, brillo, perfiles
+  de energía, sondeo de gamma, información del sistema y atajos al abrir su vista, y la luz
+  nocturna al mostrarse su módulo. Las lecturas de Sway (áreas de trabajo y barra de tareas)
+  comprueban `swaymsg` con su primer `run()`. Pruebas en `tests/unit/test_shell_ui.py`.
+
 - **Agente de autenticación: canal persistente en vez de un proceso por segundo (auditoría A2, #165).**
   El shell ya no lanza `quickshell ipc` cada segundo para mantener vivo al agente de polkit. Ahora
   mantiene un socket Unix privado (`$XDG_RUNTIME_DIR/swayshell-polkit.sock`, modo 0700, solo el propietario, sin red):

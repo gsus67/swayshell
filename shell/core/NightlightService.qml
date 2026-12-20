@@ -23,7 +23,12 @@ Item {
         }
     }
     property int remaining: 16384
-    onModuleEnabledChanged: if (!moduleEnabled) stop()
+    onModuleEnabledChanged: if (moduleEnabled) check(); else stop()
+    // The tools are looked for when the module is shown (the bar widget or the opened controls), not before.
+    function check(): void {
+        wlsunset.check(); gammastep.check();
+    }
+    Component.onCompleted: if (moduleEnabled) check()
     function setTemperature(kelvin: int): void {
         temperatureOverride = Model.temperature(kelvin);
     }

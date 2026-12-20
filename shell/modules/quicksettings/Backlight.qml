@@ -49,6 +49,8 @@ Item {
         id: runner
         executable: "/usr/bin/brightnessctl"
         onCheckedChanged: if (checked && exists) backlight.refresh()
+        // Backlight exists only while the controls are open, so this is the first look at the tool.
+        Component.onCompleted: check()
         onFinished: (code, data) => {
             const next = code === 0 ? backlight.parse(data) : null;
             if (backlight.writing) {

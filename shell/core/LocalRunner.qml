@@ -2,24 +2,44 @@ import QtQuick
 import Quickshell.Io
 
 // Single bounded child, with a one-time existence probe. Callers supply allowlisted arguments.
+// Nothing runs at creation: the probe starts when a caller asks with check(), or just before the
+// first run() when no check has been made. `missing` is true only once the probe found no executable.
 Item {
     id: runner
     required property string executable
     property bool checked: false
     property bool exists: false
+    readonly property bool missing: checked && !exists
     property bool busy: false
     property bool failed: false
     property string output: ""
     property int outputLimit: 65536
     property int remaining: 0
     property int timeoutMs: 15000
+    property var pendingArgs: null
     signal finished(int code, string data)
+    function check(): void {
+        if (checked || probe.running) return;
+        probeDeadline.restart(); probe.running = true;
+    }
     function run(args): bool {
-        if (!exists || busy || child.running) return false;
+        if (missing || busy || child.running) return false;
         output = ""; remaining = outputLimit; failed = false; busy = true;
+        if (checked) { launch(args); return true; }
+        // The first run waits for the existence probe; a missing executable ends it with finished(-1).
+        pendingArgs = args; deadline.restart(); check();
+        return true;
+    }
+    function launch(args): void {
         child.command = [executable].concat(args);
         deadline.restart(); child.running = true;
-        return true;
+    }
+    function probed(): void {
+        const args = pendingArgs;
+        if (args === null) return;
+        pendingArgs = null;
+        if (exists && busy && !failed) launch(args);
+        else { failed = true; complete(-1); }
     }
     function collect(data, stdout): void {
         if (!busy || failed) return;
@@ -29,7 +49,8 @@ Item {
     }
     function abort(): void {
         failed = true;
-        if (child.running && Number(child.processId) > 0) child.signal(9);
+        if (pendingArgs !== null) { pendingArgs = null; complete(-1); }
+        else if (child.running && Number(child.processId) > 0) child.signal(9);
         else { child.running = false; complete(-1); }
     }
     function complete(code): void {
@@ -44,19 +65,19 @@ Item {
     }
     Timer { id: deadline; interval: runner.timeoutMs; onTriggered: runner.abort() }
     Timer {
-        id: probeDeadline; interval: 1500; running: true
+        id: probeDeadline; interval: 1500
         onTriggered: {
             if (probe.running && Number(probe.processId) > 0) probe.signal(9);
-            runner.checked = true;
+            runner.checked = true; runner.probed();
         }
     }
     Process {
         id: probe
         command: ["/usr/bin/test", "-x", runner.executable]
         stdinEnabled: false
-        running: true
         onExited: (code, status) => {
             probeDeadline.stop(); runner.exists = status === 0 && code === 0; runner.checked = true;
+            runner.probed();
         }
     }
     Process {

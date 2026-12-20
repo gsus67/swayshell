@@ -19,6 +19,35 @@ def strip_qml_comments(source):
 
 
 class ShellSourceTests(unittest.TestCase):
+    def test_local_runner_probe_does_not_start_by_itself(self):
+        # Regla 2: la comprobación de existencia no arranca al crear el componente.
+        source = strip_qml_comments((ROOT / "shell/core/LocalRunner.qml").read_text(encoding="utf-8"))
+        probe = re.search(r"Process\s*\{\s*id:\s*probe\b.*?\n    \}", source, re.S).group(0)
+        self.assertNotRegex(probe, r"\brunning\s*:\s*true")
+        deadline = re.search(r"Timer\s*\{\s*id:\s*probeDeadline\b.*?\n    \}", source, re.S).group(0)
+        self.assertNotRegex(deadline, r"\brunning\s*:\s*true")
+        # Solo la arrancan check() y, antes del primer run(), el propio run() a través de check().
+        self.assertEqual(re.findall(r"\bprobe\.running\s*=\s*true", source), ["probe.running = true"])
+        self.assertRegex(source, r"function check\(\)")
+        self.assertRegex(source, r"pendingArgs = args;[^\n]*\bcheck\(\)")
+
+    def test_power_service_reads_hibernate_only_when_a_panel_opens(self):
+        source = strip_qml_comments((ROOT / "shell/core/PowerService.qml").read_text(encoding="utf-8"))
+        self.assertNotIn("onCheckedChanged", source)
+        self.assertEqual(len(re.findall(r"\brefreshHibernate\(\)", source)), 1)  # solo su definición
+        for panel in ("shell/modules/power/Panel.qml", "shell/modules/startmenu/Panel.qml"):
+            text = strip_qml_comments((ROOT / panel).read_text(encoding="utf-8"))
+            self.assertIn("power?.refreshHibernate()", text, panel)
+
+    def test_no_runner_consumer_relies_on_the_startup_probe(self):
+        # Ningún consumidor espera un `checked` espontáneo: o llama a check() o usa run().
+        for path in sorted((ROOT / "shell").rglob("*.qml")):
+            source = strip_qml_comments(path.read_text(encoding="utf-8"))
+            if "LocalRunner" not in source or path.name == "LocalRunner.qml":
+                continue
+            if "onCheckedChanged" in source:
+                self.assertRegex(source, r"\bcheck\(\)", str(path.relative_to(ROOT)))
+
     def test_script_process_reports_signal_deaths_and_stops_with_its_owner(self):
         source = strip_qml_comments((ROOT / "shell/core/ScriptProcess.qml").read_text(encoding="utf-8"))
         # Listas completas: ningún otro manejador puede emitir el código sin mirar el estado.
@@ -555,6 +584,7 @@ ShellRoot {
         readonly property bool busy: false
         readonly property bool checked: true
         signal finished(int code, string data)
+        function check() {}
         function run(args) {
             if (args[5] === "CanHibernate")
                 finished(0, service.hibernateReply);

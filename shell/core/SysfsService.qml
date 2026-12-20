@@ -28,6 +28,8 @@ Item {
     readonly property int percent: available ? entries[0].percent : 0
     readonly property bool writable: !batteryMode && writerLoader.item !== null && writerLoader.item.exists
     readonly property bool writing: writerLoader.item?.busy ?? false
+    // The writer is looked for only once a backlight is there to show, so a machine without one never checks.
+    onAvailableChanged: if (available) writerLoader.item?.check()
 
     function adjust(direction): void {
         writeBrightness(direction, false);
@@ -58,6 +60,7 @@ Item {
         active: !service.batteryMode
         sourceComponent: LocalRunner {
             executable: "/usr/bin/brightnessctl"
+            Component.onCompleted: if (service.available) check()
             onFinished: (code, data) => {
                 if (code !== 0) {
                     service.messageKey = "brightness.permission";
