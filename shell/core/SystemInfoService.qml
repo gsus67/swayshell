@@ -109,7 +109,13 @@ Item {
             run(["-B", Quickshell.shellPath("modules/about/system_details.py")]);
         }
         onFinished: (code, data) => {
-            if (code === 0) info.details = JSON.parse(data);
+            if (code !== 0)
+                return;
+            try {
+                info.details = JSON.parse(data);
+            } catch (error) {
+                // Keep the previous details if the response is invalid.
+            }
         }
         id: detailsRunner
     }

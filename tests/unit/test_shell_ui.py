@@ -35,6 +35,38 @@ class ShellSourceTests(unittest.TestCase):
         self.assertRegex(source, r"function startDetached\(\): void \{\s*"
                                  r"Quickshell\.execDetached\(process\.command\);\s*\}")
 
+    def test_services_guard_every_json_parse_against_invalid_data(self):
+        for name in ("SystemInfoService", "WorkspaceService"):
+            source = (ROOT / f"shell/core/{name}.qml").read_text(encoding="utf-8")
+            with self.subTest(service=name):
+                guarded = re.findall(r"try \{[^{}]*JSON\.parse\([^{}]*\} catch \(", source)
+                self.assertEqual(len(guarded), source.count("JSON.parse("))
+
+    def test_an_invalid_workspace_event_does_not_refresh(self):
+        source = (ROOT / "shell/core/WorkspaceService.qml").read_text(encoding="utf-8")
+        self.assertRegex(source, r"JSON\.parse\(event\.data\)\.change;\s+\} catch \(error\) \{\s+return;\s+\}")
+
+    def test_invalid_system_details_keep_the_previous_ones(self):
+        source = (ROOT / "shell/core/SystemInfoService.qml").read_text(encoding="utf-8")
+        # The catch may hold only blank space and comments, so it cannot replace the details.
+        ignored = r"(?:\s|//[^\n]*\n|/\*(?:[^*]|\*(?!/))*\*/)*"
+        # The whole handler is matched, so no other statement or finally block can touch them.
+        self.assertRegex(source, r"onFinished: \(code, data\) => \{"
+                                 r"\s*if \(code !== 0\)\s*return;"
+                                 r"\s*try \{\s*info\.details = JSON\.parse\(data\);\s*\}"
+                                 r"\s*catch \(\w+\) \{" + ignored + r"\}"
+                                 r"\s*\}")
+
+    def test_configuration_writer_only_forwards_defined_environment_variables(self):
+        source = (ROOT / "shell/core/ConfigurationWriterService.qml").read_text(encoding="utf-8")
+        names = ("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "SWAYSOCK")
+        listing = r"\[\s*" + r",\s*".join(f'"{name}"' for name in names) + r"\s*\]"
+        self.assertRegex(source, r"const environment = " + listing +
+                                 r"\s*\.map\(name => \[name, Quickshell\.env\(name\)\]\)"
+                                 r"\s*\.filter\(pair => pair\[1\]\)"
+                                 r"\s*\.map\(pair => \"--setenv=\" \+ pair\[0\] \+ \"=\" \+ pair\[1\]\);")
+        self.assertRegex(source, r"process\.command = \[[^\]]*\.\.\.environment, \"--\",")
+
     def test_themed_slider_declares_a_hand_cursor(self):
         source = (ROOT / "shell/ui/ThemedSlider.qml").read_text(encoding="utf-8")
         self.assertRegex(source, r"(?m)^Slider \{[\s\S]*?\n    HoverHandler \{[^}]*"
