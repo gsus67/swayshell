@@ -35,8 +35,10 @@ class SwayKeysTests(unittest.TestCase):
         path.chmod(0o700)
 
     def run_helper(self, action):
-        return subprocess.run([str(HELPER), action], env=self.env, capture_output=True,
-                              text=True, check=False)
+        # cwd is the fake home so a relative `touch x` from an evaluated value lands
+        # on the marker the tests watch.
+        return subprocess.run([str(HELPER), action], env=self.env, cwd=str(self.home),
+                              capture_output=True, text=True, check=False)
 
     def captures(self):
         return list((self.home / "Pictures/Screenshots").glob("swayshell-*.png"))
@@ -86,7 +88,7 @@ class SwayKeysTests(unittest.TestCase):
                 self.assertIn(f"notify <{title}>\n", self.log.read_text())
 
     def test_clip_copies_full_screen_png_without_file_or_notification(self):
-        # grim and wl-copy run concurrently in a pipeline, so each gets its own log.
+        # wl-copy reads a temporary file after grim finishes, but each stub keeps its own log.
         self.stub("wl-copy", 'printf "wl-copy <%s>\\n" "$@" >> "$LOG.wl-copy"\n'
                   'printf "stdin <%s>\\n" "$(cat)" >> "$LOG.wl-copy"\n')
         self.stub("grim", 'printf "grim <%s>\\n" "$@" >> "$LOG"\nprintf PNGDATA\n')
