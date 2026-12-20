@@ -854,7 +854,9 @@ límites en [STARTMENU.md](STARTMENU.md#máquina-virtual-de-windows).
 Activa `quicksettings` con `bin/swayshellctl enable quicksettings`. El icono
 abre un panel anclado a la barra con Wi-Fi, Bluetooth, luz nocturna, controles
 de audio (volumen y silencio de salida y entrada, dispositivos de salida y
-micrófonos, y fuentes de audio por aplicación hasta 150 %), brillo y batería.
+micrófonos con sus puertos físicos, **Otras salidas** y **Otras entradas** para
+las que requieren cambiar el perfil de la tarjeta, y fuentes de audio por
+aplicación hasta 150 %), brillo y batería.
 Los controles aparecen según las herramientas y el hardware disponibles. El
 icono se oculta si faltan todos los controles. La luz nocturna requiere una
 salida con control gamma Wayland. El panel funciona aunque los módulos
@@ -990,7 +992,94 @@ predeterminado) y **Fuentes** (una fila por flujo de aplicación con su nombre,
 icono de tema con respaldo genérico, silencio y volumen propio hasta 150 %).
 En la barra el widget muestra solo el icono, sin texto; la rueda cambia la
 salida en pasos de 5 puntos, con máximo 100 %, y el clic central alterna el
-silencio. No ejecuta comandos externos. Si no hay salida, la barra muestra solo
+silencio.
+
+El panel de audio y el de ajustes rápidos también permiten elegir el puerto
+físico. Bajo cada dispositivo con varios puertos (por ejemplo, altavoz y
+auriculares) aparece una fila por puerto; en **Otras salidas** y **Otras
+entradas** figuran los puertos que requieren cambiar el perfil de la tarjeta
+(HDMI, por ejemplo), y al elegirlos se cambia el perfil y se usa el nuevo
+dispositivo; el perfil se decide al ejecutar la petición, y si para entonces el
+puerto ya tiene dispositivo, se usa sin cambiarlo. Si el perfil activo ya
+incluye el puerto pero su dispositivo aún no está, se conserva el perfil y se
+espera al dispositivo; cuando aparece y se usa, antes de la lista final se espera
+también a las salidas y entradas de ese perfil, en ambas direcciones, aunque no
+se haya pedido cambiarlo. Al cambiarlo se prefiere el perfil que mantiene los
+puertos enchufados de la otra dirección (al elegir una salida, los micrófonos).
+Si el perfil activo tiene esa otra dirección pero sin nada enchufado, o si
+ningún perfil candidato puede conservar ninguno de los puertos enchufados, se
+prefiere uno que aporte algún puerto enchufado; si ningún perfil aporta un
+puerto enchufado, se prefiere conservar la otra dirección. Si el perfil activo
+no la tiene, se prefiere uno sin nada enchufado en ella. Los puertos de un
+dispositivo sin nada enchufado se marcan como no conectados. En **Otras
+salidas** y **Otras entradas** no aparecen los puertos sin nada enchufado ni los
+que solo tienen perfiles no disponibles. Si un cambio de perfil ha retirado el
+dispositivo de un puerto que ya se había elegido en la lista, se vuelve al
+perfil que lo tiene aunque el puerto figure sin enchufar, y un perfil no
+disponible solo se usa cuando no queda otro. La dirección de un puerto sale de su
+nombre (`virtual-surround-7.1` es una salida); si el nombre no la indica, es la
+única que ofrecen todos sus perfiles y, si ofrecen ambas, se admite en las dos
+mientras ningún dispositivo lo tenga: en cuanto uno lo tiene, su dirección es la
+de ese dispositivo y no se ofrece en la contraria. Si se cambia el perfil y el
+puerto no llega a usarse, tenga o no dirección conocida (el dispositivo no
+aparece, aparece en la otra dirección, el cambio sigue fallando o `pactl` falla
+después), se vuelve al perfil anterior y se avisa del fallo, salvo que la
+tarjeta haya desaparecido. Si el perfil activo que declaraba la tarjeta no era
+ninguno de los suyos, no hay perfil anterior al que volver y solo se avisa.
+Un fallo puntual de `pactl` (se niega, no responde a
+tiempo o devuelve algo ilegible) no descarta una petición que lleva tarjeta: se
+sigue con ella y se vuelve a intentar. El cambio de perfil se reintenta también
+si `pactl` no se puede ejecutar. Cada espera hace como máximo 15 intentos, y
+todas las de una petición comparten un plazo de 15 segundos, contado desde que
+empieza: pasado ese plazo no empieza ningún intento ni ningún cambio de puerto
+o de predeterminado. La vuelta al perfil
+anterior queda fuera del plazo, porque empieza cuando la espera se rinde, y se
+intenta como máximo 3 veces.
+Tras pedir un cambio de perfil, antes de la lista final se espera, dentro del
+mismo plazo, a que la tarjeta declare activo el perfil que quedó puesto (el
+nuevo, o el anterior si se restauró) y tenga las salidas y entradas de ese
+perfil, porque se crean una a una; los dispositivos que el perfil anterior aún
+no ha retirado no cuentan. También se espera si la restauración falla o no hay
+perfil anterior. Si no consta cuál quedó puesto, se espera al perfil que declare
+la tarjeta: `pactl` rechazó el cambio o no respondió a tiempo (y pudo
+aplicarlo) sin que después aceptara una restauración, también porque la rechazó
+o no había perfil anterior; o no respondió a tiempo a la restauración y pudo
+aplicarla. A las salidas y entradas de ambas direcciones se espera
+también cuando se usa el puerto sin haber pedido un cambio de perfil, porque su
+dispositivo aún no estaba. La lista final se lee al menos una vez y se
+reintenta mientras falle y quede plazo; su fallo no cambia el resultado de un
+cambio. Si no se pueden leer los dispositivos, los paneles conservan la lista
+que tenían; si solo fallan las tarjetas, actualizan los dispositivos y conservan
+las otras salidas y entradas que ya conocían. En ambos casos avisan de que la
+lista puede no estar al día, salvo que haya otra petición en espera que vaya a
+leerla de nuevo.
+Las fuentes «monitor» de una salida no cuentan como entradas, se reconozcan por
+su clase o solo por el sufijo `.monitor` de su nombre.
+La API de PipeWire de Quickshell no
+expone puertos, así que
+`lib/swayshell/audio_ports.py` llama a `/usr/bin/pactl` (paquete `libpulse` en
+Arch, `pulseaudio-utils` en Fedora) con argumentos separados, sin shell, y solo
+con nombres presentes en el listado actual. Se consulta al abrir el panel y tras
+cada cambio, nunca al arrancar ni periódicamente. Los puertos elegidos mientras
+`pactl` trabaja quedan en cola, uno por dirección, y por cada dirección gana el
+último clic, sea en un puerto o en un dispositivo. Un dispositivo se usa al
+instante; si hay un cambio de perfil en marcha, se vuelve a aplicar cuando
+termina. Si entonces todavía no está, se aplica en cuanto PipeWire lo anuncia,
+y los paneles solo avisan de que ha desaparecido si pasan unos segundos sin que
+vuelva y no hay otro cambio de perfil en marcha. Si PipeWire aún no anuncia el
+dispositivo de un puerto que `pactl` ya lista, el predeterminado se fija con
+`pactl`. Sin `pactl`, el panel conserva
+la lista de dispositivos. Cuando los puertos no se pueden leer o cambiar, o el
+dispositivo elegido desaparece así, el aviso se mantiene hasta la siguiente
+petición; no se avisa del fallo de una petición a la que sustituye otra que
+aún espera. Las filas de dispositivo y de puerto se recorren con **Tab** y se
+eligen con **Intro** o **Espacio**. Cuando cambian las listas, la fila de
+dispositivo, puerto o aplicación (o su control) que tenía el foco del teclado lo
+conserva; si lo enfocado ya no está, el foco pasa a la primera fila de esa lista
+(si era un puerto, al primero que le quede a su dispositivo), y al panel si no
+queda ninguna.
+
+Si no hay salida, la barra muestra solo
 el icono de bocina tachada. El servicio se carga de forma diferida para que la
 ausencia del plugin QML no impida arrancar la barra.
 

@@ -324,6 +324,20 @@ ShellRoot {
         function nodeLabel(node) { return node.description || node.name; }
         function streamLabel(node) { return node.properties["application.name"] || node.name; }
         function streamIcon(node) { return ""; }
+        property int portRefreshes: 0
+        function refreshPorts() { portRefreshes++; }
+        function portsFor(node, input) {
+            return node === device && !input ? [
+                {port: "headphones", label: "Headphones", available: false, active: false},
+                {port: "speaker", label: "Speaker", available: true, active: true}] : [];
+        }
+        function otherPorts(input) {
+            if (!root.hardware)
+                return [];
+            return input ? [{port: "rear", label: "Rear", available: true, profile: "input:x"}]
+                : [{port: "hdmi", label: "HDMI", detail: "Card", available: false, profile: "output:x"}];
+        }
+        function selectPort(entry, input) { root.record((input ? "input" : "output") + "_port:" + entry.port); }
     }
     QtObject {
         id: battery
@@ -405,8 +419,11 @@ ShellRoot {
             phase++;
         } else if (phase === 0 && settings?.brightness?.available && settings.widgets === 2) {
             require(settings === second.item.widget.quickSettings, "servicios compartidos entre widgets");
+            require(audio.portRefreshes === 0, "los puertos no se leen al arrancar");
             widget.togglePanel();
             require(opens === 1 && panel.item, "apertura por ModuleHost");
+            require(audio.portRefreshes === 1, "abrir el panel lee los puertos una vez");
+            require(!find(panel.item, "outputOther") && !find(panel.item, "inputOther"), "puertos ficticios");
             for (const name of ["wifi", "bluetooth", "nightlight", "volume", "inputVolume", "battery"])
                 require(!find(panel.item, name).visible, "control ausente visible: " + name);
             for (const name of ["lock", "logout", "poweroff"])
@@ -451,6 +468,18 @@ ShellRoot {
             streamVol.value = 150;
             streamVol.moved();
             find(panel.item, "streamMute").clicked();
+            const port = find(panel.item, "outputPort");
+            require(port.text === I18n.t("audio.port_unplugged", {name: "Headphones"}) && port.text !== "Headphones"
+                && !port.highlighted, "puerto de salida sin conectar: " + port.text);
+            port.clicked();
+            require(!find(panel.item, "inputPort"), "la entrada sin puertos no muestra filas");
+            const otherOutput = find(panel.item, "outputOther");
+            require(otherOutput.visible && otherOutput.text === I18n.t("audio.port_unplugged", {name: "HDMI · Card"}),
+                "otra salida: " + otherOutput.text);
+            otherOutput.clicked();
+            const otherInput = find(panel.item, "inputOther");
+            require(otherInput.visible && otherInput.text === "Rear", "otra entrada: " + otherInput.text);
+            otherInput.clicked();
             phase++;
         } else if (phase === 2 && settings.brightness.busy) {
             const brightness = find(panel.item, "brightness");
@@ -485,7 +514,8 @@ ShellRoot {
         } else if (phase === 8 && !settings.brightness.dragging && settings.brightness.busy) {
             require(nightlight.active && settings.running, "cerrar mantiene la luz nocturna");
             require(JSON.stringify(calls) === JSON.stringify(["wifi:true", "bluetooth", "nightlight",
-                "output", "volume:0.64", "input", "input_volume:0.5", "stream_volume:1.5", "mute:firefox"]),
+                "output", "volume:0.64", "input", "input_volume:0.5", "stream_volume:1.5", "mute:firefox",
+                "output_port:headphones", "output_port:hdmi", "input_port:rear"]),
                 "acciones: " + calls);
             // Opening the panel checked the gamma once; closing it (phase 7) checked nothing.
             require(runs() === 1, "una sola comprobación de gamma al abrir: " + runs());
@@ -502,6 +532,7 @@ ShellRoot {
         } else if (phase === 10 && Date.now() - since > 1200) {
             require(opens === 1, "la apertura sin botón no pasa por el widget");
             require(runs() === 2, "abrir sin botón comprueba el gamma una vez: " + runs());
+            require(audio.portRefreshes === 2, "cada apertura lee los puertos una vez: " + audio.portRefreshes);
             panel.active = false;
             since = Date.now();
             phase++;
@@ -739,6 +770,8 @@ ShellRoot {
     property int refreshed: 0
     property int listStep: 0
     property var listBackup: []
+    property bool hasPorts: false
+    property var focusedPort: null
     readonly property var services: ({network: network, bluetooth: bluetooth, nightlight: nightlight,
         audio: audio, battery: battery, power: power, notifications: minimal ? null : dnd})
 
@@ -827,9 +860,37 @@ ShellRoot {
             property var properties: ({"application.name": "Firefox"})
             property var audio: ({volume: 0.8, muted: false})
         }
-        readonly property var outputs: root.hasSound ? [device] : []
-        readonly property var inputs: root.hasSound ? [mic] : []
-        readonly property var streams: root.hasSound ? [appStream] : []
+        readonly property QtObject hdmiDevice: QtObject {
+            property string name: "hdmi_device"
+            property string description: "Pantalla"
+            property bool ready: true
+            readonly property QtObject audio: QtObject {
+                property real volume: 0.3
+                property bool muted: false
+            }
+        }
+        readonly property QtObject webcam: QtObject {
+            property string name: "webcam_mic"
+            property string description: "Webcam"
+            property bool ready: true
+            readonly property QtObject audio: QtObject {
+                property real volume: 0.3
+                property bool muted: false
+            }
+        }
+        readonly property QtObject callStream: QtObject {
+            property string name: "call"
+            property bool ready: true
+            property var properties: ({"application.name": "Llamada"})
+            property var audio: ({volume: 0.5, muted: false})
+        }
+        // The focus steps of the device and stream lists assign these; null keeps the usual list.
+        property var outputList: null
+        property var inputList: null
+        property var streamList: null
+        readonly property var outputs: root.hasSound ? outputList ?? [device] : []
+        readonly property var inputs: root.hasSound ? inputList ?? [mic] : []
+        readonly property var streams: root.hasSound ? streamList ?? [appStream] : []
         readonly property var sink: root.hasSound ? device : null
         readonly property var source: root.hasSound ? mic : null
         property real streamMaxVolume: 1.5
@@ -845,6 +906,27 @@ ShellRoot {
         function nodeLabel(node) { return node.description; }
         function streamLabel(node) { return node.name; }
         function streamIcon(node) { return ""; }
+        // Ports only exist while their focus steps run, so the other checks keep their layout.
+        // Each assignment of `listing` stands for a new port listing. The revision makes its entries
+        // differ, as a real change does: a Repeater keeps its rows when the list it is given is equal.
+        property var listing: ({revision: 0, gone: []})
+        property string portError: ""
+        function listPorts(gone) { listing = {revision: listing.revision + 1, gone: gone}; }
+        function present(entries) {
+            const current = listing;
+            return entries.filter(entry => !current.gone.includes(entry.port))
+                .map(entry => Object.assign({revision: current.revision}, entry));
+        }
+        function portsFor(node, input) {
+            return root.hasPorts && node === device && !input ? present([
+                {port: "headphones", label: "Headphones", available: true, active: false},
+                {port: "speaker", label: "Speaker", available: true, active: true}]) : [];
+        }
+        function otherPorts(input) {
+            return root.hasPorts && !input
+                ? present([{port: "hdmi", label: "HDMI", available: true, profile: "output:x"}]) : [];
+        }
+        function selectPort(entry, input) { root.record("choose_port:" + entry.port); }
     }
     QtObject {
         id: battery
@@ -1119,6 +1201,89 @@ ShellRoot {
             kind.model[kind.key] = listBackup;
         }
     }
+    // Every port refresh assigns the list again and the port rows are rebuilt, like the lists above.
+    function startPortRefocus(name, index, gone) {
+        const row = findAll(panel.item, name)[index];
+        row.forceActiveFocus(Qt.TabFocusReason);
+        require(row.activeFocus && row.visualFocus, "la fila de puerto no toma el foco: " + name);
+        focusedPort = row;
+        audio.listPorts(gone);
+    }
+    function requirePortFocus(name, index, count, where) {
+        const rows = findAll(panel.item, name);
+        require(rows.length === count && rows[index] !== focusedPort && rows[index].activeFocus
+            && rows[index].visualFocus, "foco de puerto " + where + ": " + name + " " + rows.length);
+    }
+    // A change in the list of devices or streams rebuilds their rows, the port rows inside included.
+    function focusControl(name, index) {
+        const control = findAll(panel.item, name)[index];
+        require(!!control, "control sin crear: " + name + " " + index);
+        control.forceActiveFocus(Qt.TabFocusReason);
+        require(control.activeFocus, "el control no toma el foco: " + name);
+        focusedPort = control;
+    }
+    function requireFocus(name, index, count, where) {
+        const controls = findAll(panel.item, name);
+        require(controls.length === count && controls[index] !== focusedPort && controls[index].activeFocus,
+            "foco " + where + ": " + name + " " + controls.length + " " + panel.item.Window.activeFocusItem);
+    }
+    function deviceSteps() {
+        return [
+            () => {
+                audio.outputList = [audio.hdmiDevice, audio.device];
+                audio.inputList = [audio.webcam, audio.mic];
+            },
+            () => { focusControl("output", 1); audio.outputList = [audio.device]; },
+            () => {
+                requireFocus("output", 0, 1, "en la salida al cambiar la lista");
+                focusControl("outputPort", 1);
+                for (const key of [Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter])
+                    require(press(key) === 1, "tecla " + key + " en la fila de puerto: " + calls);
+                audio.outputList = [audio.hdmiDevice, audio.device];
+            },
+            () => {
+                requireFocus("outputPort", 1, 2, "en el puerto al cambiar los dispositivos");
+                audio.outputList = [audio.hdmiDevice];
+            },
+            () => {
+                requireFocus("output", 0, 1, "sin el dispositivo del puerto");
+                focusControl("input", 1);
+                audio.inputList = [audio.mic];
+            },
+            () => {
+                requireFocus("input", 0, 1, "en la entrada al cambiar la lista");
+                audio.inputList = [audio.webcam, audio.mic];
+            },
+            () => { focusControl("input", 0); audio.inputList = [audio.mic]; },
+            () => {
+                requireFocus("input", 0, 1, "sin la entrada enfocada");
+                audio.streamList = [audio.appStream, audio.callStream];
+            },
+            () => { focusControl("streamMute", 1); audio.streamList = [audio.callStream]; },
+            () => {
+                requireFocus("streamMute", 0, 1, "en la fuente al cambiar la lista");
+                focusControl("streamVolume", 0);
+                audio.streamList = [audio.appStream, audio.callStream];
+            },
+            () => { requireFocus("streamVolume", 1, 2, "en el volumen de la fuente"); audio.streamList = [audio.appStream]; },
+            () => { requireFocus("streamMute", 0, 1, "sin la fuente enfocada"); audio.streamList = []; },
+            () => {
+                require(panel.item.activeFocus, "sin fuentes el foco queda en el panel");
+                audio.outputList = null;
+                audio.inputList = null;
+                audio.streamList = null;
+            }
+        ];
+    }
+    function checkAudioError() {
+        const error = find(panel.item, "audioError");
+        require(!error.visible, "aviso de audio sin fallo");
+        audio.portError = "audio.ports_failed";
+        require(error.visible && error.text === I18n.t("audio.ports_failed")
+            && error.textFormat === Text.PlainText, "aviso de audio: " + error.text);
+        audio.portError = "";
+        require(!error.visible, "el aviso de audio no se retira");
+    }
     function stepListRefocus() {
         const kinds = listKinds();
         const steps = [
@@ -1126,9 +1291,17 @@ ShellRoot {
             () => { checkListRefocus(kinds.wifi, false); startListRefocus(kinds.wifi, true); },
             () => { checkListRefocus(kinds.wifi, true); startListRefocus(kinds.bluetooth, false); },
             () => { checkListRefocus(kinds.bluetooth, false); startListRefocus(kinds.bluetooth, true); },
-            () => checkListRefocus(kinds.bluetooth, true),
+            () => { checkListRefocus(kinds.bluetooth, true); hasPorts = true; },
+            () => startPortRefocus("outputPort", 1, []),
+            () => { requirePortFocus("outputPort", 1, 2, "al reconstruir"); startPortRefocus("outputPort", 1, ["speaker"]); },
+            () => { requirePortFocus("outputPort", 0, 1, "al perder su puerto"); startPortRefocus("outputOther", 0, []); },
+            () => { requirePortFocus("outputOther", 0, 1, "en otras salidas"); checkAudioError(); },
+            ...deviceSteps(),
             // The lists are whole again and everything back at the top for the next phases.
             () => {
+                panel.item.forceActiveFocus();
+                hasPorts = false;
+                audio.listPorts([]);
                 for (const kind of [kinds.wifi, kinds.bluetooth])
                     find(panel.item, kind.scroll).contentY = 0;
                 panelScroll().contentY = 0;
@@ -1303,7 +1476,7 @@ ShellRoot {
         property int ticks: 0
         property var unloading: null
         onTriggered: {
-            if (++ticks > 160) {
+            if (++ticks > 180) {
                 console.error("Tiempo agotado en fase " + root.phase);
                 Qt.exit(2);
                 return;
