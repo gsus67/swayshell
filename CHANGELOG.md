@@ -12,7 +12,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **Aplicaciones web con icono propio en la barra.** Cada acceso nuevo declara en
   `StartupWMClass` el nombre que Chromium, Chrome o Brave dan a su ventana en Wayland
   y se abre en el perfil `Default` del navegador, para que ese nombre no cambie. Los
-  accesos ya creados lo obtienen al eliminarlos y volver a crearlos.
+  accesos ya creados lo obtienen al eliminarlos y volver a crearlos. La clase se
+  conserva entera aunque la URL tenga 2048 caracteres. Al crear se rechazan las URL que
+  el navegador reescribe (segmentos `.`/`..` o `%2e` en la ruta, IPv4 no canónica,
+  IPv6 con IPv4 incrustada o corchetes sin una IPv6 válida, que antes podían cortar la
+  creación con una excepción) y las que abrirían una ventana indistinguible de la de
+  otro acceso.
 
 - **Pantalla: restaurar el modo sin confirmar al cerrar el panel (auditoría
   M4).** El panel recuerda el último modo confirmado de cada pantalla hasta que
