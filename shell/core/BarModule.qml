@@ -12,6 +12,9 @@ Item {
     property real minimumWidth: 0
     property bool available: true
     property string icon: ""
+    // Optional image drawn instead of the glyph while it loads; "dark" or "light" tints it with the ink.
+    property url iconSource: ""
+    property string iconTone: ""
     // The host enables the standard label for built-in modules that display values.
     property bool showText: false
     property bool vertical: false
@@ -40,6 +43,8 @@ Item {
         radius: Theme.controlRadius
         visible: module.hasContent
         icon: module.icon
+        iconSource: module.iconSource
+        iconTone: module.iconTone
         label: module.showText && (!module.vertical || module.icon === "") ? module.text : ""
         elideLabel: module.vertical
         detail: module.showText && !module.vertical ? module.detailText : ""

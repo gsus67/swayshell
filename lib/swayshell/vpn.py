@@ -69,7 +69,7 @@ def parse_connections(output):
     rows = list(_connection_rows(output))
     counts = Counter(name for name, _, _ in rows)
     return [
-        {"name": name, "active": device not in ("", "--"),
+        {"name": name, "kind": "wireguard", "active": device not in ("", "--"),
          "connected": device not in ("", "--") and received_traffic(device),
          "actionable": counts[name] == 1}
         for name, kind, device in rows if kind == "wireguard" and valid_name(name)
