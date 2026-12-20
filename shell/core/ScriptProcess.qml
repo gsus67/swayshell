@@ -17,10 +17,16 @@ Item {
         Quickshell.execDetached(process.command);
     }
 
+    // Detiene el hijo propio; el lanzado con startDetached es independiente.
+    Component.onDestruction: process.running = false
+
     Process {
         id: process
         command: ["/usr/bin/python3", "-B", Quickshell.shellPath(root.script), ...root.arguments]
+        stdinEnabled: false
         stdout: StdioCollector { id: collector }
-        onExited: code => root.exited(code)
+        // Una muerte por señal se notifica siempre como -1: el número de señal
+        // se confundía con un código de salida normal.
+        onExited: (code, status) => root.exited(status === 0 ? code : -1)
     }
 }
