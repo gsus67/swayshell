@@ -14,6 +14,8 @@ from gi.repository import GioUnix, GLib
 GROUP = "Desktop Entry"
 MAX_FILE_BYTES = 256 * 1024
 THEME_ICON = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+# Never shown, only compared with window identifiers; a web app's one holds a URL of up to 2048 characters.
+MAX_STARTUP_CLASS = 4096
 HIDDEN = object()
 FILTERED = object()
 
@@ -70,9 +72,9 @@ def visible_on(key_file, desktops):
     return only is None
 
 
-def plain_text(value):
+def plain_text(value, limit=160):
     return "".join(char for char in value
-                   if unicodedata.category(char) not in {"Cc", "Cf", "Cs", "Zl", "Zp"}).strip()[:160]
+                   if unicodedata.category(char) not in {"Cc", "Cf", "Cs", "Zl", "Zp"}).strip()[:limit]
 
 
 def desktop_icon(value):
@@ -126,7 +128,7 @@ def application(name, directory_fd, path, desktops, language, associations=False
         entry = {"name": display_name, "generic": plain_text(generic), "keywords": words, "path": path}
         if icon:
             entry["icon"] = icon
-        startup_class = plain_text(optional(key_file.get_string, "StartupWMClass", default=""))
+        startup_class = plain_text(optional(key_file.get_string, "StartupWMClass", default=""), MAX_STARTUP_CLASS)
         if startup_class:
             entry["startupClass"] = startup_class
         if associations:

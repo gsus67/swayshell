@@ -27,6 +27,10 @@ class PackageMenuTests(unittest.TestCase):
         self.helper = runpy.run_path(str(HELPER))
         self.functions = self.helper["package_context"].__globals__
         self.enterContext(patch("sys.stdin.isatty", return_value=True))
+        # Web shortcuts read the application catalog and data directory: never the ones of this computer.
+        data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, {"XDG_DATA_HOME": str(data / "data"),
+                                                  "XDG_DATA_DIRS": str(data / "system")}))
 
     def test_component_install_has_a_fixed_package_list_and_requires_a_tty(self):
         expected = ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", "--repo=fedora,updates",
@@ -737,6 +741,7 @@ class PackageMenuTests(unittest.TestCase):
                     "available": lambda path: path in {chromium, "/usr/bin/google-chrome"},
                     "has_foot_parent": lambda: True,
                     "web_app_exists": lambda _url: False,
+                    "web_app_window_taken": lambda _url, _browser: False,
                 }), patch("os.geteuid", return_value=1000), patch("builtins.input", side_effect=[answer, ""]), \
                         patch("sys.stdout", new=io.StringIO()) as output, \
                         patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
@@ -1141,6 +1146,218 @@ class PackageMenuTests(unittest.TestCase):
                 self.functions["web_app_command"].assert_called_once_with(True, "WhatsApp", "https://web.whatsapp.com")
                 self.assertEqual(list(self.helper["messaging_catalog"](False)), ["Telegram", "Signal", "Element"])
                 self.assertEqual(list(self.helper["messaging_catalog"](False))[-1], "WhatsApp (unofficial web app)")
+
+    def test_web_app_entry_declares_the_window_class_chromium_gives_it(self):
+        cases = (
+            ("/usr/bin/chromium", "https://web.whatsapp.com", "chrome-web.whatsapp.com__-Default"),
+            ("/usr/bin/google-chrome-stable", "https://WWW.Xbox.com:443/play?a=1#b",
+             "chrome-www.xbox.com__play-Default"),
+            ("/usr/bin/brave-browser", "https://example.org/a/b:c*d/", "brave-example.org__a_b_c_d_-Default"),
+            ("/usr/bin/chromium-browser", "https://[0:0::1]:8443/", "chrome-[__1]__-Default"),
+        )
+        for browser, url, window_class in cases:
+            with self.subTest(url=url), tempfile.TemporaryDirectory() as directory, patch.dict(self.functions, {
+                "web_app_directory": lambda: Path(directory), "available": lambda path: path == browser,
+            }):
+                self.assertEqual(self.helper["web_app_mutation"](["create", "--", "Editor", url, browser]), 0)
+                app_id = self.helper["web_app_id"](url)
+                entry = Path(directory) / app_id
+                lines = entry.read_text(encoding="utf-8").splitlines()
+                self.assertIn(f"StartupWMClass={window_class}", lines)
+                # The class ends in the profile name, so the entry has to fix the profile too.
+                self.assertIn(f'Exec={browser} "--app={url}" --profile-directory=Default', lines)
+                # Entries written by earlier versions have no StartupWMClass and stay manageable.
+                entry.write_text("".join(f"{line}\n" for line in lines if not line.startswith("StartupWMClass=")),
+                                 encoding="utf-8")
+                self.assertEqual(self.helper["web_app_entries"](), {app_id: "Editor"})
+
+    def test_web_app_rejects_urls_the_browser_rewrites_before_naming_the_window(self):
+        rejected = (
+            "https://[v1.a:b]/", "https://[fe80::1%25eth0]/",
+            "https://example.org/a/../b", "https://example.org/./a", "https://example.org/a/..",
+            "https://example.org/a/%2e%2E/b", "https://example.org/a%2Eb",
+            "https://127.1/", "https://0x7f.0.0.1/", "https://2130706433/", "https://010.0.0.1/",
+            "https://0x7f000001/", "https://127.0.0.1./", "https://example.123/",
+            "https://[::ffff:1.2.3.4]/", "https://[::ffff:102:304]/", "https://[::1.2.3.4]/",
+        )
+        accepted = (
+            "https://127.0.0.1/", "https://[::1]/", "https://[2001:db8::1]:8443/", "https://1.example/",
+            "https://example.org./", "https://example.org/.well-known/a..b/...",
+            "https://example.org/a?next=../b%2e#/./c",
+        )
+        for url in accepted:
+            with self.subTest(url=url):
+                self.assertTrue(self.helper["valid_web_url"](url))
+        with tempfile.TemporaryDirectory() as directory, patch.dict(self.functions, {
+            "web_app_directory": lambda: Path(directory), "available": lambda _path: True,
+            "favicon": Mock(return_value=(".png", b"test favicon")),
+        }):
+            for url in rejected:
+                with self.subTest(url=url):
+                    self.assertFalse(self.helper["valid_web_url"](url))
+                    self.assertIsNone(self.helper["web_app_command"](True, "Editor", url))
+                    with self.assertRaisesRegex(self.helper["CatalogError"], "startmenu.web_app_url_invalid"):
+                        self.helper["web_app_command"](True, "Editor", url, required=True)
+                    self.assertEqual(self.helper["web_app_mutation"](
+                        ["create", "--", "Editor", url, "/usr/bin/chromium"]), 2)
+                    self.assertEqual(os.listdir(directory), [])
+            self.functions["favicon"].assert_not_called()
+
+    def test_web_app_saved_with_a_now_rejected_url_can_still_be_removed(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(self.functions, {
+            "web_app_directory": lambda: Path(directory),
+        }):
+            for url in ("https://[v1.a:b]/", "https://127.1/", "https://example.org/a/../b"):
+                with self.subTest(url=url):
+                    app_id = self.helper["web_app_id"](url)
+                    (Path(directory) / app_id).write_text(
+                        "[Desktop Entry]\nType=Application\nName=Old\n"
+                        f"X-Swayshell-WebApp=true\nX-Swayshell-WebAppURL={url}\n", encoding="utf-8")
+                    self.assertEqual(self.helper["web_app_entries"](), {app_id: "Old"})
+                    self.assertEqual(self.helper["web_app_mutation"](["remove", "--", app_id]), 0)
+                    self.assertEqual(os.listdir(directory), [])
+
+    def test_web_app_computes_the_window_class_before_writing_anything(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(self.functions, {
+            "web_app_directory": lambda: Path(directory) / "applications", "available": lambda _path: True,
+            "favicon": Mock(return_value=(".png", b"test favicon")),
+            "web_app_window_class": Mock(side_effect=ValueError("no class")),
+        }):
+            with self.assertRaisesRegex(ValueError, "no class"):
+                self.helper["web_app_mutation"](
+                    ["create", "--", "Editor", "https://example.org/", "/usr/bin/chromium"])
+            self.assertEqual(os.listdir(directory), [])
+            self.functions["favicon"].assert_not_called()
+
+    def test_web_app_keeps_the_whole_window_class_of_the_longest_url(self):
+        apps = runpy.run_path(str(HELPER.with_name("apps.py")))
+        prefix = "https://example.org/"
+        url = prefix + "a" * (2048 - len(prefix))
+        window_class = f"chrome-example.org__{'a' * (2048 - len(prefix))}-Default"
+        with tempfile.TemporaryDirectory() as directory, patch.dict(self.functions, {
+            "web_app_directory": lambda: Path(directory) / "applications",
+            "available": lambda path: path == "/usr/bin/chromium",
+        }):
+            self.assertEqual(self.helper["web_app_mutation"](["create", "--", "Long", url, "/usr/bin/chromium"]), 0)
+            app_id = self.helper["web_app_id"](url)
+            self.assertEqual(self.helper["web_app_entries"](), {app_id: "Long"})
+            entry = Path(directory) / "applications" / app_id
+            # Discovery drops entries whose program is missing, and the test host may have no browser.
+            entry.write_text(entry.read_text(encoding="utf-8").replace("Exec=/usr/bin/chromium", "Exec=/usr/bin/true"),
+                             encoding="utf-8")
+            found, = apps["discover"]({"HOME": directory, "XDG_DATA_HOME": directory,
+                                       "XDG_DATA_DIRS": str(Path(directory) / "none")})
+            self.assertEqual(found["startupClass"], window_class)
+            # Visible texts keep their own limit.
+            self.assertEqual(apps["plain_text"]("n" * 500), "n" * 160)
+
+    def test_web_app_with_a_long_url_and_icon_path_stays_listed(self):
+        prefix = "https://example.org/"
+        url = prefix + "%41" * ((2048 - len(prefix)) // 3)
+        with tempfile.TemporaryDirectory() as directory:
+            applications = Path(directory, *["d" * 200] * 8)
+            with patch.dict(self.functions, {
+                "web_app_directory": lambda: applications, "available": lambda _path: True,
+                "favicon": Mock(return_value=(".png", b"test favicon")),
+            }):
+                self.assertEqual(self.helper["web_app_mutation"](
+                    ["create", "--", "Long", url, "/usr/bin/chromium"]), 0)
+                app_id = self.helper["web_app_id"](url)
+                self.assertGreater((applications / app_id).stat().st_size, 8192)
+                self.assertEqual(self.helper["web_app_entries"](), {app_id: "Long"})
+
+    def test_web_app_rejects_a_window_class_another_shortcut_already_claims(self):
+        first = "https://example.org/Play"
+        colliding = (f"{first}?a=1", f"{first}#b", "https://example.org:8443/Play", "https://example.org/play")
+        with tempfile.TemporaryDirectory() as directory, patch.dict(self.functions, {
+            "web_app_directory": lambda: Path(directory), "available": lambda path: path == "/usr/bin/chromium",
+            "favicon": Mock(return_value=(".png", b"test favicon")),
+        }):
+            create = self.helper["web_app_mutation"]
+            self.assertEqual(create(["create", "--", "First", first, "/usr/bin/chromium"]), 0)
+            saved = sorted(os.listdir(directory))
+            for url in colliding:
+                with self.subTest(url=url):
+                    self.assertIsNone(self.helper["web_app_command"](True, "Second", url))
+                    with self.assertRaisesRegex(self.helper["CatalogError"], "startmenu.web_app_window_taken"):
+                        self.helper["web_app_command"](True, "Second", url, required=True)
+                    with patch("sys.stdout", new=io.StringIO()) as output:
+                        self.assertEqual(create(["create", "--", "Second", url, "/usr/bin/chromium"]), 1)
+                    self.assertIn(self.functions["t"]("startmenu.web_app_window_taken"), output.getvalue())
+                    self.assertEqual(sorted(os.listdir(directory)), saved)
+            for language in ("es", "en"):
+                with self.subTest(language=language), self.functions["using_language"](language):
+                    self.assertNotEqual(self.functions["t"]("startmenu.web_app_window_taken"),
+                                        "startmenu.web_app_window_taken")
+            self.assertEqual(create(["create", "--", "Other", "https://example.org/other", "/usr/bin/chromium"]), 0)
+
+    def test_web_app_rejects_a_window_class_another_application_already_claims(self):
+        url = "https://web.whatsapp.com"
+        window_class = "chrome-web.whatsapp.com__-Default"
+        for place in ("data", "system"):
+            with self.subTest(place=place), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                foreign = root / place / "applications" / "mine.desktop"
+                foreign.parent.mkdir(parents=True)
+                foreign.write_text("[Desktop Entry]\nType=Application\nName=Mine\nExec=/usr/bin/true\n"
+                                   f"StartupWMClass={window_class.lower()}\n", encoding="utf-8")
+                applications = root / "data" / "applications"
+                saved = [foreign.name] if place == "data" else []
+                environment = {"HOME": directory, "XDG_DATA_HOME": str(root / "data"),
+                               "XDG_DATA_DIRS": str(root / "system")}
+                with patch.dict(os.environ, environment), patch.dict(self.functions, {
+                    "available": lambda path: path == "/usr/bin/chromium",
+                    "favicon": Mock(return_value=(".png", b"test favicon")),
+                }):
+                    self.assertIsNone(self.helper["web_app_command"](True, "WhatsApp", url))
+                    with self.assertRaisesRegex(self.helper["CatalogError"], "startmenu.web_app_window_taken"):
+                        self.helper["web_app_command"](True, "WhatsApp", url, required=True)
+                    with patch("sys.stdout", new=io.StringIO()) as output:
+                        self.assertEqual(self.helper["web_app_mutation"](
+                            ["create", "--", "WhatsApp", url, "/usr/bin/chromium"]), 1)
+                    self.assertIn(self.functions["t"]("startmenu.web_app_window_taken"), output.getvalue())
+                    self.assertEqual(os.listdir(applications), saved)
+
+    def test_web_app_rejects_a_window_class_that_is_another_desktop_file_name(self):
+        # The taskbar matches the file name without its extension before any StartupWMClass.
+        url = "https://web.whatsapp.com"
+        applications = Path(os.environ["XDG_DATA_HOME"]) / "applications"
+        applications.mkdir(parents=True)
+        foreign = applications / "chrome-web.whatsapp.com__-default.desktop"
+        foreign.write_text("[Desktop Entry]\nType=Application\nName=Mine\nExec=/usr/bin/true\n", encoding="utf-8")
+        with patch.dict(self.functions, {
+            "available": lambda path: path == "/usr/bin/chromium",
+            "favicon": Mock(return_value=(".png", b"test favicon")),
+        }):
+            self.assertIsNone(self.helper["web_app_command"](True, "WhatsApp", url))
+            with self.assertRaisesRegex(self.helper["CatalogError"], "startmenu.web_app_window_taken"):
+                self.helper["web_app_command"](True, "WhatsApp", url, required=True)
+            with patch("sys.stdout", new=io.StringIO()) as output:
+                self.assertEqual(self.helper["web_app_mutation"](
+                    ["create", "--", "WhatsApp", url, "/usr/bin/chromium"]), 1)
+            self.assertIn(self.functions["t"]("startmenu.web_app_window_taken"), output.getvalue())
+            self.assertEqual(os.listdir(applications), [foreign.name])
+
+    def test_web_app_is_created_when_no_other_application_claims_its_window_class(self):
+        url = "https://web.whatsapp.com"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            system = root / "system" / "applications"
+            system.mkdir(parents=True)
+            app_id = self.helper["web_app_id"](url)
+            # A copy of the entry being created does not compete with itself.
+            for name, window_class in (("other.desktop", "other"), (app_id, "chrome-web.whatsapp.com__-Default")):
+                (system / name).write_text("[Desktop Entry]\nType=Application\nName=Other\nExec=/usr/bin/true\n"
+                                           f"StartupWMClass={window_class}\n", encoding="utf-8")
+            environment = {"HOME": directory, "XDG_DATA_HOME": str(root / "data"),
+                           "XDG_DATA_DIRS": str(root / "system")}
+            with patch.dict(os.environ, environment), patch.dict(self.functions, {
+                "available": lambda path: path == "/usr/bin/chromium",
+                "favicon": Mock(return_value=(".png", b"test favicon")),
+            }):
+                create = self.helper["web_app_command"](True, "WhatsApp", url)
+                self.assertEqual(self.helper["web_app_mutation"](create[4:]), 0)
+                self.assertEqual(self.helper["web_app_entries"](), {app_id: "WhatsApp"})
 
     def test_web_app_can_be_created_and_found_in_a_symlinked_applications_directory(self):
         with tempfile.TemporaryDirectory() as directory:

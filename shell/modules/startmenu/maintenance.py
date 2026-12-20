@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from apps import discover as desktop_applications
 from default_apps import RECOMMENDED, set_recommended, xdg_environment
 import disks
 import exe_handler
@@ -674,7 +675,7 @@ def cached_web_icons(directory=None, bundle=None):
     # Icons packaged in the repository win and never need the cache or the network.
     packaged = packaged_web_icons(ALL_WEB_ICON_URLS, bundle)
     pending = {key: url for key, url in ALL_WEB_ICON_URLS.items() if key not in packaged}
-    return {**resolve_icons(pending, curl=CURL, valid_url=valid_web_url, directory=directory,
+    return {**resolve_icons(pending, curl=CURL, valid_url=wellformed_web_url, directory=directory,
                             fetch=False, page_only=(CORSAIR_URL,)), **packaged}
 
 
@@ -683,7 +684,7 @@ def fetch_web_icons(group, directory=None, bundle=None):
         return {}
     packaged = packaged_web_icons(ICON_GROUPS[group], bundle)
     pending = {key: url for key, url in ICON_GROUPS[group].items() if key not in packaged}
-    return {**resolve_icons(pending, curl=CURL, valid_url=valid_web_url, directory=directory,
+    return {**resolve_icons(pending, curl=CURL, valid_url=wellformed_web_url, directory=directory,
                             page_only=(CORSAIR_URL,)), **packaged}
 
 
@@ -1611,7 +1612,8 @@ def pick_flatpak():
     return None
 
 
-def valid_web_url(url):
+def wellformed_web_url(url):
+    # Saved shortcuts and downloaded links use these rules, so entries written earlier stay removable.
     if len(url) > 2048 or not WEB_URL.fullmatch(url):
         return False
     try:
@@ -1628,6 +1630,26 @@ def valid_web_url(url):
     return len(host) <= 253 and all(HOST_LABEL.fullmatch(label) for label in host.split("."))
 
 
+def valid_web_url(url):
+    # A new shortcut: Chromium rewrites the rejected forms before naming the window, so its class would not match.
+    if not wellformed_web_url(url):
+        return False
+    parsed = urlsplit(url)
+    if "%2e" in parsed.path.lower() or {".", ".."} & set(parsed.path.split("/")):
+        return False
+    host = parsed.hostname
+    try:
+        if parsed.netloc.startswith("["):
+            # Also excludes IPvFuture, zone identifiers and embedded IPv4.
+            return "%" not in host and "." not in host and ipaddress.IPv6Address(host).ipv4_mapped is None
+        # A numeric last label makes the whole host an IPv4 address for the browser.
+        if re.fullmatch(r"[0-9]+|0x[0-9a-f]*", host.removesuffix(".").rsplit(".", 1)[-1]):
+            return str(ipaddress.IPv4Address(host)) == host
+    except ValueError:
+        return False
+    return True
+
+
 def _is_public_ip(ip):
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
         ip = ip.ipv4_mapped
@@ -1636,7 +1658,7 @@ def _is_public_ip(ip):
 
 
 def valid_favicon_url(url):
-    if not valid_web_url(url):
+    if not wellformed_web_url(url):
         return False
     parsed = urlsplit(url)
     host = (parsed.hostname or "").rstrip(".").lower()
@@ -1674,6 +1696,18 @@ def web_browser(*, chromium_only=False):
 
 def web_app_id(url):
     return f"io.github.swayshell.WebApp.app{hashlib.sha256(url.encode()).hexdigest()[:32]}.desktop"
+
+
+def web_app_window_class(url, browser):
+    # Chromium names --app windows itself (--class does not apply), so the entry declares that same name.
+    parsed = urlsplit(url)
+    host = parsed.hostname
+    if ":" in host:
+        host = f"[{ipaddress.IPv6Address(host).compressed}]"
+    prefix = "brave" if Path(browser).name.startswith("brave") else "chrome"
+    path = parsed.path or "/"
+    name = re.sub(r"[*/:]", "_", f"{host}_{path}")
+    return f"{prefix}-{name}-Default"
 
 
 def web_app_directory():
@@ -1721,7 +1755,7 @@ def open_app_directory(directory, *, create=False):
         os.close(fd)
 
 
-def read_web_app(directory_fd, app_id):
+def web_app_fields(directory_fd, app_id):
     if not WEB_ID.fullmatch(app_id):
         return None
     parser = configparser.ConfigParser(interpolation=None)
@@ -1730,18 +1764,24 @@ def read_web_app(directory_fd, app_id):
         fd = os.open(app_id, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
         with os.fdopen(fd, encoding="utf-8") as entry:
             info = os.fstat(entry.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > 8192:
+            # A 2048 character URL is written three times; the icon path can be as long as PATH_MAX.
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > 16384:
                 return None
-            parser.read_string(entry.read(8193))
+            parser.read_string(entry.read(16385))
         fields = parser["Desktop Entry"]
         if parser.defaults() or fields.get(WEB_MARKER) != "true" or fields.get("Type") != "Application":
             return None
         name, url = fields["Name"], fields[f"{WEB_MARKER}URL"]
-        if valid_web_name(name) and valid_web_url(url) and web_app_id(url) == app_id:
-            return name
+        if valid_web_name(name) and wellformed_web_url(url) and web_app_id(url) == app_id:
+            return fields
     except (OSError, KeyError, UnicodeError, configparser.Error):
         return None
     return None
+
+
+def read_web_app(directory_fd, app_id):
+    fields = web_app_fields(directory_fd, app_id)
+    return None if fields is None else fields["Name"]
 
 
 def web_app_entries():
@@ -1762,6 +1802,26 @@ def web_app_exists(url):
     return False
 
 
+def web_app_class_taken(directory_fd, app_id, window_class):
+    # The taskbar ignores case and gives no icon when two entries claim the same window.
+    wanted = window_class.lower()
+    # Our own shortcuts count even when discovery drops them, as when their browser is missing.
+    if directory_fd is not None and any((fields := web_app_fields(directory_fd, other)) is not None
+                                        and fields.get("StartupWMClass", "").lower() == wanted
+                                        for other in os.listdir(directory_fd) if other != app_id):
+        return True
+    # The catalog the taskbar reads also holds applications swayshell did not write.
+    # It tries the file name without its extension before the declared class.
+    return any(app["id"] != app_id
+               and wanted in (app["id"].removesuffix(".desktop").lower(), app.get("startupClass", "").lower())
+               for app in desktop_applications(os.environ))
+
+
+def web_app_window_taken(url, browser):
+    with open_app_directory(web_app_directory()) as fd:
+        return web_app_class_taken(fd, web_app_id(url), web_app_window_class(url, browser))
+
+
 def web_app_args(operation, *values):
     return ["/usr/bin/python3", "-B", str(Path(__file__).resolve()), "web-app", operation, "--", *values]
 
@@ -1777,6 +1837,8 @@ def web_app_command(installing, name_or_id, url="", *, required=False, chromium_
             issue = "startmenu.web_app_url_invalid"
         elif web_app_exists(url):
             issue = "startmenu.web_app_exists"
+        elif web_app_window_taken(url, browser):
+            issue = "startmenu.web_app_window_taken"
         else:
             return web_app_args("create", name_or_id, url, browser)
         if required:
@@ -1795,6 +1857,8 @@ def web_app_mutation(arguments):
             name, url, browser = arguments[2:]
             if not (valid_web_name(name) and valid_web_url(url) and browser in WEB_BROWSERS and available(browser)):
                 return 2
+            # Computed before anything is written, so a failure cannot leave an icon or entry behind.
+            window_class = web_app_window_class(url, browser)
             # Keep temporary-file creation and cleanup in the directory we checked.
             extension, image = (favicon(CURL, url, valid_favicon_url, page_only=url == CORSAIR_URL)
                                 if available(CURL) else ("", b""))
@@ -1805,6 +1869,8 @@ def web_app_mutation(arguments):
                 fcntl.flock(fd, fcntl.LOCK_EX)
                 if os.path.lexists(f"/proc/self/fd/{fd}/{app_id}"):
                     raise FileExistsError(app_id)
+                if web_app_class_taken(fd, app_id, window_class):
+                    raise CatalogError("startmenu.web_app_window_taken")
                 icon_name = f".{app_id}{extension}"
                 icon_path = str(directory / icon_name)
                 icon = "web-browser"
@@ -1818,8 +1884,10 @@ def web_app_mutation(arguments):
                     icon = icon_path
                 # Desktop Exec field codes use %% for a literal percent. The URL allowlist excludes quote escapes.
                 exec_url = url.replace("%", "%%")
-                entry.write(f'[Desktop Entry]\nType=Application\nName={name}\nExec={browser} "--app={exec_url}"\n'
-                            f'Icon={icon}\nTerminal=false\n{WEB_MARKER}=true\n{WEB_MARKER}URL={url}\n')
+                entry.write(f'[Desktop Entry]\nType=Application\nName={name}\n'
+                            f'Exec={browser} "--app={exec_url}" --profile-directory=Default\n'
+                            f'Icon={icon}\nTerminal=false\nStartupWMClass={window_class}\n'
+                            f'{WEB_MARKER}=true\n{WEB_MARKER}URL={url}\n')
                 entry.flush()
                 os.link(Path(entry.name).name, app_id, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
             return 0

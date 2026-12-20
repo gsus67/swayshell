@@ -81,6 +81,64 @@ const alone = {window: {id: 4, active: true}, windows: [{id: 4, active: true}]};
 assert.equal(model.focusTarget(alone), alone.window);
 assert.equal(model.focusTarget({window: {id: 3}}).id, 3);
 assert.equal(model.focusTarget({application: editor, window: null, windows: []}), null);
+// Web shortcuts: the entry really written by maintenance.py must claim the window Chromium opens.
+const written = require('node:child_process').execFileSync('python3', ['-B', '-c', `
+import os, runpy, sys, tempfile
+from pathlib import Path
+from unittest.mock import patch
+root = Path(sys.argv[1])
+sys.path[:0] = [str(root / "lib"), str(root / "shell/modules/startmenu")]
+helper = runpy.run_path(str(root / "shell/modules/startmenu/maintenance.py"))
+with tempfile.TemporaryDirectory() as directory, patch.dict(helper["web_app_mutation"].__globals__, {
+        "web_app_directory": lambda: Path(directory), "available": lambda path: path == "/usr/bin/chromium"}):
+    # The window class check reads the application catalog: never the one of this computer.
+    os.environ.update(XDG_DATA_HOME=directory + "/data", XDG_DATA_DIRS=directory + "/system")
+    url = "https://web.whatsapp.com"
+    assert helper["web_app_mutation"](["create", "--", "WhatsApp", url, "/usr/bin/chromium"]) == 0
+    app_id = helper["web_app_id"](url)
+    print(app_id)
+    print((Path(directory) / app_id).read_text(encoding="utf-8"))
+`, path.join(__dirname, '../..')], {encoding: 'utf8', timeout: 10000}).split('\n');
+const startupClass = written.find(line => line.startsWith('StartupWMClass='))?.slice('StartupWMClass='.length);
+const webApp = {id: written[0], startupClass};
+const browser = {id: 'chromium-browser.desktop', startupClass: 'Chromium-browser'};
+// Chromium ignores --class for --app windows and derives their app_id from the address and profile.
+const webWindow = {id: 20, appId: 'chrome-web.whatsapp.com__-Default'};
+assert.equal(model.application(webWindow, [browser, webApp]), webApp);
+assert.equal(model.application({appId: 'chromium-browser'}, [browser, webApp]), browser);
+const separate = clean(model.items([{id: 19, appId: 'chromium-browser'}, webWindow], [browser, webApp],
+    [], 'combined'));
+assert.deepEqual(separate.map(item => item.application?.id), [browser.id, webApp.id]);
+// The longest URL keeps its icon through discovery, and no second shortcut may claim the same window.
+const [status, discovered] = JSON.parse(require('node:child_process').execFileSync('python3', ['-B', '-c', `
+import io, json, os, runpy, sys, tempfile
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+root = Path(sys.argv[1])
+sys.path[:0] = [str(root / "lib"), str(root / "shell/modules/startmenu")]
+helper = runpy.run_path(str(root / "shell/modules/startmenu/maintenance.py"))
+apps = runpy.run_path(str(root / "shell/modules/startmenu/apps.py"))
+with tempfile.TemporaryDirectory() as directory, patch.dict(helper["web_app_mutation"].__globals__, {
+        "web_app_directory": lambda: Path(directory) / "applications",
+        "available": lambda path: path == "/usr/bin/chromium"}):
+    environment = {"HOME": directory, "XDG_DATA_HOME": directory, "XDG_DATA_DIRS": directory + "/none"}
+    os.environ.update(environment)
+    url = "https://example.org/".ljust(2048, "a")
+    create = helper["web_app_mutation"]
+    assert create(["create", "--", "Long", url, "/usr/bin/chromium"]) == 0
+    with redirect_stdout(io.StringIO()):
+        status = create(["create", "--", "Twin", url[:-1] + "A", "/usr/bin/chromium"])
+    # Discovery drops entries whose program is missing, and the test host may have no browser.
+    for entry in (Path(directory) / "applications").glob("*.desktop"):
+        entry.write_text(entry.read_text(encoding="utf-8").replace("Exec=/usr/bin/chromium", "Exec=/usr/bin/true"),
+                         encoding="utf-8")
+    print(json.dumps([status, apps["discover"](environment)]))
+`, path.join(__dirname, '../..')], {encoding: 'utf8', timeout: 10000}));
+assert.equal(status, 1);
+assert.equal(discovered.length, 1);
+const longWindow = {id: 21, appId: `chrome-example.org__${'a'.repeat(2048 - 'https://example.org/'.length)}-Default`};
+assert.equal(model.application(longWindow, [browser, ...discovered]), discovered[0]);
 assert.equal(model.opensWindow({application: editor, windows: [{id: 1}, {id: 2}]}), true);
 assert.equal(model.opensWindow({application: editor, windows: [{id: 1}]}), false);
 assert.equal(model.opensWindow({application: null, windows: [{id: 1}, {id: 2}]}), false);

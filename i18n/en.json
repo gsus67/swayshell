@@ -822,6 +822,7 @@
   "startmenu.web_app_name_invalid": "The shortcut name is invalid. Use up to 80 characters and include a letter or number.",
   "startmenu.web_app_url_invalid": "The HTTPS URL is invalid. Enter a valid address starting with https://.",
   "startmenu.web_app_exists": "A shortcut already exists for this URL.",
+  "startmenu.web_app_window_taken": "Another shortcut or application opens a window the taskbar cannot tell apart from this one. URLs need different hosts or paths, not only different ports, queries, fragments or letter case. Remove the other shortcut or application, or use a different URL.",
   "startmenu.web_app_directory_invalid": "Could not use the applications directory. It must point to a directory owned by your user and writable only by its owner.",
   "startmenu.user_scope": "User",
   "startmenu.system_scope": "System",
