@@ -25,7 +25,8 @@ MAX_DEVICE_SIZE = 15
 DEVICE_NAME = re.compile(r"[^/: \t\n\v\f\r\0]+")
 SYS_NET = Path("/sys/class/net")
 TERSE_FIELD = re.compile(r"(?:\\[:\\]|[^:\\])*")
-ADDED_UUID = re.compile(r"\(([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\) successfully added")
+UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+ADDED_UUID = re.compile(rf"\(({UUID})\) successfully added")
 OFFLINE_PROBE = ("--offline", "connection", "add", "type", "wireguard", "ifname", "wg-probe")
 
 
@@ -117,9 +118,37 @@ def _set_autoconnect(selector, value, enabled):
                "yes" if enabled else "no", failure="vpn.remember_failed")
 
 
+def _delete_connection(name):
+    failure = "vpn.delete_failed"
+    # Deleting by UUID removes exactly the profile whose type was checked.
+    found = _run_nmcli("-t", "-g", "connection.uuid", "connection", "show", "id", name,
+                       failure=failure, capture=True).splitlines()
+    if len(found) != 1 or not re.fullmatch(UUID, found[0]):
+        raise VpnError(failure)
+    uuid = found[0]
+    kind = _run_nmcli("-t", "-g", "connection.type", "connection", "show", "uuid", uuid,
+                      failure=failure, capture=True)
+    if kind.splitlines() != ["wireguard"]:
+        raise VpnError(failure)
+    try:
+        _run_nmcli("--wait", "15", "connection", "delete", "uuid", uuid, failure=failure)
+    except VpnError:
+        # nmcli can fail or time out after NetworkManager has already removed the profile.
+        # If the list cannot be read, the failure of the deletion is the one to report.
+        with suppress(VpnError):
+            left = _run_nmcli("-t", "-g", "UUID", "connection", "show", failure=failure, capture=True)
+            if uuid not in left.splitlines():
+                return
+        raise
+
+
 def set_connection(action, name):
-    if action not in {"up", "down"} or not valid_name(name):
+    if action not in {"up", "down", "delete"} or not valid_name(name):
         raise VpnError("vpn.invalid_name")
+    # A deleted profile has no autoconnect left to store.
+    if action == "delete":
+        _delete_connection(name)
+        return
     # The explicit id selector treats a profile name as data, even if it starts with a dash.
     kind = _run_nmcli("-t", "-g", "connection.type", "connection", "show", "id", name,
                       failure="vpn.action_failed", capture=True)
@@ -264,9 +293,14 @@ def snapshot(arguments):
         match arguments:
             case ["list"]:
                 pass
-            case ["up" | "down" as action, name]:
-                if not any(tunnel["name"] == name and tunnel["actionable"] for tunnel in tunnels):
+            case ["up" | "down" | "delete" as action, name]:
+                target = next((tunnel for tunnel in tunnels
+                               if tunnel["name"] == name and tunnel["actionable"]), None)
+                if target is None:
                     raise VpnError("vpn.invalid_name")
+                # Deleting never drops a live connection behind the user's back.
+                if action == "delete" and target["active"]:
+                    raise VpnError("vpn.delete_active")
                 set_connection(action, name)
             case ["import", source]:
                 import_config(source)

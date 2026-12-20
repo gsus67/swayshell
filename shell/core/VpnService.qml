@@ -7,7 +7,9 @@ Item {
 
     property var snapshot: ({ tunnels: [], active: null, connected: null })
     property string launchError: ""
-    readonly property bool busy: reader.running || maintenance.launching
+    // Process no avisa de running hasta que el hijo arranca: la petición ocupa el servicio desde ya.
+    property bool reading: false
+    readonly property bool busy: reading || maintenance.launching
     // Una interfaz levantada no está conectada hasta que el otro extremo responde.
     readonly property string iconState: snapshot.connected === true ? "active"
         : snapshot.active === true ? "connecting"
@@ -27,6 +29,7 @@ Item {
         requests += 1;
         checks = 0;
         reader.arguments = action === "list" ? [action] : [action, value];
+        reading = true;
         reader.running = true;
     }
 
@@ -50,6 +53,8 @@ Item {
     ScriptProcess {
         id: reader
         script: "../lib/swayshell/vpn.py"
+        // También se emite si el proceso no llega a arrancar, caso en el que no hay exited.
+        onRunningChanged: if (!running) service.reading = false
         onExited: code => {
             if (code === 0) {
                 try {
@@ -63,7 +68,7 @@ Item {
 
     // Sondeo acotado mientras un túnel activo siga sin respuesta: cinco comprobaciones seguidas,
     // tres espaciadas y se detiene. Cada acción del usuario (abrir el panel, Actualizar, conectar,
-    // desconectar o importar) inicia una serie que termina aunque se cierre el panel.
+    // desconectar, eliminar o importar) inicia una serie que termina aunque se cierre el panel.
     // Al arrancar no hay ninguna: sin una acción no se conoce ningún túnel.
     Timer {
         interval: service.checks < 5 ? service.fastInterval : service.slowInterval
