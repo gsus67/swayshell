@@ -24,6 +24,7 @@ Scope {
     readonly property bool isOpen: entry !== null && panelItem !== null
     readonly property Item panelItem: content.item as Item
     readonly property bool externalDialogOpen: panelItem?.wallpaperDialogOpen === true
+        || panelItem?.fileDialogOpen === true
 
     function toggle(module: var, screen: var, along: real, edge: real, position: string): void {
         // External QML has the full authority of this process after authorization.
