@@ -208,13 +208,13 @@ recuento de avisos si `sealert` está disponible sin pedir contraseña.
 ```
 
 **Variante cuando SELinux está en `Permissive`:**
-La tarjeta superior cambia el borde a `Theme.warning`, muestra la píldora
+La tarjeta superior cambia el borde a `Theme.statusWarn`, muestra la píldora
 `[!] Solo registro: Permissive` y ofrece un único botón seguro:
 `[Volver a Enforcing]` (que abre la confirmación con el comando exacto
 `setenforce 1`). Nunca existe botón inverso hacia `Permissive` ni `Disabled`.
 
 **Variante cuando SELinux está en `Disabled`:**
-Borde `Theme.critical`, píldora `[x] Desactivado: Disabled`, texto explicativo
+Borde `Theme.statusBad`, píldora `[x] Desactivado: Disabled`, texto explicativo
 de que el núcleo arrancó sin SELinux y que esta ventana no modifica parámetros
 de arranque ni `/etc/selinux/config`. Las pestañas `Booleanos`, `Contextos` y
 `Avisos` muestran el estado vacío informativo correspondiente.
@@ -687,7 +687,7 @@ queda como indicador de solo lectura.
 ```
 
 **Si `firewalld` está detenido (estado inactivo):**
-La tarjeta de estado cambia el borde a `Theme.warning`, muestra
+La tarjeta de estado cambia el borde a `Theme.statusWarn`, muestra
 `[!] Inactivo · El cortafuegos no esta protegiendo el equipo` y ofrece un único
 botón `[Activar cortafuegos]`. La activación de `firewalld` se hace con la
 llamada D-Bus de systemd `StartUnit` (`lib/swayshell/firewalld_dbus.py:25,250`),
@@ -708,7 +708,7 @@ opción de desactivación.
 - **Estado protegido:** si `ufw` está activo se muestra como estado de solo
   lectura, sin interruptor. `ufw disable` y `argv_set_enabled(..., False)`
   **no pueden construirse ni invocarse** desde ninguna capa.
-- **Si `ufw` está detenido:** la tarjeta pasa a `Theme.warning` y ofrece un único
+- **Si `ufw` está detenido:** la tarjeta pasa a `Theme.statusWarn` y ofrece un único
   botón `[Activar cortafuegos]`. Su confirmación muestra el comando exacto,
   generado del mismo `argv` que se ejecuta (`argv_set_enabled` con `True`,
   `lib/swayshell/firewall.py:291-298`) y con `ufw` y `pkexec` en la lista de
@@ -842,7 +842,7 @@ compartido (`CommandConfirmationCard.qml`), anclado en la parte superior del
      ventana de contraseña con el tema activo, en capa `WlrLayer.Overlay` y foco
      exclusivo.
 4. **Respaldo sin agente Polkit:** si la sesión no tiene agente de Polkit
-   disponible (`polkit_agent_missing`), se muestra el aviso en `Theme.warning` y
+   disponible (`polkit_agent_missing`), se muestra el aviso en `Theme.statusWarn` y
    el botón **Autenticar en terminal**, que oculta temporalmente
    `SecurityWindow`, lanza el helper en una terminal flotante `foot`
    (`ThemedTerminal.js`) con `--terminal` y recarga el estado automáticamente al
@@ -862,17 +862,17 @@ compartido (`CommandConfirmationCard.qml`), anclado en la parte superior del
 | **Vacío neutro** | Sin reglas locales de archivos o puertos (`-C`) | Texto en `Theme.muted`: «No has añadido reglas locales. Se aplican las reglas predeterminadas de Fedora.» + botón `+ Nueva regla`. |
 | **Vacío neutro** | Búsqueda o filtro sin coincidencias | Texto en `Theme.muted`: «Ningún elemento coincide con «…».» + botón `Limpiar filtro`. |
 | **Vacío neutro** | Sin reglas personalizadas en Cortafuegos / sin conexiones o registros | Mensajes ya existentes en `i18n/es.json` (`firewall.no_rules`, `firewall.connections_empty`, `firewall.logs_empty`). |
-| **Estado especial** | SELinux en `Permissive` | Tarjeta con borde `Theme.warning`: explica que solo registra y no bloquea, con botón único **Volver a Enforcing** (`setenforce 1`). |
-| **Estado especial** | SELinux en `Disabled` | Tarjeta con borde `Theme.critical`: explica que SELinux no está activo en el núcleo; deshabilita mutaciones sin ofrecer editar configuración de arranque. |
-| **Paquete ausente** | Falta `semanage` (`policycoreutils-python-utils`) | Tarjeta `MissingPackageCard` con borde `Theme.warning`, explicación en lenguaje llano, caja de solo lectura `sudo dnf install policycoreutils-python-utils` y botón **Abrir terminal** (nunca instala por su cuenta). |
+| **Estado especial** | SELinux en `Permissive` | Tarjeta con borde `Theme.statusWarn`: explica que solo registra y no bloquea, con botón único **Volver a Enforcing** (`setenforce 1`). |
+| **Estado especial** | SELinux en `Disabled` | Tarjeta con borde `Theme.statusBad`: explica que SELinux no está activo en el núcleo; deshabilita mutaciones sin ofrecer editar configuración de arranque. |
+| **Paquete ausente** | Falta `semanage` (`policycoreutils-python-utils`) | Tarjeta `MissingPackageCard` con borde `Theme.statusWarn`, explicación en lenguaje llano, caja de solo lectura `sudo dnf install policycoreutils-python-utils` y botón **Abrir terminal** (nunca instala por su cuenta). |
 | **Paquete ausente** | Falta `sealert` (`setroubleshoot-server`) | Misma tarjeta `MissingPackageCard` con `sudo dnf install setroubleshoot-server` y botón **Abrir terminal**. Resumen y Booleanos siguen funcionando sin degradarse. |
 | **Paquete ausente** | Falta `firewalld` (`firewall-cmd`) | Reutiliza la tarjeta existente (`backend === "none"`) con `sudo dnf install firewalld && sudo systemctl enable --now firewalld` y botón **Abrir terminal** (los comandos `sudo dnf install ...` y `sudo systemctl enable --now ...` son texto de ayuda que el usuario copia a mano: la interfaz nunca los ejecuta). |
 | **Autorización lectura** | `semanage` o `sealert` requiere permisos para listar | Nunca lanza Polkit al abrir. Muestra tarjeta con icono `locked`, explicación y botón **Autorizar consulta**. |
 | **Autorización cancelada** | El usuario pulsa Cancelar en Polkit | Aviso breve en `Theme.muted` («Autorización cancelada. No se ha cambiado nada.»). El control conserva el estado real del sistema. |
-| **Sin agente Polkit** | `pkexec` no encuentra agente activo | Aviso en `Theme.warning` + botón **Autenticar en terminal** (`foot`). |
-| **Conflicto / seguridad** | Regla `fcontext` solapada o montaje anidado antes de `restorecon -R` | Se detiene antes de tocar nada, muestra las reglas o montajes detectados en `Theme.warning` y no modifica ningún archivo. |
-| **Cambio parcial** | Falló `restorecon` tras añadir `fcontext`, o difieren runtime y permanente en `firewalld` | Aviso en `Theme.warning` indicando qué parte sí se aplicó y ofreciendo la vista previa exacta (3.1) para reintentar o revertir; los `argv` de reintento y reversión de SELinux salen del validador (tabla de reversión de 2.4.1) y, en `firewalld`, la reversión es la llamada inversa (`removePort`, `removeService`) o `--remove-*` con `--permanent`. |
-| **Tiempo agotado** | Superado el `deadline` | Termina el proceso hijo, libera `busy`, muestra error en `Theme.warning` y permite reintentar con **Actualizar**. |
+| **Sin agente Polkit** | `pkexec` no encuentra agente activo | Aviso en `Theme.statusWarn` + botón **Autenticar en terminal** (`foot`). |
+| **Conflicto / seguridad** | Regla `fcontext` solapada o montaje anidado antes de `restorecon -R` | Se detiene antes de tocar nada, muestra las reglas o montajes detectados en `Theme.statusWarn` y no modifica ningún archivo. |
+| **Cambio parcial** | Falló `restorecon` tras añadir `fcontext`, o difieren runtime y permanente en `firewalld` | Aviso en `Theme.statusWarn` indicando qué parte sí se aplicó y ofreciendo la vista previa exacta (3.1) para reintentar o revertir; los `argv` de reintento y reversión de SELinux salen del validador (tabla de reversión de 2.4.1) y, en `firewalld`, la reversión es la llamada inversa (`removePort`, `removeService`) o `--remove-*` con `--permanent`. |
+| **Tiempo agotado** | Superado el `deadline` | Termina el proceso hijo, libera `busy`, muestra error en `Theme.statusWarn` y permite reintentar con **Actualizar**. |
 | **Usuario `root`** | Helper invocado con `UID 0` | Rechazo inmediato con mensaje claro (`security.root_unsupported`: «Abre esta interfaz como usuario normal.»). |
 
 ---
@@ -893,24 +893,30 @@ oscuro y claro y con `panels.background.mode` (`solid`, `glass`, `transparent`):
 | Fondo de tarjetas | `Theme.surfaceGlass` | Tarjetas de estado, formularios, alertas y filtros (`Card`). |
 | Fondo de controles internos | `Theme.controlFill(item)` / `Theme.panelInsetSurface` | Cajas de comando, filas de regla y campos dentro de tarjetas. |
 | Acento / activo | `Theme.accent` y `Theme.accentGlass` | Pestaña activa, interruptores activados y foco de teclado. |
-| Correcto / protegido (verde) | `Theme.success` (token nuevo) | Estado `Enforcing`, Cortafuegos activo, reglas de fábrica sanas y confirmaciones de éxito. |
+| Correcto / protegido (verde) | `Theme.statusGood` (token nuevo, verde fijo) | Estado `Enforcing`, Cortafuegos activo, reglas de fábrica sanas y confirmaciones de éxito. |
 | Texto sobre acento | `Theme.accentText` / `Theme.controlAccentText(item)` | Etiquetas sobre botones o píldoras resaltadas (contraste garantizado). |
 | Texto principal | `Theme.text` | Títulos, descripciones en lenguaje llano y comandos exactos. |
 | Texto secundario | `Theme.muted` | Nombres técnicos (`httpd_can_network_connect`), fechas, subtítulos, etiquetas de sección y reglas de fábrica. |
-| Advertencia / regular (amarillo) | `Theme.warning` | Estado `Permissive`, Cortafuegos inactivo, alertas de `setroubleshoot`, bordes de `CommandConfirmationCard` y paquetes ausentes. |
-| Crítico / desprotegido (rojo) | `Theme.critical` | Estado `Disabled` de SELinux o error grave de estado. |
+| Advertencia / regular (amarillo) | `Theme.statusWarn` (token nuevo, amarillo fijo) | Estado `Permissive`, Cortafuegos inactivo, alertas de `setroubleshoot`, bordes de `CommandConfirmationCard` y paquetes ausentes. |
+| Crítico / desprotegido (rojo) | `Theme.statusBad` (token nuevo, rojo fijo) | Estado `Disabled` de SELinux o error grave de estado. |
 | Borde sutil de tarjetas | `Qt.alpha(Theme.muted, 0.3)` / `Theme.panelOutline` | Separación ligera entre tarjetas sin ruido visual. |
 | Controles deshabilitados | `Theme.disabledControlOpacity` (`0.55`) | Botones e interruptores durante carga, lectura o modo `Disabled`. |
 
-**Semáforo de estado.** Además del tema, la interfaz usa la paleta clásica de
-los paneles de seguridad: **verde** para lo que está bien, **amarillo** para lo
-regular y **rojo** para lo grave. Nunca se comunica solo con el color: cada
-píldora lleva también icono y texto (`Enforcing`, `Permissive`, `Disabled`).
-Los tres colores salen de tokens del tema, de modo que se ajustan a cada tema,
-a modo claro y oscuro y garantizan contraste. `Theme.success` no existe hoy:
-se añade como clave `success` en los cuatro `themes/*.json` (valores oscuro y
-claro) con el mismo mecanismo `tone()` de `warning` y `critical`, en una PR
-previa y pequeña (PR 0 de 5.2).
+**Semáforo de estado (colores fijos, no temáticos).** Los estados de
+seguridad usan los colores clásicos de un cortafuegos y no cambian de tono con
+el tema: **verde** es lo que está bien, **amarillo** lo regular y **rojo** lo
+grave, siempre. Un rojo que por estética del tema saliera rosa, naranja o azul
+confundiría, así que estos tres colores quedan fuera de la paleta temática.
+Solo cambian de luminosidad entre modo oscuro y claro para mantener el
+contraste (mínimo `Theme.contrast` frente a la superficie). Cada píldora lleva
+además icono y texto (`Enforcing`, `Permissive`, `Disabled`), para no depender
+solo del color. Se definen como tres tokens propios en `Theme.qml`,
+`Theme.statusGood`, `Theme.statusWarn` y `Theme.statusBad`, con un par de
+valores (oscuro y claro) constante que los archivos `themes/*.json` no pueden
+sobrescribir. El resto de la interfaz (superficies, bordes, texto, acento,
+foco) sigue el tema como se describe arriba. Esta es la única excepción a «sin
+colores fijos» y se limita a esos tres tokens, en una PR previa y pequeña
+(PR 0 de 5.2).
 
 ### 4.2 Tipografía, radios y ritmo espacial
 
@@ -970,7 +976,7 @@ textual `\uFE0E`.
 | --- | --- |
 | `shell/ui/IconButton.qml` | Navegación lateral/pestañas, filtros por categoría, acciones de cabecera y botones de confirmación/terminal. |
 | `shell/ui/ListRow.qml` | Filas de booleanos y de servicios del cortafuegos (título en lenguaje llano, `contextLabel` para el nombre técnico o puerto, `detail` para el estado y `switchVisible` con foco de teclado). |
-| `shell/ui/IconGlyph.qml` | Iconos monocromáticos adaptados a `Theme.accent` / `Theme.warning` / `Theme.muted`. |
+| `shell/ui/IconGlyph.qml` | Iconos monocromáticos adaptados a `Theme.accent` / `Theme.statusWarn` / `Theme.muted`. |
 | `shell/ui/ThemedField.qml` | Buscador de booleanos, buscador de avisos, entrada de ruta/patrón y campo de puerto/rango con validación visual (`invalid`). |
 | `shell/ui/ConfirmationButtons.qml` | Pareja `Cancelar` / `Confirmar` con foco inicial seguro en `Cancelar`, guarda de 400 ms y protección ante repetición de teclas. |
 | `shell/ui/StableFlickable.qml` + `shell/ui/ThemedScrollBar.qml` | Desplazamiento vertical del área principal y listas largas sin saltos de posición. |
@@ -1092,7 +1098,7 @@ independiente comprobando las reglas 1, 2, 3 y 9 de `AGENTS.md`:
 
 | Orden | PR | Alcance concreto | Pruebas y criterios de aceptación |
 | --- | --- | --- | --- |
-| **PR 0** | **Token `Theme.success`** | Añadir la clave `success` (oscuro y claro) a los cuatro `themes/*.json` y `readonly property color success: tone("success", text)` en `shell/core/Theme.qml`, junto a `warning` y `critical`. | Prueba de que los cuatro temas definen `success` en ambos modos y de que el contraste frente a la superficie cumple el mínimo de `Theme.contrast`; sin colores fijos en QML. |
+| **PR 0** | **Tokens de estado fijos** | Añadir a `shell/core/Theme.qml` `statusGood`, `statusWarn` y `statusBad` como constantes (verde, amarillo y rojo clásicos, con valor oscuro y claro) que no leen `themes/*.json` ni `livePalette`. | Prueba de que los tres tokens son idénticos en los cuatro temas, de que ninguna paleta de usuario los sobrescribe y de que el contraste frente a la superficie cumple el mínimo en oscuro y claro; sin otros colores fijos en QML. |
 | **PR 1** | **Componentes compartidos y endurecimiento de Cortafuegos** | Crear `SecurityCard.qml`, `CommandConfirmationCard.qml` y `MissingPackageCard.qml`. Adaptar `FirewallView.qml` y `lib/swayshell/firewall.py` para mostrar antes de confirmar la vista previa exacta de 3.1 (el `argv` con `pkexec` o, en `firewalld`, la llamada D-Bus real con método y parámetros) y `lib/swayshell/firewalld_dbus.py` para `preview_call`, y **eliminar la opción de desactivar `firewalld` y `ufw`** (incluido `ufw disable`, `StopUnit` y el despacho de `FirewallView.qml:202-203`). Añadir `shield`, `port` y `copy` en `Icons.qml`. | Pruebas unitarias de `preview_command` y `preview_call` (la vista previa coincide carácter a carácter con el `argv` o con los argumentos de la llamada D-Bus que recibe el ejecutor de prueba); prueba de que no existe `argv` de apagado (`disable`/`stop`) ni acción `set-enabled off` en ninguno de los dos motores, de que `StopUnit` no figura en `METHODS` ni en `WRITE_METHODS` y de que la activación de `firewalld` muestra la llamada D-Bus `StartUnit` sin caja de comando ni **Copiar**; prueba de las cadenas `firewall.confirm_disable`/`firewall.disabled_saved` retiradas con paridad es/en; pruebas QML de `CommandConfirmationCard` y `FirewallView`; `test_project_rules.py` en verde. |
 | **PR 2** | **Backend Python SELinux (solo lectura: resumen y booleanos)** | Crear `lib/swayshell/selinux.py` (lecturas `sestatus`, `getenforce`, `getsebool -a` y catálogo curado) y `shell/core/selinux_cli.py`. Registrar las rutas absolutas oficiales de SELinux en `tests/unit/test_project_rules.py`. | `tests/unit/test_selinux.py` con fixtures de `Enforcing`, `Permissive`, `Disabled`, `getsebool -a`, `UID 0`, caracteres de control y binarios ausentes; sin sondeos al importar. |
 | **PR 3** | **Ventana unificada `SecurityWindow.qml` y Resumen SELinux** | Crear `SelinuxService.qml`, `SecurityWindow.qml` y `SelinuxSummaryView.qml`. Integrar en `shell/shell.qml` (IPC `selinux`, `firewall`, `security` y cierre al bloquear pantalla) y añadir `SELinux` en `Inicio -> Sistema -> Seguridad`. | Pruebas de navegación lateral/adaptable, compatibilidad hacia atrás de `swayshell open firewall`, ausencia de sondeos al arrancar y modo solo lectura (con `setenforce 1` solo desde `Permissive`: constante `1` en el validador y comprobación previa de `getenforce`, sin reversión ofrecida). |
