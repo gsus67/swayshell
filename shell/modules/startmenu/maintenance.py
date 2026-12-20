@@ -1177,6 +1177,8 @@ def select_packages(context, installing, names):
 
 
 def execute_packages(action, targets=()):
+    if action == "remove-aur" and not is_arch():
+        return 2
     installing = action in {"install", "install-packages"}
     if installing and not targets and (result := ensure_component("fzf")) != 0:
         return result
@@ -1883,6 +1885,8 @@ def install_web_app(action, name, url, *, warning="", chromium_only=False):
 def execute_catalog(action, app=""):
     installing = action.startswith("install-")
     category = action.split("-", 1)[1]
+    if category == "aur" and not is_arch():
+        return 2
     if action == "install-flatpak-app":
         entry = flatpak_install_entries().get(app)
         return install_flatpak_app(app, entry) if entry else 2
@@ -2943,7 +2947,7 @@ def execute(action, value):
             if action == "remove-game":
                 return execute_gaming_removal(value) if value in GAMING_REMOVABLE else 2
             if action == "install-component":
-                if value not in COMPONENTS:
+                if value not in COMPONENTS or (value == "yay" and not is_arch()):
                     return 2
                 if value == "windows-vm" and component_available(value):
                     print(t("startmenu.windows_vm_installed"))

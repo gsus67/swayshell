@@ -2020,6 +2020,7 @@ class PackageMenuTests(unittest.TestCase):
         select = Mock(return_value=["example"])
         probe = Mock(side_effect=["example\nlinux-zen\n--invalid\n", "example\n", "example\n", "foreign\n"])
         with patch.dict(self.functions, {
+            "distribution": lambda: "arch",
             "package_context": lambda _installing: ARCH, "available": lambda _path: True,
             "select_packages": select, "probe": probe,
         }), patch("builtins.input", return_value=""), patch("sys.stdout", new=io.StringIO()) as output, \
