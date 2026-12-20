@@ -173,7 +173,7 @@ test('battery plugged and critical state thresholds', () => {
     assert.equal(model.batteryCritical(15, 'Discharging', false), false);
 });
 
-test('power profiles parser, allowlist args, UI state and UPower mapping', () => {
+test('power profiles parser, allowlist args, UI state and bus parsing', () => {
     const fullOutput = [
         '  performance:',
         '    CpuDriver:  amd_pstate',
@@ -218,13 +218,27 @@ test('power profiles parser, allowlist args, UI state and UPower mapping', () =>
     assert.equal(stateNoPerf.items[2].id, 'performance');
     assert.equal(stateNoPerf.items[2].available, false);
 
-    const fakeEnum = {PowerSaver: 0, Balanced: 1, Performance: 2};
-    assert.equal(model.upowerProfileName(0, fakeEnum), 'power-saver');
-    assert.equal(model.upowerProfileName(1, fakeEnum), 'balanced');
-    assert.equal(model.upowerProfileName(2, fakeEnum), 'performance');
-    assert.equal(model.upowerProfileName(99, fakeEnum), '');
-    assert.equal(model.upowerProfileValue('power-saver', fakeEnum), 0);
-    assert.equal(model.upowerProfileValue('balanced', fakeEnum), 1);
-    assert.equal(model.upowerProfileValue('performance', fakeEnum), 2);
-    assert.equal(model.upowerProfileValue('unknown', fakeEnum), null);
+    const listed = names => 'aa{sv} ' + names.length + ' '
+        + names.map(name => '2 "Profile" s "' + name + '" "Driver" s "placeholder"').join(' ');
+    const bus = model.parsePowerProfilesBus(
+        's "balanced"\n' + listed(['power-saver', 'balanced', 'performance']) + '\n');
+    assert.equal(bus.active, 'balanced');
+    assert.equal(bus.hasPerformance, true);
+    assert.deepEqual(Array.from(bus.profiles), ['power-saver', 'balanced', 'performance']);
+    const busNoPerf = model.parsePowerProfilesBus('s "power-saver"\n' + listed(['power-saver', 'balanced']));
+    assert.equal(busNoPerf.hasPerformance, false);
+    for (const bad of ['', 's "balanced"\n', listed(['balanced']), 's "unknown"\naa{sv} 0',
+        's "performance"\n' + listed(['balanced']), 'Failed to get property: not running\n'])
+        assert.equal(model.parsePowerProfilesBus(bad), null);
+    // tuned-ppd answers "unknown" when TuneD runs a profile outside its map: none is active.
+    for (const name of ['unknown', 'turbo']) {
+        const unmapped = model.parsePowerProfilesBus('s "' + name + '"\n' + listed(['power-saver', 'balanced']));
+        assert.equal(unmapped.active, '');
+        assert.deepEqual(Array.from(unmapped.profiles), ['power-saver', 'balanced']);
+        assert.equal(model.powerProfileState(unmapped).available, true);
+    }
+    assert.deepEqual(Array.from(model.powerProfileBusArgs('set-property', ['ActiveProfile', 's', 'balanced'])),
+        ['--system', 'set-property', 'org.freedesktop.UPower.PowerProfiles',
+            '/org/freedesktop/UPower/PowerProfiles', 'org.freedesktop.UPower.PowerProfiles',
+            'ActiveProfile', 's', 'balanced']);
 });

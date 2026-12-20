@@ -135,6 +135,23 @@ function parsePowerProfiles(text) {
     if (!profiles.length || !active || !profiles.includes(active)) return null;
     return {active: active, profiles: profiles, hasPerformance: profiles.includes("performance")};
 }
+// `busctl get-property ... ActiveProfile Profiles` prints one line per property.
+function parsePowerProfilesBus(text) {
+    const lines = String(text === undefined || text === null ? "" : text).split(/\r?\n/);
+    const match = /^s "([^"]*)"$/.exec(lines[0]);
+    if (!match || !/^aa\{sv\} /.test(lines[1] || "")) return null;
+    const profiles = POWER_PROFILE_ORDER.filter(name => lines[1].includes('"Profile" s "' + name + '"'));
+    if (!profiles.length) return null;
+    // A mode the service does not list among its own is inconsistent. Any other name (tuned-ppd
+    // answers "unknown" for a TuneD profile outside its map) just leaves no mode active.
+    if (POWER_PROFILE_ORDER.includes(match[1]) && !profiles.includes(match[1])) return null;
+    const active = profiles.includes(match[1]) ? match[1] : "";
+    return {active: active, profiles: profiles, hasPerformance: profiles.includes("performance")};
+}
+function powerProfileBusArgs(verb, args) {
+    return ["--system", verb, "org.freedesktop.UPower.PowerProfiles",
+        "/org/freedesktop/UPower/PowerProfiles", "org.freedesktop.UPower.PowerProfiles"].concat(args);
+}
 function powerProfileArgs(profile, availableProfiles) {
     if (typeof profile !== "string" || !POWER_PROFILE_ORDER.includes(profile)) return null;
     if (!Array.isArray(availableProfiles) || !availableProfiles.includes(profile)) return null;
@@ -164,18 +181,4 @@ function powerProfileItems(offered, active) {
         available: offered.includes(id),
         active: active === id
     }));
-}
-function upowerProfileName(value, enumObj) {
-    if (!enumObj || value === undefined || value === null) return "";
-    if (value === enumObj.PowerSaver) return "power-saver";
-    if (value === enumObj.Balanced) return "balanced";
-    if (value === enumObj.Performance) return "performance";
-    return "";
-}
-function upowerProfileValue(name, enumObj) {
-    if (!enumObj || typeof name !== "string") return null;
-    if (name === "power-saver") return enumObj.PowerSaver;
-    if (name === "balanced") return enumObj.Balanced;
-    if (name === "performance") return enumObj.Performance;
-    return null;
 }

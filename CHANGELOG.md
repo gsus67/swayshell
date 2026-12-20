@@ -9,6 +9,15 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Modos de energía con `tuned-ppd`.** El panel de batería ya no los muestra
+  deshabilitados cuando falta `powerprofilesctl`, y el instalador no ofrece
+  `power-profiles-daemon` si `tuned-ppd` está instalado. Si el servicio de
+  perfiles no responde, los botones quedan deshabilitados, y un cambio rechazado
+  ya no se muestra como aplicado: aparece un aviso. Con el panel abierto, los
+  cambios hechos desde fuera se reflejan también cuando el modo activo deja de
+  ser uno de los tres (no queda ninguno marcado) y cuando vuelve a serlo. Los
+  modos ya no se consultan al arrancar, sino al abrir el panel.
+
 - **La VPN solo se muestra conectada si el túnel responde.** El candado cerrado
   exige que la interfaz WireGuard haya recibido tráfico. Un túnel activo que
   todavía no ha recibido nada usa un tercer estado, **VPN conectando / sin
