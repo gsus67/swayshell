@@ -2527,6 +2527,11 @@ def confirm_ai_install(name):
         return False
 
 
+# Salida de `rpm -K` con firma verificada con una clave ya importada: "digests signatures OK".
+# Sin firma solo hay "digests OK"; con clave desconocida o firma mala, "SIGNATURES NOT OK".
+RPM_SIGNATURE_OK = re.compile(r"^\S.*: (?:\S+ )*signatures OK$", re.MULTILINE)
+
+
 def install_chatgpt_rpm(args, target):
     with tempfile.TemporaryDirectory(prefix="swayshell-ai-") as directory:
         path = Path(directory) / target.rsplit("/", 1)[-1]
@@ -2547,7 +2552,7 @@ def install_chatgpt_rpm(args, target):
                 print(t("startmenu.ai_rpm_verifier_missing"))
                 return 1
             info = subprocess.run(  # noqa: S603 - fixed RPM command and opened package
-                [RPM, "-qip", f"/proc/self/fd/{fd}"], pass_fds=(fd,),
+                [RPM, "-qip", f"/proc/self/fd/{fd}"], pass_fds=(fd,), env={**os.environ, "LC_ALL": "C"},
                 capture_output=True, text=True, errors="replace", timeout=15, check=False,
             )
             if info.returncode:
@@ -2555,7 +2560,7 @@ def install_chatgpt_rpm(args, target):
                 return info.returncode
             print("".join(char if char.isprintable() or char in "\n\t" else "?" for char in info.stdout))
             signature = subprocess.run(  # noqa: S603 - fixed RPM signature check on opened package
-                [RPM, "-K", f"/proc/self/fd/{fd}"], pass_fds=(fd,),
+                [RPM, "-K", f"/proc/self/fd/{fd}"], pass_fds=(fd,), env={**os.environ, "LC_ALL": "C"},
                 capture_output=True, text=True, errors="replace", timeout=15, check=False,
             )
             sig_output = (signature.stdout or signature.stderr).strip()
@@ -2564,6 +2569,10 @@ def install_chatgpt_rpm(args, target):
             if signature.returncode:
                 print(t("startmenu.ai_rpm_signature_failed"))
                 return signature.returncode
+            # Sin firma, rpm -K solo imprime "digests OK" y sale con 0: no basta.
+            if not RPM_SIGNATURE_OK.search(sig_output):
+                print(t("startmenu.ai_rpm_unsigned"))
+                return 1
 
             print(t("startmenu.ai_package_install"))
             if not confirm_ai_install("chatgpt"):

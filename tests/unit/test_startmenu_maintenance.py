@@ -1601,6 +1601,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                         if args[0] == "/usr/bin/rpm":
                             fd, = kwargs["pass_fds"]
                             self.assertIn(args[1], ("-qip", "-K"))
+                            self.assertEqual(kwargs["env"]["LC_ALL"], "C")
                             self.assertEqual(args[2], f"/proc/self/fd/{fd}")
                             self.assertTrue(Path(args[-1]).samefile(rpm))
                             if args[1] == "-qip":
@@ -1646,6 +1647,73 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 self.assertFalse(any(args[0] == install.__globals__["SUDO"] for args in calls))
                 self.assertFalse(package_path.parent.exists())
 
+    def test_rpm_without_a_verified_signature_is_rejected_before_confirming_or_installing(self):
+        install = self.helper["install_chatgpt_rpm"]
+        for output, accepted in (
+            ("/proc/self/fd/5: digests OK\n", False),
+            ("/proc/self/fd/5: digests SIGNATURES NOT OK\n", False),
+            ("/proc/self/fd/5: digests signatures OK injected\n", False),
+            ("", False),
+            ("/proc/self/fd/5: digests signatures OK\n", True),
+        ):
+            with self.subTest(output=output):
+                calls = []
+
+                def run(args, **kwargs):
+                    calls.append(args)
+                    if args == ["download"]:
+                        package = kwargs["stdout"]
+                        package.write(b"test rpm")
+                        package.flush()
+                        return Mock(returncode=0)
+                    if args[0] == install.__globals__["SUDO"]:
+                        return Mock(returncode=0)
+                    if args[1] == "-qip":
+                        return Mock(returncode=0, stdout="Name : Example\n")
+                    return Mock(returncode=0, stdout=output, stderr="")
+
+                confirm = Mock(return_value=True)
+                with patch.dict(install.__globals__, {
+                    "available": lambda _: True, "confirm_ai_install": confirm,
+                }), patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()) as out:
+                    status = install(["download"], "https://example.invalid/test.rpm")
+                installed = any(args[0] == install.__globals__["SUDO"] for args in calls)
+                self.assertEqual(installed, accepted)
+                self.assertEqual(confirm.called, accepted)
+                self.assertEqual(status, 0 if accepted else 1)
+                if not accepted:
+                    self.assertIn(install.__globals__["t"]("startmenu.ai_rpm_unsigned"), out.getvalue())
+
+    def test_rpm_signature_check_does_not_depend_on_the_locale(self):
+        install = self.helper["install_chatgpt_rpm"]
+        rpm_calls = []
+
+        def run(args, **kwargs):
+            if args == ["download"]:
+                package = kwargs["stdout"]
+                package.write(b"test rpm")
+                package.flush()
+                return Mock(returncode=0)
+            if args[0] == install.__globals__["SUDO"]:
+                return Mock(returncode=0)
+            rpm_calls.append((args[1], kwargs))
+            localized = kwargs.get("env", {}).get("LC_ALL") != "C"
+            if args[1] == "-qip":
+                return Mock(returncode=0, stdout="Nombre : Example\n" if localized else "Name : Example\n")
+            fd, = kwargs["pass_fds"]
+            output = "resúmenes firmas CORRECTO" if localized else "digests signatures OK"
+            return Mock(returncode=0, stdout=f"/proc/self/fd/{fd}: {output}\n", stderr="")
+
+        confirm = Mock(return_value=True)
+        with patch.dict(install.__globals__, {"available": lambda _: True, "confirm_ai_install": confirm}), \
+                patch.dict(os.environ, {"LC_ALL": "es_ES.UTF-8"}), \
+                patch("subprocess.run", side_effect=run), patch("sys.stdout", new=io.StringIO()):
+            self.assertEqual(install(["download"], "https://example.invalid/test.rpm"), 0)
+        self.assertEqual([option for option, _ in rpm_calls], ["-qip", "-K"])
+        for _, kwargs in rpm_calls:
+            self.assertEqual(kwargs["env"]["LC_ALL"], "C")
+        confirm.assert_called_once()
+
     def test_rpm_query_uses_the_open_file_and_rejects_a_replacement_before_install(self):
         install = self.helper["install_chatgpt_rpm"]
         package_path = None
@@ -1666,7 +1734,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             self.assertEqual(args[-1], f"/proc/self/fd/{fd}")
             self.assertEqual(os.pread(fd, 100, 0), b"original metadata")
             if args[1] == "-K":
-                return Mock(returncode=0, stdout="digests OK\n", stderr="")
+                return Mock(returncode=0, stdout=f"/proc/self/fd/{fd}: digests signatures OK\n", stderr="")
             return Mock(returncode=0, stdout="Name : Example\n")
 
         with patch.dict(install.__globals__, {"available": lambda _: True, "confirm_ai_install": Mock(return_value=True)}), \
