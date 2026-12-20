@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Correcciones de la auditoría (B2, B3).** `JSON.parse` protegido en `SystemInfoService` y
+  `WorkspaceService` (conservan el estado anterior ante una línea dañada) y
+  `ConfigurationWriterService` solo pasa variables de entorno definidas.
+
 - **ScriptProcess: muerte por señal y parada al destruir (auditoría M3).** La muerte por señal de un script se notifica siempre como `exited(-1)`, en vez del número de señal, que se confundía con un código de salida normal. Al destruirse su dueño, ahora se envía antes SIGTERM al hijo (antes solo recibía el SIGKILL del destructor). El script no tiene entrada estándar; `startDetached` no cambia.
 
 - **Iconos SVG con lista blanca.** Los SVG se leen como XML y solo admiten

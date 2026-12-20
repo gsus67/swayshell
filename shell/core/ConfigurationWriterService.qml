@@ -48,7 +48,9 @@ Scope {
             return;
         messageKey = "";
         const environment = ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "SWAYSOCK"]
-            .map(name => "--setenv=" + name + "=" + (Quickshell.env(name) || ""));
+            .map(name => [name, Quickshell.env(name)])
+            .filter(pair => pair[1])
+            .map(pair => "--setenv=" + pair[0] + "=" + pair[1]);
         process.command = ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet", "--collect",
             "--expand-environment=no", "-p", "NoNewPrivileges=yes", "-p", "UMask=0077",
             "-p", "RuntimeMaxSec=90s", ...environment, "--",
