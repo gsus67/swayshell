@@ -6,12 +6,15 @@ import os
 from pathlib import Path
 import runpy
 import shutil
+import signal
 import socket
 import stat
 import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -2405,3 +2408,72 @@ class PackageMenuTests(unittest.TestCase):
                             else:
                                 run.assert_not_called()
                             run.reset_mock()
+
+
+class PackageReaderTerminationTests(unittest.TestCase):
+    """Cerrar la ventana de paquetes manda SIGTERM al lector: su consulta lenta no puede quedar huérfana."""
+
+    DRIVER = (
+        "import runpy, sys\n"
+        "helper = runpy.run_path(sys.argv[1])\n"
+        "functions = helper['main'].__globals__\n"
+        "functions['FLATPAK'] = sys.argv[2]\n"
+        "functions['flathub_scope'] = lambda scopes=(): '--user'\n"
+        "sys.exit(helper['main'](['flatpak-apps']))\n"
+    )
+
+    @staticmethod
+    def wait_for(condition, seconds):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if condition():
+                return True
+            time.sleep(0.05)
+        return condition()
+
+    def test_sigterm_stops_the_slow_catalog_query_instead_of_orphaning_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pid_file = root / "pid"
+            fake = root / "flatpak"
+            fake.write_text(f'#!/bin/sh\necho $$ > "{pid_file}.tmp"\nmv "{pid_file}.tmp" "{pid_file}"\nexec sleep 60\n')
+            fake.chmod(0o700)
+            driver = root / "driver.py"
+            driver.write_text(self.DRIVER)
+            reader = subprocess.Popen(  # noqa: S603 - fixed interpreter, driver and fake flatpak created by this test
+                [sys.executable, str(driver), str(HELPER), str(fake)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            child = None
+            try:
+                self.assertTrue(self.wait_for(pid_file.exists, 10), "la consulta lenta no llegó a arrancar")
+                child = int(pid_file.read_text())
+                reader.send_signal(signal.SIGTERM)
+                try:
+                    code = reader.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    self.fail("el lector no terminó tras SIGTERM")
+
+                def child_gone():
+                    try:
+                        os.kill(child, 0)
+                    except ProcessLookupError:
+                        return True
+                    return False
+
+                self.assertTrue(self.wait_for(child_gone, 5), "la consulta lenta sobrevivió huérfana al lector")
+                self.assertEqual(code, 128 + signal.SIGTERM)
+            finally:
+                if reader.poll() is None:
+                    reader.kill()
+                    reader.wait()
+                if child is not None:
+                    try:
+                        os.kill(child, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+    def test_main_restores_the_previous_sigterm_handler(self):
+        helper = runpy.run_path(str(HELPER))
+        previous = signal.getsignal(signal.SIGTERM)
+        helper["main"](["is-arch"])
+        self.assertEqual(signal.getsignal(signal.SIGTERM), previous)
