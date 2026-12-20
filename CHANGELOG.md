@@ -17,7 +17,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   el navegador reescribe (segmentos `.`/`..` o `%2e` en la ruta, IPv4 no canónica,
   IPv6 con IPv4 incrustada o corchetes sin una IPv6 válida, que antes podían cortar la
   creación con una excepción) y las que abrirían una ventana indistinguible de la de
-  otro acceso.
+  otro acceso o la de cualquier otra aplicación de escritorio que ya declare esa clase o
+  cuyo archivo `.desktop` se llame igual.
 
 - **Pantalla: restaurar el modo sin confirmar al cerrar el panel (auditoría
   M4).** El panel recuerda el último modo confirmado de cada pantalla hasta que

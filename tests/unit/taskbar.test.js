@@ -83,7 +83,7 @@ assert.equal(model.focusTarget({window: {id: 3}}).id, 3);
 assert.equal(model.focusTarget({application: editor, window: null, windows: []}), null);
 // Web shortcuts: the entry really written by maintenance.py must claim the window Chromium opens.
 const written = require('node:child_process').execFileSync('python3', ['-B', '-c', `
-import runpy, sys, tempfile
+import os, runpy, sys, tempfile
 from pathlib import Path
 from unittest.mock import patch
 root = Path(sys.argv[1])
@@ -91,6 +91,8 @@ sys.path[:0] = [str(root / "lib"), str(root / "shell/modules/startmenu")]
 helper = runpy.run_path(str(root / "shell/modules/startmenu/maintenance.py"))
 with tempfile.TemporaryDirectory() as directory, patch.dict(helper["web_app_mutation"].__globals__, {
         "web_app_directory": lambda: Path(directory), "available": lambda path: path == "/usr/bin/chromium"}):
+    # The window class check reads the application catalog: never the one of this computer.
+    os.environ.update(XDG_DATA_HOME=directory + "/data", XDG_DATA_DIRS=directory + "/system")
     url = "https://web.whatsapp.com"
     assert helper["web_app_mutation"](["create", "--", "WhatsApp", url, "/usr/bin/chromium"]) == 0
     app_id = helper["web_app_id"](url)
@@ -109,7 +111,7 @@ const separate = clean(model.items([{id: 19, appId: 'chromium-browser'}, webWind
 assert.deepEqual(separate.map(item => item.application?.id), [browser.id, webApp.id]);
 // The longest URL keeps its icon through discovery, and no second shortcut may claim the same window.
 const [status, discovered] = JSON.parse(require('node:child_process').execFileSync('python3', ['-B', '-c', `
-import io, json, runpy, sys, tempfile
+import io, json, os, runpy, sys, tempfile
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
@@ -120,6 +122,8 @@ apps = runpy.run_path(str(root / "shell/modules/startmenu/apps.py"))
 with tempfile.TemporaryDirectory() as directory, patch.dict(helper["web_app_mutation"].__globals__, {
         "web_app_directory": lambda: Path(directory) / "applications",
         "available": lambda path: path == "/usr/bin/chromium"}):
+    environment = {"HOME": directory, "XDG_DATA_HOME": directory, "XDG_DATA_DIRS": directory + "/none"}
+    os.environ.update(environment)
     url = "https://example.org/".ljust(2048, "a")
     create = helper["web_app_mutation"]
     assert create(["create", "--", "Long", url, "/usr/bin/chromium"]) == 0
@@ -129,7 +133,6 @@ with tempfile.TemporaryDirectory() as directory, patch.dict(helper["web_app_muta
     for entry in (Path(directory) / "applications").glob("*.desktop"):
         entry.write_text(entry.read_text(encoding="utf-8").replace("Exec=/usr/bin/chromium", "Exec=/usr/bin/true"),
                          encoding="utf-8")
-    environment = {"HOME": directory, "XDG_DATA_HOME": directory, "XDG_DATA_DIRS": directory + "/none"}
     print(json.dumps([status, apps["discover"](environment)]))
 `, path.join(__dirname, '../..')], {encoding: 'utf8', timeout: 10000}));
 assert.equal(status, 1);

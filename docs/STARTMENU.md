@@ -585,7 +585,9 @@ antes de ejecutarlo.
   clase: para que la tengan, elimínalos y vuelve a crearlos.
   El nombre sale del servidor y la ruta, así que no se crea un segundo acceso que
   solo cambie el puerto, la consulta, el fragmento o las mayúsculas respecto a
-  otro. Como el navegador reescribe algunas direcciones antes de nombrar la
+  otro. Al crear se consulta además el catálogo de aplicaciones de escritorio, y
+  tampoco se crea si otra aplicación, ajena a swayshell, ya declara esa clase.
+  Como el navegador reescribe algunas direcciones antes de nombrar la
   ventana, al crear también se rechazan como URL no válida: segmentos `.` o `..`
   y `%2e` en la ruta; direcciones IPv4 que no estén escritas como cuatro números
   decimales sin ceros a la izquierda (`127.1`, `0x7f.0.0.1`, `2130706433`,

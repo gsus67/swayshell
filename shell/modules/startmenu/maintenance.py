@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from apps import discover as desktop_applications
 from default_apps import RECOMMENDED, set_recommended, xdg_environment
 import disks
 import exe_handler
@@ -1803,14 +1804,22 @@ def web_app_exists(url):
 
 def web_app_class_taken(directory_fd, app_id, window_class):
     # The taskbar ignores case and gives no icon when two entries claim the same window.
-    return any((fields := web_app_fields(directory_fd, other)) is not None
-               and fields.get("StartupWMClass", "").lower() == window_class.lower()
-               for other in os.listdir(directory_fd) if other != app_id)
+    wanted = window_class.lower()
+    # Our own shortcuts count even when discovery drops them, as when their browser is missing.
+    if directory_fd is not None and any((fields := web_app_fields(directory_fd, other)) is not None
+                                        and fields.get("StartupWMClass", "").lower() == wanted
+                                        for other in os.listdir(directory_fd) if other != app_id):
+        return True
+    # The catalog the taskbar reads also holds applications swayshell did not write.
+    # It tries the file name without its extension before the declared class.
+    return any(app["id"] != app_id
+               and wanted in (app["id"].removesuffix(".desktop").lower(), app.get("startupClass", "").lower())
+               for app in desktop_applications(os.environ))
 
 
 def web_app_window_taken(url, browser):
     with open_app_directory(web_app_directory()) as fd:
-        return fd is not None and web_app_class_taken(fd, web_app_id(url), web_app_window_class(url, browser))
+        return web_app_class_taken(fd, web_app_id(url), web_app_window_class(url, browser))
 
 
 def web_app_args(operation, *values):

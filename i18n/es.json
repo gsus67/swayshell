@@ -822,7 +822,7 @@
   "startmenu.web_app_name_invalid": "El nombre del acceso no es válido. Usa hasta 80 caracteres e incluye una letra o un número.",
   "startmenu.web_app_url_invalid": "La URL HTTPS no es válida. Escribe una dirección válida que empiece por https://.",
   "startmenu.web_app_exists": "Ya existe un acceso para esa URL.",
-  "startmenu.web_app_window_taken": "Otro acceso abre una ventana que la barra no puede distinguir de esta. Las URL necesitan distinto servidor o ruta; no basta con cambiar el puerto, la consulta, el fragmento o las mayúsculas. Elimina el otro acceso o usa otra URL.",
+  "startmenu.web_app_window_taken": "Otro acceso o aplicación abre una ventana que la barra no puede distinguir de esta. Las URL necesitan distinto servidor o ruta; no basta con cambiar el puerto, la consulta, el fragmento o las mayúsculas. Elimina el otro acceso o aplicación, o usa otra URL.",
   "startmenu.web_app_directory_invalid": "No se pudo usar el directorio de aplicaciones. Debe apuntar a un directorio de tu propiedad donde solo el propietario pueda escribir.",
   "startmenu.user_scope": "Usuario",
   "startmenu.system_scope": "Sistema",
