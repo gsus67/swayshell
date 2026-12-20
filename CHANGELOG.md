@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Preferencias de aplicaciones del menú (auditoría B7).** Se ignoran `XDG_CONFIG_HOME` y `XDG_STATE_HOME` relativos, las escrituras de `applications.json` se serializan con un bloqueo (`.applications.lock`, 0600) para que dos procesos no pierdan entradas, y fijar una aplicación cuando ya hay 48 se rechaza con error en vez de descartarla en silencio (desfijar sigue funcionando; el menú ya muestra el aviso de preferencias).
+
 - **Aplicaciones web con icono propio en la barra.** Cada acceso nuevo declara en
   `StartupWMClass` el nombre que Chromium, Chrome o Brave dan a su ventana en Wayland
   y se abre en el perfil `Default` del navegador, para que ese nombre no cambie. Los

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "shell/modules/startmenu"
@@ -32,7 +33,9 @@ class PreferenceTests(unittest.TestCase):
             state = Path(directory) / "swayshell/startmenu"
             self.assertEqual(state.stat().st_mode & 0o777, 0o700)
             self.assertEqual((state / "applications.json").stat().st_mode & 0o777, 0o600)
-            self.assertEqual([path.name for path in state.iterdir()], ["applications.json"])
+            self.assertEqual(sorted(path.name for path in state.iterdir()),
+                             [".applications.lock", "applications.json"])
+            self.assertEqual((state / ".applications.lock").stat().st_mode & 0o777, 0o600)
 
     def test_more_options_is_remembered(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -60,6 +63,58 @@ class PreferenceTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 update("toggle", "editor.desktop", env)
             self.assertEqual(json.loads(target.read_text())["pinned"], ["secret.desktop"])
+
+    def test_relative_xdg_directories_are_ignored(self):
+        update = PREFERENCES["update"]
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as elsewhere:
+            legacy = Path(home) / ".local/state/swayshell/startmenu"
+            legacy.mkdir(parents=True)
+            (legacy / "applications.json").write_text('{"pinned": ["old.desktop"]}')
+            env = {"XDG_CONFIG_HOME": "relative/config", "XDG_STATE_HOME": "relative/state"}
+            previous = Path.cwd()
+            os.chdir(elsewhere)
+            try:
+                with mock.patch.dict(os.environ, {"HOME": home}):
+                    self.assertEqual(update("toggle", "new.desktop", env)["pinned"],
+                                     ["old.desktop", "new.desktop"])
+            finally:
+                os.chdir(previous)
+            saved = Path(home) / ".config/swayshell/startmenu/applications.json"
+            self.assertEqual(json.loads(saved.read_text())["pinned"], ["old.desktop", "new.desktop"])
+            self.assertEqual(list(Path(elsewhere).iterdir()), [])
+
+    def test_pinning_beyond_the_limit_is_refused_and_unpinning_still_works(self):
+        update = PREFERENCES["update"]
+        limit = PREFERENCES["LIMIT"]
+        with tempfile.TemporaryDirectory() as directory:
+            env = {"XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            ids = [f"app{number}.desktop" for number in range(limit)]
+            for value in ids:
+                update("toggle", value, env)
+            saved = Path(directory) / "swayshell/startmenu/applications.json"
+            before = saved.read_bytes()
+            with self.assertRaises(ValueError):
+                update("toggle", "extra.desktop", env)
+            self.assertEqual(saved.read_bytes(), before)
+            self.assertEqual(update("list", environment=env)["pinned"], ids)
+            result = subprocess.run([sys.executable, str(MODULE / "preferences.py"), "toggle", "extra.desktop"],
+                                    env={**os.environ, **env}, capture_output=True, check=False)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(saved.read_bytes(), before)
+            self.assertEqual(update("toggle", ids[10], env)["pinned"], [*ids[:10], *ids[11:]])
+            self.assertEqual(update("toggle", "extra.desktop", env)["pinned"][-1], "extra.desktop")
+
+    def test_concurrent_writers_do_not_lose_entries(self):
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from preferences import update\n"
+                "for number in range(20): update('toggle', f'{sys.argv[2]}{number}.desktop')\n")
+        with tempfile.TemporaryDirectory() as directory:
+            env = {**os.environ, "XDG_CONFIG_HOME": directory}
+            writers = [subprocess.Popen([sys.executable, "-c", code, str(MODULE), prefix], env=env)
+                       for prefix in ("a", "b")]
+            self.assertEqual([writer.wait(timeout=60) for writer in writers], [0, 0])
+            pinned = PREFERENCES["update"]("list", environment={"XDG_CONFIG_HOME": directory})["pinned"]
+            self.assertEqual(sorted(pinned), sorted(f"{prefix}{number}.desktop"
+                                                    for prefix in "ab" for number in range(20)))
 
     @unittest.skipUnless(QS, "Quickshell requerido")
     def test_live_layout_keyboard_shared_actions_and_theme_change(self):
