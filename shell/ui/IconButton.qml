@@ -13,6 +13,10 @@ Rectangle {
     property int labelFontSize: compact ? Theme.barFontSize : Theme.bodyFontSize
     property color contentColor: compact ? Theme.barForeground : Theme.text
     property bool highlighted: false
+    // A choice among several (a duration, a filter): `checked` is what a screen reader announces,
+    // while `highlighted` is only how it looks. A plain button is not checkable and says nothing.
+    property bool checkable: false
+    property bool checked: false
     property bool urgent: false
     property bool interactive: true
     // A label or indicator that is never a control (it has no action at all).
@@ -64,6 +68,8 @@ Rectangle {
     activeFocusOnTab: !staticDisplay
     Accessible.role: staticDisplay ? Accessible.StaticText : Accessible.Button
     Accessible.name: Theme.plainText(description || label, 128)
+    Accessible.checkable: checkable && !staticDisplay
+    Accessible.checked: checkable && checked
     Accessible.description: interactive || staticDisplay ? "" : I18n.t("ui.control_unavailable")
     Accessible.onPressAction: if (interactive) clicked()
 

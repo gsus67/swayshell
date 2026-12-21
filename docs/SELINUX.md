@@ -6,7 +6,8 @@
 `shell/core/selinux_cli.py` lo expone en JSON con dos subcomandos de lectura, `summary` y
 `booleans`, y con las acciones de escritura de un booleano descritas en «Cambiar un
 booleano (backend)»; cualquier otro argumento se rechaza. La interfaz (véase «Interfaz»)
-solo usa `summary` y el módulo no puede cambiar el modo: no existe ninguna función ni argv
+usa `summary` en la página Resumen y `booleans`, `preview-boolean` y `set-boolean` en la
+de Booleanos. El módulo no puede cambiar el modo: no existe ninguna función ni argv
 que lo modifique, y SELinux nunca se desactiva desde swayshell.
 
 ### Qué ejecuta
@@ -57,7 +58,8 @@ falla) devuelven una clave `selinux.*` presente en `i18n/es.json` y `i18n/en.jso
 
 ### Cambiar un booleano (backend)
 
-Solo backend y línea de órdenes; todavía no hay botones. Es la única escritura del módulo
+La interfaz es la página Booleanos (véase «Interfaz»); también se puede usar desde la línea
+de órdenes. Es la única escritura del módulo
 y nunca desactiva SELinux ni toca el modo (no existe `setenforce`). La interfaz no se
 eleva: el proceso corre siempre como usuario normal y solo el comando `setsebool` pasa por
 `pkexec` (Polkit pide la autorización).
@@ -150,8 +152,8 @@ por trampas que fallan si se usan.
 ## Interfaz (ventana de Seguridad)
 
 `shell/core/SecurityWindow.qml` es la ventana de Seguridad: una barra lateral con
-**SELinux › Resumen** y **Cortafuegos** (la vista del cortafuegos de siempre,
-`FirewallView.qml`, sin cambios de comportamiento). Sustituye a la antigua ventana
+**SELinux › Resumen**, **SELinux › Booleanos** y **Cortafuegos** (la vista del
+cortafuegos de siempre, `FirewallView.qml`, sin cambios de comportamiento). Sustituye a la antigua ventana
 solo del cortafuegos y mantiene su propiedad `firewall`, la señal `closed()` y
 `openOn(pantalla)`; el segundo argumento elige la página: `openOn(pantalla, "selinux")`
 o `"firewall"` (la predeterminada, también sin segundo argumento). La ventana posee la
@@ -180,10 +182,12 @@ prueba por separado.
   visibilidad).
 - Teclado: Tab recorre la barra lateral y la página; las flechas arriba y abajo cambian
   de sección y se detienen en los extremos, Intro o Espacio la eligen y Esc cierra (o
-  cancela la confirmación abierta, solo en la página del cortafuegos). Un clic fuera la
-  cierra. Si `openOn` o `selectPage` cambian la página con la ventana abierta, el foco
-  pasa a la entrada de la página mostrada, y al salir de la página del cortafuegos se
-  cancela su confirmación pendiente.
+  cancela la confirmación abierta, solo en las páginas del cortafuegos y de booleanos).
+  Un clic fuera la cierra. Si `openOn` o `selectPage` cambian la página con la ventana
+  abierta, el foco pasa a la entrada de la página mostrada, y al salir de la página del
+  cortafuegos o de la de booleanos se cancela su confirmación pendiente. Mientras se
+  aplica un cambio de booleano o su terminal pide la clave, la página de booleanos tampoco
+  cede la selección (como la del cortafuegos).
 - `shell/core/SelinuxService.qml` ejecuta `python3 core/selinux_cli.py summary` solo
   cuando se abre o se cambia a la página de SELinux (o con «Volver a leer»); nunca al
   arrancar la sesión ni al abrir otra página (regla 2). Una respuesta que no tenga
@@ -192,10 +196,12 @@ prueba por separado.
   leer el estado de SELinux»; si el puente no responde en 15 s, como tiempo agotado.
   Una respuesta de error solo puede traer una clave de la lista blanca
   `selinux.read_failed`, `selinux.timeout`, `selinux.output_too_large`,
-  `selinux.root_unsupported`, `selinux.action_invalid` y `selinux.unavailable`; cualquier
-  otra (desconocida, de un texto que no es un error, o que no es una cadena) se muestra
-  como `selinux.read_failed`. La misma lista la aplica el puente (`error_key()` en
-  `lib/swayshell/selinux.py`, usada por `selinux_cli.py`) antes de imprimir el JSON.
+  `selinux.root_unsupported`, `selinux.action_invalid`, `selinux.unavailable`,
+  `selinux.boolean_invalid`, `selinux.boolean_unknown`, `selinux.privilege_unavailable`,
+  `selinux.apply_failed` y `selinux.boolean_unchanged` (las 11 del `ERROR_KEYS` del
+  backend; una prueba compara ambas listas); cualquier otra (desconocida, de un texto que
+  no es un error, o que no es una cadena) se muestra como `selinux.read_failed`. La
+  misma lista la aplica el puente (`error_key()` en `lib/swayshell/selinux.py`, usada por `selinux_cli.py`) antes de imprimir el JSON.
   Tras un tiempo agotado el servicio mata el proceso auxiliar, descarta cualquier
   respuesta tardía y no admite otra lectura hasta que el proceso termina; si el
   intérprete no puede arrancar, la lectura acaba como `selinux.read_failed`.
@@ -213,8 +219,55 @@ prueba por separado.
   las etiquetas que nunca son un control (reloj de la barra, aviso del módulo) usan
   `staticDisplay` y siguen siendo texto sin foco.
 
-La interfaz de esta etapa es solo de lectura: no hay `setenforce`, `pkexec` ni botones de
-escritura (el backend de booleanos aún no tiene interfaz).
+### Booleanos (`SelinuxBooleansView.qml`)
+
+Se llega desde el botón «Ver booleanos» del Resumen o desde la barra lateral (SELinux ›
+Booleanos). La lista (`booleans`) se lee solo al abrir la página o con «Volver a leer»;
+nunca al arrancar la sesión (regla 2). Muestra el campo de búsqueda, los filtros por
+grupo (web, contenedores, virtualización, SSH, archivos, red y otros, deducidos solo del
+nombre técnico; solo salen los grupos con algún booleano) y una fila con interruptor por
+booleano, con el nombre técnico como etiqueta. La lista se corta a 50 filas y «Mostrar
+más» añade otras 50, para que una política con miles de booleanos no construya miles de
+filas.
+
+- Pulsar un interruptor **nunca** ejecuta `setsebool`: abre la tarjeta de confirmación
+  con la orden exacta (la que devuelve `preview-boolean`, lista para copiar) y el
+  selector «Hasta reiniciar» / «Permanente». Cambiar la duración pide otra vista previa y
+  descarta la anterior. «Confirmar» solo se habilita cuando la vista previa en pantalla es
+  exactamente el cambio pendiente (`previewMatches`: mismo nombre, valor y duración, y una
+  orden que cumple la forma `pkexec setsebool [-P] nombre valor`); el servicio también lo
+  comprueba antes de lanzar `set-boolean`.
+- **Cancelar** (botón, Esc, otra página, un cambio ajeno o una lista que deja de ser válida)
+  vacía el cambio pendiente y el interruptor vuelve al valor real que informa SELinux.
+- La interfaz no se eleva: solo `set-boolean` (el puente) lanza `pkexec setsebool`, y
+  Polkit pide la autorización. Mientras un cambio se aplica, ningún otro interruptor
+  funciona y la ventana no cede la página. Tras aplicar, bien o mal, la lista se lee de
+  nuevo: lo que se muestra es lo que tiene el sistema.
+- El resultado usa las claves `selinux.*` del puente: éxito (`selinux.boolean_applied`,
+  con «Revertir {nombre} a {valor}», que arma el cambio contrario con la misma duración) o
+  el error propio (por ejemplo `selinux.boolean_unchanged`, `selinux.privilege_unavailable`
+  o `selinux.timeout`, que avisa de que el cambio pudo aplicarse). Solo tras
+  `selinux.apply_failed` (el puente no distingue una autorización denegada de una orden que
+  falla) aparece «Reintentar en una terminal»; no aparece con los demás errores. Ese botón
+  no lanza nada: vuelve a armar la confirmación con una vista previa nueva
+  (`preview-boolean`) que muestra la orden exacta y una nota de que se abrirá una terminal;
+  solo «Confirmar» ejecuta el mismo cambio con `--terminal`, y únicamente si la vista
+  previa coincide con el cambio.
+- No se infiere si un valor es persistente: la lista solo sabe el valor en ejecución, y una
+  nota lo dice. No hay filtro «Modificados» ni `semanage` en esta etapa, y no hay un
+  catálogo de descripciones (la etiqueta es el nombre técnico).
+- Teclado y accesibilidad: cada interruptor es una fila enfocable con el nombre del
+  booleano; la confirmación recibe el foco al abrirse y Esc la cancela antes de cerrar la
+  ventana. El marco de la ventana no pasa de 760 px (ni del 85 % de la altura) y el
+  contenido se desplaza dentro; al mover el foco con Tab, la fila enfocada se desplaza a la
+  vista. Al abrir la confirmación la página sube al principio para mostrar la tarjeta, y
+  al cancelar o aplicar vuelve a la posición anterior (no si se cancela al cambiar de
+  página) y el foco regresa al interruptor de origen. Los botones de duración y de
+  filtro informan su estado marcado a los lectores de pantalla
+  (`Accessible.checked`). Los textos están en `i18n/es.json` y `i18n/en.json` con las
+  mismas claves.
+
+La interfaz no tiene `setenforce` ni ninguna forma de desactivar SELinux.
 
 Pruebas: `tests/unit/test_security_window.py` ejecuta quickshell sin pantalla (falla si
 no está instalado): vista con los tres modos, sin herramientas, con error y con salidas
@@ -222,7 +275,19 @@ inválidas o claves fuera de la lista; indicador de lectura sobre un estado ya m
 tiempo agotado real con un auxiliar lento, fallo de arranque y doble `refresh()`; la
 ventana (solo refresca el servicio de su página, bloqueo mientras el cortafuegos trabaja,
 `open security` tras visitar el cortafuegos); y el contenido a 640, 819, 820 y 1280 px, las
-flechas, Esc, el foco y la confirmación al salir del cortafuegos. El `PanelWindow` no
+flechas, Esc, el foco y la confirmación al salir del cortafuegos. La página de booleanos
+tiene su propia prueba de ejecución con el servicio real y un auxiliar que nunca
+responde: el interruptor vuelve al valor real al cancelar (botón o señal de la tarjeta),
+`applyBoolean` rechaza una vista previa que no es la del cambio (otra duración, otro nombre,
+una orden con `;`), se aplica exactamente lo previsto, el resultado y «Revertir», el
+reintento en terminal (solo tras `selinux.apply_failed`, con vista previa y
+confirmación), el estado marcado de los
+botones, la altura máxima del marco, el desplazamiento con Tab y el foco al cancelar o
+aplicar, las
+claves de error (la desconocida pasa a `selinux.read_failed`), la búsqueda, los filtros, el
+corte a 50 filas y que una lista que se pierde cancela la confirmación. Otra prueba
+comprueba que `errorKeys` cubre todas las claves de `ERROR_KEYS` del backend y que ninguna
+falta en `i18n`. El `PanelWindow` no
 arranca sin Wayland: la prueba cambia solo el componente de la superficie por un `Item` e
 instancia `SecurityWindowBody` aparte. Para el IPC también `tests/unit/test_startmenu.py`
 y `tests/unit/test_selinux.py` (lista blanca de claves del puente).

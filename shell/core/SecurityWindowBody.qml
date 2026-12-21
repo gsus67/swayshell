@@ -17,6 +17,8 @@ FocusScope {
 
     readonly property int compactBelow: 820
     readonly property int maxFrameWidth: 920
+    // A long page (the booleans list) scrolls inside the frame instead of making it as tall as the screen.
+    readonly property real maxFrameHeight: Math.min(760, height * 0.85)
     readonly property int sidebarWidth: 196
     readonly property bool compact: width < compactBelow
 
@@ -25,6 +27,7 @@ FocusScope {
     readonly property Item sidebarItem: sidebar
     readonly property Item tabsItem: tabsFlow
     readonly property Item selinuxPage: selinuxView
+    readonly property Item booleansPage: booleansView
     readonly property Item firewallPage: firewallView
     readonly property Item scrollerItem: scroller
 
@@ -38,6 +41,43 @@ FocusScope {
     function currentEntry(): var {
         const entry = (compact ? tabs : navigation).itemAt(pageIndex());
         return entry ? entry.target : null;
+    }
+
+    // Where the page was scrolled when a booleans confirmation opened (it scrolls to the top to show
+    // the card); -1 when no confirmation holds a position.
+    property real scrollBeforeConfirmation: -1
+
+    function maxScroll(): real {
+        return Math.max(0, scroller.contentHeight - scroller.height);
+    }
+
+    // Scrolls the page just enough to show `item` (a control inside the page that has the focus).
+    function revealItem(item: Item): void {
+        let inPage = false;
+        for (let ancestor = item; ancestor; ancestor = ancestor.parent) {
+            if (ancestor === scroller.contentItem) {
+                inPage = true;
+                break;
+            }
+        }
+        if (!inPage || !item.visible)
+            return;
+        const top = item.mapToItem(scroller.contentItem, 0, 0).y;
+        const bottom = top + item.height;
+        if (top < scroller.contentY || item.height >= scroller.height) {
+            // An item that fits in the first screen of the page brings the page back to its start
+            // (the title, the search and the filters stay in view above it).
+            const inFirstScreen = bottom + Theme.spacing <= scroller.height;
+            scroller.contentY = inFirstScreen ? 0 : Math.min(maxScroll(), Math.max(0, top - Theme.spacing));
+        } else if (bottom > scroller.contentY + scroller.height)
+            scroller.contentY = Math.min(maxScroll(), bottom - scroller.height + Theme.spacing);
+    }
+
+    // The keyboard moves the focus through rows that may lie outside the scrolled area.
+    function revealFocused(): void {
+        const item = rootItem.Window.activeFocusItem;
+        if (item)
+            revealItem(item);
     }
 
     function focusCurrentPage(): void {
@@ -58,10 +98,12 @@ FocusScope {
         focusCurrentPage();
     }
 
-    // Esc cancels the confirmation open on the Firewall page; otherwise it closes the window.
+    // Esc cancels the confirmation open on the Firewall or booleans page; otherwise it closes the window.
     function handleEscape(): void {
         if (controller.page === "firewall" && firewallView.confirming)
             firewallView.cancelConfirmation();
+        else if (controller.page === "booleans" && booleansView.confirming)
+            booleansView.cancelConfirmation();
         else
             controller.close();
     }
@@ -80,11 +122,21 @@ FocusScope {
             rootItem.focusCurrentPage();
         }
 
-        // A confirmation of the Firewall page must not survive out of sight: it could run a
-        // command on a state that has changed since it was armed.
+        // A confirmation of the Firewall or booleans page must not survive out of sight: it could
+        // run a command on a state that has changed since it was armed.
         function onPageChanged(): void {
             if (rootItem.controller.page !== "firewall")
                 firewallView.cancelConfirmation();
+            if (rootItem.controller.page !== "booleans")
+                booleansView.cancelConfirmation();
+        }
+    }
+
+    Connections {
+        target: rootItem.Window.window
+
+        function onActiveFocusItemChanged(): void {
+            rootItem.revealFocused();
         }
     }
 
@@ -92,6 +144,8 @@ FocusScope {
         anchors.fill: parent
         onClicked: {
             if (rootItem.controller.firewall && rootItem.controller.firewall.terminalRunning)
+                return;
+            if (rootItem.controller.selinux && rootItem.controller.selinux.terminalRunning)
                 return;
             rootItem.controller.close();
         }
@@ -102,7 +156,7 @@ FocusScope {
         objectName: "securityFrame"
         anchors.centerIn: parent
         width: Math.min(rootItem.maxFrameWidth, parent.width - 4 * Theme.spacing)
-        height: Math.min(parent.height - 4 * Theme.spacing,
+        height: Math.min(rootItem.maxFrameHeight, parent.height - 4 * Theme.spacing,
                          (rootItem.compact ? tabsFlow.height + pageHost.height + 3 * Theme.spacing
                                            : Math.max(pageHost.height, sidebarColumn.implicitHeight)
                                              + 2 * Theme.spacing))
@@ -162,8 +216,11 @@ FocusScope {
                         width: sidebarColumn.width
                         spacing: Theme.spacing / 2
 
+                        // The heading of a group shows once, over its first entry.
                         Text {
                             objectName: "securityGroup_" + entry.modelData.id
+                            visible: entry.index === 0
+                                || rootItem.controller.pages[entry.index - 1].groupKey !== entry.modelData.groupKey
                             width: parent.width
                             topPadding: Theme.spacing / 2
                             text: I18n.t(entry.modelData.groupKey)
@@ -328,7 +385,12 @@ FocusScope {
             Item {
                 id: pageHost
                 width: scroller.width - scrollBar.gutterWidth
-                height: rootItem.controller.page === "selinux" ? selinuxView.implicitHeight : firewallView.implicitHeight
+                height: rootItem.controller.page === "selinux" ? selinuxView.implicitHeight
+                    : rootItem.controller.page === "booleans" ? booleansView.implicitHeight
+                    : firewallView.implicitHeight
+
+                // The card grows when its preview arrives: its buttons must stay in view.
+                onHeightChanged: if (booleansView.confirming) rootItem.revealFocused()
 
                 SelinuxSummaryView {
                     id: selinuxView
@@ -336,6 +398,30 @@ FocusScope {
                     width: parent.width
                     visible: rootItem.controller.page === "selinux"
                     selinux: rootItem.controller.selinux
+                    onBooleansRequested: rootItem.chooseEntry("booleans")
+                }
+
+                SelinuxBooleansView {
+                    id: booleansView
+                    objectName: "securityBooleansView"
+                    width: parent.width
+                    visible: rootItem.controller.page === "booleans"
+                    selinux: rootItem.controller.selinux
+                    // The card opens at the top; whatever ends it, the page goes back to where it was
+                    // (once the view has laid the page out without the card).
+                    onConfirmingChanged: {
+                        if (confirming) {
+                            rootItem.scrollBeforeConfirmation = scroller.contentY;
+                            scroller.contentY = 0;
+                        }
+                    }
+                    onConfirmationClosed: {
+                        // A card cancelled by a page change must not drag the old position onto the
+                        // page that opens: only the booleans page gets its scroll back.
+                        if (rootItem.scrollBeforeConfirmation >= 0 && rootItem.controller.page === "booleans")
+                            scroller.contentY = Math.min(rootItem.scrollBeforeConfirmation, rootItem.maxScroll());
+                        rootItem.scrollBeforeConfirmation = -1;
+                    }
                 }
 
                 FirewallView {

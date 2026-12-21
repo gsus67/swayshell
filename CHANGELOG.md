@@ -9,6 +9,31 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **SELinux: interfaz de booleanos (PR 4b, refs #198).** Nueva página «SELinux ›
+  Booleanos» en la ventana de Seguridad (`SelinuxBooleansView.qml`, se llega también
+  desde «Ver booleanos» del Resumen): búsqueda, filtros por grupo deducidos del nombre y
+  una fila con interruptor por booleano (lista cortada a 50 filas con «Mostrar más»). Un
+  interruptor nunca cambia nada por sí mismo: abre la confirmación con la orden exacta de
+  `preview-boolean` y el selector «Hasta reiniciar» / «Permanente»; cancelar devuelve el
+  interruptor al valor real. Solo al confirmar, y solo si la vista previa es exactamente
+  ese cambio, `SelinuxService` lanza `set-boolean` (el único `pkexec setsebool`, con
+  Polkit); la interfaz nunca se eleva. Tras aplicar se lee la lista de nuevo y se
+  ofrece «Revertir {nombre} a {valor}» y, tras un cambio que falló (`selinux.apply_failed`;
+  el puente no distingue una autorización denegada de una orden que falla), «Reintentar en
+  una terminal»: ese botón no lanza nada, vuelve a abrir la confirmación con una vista
+  previa nueva de la orden exacta y solo su «Confirmar» abre la terminal. La ventana limita
+  el marco a 760 px (o el 85 % de la altura) y el contenido se desplaza dentro; con el
+  teclado, el foco visible se desplaza a la vista. Al abrir la confirmación la página
+  sube para mostrar la tarjeta y al cerrarla vuelve a la posición anterior (salvo si se
+  cancela al cambiar de página); el foco vuelve al interruptor de origen. Los botones
+  de duración y de filtro informan `Accessible.checked` (`IconButton` tiene
+  `checkable`/`checked`). Claves nuevas `selinux.*` y `security.nav_selinux_booleans`.
+  La lista se lee solo al abrir la página (sin sondeos al arrancar). `errorKeys` del
+  servicio cubre ahora las 11 claves `selinux.*` del backend (antes 6; una prueba las
+  compara con `ERROR_KEYS`). Textos es/en con las mismas claves y pruebas de ejecución
+  (interruptor al cancelar, vista previa que no coincide, resultado, búsqueda y corte).
+  Límites: no hay filtro «Modificados» ni `semanage` y las etiquetas son los nombres
+  técnicos.
 - **SELinux: backend de booleanos (PR 4a, refs #196).** `lib/swayshell/selinux.py`
   añade `validate_boolean()`, `build_set_boolean()` y `preview_command()` (funciones
   puras, sin entrada ni salida): el nombre debe estar literalmente en la lista de
