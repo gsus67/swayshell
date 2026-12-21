@@ -14,7 +14,7 @@ Item {
     readonly property string iconState: snapshot.connected === true ? "active"
         : snapshot.active === true ? "connecting"
         : snapshot.active === false ? "inactive" : "unknown"
-    // The WireGuard icon only appears while a WireGuard tunnel is up or raised, never from a startup probe.
+    // The project's own WireGuard icon only appears while a WireGuard tunnel is up or raised, never from a startup probe.
     readonly property bool wireguardActive: snapshot.tunnels?.some(tunnel => tunnel.active && tunnel.kind === "wireguard") ?? false
     readonly property bool pending: snapshot.tunnels?.some(tunnel => tunnel.active && !tunnel.connected) ?? false
     property int checks: 0
