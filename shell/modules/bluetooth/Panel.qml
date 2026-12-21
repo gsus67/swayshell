@@ -10,8 +10,17 @@ Item {
     required property var screen
     required property var services
     readonly property var monitor: services.bluetooth
-    onMonitorChanged: if (monitor) monitor.refreshDevices()
-    Component.onCompleted: if (monitor) monitor.refreshDevices()
+    // Nothing reads the status before a panel opens: while this one is open it keeps the service reading.
+    property var followed: null
+    function follow(): void {
+        if (followed === monitor) return;
+        if (followed) followed.unwatch();
+        followed = monitor;
+        if (followed) followed.watch();
+    }
+    onMonitorChanged: { follow(); if (monitor) monitor.refreshDevices(); }
+    Component.onCompleted: { follow(); if (monitor) monitor.refreshDevices(); }
+    Component.onDestruction: if (followed) followed.unwatch()
     implicitWidth: 360
     implicitHeight: Math.min(520, contents.implicitHeight + 2 * Theme.spacing)
     Flickable {

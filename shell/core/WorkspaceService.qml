@@ -66,7 +66,9 @@ Scope {
 
         executable: "/usr/bin/swaymsg"
         outputLimit: 4194304
-        onCheckedChanged: if (exists) refresh.start()
+        // swaymsg ships with Sway: it is declared, so the first tree is read without any probe.
+        declared: true
+        Component.onCompleted: refresh.start()
         onFinished: (code, data) => {
             if (code !== 0)
                 return;

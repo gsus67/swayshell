@@ -144,6 +144,19 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
             self.assertEqual(len(runs), 2)
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_gamma_check_waits_for_the_night_light_checks_and_never_runs_without_tools(self):
+        with self.run_panel(QML_GAMMA_WAITS_FOR_CHECKS, "GAMMA_WAITS_PASSED") as root:
+            runs = (root / "modules/quicksettings/gamma-runs").read_text().splitlines()
+            self.assertEqual(len(runs), 1)
+
+    def test_gamma_check_source_waits_for_both_night_light_checks(self):
+        controls = (MODULE / "QuickSettings.qml").read_text(encoding="utf-8")
+        self.assertRegex(controls, r"nightlight\?\.checked !== true \|\| nightlight\?\.available !== true")
+        self.assertRegex(controls, r"function onCheckedChanged\(\): void \{\s*controls\.checkGamma\(\);")
+        service = (ROOT / "shell/core/NightlightService.qml").read_text(encoding="utf-8")
+        self.assertRegex(service, r"readonly property bool checked: wlsunset\.checked && gammastep\.checked")
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_eleven_and_crystal_tiles_and_bar_status(self):
         for style in ("eleven", "crystalshell"):
             for minimal in (True, False):
@@ -220,6 +233,7 @@ ShellRoot {
     property var calls: []
     property int opens: 0
     property int phase: -1
+    property int stage: 0
     property double since: 0
     property double dragCheckedAt: 0
     property var probeInstance: null
@@ -265,7 +279,11 @@ ShellRoot {
     QtObject {
         id: nightlight
         property bool available: root.hardware
+        property bool checked: true
         property bool active: false
+        // The real service looks for its tools in check(), which the controls call as a panel opens.
+        property int checks: 0
+        function check() { checks++; }
         function toggle() { active = !active; root.record("nightlight"); }
     }
     QtObject {
@@ -417,12 +435,28 @@ ShellRoot {
             widget.togglePanel();
             require(opens === 0 && !panel.item, "sin controles no se abre el panel");
             phase++;
-        } else if (phase === 0 && settings?.brightness?.available && settings.widgets === 2) {
+        } else if (phase === 0 && stage === 0 && settings?.brightness && settings.widgets === 2) {
             require(settings === second.item.widget.quickSettings, "servicios compartidos entre widgets");
             require(audio.portRefreshes === 0, "los puertos no se leen al arrancar");
+            // Nothing is looked for or read before a panel opens: brightness and the Night Light tools wait.
+            require(!settings.brightness.available && !settings.brightness.busy && !settings.hasControls
+                && nightlight.checks === 0, "nada se busca ni se lee al arrancar");
+            // Brightness is the only control here, so the bar button stays hidden until it has been read;
+            // the panel opens without the button (IPC or shortcut) and reads it.
+            panel.open();
+            require(opens === 0 && panel.item && nightlight.checks === 1, "abrir el panel busca la luz nocturna");
+            stage++;
+        } else if (phase === 0 && stage === 1 && settings.brightness.available) {
+            require(find(panel.item, "brightness").visible, "debe mostrar brillo válido");
+            panel.active = false;
+            stage++;
+        } else if (phase === 0 && stage === 2) {
+            // Once brightness was read the controls exist: the button appears and opens the panel through the host.
+            require(settings.hasControls && primary.item.wanted && !panel.item, "con brillo el icono aparece");
             widget.togglePanel();
             require(opens === 1 && panel.item, "apertura por ModuleHost");
-            require(audio.portRefreshes === 1, "abrir el panel lee los puertos una vez");
+            require(audio.portRefreshes === 2, "cada apertura lee los puertos una vez");
+            require(nightlight.checks === 2, "cada apertura busca la luz nocturna una vez");
             require(!find(panel.item, "outputOther") && !find(panel.item, "inputOther"), "puertos ficticios");
             for (const name of ["wifi", "bluetooth", "nightlight", "volume", "inputVolume", "battery"])
                 require(!find(panel.item, name).visible, "control ausente visible: " + name);
@@ -511,7 +545,8 @@ ShellRoot {
             require(settings.brightness.dragging, "pulsar pausa el sondeo");
             panel.active = false;
             phase++;
-        } else if (phase === 8 && !settings.brightness.dragging && settings.brightness.busy) {
+        } else if (phase === 8 && !settings.brightness.dragging && !settings.brightness.busy) {
+            // Closing released the press, and the read that may have been under way has ended.
             require(nightlight.active && settings.running, "cerrar mantiene la luz nocturna");
             require(JSON.stringify(calls) === JSON.stringify(["wifi:true", "bluetooth", "nightlight",
                 "output", "volume:0.64", "input", "input_volume:0.5", "stream_volume:1.5", "mute:firefox",
@@ -522,8 +557,12 @@ ShellRoot {
             nightlight.active = false;
             since = Date.now();
             phase++;
+        } else if (phase === 9 && Date.now() - since <= 500) {
+            // The brightness reader polls only while a panel is open: the closed panel starts no read.
+            require(!settings.brightness.busy, "con el panel cerrado no se lee el brillo");
         } else if (phase === 9 && Date.now() - since > 500) {
             // The panel is closed and the widgets stay alive: no timer or startup path asks again.
+            require(!settings.brightness.busy, "con el panel cerrado no se lee el brillo");
             require(runs() === 1, "esperar con el panel cerrado no comprueba el gamma: " + runs());
             // Opening without the bar button (IPC or shortcut) never goes through togglePanel.
             panel.open();
@@ -532,7 +571,8 @@ ShellRoot {
         } else if (phase === 10 && Date.now() - since > 1200) {
             require(opens === 1, "la apertura sin botón no pasa por el widget");
             require(runs() === 2, "abrir sin botón comprueba el gamma una vez: " + runs());
-            require(audio.portRefreshes === 2, "cada apertura lee los puertos una vez: " + audio.portRefreshes);
+            require(audio.portRefreshes === 3, "cada apertura lee los puertos una vez: " + audio.portRefreshes);
+            require(nightlight.checks === 3, "cada apertura busca la luz nocturna una vez: " + nightlight.checks);
             panel.active = false;
             since = Date.now();
             phase++;
@@ -617,7 +657,9 @@ ShellRoot {
     QtObject {
         id: readyNightlight
         property bool available: true
+        property bool checked: true
         property bool active: false
+        function check() {}
         function toggle() {}
     }
 
@@ -748,6 +790,60 @@ ShellRoot {
 '''
 
 
+# The Night Light tool is optimistic (`available` is true until a check proves it missing), so the gamma
+# check must wait for `checked`: it never runs before both tools were looked for, and never when neither exists.
+_GAMMA_HEAD = QML_GAMMA_LIFECYCLE[:QML_GAMMA_LIFECYCLE.index("    function verify() {")]
+_GAMMA_TAIL = QML_GAMMA_LIFECYCLE[QML_GAMMA_LIFECYCLE.index("    // Number of gamma checks so far"):]
+QML_GAMMA_WAITS_FOR_CHECKS = _GAMMA_HEAD.replace(
+    "        id: nightlight\n        property bool available: root.hardware\n        property bool checked: true\n",
+    "        id: nightlight\n        property bool available: root.hardware\n        property bool checked: root.looked\n",
+).replace("    property bool wifiHardware: false\n",
+          "    property bool wifiHardware: false\n    property bool looked: false\n") + r'''    function verify() {
+        const settings = primary.item?.widget?.quickSettings;
+        if (phase === -1 && settings?.running && settings.widgets === 1) {
+            // The tool counts as available before anything looked for it: opening the panel must not run the check.
+            hardware = true;
+            panel.open();
+            require(panel.item && settings.gammaPending && !settings.gammaRequested,
+                "abrir con la herramienta aún sin comprobar deja el gamma pendiente");
+            since = Date.now();
+            phase++;
+        } else if (phase === 0 && Date.now() - since > 700) {
+            // gammaRequested is what instantiates GammaProbe, so while it is false nothing ran (the run
+            // log does not exist yet and is not read).
+            require(settings.gammaPending && !settings.gammaRequested,
+                "sin comprobar la herramienta no se lanza gamma_probe.py");
+            looked = true;
+            since = Date.now();
+            phase++;
+        } else if (phase === 1 && Date.now() - since > 1200) {
+            require(runs() === 1 && !settings.gammaPending, "al terminar la comprobación se lanza una vez: " + runs());
+            // Neither tool exists: the check is done, available is false and the probe never runs.
+            panel.active = false;
+            hardware = false;
+            looked = false;
+            panel.open();
+            // gammaRequested stays true after the first check (the probe is loaded for good), so the
+            // reopening is pending and, below, the run count proves nothing ran.
+            require(panel.item && settings.gammaPending, "reapertura pendiente");
+            looked = true;
+            since = Date.now();
+            phase++;
+        } else if (phase === 2 && Date.now() - since > 1200) {
+            require(runs() === 1 && settings.gammaPending, "sin ninguna herramienta no se lanza nunca: " + runs());
+            console.log("GAMMA_WAITS_PASSED");
+            panel.active = false;
+            primary.active = false;
+            phase++;
+            since = Date.now();
+        } else if (phase === 3 && Date.now() - since > 300) {
+            Qt.exit(0);
+        }
+    }
+
+''' + _GAMMA_TAIL
+
+
 QML_ELEVEN = r'''
 pragma ComponentBehavior: Bound
 import QtQuick
@@ -831,7 +927,9 @@ ShellRoot {
     QtObject {
         id: nightlight
         property bool available: root.hasNightlight
+        property bool checked: true
         property bool active: false
+        function check() {}
         function toggle() { active = !active; root.record("nightlight"); }
     }
     QtObject {
@@ -1510,7 +1608,8 @@ ShellRoot {
         const settings = bar.item?.quickSettings;
         if (!settings?.brightness || settings.widgets !== 1)
             return false;
-        if (!minimal && (!settings.brightness.available || !settings.nightlightReady || settings.probingGamma))
+        // Brightness is read only once the panel opens (below), so it is not waited for here.
+        if (!minimal && (!settings.nightlightReady || settings.probingGamma))
             return false;
         panel.setSource(PANEL_URL, {settings: {}, screen: null, services: panelServices(false)});
         return true;
@@ -1537,6 +1636,9 @@ ShellRoot {
             Theme.themeName = style;
             phase++;
         } else if (phase === 2) {
+            // Opening the panel looks for the tool and reads it: wait until that first read has ended.
+            if (bar.item.quickSettings.brightness.busy)
+                return false;
             require(!bar.item.quickSettings.brightness.available, "brillo sin brightnessctl");
             require(find(panel.item, "elevenTiles").visible, "rejilla oculta");
             require(!find(panel.item, "bluetooth").visible, "interruptor clásico con mosaicos");
@@ -1584,6 +1686,9 @@ ShellRoot {
             Theme.themeName = style;
             phase++;
         } else if (phase === 2) {
+            // Opening the panel read the brightness: its card appears once that read has ended.
+            if (!bar.item.quickSettings.brightness.available)
+                return false;
             const grid = find(panel.item, "elevenTiles");
             require(grid.visible && shownTiles().length === 5, "mosaicos: " + shownTiles());
             // The switch lives in the notification centre of the clock panel, so the service being there

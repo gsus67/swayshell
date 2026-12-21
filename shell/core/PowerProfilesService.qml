@@ -190,6 +190,7 @@ Item {
         active: service.wanted
         sourceComponent: LocalRunner {
             executable: "/usr/bin/powerprofilesctl"
+            Component.onCompleted: check()
             onCheckedChanged: if (checked && exists) service.refresh(true)
             onFinished: (code, data) => service.finished(code, data)
         }
@@ -201,6 +202,7 @@ Item {
         active: service.commandMissing
         sourceComponent: LocalRunner {
             executable: "/usr/bin/busctl"
+            Component.onCompleted: check()
             onCheckedChanged: if (checked && exists) service.refresh(true)
             onFinished: (code, data) => service.finished(code, data)
         }

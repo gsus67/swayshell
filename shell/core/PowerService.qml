@@ -28,7 +28,9 @@ Item {
         if (action === "hibernate" && (hibernateProbe.busy || !hibernateProbe.allowed)) return false;
         return runnerFor(Model.powerCommand(action))?.exists === true;
     }
+    // Called when a panel or menu that lists the actions opens: nothing is checked or read before.
     function refreshHibernate(): void {
+        systemctl.check(); busctl.check();
         hibernateProbe.run(Model.logindArgs(["CanHibernate"]));
     }
     function cancel(): void {
@@ -87,7 +89,6 @@ Item {
         id: hibernateProbe
         executable: busctl.executable
         property bool allowed: false
-        onCheckedChanged: if (checked && exists) service.refreshHibernate()
         onFinished: (code, data) => { allowed = code === 0 && data.trim() === 's "yes"'; }
     }
 }

@@ -26,7 +26,8 @@ Item {
     }
     readonly property bool available: entries.length > 0
     readonly property int percent: available ? entries[0].percent : 0
-    readonly property bool writable: !batteryMode && writerLoader.item !== null && writerLoader.item.exists
+    // The brightness tool is not looked for before the first write: that run() probes it then.
+    readonly property bool writable: !batteryMode && writerLoader.item !== null && !writerLoader.item.missing
     readonly property bool writing: writerLoader.item?.busy ?? false
 
     function adjust(direction): void {
@@ -59,7 +60,10 @@ Item {
         sourceComponent: LocalRunner {
             executable: "/usr/bin/brightnessctl"
             onFinished: (code, data) => {
-                if (code !== 0) {
+                if (code !== 0 && missing) {
+                    // The first write looked for the tool and found none: say so, with no permission wait.
+                    service.messageKey = "brightness.missing";
+                } else if (code !== 0) {
                     service.messageKey = "brightness.permission";
                     service.nextWrite = Date.now() + service.writeRetry;
                     service.writeRetry = Math.min(300000, service.writeRetry * 2);

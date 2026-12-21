@@ -69,8 +69,10 @@ Item {
         keysFile.reload();
         if (reader.checked)
             readConfig();
-        else
+        else {
             waitingForReader = true;
+            reader.check();
+        }
     }
 
     function readConfig(): void {

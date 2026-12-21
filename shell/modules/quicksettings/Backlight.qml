@@ -5,6 +5,9 @@ import "../../core/HardwareModel.js" as Model
 Item {
     id: backlight
 
+    // True only while a controls panel is open. Nothing runs before: neither the brightness tool is looked
+    // for nor read at startup (this item exists from the start); the first refresh() probes it through run().
+    property bool watching: false
     property var reading: null
     property bool dragging: false
     property bool writing: false
@@ -19,6 +22,9 @@ Item {
         if (!dragging)
             runner.run(options.concat(["info"]));
     }
+
+    // Each opening of the panel reads once at once; the timer below repeats it while the panel stays open.
+    onWatchingChanged: if (watching) refresh()
 
     function change(percent: real): void {
         if (!available || writing || !Number.isFinite(percent))
@@ -48,7 +54,6 @@ Item {
     LocalRunner {
         id: runner
         executable: "/usr/bin/brightnessctl"
-        onCheckedChanged: if (checked && exists) backlight.refresh()
         onFinished: (code, data) => {
             const next = code === 0 ? backlight.parse(data) : null;
             if (backlight.writing) {
@@ -70,7 +75,7 @@ Item {
     Timer {
         interval: 10000
         repeat: true
-        running: runner.exists && !backlight.dragging
+        running: backlight.watching && !runner.missing && !backlight.dragging
         onTriggered: backlight.refresh()
     }
 }
