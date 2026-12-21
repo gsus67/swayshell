@@ -31,7 +31,7 @@ Scope {
         "selinux.root_unsupported", "selinux.action_invalid", "selinux.unavailable",
         "selinux.boolean_invalid", "selinux.boolean_unknown", "selinux.privilege_unavailable",
         "selinux.apply_failed", "selinux.boolean_unchanged", "selinux.path_invalid", "selinux.type_invalid",
-        "selinux.port_invalid", "selinux.context_failed", "selinux.relabel_failed", "selinux.port_failed",
+        "selinux.port_invalid", "selinux.context_failed", "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
         "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
         "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
         "selinux.preflight.read_failed"]
@@ -43,13 +43,36 @@ Scope {
         "relabel": ["selinux.relabel_applied"],
         "set-port": ["selinux.port_applied"],
         "remove-port": ["selinux.port_removed"],
-        "list-local-ports": [""]
+        "list-local-ports": [""],
+        "list-policy-ports": [""]
     })
     readonly property string loadedKey: "selinux.ports_loaded"
+    readonly property string policyLoadedKey: "selinux.policy_ports_loaded"
 
     // The local port rules, once the user asked for them (one Polkit confirmation): null before.
     property var localPorts: null
     readonly property bool portsLoaded: localPorts !== null
+    // The ports of the whole policy: the same explicit read, kept apart. It is only shown; a change
+    // never takes its rules from here.
+    property var policyPorts: null
+    readonly property bool policyPortsLoaded: policyPorts !== null
+
+    // The two reads that need no privilege, each only when the user asks. `fileRules` is null before
+    // the list was asked for; `labelResult` is the last check of a path. One read runs at a time.
+    property var fileRules: null
+    readonly property bool fileRulesLoaded: fileRules !== null
+    property string fileRulesMessageKey: ""
+    property var labelResult: null
+    property string labelMessageKey: ""
+    // The path the failure `labelMessageKey` is about: the page shows it only while that path is typed.
+    property string labelMessagePath: ""
+    property var readRequest: null
+    property bool readStarting: false
+    readonly property bool reading: readRequest !== null
+    readonly property bool readRunning: readProcess.running
+    readonly property var readCommand: readProcess.command
+    // `check-label` runs matchpathcon twice (10 s each): the read waits longer than a preview.
+    property int readTimeoutMs: 30000
 
     // The request whose exact commands are on screen, and the preview of it.
     property var previewRequest: null
@@ -99,13 +122,14 @@ Scope {
     readonly property var terminalCommand: terminal.command
     readonly property var terminalKeys: ["selinux.context_failed", "selinux.relabel_failed",
         "selinux.port_failed", "selinux.privilege_unavailable"]
-    readonly property bool canRetryInTerminal: lastRequest !== null && lastRequest.action !== "list-local-ports"
+    readonly property bool canRetryInTerminal: lastRequest !== null && !Contexts.isListing(lastRequest)
         && !applyOk && !applyPartial && !applying && !terminal.running && !terminalStarting
         && terminalKeys.includes(applyMessageKey)
 
     Component.onDestruction: {
         clearPreview();
         stopApply();
+        stopRead();
         if (terminal.running)
             terminal.running = false;
     }
@@ -131,7 +155,7 @@ Scope {
             return "selinux.relabel_failed";
         if (request.action === "set-port" || request.action === "remove-port")
             return "selinux.port_failed";
-        if (request.action === "list-local-ports")
+        if (Contexts.isListing(request))
             return "selinux.preflight.read_failed";
         return "selinux.context_failed";
     }
@@ -229,7 +253,7 @@ Scope {
                     }
                     // The read of the local rules has one command and nothing to undo: its answer is
                     // only `command`.
-                    const reading = previewRequest.action === "list-local-ports";
+                    const reading = Contexts.isListing(previewRequest);
                     const commands = reading ? [parsed.command] : parsed.commands;
                     if (Contexts.commandsMatch(commands, previewRequest)
                             && parsed.command === Contexts.joined(commands)
@@ -250,6 +274,104 @@ Scope {
     // What would run is exactly what is previewed on screen.
     function previewMatches(request: var): bool {
         return previewReady && Contexts.sameRequest(previewResult.request, request);
+    }
+
+    // ---- The reads that need no privilege ---------------------------------------------------------
+
+    // Runs `list-file-rules` or `check-label <path>` as the user, only when the page asks (a click, never
+    // at startup or on opening). The request is checked here first: a malformed one is never sent.
+    // False when nothing was started.
+    function requestRead(request: var): bool {
+        if (reading || readProcess.running)
+            return false;
+        if (!Contexts.validReadRequest(request)) {
+            if (request && request.action === "check-label") {
+                labelResult = null;
+                labelMessageKey = "selinux.path_invalid";
+                labelMessagePath = typeof request.path === "string" ? request.path.trim() : "";
+            } else if (request && request.action === "list-file-rules") {
+                fileRulesMessageKey = "selinux.read_failed";
+            }
+            return false;
+        }
+        if (request.action === "check-label") {
+            labelResult = null;
+            labelMessageKey = "";
+            labelMessagePath = "";
+        } else {
+            fileRulesMessageKey = "";
+        }
+        readRequest = request;
+        readStarting = true;
+        readDeadline.restart();
+        readProcess.command = [interpreter, "-B", helper, request.action, ...Contexts.readArguments(request)];
+        readProcess.running = true;
+        return true;
+    }
+
+    function requestFileRules(): bool {
+        return requestRead({action: "list-file-rules"});
+    }
+
+    function requestLabel(path: string): bool {
+        return requestRead({action: "check-label", path: path});
+    }
+
+    function stopRead(): void {
+        readDeadline.stop();
+        killProcess(readProcess);
+        readStarting = false;
+        readRequest = null;
+    }
+
+    function failRead(request: var, key: string): void {
+        if (request.action === "check-label") {
+            labelResult = null;
+            labelMessageKey = key;
+            labelMessagePath = request.path;
+        } else {
+            fileRulesMessageKey = key;
+        }
+    }
+
+    // The answer must be exactly the helper's JSON for the request that was started; anything else is
+    // a failed read, never shown as a result.
+    function completeRead(code: int, exitStatus: int, response: string): void {
+        readDeadline.stop();
+        readStarting = false;
+        const request = readRequest;
+        if (!request)
+            return;
+        readRequest = null;
+        const limit = request.action === "list-file-rules" ? Contexts.fileRulesResponseLimit : 8192;
+        if (code === 0 && exitStatus === 0 && typeof response === "string" && response.length <= limit) {
+            try {
+                const parsed = JSON.parse(response);
+                if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.ok === "boolean") {
+                    if (!parsed.ok) {
+                        failRead(request, errorKey(parsed.messageKey, "selinux.read_failed"));
+                        return;
+                    }
+                    if (request.action === "list-file-rules") {
+                        const rules = Contexts.validFileRules(parsed.rules);
+                        if (rules !== null && parsed.messageKey === "") {
+                            fileRules = rules;
+                            fileRulesMessageKey = "";
+                            return;
+                        }
+                    } else {
+                        const label = Contexts.validLabel(parsed, request.path);
+                        if (label !== null) {
+                            labelResult = label;
+                            labelMessageKey = "";
+                            labelMessagePath = "";
+                            return;
+                        }
+                    }
+                }
+            } catch (error) {}
+        }
+        failRead(request, "selinux.read_failed");
     }
 
     // ---- The action -----------------------------------------------------------------------------
@@ -305,7 +427,7 @@ Scope {
     // stays, the same request (and the relabel that follows it) can be asked for again, and the
     // preflight refuses what is already there. The cached rules of the ports are not trusted any more.
     function markUncertain(request: var): void {
-        if (!request || request.action === "list-local-ports" || !Contexts.validRequest(request))
+        if (!request || Contexts.isListing(request) || !Contexts.validRequest(request))
             return;
         applyPartial = true;
         applyRetry = request;
@@ -333,7 +455,10 @@ Scope {
             return;
         const request = lastRequest;
         let handled = false;
-        if (code === 0 && exitStatus === 0 && typeof response === "string" && response.length <= 262144) {
+        // The list of the ports of the whole policy is the one long answer (4096 rules at most): its
+        // limit is the longest answer the helper can give, not a round number.
+        const limit = request && request.action === "list-policy-ports" ? Contexts.policyPortsResponseLimit : 262144;
+        if (code === 0 && exitStatus === 0 && typeof response === "string" && response.length <= limit) {
             try {
                 handled = readApplied(JSON.parse(response), request);
             } catch (error) {
@@ -342,7 +467,7 @@ Scope {
         }
         if (handled)
             return;
-        if (request && request.action !== "list-local-ports") {
+        if (request && !Contexts.isListing(request)) {
             // The helper died, was cut short or answered something unreadable: the change may have
             // been made, so it is as uncertain as the interface's own time-out (the way back and the
             // retry stay, the cached rules of the ports go).
@@ -370,6 +495,15 @@ Scope {
                 localPorts = rules;
                 applyOk = true;
                 applyMessageKey = loadedKey;
+                return true;
+            }
+            if (request.action === "list-policy-ports") {
+                const policy = Contexts.validPolicyRules(parsed.rules);
+                if (policy === null)
+                    return false;
+                policyPorts = policy;
+                applyOk = true;
+                applyMessageKey = policyLoadedKey;
                 return true;
             }
             applyOk = true;
@@ -460,6 +594,18 @@ Scope {
     }
 
     Timer {
+        id: readDeadline
+        interval: service.readTimeoutMs
+        repeat: false
+        onTriggered: {
+            const request = service.readRequest;
+            service.stopRead();
+            if (request)
+                service.failRead(request, "selinux.timeout");
+        }
+    }
+
+    Timer {
         id: applyDeadline
         repeat: false
         onTriggered: {
@@ -488,6 +634,22 @@ Scope {
             }
         }
         onExited: (code, exitStatus) => service.completePreview(code, exitStatus, previewOutput.text)
+    }
+
+    Process {
+        id: readProcess
+        stdinEnabled: false
+        stdout: StdioCollector { id: readOutput }
+        onStarted: service.readStarting = false
+        onRunningChanged: {
+            if (!running && service.readStarting) {
+                const request = service.readRequest;
+                service.stopRead();
+                if (request)
+                    service.failRead(request, "selinux.read_failed");
+            }
+        }
+        onExited: (code, exitStatus) => service.completeRead(code, exitStatus, readOutput.text)
     }
 
     Process {
