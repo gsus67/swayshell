@@ -116,6 +116,10 @@ function bluetoothService() {
     ctx.reply = (code, data = '') => {ctx.code = code; ctx.data = data;
         vm.runInContext('(function() {' + handler + '})()', ctx);};
     ctx.calls = calls;
+    // The sampling Timer: `running` is the expression of the QML file and a tick calls refresh().
+    const running = source.match(/Timer \{[\s\S]*?running: (.*?)\n\s+repeat/)[1];
+    ctx.timerRunning = () => vm.runInContext('(' + running + ')', ctx);
+    ctx.tick = () => { if (ctx.timerRunning()) ctx.refresh(); };
     return ctx;
 }
 test('Bluetooth action failures preserve snapshot without poll backoff', () => {
@@ -144,6 +148,45 @@ test('Bluetooth polls only show and publishes only changed snapshots', () => {
     s.refresh(); s.reply(1);
     assert.equal(s.snapshot, null);
     assert.ok(s.nextAttempt > Date.now());
+});
+test('Bluetooth retries after a failed read once the wait has passed and shows the widget again', () => {
+    const s = bluetoothService();
+    assert.equal(s.available, true);
+    s.watching = true; s.tick(); s.reply(1);
+    s.watching = false;
+    assert.equal(s.available, false);
+    assert.equal(s.timerRunning(), true);
+    s.tick();
+    assert.deepEqual(s.calls, [['show']]);
+    s.nextAttempt = Date.now() - 1;
+    s.tick();
+    assert.deepEqual(s.calls, [['show'], ['show']]);
+    s.reply(0, f.show);
+    assert.equal(s.available, true);
+    assert.equal(s.retryDelay, 30000);
+    assert.equal(s.timerRunning(), false);
+    s.tick();
+    assert.equal(s.calls.length, 2);
+});
+test('Bluetooth backs off after repeated failed retries and never retries without the tool', () => {
+    const s = bluetoothService();
+    s.watching = true; s.tick(); s.reply(1);
+    s.watching = false;
+    s.nextAttempt = 0; s.tick(); s.reply(1);
+    assert.equal(s.retryDelay, 120000);
+    assert.equal(s.timerRunning(), true);
+    s.runner.missing = true;
+    assert.equal(s.timerRunning(), false);
+});
+test('Bluetooth runs nothing without a watcher or a previous failure', () => {
+    const s = bluetoothService();
+    assert.equal(s.timerRunning(), false);
+    s.tick(); s.tick();
+    assert.deepEqual(s.calls, []);
+    s.watch();
+    assert.equal(s.timerRunning(), true);
+    s.unwatch();
+    assert.equal(s.timerRunning(), false);
 });
 test('Bluetooth runner rejection clears stage for polls, actions and chained queries', () => {
     const s = bluetoothService();

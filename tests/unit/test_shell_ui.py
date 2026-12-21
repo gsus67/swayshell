@@ -121,7 +121,9 @@ class ShellSourceTests(unittest.TestCase):
         self.assertNotRegex(bluetooth, r"\bcheck\(\)")
         self.assertRegex(bluetooth, r"property bool watching:\s*false")
         self.assertRegex(bluetooth, r"readonly property bool available:\s*!runner\.missing && !failed")
-        self.assertRegex(bluetooth, r"running:\s*service\.watching \|\| service\.viewers > 0;[^\n]*triggeredOnStart:\s*true")
+        # El temporizador solo corre con un panel mirando o tras un fallo previo (reintento), nunca con la
+        # herramienta ausente ni de forma incondicional.
+        self.assertRegex(bluetooth, r"running:\s*service\.watching \|\| service\.viewers > 0 \|\| \(service\.failed && !runner\.missing\)\s*\n\s*repeat:\s*true;\s*triggeredOnStart:\s*true")
         self.assertRegex(controls, r"BluetoothService\s*\{[\s\S]{0,80}?watching:\s*controls\.openPanels\s*>\s*0")
         shell = source_of("shell/shell.qml")
         self.assertNotIn("watching", re.search(r"id: bluetoothLoader.*?\n    \}", shell, re.S).group(0))

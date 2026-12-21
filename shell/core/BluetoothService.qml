@@ -101,7 +101,10 @@ Item {
     }
     Timer {
         interval: Math.max(5, Model.interval(service.settings.interval)) * 1000
-        running: service.watching || service.viewers > 0; repeat: true; triggeredOnStart: true
+        // Also retried after a failed read, so a widget hidden by it (`available` false) comes back once the
+        // wait of failure()/nextAttempt has passed; never before a failure, and never when the tool is missing.
+        running: service.watching || service.viewers > 0 || (service.failed && !runner.missing)
+        repeat: true; triggeredOnStart: true
         onTriggered: service.refresh()
     }
 }

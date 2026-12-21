@@ -304,7 +304,9 @@ ShellRoot {
         service = (ROOT / "shell/core/BluetoothService.qml").read_text(encoding="utf-8")
         self.assertRegex(service, r"property bool watching: false")
         self.assertRegex(service, r"readonly property bool available: !runner\.missing && !failed")
-        self.assertRegex(service, r"running: service\.watching \|\| service\.viewers > 0")
+        self.assertRegex(
+            service,
+            r"running: service\.watching \|\| service\.viewers > 0 \|\| \(service\.failed && !runner\.missing\)")
         for panel in ("bluetooth", "quicksettings"):
             source = (ROOT / f"shell/modules/{panel}/Panel.qml").read_text(encoding="utf-8")
             self.assertRegex(source, r"followed\.watch\(\)", panel)

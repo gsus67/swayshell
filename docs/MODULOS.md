@@ -743,9 +743,12 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   habilitado y no se comprueba `bluetoothctl` ni se lee `show` hasta que se abre un
   panel (el suyo o el de controles) o se pide una acción. Con un panel abierto,
   cada intervalo consulta solo `show`; abrir el panel o completar una acción
-  refresca los dispositivos. Si falta `bluetoothctl` o no hay controlador, el
-  widget se oculta en cuanto una lectura lo comprueba. Los errores de sondeo
-  usan backoff de 30 a 300 segundos; los de acción muestran un mensaje y
+  refresca los dispositivos. Si falta `bluetoothctl`, el widget se oculta en
+  cuanto una lectura lo comprueba y no se reintenta. Si la lectura falla (por
+  ejemplo, sin controlador), el widget se oculta y se reintenta él solo, sin
+  necesidad de abrir el panel, con espera creciente de 30 a 300 segundos
+  (backoff); reaparece en cuanto una lectura funciona. Sin fallo previo ni
+  panel abierto no se ejecuta nada. Los errores de acción muestran un mensaje y
   conservan el último estado.
 - `nightlight` permite ajustar la temperatura de 2500 a 6500 K en su panel.
   El ajuste se aplica al soltar el deslizador o al moverlo con el teclado

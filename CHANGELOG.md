@@ -31,8 +31,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (ni `test -x` ni `bluetoothctl show`): su widget es visible mientras el usuario tenga el
   módulo habilitado (`available` optimista, como la luz nocturna) y su panel, o el de
   controles, pide la primera lectura y mantiene el sondeo mientras está abierto
-  (`watch()`/`unwatch()`); si falta `bluetoothctl` o la lectura falla, el widget se oculta y
-  no se puede encender ni conectar nada antes de la primera lectura. Las lecturas de Sway (áreas de
+  (`watch()`/`unwatch()`); si falta `bluetoothctl`, el widget se oculta y no se vuelve a
+  intentar; si una lectura falla, se oculta y se reintenta con espera creciente (30 a 300 s)
+  hasta que una lectura funciona y reaparece, sin ejecutar nada mientras no haya habido
+  un fallo ni un panel abierto. No se puede encender ni conectar nada antes de la
+  primera lectura. Las lecturas de Sway (áreas de
   trabajo y barra de tareas) usan un `LocalRunner` con `declared: true` para `swaymsg`, que
   forma parte de Sway: arrancan sin `test -x` previo. Pruebas en `tests/unit/test_shell_ui.py`,
   que fallan si queda un `check()`, un `Process` con `running: true` o un `Timer` de sondeo con
