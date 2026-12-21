@@ -9,6 +9,22 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **SELinux: backend de solo lectura (PR 2, refs #188).** Nuevo
+  `lib/swayshell/selinux.py` con `read_summary()` (modo `enforcing`,
+  `permissive` o `disabled`, política cargada, modo configurado y qué binarios
+  existen) y `read_booleans()` (`getsebool -a` como lista ordenada de nombre y
+  valor `on`/`off`, sin inferir persistencia), y el puente
+  `shell/core/selinux_cli.py` (`summary` y `booleans`, salida JSON). Solo usa
+  `sestatus`, `getenforce` y `getsebool`, buscados por ruta absoluta (nunca por
+  `PATH`), sin shell, con argv fijo, tiempo límite, entorno mínimo `LC_ALL=C` y
+  salida acotada (lo que la supera se rechaza, no se trunca). El análisis es
+  estricto: nombres que no cumplen `^[A-Za-z][A-Za-z0-9_]{0,127}$`, líneas
+  malformadas o con caracteres de control se descartan enteras; sin binarios el
+  estado es `unavailable` sin excepción; con UID 0 se rechaza. No ejecuta nada
+  al importar ni al arrancar, no escribe y no contiene ningún constructor de
+  cambio: nunca desactiva SELinux. Rutas nuevas en `APPROVED_PROGRAM_PATHS`,
+  cadenas `selinux.*` es/en en paridad y pruebas en `tests/unit/test_selinux.py`.
+  Documentado en `docs/SELINUX.md`. Aún sin interfaz.
 - **Cortafuegos: tarjetas de Seguridad y vista previa exacta (PR 1b, refs #150).**
   Nuevas `SecurityCard`, `CommandConfirmationCard` y `MissingPackageCard`
   (`shell/core`, solo tokens de `Theme`, sin privilegios). Antes de confirmar un

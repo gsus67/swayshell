@@ -1733,5 +1733,11 @@
   "security.dbus_fallback": "Equivalente con gdbus si Gio no está disponible",
   "security.dbus_fallback_missing": "No hay gdbus instalado: no existe equivalente con gdbus que mostrar.",
   "security.details_masked": "Los valores de las variables de sesión (--setenv) se ocultan con «…» a propósito, para no mostrar datos de tu sesión; al ejecutar se usan los valores reales.",
-  "security.copy_partial": "«Copiar» no incluye todos los pasos: la llamada D-Bus sin gdbus instalado no tiene comando que copiar y se ejecuta aparte."
+  "security.copy_partial": "«Copiar» no incluye todos los pasos: la llamada D-Bus sin gdbus instalado no tiene comando que copiar y se ejecuta aparte.",
+  "selinux.root_unsupported": "Abre esta interfaz como usuario normal.",
+  "selinux.unavailable": "Las herramientas de SELinux no están instaladas.",
+  "selinux.read_failed": "No se pudo leer el estado de SELinux.",
+  "selinux.timeout": "La lectura del estado de SELinux tardó demasiado.",
+  "selinux.output_too_large": "La respuesta de SELinux es demasiado grande y se descartó.",
+  "selinux.action_invalid": "Consulta de SELinux no válida."
 }
