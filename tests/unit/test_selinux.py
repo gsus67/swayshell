@@ -1,3 +1,4 @@
+import ast
 import contextlib
 import importlib.util
 import io
@@ -431,7 +432,7 @@ class RunArgvTests(unittest.TestCase):
 class BinaryDetectionTests(unittest.TestCase):
     def test_closed_list_of_absolute_official_paths(self):
         self.assertEqual(set(se.BINARY_PATHS), {"sestatus", "getenforce", "getsebool", "setsebool", "semanage",
-                                                "restorecon", "pkexec", "systemd_run"})
+                                                "restorecon", "matchpathcon", "pkexec", "systemd_run"})
         for name, paths in se.BINARY_PATHS.items():
             for path in paths:
                 with self.subTest(path=path):
@@ -442,18 +443,23 @@ class BinaryDetectionTests(unittest.TestCase):
         self.assertEqual(se.BINARY_PATHS["pkexec"], ("/usr/bin/pkexec",))
         self.assertEqual(se.BINARY_PATHS["semanage"], ("/usr/sbin/semanage", "/usr/bin/semanage"))
         self.assertEqual(se.BINARY_PATHS["restorecon"], ("/usr/sbin/restorecon", "/usr/bin/restorecon"))
+        self.assertEqual(se.BINARY_PATHS["matchpathcon"], ("/usr/sbin/matchpathcon", "/usr/bin/matchpathcon"))
+        # The label check reads as the user: it is not one of the programs of the read-only status.
+        self.assertNotIn("matchpathcon", se.READ_BINARIES)
 
     def test_first_existing_path_wins_and_absent_is_empty(self):
         present = {"/usr/bin/sestatus", "/usr/sbin/getenforce", "/usr/bin/getenforce", "/usr/bin/setsebool",
-                   "/usr/bin/semanage", "/usr/sbin/restorecon", "/usr/bin/pkexec", "/usr/bin/systemd-run"}
+                   "/usr/bin/semanage", "/usr/sbin/restorecon", "/usr/bin/matchpathcon", "/usr/bin/pkexec",
+                   "/usr/bin/systemd-run"}
         found = se.detect_binaries(exists=present.__contains__)
         self.assertEqual(found, {"sestatus": "/usr/bin/sestatus", "getenforce": "/usr/sbin/getenforce",
                                  "getsebool": "", "setsebool": "/usr/bin/setsebool",
                                  "semanage": "/usr/bin/semanage", "restorecon": "/usr/sbin/restorecon",
+                                 "matchpathcon": "/usr/bin/matchpathcon",
                                  "pkexec": "/usr/bin/pkexec", "systemd_run": "/usr/bin/systemd-run"})
         self.assertEqual(se.detect_binaries(exists=lambda path: False),
                          {"sestatus": "", "getenforce": "", "getsebool": "", "setsebool": "", "semanage": "",
-                          "restorecon": "", "pkexec": "", "systemd_run": ""})
+                          "restorecon": "", "matchpathcon": "", "pkexec": "", "systemd_run": ""})
 
     def test_detection_never_consults_the_path_variable(self):
         with patch.dict(os.environ, {"PATH": "/tmp/evil"}), patch("shutil.which", side_effect=AssertionError):
@@ -517,7 +523,7 @@ class ImportAndSurfaceTests(unittest.TestCase):
             if path.endswith("/selinux.py"):
                 self.assertEqual(paths, {f"/usr/{directory}/{name}" for directory in ("sbin", "bin")
                                          for name in ("sestatus", "getenforce", "getsebool", "setsebool",
-                                                      "semanage", "restorecon")}
+                                                      "semanage", "restorecon", "matchpathcon")}
                                  | {"/usr/bin/pkexec", "/usr/bin/systemd-run"})
             else:  # the preflight and the bridge take every program from the detected binaries
                 self.assertEqual(paths, set(), path)
@@ -571,7 +577,8 @@ class BridgeTests(unittest.TestCase):
                 "selinux.boolean_unknown", "selinux.privilege_unavailable", "selinux.apply_failed",
                 "selinux.boolean_unchanged", "selinux.path_invalid", "selinux.type_invalid",
                 "selinux.port_invalid", "selinux.context_failed", "selinux.relabel_failed",
-                "selinux.port_failed", "selinux.preflight.symlink", "selinux.preflight.path_missing",
+                "selinux.port_failed", "selinux.path_symlink", "selinux.preflight.symlink",
+                "selinux.preflight.path_missing",
                 "selinux.preflight.conflict", "selinux.preflight.nested_mount",
                 "selinux.preflight.rule_missing", "selinux.preflight.disabled",
                 "selinux.preflight.read_failed"}
@@ -2209,6 +2216,397 @@ class ContextBackendTests(unittest.TestCase):
         self.assertTrue(callable(preflight.check_relabel))
 
 
+MATCHPATHCON = "/usr/sbin/matchpathcon"
+LABEL_BINARIES = {**CONTEXT_BINARIES, "matchpathcon": MATCHPATHCON}
+LABEL_EXPECTED = "system_u:object_r:httpd_sys_content_t:s0"
+LABEL_ACTUAL = "unconfined_u:object_r:user_home_t:s0"
+LOCAL_FILE_RULES = [
+    {"pattern": "/srv/other(/.*)?", "fileType": "all", "context": "system_u:object_r:samba_share_t:s0"},
+    {"pattern": "/srv/dir(/.*)?", "fileType": "-d", "context": "system_u:object_r:etc_t:s0"}]
+LOCAL_FILE = POLICY_FILES + "file_contexts.local"
+
+
+# The interface of the file contexts (read once: the tests below forbid reading files).
+CONTEXTS_JS = (ROOT / "shell/core/SelinuxContexts.js").read_text(encoding="utf-8")
+CONTEXTS_QML = (ROOT / "shell/core/SelinuxContextsService.qml").read_text(encoding="utf-8")
+
+
+def contexts_js_number(name):
+    """The value of `const name = ...;` of SelinuxContexts.js: a number or a sum/product of other such constants."""
+    constants = dict(re.findall(r"^const (\w+) =\s*([^;]+);", CONTEXTS_JS, re.MULTILINE))
+
+    def value(node):
+        if isinstance(node, ast.Constant) and type(node.value) is int:
+            return node.value
+        if isinstance(node, ast.Name) and node.id in constants:
+            return contexts_js_number(node.id)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mult)):
+            left, right = value(node.left), value(node.right)
+            return left + right if isinstance(node.op, ast.Add) else left * right
+        raise AssertionError(f"not a plain number in SelinuxContexts.js: {name}")
+
+    return value(ast.parse(constants[name], mode="eval").body)
+
+
+class LabelRun:
+    """A run() for `matchpathcon`: it answers the two reads in order and records argv and options."""
+
+    def __init__(self, *answers):
+        self.answers, self.calls, self.options = list(answers), [], []
+
+    def __call__(self, argv, **options):
+        self.calls.append(list(argv))
+        self.options.append(options)
+        if argv[0] != MATCHPATHCON:
+            raise AssertionError(f"only matchpathcon may run: {argv}")
+        return self.answers.pop(0)
+
+
+def label_answers(verification, expected=LABEL_EXPECTED + "\n", code=None):
+    """The two answers of matchpathcon: with `-V` it exits 0 when it prints `verified.` and 1 otherwise."""
+    if isinstance(verification, str) and code is None:
+        code = 0 if verification.rstrip("\n").endswith(" verified.") else 1
+    return LabelRun(done(expected) if isinstance(expected, str) else expected,
+                    done(verification, returncode=code) if isinstance(verification, str) else verification)
+
+
+class ReadOnlyContextTests(unittest.TestCase):
+    """The reads that need no privilege: the local file rules and the label of a path."""
+
+    def setUp(self):
+        for patcher in forbidden_io():
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        # The default reader of the path walk (os.lstat) is a machine with no links; a test that needs
+        # links or missing parts injects its own reader, as the preflight tests do.
+        patcher = patch("os.lstat", lstat_reader())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def rules(self, files=None, **options):
+        return se.list_file_rules(binaries=CONTEXT_BINARIES, run=no_run, readers=readers(files=files), **USER,
+                                  **options)
+
+    def with_local_file(self, text):
+        return {**FILE_RULES, LOCAL_FILE: text}
+
+    def test_the_local_file_rules_are_read_as_the_user_without_running_anything(self):
+        result = self.rules()
+        self.assertEqual(result, {"ok": True, "messageKey": "", "rules": LOCAL_FILE_RULES})
+        self.assertEqual(json.loads(json.dumps(result)), result)
+        reader = file_reader()
+        se.list_file_rules(binaries=CONTEXT_BINARIES, run=no_run, readers={"read_text": reader}, **USER)
+        self.assertEqual(reader.seen, ["/etc/selinux/config", LOCAL_FILE])
+
+    def test_no_local_file_is_an_empty_list_not_an_error(self):
+        files = {key: value for key, value in FILE_RULES.items() if key != LOCAL_FILE}
+        self.assertEqual(self.rules(files), {"ok": True, "messageKey": "", "rules": []})
+        self.assertEqual(self.rules(self.with_local_file("# only comments\n\n"))["rules"], [])
+
+    def test_every_file_type_flag_and_the_none_context_are_listed(self):
+        flags = ("--", "-d", "-c", "-b", "-s", "-l", "-p")
+        text = "".join(f"/srv/t{number}\t{flag}\tsystem_u:object_r:etc_t:s0\n" for number, flag in enumerate(flags))
+        text += "/srv/none\t<<none>>\n"
+        result = self.rules(self.with_local_file(text))
+        self.assertEqual([rule["fileType"] for rule in result["rules"]], [*flags, "all"])
+        self.assertEqual(result["rules"][-1]["context"], "<<none>>")
+
+    def test_the_list_of_file_rules_is_bounded_and_never_cut(self):
+        line = "/srv/r{number}\tsystem_u:object_r:etc_t:s0\n"
+        text = "".join(line.format(number=number) for number in range(se.MAX_FILE_RULES))
+        self.assertEqual(len(self.rules(self.with_local_file(text))["rules"]), se.MAX_FILE_RULES)
+        too_many = text + line.format(number=se.MAX_FILE_RULES)
+        for body in (too_many, "/" + "a" * se.FILE_RULE_PATTERN_MAX + "\tsystem_u:object_r:etc_t:s0\n",
+                     "/srv/x\tsystem_u:object_r:" + "t" * se.CONTEXT_MAX_LENGTH + ":s0\n"):
+            with self.subTest(size=len(body)), self.assertRaises(se.SelinuxError) as raised:
+                self.rules(self.with_local_file(body))
+            self.assertEqual(str(raised.exception), "selinux.output_too_large")
+
+    def test_the_limit_of_a_pattern_counts_characters_like_the_interface_does(self):
+        context = "\tsystem_u:object_r:etc_t:s0\n"
+        astral = "\U0001F600"  # one character, two UTF-16 units: the interface counts it once as well
+        fits = "/" + astral * (se.FILE_RULE_PATTERN_MAX - 1)
+        self.assertEqual(self.rules(self.with_local_file(fits + context))["rules"][0]["pattern"], fits)
+        with self.assertRaises(se.SelinuxError) as raised:
+            self.rules(self.with_local_file("/" + astral * se.FILE_RULE_PATTERN_MAX + context))
+        self.assertEqual(str(raised.exception), "selinux.output_too_large")
+
+    def test_the_longest_valid_list_of_file_rules_fits_the_response_limit_of_the_interface(self):
+        # The helper prints its JSON with ensure_ascii: a character outside the BMP takes 12. The most
+        # the bounds allow is every rule with the longest pattern of such characters and the longest context.
+        astral = "\U0001F600"
+        pattern = "/" + astral * (se.FILE_RULE_PATTERN_MAX - 1)
+        context = "a:b:" + "c" * (se.CONTEXT_MAX_LENGTH - 4)
+        text = f"{pattern}\t--\t{context}\n" * se.MAX_FILE_RULES
+        result = self.rules(self.with_local_file(text))
+        self.assertEqual(len(result["rules"]), se.MAX_FILE_RULES)
+        answer = json.dumps(result)
+        self.assertIn("\\ud83d\\ude00", answer)
+        self.assertGreater(len(answer), 1048576)  # the limit the interface had
+        self.assertLessEqual(len(answer), contexts_js_number("fileRulesResponseLimit"))
+        # The value the interface test (test_security_window.py) refuses one character beyond.
+        self.assertEqual(contexts_js_number("fileRulesResponseLimit"), 4752384)
+        # The interface counts the same bounds as the helper.
+        self.assertEqual((contexts_js_number("maxFileRules"), contexts_js_number("maxPatternLength"),
+                          contexts_js_number("maxContextLength")),
+                         (se.MAX_FILE_RULES, se.FILE_RULE_PATTERN_MAX, se.CONTEXT_MAX_LENGTH))
+
+    def test_the_longest_valid_list_of_policy_ports_fits_the_response_limit_of_the_interface(self):
+        kind = "p" * 128  # the longest type the grammar allows (LOCAL_TYPE_RE)
+        self.assertIsNotNone(se.LOCAL_TYPE_RE.fullmatch(kind))
+        self.assertIsNone(se.LOCAL_TYPE_RE.fullmatch(kind + "p"))
+        lines = "".join(f"{kind} tcp {10000 + number}-65535\n" for number in range(se.MAX_POLICY_PORTS))
+        result = se.list_policy_ports(binaries=CONTEXT_BINARIES, run=ScriptedRun(writes=[done(lines)]), **USER)
+        self.assertEqual((result["ok"], len(result["rules"])), (True, se.MAX_POLICY_PORTS))
+        answer = json.dumps(result)
+        self.assertGreater(len(answer), 524288)  # the limit the interface had
+        self.assertLessEqual(len(answer), contexts_js_number("policyPortsResponseLimit"))
+        # The value the interface test (test_security_window.py) refuses one character beyond.
+        self.assertEqual(contexts_js_number("policyPortsResponseLimit"), 6816768)
+        self.assertEqual((contexts_js_number("maxPolicyPorts"), contexts_js_number("maxTypeLength")),
+                         (se.MAX_POLICY_PORTS, 128))
+
+    def test_the_interface_reads_its_response_limits_from_those_bounds(self):
+        self.assertIn("Contexts.fileRulesResponseLimit", CONTEXTS_QML)
+        self.assertIn("Contexts.policyPortsResponseLimit", CONTEXTS_QML)
+        for number in ("1048576", "524288"):
+            self.assertNotIn(number, CONTEXTS_QML)
+
+    def test_a_pattern_that_does_not_start_with_a_slash_is_refused_as_the_interface_does(self):
+        # `validFileRules` refuses it too: both sides take only absolute patterns.
+        for pattern in ("relative", "srv/web(/.*)?", ".*", "(/srv)?", "~/x"):
+            with self.subTest(pattern=pattern), self.assertRaises(se.SelinuxError) as raised:
+                self.rules(self.with_local_file(f"{pattern}\tsystem_u:object_r:etc_t:s0\n"))
+            self.assertEqual(str(raised.exception), "selinux.preflight.read_failed")
+
+    def test_a_rule_that_is_not_text_of_the_grammar_is_a_failed_read(self):
+        for body in ("/srv/a\x07b\tsystem_u:object_r:etc_t:s0\n", "/srv/x\tsystem_u;object_r\n",
+                     "/srv/x\tnot a context\n", "/srv/x\tplain\n", "relative\tsystem_u:object_r:etc_t:s0\n",
+                     "/srv/x\t-z\tsystem_u:object_r:etc_t:s0\n", "/srv/x\tsystem_u:object_r:\u00e9:s0\n"):
+            with self.subTest(body=body), self.assertRaises(se.SelinuxError) as raised:
+                self.rules(self.with_local_file(body))
+            self.assertEqual(str(raised.exception), "selinux.preflight.read_failed")
+
+    def test_listing_the_file_rules_is_refused_for_root_and_reads_no_other_file(self):
+        with self.assertRaises(se.SelinuxError) as raised:
+            se.list_file_rules(binaries=CONTEXT_BINARIES, run=no_run, readers=readers(), euid=lambda: 0)
+        self.assertEqual(str(raised.exception), "selinux.root_unsupported")
+
+    def test_the_label_is_asked_to_matchpathcon_twice_with_a_fixed_argv_and_bounds(self):
+        run = label_answers(f"{BASE} verified.\n")
+        result = se.check_label(BASE, binaries=LABEL_BINARIES, run=run, **USER)
+        self.assertEqual(run.calls, [[MATCHPATHCON, "-N", "-n", BASE], [MATCHPATHCON, "-N", "-V", BASE]])
+        self.assertEqual(run.options, [{"timeout": se.TIMEOUT_SECONDS, "limit": se.LABEL_OUTPUT_LIMIT}] * 2)
+        # The comparison ignores the SELinux user: a match never claims what the label on disk is.
+        self.assertEqual(result, {"ok": True, "messageKey": "", "path": BASE, "status": "match",
+                                  "current": "", "expected": LABEL_EXPECTED})
+        self.assertEqual(json.loads(json.dumps(result)), result)
+
+    def test_a_different_label_is_a_mismatch_with_both_contexts(self):
+        # The real program exits with 1 after a mismatch: it is an answer, not a failed read.
+        run = label_answers(f"{BASE} has context {LABEL_ACTUAL}, should be {LABEL_EXPECTED}\n")
+        self.assertEqual(run.answers[1].returncode, 1)
+        result = se.check_label(BASE, binaries=LABEL_BINARIES, run=run, **USER)
+        self.assertEqual((result["status"], result["current"], result["expected"]),
+                         ("mismatch", LABEL_ACTUAL, LABEL_EXPECTED))
+
+    def test_a_label_that_cannot_be_read_is_unknown_and_has_no_current_context(self):
+        run = label_answers(f"actual context unknown: No such file or directory, should be {LABEL_EXPECTED}\n")
+        self.assertEqual(run.answers[1].returncode, 1)
+        result = se.check_label(BASE, binaries=LABEL_BINARIES, run=run, **USER)
+        self.assertEqual((result["ok"], result["status"], result["current"], result["expected"]),
+                         (True, "unknown", "", LABEL_EXPECTED))
+
+    def test_a_path_that_does_not_exist_or_cannot_be_read_is_unknown_too(self):
+        # `PATH error: REASON` (exit 1) is the fourth thing the program says: ENOENT or EACCES.
+        for reason in ("No such file or directory", "Permission denied"):
+            run = label_answers(f"{BASE} error: {reason}\n")
+            self.assertEqual(run.answers[1].returncode, 1)
+            result = se.check_label(BASE, binaries=LABEL_BINARIES, run=run, **USER)
+            with self.subTest(reason=reason):
+                self.assertEqual((result["ok"], result["status"], result["current"], result["expected"]),
+                                 (True, "unknown", "", LABEL_EXPECTED))
+
+    def test_the_reason_of_an_error_is_printable_and_bounded(self):
+        for reason in ("", "x" * (se.LABEL_REASON_MAX + 1), "bad\x07reason", "tab\there"):
+            with self.subTest(reason=reason), self.assertRaises(se.SelinuxError) as raised:
+                se.check_label(BASE, binaries=LABEL_BINARIES,
+                               run=label_answers(f"{BASE} error: {reason}\n"), **USER)
+            self.assertEqual(str(raised.exception), "selinux.read_failed")
+        run = label_answers(f"{BASE} error: " + "x" * se.LABEL_REASON_MAX + "\n")
+        self.assertEqual(se.check_label(BASE, binaries=LABEL_BINARIES, run=run, **USER)["status"], "unknown")
+        other = "/srv/other error: Permission denied\n"  # the line must be about the path that was asked
+        with self.assertRaises(se.SelinuxError):
+            se.check_label(BASE, binaries=LABEL_BINARIES, run=label_answers(other), **USER)
+
+    def test_the_exit_code_must_be_the_one_of_the_line(self):
+        # `verified.` is only ever exit 0 and everything else only ever exit 1; anything else is refused.
+        mismatch = f"{BASE} has context {LABEL_ACTUAL}, should be {LABEL_EXPECTED}\n"
+        unknown = f"actual context unknown: Permission denied, should be {LABEL_EXPECTED}\n"
+        error = f"{BASE} error: No such file or directory\n"
+        for text, code in ((f"{BASE} verified.\n", 1), (mismatch, 0), (unknown, 0), (error, 0),
+                           (f"{BASE} verified.\n", 2), (mismatch, 2), (unknown, 255), (error, -9)):
+            with self.subTest(text=text, code=code), self.assertRaises(se.SelinuxError) as raised:
+                se.check_label(BASE, binaries=LABEL_BINARIES, run=label_answers(text, code=code), **USER)
+            self.assertEqual(str(raised.exception), "selinux.read_failed")
+
+    def test_the_expected_context_of_the_verification_is_the_one_that_was_asked(self):
+        other = "system_u:object_r:samba_share_t:s0"
+        for text in (f"{BASE} has context {LABEL_ACTUAL}, should be {other}\n",
+                     f"actual context unknown: Permission denied, should be {other}\n",
+                     # a mismatch whose label on disk is the expected one is not a mismatch
+                     f"{BASE} has context {LABEL_EXPECTED}, should be {LABEL_EXPECTED}\n"):
+            with self.subTest(text=text), self.assertRaises(se.SelinuxError) as raised:
+                se.check_label(BASE, binaries=LABEL_BINARIES, run=label_answers(text), **USER)
+            self.assertEqual(str(raised.exception), "selinux.read_failed")
+
+    def test_a_rule_that_removes_the_label_is_a_valid_expected_context(self):
+        run = label_answers(f"{BASE} verified.\n", expected="<<none>>\n")
+        result = se.check_label(BASE, binaries=LABEL_BINARIES, run=run, **USER)
+        self.assertEqual((result["status"], result["expected"]), ("match", "<<none>>"))
+
+    def test_a_link_in_any_part_of_the_path_is_refused_before_matchpathcon_runs(self):
+        # `matchpathcon -V` resolves the real path before it reads the label and the rule, while `-n` and
+        # the `should be` of `-V` look the path up as it is written: with /srv/www -> /data/www the
+        # answer would describe two different files. Nothing runs and no link is followed.
+        for path, links, walked in (
+                ("/srv/www/site/index.html", {"/srv/www"}, ["/srv", "/srv/www"]),
+                ("/srv/www/site", {"/srv/www/site"}, ["/srv", "/srv/www", "/srv/www/site"]),
+                ("/srv/www", {"/srv"}, ["/srv"]),
+                ("/home/user/docs", {"/home/user"}, ["/home", "/home/user"])):
+            run, lstat = LabelRun(), lstat_reader(links=links)
+            with self.subTest(path=path), self.assertRaises(se.SelinuxError) as raised:
+                se.check_label(path, binaries=LABEL_BINARIES, run=run, readers={"lstat": lstat}, **USER)
+            self.assertEqual(str(raised.exception), "selinux.path_symlink")
+            self.assertEqual((run.calls, lstat.seen), ([], walked))
+        self.assertIn("selinux.path_symlink", se.ERROR_KEYS)
+        self.assertEqual(se.error_key("selinux.path_symlink"), "selinux.path_symlink")
+
+    def test_every_part_of_a_path_without_links_is_read_without_following_any_before_the_labels(self):
+        path = "/srv/www/site/index.html"
+        run, lstat = label_answers(f"{path} verified.\n"), lstat_reader()
+        result = se.check_label(path, binaries=LABEL_BINARIES, run=run, readers={"lstat": lstat}, **USER)
+        self.assertEqual(lstat.seen, ["/srv", "/srv/www", "/srv/www/site", path])
+        self.assertEqual((result["status"], len(run.calls)), ("match", 2))
+
+    def test_a_part_that_does_not_exist_ends_the_walk_and_matchpathcon_still_answers_unknown(self):
+        run = label_answers(f"{BASE} error: No such file or directory\n")
+        lstat = lstat_reader(missing={BASE})
+        result = se.check_label(BASE, binaries=LABEL_BINARIES, run=run, readers={"lstat": lstat}, **USER)
+        self.assertEqual((result["status"], len(run.calls), lstat.seen), ("unknown", 2, ["/srv", BASE]))
+
+    def test_a_part_that_cannot_be_read_is_a_failed_read_and_nothing_runs(self):
+        for error in (PermissionError("denied"), OSError("io"), ValueError("embedded null")):
+            def lstat(path, error=error):
+                raise error
+            run = LabelRun()
+            with self.subTest(error=type(error).__name__), self.assertRaises(se.SelinuxError) as raised:
+                se.check_label(BASE, binaries=LABEL_BINARIES, run=run, readers={"lstat": lstat}, **USER)
+            self.assertEqual(str(raised.exception), "selinux.read_failed")
+            self.assertEqual(run.calls, [])
+
+    def test_the_path_of_the_label_check_has_the_grammar_of_every_other_action(self):
+        for path in ("", "relative", "/etc/passwd", "/srv", "/srv/../etc", "/srv/web(/.*)?", "/srv/a b", "-n",
+                     "/srv/web\n", "/srv/" + "a" * 5000, None, 5):
+            run = LabelRun()
+            with self.subTest(path=path), self.assertRaises(se.SelinuxError) as raised:
+                se.check_label(path, binaries=LABEL_BINARIES, run=run, **USER)
+            self.assertEqual(str(raised.exception), "selinux.path_invalid")
+            self.assertEqual(run.calls, [])
+
+    def test_the_label_check_needs_the_official_program_and_refuses_root(self):
+        for binaries in (CONTEXT_BINARIES, {**LABEL_BINARIES, "matchpathcon": ""},
+                         {**LABEL_BINARIES, "matchpathcon": "/tmp/matchpathcon"}):
+            run = LabelRun()
+            with self.subTest(binaries=binaries.get("matchpathcon")), self.assertRaises(se.SelinuxError) as raised:
+                se.check_label(BASE, binaries=binaries, run=run, **USER)
+            self.assertEqual(str(raised.exception), "selinux.unavailable")
+            self.assertEqual(run.calls, [])
+        with self.assertRaises(se.SelinuxError) as raised:
+            se.check_label(BASE, binaries=LABEL_BINARIES, run=LabelRun(), euid=lambda: 0)
+        self.assertEqual(str(raised.exception), "selinux.root_unsupported")
+
+    def test_a_failed_read_of_the_label_has_a_listed_key(self):
+        verified = done(f"{BASE} verified.\n")
+        for first, second, key in (
+                (done("", returncode=-1, timed_out=True), verified, "selinux.timeout"),
+                (done(LABEL_EXPECTED + "\n"), done("", returncode=-1, timed_out=True), "selinux.timeout"),
+                (done("", returncode=-1, truncated=True), verified, "selinux.output_too_large"),
+                (done(LABEL_EXPECTED + "\n"), done("x", returncode=-1, truncated=True), "selinux.output_too_large"),
+                (done("", returncode=-2, os_error=True), verified, "selinux.read_failed"),
+                (done(LABEL_EXPECTED + "\n"), done("", returncode=-2, os_error=True), "selinux.read_failed"),
+                (done("", returncode=1), verified, "selinux.read_failed"),
+                (done(LABEL_EXPECTED + "\n"), done("", returncode=1), "selinux.read_failed"),
+                # Only exit 0 and 1 answer: any other code fails even with a line that would be accepted.
+                (done(LABEL_EXPECTED + "\n", returncode=1), verified, "selinux.read_failed"),
+                (done(LABEL_EXPECTED + "\n"), done(f"{BASE} verified.\n", returncode=2), "selinux.read_failed"),
+                (done(LABEL_EXPECTED + "\n"),
+                 done(f"{BASE} error: Permission denied\n", returncode=127), "selinux.read_failed")):
+            with self.subTest(key=key, first=first.returncode, second=second.returncode):
+                with self.assertRaises(se.SelinuxError) as raised:
+                    se.check_label(BASE, binaries=LABEL_BINARIES, run=LabelRun(first, second), **USER)
+                self.assertEqual(str(raised.exception), key)
+                self.assertIn(key, se.ERROR_KEYS)
+
+    def test_anything_matchpathcon_prints_that_is_not_exactly_the_known_lines_is_refused(self):
+        for expected, verification in (
+                ("", f"{BASE} verified.\n"), (LABEL_EXPECTED + "\nextra\n", f"{BASE} verified.\n"),
+                ("not a context\n", f"{BASE} verified.\n"), ("system_u:object_r\n", f"{BASE} verified.\n"),
+                (LABEL_EXPECTED + "\n", ""), (LABEL_EXPECTED + "\n", f"{BASE} verified.\nsecond line\n"),
+                (LABEL_EXPECTED + "\n", f"/srv/other verified.\n"),
+                (LABEL_EXPECTED + "\n", f"{BASE} verified. and more\n"),
+                (LABEL_EXPECTED + "\n", f"{BASE} has context {LABEL_ACTUAL} should be {LABEL_EXPECTED}\n"),
+                (LABEL_EXPECTED + "\n", f"{BASE} has context bad context, should be {LABEL_EXPECTED}\n"),
+                (LABEL_EXPECTED + "\n", f"{BASE} has context {LABEL_ACTUAL}, should be nonsense\n"),
+                (LABEL_EXPECTED + "\n", f"actual context unknown: , should be {LABEL_EXPECTED}\n"),
+                (LABEL_EXPECTED + "\n", f"actual context unknown: boom, should be nonsense\n"),
+                (LABEL_EXPECTED + "\n", "something unexpected\n")):
+            with self.subTest(expected=expected, verification=verification), self.assertRaises(se.SelinuxError) as raised:
+                se.check_label(BASE, binaries=LABEL_BINARIES, run=label_answers(verification, expected), **USER)
+            self.assertEqual(str(raised.exception), "selinux.read_failed")
+
+    def test_the_ports_of_the_policy_are_one_explicit_privileged_read_like_the_local_ones(self):
+        command = [PKEXEC, SEMANAGE, "port", "-l"]
+        self.assertEqual(se.build_list_policy_ports(CONTEXT_BINARIES), command)
+        preview = se.preview_list_policy_ports(binaries=CONTEXT_BINARIES, run=no_run, **USER)
+        self.assertEqual(preview, {"ok": True, "messageKey": "", "command": shlex.join(command)})
+        run = ScriptedRun(writes=[done(PORT_LOCAL)])
+        result = se.list_policy_ports(binaries=CONTEXT_BINARIES, run=run, **USER)
+        self.assertEqual(run.calls, [command])  # nothing else runs: it only reads, as the local read does
+        self.assertEqual(run.privileged_options(), [{"timeout": 75}])
+        self.assertEqual(result, {"ok": True, "messageKey": "", "command": shlex.join(command),
+                                  "rules": [{"type": kind, "protocol": protocol, "port": port}
+                                            for kind, protocol, port in LOCAL_PORTS]})
+        self.assertEqual(json.loads(json.dumps(result)), result)
+
+    def test_the_ports_of_the_policy_have_their_own_larger_limit_and_fail_with_listed_keys(self):
+        command = shlex.join([PKEXEC, SEMANAGE, "port", "-l"])
+        lines = "".join(f"http_port_t tcp {number}\n" for number in range(1, se.MAX_LOCAL_PORTS + 2))
+        result = se.list_policy_ports(binaries=CONTEXT_BINARIES, run=ScriptedRun(writes=[done(lines)]), **USER)
+        self.assertEqual((result["ok"], len(result["rules"])), (True, se.MAX_LOCAL_PORTS + 1))
+        lines = "".join(f"http_port_t tcp {number}\n" for number in range(1, se.MAX_POLICY_PORTS + 2))
+        result = se.list_policy_ports(binaries=CONTEXT_BINARIES, run=ScriptedRun(writes=[done(lines)]), **USER)
+        self.assertEqual(result, {"ok": False, "messageKey": "selinux.output_too_large", "command": command})
+        for outcome, key in ((done("", returncode=-1, timed_out=True), "selinux.timeout"),
+                             (done("", returncode=-1, truncated=True), "selinux.output_too_large"),
+                             (done("", returncode=126), "selinux.preflight.read_failed"),
+                             (done("http_port_t tcp\n"), "selinux.preflight.read_failed")):
+            result = se.list_policy_ports(binaries=CONTEXT_BINARIES, run=ScriptedRun(writes=[outcome]), **USER)
+            with self.subTest(key=key):
+                self.assertEqual(result, {"ok": False, "messageKey": key, "command": command})
+
+    def test_listing_the_ports_of_the_policy_is_refused_for_root_and_without_the_programs(self):
+        with self.assertRaises(se.SelinuxError) as raised:
+            se.list_policy_ports(binaries=CONTEXT_BINARIES, run=no_run, euid=lambda: 0)
+        self.assertEqual(str(raised.exception), "selinux.root_unsupported")
+        for binaries in ({**CONTEXT_BINARIES, "pkexec": ""}, {**CONTEXT_BINARIES, "semanage": ""}):
+            run = ScriptedRun()
+            with self.assertRaises(se.SelinuxError) as raised:
+                se.list_policy_ports(binaries=binaries, run=run, **USER)
+            self.assertEqual(str(raised.exception), "selinux.privilege_unavailable")
+            self.assertEqual(run.calls, [])
+
+
 class ContextBridgeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -2224,7 +2622,7 @@ class ContextBridgeTests(unittest.TestCase):
         options.setdefault("euid", lambda: 1000)
         # The actions that read the system take their readers (lstat, mounts, rules files) from the test.
         if arguments and arguments[0].replace("preview-", "") in ("context", "set-context", "relabel",
-                                                                  "remove-context"):
+                                                                  "remove-context", "list-file-rules"):
             options.setdefault("readers", readers())
         run = run or ScriptedRun()
         return self.cli.main(arguments, binaries=CONTEXT_BINARIES, run=run, **options), run
@@ -2234,7 +2632,9 @@ class ContextBridgeTests(unittest.TestCase):
             "preview-context": (2, 3), "set-context": (2, 3), "preview-port": (3, 4), "set-port": (3, 4),
             "preview-relabel": (2, 2), "relabel": (2, 2), "preview-remove-context": (1, 1),
             "remove-context": (1, 1), "preview-remove-port": (2, 3), "remove-port": (2, 3),
-            "preview-list-local-ports": (0, 0), "list-local-ports": (0, 0)})
+            "preview-list-local-ports": (0, 0), "list-local-ports": (0, 0),
+            "preview-list-policy-ports": (0, 0), "list-policy-ports": (0, 0),
+            "list-file-rules": (0, 0), "check-label": (1, 1)})
         self.assertEqual(self.cli.LOCAL_PORTS_ACTIONS,
                          {"preview-port": 3, "set-port": 3, "preview-remove-port": 2, "remove-port": 2})
         # Listing is a read through Polkit, not a change: the terminal helper never runs it.
@@ -2248,7 +2648,7 @@ class ContextBridgeTests(unittest.TestCase):
                 (["preview-port", "tcp", "8080", "http_port_t", self.RULES_JSON], 1),
                 (["preview-remove-context", "/srv/other(/.*)?"], 2), (["preview-remove-port", "tcp", "8888"], 1),
                 (["preview-remove-port", "tcp", "8888", self.RULES_JSON], 1),
-                (["preview-list-local-ports"], 1)):
+                (["preview-list-local-ports"], 1), (["preview-list-policy-ports"], 1)):
             with self.subTest(arguments=arguments):
                 result, run = self.call(arguments)
                 self.assertTrue(result["ok"], result)
@@ -2284,6 +2684,71 @@ class ContextBridgeTests(unittest.TestCase):
         result, run = self.call(["list-local-ports"], run=ScriptedRun(writes=[done("", returncode=1)]))
         self.assertEqual(result, {"ok": False, "messageKey": "selinux.preflight.read_failed",
                                   "command": shlex.join([PKEXEC, SEMANAGE, "port", "-l", "-C"])})
+
+    def test_listing_the_policy_ports_is_one_explicit_privileged_read_without_the_local_flag(self):
+        run = ScriptedRun(writes=[done(PORT_LOCAL)])
+        result, run = self.call(["list-policy-ports"], run=run)
+        self.assertEqual(run.calls, [[PKEXEC, SEMANAGE, "port", "-l"]])
+        self.assertEqual((result["ok"], result["messageKey"]), (True, ""))
+        self.assertEqual(result["command"], shlex.join([PKEXEC, SEMANAGE, "port", "-l"]))
+        self.assertEqual(json.dumps(result["rules"]), self.RULES_JSON)
+        self.assertEqual(json.loads(json.dumps(result)), result)
+        result, run = self.call(["list-policy-ports"], run=ScriptedRun(writes=[done("", returncode=1)]))
+        self.assertEqual(result, {"ok": False, "messageKey": "selinux.preflight.read_failed",
+                                  "command": shlex.join([PKEXEC, SEMANAGE, "port", "-l"])})
+        # Arguments are never accepted: the command is fixed.
+        result, run = self.call(["list-policy-ports", "x"], run=no_run)
+        self.assertEqual(result, {"ok": False, "messageKey": "selinux.action_invalid"})
+
+    def test_listing_the_file_rules_reads_the_file_as_the_user_and_runs_nothing(self):
+        files = {**FILE_RULES, LOCAL_FILE: "\n".join((
+            "# local rules", "/srv/other(/.*)?\tsystem_u:object_r:samba_share_t:s0",
+            "/srv/dir(/.*)?\t-d\tsystem_u:object_r:etc_t:s0")) + "\n"}
+        result, run = self.call(["list-file-rules"], readers=readers(files=files))
+        self.assertEqual(result, {"ok": True, "messageKey": "", "rules": LOCAL_FILE_RULES})
+        self.assertEqual(run.calls, [])
+        self.assertEqual(json.loads(json.dumps(result)), result)
+        result, run = self.call(["list-file-rules", "x"], run=no_run)
+        self.assertEqual(result, {"ok": False, "messageKey": "selinux.action_invalid"})
+
+    def label(self, arguments, run, **options):
+        options.setdefault("readers", readers())  # a machine with no links: the real one is never read
+        return self.cli.main(arguments, binaries=LABEL_BINARIES, run=run, euid=lambda: 1000, **options)
+
+    def test_checking_the_label_of_a_path_with_a_link_answers_its_own_key_and_runs_nothing(self):
+        run = LabelRun()
+        result = self.label(["check-label", "/srv/www/site"], run, readers=readers(links={"/srv/www"}))
+        self.assertEqual(result, {"ok": False, "messageKey": "selinux.path_symlink"})
+        self.assertEqual(run.calls, [])
+
+    def test_checking_a_label_runs_matchpathcon_twice_as_the_user_and_answers_the_labels(self):
+        run = label_answers(f"{BASE} has context {LABEL_ACTUAL}, should be {LABEL_EXPECTED}")
+        result = self.label(["check-label", BASE], run)
+        self.assertEqual(run.calls, [[MATCHPATHCON, "-N", "-n", BASE], [MATCHPATHCON, "-N", "-V", BASE]])
+        self.assertEqual(result, {"ok": True, "messageKey": "", "path": BASE, "status": "mismatch",
+                                  "current": LABEL_ACTUAL, "expected": LABEL_EXPECTED})
+        self.assertEqual(json.loads(json.dumps(result)), result)
+        run = label_answers(f"{BASE} verified.")
+        self.assertEqual(self.label(["check-label", BASE], run)["status"], "match")
+
+    def test_checking_a_label_refuses_a_bad_path_or_arguments_before_running(self):
+        for arguments, key in ((["check-label", "/etc/passwd"], "selinux.path_invalid"),
+                               (["check-label", "-n"], "selinux.path_invalid"),
+                               (["check-label", "/srv/../etc"], "selinux.path_invalid"),
+                               (["check-label", "/srv"], "selinux.path_invalid"),
+                               (["check-label"], "selinux.action_invalid"),
+                               (["check-label", BASE, "x"], "selinux.action_invalid")):
+            with self.subTest(arguments=arguments):
+                run = LabelRun()
+                self.assertEqual(self.label(arguments, run), {"ok": False, "messageKey": key})
+                self.assertEqual(run.calls, [])
+        # Without the program (the closed list has no other) there is nothing to run.
+        result, run = self.call(["check-label", BASE], run=no_run)
+        self.assertEqual(result, {"ok": False, "messageKey": "selinux.unavailable"})
+
+    def test_the_new_reads_are_never_run_by_the_terminal_helper(self):
+        self.assertTrue({"list-policy-ports", "preview-list-policy-ports", "list-file-rules",
+                         "check-label"}.isdisjoint(self.cli.TERMINAL_ACTIONS))
 
     def test_the_rules_of_the_json_argument_reach_the_preflight(self):
         for arguments, key in ((["set-port", "tcp", "8888", "http_port_t", self.RULES_JSON], "selinux.preflight.conflict"),
@@ -2404,6 +2869,8 @@ class ContextBridgeTests(unittest.TestCase):
                     ["en", "preview-context", PATTERN, HTTPD], ["en", "preview-port", "tcp", "80", "http_port_t"],
                     ["en", "preview-relabel", BASE, "single"], ["en", "preview-remove-port", "tcp", "80"],
                     ["en", "list-local-ports"], ["en", "preview-list-local-ports"],
+                    ["en", "list-policy-ports"], ["en", "preview-list-policy-ports"],
+                    ["en", "list-file-rules"], ["en", "check-label", BASE],
                     ["en", "set-port", "tcp", "80", "http_port_t", self.RULES_JSON, "x"],
                     ["en", "summary"], ["en", "booleans"], ["en", "setenforce", "0"],
                     ["xx", "set-port", "tcp", "80", "http_port_t"], ["EN", "relabel", BASE, "single"],

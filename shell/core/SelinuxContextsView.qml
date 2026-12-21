@@ -33,6 +33,12 @@ Item {
     property string portQuery: ""
     property int pageSize: 50
     property int shownLimit: pageSize
+    // The read-only lists and the label check: what is typed to search them and how many are shown.
+    property string labelPath: ""
+    property string fileRuleQuery: ""
+    property int fileRulesLimit: pageSize
+    property string policyQuery: ""
+    property int policyLimit: pageSize
 
     // The request that waits for a decision, or null. `retry` and `revert` ones come from the result.
     property var pendingConfirmation: null
@@ -60,6 +66,37 @@ Item {
     readonly property var portsShown: portsFiltered.slice(0, shownLimit)
     readonly property bool loadingPorts: busy && Boolean(contexts.lastRequest)
         && contexts.lastRequest.action === "list-local-ports"
+    // The ports of the whole policy (read only, with the same confirmation as the local ones).
+    readonly property bool policyLoaded: Boolean(contexts && contexts.policyPortsLoaded)
+    readonly property var policyRules: policyLoaded ? contexts.policyPorts : []
+    readonly property var policyFiltered: Contexts.filterRules(policyRules, policyQuery)
+    readonly property var policyShown: policyFiltered.slice(0, policyLimit)
+    readonly property bool loadingPolicy: busy && Boolean(contexts.lastRequest)
+        && contexts.lastRequest.action === "list-policy-ports"
+    // The reads that run as the user: the list of the file rules and the check of a label. One at a
+    // time, and never while a change is being decided or run.
+    readonly property bool readIdle: idle && Boolean(contexts) && !contexts.reading
+    readonly property bool fileRulesLoaded: Boolean(contexts && contexts.fileRulesLoaded)
+    readonly property var fileRuleList: fileRulesLoaded ? contexts.fileRules : []
+    readonly property var fileRulesFiltered: Contexts.filterFileRules(fileRuleList, fileRuleQuery)
+    readonly property var fileRulesShown: fileRulesFiltered.slice(0, fileRulesLimit)
+    readonly property bool loadingFileRules: Boolean(contexts && contexts.readRequest)
+        && contexts.readRequest.action === "list-file-rules"
+    readonly property bool checkingLabel: Boolean(contexts && contexts.readRequest)
+        && contexts.readRequest.action === "check-label"
+    readonly property var labelRequest: ({action: "check-label", path: labelPath.trim()})
+    readonly property bool labelValid: Contexts.validReadRequest(labelRequest)
+    readonly property bool labelInvalid: labelPath.trim() !== "" && !labelValid
+    // The result counts only for the path that is still typed: after an edit it is not shown.
+    readonly property var labelResult: contexts && contexts.labelResult && contexts.labelResult.path === labelPath.trim()
+        ? contexts.labelResult : null
+    // What the label check says, in words: the failure (only for the path it was about), the wait or
+    // the result.
+    readonly property string labelText: !contexts ? ""
+        : contexts.labelMessageKey !== "" ? (contexts.labelMessagePath === labelPath.trim()
+            ? I18n.t(contexts.labelMessageKey) : "")
+        : checkingLabel ? I18n.t("selinux.ctx_label_checking")
+        : labelResult ? I18n.t("selinux.ctx_label_" + labelResult.status) : ""
 
     // The requests of the forms, as the helper takes them.
     readonly property var fileRequest: ({
@@ -73,6 +110,7 @@ Item {
     readonly property var portRequest: ({action: "set-port", protocol: portProtocol, port: portSpec.trim(),
         type: portType})
     readonly property var loadRequest: ({action: "list-local-ports"})
+    readonly property var policyRequest: ({action: "list-policy-ports"})
 
     readonly property bool fileValid: Contexts.validRequest(fileRequest)
     readonly property bool removeValid: Contexts.validRequest(removeRequest)
@@ -105,6 +143,8 @@ Item {
     implicitHeight: content.implicitHeight + 2 * Theme.spacing
 
     onPortQueryChanged: shownLimit = pageSize
+    onFileRuleQueryChanged: fileRulesLimit = pageSize
+    onPolicyQueryChanged: policyLimit = pageSize
 
     Keys.forwardTo: confirming ? [confirmationCard.focusedButton] : []
     Keys.onEscapePressed: event => {
@@ -142,6 +182,8 @@ Item {
             return I18n.t("selinux.ctx_confirm_remove_port", safe);
         case "list-local-ports":
             return I18n.t("selinux.ctx_confirm_load");
+        case "list-policy-ports":
+            return I18n.t("selinux.ctx_confirm_load_policy");
         }
         return "";
     }
@@ -206,6 +248,21 @@ Item {
 
     function loadPorts(): void {
         arm(loadRequest, false, false);
+    }
+
+    function loadPolicyPorts(): void {
+        arm(policyRequest, false, false);
+    }
+
+    // The two reads that need no authorization: only a click or Enter on the control asks for them.
+    function loadFileRules(): void {
+        if (readIdle)
+            contexts.requestFileRules();
+    }
+
+    function checkLabel(): void {
+        if (readIdle && labelValid)
+            contexts.requestLabel(labelRequest.path);
     }
 
     function removePort(rule: var): void {
@@ -713,6 +770,196 @@ Item {
             }
         }
 
+        // The label a path has against the one the rules give it (matchpathcon, as the user).
+        SecurityCard {
+            objectName: "selinuxCtxLabelCard"
+            width: parent.width
+            visible: view.tab === "files"
+            implicitHeight: labelColumn.implicitHeight + 2 * Theme.spacing
+
+            Column {
+                id: labelColumn
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: Theme.spacing }
+                spacing: Theme.menuRowSpacing
+
+                CardTitle {
+                    text: I18n.t("selinux.ctx_label_title")
+                }
+
+                SectionNote {
+                    text: I18n.t("selinux.ctx_label_note")
+                }
+
+                ThemedField {
+                    objectName: "selinuxCtxLabelPath"
+                    width: parent.width
+                    text: view.labelPath
+                    placeholder: I18n.t("selinux.ctx_label_path")
+                    maximumLength: 4096
+                    invalid: view.labelInvalid
+                    enabled: view.idle
+                    onEdited: value => view.labelPath = value
+                    onAccepted: view.checkLabel()
+                }
+
+                IconButton {
+                    objectName: "selinuxCtxLabelCheck"
+                    label: I18n.t("selinux.ctx_label_check")
+                    interactive: view.readIdle && view.labelValid
+                    opacity: interactive ? 1 : Theme.disabledControlOpacity
+                    onClicked: if (interactive) view.checkLabel()
+                }
+
+                Text {
+                    objectName: "selinuxCtxLabelResult"
+                    width: parent.width
+                    visible: text !== ""
+                    text: view.labelText
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: view.labelResult && view.labelResult.status === "match" ? Theme.statusGood
+                        : view.labelResult ? Theme.statusWarn : Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                Text {
+                    objectName: "selinuxCtxLabelCurrent"
+                    width: parent.width
+                    visible: Boolean(view.labelResult) && view.labelResult.current !== ""
+                    text: view.labelResult ? I18n.t("selinux.ctx_label_current",
+                        {context: Theme.plainText(view.labelResult.current, 256)}) : ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WrapAnywhere
+                    color: Theme.text
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                Text {
+                    objectName: "selinuxCtxLabelExpected"
+                    width: parent.width
+                    visible: Boolean(view.labelResult)
+                    text: view.labelResult ? I18n.t("selinux.ctx_label_expected",
+                        {context: Theme.plainText(view.labelResult.expected, 256)}) : ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WrapAnywhere
+                    color: Theme.text
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+            }
+        }
+
+        // The rules added on this machine, as the file keeps them (read only, as the user).
+        SecurityCard {
+            objectName: "selinuxCtxFileRulesCard"
+            width: parent.width
+            visible: view.tab === "files"
+            implicitHeight: fileRulesColumn.implicitHeight + 2 * Theme.spacing
+
+            Column {
+                id: fileRulesColumn
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: Theme.spacing }
+                spacing: Theme.menuRowSpacing
+
+                CardTitle {
+                    text: I18n.t("selinux.ctx_rules_title")
+                }
+
+                SectionNote {
+                    text: I18n.t("selinux.ctx_rules_note")
+                }
+
+                IconButton {
+                    objectName: "selinuxCtxFileRulesLoad"
+                    label: I18n.t("selinux.ctx_rules_load")
+                    interactive: view.readIdle
+                    opacity: interactive ? 1 : Theme.disabledControlOpacity
+                    onClicked: if (interactive) view.loadFileRules()
+                }
+
+                Text {
+                    objectName: "selinuxCtxFileRulesMessage"
+                    width: parent.width
+                    visible: text !== ""
+                    text: view.loadingFileRules ? I18n.t("selinux.ctx_rules_loading")
+                        : view.contexts && view.contexts.fileRulesMessageKey !== ""
+                            ? I18n.t(view.contexts.fileRulesMessageKey)
+                        : !view.fileRulesLoaded ? I18n.t("selinux.ctx_rules_not_loaded")
+                        : view.fileRuleList.length === 0 ? I18n.t("selinux.ctx_rules_empty")
+                        : view.fileRulesFiltered.length === 0 ? I18n.t("selinux.ctx_rules_no_match") : ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                ThemedField {
+                    objectName: "selinuxCtxFileRulesSearch"
+                    width: parent.width
+                    visible: view.fileRulesLoaded && view.fileRuleList.length > 0
+                    text: view.fileRuleQuery
+                    placeholder: I18n.t("selinux.ctx_rules_filter")
+                    maximumLength: 128
+                    onEdited: value => view.fileRuleQuery = value
+                }
+
+                IconButton {
+                    objectName: "selinuxCtxFileRulesClear"
+                    visible: view.fileRulesLoaded && view.fileRuleList.length > 0 && view.fileRulesFiltered.length === 0
+                    label: I18n.t("selinux.ctx_filter_clear")
+                    onClicked: view.fileRuleQuery = ""
+                }
+
+                SectionNote {
+                    objectName: "selinuxCtxFileRulesSummary"
+                    visible: view.fileRulesLoaded && view.fileRuleList.length > 0
+                    text: I18n.t("selinux.ctx_ports_summary", {shown: view.fileRulesShown.length,
+                        total: view.fileRulesFiltered.length})
+                }
+
+                RefocusRepeater {
+                    model: view.fileRulesLoaded ? view.fileRulesShown : []
+
+                    Text {
+                        id: fileRuleRow
+
+                        required property var modelData
+                        required property int index
+                        width: fileRulesColumn.width
+                        objectName: "selinuxCtxFileRule_" + fileRuleRow.index
+                        text: Theme.plainText(fileRuleRow.modelData.pattern, 512) + "\n"
+                            + I18n.t(Contexts.fileTypeKey(fileRuleRow.modelData.fileType))
+                            + "  " + Theme.plainText(fileRuleRow.modelData.context, 256)
+                        textFormat: Text.PlainText
+                        wrapMode: Text.WrapAnywhere
+                        color: Theme.text
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.bodyFontSize
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: text
+                    }
+                }
+
+                IconButton {
+                    objectName: "selinuxCtxFileRulesMore"
+                    visible: view.fileRulesShown.length < view.fileRulesFiltered.length
+                    label: I18n.t("selinux.booleans_more")
+                    onClicked: view.fileRulesLimit += view.pageSize
+                }
+            }
+        }
+
         // ---- Ports --------------------------------------------------------------------------
 
         SecurityCard {
@@ -848,6 +1095,108 @@ Item {
                     visible: view.portsShown.length < view.portsFiltered.length
                     label: I18n.t("selinux.booleans_more")
                     onClicked: view.shownLimit += view.pageSize
+                }
+            }
+        }
+
+        // The ports of the whole policy, only shown. Reading them needs authorization like the local
+        // rules: the same explicit confirmation (the exact command on screen), never at startup.
+        SecurityCard {
+            objectName: "selinuxCtxPolicyPortsCard"
+            width: parent.width
+            visible: view.tab === "ports"
+            implicitHeight: policyColumn.implicitHeight + 2 * Theme.spacing
+
+            Column {
+                id: policyColumn
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: Theme.spacing }
+                spacing: Theme.menuRowSpacing
+
+                CardTitle {
+                    text: I18n.t("selinux.ctx_policy_title")
+                }
+
+                SectionNote {
+                    objectName: "selinuxCtxPolicyNote"
+                    text: I18n.t("selinux.ctx_policy_note")
+                }
+
+                IconButton {
+                    objectName: "selinuxCtxPolicyLoad"
+                    label: I18n.t("selinux.ctx_policy_load")
+                    interactive: view.idle
+                    opacity: interactive ? 1 : Theme.disabledControlOpacity
+                    onClicked: if (interactive) view.loadPolicyPorts()
+                }
+
+                Text {
+                    objectName: "selinuxCtxPolicyMessage"
+                    width: parent.width
+                    visible: text !== ""
+                    text: view.loadingPolicy ? I18n.t("selinux.ctx_policy_loading")
+                        : !view.policyLoaded ? I18n.t("selinux.ctx_policy_not_loaded")
+                        : view.policyRules.length === 0 ? I18n.t("selinux.ctx_policy_empty")
+                        : view.policyFiltered.length === 0 ? I18n.t("selinux.ctx_policy_no_match") : ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
+                ThemedField {
+                    objectName: "selinuxCtxPolicySearch"
+                    width: parent.width
+                    visible: view.policyLoaded && view.policyRules.length > 0
+                    text: view.policyQuery
+                    placeholder: I18n.t("selinux.ctx_policy_filter")
+                    maximumLength: 128
+                    onEdited: value => view.policyQuery = value
+                }
+
+                IconButton {
+                    objectName: "selinuxCtxPolicyClear"
+                    visible: view.policyLoaded && view.policyRules.length > 0 && view.policyFiltered.length === 0
+                    label: I18n.t("selinux.ctx_filter_clear")
+                    onClicked: view.policyQuery = ""
+                }
+
+                SectionNote {
+                    objectName: "selinuxCtxPolicySummary"
+                    visible: view.policyLoaded && view.policyRules.length > 0
+                    text: I18n.t("selinux.ctx_ports_summary", {shown: view.policyShown.length,
+                        total: view.policyFiltered.length})
+                }
+
+                RefocusRepeater {
+                    model: view.policyLoaded ? view.policyShown : []
+
+                    Text {
+                        id: policyRow
+
+                        required property var modelData
+                        required property int index
+                        width: policyColumn.width
+                        objectName: "selinuxCtxPolicyPort_" + policyRow.index
+                        text: policyRow.modelData.port + "/" + policyRow.modelData.protocol + "  "
+                            + view.typeLabel(policyRow.modelData.type)
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: Theme.text
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.bodyFontSize
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: text
+                    }
+                }
+
+                IconButton {
+                    objectName: "selinuxCtxPolicyMore"
+                    visible: view.policyShown.length < view.policyFiltered.length
+                    label: I18n.t("selinux.booleans_more")
+                    onClicked: view.policyLimit += view.pageSize
                 }
             }
         }

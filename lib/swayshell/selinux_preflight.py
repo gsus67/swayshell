@@ -135,8 +135,8 @@ def _selinux_type(context):
     return parts[2] if len(parts) >= 3 else ""
 
 
-def parse_local_file_contexts(text):
-    """The rules of `file_contexts.local`: a list of (pattern, file type, SELinux type or "").
+def _local_rule_lines(text):
+    """The rules of `file_contexts.local`: a list of (pattern, file type flag or "", whole context).
 
     A line is `pattern [file type flag] context`; with no flag it is for every file type. A line
     with any other shape is `read_failed`: it is not skipped.
@@ -147,8 +147,38 @@ def parse_local_file_contexts(text):
             raise _fail("selinux.preflight.read_failed")
         if (len(tokens) == 3) != (tokens[1] in FILE_TYPES):  # a flag is only ever the middle column
             raise _fail("selinux.preflight.read_failed")
-        file_type = FILE_TYPES[tokens[1]] if len(tokens) == 3 else ALL_FILES
-        rules.append((tokens[0], file_type, _selinux_type(tokens[-1])))
+        rules.append((tokens[0], tokens[1] if len(tokens) == 3 else "", tokens[-1]))
+    return rules
+
+
+def parse_local_file_contexts(text):
+    """The rules of `file_contexts.local`: a list of (pattern, file type, SELinux type or "")."""
+    return [(pattern, FILE_TYPES[flag] if flag else ALL_FILES, _selinux_type(context))
+            for pattern, flag, context in _local_rule_lines(text)]
+
+
+def read_local_rule_list(reader=None):
+    """The local file rules for the read-only list: `{pattern, fileType, context}` each, in file order.
+
+    Read as the user from the file of the active policy, with the same reader and parser as the
+    preflight (`_local_rule_lines`); a missing file is an empty list. `fileType` is `all` or the
+    flag. Bounded: more rules than MAX_FILE_RULES, or a pattern or context over its limit, is
+    `selinux.output_too_large`; a pattern or context with a control character or a context
+    outside the SELinux grammar is `read_failed` (nothing is shown cut or guessed).
+    """
+    reader = reader or read_text
+    directory = "/".join((STORE_ROOT, policy_type(reader), FILES_DIRECTORY))
+    lines = _local_rule_lines(_read_optional(reader, directory + "/" + LOCAL_RULES_FILE))
+    if len(lines) > se.MAX_FILE_RULES:
+        raise se.SelinuxError("selinux.output_too_large")
+    rules = []
+    for pattern, flag, context in lines:
+        if len(pattern) > se.FILE_RULE_PATTERN_MAX or len(context) > se.CONTEXT_MAX_LENGTH:
+            raise se.SelinuxError("selinux.output_too_large")
+        if not (pattern.isprintable() and (context == se.NO_CONTEXT
+                                           or (se.CONTEXT_RE.fullmatch(context) and context.count(":") >= 2))):
+            raise _fail("selinux.preflight.read_failed")
+        rules.append({"pattern": pattern, "fileType": flag or "all", "context": context})
     return rules
 
 
@@ -219,6 +249,21 @@ def _walk(path, lstat, must_exist):
         if stat.S_ISLNK(info.st_mode):
             raise _fail("selinux.preflight.symlink")
     return True
+
+
+def check_no_link(path, lstat=None):
+    """Nothing in `path` is a symbolic link (read without following any, nothing runs).
+
+    A link in any part of the path is `selinux.path_symlink`; a part that does not exist ends the
+    walk without an error. A part that cannot be read leaves the answer unknown, so it is
+    `selinux.read_failed`.
+    """
+    try:
+        _walk(path, lstat or os.lstat, False)
+    except se.SelinuxError as error:
+        if str(error) == "selinux.preflight.symlink":
+            raise se.SelinuxError("selinux.path_symlink") from None
+        raise se.SelinuxError("selinux.read_failed") from None
 
 
 def _unescape(field):
