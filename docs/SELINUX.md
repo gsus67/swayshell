@@ -680,3 +680,90 @@ ejecute con privilegios y que el asistente de terminal no las acepte.
 una lectura a la vez, resultado solo para la ruta escrita, respuestas incorrectas,
 límites, plazo agotado, vista previa y confirmación de los puertos y que se guardan aparte
 de las reglas locales.
+
+## Avisos de denegaciones: adaptador (PR 6a)
+
+`lib/swayshell/selinux_alerts.py` es un módulo **puro**: no ejecuta nada, no lee archivos,
+no usa la red ni el reloj. Convierte la salida de texto de `sealert` en avisos tipados y
+clasifica sus sugerencias. Nunca produce un `argv`: solo campos tipados que el validador
+de `selinux.py` (`validate_boolean`, `validate_relabel`, `validate_file_context`,
+`validate_port`) vuelve a comprobar antes de construir nada.
+
+### API
+
+- `parse_sealert_output(text)` → `{ok, status, messageKey, alerts, total, truncated}`.
+  Entrada que no es `str` (`selinux.alert.input_invalid`), de más de 1 MiB
+  (`input_too_large`) o sin ninguna cabecera reconocible (`output_unrecognized`) da
+  `ok: false`. Texto vacío da `ok: true` y cero avisos. Máximo 200 avisos, 16 bloques de
+  complemento y 20 sugerencias por aviso. `truncated: true` indica que falta algo:
+  `more_alerts` (hay más avisos, o una cabecera que no se ha podido leer) o
+  `more_suggestions` (sugerencias o bloques de más, o una orden o línea continuada
+  demasiado larga).
+- Cada aviso trae `id`, `source`, `permission`, `class`, `target`, `count`, `firstSeen`,
+  `lastSeen`, `plugin`, `confidence`, `advice`, `suggestions` y `labelRule` (alguna línea
+  del aviso anterior a `Additional Information`, sin contar la cabecera, menciona
+  `fcontext` en su forma compactada, también partida entre líneas continuadas). Si `count`, `firstSeen`,
+  `lastSeen`, `plugin` o
+  `confidence` faltan o no son válidos, quedan en `None`; `source`, `permission`, `class`
+  y `target` son texto (`target` puede ser `""`). Sin bloques de complemento, `advice` es
+  `""` y `suggestions` es `[]`.
+- Toda línea `SELinux is preventing …` cierra el aviso anterior. Se reconocen los accesos
+  sobre un objeto (también varios, entre comillas) y las capacidades. Con un objeto
+  `labeled TIPO` o un proceso, `target` sale de `Target Objects`.
+- Las líneas solo terminan en LF: quien lea la salida de `sealert` no debe convertir los
+  CR. Lo que se muestra va sin secuencias ANSI ni caracteres de control o invisibles; en
+  una orden, cada uno queda marcado con U+FFFD (también CR, tabulador y espacios
+  Unicode), así que pasa a `advanced`.
+- Una línea terminada en barra invertida se une con la siguiente. Después de `Do`, una
+  orden sin prefijo se reconoce por el programa o por su forma, aunque no sea aplicable.
+- `adapt_suggestion(line)` → `{kind, fields, normalizations, reason, original}`; en una
+  sugerencia `safe`, la operación va en `fields["operation"]`.
+- `classify_alert_suggestions(alert, validators=None)` aplica el adaptador a cada
+  sugerencia y pasa las seguras por los validadores. `validators` es un diccionario
+  `{"known_names": [...]}` con los booleanos conocidos (ver `read_booleans`); sin él, un
+  booleano nunca se acepta.
+
+### Clases y reglas
+
+`kind` es `safe`, `advanced` o `discarded`. Solo se reconocen `setsebool`,
+`restorecon`, `semanage fcontext -a` y `semanage port -a`, con la forma exacta que
+admite el validador. No se usa `shlex` ni un intérprete: un tokenizador cerrado acepta
+espacios simples y caracteres `[A-Za-z0-9._/@+:=-]`; las comillas solo se quitan si
+rodean un argumento entero. Se admite un único prefijo `# ` o `$ `. Operadores de shell,
+sustituciones, redirecciones, comodines, rutas con `~`, líneas de más de 1024
+caracteres y cualquier carácter de control o de formato invisible pasan a `advanced`
+con una clave `selinux.alert.reason_*` (nunca texto libre).
+
+`setenforce` y `fcontext` se buscan en una forma compactada del texto tal como llega,
+antes de limpiarlo: solo letras y dígitos ASCII, sin distinguir mayúsculas. Como una
+secuencia de escape lleva letras y dígitos propios, tras un ESC o un carácter C1 se admite
+además saltarlos. Así no ocultan la palabra las comillas, las barras invertidas, los
+espacios, las secuencias de escape, los caracteres invisibles ni las continuaciones. Es
+deliberadamente conservador: un texto como `set enforce` o `of context` también cuenta.
+Con `setenforce`, la sugerencia se descarta (`discarded`, `original` vacío) y la línea no
+llega ni a `advice` ni a `suggestions`, para que no pueda copiarse. Las expansiones (como
+`set${x}enforce`) y los escapes dentro de `$'…'` no se pueden enumerar: quedan como
+`advanced`, solo texto. El mismo límite vale para `fcontext`: con `semanage fcon${x}text …`
+o `semanage $'\x66context' …` la regla de etiqueta no se detecta (`labelRule` es `false`);
+esa sugerencia queda como `advanced`, pero un `restorecon` del mismo aviso puede salir
+`safe`. Si alguna línea del aviso anterior a `Additional Information`, sin
+contar la cabecera, menciona `fcontext` en esa forma (aunque esa
+sugerencia se rechace o quede fuera del límite), un `restorecon` sugerido nunca es `safe`
+(`reason_companion`): no se toma de `sealert`, porque el flujo añade su propio
+`restorecon -R`, derivado del patrón. Un nombre de booleano fuera de `known_names` da
+`reason_boolean_unknown`.
+
+Las correcciones del adaptador (prefijo, ruta del programa, comillas, `1`/`0` a
+`on`/`off`, `-v`) se devuelven como claves `selinux.alert.norm_*` en `normalizations`,
+para que la interfaz las muestre antes de confirmar.
+
+Las claves nuevas (`selinux.alert.*`, es y en) no forman parte de `ERROR_KEYS` ni de
+`APPLIED_KEYS`: el adaptador no ejecuta cambios.
+
+### Pruebas del adaptador
+
+`tests/unit/test_selinux_alerts.py`: aceptación y rechazo de cada regla del adaptador
+(incluidos los límites 1024/1025), tres avisos de ejemplo, límites de entrada, entrada
+hostil y aleatoria (`random.Random` con semilla fija), integración con los
+validadores, que el módulo solo importe `re` y `selinux` y no haga E/S, y la paridad de
+las claves en `i18n/es.json` y `i18n/en.json`.
