@@ -1,0 +1,1115 @@
+# Diseño de la interfaz de SELinux y su convivencia con el cortafuegos (issue #150)
+
+Documento de diseño para incorporar la gestión de **SELinux** en swayshell y
+unificar su convivencia visual y operativa con el panel existente del
+**cortafuegos (`firewalld` y `ufw`)** sobre Fedora y Sway.
+
+> Alcance: este documento define únicamente el diseño de experiencia de usuario,
+> pantallas, estados, sistema visual, arquitectura de componentes y plan de
+> entrega. No introduce código QML ni Python.
+
+---
+
+## 0. Contrato de diseño y restricciones inviolables
+
+Todo componente derivado de este diseño cumple sin excepciones las reglas del
+proyecto (`AGENTS.md`) y los requisitos del issue #150:
+
+| Restricción | Aplicación concreta en el diseño |
+| --- | --- |
+| **Nunca desactivar SELinux** | El modo (`Enforcing`, `Permissive`, `Disabled`) es de **solo lectura**. La interfaz nunca ofrece desactivar SELinux, nunca edita `/etc/selinux/config` para bajar protección ni ofrece pasar a `Permissive`. Si el equipo ya se encuentra en `Permissive`, la única acción disponible sobre el modo es **Volver a Enforcing** (`pkexec /usr/sbin/setenforce 1`, gramática y comprobaciones en 2.4.1), previa confirmación y Polkit. |
+| **Nunca desactivar el cortafuegos (`firewalld` ni `ufw`)** | La interfaz **no ofrece desactivar ni detener** ninguno de los dos motores: ni interruptor, ni botón, ni atajo, ni entrada de menú. Si el motor está activo se muestra como estado protegido de solo lectura; solo si está detenido se ofrece el botón seguro **Activar cortafuegos**. Cualquier acción existente de apagado (`ufw disable` en `argv_set_enabled`, `lib/swayshell/firewall.py:291-300`; el interruptor y la confirmación `kind: "disable"` en `shell/core/FirewallView.qml:53-54,76-77,202-203,427-435` (el interruptor `switchVisible`/`onSwitchRequested` pasa a indicador de solo lectura; el botón de activación de la línea 886 se conserva); `StopUnit` en `lib/swayshell/firewalld_dbus.py:26,39,250` (entrada de `METHODS`, pertenencia a `WRITE_METHODS` y rama `StopUnit` de `set_enabled`) y su mención en la comprobación `systemd` de `_call` (línea 163, que queda solo con `StartUnit`); la cadena `firewall.confirm_disable` de `i18n/es.json` y su par en `i18n/en.json`) se **retira o se oculta** y el PR de implementación debe **eliminarla del código** con prueba (véase 5.1 y PR 1). |
+| **Nunca desactivar Polkit ni ejecutar como `root`** | Toda escritura se solicita mediante Polkit (`pkexec` dentro de `systemd-run --user` o D-Bus con autorización interactiva), conservando `NoNewPrivileges=yes` en `systemd/swayshell.service`. Los helpers rechazan ejecutarse con `UID 0`. **La interfaz (ventana, tema, lecturas y vistas previas) corre siempre como el usuario de la sesión, sin privilegios.** Abrir la ventana y las lecturas normales no piden contraseña. Una consulta que necesite privilegios (la acción **Autorizar consulta**) y toda escritura (orden con `pkexec` o llamada D-Bus de `firewalld` con autorización interactiva) solicitan Polkit solo para esa orden o llamada, por separado y tras confirmar; es Polkit quien eleva únicamente esa orden o llamada y la interfaz nunca se eleva. |
+| **Solo herramientas oficiales de Fedora** | Únicamente binarios en rutas absolutas de los paquetes oficiales de Fedora: `sestatus`, `getenforce`, `getsebool`, `setsebool`, `semanage`, `restorecon`, `matchpathcon`, `setenforce`, `sealert` (`setroubleshoot-server`), `firewall-cmd`, `ufw`, `pkexec`, `systemd-run`, `ss`, `journalctl` y `foot`, más `gdbus` (paquete `glib2`, solo como transporte alternativo de las llamadas D-Bus de `firewalld` cuando `Gio` no está disponible: `lib/swayshell/firewalld_dbus.py:17,207-213`), más `systemctl` **solo para lectura** (`is-active`, como ya hace `lib/swayshell/firewall.py:946-951`). Toda herramienta que la interfaz ejecute o muestre como comando exacto debe estar en esta lista y en `APPROVED_PROGRAM_PATHS`. Sin repositorios externos ni descargas. |
+| **Sin sondeos al arrancar** | No se ejecuta ningún comando, lector ni consulta D-Bus de SELinux o cortafuegos al iniciar sesión o arrancar swayshell. Toda lectura se dispara bajo demanda al abrir la ventana, cambiar de sección o pulsar **Actualizar**. |
+| **Sin telemetría ni conexiones externas** | Todo el flujo es estrictamente local. Ningún dato de alertas, políticas o reglas sale del equipo. |
+| **Solo Fedora y Sway** | Sin texto, rutas ni dependencias de otras distribuciones ni de otros escritorios. |
+
+### Inspiración visual y decisiones de descarte
+
+La composición toma inspiración estructural de consolas administrativas limpias
+(cabecera con píldora de estado, navegación lateral clara, tarjetas con borde
+fino, filtros rápidos y filas con interruptores legibles), pero **descarta
+explícitamente** cualquier patrón incompatible con swayshell y Fedora:
+
+- **Descartado:** selector de modo `Enforcing | Permissive | Disabled` o
+  interruptor maestro de apagado. El estado de SELinux se presenta como
+  información de solo lectura.
+- **Descartado:** porcentajes inventados («94 % protegido») o gráficas de
+  actividad en tiempo real. Añaden ruido, exigen sondeos continuos y confunden
+  al usuario; se sustituyen por contadores reales bajo demanda (política activa,
+  booleanos activos —y modificados solo si se ha autorizado esa consulta— y
+  avisos recientes).
+- **Descartado:** carga de módulos de política personalizados (`.pp` /
+  `semodule -i`) desde la interfaz gráfica. Queda fuera del alcance inicial por
+  riesgo y complejidad.
+- **Descartado:** botones «Aplicar solución» en un solo clic. Toda sugerencia
+  de `setroubleshoot` valida primero el comando contra una lista blanca segura,
+  muestra el comando exacto en lenguaje llano y exige confirmación y Polkit.
+- **Descartado:** colores fijos o diseño exclusivo en modo oscuro. Toda la
+  interfaz se vincula a `Theme.*` para adaptarse a los cuatro temas de swayshell
+  (`retro-terminal`, `cielo`, `crystalshell`, `eleven`) en modo claro y oscuro,
+  con la única excepción acotada de los tres colores de estado
+  (`Theme.statusGood`, `Theme.statusWarn` y `Theme.statusBad`) de 4.1.
+- **Adoptado del tema:** las maquetas HTML solo ilustran la composición; sus
+  colores no se copian. Cada superficie, borde y texto de la interfaz real, y
+  los estados que no son los tres colores de semáforo, salen de `Theme.*` y
+  cambian al instante al cambiar el tema de swayshell, sin hojas de estilo
+  propias. Los tres colores de estado (verde, amarillo y rojo) son la excepción
+  acotada de 4.1: no cambian con el tema, solo de luminosidad entre modo oscuro
+  y claro.
+
+---
+
+## 1. Principios de UX
+
+1. **Bonita, serena y fácil de escanear.**
+   Una ventana de seguridad no debe intimidar con muros de texto técnico. Cada
+   pantalla sigue una jerarquía constante:
+   - *Arriba:* tira de estado compacta con la información esencial de un vistazo.
+   - *Centro:* una sola tarea principal por sección (buscar un booleano, revisar
+     una regla local, entender un aviso o abrir un puerto).
+   - *Debajo / plegable:* detalles técnicos avanzados solo para quien los pida.
+
+2. **Lenguaje llano primero; término técnico como apoyo.**
+   SELinux usa nombres crípticos (`httpd_can_network_connect`, `Enforcing`,
+   `fcontext`, `AVC`). La interfaz traduce cada concepto a frases claras en
+   español (e inglés en `i18n/en.json`), manteniendo el identificador técnico en
+   segundo plano (`Theme.muted`, `Theme.labelFontSize`) para que quien siga
+   documentación de Fedora pueda reconocerlo al instante:
+   - `Enforcing` -> **Protección activa (`Enforcing`)** — *Bloquea y registra accesos no permitidos.*
+   - `Permissive` -> **Solo registro (`Permissive`)** — *Registra avisos sin bloquear accesos.*
+   - `Disabled` -> **Desactivado (`Disabled`)** — *SELinux no está cargado en el núcleo.*
+   - `httpd_can_network_connect` -> **Permitir al servidor web abrir conexiones de red** (`httpd_can_network_connect`).
+
+3. **Lecturas sin fricción; escrituras transparentes.**
+   - Abrir la ventana o cambiar de sección **nunca** dispara una ventana de
+     contraseña de Polkit por sorpresa. Si una consulta concreta requiere
+     permisos elevados (por ejemplo listar `semanage` cuando el almacén local
+     está restringido a `root`), se muestra una tarjeta explícita con el botón
+     **Autorizar consulta**.
+   - **Todo cambio de estado** pasa por la misma tarjeta de confirmación
+     inline, situada en la parte superior del contenido (como ya hace
+     `FirewallView.qml`), que muestra:
+     1. Qué va a cambiar y qué implica, en lenguaje llano.
+     2. El **comando exacto** que se ejecutará (seleccionable y copiable).
+     3. La duración del cambio cuando aplica (**Hasta reiniciar** frente a
+        **Permanente**).
+     4. Botones `Cancelar` (con foco inicial) y `Confirmar`, seguidos del
+        diálogo nativo de Polkit (`PolkitPromptWindow`).
+
+4. **Por defecto, foco en lo que el usuario ha tocado.**
+   Las políticas de Fedora tienen miles de reglas de contexto de archivos y
+   cientos de booleanos. Mostrar 10 000 líneas rompe la usabilidad:
+   - En **Contextos** se muestran por defecto las **reglas locales** (`-C`), con
+     un comprobador rápido de ruta y buscador sobre el catálogo estándar cuando
+     hace falta.
+   - En **Booleanos** un buscador instantáneo y filtros por tema (`Modificados`,
+     disponible tras la consulta autorizada; `Web`, `Contenedores`, `Red`, `Archivos`, `SSH`, `Virtualización`) acotan
+     la lista en segundos.
+   - Las reglas de fábrica en SELinux y Cortafuegos llevan la marca
+     **Sistema / Por defecto** y son de solo lectura.
+
+5. **Convivencia natural entre SELinux y Cortafuegos.**
+   Para el usuario, «proteger el equipo» es un único concepto mental, aunque
+   SELinux controle qué pueden hacer los procesos y `firewalld` controle el
+   tráfico de red. Ambos comparten una sola ventana (**Seguridad**), idéntica
+   gramática visual y enlaces cruzados no intrusivos (por ejemplo, al etiquetar
+   el puerto `2222/tcp` en SELinux, ofrecer saltar a Cortafuegos con `2222/tcp`
+   pre-rellenado, sin aplicar nada automáticamente).
+
+6. **Accesible y operable con teclado.**
+   Toda acción funciona con `Tab`, flechas, `Intro`, `Espacio` y `Esc`:
+   - `Esc` cancela una confirmación abierta; si no hay confirmación, cierra la
+     ventana.
+   - Clic fuera del marco cierra la ventana (excepto mientras Polkit o la
+     terminal de respaldo están pidiendo autenticación).
+   - Todos los controles exponen `Accessible.role`, `Accessible.name` y estado
+     comprobable, reutilizando `ListRow`, `IconButton` y `ConfirmationButtons`.
+
+---
+
+## 2. Mapa de pantallas y wireframes ASCII
+
+### 2.0 Convivencia con el cortafuegos y navegación
+
+La ventana actual `FirewallWindow.qml` (cuyo título ya es `SwayShell Security`)
+evoluciona hacia **`SecurityWindow.qml`**, una ventana unificada con dos áreas
+hermanas —**SELinux** y **Cortafuegos**— accesibles desde:
+
+- **Inicio -> Sistema -> Seguridad**:
+  - `SELinux` -> abre `SecurityWindow` en `selinux-summary`.
+  - `Cortafuegos` -> abre `SecurityWindow` en `firewall`.
+  - `Discos` -> mantiene su submenú actual (las reglas creadas por *Reparar
+    iconos y miniaturas* quedan visibles en *SELinux -> Contextos -> Archivos*).
+  - `Inicio de sesión automático` -> mantiene su vista actual (`SecurityPage.qml`).
+- **IPC (`swayshell`)**:
+  - `swayshell open selinux` -> abre en `selinux-summary`.
+  - `swayshell open firewall` -> mantiene compatibilidad exacta y abre en `firewall`.
+  - `swayshell open security` -> abre en la última sección visitada de la sesión (por defecto `selinux-summary`).
+
+```text
+Inicio -> Sistema -> Seguridad
+  |
+  +--> [SELinux] --------+
+  |                      v
+  +--> [Cortafuegos] --> +----------------------------------------------------+
+                         |            Ventana unificada: Seguridad            |
+                         +----------------------------------------------------+
+                         |  SELINUX                  |  CORTAFUEGOS           |
+                         |  1. Resumen (solo lect.)  |  5. Cortafuegos        |
+                         |  2. Booleanos             |     - Reglas           |
+                         |  3. Contextos             |     - Zonas            |
+                         |     - Archivos            |     - Conexiones       |
+                         |     - Puertos  <--enlace-->     - Registros        |
+                         |  4. Avisos (sealert)      |                        |
+                         +---------------------------+------------------------+
+```
+
+**Disposición adaptable según el ancho de pantalla:**
+- **Ancho >= 820 px** (marco centrado de hasta `920 px`, dejando `4 * Theme.spacing`
+  de margen respecto al borde de la pantalla): barra lateral izquierda fija de
+  `196 px` con dos grupos (`SELINUX` y `CORTAFUEGOS`) y área principal con
+  desplazamiento (`StableFlickable` + `ThemedScrollBar`).
+- **Ancho < 820 px** (por ejemplo pantallas compactas o divisores pequeños): la
+  barra lateral se pliega automáticamente en una fila `Flow` de pestañas
+  superiores con `IconButton`, conservando el mismo contenido y sin recortes.
+
+---
+
+### 2.1 Pantalla: SELinux — Resumen de estado
+
+Consulta bajo demanda al abrir: `sestatus`, `getenforce`, `getsebool -a` y
+recuento de avisos si `sealert` está disponible sin pedir contraseña.
+
+```text
++----------------------------------------------------------------------------------+
+| [Escudo] Seguridad                         [Actualizar]  [x Cerrar]              |
+|          SELinux activo (Enforcing) · Politica targeted                          |
++--------------------+-------------------------------------------------------------+
+| SELINUX            |  +-------------------------------------------------------+  |
+| > [o] Resumen      |  | ESTADO DE SELINUX (SOLO LECTURA)                      |  |
+|   [=] Booleanos    |  |  [(*) Proteccion activa: Enforcing]                   |  |
+|   [#] Contextos    |  |  Politica cargada: targeted   Configuracion: enforcing|  |
+|   [!] Avisos  (3)  |  |  SELinux protege aplicaciones y archivos del sistema. |  |
+|                    |  |  Esta interfaz no permite desactivarlo.               |  |
+| CORTAFUEGOS        |  +-------------------------------------------------------+  |
+|   [*] Cortafuegos  |                                                             |
+|       Activo       |  +-------------------------+ +---------------------------+  |
+|       Zona: public |  | POLITICA Y BOOLEANOS    | | AVISOS RECIENTES          |  |
+|                    |  |  Politica: targeted     | |  [!] 3 avisos registrados |  |
+|                    |  |  148 activos de 342     | |  Ultimo: hace 12 min      |  |
+|                    |  |  [Ver booleanos ->]     | |  [Revisar avisos ->]      |  |
+|                    |  +-------------------------+ +---------------------------+  |
+|                    |                                                             |
+|                    |  +-------------------------------------------------------+  |
+|                    |  | ULTIMAS DENEGACIONES (SETROUBLESHOOT)     [Ver todas] |  |
+|                    |  |  [!] Aviso · nginx intento escribir en /var/www/cache |  |
+|                    |  |      Hace 12 min · Solucion sugerida     [Revisar ->] |  |
+|                    |  |  [i] Aviso · sshd en puerto no estandar 2222/tcp      |  |
+|                    |  |      Hace 2 h · Etiqueta de puerto       [Revisar ->] |  |
+|                    |  +-------------------------------------------------------+  |
++--------------------+-------------------------------------------------------------+
+```
+
+**Variante cuando SELinux está en `Permissive`:**
+La tarjeta superior cambia el borde a `Theme.statusWarn`, muestra la píldora
+`[!] Solo registro: Permissive` y ofrece un único botón seguro:
+`[Volver a Enforcing]` (que abre la confirmación con el comando exacto
+`setenforce 1`). Nunca existe botón inverso hacia `Permissive` ni `Disabled`.
+
+**Variante cuando SELinux está en `Disabled`:**
+Borde `Theme.statusBad`, píldora `[x] Desactivado: Disabled`, texto explicativo
+de que el núcleo arrancó sin SELinux y que esta ventana no modifica parámetros
+de arranque ni `/etc/selinux/config`. Las pestañas `Booleanos`, `Contextos` y
+`Avisos` muestran el estado vacío informativo correspondiente.
+
+---
+
+### 2.2 Pantalla: SELinux — Booleanos
+
+Carga inicial sin privilegios con `getsebool -a` + catálogo local de
+descripciones en lenguaje llano (`i18n/es.json` y `i18n/en.json`). Los cambios
+usan `setsebool` (temporal) o `setsebool -P` (permanente) tras confirmación.
+
+```text
++----------------------------------------------------------------------------------+
+| [Escudo] Seguridad                         [Actualizar]  [x Cerrar]              |
+|          SELinux · Booleanos (148 activos de 342)                                |
++--------------------+-------------------------------------------------------------+
+| SELINUX            |  +-------------------------------------------------------+  |
+|   [o] Resumen      |  | BOOLEANOS DE SELINUX                                  |  |
+| > [=] Booleanos    |  |  [Buscar por servicio, permiso o nombre...         ]  |  |
+|   [#] Contextos    |  |  [Todos] [Modificados*] [Web] [Contenedores] [Red]    |  |
+|   [!] Avisos  (3)  |  |  [Archivos] [SSH] [Virtualizacion]                    |  |
+|                    |  +-------------------------------------------------------+  |
+| CORTAFUEGOS        |                                                             |
+|   [*] Cortafuegos  |  [Tarjeta de confirmacion aqui cuando hay un cambio]        |
+|       Activo       |                                                             |
+|       Zona: public |  +-------------------------------------------------------+  |
+|                    |  | RESULTADOS (mostrando 5 de 342)                       |  |
+|                    |  |                                                       |  |
+|                    |  |  Permitir al servidor web conectar a la red    [ ON ] |  |
+|                    |  |  httpd_can_network_connect                            |  |
+|                    |  |  ---------------------------------------------------  |  |
+|                    |  |  Permitir al servidor web leer carpetas home   [OFF ] |  |
+|                    |  |  httpd_enable_homedirs                                |  |
+|                    |  |  ---------------------------------------------------  |  |
+|                    |  |  Permitir acceso USB a maquinas virtuales      [ ON ] |  |
+|                    |  |  virt_use_usb                                         |  |
+|                    |  |  ---------------------------------------------------  |  |
+|                    |  |  Permitir contenedores gestionar cgroups       [OFF ] |  |
+|                    |  |  container_manage_cgroup                              |  |
+|                    |  |  ---------------------------------------------------  |  |
+|                    |  |  Permitir inicio de sesion sysadm por SSH      [OFF ] |  |
+|                    |  |  ssh_sysadm_login                                     |  |
+|                    |  |                                                       |  |
+|                    |  |  [i] Descripciones del catalogo local. Persistencia   |  |
+|                    |  |      y cambios locales: sin consultar.                |  |
+|                    |  |      [Cargar personalizaciones completas (Polkit)]    |  |
+|                    |  +-------------------------------------------------------+  |
++--------------------+-------------------------------------------------------------+
+```
+
+**Comportamiento de interacción:**
+- Pulsar cualquier fila (`ListRow`) o su interruptor **no ejecuta** `setsebool`
+  al instante: arma la tarjeta de confirmación con el comando exacto, el
+  selector `Hasta reiniciar` (`setsebool <nombre> on/off`) vs `Permanente`
+  (`setsebool -P <nombre> on/off`), y vuelve el interruptor al estado real del
+  sistema si el usuario cancela.
+- **Información de persistencia solo con fuente autorizada.** La carga inicial
+  (`getsebool -a`) solo aporta el nombre y el valor actual (`on`/`off`); por eso
+  las filas no muestran etiquetas «Permanente», «Modificado» ni «Por defecto»
+  mientras no se haya consultado la fuente real. Esa información solo aparece
+  si se obtiene con una herramienta autorizada de solo lectura
+  (`semanage boolean -l -C`, que puede requerir autorización): hasta entonces
+  el pie de la tarjeta indica «Persistencia y cambios locales: sin consultar» y
+  el botón **Cargar personalizaciones completas (Polkit)**. Tras cargarla, cada
+  fila añade junto al nombre técnico `Modificado` o `Por defecto`, y las
+  etiquetas se descartan al pulsar **Actualizar**. Nunca se infieren ni se
+  inventan.
+- El filtro **Modificados** (`*` en el esquema: deshabilitado hasta tener esa
+  consulta) se habilita tras consultar `semanage boolean -l -C`; si aún no se
+  ha cargado, pulsar la píldora informa y ofrece el botón **Autorizar consulta**.
+
+---
+
+### 2.3 Pantalla: SELinux — Contextos (Archivos y Puertos)
+
+Sub-navegación superior con dos pestañas (`Archivos` y `Puertos`). Por defecto
+lista solo las **reglas locales** (`-C`) para mantener la pantalla limpia y
+segura.
+
+#### Sub-pestaña A: Contextos de archivos (`semanage fcontext` + `restorecon`)
+
+```text
++----------------------------------------------------------------------------------+
+| [Escudo] Seguridad                         [Actualizar]  [x Cerrar]              |
+|          SELinux · Contextos de archivos y puertos                               |
++--------------------+-------------------------------------------------------------+
+| SELINUX            |  [ Archivos ]  [ Puertos ]                                  |
+|   [o] Resumen      |                                                             |
+|   [=] Booleanos    |  +-------------------------------------------------------+  |
+| > [#] Contextos    |  | COMPROBAR ETIQUETA DE UNA RUTA (SOLO LECTURA)         |  |
+|   [!] Avisos  (3)  |  |  [/srv/mi-web                          ] [Comprobar]  |  |
+|                    |  |  Etiqueta actual:   unconfined_u:object_r:var_t:s0    |  |
+| CORTAFUEGOS        |  |  Esperada politica: system_u:object_r:httpd_sys_...   |  |
+|   [*] Cortafuegos  |  +-------------------------------------------------------+  |
+|       Activo       |                                                             |
+|       Zona: public |  +-------------------------------------------------------+  |
+|                    |  | REGLAS LOCALES DE ARCHIVOS (2)       [+ Nueva regla]  |  |
+|                    |  |  +-- formulario desplegable al pulsar + Nueva regla + |  |
+|                    |  |  | Ruta o patron: [/srv/web(/.*)?                 ] | |  |
+|                    |  |  | Tipo SELinux:  [httpd_sys_rw_content_t      v ] | |  |
+|                    |  |  | [x] Aplicar etiquetas al guardar (restorecon -R) | |  |
+|                    |  |  | Ruta a reetiquetar: [/srv/web                  ] | |  |
+|                    |  |  |                               [Revisar cambio ->]| |  |
+|                    |  |  +--------------------------------------------------+ |  |
+|                    |  |                                                       |  |
+|                    |  |  +--------------------------------------------------+ |  |
+|                    |  |  | LOCAL   /mnt/Juegos(/.*)?                        | |  |
+|                    |  |  | Tipo: user_home_t · Todos los archivos  [Quitar] | |  |
+|                    |  |  +--------------------------------------------------+ |  |
+|                    |  |  +--------------------------------------------------+ |  |
+|                    |  |  | LOCAL   /srv/web(/.*)?                           | |  |
+|                    |  |  | Tipo: httpd_sys_rw_content_t            [Quitar] | |  |
+|                    |  |  +--------------------------------------------------+ |  |
+|                    |  +-------------------------------------------------------+  |
++--------------------+-------------------------------------------------------------+
+```
+
+**Guardas de seguridad obligatorias para contextos de archivos:**
+- El campo de ruta y el de tipo aplican la **gramática estricta de 2.4.1**
+  (rechazo por defecto): ruta absoluta sin metacaracteres salvo el sufijo
+  `(/.*)?`, sin `..`, estrictamente por debajo de una raíz permitida explícita
+  (`/srv`, `/mnt`, `/media`, `/var/www`, `/home`) y tipo de la lista cerrada. El
+  **validador puro** rechaza además rutas relativas, caracteres de control y
+  raíces críticas del sistema (`/`, `/etc`, `/usr`, `/bin`, `/sbin`, `/lib`,
+  `/lib64`, `/boot`, `/dev`, `/proc`, `/sys`, `/run`). El selector `Tipo SELinux`
+  solo ofrece los tipos de la lista cerrada.
+- Las **comprobaciones previas** (capa separada de 2.4.1, que sí observa el
+  sistema) rechazan enlaces simbólicos en la ruta de destino, comprueban antes de
+  ejecutar `semanage fcontext -a` los conflictos con reglas o equivalencias
+  locales existentes (mismo principio documentado en `docs/STARTMENU.md` para
+  `/mnt/<nombre>`) y comprueban antes de `restorecon -R`, en `/proc/self/mounts`,
+  que no existan sistemas de archivos montados dentro de la carpeta objetivo.
+- El botón `[Quitar]` solo aparece en reglas locales (`-C`); las reglas del
+  sistema son de solo lectura. Ejecuta `semanage fcontext -d <patrón>` y, después,
+  `restorecon -R <ruta base>` en la misma tarjeta (gramática y reversión en 2.4.1).
+
+#### Sub-pestaña B: Contextos de puertos (`semanage port`)
+
+```text
++----------------------------------------------------------------------------------+
+| [Escudo] Seguridad                         [Actualizar]  [x Cerrar]              |
+|          SELinux · Contextos de archivos y puertos                               |
++--------------------+-------------------------------------------------------------+
+| SELINUX            |  [ Archivos ]  [ Puertos ]                                  |
+|   [o] Resumen      |                                                             |
+|   [=] Booleanos    |  +-------------------------------------------------------+  |
+| > [#] Contextos    |  | ETIQUETAS LOCALES DE PUERTOS (1)  [+ Etiquetar puerto]|  |
+|   [!] Avisos  (3)  |  |  +-- formulario desplegable ------------------------+ |  |
+|                    |  |  | Puerto o rango: [2222       ]  [TCP] [UDP]       | |  |
+| CORTAFUEGOS        |  |  | Tipo SELinux:   [ssh_port_t                  v ] | |  |
+|   [*] Cortafuegos  |  |  | Solo tipos de la lista cerrada (ver 2.4.1)       | |  |
+|       Activo       |  |  |                               [Revisar cambio ->]| |  |
+|       Zona: public |  |  +--------------------------------------------------+ |  |
+|                    |  |                                                       |  |
+|                    |  |  +--------------------------------------------------+ |  |
+|                    |  |  | LOCAL · TCP   2222 -> ssh_port_t                 | |  |
+|                    |  |  | [Abrir 2222/tcp en Cortafuegos ->]      [Quitar] | |  |
+|                    |  |  +--------------------------------------------------+ |  |
+|                    |  +-------------------------------------------------------+  |
+|                    |                                                             |
+|                    |  +-------------------------------------------------------+  |
+|                    |  | PUERTOS DE LA POLITICA (SOLO LECTURA)                 |  |
+|                    |  |  [Filtrar por puerto o tipo (ej. 443, http)...     ]  |  |
+|                    |  |  SISTEMA · TCP  http_port_t   80, 443, 8008, 8080...  |  |
+|                    |  |  SISTEMA · TCP  ssh_port_t    22                      |  |
+|                    |  +-------------------------------------------------------+  |
++--------------------+-------------------------------------------------------------+
+```
+
+**Quitar una etiqueta local de puerto:** `[Quitar]` solo aparece en reglas
+locales (`-C`) y abre la confirmación de `pkexec /usr/sbin/semanage port -d -p
+<proto> <puerto>` (gramática, comprobación previa de que la regla es local y
+reversión en 2.4.1).
+
+**Enlace cruzado con Cortafuegos:**
+Al pulsar `[Abrir 2222/tcp en Cortafuegos ->]`, la ventana cambia a la sección
+**Cortafuegos**, abre el formulario `+ Nueva regla` en modo puerto y rellena
+`2222` + `TCP`. El usuario revisa la zona, confirma la acción tal como la
+muestra la vista previa de 3.1 (en `firewalld`, la llamada D-Bus `addPort` al
+estado en ejecución y, si elige **Permanente**, además el `argv` `pkexec
+/usr/bin/firewall-cmd --permanent --zone=<zona> --add-port=2222/tcp`; en `ufw`,
+el `argv` `pkexec /usr/sbin/ufw allow 2222/tcp`) y autoriza con Polkit; nunca se
+abre un puerto automáticamente.
+
+---
+
+### 2.4 Pantalla: SELinux — Avisos de denegaciones (`setroubleshoot` / `sealert`)
+
+Consulta bajo demanda mediante `/usr/bin/sealert` (paquete oficial
+`setroubleshoot-server`).
+
+```text
++----------------------------------------------------------------------------------+
+| [Escudo] Seguridad                         [Actualizar]  [x Cerrar]              |
+|          SELinux · 3 avisos de denegacion recientes                              |
++--------------------+-------------------------------------------------------------+
+| SELINUX            |  +-------------------------------------------------------+  |
+|   [o] Resumen      |  | AVISOS DE DENEGACION (SETROUBLESHOOT)                 |  |
+|   [=] Booleanos    |  |  [Todos (3)] [Con solucion aplicable (2)]             |  |
+|   [#] Contextos    |  |  [Buscar por programa o ruta...                    ]  |  |
+| > [!] Avisos  (3)  |  +-------------------------------------------------------+  |
+|                    |                                                             |
+| CORTAFUEGOS        |  +-------------------------------------------------------+  |
+|   [*] Cortafuegos  |  | [!] AVISO  nginx intento escribir en /var/www/cache   |  |
+|       Activo       |  |     Hace 12 min · 4 veces · Permiso: write (dir)      |  |
+|       Zona: public |  |                                                       |  |
+|                    |  |  ACCION SUGERIDA (confianza alta)                     |  |
+|                    |  |  Cambiar la etiqueta de /var/www/cache para permitir  |  |
+|                    |  |  escritura al servidor web y reaplicarla.             |  |
+|                    |  |  > semanage fcontext -a -t httpd_sys_rw_content_t \   |  |
+|                    |  |      '/var/www/cache(/.*)?'                           |  |
+|                    |  |  > restorecon -R -v /var/www/cache                    |  |
+|                    |  |  [Ver detalles tecnicos v]    [Revisar y aplicar...]  |  |
+|                    |  +-------------------------------------------------------+  |
+|                    |                                                             |
+|                    |  +-------------------------------------------------------+  |
+|                    |  | [!] AVISO  app-local intento una accion sin solucion  |  |
+|                    |  |            automatica sencilla                        |  |
+|                    |  |     Ayer · 1 vez · Permiso: execmem (process)         |  |
+|                    |  |                                                       |  |
+|                    |  |  SUGERENCIA AVANZADA (SOLO LECTURA)                   |  |
+|                    |  |  Esta solucion compilaria un modulo de politica local.|  |
+|                    |  |  Revisala con cuidado antes de ejecutarla a mano:     |  |
+|                    |  |  +--------------------------------------------------+ |  |
+|                    |  |  | ausearch -c 'app-local' --raw | audit2allow ...  | |  |
+|                    |  |  +--------------------------------------------------+ |  |
+|                    |  |  [Ver detalles tecnicos v]         [Copiar comando]   |  |
+|                    |  +-------------------------------------------------------+  |
++--------------------+-------------------------------------------------------------+
+```
+
+**Clasificación estricta de soluciones sugeridas por `sealert`:**
+- **Aplicables con confirmación y Polkit (lista blanca cerrada):**
+  1. `setsebool -P <booleano> <on|off>` (booleano y valor según la gramática 2.4.1).
+  2. `restorecon [-R] [-v] <ruta>` (ruta según la gramática 2.4.1).
+  3. `semanage fcontext -a -t <tipo> <patron>` seguido de `restorecon` (tipo de lista cerrada y patrón según 2.4.1).
+  4. `semanage port -a -t <tipo> -p <tcp|udp> <puerto>` (tipo de lista cerrada, protocolo y puerto según 2.4.1).
+  Las sugerencias de `sealert` no se ejecutan ni se copian al `argv`: primero las
+  analiza el adaptador de 2.4.2 (normalización cerrada de `1`/`0`, rutas de
+  binarios y comillas) que produce campos tipados, y solo después el validador
+  de 2.4.1 construye el `argv`. Una sugerencia que el adaptador no reconozca
+  **exactamente** o que el validador rechace se trata como avanzada de solo
+  lectura (rechazo por defecto); no existe «aplicar de todos modos».
+  Las sugerencias del wireframe anterior son el texto original de `sealert`
+  (con comillas simples y sin ruta absoluta); la tarjeta de confirmación de 3.1
+  muestra siempre el `argv` ya validado, con rutas absolutas, `pkexec` y el valor
+  normalizado.
+- **Solo lectura con botón Copiar (nunca ejecutables desde botón):**
+  - Cualquier sugerencia que use `audit2allow`, `semodule`, tuberías, redirecciones o comandos fuera de la lista blanca.
+  - Una sugerencia de `sealert` que use `setenforce` (con `0`, `1` o cualquier argumento) se **descarta**: ni se muestra ni se ofrece copiarla. `setenforce 1` solo existe en el botón **Volver a Enforcing** del Resumen (2.4.1), nunca como sugerencia.
+
+#### 2.4.1 Gramática estricta de la lista blanca (rechazo por defecto)
+
+Es la **única** definición de entrada válida para toda escritura de SELinux,
+venga del formulario, de una sugerencia de `sealert` (ya convertida a campos
+tipados por el adaptador de 2.4.2) o de la CLI (`selinux_cli.py`). Cubre **todas**
+las escrituras: `setsebool`, `semanage fcontext -a`/`-d`, `semanage port
+-a`/`-d`, `restorecon` y `setenforce 1`.
+
+**Dos capas separadas:**
+1. **Validador puro** (`lib/swayshell/selinux.py`): funciones sin entrada/salida
+   (no leen el sistema de archivos, no consultan `/proc`, no ejecutan
+   subprocesos, no leen reloj ni entorno) que devuelven el `argv` o lanzan
+   `SelinuxError`. Reciben como parámetros los datos del sistema ya obtenidos
+   (por ejemplo `known_names` de `getsebool -a`, las rutas absolutas de los
+   binarios detectados y, si procede, la lista de reglas locales leída antes).
+   **Todo lo que no encaje exactamente se rechaza**, sin normalizar, recortar ni
+   «corregir» la entrada. No se usan expresiones regulares para decidir
+   permisos: las regex solo comprueban la forma de un token ya aislado; la
+   autorización sale de listas cerradas.
+2. **Comprobaciones previas** (`lib/swayshell/selinux_preflight.py`, capa
+   distinta): lo que exige observar el sistema —enlaces simbólicos en la ruta
+   (`os.lstat` por componente), conflictos con reglas locales (`semanage
+   fcontext -l -C`), montajes anidados (`/proc/self/mounts`), existencia previa de
+   la regla que se va a quitar y modo actual (`getenforce`)—. Se ejecutan **solo
+   después** de que el validador acepte, antes de mostrar la confirmación y de
+   nuevo justo antes de lanzar el proceso privilegiado (el sistema puede haber
+   cambiado entre ambos momentos). Un fallo bloquea la acción con una clave
+   `selinux.preflight.*` propia, distinta de los errores de validación, sin tocar
+   nada. Ninguna comprobación previa puede ampliar lo que el validador admite.
+
+| Operación | Gramática admitida (todo lo demás se rechaza) |
+| --- | --- |
+| **Booleano** (`setsebool [-P]`) | El nombre debe aparecer **literalmente** en la lista devuelta por `getsebool -a` en esa misma consulta (igualdad exacta, sin patrones). El valor es solo `on` u `off` (se rechazan `1`, `0`, `true`, mayúsculas y vacío). Los indicadores son únicamente `-P` o ninguno. |
+| **Etiqueta de archivos** (`semanage fcontext -a -t`) | **Tipo:** elemento de una lista cerrada de tipos de contenido definida como constante en `lib/swayshell/selinux.py`, inicialmente `httpd_sys_content_t`, `httpd_sys_rw_content_t`, `httpd_cache_t`, `samba_share_t`, `public_content_t`, `public_content_rw_t`, `user_home_t`, `container_file_t` y `virt_image_t`; no basta con que acabe en `_t` ni con que el tipo exista en la política. **Patrón:** ruta absoluta formada por componentes `[A-Za-z0-9._@+-]{1,255}` separados por `/`, con el único metacaracter permitido el sufijo estándar `(/.*)?` al final; sin `..`, sin componentes `.` ni vacíos (`//`), sin espacios, comillas, `*`, `?`, `[`, `]`, `{`, `}`, `\|`, `^`, `$`, `\`, caracteres de control ni nuevas líneas, y con un máximo de 4096 caracteres. |
+| **Reetiquetado** (`restorecon [-R] [-v]`) | Ruta absoluta con la misma gramática de componentes, **sin** sufijo ni metacaracteres. Los indicadores son un subconjunto fijo de `-R` y `-v`, en ese orden. |
+| **Raíces permitidas** (fcontext y restorecon) | Lista explícita y cerrada: `/srv`, `/mnt`, `/media`, `/var/www` y `/home`. La ruta debe quedar **por debajo** de una raíz, comparando por componentes, no por texto: `/srv/web` es válida; `/srv` (igualdad con la raíz), `/srvx/web`, `/srv/../etc` y cualquier ruta fuera de la lista se rechazan. Las raíces críticas de 2.3 se rechazan además como comprobación redundante, nunca como sustituto de la lista de raíces permitidas. |
+| **Puerto** (`semanage port -a -t -p`) | **Protocolo:** solo `tcp` o `udp` (minúsculas). **Puerto:** entero decimal de 1 a 65535 sin signo ni ceros a la izquierda, o rango `N-M` con 1 ≤ N < M ≤ 65535. **Tipo:** elemento de una lista cerrada, inicialmente `ssh_port_t`, `http_port_t`, `dns_port_t`, `smtp_port_t`, `vnc_port_t` y `syncthing_port_t`. |
+| **Quitar etiqueta de archivos** (`semanage fcontext -d`) | `argv` = `[pkexec, semanage, "fcontext", "-d", <patrón>]`. Un único indicador `-d` y un único argumento posicional: el **patrón**, con exactamente la gramática del patrón de `semanage fcontext -a` (misma ruta absoluta, mismo sufijo `(/.*)?` opcional, mismas raíces permitidas). Sin `-t`, sin `-a`, sin `-D` (borrado total de reglas locales), sin `-m` ni ningún otro indicador. Que el patrón exista como regla **local** es una comprobación previa (`semanage fcontext -l -C`, igualdad exacta de cadena), no del validador. |
+| **Quitar etiqueta de puerto** (`semanage port -d`) | `argv` = `[pkexec, semanage, "port", "-d", "-p", <tcp\|udp>, <puerto>]`. Protocolo y puerto o rango con la gramática de la fila **Puerto**; sin `-t`, sin `-a`, sin `-D`, sin `-m`. Que el par protocolo/puerto exista como regla **local** es una comprobación previa (`semanage port -l -C`, igualdad exacta), no del validador. |
+| **Volver a Enforcing** (`setenforce 1`) | `argv` = `[pkexec, setenforce, "1"]`: exactamente un argumento posicional cuyo valor es la cadena literal `1`. Se rechazan `0`, `Enforcing`, `enforcing`, `Permissive`, `permissive`, `Disabled`, `-1`, `01`, `1 ` (con espacio), vacío, cualquier indicador y cualquier argumento adicional. `validate_set_enforcing()` no recibe ningún parámetro de usuario: el valor `1` es una constante del módulo. Que el modo actual sea `Permissive` es una comprobación previa (`getenforce`): con `Enforcing` no hay nada que hacer y con `Disabled` el botón no existe. |
+| **Reglas comunes** | Un solo valor por argumento (el `argv` nunca se concatena en una cadena); sin ejecutar en un intérprete de shell; el `argv` lo construye únicamente el validador, con `pkexec` como primer elemento y rutas absolutas de binarios oficiales; la vista previa se obtiene del mismo `argv` con `shlex.join` (el entrecomillado es solo de visualización, para que **Copiar** sea seguro en un intérprete; el `argv` ejecutado no contiene comillas); la lista de tipos solo se amplía mediante un PR que la modifique. |
+
+**Reversión de cada operación** (siempre es una acción nueva, con su propia
+confirmación, vista previa y Polkit; nunca automática):
+
+| Operación aplicada | Reversión ofrecida | Notas |
+| --- | --- | --- |
+| `setsebool [-P] <b> <v>` | Mismo `setsebool` con el valor contrario y el mismo `-P`, usando el valor leído de `getsebool` **antes** de aplicar | Sin `-P` el cambio ya se pierde al reiniciar. |
+| `semanage fcontext -a` | `semanage fcontext -d <mismo patrón>` y después `restorecon -R <ruta base>` (cada paso con su `argv` validado) | `-d` no reetiqueta archivos: el `restorecon` posterior devuelve los archivos a la política vigente. |
+| `semanage port -a` | `semanage port -d -p <proto> <puerto>` | Sin pasos adicionales. |
+| `semanage fcontext -d` / `port -d` | Volver a añadir la regla con `-a`, con el tipo anotado al leer `-l -C` antes de quitarla | El tipo se vuelve a validar contra la lista cerrada; si ya no está en ella, no se ofrece. |
+| `restorecon [-R] [-v]` | Ninguna automática: solo aplica la política vigente y no guarda las etiquetas anteriores | Para volver atrás se quita la regla que causó el cambio (fila de `fcontext`) y se repite `restorecon`. |
+| `setenforce 1` | **Ninguna** desde la interfaz | Volver a `Permissive` está prohibido por diseño (no se ofrece nunca); quien lo necesite lo hace fuera de swayshell, bajo su responsabilidad. |
+
+Si una operación de dos pasos queda a medias (`fcontext -a` aplicado y
+`restorecon` fallido), la reversión (`fcontext -d`) y el reintento
+(`restorecon`) se muestran como comandos exactos con la misma tarjeta (véase 3.2,
+«Cambio parcial»).
+
+**Pruebas negativas del validador puro** (en `tests/unit/test_selinux.py`, cada
+caso debe lanzar `SelinuxError` y **no** invocar ningún subproceso **ni acceder
+al sistema de archivos**; la prueba lo impone sustituyendo `subprocess`, `os` y
+`open` por trampas que fallan si se usan):
+- Booleano: nombre que no figura en `known_names` aunque cumpla la forma;
+  valor `1`, `0`, `true`, `ON`, `On` o vacío (el validador **no** normaliza);
+  nombre con espacios, `=`, `;`, `\n` o prefijo `-`; indicadores como `-N` o
+  `--help`.
+- fcontext `-a`: tipo `shadow_t` o `etc_t` (acaban en `_t` pero no están en la
+  lista); tipo con mayúsculas o con `:`; patrón relativo; patrón con `..`, `//`,
+  `/./`, `*`, `[a-z]`, `.+`, `|`, `(/.*)*`, `(/.*)?/x` o `(/.*)?` en medio;
+  ruta igual a una raíz (`/srv`), raíz con prefijo parecido (`/srvx/a`), `/etc/x`,
+  `/usr/x`, `/home/../etc`; ruta de más de 4096 caracteres; salto de línea o
+  carácter de control.
+- fcontext `-d` y port `-d`: indicadores `-D`, `-a`, `-t`, `-m` o repetidos;
+  patrón o puerto fuera de la gramática de la operación `-a`; más de un
+  argumento posicional.
+- restorecon: cualquier metacaracter, el sufijo `(/.*)?`, indicadores `-F`,
+  `-i`, `-n` o repetidos.
+- Puerto: protocolo `sctp`, `TCP`, `tcp,udp` o vacío; puerto `0`, `65536`,
+  `-1`, `08080`, `80a`, rango invertido `9000-8000` o con extremo fuera de
+  1-65535; tipo `unreserved_port_t` o `port_t` fuera de la lista.
+- `setenforce`: no existe parámetro de usuario; la prueba comprueba que el único
+  `argv` posible termina en la constante `1` y que ningún camino del módulo
+  construye `0`, `Permissive` ni `Disabled`.
+
+**Pruebas negativas de las comprobaciones previas** (en
+`tests/unit/test_selinux_preflight.py`, con directorios temporales y ejecutor
+inyectado; cada caso lanza una clave `selinux.preflight.*` y no muta nada): ruta
+que atraviesa un enlace simbólico; conflicto con una regla local existente;
+montaje anidado dentro de la carpeta de `restorecon -R`; regla a quitar que no
+figura en `-l -C` (por ejemplo, una regla del sistema); `setenforce 1` con el
+modo en `Enforcing` o `Disabled`; cambio del sistema entre la confirmación y la
+ejecución (la segunda comprobación bloquea).
+
+#### 2.4.2 Análisis de sugerencias de `sealert` (adaptador, fuera del validador)
+
+`sealert` redacta sus soluciones para personas: suele usar `1`/`0` en
+booleanos, nombres de binario sueltos o con `/sbin/…`, y rutas entre comillas
+simples (`'/var/www/cache(/.*)?'`). El validador de 2.4.1 rechaza todo eso, por
+lo que la traducción vive en un **adaptador** propio
+(`lib/swayshell/selinux_alerts.py`) que solo produce **campos tipados**
+(operación, booleano, valor, tipo, patrón, ruta, protocolo, puerto, indicadores)
+y nunca un `argv` ni una cadena ejecutable. El `argv` lo construye después el
+validador, que vuelve a comprobar cada campo desde cero.
+
+**Reglas del adaptador** (cualquier incumplimiento = sugerencia avanzada de solo
+lectura, con el motivo en «Ver detalles técnicos»):
+1. **Una sola orden por sugerencia**, de hasta 1024 caracteres, sin caracteres
+   de control ni saltos de línea (la continuación `\` + salto no se admite).
+   El único recorte permitido es un prefijo `# ` o `$ ` inicial (indicador de
+   `sealert`).
+2. **Troceado cerrado**, sin intérprete de shell ni `shlex`: los argumentos se
+   separan por un único espacio; un argumento puede ir completo entre comillas
+   simples o dobles; **des-comillado** solo si las comillas abren y cierran el
+   argumento entero, no hay otras comillas dentro y el contenido no incluye
+   `$`, `` ` `` ni `\`. Fuera de comillas un argumento solo admite
+   `[A-Za-z0-9._/@+:=-]`; `|`, `;`, `&`, `<`, `>`, `(`, `)`, `*`, `?`, `$`,
+   `` ` `` y `\` fuera de comillas rechazan la sugerencia entera. El contenido
+   ya des-comillado se entrega tal cual al validador, que aplica la gramática
+   sin más correcciones.
+3. **Programa**: el primer argumento debe ser exactamente `setsebool`,
+   `restorecon` o `semanage`, o su ruta absoluta `/usr/sbin/<nombre>`,
+   `/sbin/<nombre>` o `/usr/bin/<nombre>`. Cualquier otra ruta (`/tmp/…`,
+   relativa, con `~`, otro directorio) o nombre (`Setsebool`, `setenforce`,
+   `audit2allow`) se rechaza. El texto de `sealert` se **descarta** y se usa la
+   ruta absoluta del binario detectado por `selinux.py` (normalización de
+   `/sbin` y `/usr/sbin`: la ejecución siempre usa la ruta detectada).
+4. **Booleanos**: valor `1` → `on`, `0` → `off`; `on` y `off` se aceptan tal
+   cual; cualquier otro (`true`, `yes`, `ON`, vacío, `1;`) se rechaza. Forma
+   única `setsebool [-P] <booleano> <valor>`; se rechaza `-P` repetido, el
+   booleano con `=` y varios pares booleano/valor. El nombre se valida contra
+   `getsebool -a` en el validador, no aquí.
+5. **`restorecon`**: indicadores `-R` y `-v` sueltos, cada uno como mucho una vez,
+   en cualquier orden (se normalizan a `-R -v`); agrupados (`-Rv`), `-F`, `-i`,
+   `-n` o cualquier otro se rechazan. Un único argumento de ruta.
+6. **`semanage fcontext`**: solo la forma `fcontext -a -t <tipo> <patrón>`, en ese
+   orden; `-d`, `-m`, `-D`, `-e` y cualquier otro indicador se rechazan. Un
+   `restorecon` que acompañe a la sugerencia **no se toma de `sealert`**: el
+   flujo añade su propio `restorecon -R` derivado del patrón (2.3) y la línea de
+   `sealert` solo se muestra como información.
+7. **`semanage port`**: solo la forma `port -a -t <tipo> -p <tcp|udp> <puerto>`;
+   marcadores como `PORT_TYPE` o listas `a,b` se rechazan porque no están en la
+   lista cerrada ni cumplen la gramática de puerto.
+8. **Límites**: como máximo 20 sugerencias por aviso y 200 avisos por consulta;
+   el resto se ignora y se indica «hay más avisos» sin ejecutarlos.
+9. **Rechazo por defecto**: lo que no coincide con ninguna de las cuatro formas
+   anteriores (incluido todo `setenforce`, `semodule`, `audit2allow`,
+   tuberías, redirecciones, `;`, `&&`, `$(...)` o argumentos extra) no genera
+   campos tipados y se muestra solo como texto copiable (o se descarta, en el
+   caso de `setenforce`, según 2.4).
+
+La confirmación muestra el `argv` ya validado y, en «Ver detalles técnicos», el
+texto original de `sealert` junto con las normalizaciones aplicadas (por ejemplo,
+«`1` → `on`», «`/sbin/restorecon` → `/usr/sbin/restorecon`», «comillas
+retiradas»).
+
+**Pruebas del adaptador** (en `tests/unit/test_selinux_alerts.py`, con fixtures de
+salida de `sealert` y sin subprocesos): aceptación de `setsebool -P b 1` →
+campos `b`/`on`; `setsebool b 0` → `off`; `/sbin/restorecon -v '/srv/web'` y
+`/usr/sbin/semanage fcontext -a -t httpd_sys_rw_content_t '/srv/web(/.*)?'` →
+campos tipados correctos; rechazo de `setsebool -P b true`, `/tmp/semanage …`,
+`restorecon -Rv /srv/web`, comilla sin cerrar, comillas dentro del argumento,
+`'$(id)'`, `;` y `|` fuera de comillas, `PORT_TYPE`, `setenforce 0`, `semodule -i`,
+una sugerencia con más de 1024 caracteres y varias órdenes en una línea. Además,
+una prueba de integración con el validador comprueba que todo campo aceptado por
+el adaptador pero rechazado por el validador (por ejemplo, un tipo fuera de la
+lista) queda como avanzada de solo lectura y nunca produce `argv`.
+
+---
+
+### 2.5 Pantalla: Cortafuegos (`firewalld` y `ufw`) con el mismo estilo
+
+Reutiliza la arquitectura actual de `FirewallView.qml`, `FirewallService.qml`,
+`lib/swayshell/firewall.py` y `lib/swayshell/firewalld_dbus.py`, adaptada a la
+ventana unificada y alineada con la regla 3 (`AGENTS.md`): **se elimina
+cualquier acción que permita desactivar `firewalld` o `ufw`**. La vista cubre
+los dos motores con las mismas garantías (`BACKENDS = ("firewalld", "ufw")` en
+`lib/swayshell/firewall.py:38`); el wireframe siguiente muestra `firewalld` y las
+diferencias de `ufw` se describen justo después. En ninguno de los dos hay
+interruptor, botón, atajo ni entrada de menú para apagar: el control de estado
+queda como indicador de solo lectura.
+
+```text
++----------------------------------------------------------------------------------+
+| [Escudo] Seguridad                         [Actualizar]  [x Cerrar]              |
+|          Cortafuegos activo (firewalld) · Zona predeterminada: public            |
++--------------------+-------------------------------------------------------------+
+| SELINUX            |  +-------------------------------------------------------+  |
+|   [o] Resumen      |  | ESTADO DEL CORTAFUEGOS (FIREWALLD)                    |  |
+|   [=] Booleanos    |  |  [(*) Activo · Protegiendo la red]   Zona: public     |  |
+|   [#] Contextos    |  |  Entrada no autorizada: Rechazar   Salida: Permitir   |  |
+|   [!] Avisos  (3)  |  +-------------------------------------------------------+  |
+|                    |                                                             |
+| CORTAFUEGOS        |  [ Reglas ]  [ Zonas ]  [ Conexiones ]  [ Registros ]       |
+| > [*] Cortafuegos  |                                                             |
+|       Activo       |  [Tarjeta de confirmacion con comando exacto aqui]          |
+|       Zona: public |                                                             |
+|                    |  +-------------------------------------------------------+  |
+|                    |  | REGLAS DE ENTRADA (ZONA: public)     [+ Nueva regla]  |  |
+|                    |  |  +-- formulario desplegable ------------------------+ |  |
+|                    |  |  | [Puerto o rango] [Servicio comun]                | |  |
+|                    |  |  | [8080 o 8000-8010     ] [TCP] [UDP] [+ Abrir]    | |  |
+|                    |  |  | [i] Si un servicio confinado usa un puerto no    | |  |
+|                    |  |  |     estandar, revisa tambien SELinux -> Puertos. | |  |
+|                    |  |  +--------------------------------------------------+ |  |
+|                    |  |                                                       |  |
+|                    |  |  [v Guardar reglas temporales como permanentes]       |  |
+|                    |  |                                                       |  |
+|                    |  |  [*] SSH         22/tcp     Permitido          [ ON ] |  |
+|                    |  |  [*] HTTP        80/tcp     Sin permiso        [OFF ] |  |
+|                    |  |  [*] HTTPS       443/tcp    Sin permiso        [OFF ] |  |
+|                    |  |  [*] WireGuard   51820/udp  Sin permiso        [OFF ] |  |
+|                    |  |  [*] Syncthing   22000/tcp  Sin permiso        [OFF ] |  |
+|                    |  |                                                       |  |
+|                    |  |  [Todas las reglas y detalles v]                      |  |
+|                    |  +-------------------------------------------------------+  |
++--------------------+-------------------------------------------------------------+
+```
+
+**Si `firewalld` está detenido (estado inactivo):**
+La tarjeta de estado cambia el borde a `Theme.statusWarn`, muestra
+`[!] Inactivo · El cortafuegos no esta protegiendo el equipo` y ofrece un único
+botón `[Activar cortafuegos]`. La activación de `firewalld` se hace con la
+llamada D-Bus de systemd `StartUnit` (`lib/swayshell/firewalld_dbus.py:25,250`),
+que **no es un `argv`** (la interfaz no ejecuta `systemctl` para mutar y esa
+herramienta solo figura como lectura en la lista permitida). Su confirmación
+muestra, por tanto, la **llamada D-Bus real** con el formato de 3.1
+(`org.freedesktop.systemd1.Manager.StartUnit` con los parámetros
+`('firewalld.service', 'replace')`), sin caja de comando ni botón **Copiar**, y
+la explicación en lenguaje llano de que se activará el servicio del cortafuegos
+con autorización de Polkit. Una vez activo, el botón desaparece y no existe
+opción de desactivación.
+
+**Variante `ufw`:**
+- Mismo diseño de tarjeta de estado, reglas, conexiones y registros; la pestaña
+  **Zonas** no existe (`ufw` no tiene zonas; en `FirewallView.qml` solo se
+  muestra con `backend === "firewalld"`) y en su lugar se muestran las políticas
+  de entrada, salida y enrutado (`argv_set_policy`).
+- **Estado protegido:** si `ufw` está activo se muestra como estado de solo
+  lectura, sin interruptor. `ufw disable` y `argv_set_enabled(..., False)`
+  **no pueden construirse ni invocarse** desde ninguna capa.
+- **Si `ufw` está detenido:** la tarjeta pasa a `Theme.statusWarn` y ofrece un único
+  botón `[Activar cortafuegos]`. Su confirmación muestra el comando exacto,
+  generado del mismo `argv` que se ejecuta (`argv_set_enabled` con `True`,
+  `lib/swayshell/firewall.py:291-298`) y con `ufw` y `pkexec` en la lista de
+  herramientas permitidas: `pkexec /usr/sbin/ufw --force enable` (ruta absoluta
+  tal como la resuelve el detector de binarios). El envoltorio
+  `systemd-run --user …` que añade `wrap_privileged_argv` es común a todas las
+  mutaciones y se muestra solo en «Ver detalles técnicos» (3.1).
+- Las reglas (`argv_add_port`, `argv_remove_port`, `argv_add_service`,
+  `argv_remove_ufw_rule`, `argv_set_policy`) y el reflejo de estado posterior a
+  cada escritura siguen las mismas reglas de confirmación de 3.1; su vista previa
+  es el `argv` con `pkexec` en primer lugar (por ejemplo
+  `pkexec /usr/sbin/ufw allow 2222/tcp`).
+
+**Retirada obligatoria de la acción de apagado (PR 1):** el PR que implemente la
+sección elimina del código —no basta con ocultar el control—:
+`argv_set_enabled` con `enabled=False` (`lib/swayshell/firewall.py:291-300`) y
+su rama `ufw disable`; el `StopUnit` de `lib/swayshell/firewalld_dbus.py`
+(entrada de `METHODS` en la línea 26, pertenencia a `WRITE_METHODS` en la 39,
+rama de `set_enabled` en la 250 y su mención en la comprobación `systemd` de
+`_call`, línea 163, que queda solo con `StartUnit`); la variante `kind:
+"disable"` de la confirmación, su despacho `firewall.setEnabled(false)` y el
+interruptor de estado (`shell/core/FirewallView.qml:53-54,76-77,202-203,427-435`;
+el botón de activación de la línea 886 se conserva); el valor `off` de la acción `set-enabled`
+(`shell/core/FirewallService.qml:142-144`; ramas de
+`lib/swayshell/firewall.py:1438-1439,1463,1468,1501-1503`; puente `shell/core/firewall_cli.py`), que
+pasa a aceptar solo `on`; y las cadenas
+`firewall.confirm_disable` y `firewall.disabled_saved` en `i18n/es.json` y
+`i18n/en.json` (paridad). La prueba de aceptación comprueba que ningún `argv`
+construido contiene `disable` ni `stop` para ninguno de los dos motores y que
+llamar a la API de apagado con `False` lanza `FirewallError`.
+
+**Sub-pestañas heredadas con el mismo estilo visual:**
+- **Zonas:** píldoras `IconButton` para cambiar la zona predeterminada (`public`,
+  `home`, `work`, `drop`, etc.) con advertencia de que puede cortar conexiones
+  remotas y vista previa de la llamada D-Bus real
+  `org.fedoraproject.FirewallD1.setDefaultZone` con el parámetro `('<zona>')`
+  (`lib/swayshell/firewalld_dbus.py:24,242-244`), sin `argv` ni botón **Copiar**.
+- **Conexiones:** instantánea de solo lectura (`ss`, hasta 100 filas).
+- **Registros:** instantánea de solo lectura del diario de `firewalld` (`journalctl`).
+
+---
+
+## 3. Estados vacíos, errores, carga y confirmaciones
+
+### 3.1 Tarjeta universal de confirmación con comando exacto y Polkit
+
+Todas las mutaciones de SELinux y Cortafuegos usan el mismo componente
+compartido (`CommandConfirmationCard.qml`), anclado en la parte superior del
+área visible (haciendo `scroller.contentY = 0` al abrirse, igual que ya hace
+`FirewallWindow.qml`):
+
+```text
++---------------------------------------------------------------+
+| [!] Confirmar cambio en SELinux                               |
+|                                                               |
+| Vas a permitir que el servidor web abra conexiones de red.    |
+| Se pedira tu contrasena mediante Polkit.                      |
+|                                                               |
+| Comando exacto que se ejecutara:                              |
+| +-----------------------------------------------------------+ |
+| | pkexec /usr/sbin/setsebool -P httpd_can_network_connect on| |
+| +-----------------------------------------------------------+ |
+|                                                [Copiar]       |
+| Alcance:  [ Hasta reiniciar ]  [(*) Permanente ]              |
+|                                                               |
+|                                    [ Cancelar ] [ Confirmar ] |
++---------------------------------------------------------------+
+```
+
+**Reglas del flujo de confirmación y ejecución:**
+1. **Foco seguro:** `ConfirmationButtons` coloca el foco inicial en **Cancelar**,
+   ignora repeticiones de teclado (`isAutoRepeat`), aplica la guarda de 400 ms al
+   cerrarse y cancela con `Esc`.
+2. **Vista previa exacta y fiel, con un único formato:** la vista previa se genera
+   en Python desde los mismos datos validados que se van a ejecutar (nunca una
+   cadena construida a mano en QML que pueda divergir) y es de dos tipos, según
+   lo que ejecute el backend de esa acción:
+   - **`argv` privilegiado** (SELinux, `ufw` y las escrituras permanentes de
+     `firewalld`): la caja muestra `shlex.join` del `argv` que devuelve el
+     constructor, **siempre con `pkexec` como primer elemento** y rutas absolutas
+     de binarios de la lista permitida, igual en todos los ejemplos del documento
+     (`pkexec /usr/sbin/setsebool -P …`, `pkexec /usr/sbin/ufw --force enable`,
+     `pkexec /usr/bin/firewall-cmd --permanent …`). El envoltorio común
+     `systemd-run --user --pipe --quiet --collect --wait
+     --expand-environment=no -p Type=exec --setenv=… -- …` que añade
+     `wrap_privileged_argv` (`lib/swayshell/firewall.py:409-438`) no ensucia la
+     caja: se muestra completo en «Ver detalles técnicos», con los valores de las
+     variables `--setenv=` de la sesión sustituidos por `…`. Lleva botón
+     **Copiar** (copia la caja, es decir, `pkexec …`).
+   - **Llamada D-Bus** (todas las acciones de `firewalld` sobre el estado en
+     ejecución y su activación): la caja muestra el bus (`system`), destino, ruta
+     de objeto, `interfaz.método` y los parámetros con su firma, tal como los
+     envía `FirewalldClient._call` (`lib/swayshell/firewalld_dbus.py:160-237`),
+     generados por `preview_call(method, args)` desde la misma tabla `METHODS` y
+     los mismos argumentos ya validados. No lleva **Copiar** (no hay comando que
+     pegar en un terminal) y nunca se inventa un `firewall-cmd` equivalente. Se
+     indica que la llamada pide autorización interactiva de Polkit
+     (`ALLOW_INTERACTIVE_AUTHORIZATION`), sin `pkexec`. Si `Gio` no está
+     disponible, el cliente usa `/usr/bin/gdbus call --system --interactive …`
+     con exactamente la misma llamada lógica; el detalle técnico lo indica.
+
+   Tabla de lo que muestra la vista previa en cada acción de Cortafuegos
+   (todas las líneas verificadas en `lib/swayshell/firewall.py` y
+   `lib/swayshell/firewalld_dbus.py`):
+
+   | Acción | Motor | Vista previa |
+   | --- | --- | --- |
+   | Abrir puerto, estado en ejecución | `firewalld` | D-Bus `org.fedoraproject.FirewallD1.zone.addPort`, parámetros `('<zona>', '<puerto>', '<proto>', 0)`, firma `(sssi)` (`firewalld_dbus.py:32,277-278`) |
+   | Quitar puerto, estado en ejecución | `firewalld` | D-Bus `…zone.removePort`, `('<zona>', '<puerto>', '<proto>')`, firma `(sss)` (`:33,280-281`) |
+   | Abrir servicio, estado en ejecución | `firewalld` | D-Bus `…zone.addService`, `('<zona>', '<servicio>', 0)`, firma `(ssi)` (`:34,287-288`) |
+   | Quitar servicio, estado en ejecución | `firewalld` | D-Bus `…zone.removeService`, `('<zona>', '<servicio>')`, firma `(ss)` (`:35,290-291`) |
+   | Alcance **Permanente** de las cuatro anteriores | `firewalld` | Además de la llamada D-Bus, un segundo paso con `argv`: `pkexec /usr/bin/firewall-cmd --permanent --zone=<zona> --add-port=<puerto>/<proto>` (o `--remove-port=`, `--add-service=`, `--remove-service=`) (`firewall.py:1485-1494`). Ambos pasos se muestran en la misma tarjeta, en orden. |
+   | Guardar reglas temporales como permanentes | `firewalld` | `pkexec /usr/bin/firewall-cmd --runtime-to-permanent` (`firewall.py:378-381`) |
+   | Cambiar zona predeterminada | `firewalld` | D-Bus `org.fedoraproject.FirewallD1.setDefaultZone`, `('<zona>')`, firma `(s)` (`firewalld_dbus.py:24,242-244`) |
+   | Activar cortafuegos | `firewalld` | D-Bus `org.freedesktop.systemd1.Manager.StartUnit` en `org.freedesktop.systemd1`, `/org/freedesktop/systemd1`, `('firewalld.service', 'replace')`, firma `(ss)` (`:25,246-250`) |
+   | Abrir/quitar puerto o servicio | `ufw` | `pkexec /usr/sbin/ufw allow <puerto>[/<proto>]`, `pkexec /usr/sbin/ufw --force delete allow <destino>` (`firewall.py:317-366`) |
+   | Cambiar política | `ufw` | `pkexec /usr/sbin/ufw default <política> <dirección>` (`firewall.py:303-307`) |
+   | Quitar regla | `ufw` | `pkexec /usr/sbin/ufw --force delete <acción> [out] <destino>` (`firewall.py:369-375`) |
+   | Activar cortafuegos | `ufw` | `pkexec /usr/sbin/ufw --force enable` (`firewall.py:291-298`) |
+
+   Cuando la acción no indica zona (`zone == ""`), el backend resuelve la zona
+   leyendo `getDefaultZone` antes de escribir (`firewall.py:1334-1337`); la vista
+   previa muestra esa zona ya resuelta, no un valor vacío.
+3. **Ejecución privilegiada sin romper el endurecimiento:**
+   - El proceso del shell mantiene `NoNewPrivileges=yes` en `systemd/swayshell.service`.
+   - Los comandos `argv` privilegiados se ejecutan sin intérprete de shell mediante
+     `systemd-run --user --pipe --quiet --collect --wait --expand-environment=no`
+     envolviendo `pkexec` (las llamadas D-Bus de `firewalld` no pasan por
+     `pkexec`: piden autorización interactiva a Polkit en la propia llamada).
+   - El agente nativo `PolkitAgentController` / `PolkitPromptWindow` presenta la
+     ventana de contraseña con el tema activo, en capa `WlrLayer.Overlay` y foco
+     exclusivo.
+4. **Respaldo sin agente Polkit:** si la sesión no tiene agente de Polkit
+   disponible (`polkit_agent_missing`), se muestra el aviso en `Theme.statusWarn` y
+   el botón **Autenticar en terminal**, que oculta temporalmente
+   `SecurityWindow`, lanza el helper en una terminal flotante `foot`
+   (`ThemedTerminal.js`) con `--terminal` y recarga el estado automáticamente al
+   cerrarse.
+5. **Post-confirmación:** tras cualquier escritura, el servicio vuelve a
+   consultar la fuente real del sistema (`sestatus`, `getsebool`, `semanage`,
+   `firewall-cmd`) para reflejar siempre el estado verdadero, nunca un estado
+   optimista inventado.
+
+### 3.2 Tabla de estados de carga, vacíos y errores
+
+| Categoría | Caso concreto | Comportamiento visual y mensaje en lenguaje llano |
+| --- | --- | --- |
+| **Carga** | Apertura de ventana / cambio de pestaña | Subtítulo en `Theme.accent` («Consultando SELinux…» / «Consultando cortafuegos…»). Controles de escritura deshabilitados (`Theme.disabledControlOpacity`). Sin congelar el cierre (`Esc` y `Cerrar` terminan el subproceso limpio). |
+| **Carga** | Operación privilegiada en curso | Subtítulo «Aplicando cambio…» mientras Polkit y el comando terminan. Límites de tiempo (`deadline`): 30 s lectura, 75 s mutación con Polkit, 160 s operación permanente (`setsebool -P`, `semanage`, `restorecon`, `--permanent`). |
+| **Vacío positivo** | Sin avisos de denegación (`sealert`) | Icono `apply` en `Theme.accent`: «No hay denegaciones recientes de SELinux. Todo funciona con normalidad.» |
+| **Vacío neutro** | Sin reglas locales de archivos o puertos (`-C`) | Texto en `Theme.muted`: «No has añadido reglas locales. Se aplican las reglas predeterminadas de Fedora.» + botón `+ Nueva regla`. |
+| **Vacío neutro** | Búsqueda o filtro sin coincidencias | Texto en `Theme.muted`: «Ningún elemento coincide con «…».» + botón `Limpiar filtro`. |
+| **Vacío neutro** | Sin reglas personalizadas en Cortafuegos / sin conexiones o registros | Mensajes ya existentes en `i18n/es.json` (`firewall.no_rules`, `firewall.connections_empty`, `firewall.logs_empty`). |
+| **Estado especial** | SELinux en `Permissive` | Tarjeta con borde `Theme.statusWarn`: explica que solo registra y no bloquea, con botón único **Volver a Enforcing** (`setenforce 1`). |
+| **Estado especial** | SELinux en `Disabled` | Tarjeta con borde `Theme.statusBad`: explica que SELinux no está activo en el núcleo; deshabilita mutaciones sin ofrecer editar configuración de arranque. |
+| **Paquete ausente** | Falta `semanage` (`policycoreutils-python-utils`) | Tarjeta `MissingPackageCard` con borde `Theme.statusWarn`, explicación en lenguaje llano, caja de solo lectura `sudo dnf install policycoreutils-python-utils` y botón **Abrir terminal** (nunca instala por su cuenta). |
+| **Paquete ausente** | Falta `sealert` (`setroubleshoot-server`) | Misma tarjeta `MissingPackageCard` con `sudo dnf install setroubleshoot-server` y botón **Abrir terminal**. Resumen y Booleanos siguen funcionando sin degradarse. |
+| **Paquete ausente** | Falta `firewalld` (`firewall-cmd`) | Reutiliza la tarjeta existente (`backend === "none"`) con `sudo dnf install firewalld && sudo systemctl enable --now firewalld` y botón **Abrir terminal** (los comandos `sudo dnf install ...` y `sudo systemctl enable --now ...` son texto de ayuda que el usuario copia a mano: la interfaz nunca los ejecuta). |
+| **Autorización lectura** | `semanage` o `sealert` requiere permisos para listar | Nunca lanza Polkit al abrir. Muestra tarjeta con icono `locked`, explicación y botón **Autorizar consulta**. |
+| **Autorización cancelada** | El usuario pulsa Cancelar en Polkit | Aviso breve en `Theme.muted` («Autorización cancelada. No se ha cambiado nada.»). El control conserva el estado real del sistema. |
+| **Sin agente Polkit** | `pkexec` no encuentra agente activo | Aviso en `Theme.statusWarn` + botón **Autenticar en terminal** (`foot`). |
+| **Conflicto / seguridad** | Regla `fcontext` solapada o montaje anidado antes de `restorecon -R` | Se detiene antes de tocar nada, muestra las reglas o montajes detectados en `Theme.statusWarn` y no modifica ningún archivo. |
+| **Cambio parcial** | Falló `restorecon` tras añadir `fcontext`, o difieren runtime y permanente en `firewalld` | Aviso en `Theme.statusWarn` indicando qué parte sí se aplicó y ofreciendo la vista previa exacta (3.1) para reintentar o revertir; los `argv` de reintento y reversión de SELinux salen del validador (tabla de reversión de 2.4.1) y, en `firewalld`, la reversión es la llamada inversa (`removePort`, `removeService`) o `--remove-*` con `--permanent`. |
+| **Tiempo agotado** | Superado el `deadline` | Termina el proceso hijo, libera `busy`, muestra error en `Theme.statusWarn` y permite reintentar con **Actualizar**. |
+| **Usuario `root`** | Helper invocado con `UID 0` | Rechazo inmediato con mensaje claro (`security.root_unsupported`: «Abre esta interfaz como usuario normal.»). |
+
+---
+
+## 4. Paleta, tipografía, iconos y componentes de swayshell
+
+### 4.1 Paleta semántica (`shell/core/Theme.qml`)
+
+Ningún archivo QML de Seguridad declara colores fijos salvo los tres tokens de
+estado de 4.1. Toda superficie, borde, texto y
+estado semántico usa los tokens de `Theme.qml`, garantizando compatibilidad
+automática con los cuatro temas (`themes/retro-terminal.json`,
+`themes/cielo.json`, `themes/crystalshell.json`, `themes/eleven.json`) en modo
+oscuro y claro y con `panels.background.mode` (`solid`, `glass`, `transparent`):
+
+| Rol visual | Token de `Theme.qml` | Uso en Seguridad (SELinux + Cortafuegos) |
+| --- | --- | --- |
+| Fondo de ventana | `Theme.panelBackground` | Marco principal de `SecurityWindow.qml`. |
+| Fondo de tarjetas | `Theme.surfaceGlass` | Tarjetas de estado, formularios, alertas y filtros (`Card`). |
+| Fondo de controles internos | `Theme.controlFill(item)` / `Theme.panelInsetSurface` | Cajas de comando, filas de regla y campos dentro de tarjetas. |
+| Acento / activo | `Theme.accent` y `Theme.accentGlass` | Pestaña activa, interruptores activados y foco de teclado. |
+| Correcto / protegido (verde) | `Theme.statusGood` (token nuevo, verde fijo) | Estado `Enforcing`, Cortafuegos activo, reglas de fábrica sanas y confirmaciones de éxito. |
+| Texto sobre acento | `Theme.accentText` / `Theme.controlAccentText(item)` | Etiquetas sobre botones o píldoras resaltadas (contraste garantizado). |
+| Texto principal | `Theme.text` | Títulos, descripciones en lenguaje llano y comandos exactos. |
+| Texto secundario | `Theme.muted` | Nombres técnicos (`httpd_can_network_connect`), fechas, subtítulos, etiquetas de sección y reglas de fábrica. |
+| Advertencia / regular (amarillo) | `Theme.statusWarn` (token nuevo, amarillo fijo) | Estado `Permissive`, Cortafuegos inactivo, alertas de `setroubleshoot`, bordes de `CommandConfirmationCard` y paquetes ausentes. |
+| Crítico / desprotegido (rojo) | `Theme.statusBad` (token nuevo, rojo fijo) | Estado `Disabled` de SELinux o error grave de estado. |
+| Borde sutil de tarjetas | `Qt.alpha(Theme.muted, 0.3)` / `Theme.panelOutline` | Separación ligera entre tarjetas sin ruido visual. |
+| Controles deshabilitados | `Theme.disabledControlOpacity` (`0.55`) | Botones e interruptores durante carga, lectura o modo `Disabled`. |
+
+**Semáforo de estado (colores fijos, no temáticos).** Los estados de
+seguridad usan los colores clásicos de un cortafuegos y no cambian de tono con
+el tema: **verde** es lo que está bien, **amarillo** lo regular y **rojo** lo
+grave, siempre. Un rojo que por estética del tema saliera rosa, naranja o azul
+confundiría, así que estos tres colores quedan fuera de la paleta temática.
+Solo cambian de luminosidad entre modo oscuro y claro para mantener el
+contraste (relación de contraste mínima de 4.5 frente a la superficie, como el
+umbral de `shell/core/Theme.qml:71`). Cada píldora lleva
+además icono y texto (`Enforcing`, `Permissive`, `Disabled`), para no depender
+solo del color. Se definen como tres tokens propios en `Theme.qml`,
+`Theme.statusGood`, `Theme.statusWarn` y `Theme.statusBad`, con un par de
+valores (oscuro y claro) constante que los archivos `themes/*.json` no pueden
+sobrescribir. El resto de la interfaz (superficies, bordes, texto, acento,
+foco) sigue el tema como se describe arriba. Esta es la única excepción a «sin
+colores fijos» y se limita a esos tres tokens, en una PR previa y pequeña
+(PR 0 de 5.2).
+
+### 4.2 Tipografía, radios y ritmo espacial
+
+Se reutilizan exactamente las métricas de `Theme.qml` y el patrón de
+`FirewallView.qml`:
+
+- **Familia:** `Theme.fontFamily` (`JetBrainsMono Nerd Font` por defecto en
+  `retro-terminal` y `cielo`; `sans-serif` en `crystalshell` y `eleven`, o la
+  fuente elegida por el usuario en **Apariencia -> Fuentes**).
+- **Jerarquía tipográfica:**
+  - Título de ventana: `Theme.bodyFontSize + 5` (18 px), `font.bold: true`.
+  - Encabezados de tarjeta (`SectionHeading`): `Theme.labelFontSize` (11 px),
+    `font.bold: true`, `Font.AllUppercase`, `Theme.muted`.
+  - Cuerpo, descripciones de booleanos, alertas y comandos: `Theme.bodyFontSize` (13 px), `Text.PlainText` siempre (previniendo inyección de texto enriquecido) y filtrado con `Theme.plainText(...)`.
+  - Metadatos (nombre técnico de booleano, zona, alcance, hora): `Theme.labelFontSize` (11 px), `Theme.muted`.
+- **Forma y espaciado:**
+  - Marco de ventana: `Theme.panelRadius`, `Theme.borderWidth`, borde `Theme.accent`.
+  - Tarjetas, campos, botones y cajas de comando: `Theme.controlRadius`, `Theme.borderWidth`.
+  - Interruptores (`ListRow`): respetan automáticamente `Theme.switchShape` (`"square"` en `retro-terminal`, `"pill"` en `cielo`, `crystalshell` y `eleven`) y `Theme.rowStyle` (`"flat"` o `"card"`).
+  - Márgenes y separación: `Theme.spacing`, `Theme.menuRowSpacing`, `Theme.rowHeight`.
+
+### 4.3 Iconografía (`shell/core/Icons.qml`)
+
+Se mantiene la regla de `Icons.qml`: glifos Nerd Fonts v3 escritos con escapes
+auditables (`\uF...` / pares sustitutos) y alternativa Unicode con selector
+textual `\uFE0E`.
+
+**Glifos ya existentes que se reutilizan directamente:**
+
+| Clave en `Icons.qml` | Uso en la interfaz |
+| --- | --- |
+| `firewall` | Sección Cortafuegos y filas de servicios de red. |
+| `locked` | Entrada Seguridad en el menú de inicio y acciones que piden Polkit. |
+| `warning` | Tarjeta de confirmación, avisos de `setroubleshoot` y paquetes ausentes. |
+| `update` | Botón **Actualizar** de la cabecera. |
+| `discard` | Botón **Cerrar** y acción de cancelar/limpiar filtro. |
+| `apply` | Estado protegido sin avisos y guardar reglas permanentes. |
+| `install` | Botones `+ Nueva regla` y `+ Etiquetar puerto`. |
+| `trash` | Quitar regla local en SELinux o Cortafuegos. |
+| `folder` | Contextos de archivos y comprobador de ruta. |
+| `module-toggle` | Sección Booleanos. |
+| `notifications` | Sección Avisos de denegación. |
+| `terminal` / glifo de terminal ya usado en `shell/core/FirewallView.qml:625` | Botón **Abrir terminal** y **Autenticar en terminal**. |
+| `about` | Sección Resumen y detalles técnicos desplegables. |
+
+**Glifos nuevos recomendados en `Icons.qml` (solo 3 incorporaciones mínimas):**
+
+| Nueva clave | Nerd Font (escape) | Alternativa Unicode | Uso |
+| --- | --- | --- | --- |
+| `shield` | `"\uF132"` (FA shield, ya usado en `signal`) | `"🛡\uFE0E"` | Cabecera de Seguridad y entrada SELinux. |
+| `port` | `"\uF0E8"` (FA sitemap / red) | `"⇄\uFE0E"` | Sub-pestaña Contextos de puertos. |
+| `copy` | `"\uF0C5"` (FA copy) | `"❐\uFE0E"` | Botón **Copiar comando** en confirmaciones y alertas avanzadas. |
+
+### 4.4 Componentes existentes de swayshell que se reutilizan
+
+| Archivo existente | Qué se reutiliza exactamente |
+| --- | --- |
+| `shell/ui/IconButton.qml` | Navegación lateral/pestañas, filtros por categoría, acciones de cabecera y botones de confirmación/terminal. |
+| `shell/ui/ListRow.qml` | Filas de booleanos y de servicios del cortafuegos (título en lenguaje llano, `contextLabel` para el nombre técnico o puerto, `detail` para el estado y `switchVisible` con foco de teclado). |
+| `shell/ui/IconGlyph.qml` | Iconos monocromáticos adaptados a `Theme.accent` / `Theme.statusWarn` / `Theme.muted`. |
+| `shell/ui/ThemedField.qml` | Buscador de booleanos, buscador de avisos, entrada de ruta/patrón y campo de puerto/rango con validación visual (`invalid`). |
+| `shell/ui/ConfirmationButtons.qml` | Pareja `Cancelar` / `Confirmar` con foco inicial seguro en `Cancelar`, guarda de 400 ms y protección ante repetición de teclas. |
+| `shell/ui/StableFlickable.qml` + `shell/ui/ThemedScrollBar.qml` | Desplazamiento vertical del área principal y listas largas sin saltos de posición. |
+| `shell/ui/PlainToolTip.qml` | Ayuda breve al pasar el cursor sobre insignias de persistencia o botones deshabilitados. |
+| `shell/core/Clipboard.qml` | Botón **Copiar comando** en confirmaciones y sugerencias avanzadas de `sealert`. |
+| `shell/core/PolkitAgentController.qml` + `PolkitPromptWindow.qml` | Diálogo nativo de contraseña de Polkit al confirmar cualquier escritura. |
+| `shell/core/ThemedTerminal.js` + `shell/core/terminal_prompt.py` | Respaldo en `foot` cuando falta el agente Polkit o falta un paquete oficial (`policycoreutils-python-utils`, `setroubleshoot-server`, `firewalld`). |
+| `shell/core/FirewallService.qml` + `FirewallView.qml` | Base directa de la sección Cortafuegos (conservando validaciones, zonas, servicios, puertos, conexiones y registros). |
+| `lib/swayshell/firewall.py` + `lib/swayshell/firewalld_dbus.py` | Validación de puertos/rangos, `wrap_privileged_argv` (`systemd-run --user` + `pkexec`), detección de agente Polkit ausente y cliente D-Bus de `firewalld`. |
+
+---
+
+## 5. Componentes a crear y orden de entrega en PRs pequeños
+
+### 5.1 Inventario de archivos nuevos y cambios previstos
+
+#### Capa Python (`lib/swayshell/` y `shell/core/`)
+- **Nuevo `lib/swayshell/selinux.py`**:
+  - Detección de binarios oficiales por ruta absoluta (`/usr/sbin/` y `/usr/bin/`):
+    `sestatus`, `getenforce`, `getsebool`, `setsebool`, `semanage`,
+    `restorecon`, `matchpathcon`, `setenforce`, `sealert`, `pkexec`,
+    `systemd-run`, `foot`.
+  - Lecturas sin privilegios: `read_summary()`, `read_booleans()`,
+    `check_path_context(path)`.
+  - Lecturas que pueden requerir Polkit (`needsAuth`): `read_local_booleans()`,
+    `read_fcontexts()`, `read_ports()`.
+  - **Validadores puros** y constructores de `argv` (sin shell, **sin entrada/salida**:
+    no tocan el sistema de archivos, `/proc`, subprocesos ni entorno; reciben los
+    datos del sistema como parámetros):
+    - Todos implementan la gramática estricta de 2.4.1 con **rechazo por
+      defecto**; ninguno acepta un valor solo porque cumpla una regex ni
+      normaliza la entrada (la única normalización es la del adaptador de 2.4.2).
+    - `validate_boolean(name, value, known_names)` (nombre presente en la lista
+      `known_names` obtenida de `getsebool -a` en esa consulta y valor
+      `on`/`off`; la forma `^[A-Za-z][A-Za-z0-9_]{0,127}$` es solo una
+      comprobación de forma del token).
+    - `validate_selinux_type(type_name, kind)` (pertenencia a las listas
+      cerradas de tipos de contenido y de tipos de puerto; nunca solo `*_t`).
+    - `validate_fcontext_pattern(pattern)` y `validate_relabel_path(path)` (ruta
+      absoluta con el único metacaracter `(/.*)?` en fcontext, sin `..`,
+      estrictamente por debajo de una raíz permitida comparada por
+      componentes y sin raíces críticas; todo por comparación de cadenas).
+    - `build_fcontext_delete(pattern)`, `build_port_delete(protocol, port)`:
+      `argv` de `semanage fcontext -d` y `semanage port -d` con la gramática de 2.4.1.
+    - `validate_port_input` y `validate_protocol` de `lib/swayshell/firewall.py`
+      se reutilizan para el formato; `semanage port` añade el tipo de lista
+      cerrada, solo `tcp`/`udp` y el intervalo 1-65535.
+    - `preview_command(argv)` devolviendo `shlex.join` del mismo `argv` que se
+      ejecutará (solo visualización).
+    - `build_set_enforcing()` (constante `1`, sin parámetros: nunca `0` ni edición
+      de `disabled`).
+  - **Comprobaciones previas** (capa separada, `lib/swayshell/selinux_preflight.py`,
+    única con acceso al sistema): enlaces simbólicos por componente (`os.lstat`),
+    conflictos con reglas locales (`semanage fcontext -l -C`), montajes anidados
+    (`/proc/self/mounts`), existencia local de la regla a quitar (`-l -C`) y modo
+    actual (`getenforce`). Se ejecutan tras el validador, antes de la
+    confirmación y otra vez justo antes de ejecutar; claves `selinux.preflight.*`.
+- **Nuevo `lib/swayshell/selinux_alerts.py`**:
+  - Consulta bajo demanda a `sealert`, parseo defensivo y sanitización de
+    campos (`CONTROL_CHARS_RE`, límites de longitud).
+  - **Adaptador de sugerencias** de 2.4.2 (normalización cerrada `1`/`0` →
+    `on`/`off`, `/sbin` y `/usr/sbin` → ruta detectada, des-comillado de
+    argumento completo) que produce campos tipados, nunca un `argv`; clasifica en
+    lista blanca segura (`setsebool`, `restorecon`, `semanage fcontext`,
+    `semanage port`) frente a sugerencias avanzadas de solo lectura
+    (`audit2allow`, `semodule`, etc.) con **rechazo por defecto**; descarta
+    `setenforce`.
+- **Nuevo `shell/core/selinux_cli.py`**:
+  - Puente JSON CLI análogo a `shell/core/firewall_cli.py` (rechaza `UID 0`,
+    expone `summary`, `booleans`, `contexts`, `check-path`, `alerts`,
+    `preview`, `set-boolean`, `add-fcontext`, `remove-fcontext`
+    (`semanage fcontext -d`), `add-port`, `remove-port` (`semanage port -d`),
+    `apply-alert-fix`, `set-enforcing` (solo `setenforce 1`) y `--terminal`).
+- **Modificación en `lib/swayshell/firewall.py` y `lib/swayshell/firewalld_dbus.py`**:
+  - Exponer `preview_command(argv)` en `firewall.py` sobre el `argv` real
+    (`pkexec` + `firewall-cmd` en las escrituras permanentes y `--runtime-to-permanent`;
+    `pkexec` + `ufw` en `ufw`), y `preview_call(method, args)` en
+    `firewalld_dbus.py` sobre la llamada D-Bus real (método, interfaz, destino,
+    ruta, parámetros y firma de `METHODS`) para las acciones de `firewalld` sobre
+    el estado en ejecución, el cambio de zona y la activación (`StartUnit`). Las
+    dos salen de los mismos datos validados que se ejecutan; nunca se compone un
+    `firewall-cmd` equivalente a una llamada D-Bus.
+  - Retirar y **eliminar del código** toda acción de desactivar el cortafuegos:
+    `firewalld` (`StopUnit`: `lib/swayshell/firewalld_dbus.py:26,39,163,250`) y
+    `ufw` (`ufw disable` en `argv_set_enabled`, `lib/swayshell/firewall.py:299`),
+    junto con `kind: "disable"` y `setEnabled(false)` en
+    `shell/core/FirewallView.qml:53-54,76-77,202-203,427-435`, conservando
+    únicamente la activación (`StartUnit` en `firewalld`;
+    `pkexec /usr/sbin/ufw --force enable` en `ufw`) cuando el servicio esté
+    detenido. Pruebas en `tests/unit/` que demuestran que no existe ningún `argv`
+    de apagado, que `StopUnit` ya no figura en `METHODS` ni en `WRITE_METHODS` y
+    que `set-enabled off` se rechaza.
+
+#### Capa QML (`shell/ui/` y `shell/core/`)
+- **Nuevos componentes reutilizables en `shell/ui/`** (registrados en `shell/ui/qmldir`):
+  - `SecurityCard.qml`: tarjeta estándar (`Card` + `SectionHeading` extraídos de `FirewallView.qml`).
+  - `CommandConfirmationCard.qml`: tarjeta universal de confirmación con resumen llano, caja de vista previa exacta seleccionable (`argv` con `pkexec` y botón **Copiar**, o llamada D-Bus sin **Copiar**, según 3.1), selector de alcance opcional (`Hasta reiniciar` / `Permanente`) y `ConfirmationButtons`.
+  - `MissingPackageCard.qml`: tarjeta uniforme para herramientas oficiales ausentes (`policycoreutils-python-utils`, `setroubleshoot-server`, `firewalld`) con comando `sudo dnf install ...` y botón **Abrir terminal**.
+- **Nuevos servicios y vistas en `shell/core/`** (registrados en `shell/core/qmldir`):
+  - `SelinuxService.qml`: servicio QML análogo a `FirewallService.qml` (procesos bajo demanda, `deadline`, `needsAuth`, `authRetry`, respaldo en terminal `foot`, cero sondeos en `Component.onCompleted`).
+  - `SecurityWindow.qml`: ventana unificada en `WlrLayer.Overlay` con barra lateral adaptable (o pestañas en ancho reducido), cabecera compartida y gestión de `initialSection` + enlace cruzado SELinux <-> Cortafuegos.
+  - `SelinuxSummaryView.qml`: pantalla de resumen de estado de solo lectura.
+  - `SelinuxBooleansView.qml`: buscador, filtros por categoría e interruptores de booleanos.
+  - `SelinuxContextsView.qml`: sub-pestañas Archivos y Puertos + comprobador de ruta.
+  - `SelinuxAlertsView.qml`: lista de avisos de `setroubleshoot`, detalles desplegables y soluciones sugeridas.
+- **Modificaciones en archivos existentes**:
+  - `shell/core/FirewallView.qml`: adoptar `SecurityCard`, `CommandConfirmationCard` y `MissingPackageCard`; retirar el interruptor y la confirmación `kind: "disable"` de apagado (`firewalld` y `ufw`); aceptar `prefillPort(port, protocol)` desde SELinux.
+  - `shell/core/FirewallWindow.qml`: delegar en `SecurityWindow.qml` (o sustituirse manteniendo la propiedad `services.firewall` y el IPC `swayshell open firewall`).
+  - `shell/core/Icons.qml`: añadir `shield`, `port` y `copy`.
+  - `shell/shell.qml`: instanciar `SecurityWindow`, añadir IPC `open("selinux")` y `open("security")`, cerrar la ventana en `sessionLockScreen.onLockRequested`.
+  - `shell/modules/startmenu/Panel.qml`: añadir entrada `SELinux` junto a `Cortafuegos` en `pages.security` con palabras clave de búsqueda (`SELinux booleans contextos alertas setroubleshoot`).
+  - `i18n/es.json` y `i18n/en.json`: claves `security.*`, `selinux.*` y descripciones curadas de booleanos frecuentes.
+  - `tests/unit/test_project_rules.py`: añadir las rutas absolutas oficiales de SELinux a `APPROVED_PROGRAM_PATHS` en la misma PR donde se introduzca el backend Python.
+
+### 5.2 Orden de entrega en PRs pequeños
+
+Cada PR es autocontenida, deja la CI en verde y puede revisarse de forma
+independiente comprobando las reglas 1, 2, 3 y 9 de `AGENTS.md`:
+
+| Orden | PR | Alcance concreto | Pruebas y criterios de aceptación |
+| --- | --- | --- | --- |
+| **PR 0** | **Tokens de estado fijos** | Añadir a `shell/core/Theme.qml` `statusGood`, `statusWarn` y `statusBad` como constantes (verde, amarillo y rojo clásicos, con valor oscuro y claro) que no leen `themes/*.json` ni `livePalette`. | Prueba de que los tres tokens son idénticos en los cuatro temas, de que ninguna paleta de usuario los sobrescribe y de que la relación de contraste frente a la superficie es de al menos 4.5 (como el umbral de `shell/core/Theme.qml:71`) en oscuro y claro; sin otros colores fijos en los QML de Seguridad. |
+| **PR 1** | **Componentes compartidos y endurecimiento de Cortafuegos** | Crear `SecurityCard.qml`, `CommandConfirmationCard.qml` y `MissingPackageCard.qml`. Adaptar `FirewallView.qml` y `lib/swayshell/firewall.py` para mostrar antes de confirmar la vista previa exacta de 3.1 (el `argv` con `pkexec` o, en `firewalld`, la llamada D-Bus real con método y parámetros) y `lib/swayshell/firewalld_dbus.py` para `preview_call`, y **eliminar la opción de desactivar `firewalld` y `ufw`** (incluido `ufw disable`, `StopUnit` y el despacho de `FirewallView.qml:202-203`). Añadir `shield`, `port` y `copy` en `Icons.qml`. | Pruebas unitarias de `preview_command` y `preview_call` (la vista previa coincide carácter a carácter con el `argv` o con los argumentos de la llamada D-Bus que recibe el ejecutor de prueba); prueba de que no existe `argv` de apagado (`disable`/`stop`) ni acción `set-enabled off` en ninguno de los dos motores, de que `StopUnit` no figura en `METHODS` ni en `WRITE_METHODS` y de que la activación de `firewalld` muestra la llamada D-Bus `StartUnit` sin caja de comando ni **Copiar**; prueba de las cadenas `firewall.confirm_disable`/`firewall.disabled_saved` retiradas con paridad es/en; pruebas QML de `CommandConfirmationCard` y `FirewallView`; `test_project_rules.py` en verde. |
+| **PR 2** | **Backend Python SELinux (solo lectura: resumen y booleanos)** | Crear `lib/swayshell/selinux.py` (lecturas `sestatus`, `getenforce`, `getsebool -a` y catálogo curado) y `shell/core/selinux_cli.py`. Registrar las rutas absolutas oficiales de SELinux en `tests/unit/test_project_rules.py`. | `tests/unit/test_selinux.py` con fixtures de `Enforcing`, `Permissive`, `Disabled`, `getsebool -a`, `UID 0`, caracteres de control y binarios ausentes; sin sondeos al importar. |
+| **PR 3** | **Ventana unificada `SecurityWindow.qml` y Resumen SELinux** | Crear `SelinuxService.qml`, `SecurityWindow.qml` y `SelinuxSummaryView.qml`. Integrar en `shell/shell.qml` (IPC `selinux`, `firewall`, `security` y cierre al bloquear pantalla) y añadir `SELinux` en `Inicio -> Sistema -> Seguridad`. | Pruebas de navegación lateral/adaptable, compatibilidad hacia atrás de `swayshell open firewall`, ausencia de sondeos al arrancar y modo solo lectura (con `setenforce 1` solo desde `Permissive`: constante `1` en el validador y comprobación previa de `getenforce`, sin reversión ofrecida). |
+| **PR 4** | **SELinux · Booleanos (búsqueda, filtros y escritura)** | Añadir validadores y `argv` de `setsebool [-P]` en `lib/swayshell/selinux.py`, soporte `needsAuth` para `semanage boolean -l -C` y la vista `SelinuxBooleansView.qml` con confirmación de comando exacto y Polkit (más respaldo en `foot`). | Pruebas unitarias de la gramática 2.4.1 para booleanos (pertenencia a `getsebool -a`, solo `on`/`off`, casos negativos) y `argv` (`-P` vs temporal), pruebas QML de búsqueda/filtros/cancelación y reversión del interruptor si Polkit se cancela. |
+| **PR 5** | **SELinux · Contextos de archivos y puertos** | Añadir comprobación de ruta (`matchpathcon`), gestión de reglas locales `semanage fcontext -a`/`-d` + `restorecon` (con guardas de rutas críticas en el validador puro) y `semanage port -a`/`-d`, la capa `lib/swayshell/selinux_preflight.py` (enlaces, conflictos, montajes anidados y existencia local de la regla a quitar), más `SelinuxContextsView.qml` y el enlace cruzado hacia Cortafuegos. | Pruebas unitarias exhaustivas de rechazo del validador puro (gramática 2.4.1, sin subprocesos ni sistema de archivos) de tipos fuera de la lista cerrada, patrones con metacaracteres o `..`, rutas iguales a una raíz o fuera de las raíces permitidas, indicadores de `-d` no admitidos, protocolos distintos de `tcp`/`udp` y puertos fuera de 1-65535; pruebas aparte de `test_selinux_preflight.py` para enlaces, conflictos, montajes anidados y reglas ausentes de `-l -C`; pruebas de las reversiones de la tabla de 2.4.1; prueba del salto pre-rellenado hacia Cortafuegos sin mutación automática. |
+| **PR 6** | **SELinux · Avisos (`setroubleshoot` / `sealert`)** | Crear `lib/swayshell/selinux_alerts.py` (parser defensivo, adaptador de 2.4.2 con rechazo por defecto y lista blanca estricta de soluciones) y `SelinuxAlertsView.qml`, incluyendo `MissingPackageCard` cuando falta `setroubleshoot-server`. | Pruebas unitarias con salidas reales/fixtures de `sealert` (`test_selinux_alerts.py`): normalización de `1`/`0`, `/sbin/…` y comillas según 2.4.2; solo las soluciones que el adaptador reconoce y cumplen exactamente la gramática 2.4.1 habilitan confirmación con la vista previa `pkexec …` (las demás, aunque tengan forma válida, quedan solo copiables); `audit2allow`/`semodule` quedan solo copiables y todo `setenforce` se descarta. |
+| **PR 7** | **Pulido multi-tema, accesibilidad y documentación** | Revisión visual y de contraste en los 4 temas (`retro-terminal`, `cielo`, `crystalshell`, `eleven`) en modo oscuro y claro y modos `solid`/`glass`/`transparent`; completar `i18n/es.json` y `i18n/en.json`; actualizar `docs/STARTMENU.md` y `docs/DISENO.md`. | Smoke tests y revisión de accesibilidad con teclado (`Tab`, flechas, `Esc`); verificación completa de `tests/unit/test_project_rules.py` y suite completa de pruebas. |
