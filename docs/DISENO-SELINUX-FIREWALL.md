@@ -355,7 +355,11 @@ segura.
   que no existan sistemas de archivos montados dentro de la carpeta objetivo.
 - El botón `[Quitar]` solo aparece en reglas locales (`-C`); las reglas del
   sistema son de solo lectura. Ejecuta `semanage fcontext -d <patrón>` y, después,
-  `restorecon -R <ruta base>` en la misma tarjeta (gramática y reversión en 2.4.1).
+  `restorecon -R <ruta base>` como **segundo paso de la misma tarjeta**, sin
+  «paso siguiente» ni `followUp` aparte (gramática y reversión en 2.4.1): si el
+  primero falla, el segundo no se ejecuta; si la carpeta ya no existe, solo se
+  ejecuta la baja de la regla; si el segundo falla, la baja sigue aplicada y la
+  tarjeta ofrece reintentar solo el reetiquetado (3.2, «Cambio parcial»).
 
 #### Sub-pestaña B: Contextos de puertos (`semanage port`)
 
@@ -432,7 +436,7 @@ Consulta bajo demanda mediante `/usr/bin/sealert` (paquete oficial
 |                    |  |  escritura al servidor web y reaplicarla.             |  |
 |                    |  |  > semanage fcontext -a -t httpd_sys_rw_content_t \   |  |
 |                    |  |      '/var/www/cache(/.*)?'                           |  |
-|                    |  |  > restorecon -R -v /var/www/cache                    |  |
+|                    |  |  > restorecon -R /var/www/cache                       |  |
 |                    |  |  [Ver detalles tecnicos v]    [Revisar y aplicar...]  |  |
 |                    |  +-------------------------------------------------------+  |
 |                    |                                                             |
@@ -455,7 +459,8 @@ Consulta bajo demanda mediante `/usr/bin/sealert` (paquete oficial
 **Clasificación estricta de soluciones sugeridas por `sealert`:**
 - **Aplicables con confirmación y Polkit (lista blanca cerrada):**
   1. `setsebool -P <booleano> <on|off>` (booleano y valor según la gramática 2.4.1).
-  2. `restorecon [-R] [-v] <ruta>` (ruta según la gramática 2.4.1).
+  2. `restorecon [-R] <ruta>` (ruta según la gramática 2.4.1; el `-v` que
+     pueda traer una sugerencia no pasa al `argv`, véase 2.4.1).
   3. `semanage fcontext -a -t <tipo> <patron>` seguido de `restorecon` (tipo de lista cerrada y patrón según 2.4.1).
   4. `semanage port -a -t <tipo> -p <tcp|udp> <puerto>` (tipo de lista cerrada, protocolo y puerto según 2.4.1).
   Las sugerencias de `sealert` no se ejecutan ni se copian al `argv`: primero las
@@ -493,24 +498,84 @@ las escrituras: `setsebool`, `semanage fcontext -a`/`-d`, `semanage port
    autorización sale de listas cerradas.
 2. **Comprobaciones previas** (`lib/swayshell/selinux_preflight.py`, capa
    distinta): lo que exige observar el sistema —enlaces simbólicos en la ruta
-   (`os.lstat` por componente), conflictos con reglas locales (`semanage
-   fcontext -l -C`), montajes anidados (`/proc/self/mounts`), existencia previa de
-   la regla que se va a quitar y modo actual (`getenforce`)—. Se ejecutan **solo
-   después** de que el validador acepte, antes de mostrar la confirmación y de
-   nuevo justo antes de lanzar el proceso privilegiado (el sistema puede haber
-   cambiado entre ambos momentos). Un fallo bloquea la acción con una clave
+   (`os.lstat` por componente), conflictos con reglas locales de archivos,
+   montajes anidados (`/proc/self/mounts`), existencia previa de la regla que se
+   va a quitar y modo actual (`getenforce`)—. Se ejecutan **solo después** de que
+   el validador acepte, antes de mostrar la confirmación y de nuevo justo antes
+   de lanzar el proceso privilegiado (el sistema puede haber cambiado entre
+   ambos momentos). Un fallo bloquea la acción con una clave
    `selinux.preflight.*` propia, distinta de los errores de validación, sin tocar
    nada. Ninguna comprobación previa puede ampliar lo que el validador admite.
+   **Solo lee lo que un usuario puede leer** (el único programa que ejecuta es
+   `getenforce`); `semanage fcontext -l -C` y `semanage port -l -C` fallan sin
+   privilegios porque el almacén de la política (`/var/lib/selinux`) es de root,
+   así que no son una base posible de una comprobación sin Polkit:
+   - **Archivos:** las reglas locales y las equivalencias salen de los archivos
+     que `semanage` mantiene legibles, `file_contexts.local`, `file_contexts.subs`
+     y `file_contexts.subs_dist`, en `contexts/files/` de la política activa
+     (`/etc/selinux/<política>/`, con `<política>` = `SELINUXTYPE` de
+     `/etc/selinux/config`, validada contra `targeted`, `minimum` o `mls`). Los
+     lectores son inyectables en las pruebas, son de solo lectura y acotados, y un
+     archivo ausente es «sin reglas»; uno ilegible o con otra forma es
+     `selinux.preflight.read_failed` (se rechaza, no se repara); lo mismo vale
+     para `SELINUXTYPE` entre comillas o con comentario al final (se quitan
+     antes de compararlo con la lista cerrada) y para una regla local de más de
+     4096 caracteres. Se rechazan: el mismo patrón (con o sin `(/.*)?`), una
+     regla con sufijo que cubre la ruta nueva, una regla por debajo de la nueva
+     (una regla es una expresión regular sobre la **ruta entera**, y `.` casa
+     con cualquier carácter, también con `/`: `/srv/w.b` etiqueta `/srv/web` y
+     `/srv/a.b` etiqueta también `/srv/a/b`, y `/srv/.+` todo lo que cuelga de
+     `/srv` a cualquier profundidad; dos rutas coinciden si algún archivo casa
+     con ambas, y «debajo de» es el sufijo `(/.*)?`, un `/` final seguido de
+     cualquier cosa. Se decide sin motor de expresiones regulares con el
+     producto de dos autómatas lineales sobre la ruta completa —con `/` como
+     literal, `.` como cualquier carácter, `\.` como un punto literal, `+` como
+     sufijo del átomo anterior, búsqueda en anchura
+     (cola `deque` con `popleft`) sobre pares de estados, a lo sumo 256×256—,
+     así `w.b` y `we+b`, `v1.2` y `v.12`, o `/srv/.+` y `/srv/x/y` coinciden
+     aunque ninguno case con el otro; una ruta con más de dos `+` en un
+     componente, con un `+` que no repite nada, que sigue a un `/` o a otro
+     `+`, con un `\` que no escapa un `.`, o demasiado larga para el autómata,
+     no se evalúa y se da por coincidente; las rutas sin `.`, `+` ni `\` se
+     comparan como texto sin límite. El patrón **nuevo** se compara tal como lo
+     recibe `semanage` (con cada `.` escapado), así que `/srv/a.b` no choca con
+     una regla `/srv/axb`; el `+` y el `.` sin escapar solo se leen aquí de reglas
+     que ya existen. Una regla que no es una ruta simple se acota por su
+     comienzo literal, que termina antes del componente donde deja de serlo y,
+     si ese componente empieza por un cuantificador (`*`, `?`, `{`), también
+     antes del nombre anterior (el cuantificador actúa sobre la `/` previa y
+     puede quitarla: `/srv/web/*x` casa con `/srv/webx`); sin nombre que
+     quede, choca con todo),
+     y una equivalencia (`subs` o `subs_dist`) cuya ruta base sea igual al
+     **origen** o esté debajo de él (lo único que valida `semanage`: una ruta
+     que empieza por `origen/`). El destino se ignora (con `/var/home /home` o
+     `/etc/extensions/* /` no se bloquearía todo `/home` ni todas las rutas), y
+     el origen se corta en su primer componente que no es un nombre plano (`*`).
+   - **Puertos:** no hay archivo legible, así que las reglas locales se piden
+     con una acción **explícita y privilegiada**, `list-local-ports`
+     (`pkexec semanage port -l -C`, con el mismo transporte `systemd-run --user`,
+     `argv` validado, plazo de 75 s y claves de error propias). Es una lectura:
+     nunca se lanza sola ni al abrir la ventana, y su orden exacto se muestra
+     como en cualquier acción privilegiada. La interfaz pasa el resultado
+     (`rules`, una lista de `{type, protocol, port}`) como último parámetro
+     opcional JSON de `preview-port`/`set-port`/`preview-remove-port`/`remove-port`
+     y el puente lo vuelve a validar (`decode_local_ports`: forma exacta, tipos y
+     puertos con la gramática de la fila **Puerto**, tope de reglas y de tamaño).
+     **Aplicar no vuelve a listar** (no hay una segunda confirmación de Polkit):
+     sin esos datos no se compara nada y `semanage` rechaza por sí mismo un
+     duplicado o una regla que no existe (`selinux.port_failed`). Las reglas
+     `sctp` y `dccp` de la lista se ignoran: ninguna acción las toca y no deben
+     bloquear las de `tcp` y `udp`.
 
 | Operación | Gramática admitida (todo lo demás se rechaza) |
 | --- | --- |
 | **Booleano** (`setsebool [-P]`) | El nombre debe aparecer **literalmente** en la lista devuelta por `getsebool -a` en esa misma consulta (igualdad exacta, sin patrones). El valor es solo `on` u `off` (se rechazan `1`, `0`, `true`, mayúsculas y vacío). Los indicadores son únicamente `-P` o ninguno. |
-| **Etiqueta de archivos** (`semanage fcontext -a -t`) | **Tipo:** elemento de una lista cerrada de tipos de contenido definida como constante en `lib/swayshell/selinux.py`, inicialmente `httpd_sys_content_t`, `httpd_sys_rw_content_t`, `httpd_cache_t`, `samba_share_t`, `public_content_t`, `public_content_rw_t`, `user_home_t`, `container_file_t` y `virt_image_t`; no basta con que acabe en `_t` ni con que el tipo exista en la política. **Patrón:** ruta absoluta formada por componentes `[A-Za-z0-9._@+-]{1,255}` separados por `/`, con el único metacaracter permitido el sufijo estándar `(/.*)?` al final; sin `..`, sin componentes `.` ni vacíos (`//`), sin espacios, comillas, `*`, `?`, `[`, `]`, `{`, `}`, `\|`, `^`, `$`, `\`, caracteres de control ni nuevas líneas, y con un máximo de 4096 caracteres. |
-| **Reetiquetado** (`restorecon [-R] [-v]`) | Ruta absoluta con la misma gramática de componentes, **sin** sufijo ni metacaracteres. Los indicadores son un subconjunto fijo de `-R` y `-v`, en ese orden. |
+| **Etiqueta de archivos** (`semanage fcontext -a -t`) | **Tipo:** elemento de una lista cerrada de tipos de contenido definida como constante en `lib/swayshell/selinux.py`, inicialmente `httpd_sys_content_t`, `httpd_sys_rw_content_t`, `httpd_cache_t`, `samba_share_t`, `public_content_t`, `public_content_rw_t`, `user_home_t`, `container_file_t` y `virt_image_t`; no basta con que acabe en `_t` ni con que el tipo exista en la política. **Patrón:** ruta absoluta formada por componentes `[A-Za-z0-9._@+-]{1,255}` separados por `/`, con el único metacaracter permitido el sufijo estándar `(/.*)?` al final; sin `..`, sin componentes `.` ni vacíos (`//`), sin un `+` justo detrás de un `.` (`.+` casa también con `/`), sin espacios, comillas, `*`, `?`, `[`, `]`, `{`, `}`, `\|`, `^`, `$`, `\`, caracteres de control ni nuevas líneas, y con un máximo de 4096 caracteres. **Sin `+` en ningún componente del patrón:** `semanage` lo lee como expresión regular y `+` repite el carácter anterior (`/srv/c++` etiquetaría `/srv/cc`, `/srv/my+dir` etiquetaría `/srv/mydir` y `/srv/+x` etiquetaría `/srv/x`, nunca la carpeta elegida); el `+` sí sigue siendo válido en la ruta de `restorecon` (literal) y se entiende en las reglas ya existentes que lee la comprobación previa. **El `.` sí se admite** (`.config`, `v1.2`, `sitio.example.com`) y no se rechaza: la interfaz maneja la ruta literal y solo el `argv` de `semanage` lleva cada `.` escapado como `\.` (`fcontext_regex`: `/srv/a.b(/.*)?` se envía como `/srv/a\.b(/.*)?`; el sufijo va tal cual), porque un `.` sin escapar casa con cualquier carácter, `/` incluido, y `/srv/a.b` etiquetaría también `/srv/axb` y `/srv/a/b`. `restorecon`, la vista previa del reetiquetado, la comprobación previa del recorrido y la reversión usan la ruta literal; el `argv` mostrado en la vista previa es el escapado, el que se ejecuta. |
+| **Reetiquetado** (`restorecon [-R]`) | Ruta absoluta con la misma gramática de componentes, **sin** sufijo ni metacaracteres. El único indicador admitido es `-R`. **Sin `-v`**: con `-v` `restorecon` escribe una línea por archivo cambiado, y en una carpeta grande la salida superaría `OUTPUT_LIMIT` (256 KiB) y el proceso se mataría a medias. Al reetiquetar, la salida se vacía y se descarta (`discard`, sin límite y sin matar el proceso), de modo que la vista previa y lo ejecutado son exactamente el mismo `argv`. |
 | **Raíces permitidas** (fcontext y restorecon) | Lista explícita y cerrada: `/srv`, `/mnt`, `/media`, `/var/www` y `/home`. La ruta debe quedar **por debajo** de una raíz, comparando por componentes, no por texto: `/srv/web` es válida; `/srv` (igualdad con la raíz), `/srvx/web`, `/srv/../etc` y cualquier ruta fuera de la lista se rechazan. Las raíces críticas de 2.3 se rechazan además como comprobación redundante, nunca como sustituto de la lista de raíces permitidas. |
 | **Puerto** (`semanage port -a -t -p`) | **Protocolo:** solo `tcp` o `udp` (minúsculas). **Puerto:** entero decimal de 1 a 65535 sin signo ni ceros a la izquierda, o rango `N-M` con 1 ≤ N < M ≤ 65535. **Tipo:** elemento de una lista cerrada, inicialmente `ssh_port_t`, `http_port_t`, `dns_port_t`, `smtp_port_t`, `vnc_port_t` y `syncthing_port_t`. |
-| **Quitar etiqueta de archivos** (`semanage fcontext -d`) | `argv` = `[pkexec, semanage, "fcontext", "-d", <patrón>]`. Un único indicador `-d` y un único argumento posicional: el **patrón**, con exactamente la gramática del patrón de `semanage fcontext -a` (misma ruta absoluta, mismo sufijo `(/.*)?` opcional, mismas raíces permitidas). Sin `-t`, sin `-a`, sin `-D` (borrado total de reglas locales), sin `-m` ni ningún otro indicador. Que el patrón exista como regla **local** es una comprobación previa (`semanage fcontext -l -C`, igualdad exacta de cadena), no del validador. |
-| **Quitar etiqueta de puerto** (`semanage port -d`) | `argv` = `[pkexec, semanage, "port", "-d", "-p", <tcp\|udp>, <puerto>]`. Protocolo y puerto o rango con la gramática de la fila **Puerto**; sin `-t`, sin `-a`, sin `-D`, sin `-m`. Que el par protocolo/puerto exista como regla **local** es una comprobación previa (`semanage port -l -C`, igualdad exacta), no del validador. |
+| **Quitar etiqueta de archivos** (`semanage fcontext -d`) | `argv` = `[pkexec, semanage, "fcontext", "-d", <expresión>]`. Un único indicador `-d` y un único argumento posicional: la **expresión** del patrón, con exactamente la gramática del patrón de `semanage fcontext -a` (misma ruta absoluta, sin `+`, mismo sufijo `(/.*)?` opcional, mismas raíces permitidas) y con cada `.` escapado como `\.` igual que en el alta. Sin `-t`, sin `-a`, sin `-D` (borrado total de reglas locales), sin `-m` ni ningún otro indicador. Que el patrón exista como regla **local** es una comprobación previa (lectura de `file_contexts.local`, igualdad exacta de cadena con la expresión escapada, tal como `semanage` la guardó; véase la capa 2), no del validador. En una tarjeta son dos pasos: `semanage fcontext -d <patrón>` y `restorecon -R <ruta base>`; si el primero falla no se ejecuta el segundo, y si la carpeta ya no existe solo se ejecuta el primero. |
+| **Quitar etiqueta de puerto** (`semanage port -d`) | `argv` = `[pkexec, semanage, "port", "-d", "-p", <tcp\|udp>, <puerto>]`. Protocolo y puerto o rango con la gramática de la fila **Puerto**; sin `-t`, sin `-a`, sin `-D`, sin `-m`. Que el par protocolo/puerto exista como regla **local** es una comprobación previa contra las reglas que la acción `list-local-ports` devolvió a la interfaz (igualdad exacta; véase la capa 2), no del validador y no una lectura de `semanage port -l -C` como usuario. Sin esos datos no se compara y `semanage` rechaza por sí mismo la regla ausente. |
 | **Volver a Enforcing** (`setenforce 1`) | `argv` = `[pkexec, setenforce, "1"]`: exactamente un argumento posicional cuyo valor es la cadena literal `1`. Se rechazan `0`, `Enforcing`, `enforcing`, `Permissive`, `permissive`, `Disabled`, `-1`, `01`, `1 ` (con espacio), vacío, cualquier indicador y cualquier argumento adicional. `validate_set_enforcing()` no recibe ningún parámetro de usuario: el valor `1` es una constante del módulo. Que el modo actual sea `Permissive` es una comprobación previa (`getenforce`): con `Enforcing` no hay nada que hacer y con `Disabled` el botón no existe. |
 | **Reglas comunes** | Un solo valor por argumento (el `argv` nunca se concatena en una cadena); sin ejecutar en un intérprete de shell; el `argv` lo construye únicamente el validador, con `pkexec` como primer elemento y rutas absolutas de binarios oficiales; la vista previa se obtiene del mismo `argv` con `shlex.join` (el entrecomillado es solo de visualización, para que **Copiar** sea seguro en un intérprete; el `argv` ejecutado no contiene comillas); la lista de tipos solo se amplía mediante un PR que la modifique. |
 
@@ -520,16 +585,23 @@ confirmación, vista previa y Polkit; nunca automática):
 | Operación aplicada | Reversión ofrecida | Notas |
 | --- | --- | --- |
 | `setsebool [-P] <b> <v>` | Mismo `setsebool` con el valor contrario y el mismo `-P`, usando el valor leído de `getsebool` **antes** de aplicar | Sin `-P` el cambio ya se pierde al reiniciar. |
-| `semanage fcontext -a` | `semanage fcontext -d <mismo patrón>` y después `restorecon -R <ruta base>` (cada paso con su `argv` validado) | `-d` no reetiqueta archivos: el `restorecon` posterior devuelve los archivos a la política vigente. |
+| `semanage fcontext -a` | `semanage fcontext -d <mismo patrón>` y después `restorecon -R <ruta base>` si la carpeta existe (cada paso con su `argv` validado) | `-d` no reetiqueta archivos: el `restorecon` posterior devuelve los archivos a la política vigente. El dato tipado (`revert`) es solo `{"action": "remove-context", "pattern"}`: `remove-context` decide por sí mismo si hay carpeta que reetiquetar, así que la interfaz pide de nuevo su vista previa antes de revertir y muestra esa, no `revertCommands`. |
 | `semanage port -a` | `semanage port -d -p <proto> <puerto>` | Sin pasos adicionales. |
-| `semanage fcontext -d` / `port -d` | Volver a añadir la regla con `-a`, con el tipo anotado al leer `-l -C` antes de quitarla | El tipo se vuelve a validar contra la lista cerrada; si ya no está en ella, no se ofrece. |
-| `restorecon [-R] [-v]` | Ninguna automática: solo aplica la política vigente y no guarda las etiquetas anteriores | Para volver atrás se quita la regla que causó el cambio (fila de `fcontext`) y se repite `restorecon`. |
+| `semanage fcontext -d` / `port -d` | Volver a añadir la regla con `-a`, con el tipo anotado antes de quitarla (de `file_contexts.local` para archivos; de las reglas pasadas por la interfaz para puertos) | El tipo se vuelve a validar contra la lista cerrada; si ya no está en ella, no se ofrece. En archivos, la reversión (`relabelPath` = la base) añade el `restorecon -R <base>` si la carpeta existe, como la del alta. |
+| `restorecon [-R]` | Ninguna automática: solo aplica la política vigente y no guarda las etiquetas anteriores | Para volver atrás se quita la regla que causó el cambio (fila de `fcontext`) y se repite `restorecon`. |
 | `setenforce 1` | **Ninguna** desde la interfaz | Volver a `Permissive` está prohibido por diseño (no se ofrece nunca); quien lo necesite lo hace fuera de swayshell, bajo su responsabilidad. |
 
 Si una operación de dos pasos queda a medias (`fcontext -a` aplicado y
 `restorecon` fallido), la reversión (`fcontext -d`) y el reintento
 (`restorecon`) se muestran como comandos exactos con la misma tarjeta (véase 3.2,
-«Cambio parcial»).
+«Cambio parcial»). Lo mismo vale para quitar una regla (`fcontext -d` aplicado y
+`restorecon` fallido: queda el reintento solo del reetiquetado). Si el **primer**
+paso agota su plazo, no se sabe si se aplicó: el resultado es también parcial y
+el reintento repite la misma acción, segura porque la comprobación previa rechaza
+entonces el duplicado (alta) o la regla ya ausente (baja). Si la operación tenía
+segundo paso, el resultado trae también `relabelRetry` (el reetiquetado
+recursivo): si el primer paso sí se aplicó, repetir la acción se rechaza y el
+`restorecon -R` pendiente solo se puede reintentar con él.
 
 **Pruebas negativas del validador puro** (en `tests/unit/test_selinux.py`, cada
 caso debe lanzar `SelinuxError` y **no** invocar ningún subproceso **ni acceder
@@ -541,15 +613,21 @@ al sistema de archivos**; la prueba lo impone sustituyendo `subprocess`, `os` y
   `--help`.
 - fcontext `-a`: tipo `shadow_t` o `etc_t` (acaban en `_t` pero no están en la
   lista); tipo con mayúsculas o con `:`; patrón relativo; patrón con `..`, `//`,
-  `/./`, `*`, `[a-z]`, `.+`, `|`, `(/.*)*`, `(/.*)?/x` o `(/.*)?` en medio;
+  `/./`, `*`, `[a-z]`, `.+` (solo, o dentro de un componente: `/srv/.+`,
+  `/srv/a.+`, `/srv/..+`, porque `.` casa también con `/`), cualquier `+`
+  (`/srv/c++`, `/srv/my+dir`, `/srv/+x`: en la expresión de `semanage` repite el
+  carácter anterior), `|`, `(/.*)*`,
+  `(/.*)?/x` o `(/.*)?` en medio;
   ruta igual a una raíz (`/srv`), raíz con prefijo parecido (`/srvx/a`), `/etc/x`,
   `/usr/x`, `/home/../etc`; ruta de más de 4096 caracteres; salto de línea o
   carácter de control.
+  Estos casos literales (incluidos `(/.*)*`, `[a-z]`, `08080`, `9000-8000`,
+  `unreserved_port_t`, `/home/../etc` y `/usr/x`) están todos en las pruebas.
 - fcontext `-d` y port `-d`: indicadores `-D`, `-a`, `-t`, `-m` o repetidos;
   patrón o puerto fuera de la gramática de la operación `-a`; más de un
   argumento posicional.
-- restorecon: cualquier metacaracter, el sufijo `(/.*)?`, indicadores `-F`,
-  `-i`, `-n` o repetidos.
+- restorecon: cualquier metacaracter, el sufijo `(/.*)?`, indicadores `-v`,
+  `-F`, `-i`, `-n` o repetidos.
 - Puerto: protocolo `sctp`, `TCP`, `tcp,udp` o vacío; puerto `0`, `65536`,
   `-1`, `08080`, `80a`, rango invertido `9000-8000` o con extremo fuera de
   1-65535; tipo `unreserved_port_t` o `port_t` fuera de la lista.
@@ -559,10 +637,16 @@ al sistema de archivos**; la prueba lo impone sustituyendo `subprocess`, `os` y
 
 **Pruebas negativas de las comprobaciones previas** (en
 `tests/unit/test_selinux_preflight.py`, con directorios temporales y ejecutor
-inyectado; cada caso lanza una clave `selinux.preflight.*` y no muta nada): ruta
-que atraviesa un enlace simbólico; conflicto con una regla local existente;
-montaje anidado dentro de la carpeta de `restorecon -R`; regla a quitar que no
-figura en `-l -C` (por ejemplo, una regla del sistema); `setenforce 1` con el
+inyectado y lectores de archivos inyectados; cada caso lanza una clave
+`selinux.preflight.*` y no muta nada): ruta que atraviesa un enlace simbólico;
+conflicto con una regla local existente (mismo patrón con o sin `(/.*)?`,
+ascendiente con sufijo, regla por debajo, componente con `.` o `+` como
+expresión regular, base igual o bajo el origen de una equivalencia de `subs` y
+`subs_dist` con el `subs_dist` real de Fedora, sin bloquear `/home` ni
+`/mnt`); montaje anidado dentro de la carpeta de `restorecon -R`; regla a
+quitar que no figura en `file_contexts.local` o en las reglas de puertos pasadas
+(por ejemplo, una regla del sistema); reglas `sctp`/`dccp` que no bloquean;
+`setenforce 1` con el
 modo en `Enforcing` o `Disabled`; cambio del sistema entre la confirmación y la
 ejecución (la segunda comprobación bloquea).
 
@@ -605,8 +689,10 @@ lectura, con el motivo en «Ver detalles técnicos»):
    booleano con `=` y varios pares booleano/valor. El nombre se valida contra
    `getsebool -a` en el validador, no aquí.
 5. **`restorecon`**: indicadores `-R` y `-v` sueltos, cada uno como mucho una vez,
-   en cualquier orden (se normalizan a `-R -v`); agrupados (`-Rv`), `-F`, `-i`,
-   `-n` o cualquier otro se rechazan. Un único argumento de ruta.
+   en cualquier orden; el adaptador **descarta `-v`** y solo conserva `-R`
+   (el validador de 2.4.1 no admite `-v`; se muestra como normalización «`-v`
+   retirado»); agrupados (`-Rv`), `-F`, `-i`, `-n` o cualquier otro se
+   rechazan. Un único argumento de ruta.
 6. **`semanage fcontext`**: solo la forma `fcontext -a -t <tipo> <patrón>`, en ese
    orden; `-d`, `-m`, `-D`, `-e` y cualquier otro indicador se rechazan. Un
    `restorecon` que acompañe a la sugerencia **no se toma de `sealert`**: el
@@ -1033,27 +1119,51 @@ textual `\uFE0E`.
       `known_names` obtenida de `getsebool -a` en esa consulta y valor
       `on`/`off`; la forma `^[A-Za-z][A-Za-z0-9_]{0,127}$` es solo una
       comprobación de forma del token).
-    - `validate_selinux_type(type_name, kind)` (pertenencia a las listas
-      cerradas de tipos de contenido y de tipos de puerto; nunca solo `*_t`).
-    - `validate_fcontext_pattern(pattern)` y `validate_relabel_path(path)` (ruta
-      absoluta con el único metacaracter `(/.*)?` en fcontext, sin `..`,
-      estrictamente por debajo de una raíz permitida comparada por
+    - `validate_file_type(type_name)` y `validate_port_type(type_name)`
+      (pertenencia a las listas cerradas de tipos de contenido y de tipos de
+      puerto; nunca solo `*_t`).
+    - `validate_path(path)`, `validate_file_pattern(pattern)`,
+      `validate_file_context(pattern, type_name)`,
+      `validate_remove_file_context(pattern)` y `validate_relabel(path,
+      recursive)` (ruta absoluta con el único metacaracter `(/.*)?` en fcontext,
+      sin `..`, estrictamente por debajo de una raíz permitida comparada por
       componentes y sin raíces críticas; todo por comparación de cadenas).
-    - `build_fcontext_delete(pattern)`, `build_port_delete(protocol, port)`:
-      `argv` de `semanage fcontext -d` y `semanage port -d` con la gramática de 2.4.1.
-    - `validate_port_input` y `validate_protocol` de `lib/swayshell/firewall.py`
-      se reutilizan para el formato; `semanage port` añade el tipo de lista
-      cerrada, solo `tcp`/`udp` y el intervalo 1-65535.
+    - `build_set_file_context`, `build_remove_file_context`, `build_restorecon`
+      (solo `-R`, sin `-v`), `build_set_port`, `build_remove_port` y
+      `build_list_local_ports`: `argv` con la gramática de 2.4.1.
+      `decode_local_ports(text)` valida de nuevo las reglas que la interfaz
+      devuelve (JSON exacto de `{type, protocol, port}`, con topes de tamaño y
+      de número de reglas).
+    - **`validate_port_input` y `validate_protocol` de `lib/swayshell/firewall.py`
+      no se reutilizan**, a diferencia de lo previsto al diseñar: la primera
+      devuelve tuplas numéricas (`(inicio, fin)`) y la segunda normaliza a
+      minúsculas y acepta `udp`/`tcp` más protocolos del cortafuegos; ambas
+      lanzan `FirewallError` con claves `firewall.*`. Eso incumple el rechazo por
+      defecto sin normalizar de 2.4.1 (`TCP` debe rechazarse), exige conservar
+      la cadena exacta que acaba en el `argv` y mezcla los errores de las dos
+      secciones. Por eso `selinux.py` tiene `validate_protocol` y
+      `validate_port_spec` propios (cadena exacta `N` o `N-M`, 1-65535, sin signo
+      ni ceros a la izquierda, `N < M`, solo `tcp`/`udp` en minúsculas) con
+      claves `selinux.port_invalid`/`selinux.type_invalid`. La coincidencia de
+      las dos gramáticas sobre los casos comunes la fijan las pruebas, no el
+      código compartido.
     - `preview_command(argv)` devolviendo `shlex.join` del mismo `argv` que se
       ejecutará (solo visualización).
     - `build_set_enforcing()` (constante `1`, sin parámetros: nunca `0` ni edición
       de `disabled`).
   - **Comprobaciones previas** (capa separada, `lib/swayshell/selinux_preflight.py`,
     única con acceso al sistema): enlaces simbólicos por componente (`os.lstat`),
-    conflictos con reglas locales (`semanage fcontext -l -C`), montajes anidados
-    (`/proc/self/mounts`), existencia local de la regla a quitar (`-l -C`) y modo
-    actual (`getenforce`). Se ejecutan tras el validador, antes de la
-    confirmación y otra vez justo antes de ejecutar; claves `selinux.preflight.*`.
+    conflictos y existencia de la regla a quitar con las reglas locales de
+    archivos (lectura de `file_contexts.local`, `.subs` y `.subs_dist` de la
+    política de `/etc/selinux/config`, con lectores inyectables), reglas locales
+    de puertos recibidas como parámetro (`list_local_ports` las obtiene con
+    `pkexec semanage port -l -C`; `check_port_add`/`check_port_remove` no
+    ejecutan `semanage`), montajes anidados (`/proc/self/mounts`) y modo actual
+    (`getenforce`, el único programa que lanza). Funciones: `check_mode`,
+    `check_file_context_add`, `check_file_context_remove`, `check_port_add`,
+    `check_port_remove`, `check_relabel` y `parse_local_ports`. Se ejecutan tras
+    el validador, antes de la confirmación y otra vez justo antes de ejecutar;
+    claves `selinux.preflight.*`.
 - **Nuevo `lib/swayshell/selinux_alerts.py`**:
   - Consulta bajo demanda a `sealert`, parseo defensivo y sanitización de
     campos (`CONTROL_CHARS_RE`, límites de longitud).
@@ -1066,10 +1176,13 @@ textual `\uFE0E`.
     `setenforce`.
 - **Nuevo `shell/core/selinux_cli.py`**:
   - Puente JSON CLI análogo a `shell/core/firewall_cli.py` (rechaza `UID 0`,
-    expone `summary`, `booleans`, `contexts`, `check-path`, `alerts`,
-    `preview`, `set-boolean`, `add-fcontext`, `remove-fcontext`
-    (`semanage fcontext -d`), `add-port`, `remove-port` (`semanage port -d`),
-    `apply-alert-fix`, `set-enforcing` (solo `setenforce 1`) y `--terminal`).
+    expone `summary`, `booleans`, `preview-boolean`/`set-boolean`,
+    `preview-context`/`set-context` (`semanage fcontext -a` + `restorecon -R`),
+    `preview-remove-context`/`remove-context` (`semanage fcontext -d` +
+    `restorecon -R`), `preview-port`/`set-port`, `preview-remove-port`/
+    `remove-port`, `preview-relabel`/`relabel`, `preview-list-local-ports`/
+    `list-local-ports` (lectura privilegiada explícita) y `--terminal`; después
+    vendrán `alerts`, `apply-alert-fix` y `set-enforcing` (solo `setenforce 1`).
 - **Modificación en `lib/swayshell/firewall.py` y `lib/swayshell/firewalld_dbus.py`**:
   - Exponer `preview_command(argv)` en `firewall.py` sobre el `argv` real
     (`pkexec` + `firewall-cmd` en las escrituras permanentes y `--runtime-to-permanent`;
@@ -1123,6 +1236,6 @@ independiente comprobando las reglas 1, 2, 3 y 9 de `AGENTS.md`:
 | **PR 2** | **Backend Python SELinux (solo lectura: resumen y booleanos)** | Crear `lib/swayshell/selinux.py` (lecturas `sestatus`, `getenforce`, `getsebool -a` y catálogo curado) y `shell/core/selinux_cli.py`. Registrar las rutas absolutas oficiales de SELinux en `tests/unit/test_project_rules.py`. | `tests/unit/test_selinux.py` con fixtures de `Enforcing`, `Permissive`, `Disabled`, `getsebool -a`, `UID 0`, caracteres de control y binarios ausentes; sin sondeos al importar. |
 | **PR 3** | **Ventana unificada `SecurityWindow.qml` y Resumen SELinux** | Crear `SelinuxService.qml`, `SecurityWindow.qml` y `SelinuxSummaryView.qml`. Integrar en `shell/shell.qml` (IPC `selinux`, `firewall`, `security` y cierre al bloquear pantalla) y añadir `SELinux` en `Inicio -> Sistema -> Seguridad`. | Pruebas de navegación lateral/adaptable, compatibilidad hacia atrás de `swayshell open firewall`, ausencia de sondeos al arrancar y modo solo lectura (con `setenforce 1` solo desde `Permissive`: constante `1` en el validador y comprobación previa de `getenforce`, sin reversión ofrecida). |
 | **PR 4** | **SELinux · Booleanos (búsqueda, filtros y escritura)** | Añadir validadores y `argv` de `setsebool [-P]` en `lib/swayshell/selinux.py`, soporte `needsAuth` para `semanage boolean -l -C` y la vista `SelinuxBooleansView.qml` con confirmación de comando exacto y Polkit (más respaldo en `foot`). | Pruebas unitarias de la gramática 2.4.1 para booleanos (pertenencia a `getsebool -a`, solo `on`/`off`, casos negativos) y `argv` (`-P` vs temporal), pruebas QML de búsqueda/filtros/cancelación y reversión del interruptor si Polkit se cancela. |
-| **PR 5** | **SELinux · Contextos de archivos y puertos** | Añadir comprobación de ruta (`matchpathcon`), gestión de reglas locales `semanage fcontext -a`/`-d` + `restorecon` (con guardas de rutas críticas en el validador puro) y `semanage port -a`/`-d`, la capa `lib/swayshell/selinux_preflight.py` (enlaces, conflictos, montajes anidados y existencia local de la regla a quitar), más `SelinuxContextsView.qml` y el enlace cruzado hacia Cortafuegos. | Pruebas unitarias exhaustivas de rechazo del validador puro (gramática 2.4.1, sin subprocesos ni sistema de archivos) de tipos fuera de la lista cerrada, patrones con metacaracteres o `..`, rutas iguales a una raíz o fuera de las raíces permitidas, indicadores de `-d` no admitidos, protocolos distintos de `tcp`/`udp` y puertos fuera de 1-65535; pruebas aparte de `test_selinux_preflight.py` para enlaces, conflictos, montajes anidados y reglas ausentes de `-l -C`; pruebas de las reversiones de la tabla de 2.4.1; prueba del salto pre-rellenado hacia Cortafuegos sin mutación automática. |
+| **PR 5** | **SELinux · Contextos de archivos y puertos** | Añadir comprobación de ruta (`matchpathcon`), gestión de reglas locales `semanage fcontext -a`/`-d` + `restorecon` (con guardas de rutas críticas en el validador puro) y `semanage port -a`/`-d`, la capa `lib/swayshell/selinux_preflight.py` (enlaces, conflictos, montajes anidados y existencia local de la regla a quitar, leída de los archivos de la política), más `SelinuxContextsView.qml` y el enlace cruzado hacia Cortafuegos. | Pruebas unitarias exhaustivas de rechazo del validador puro (gramática 2.4.1, sin subprocesos ni sistema de archivos) de tipos fuera de la lista cerrada, patrones con metacaracteres o `..`, rutas iguales a una raíz o fuera de las raíces permitidas, indicadores de `-d` no admitidos, protocolos distintos de `tcp`/`udp` y puertos fuera de 1-65535; pruebas aparte de `test_selinux_preflight.py` para enlaces, conflictos, montajes anidados y reglas ausentes de `file_contexts.local` o de las reglas de puertos pasadas; pruebas de las reversiones de la tabla de 2.4.1; prueba del salto pre-rellenado hacia Cortafuegos sin mutación automática. |
 | **PR 6** | **SELinux · Avisos (`setroubleshoot` / `sealert`)** | Crear `lib/swayshell/selinux_alerts.py` (parser defensivo, adaptador de 2.4.2 con rechazo por defecto y lista blanca estricta de soluciones) y `SelinuxAlertsView.qml`, incluyendo `MissingPackageCard` cuando falta `setroubleshoot-server`. | Pruebas unitarias con salidas reales/fixtures de `sealert` (`test_selinux_alerts.py`): normalización de `1`/`0`, `/sbin/…` y comillas según 2.4.2; solo las soluciones que el adaptador reconoce y cumplen exactamente la gramática 2.4.1 habilitan confirmación con la vista previa `pkexec …` (las demás, aunque tengan forma válida, quedan solo copiables); `audit2allow`/`semodule` quedan solo copiables y todo `setenforce` se descarta. |
 | **PR 7** | **Pulido multi-tema, accesibilidad y documentación** | Revisión visual y de contraste en los 4 temas (`retro-terminal`, `cielo`, `crystalshell`, `eleven`) en modo oscuro y claro y modos `solid`/`glass`/`transparent`; completar `i18n/es.json` y `i18n/en.json`; actualizar `docs/STARTMENU.md` y `docs/DISENO.md`. | Smoke tests y revisión de accesibilidad con teclado (`Tab`, flechas, `Esc`); verificación completa de `tests/unit/test_project_rules.py` y suite completa de pruebas. |

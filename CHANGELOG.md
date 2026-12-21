@@ -9,6 +9,35 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **SELinux: backend de contextos de archivos y puertos (PR 5a, refs #200).** Nuevas
+  acciones del puente `preview-context`/`set-context`, `preview-port`/`set-port`,
+  `preview-relabel`/`relabel`, `preview-remove-context`/`remove-context` y
+  `preview-remove-port`/`remove-port`, con gramática cerrada (tipos de una lista,
+  raíces `/srv`, `/mnt`, `/media`, `/var/www` y `/home` por componentes, sufijo
+  `(/.*)?`) y la orden exacta como vista previa. El patrón no admite `+` (en la
+  expresión de `semanage` repite el carácter anterior) y `semanage` recibe cada `.`
+  escapado como `\.`; el resto del sistema usa el texto literal. Una regla cuyo
+  componente empieza por `*`, `?` o `{` puede quitar la `/` anterior y el conflicto
+  se calcula desde el componente previo. `semanage fcontext -a` y
+  `restorecon -R` son pasos separados: si falla el primero no corre el segundo, y si
+  falla el segundo el resultado es parcial con reintento y reversión; quitar una regla
+  (`semanage fcontext -d` y `restorecon -R`) es igual, en la misma tarjeta y sin paso
+  aparte. Un primer paso con el plazo agotado también es parcial, con reintento de la
+  misma acción. `restorecon` ya no lleva `-v` (su salida podía superar el límite y
+  matar el proceso) y su salida se descarta, de modo que la vista previa y lo ejecutado
+  son la misma orden. Nuevo `lib/swayshell/selinux_preflight.py`: solo lecturas sin
+  privilegios (modo, `file_contexts.local`, `.subs` y `.subs_dist` de la política de
+  `/etc/selinux/config`, enlaces, montajes anidados) que solo pueden rechazar más, con
+  detección de conflictos más estricta (mismo patrón con o sin `(/.*)?`, ascendiente,
+  regla por debajo con sus componentes como expresiones regulares, y base igual o bajo
+  el origen de una equivalencia, sin mirar el destino). Un primer paso que agota su
+  plazo ofrece también el reetiquetado pendiente (`relabelRetry`) y la reversión de la
+  baja reetiqueta la carpeta. Las reglas de puertos no se pueden leer sin
+  privilegios: la acción explícita `list-local-ports` (`pkexec semanage port -l -C`)
+  las devuelve a la interfaz, que las pasa como parámetro JSON validado; aplicar no
+  vuelve a listar. Las reglas `sctp` y `dccp` se ignoran. Claves de error y de
+  resultado nuevas en `es`/`en`; `docs/SELINUX.md` y el diseño describen la decisión.
+  Sin interfaz (PR 5b).
 - **SELinux: interfaz de booleanos (PR 4b, refs #198).** Nueva página «SELinux ›
   Booleanos» en la ventana de Seguridad (`SelinuxBooleansView.qml`, se llega también
   desde «Ver booleanos» del Resumen): búsqueda, filtros por grupo deducidos del nombre y

@@ -198,8 +198,11 @@ prueba por separado.
   `selinux.read_failed`, `selinux.timeout`, `selinux.output_too_large`,
   `selinux.root_unsupported`, `selinux.action_invalid`, `selinux.unavailable`,
   `selinux.boolean_invalid`, `selinux.boolean_unknown`, `selinux.privilege_unavailable`,
-  `selinux.apply_failed` y `selinux.boolean_unchanged` (las 11 del `ERROR_KEYS` del
-  backend; una prueba compara ambas listas); cualquier otra (desconocida, de un texto que
+  `selinux.apply_failed`, `selinux.boolean_unchanged`, las de contextos y puertos
+  (`selinux.path_invalid`, `selinux.type_invalid`, `selinux.port_invalid`,
+  `selinux.context_failed`, `selinux.relabel_failed`, `selinux.port_failed`) y las siete
+  `selinux.preflight.*` (las 24 del `ERROR_KEYS` del backend; una prueba compara ambas
+  listas); cualquier otra (desconocida, de un texto que
   no es un error, o que no es una cadena) se muestra como `selinux.read_failed`. La
   misma lista la aplica el puente (`error_key()` en `lib/swayshell/selinux.py`, usada por `selinux_cli.py`) antes de imprimir el JSON.
   Tras un tiempo agotado el servicio mata el proceso auxiliar, descarta cualquier
@@ -291,3 +294,174 @@ falta en `i18n`. El `PanelWindow` no
 arranca sin Wayland: la prueba cambia solo el componente de la superficie por un `Item` e
 instancia `SecurityWindowBody` aparte. Para el IPC también `tests/unit/test_startmenu.py`
 y `tests/unit/test_selinux.py` (lista blanca de claves del puente).
+
+## Contextos de archivos y etiquetas de puertos (backend, PR 5a)
+
+Solo backend y puente: la interfaz llega en el PR 5b. Cambian la política local de
+esta máquina, nunca el modo de SELinux, y se piden siempre con una orden exacta que la
+interfaz muestra antes de ejecutarla (diseño: `docs/DISENO-SELINUX-FIREWALL.md`, 2.3,
+2.4.1, 2.5 y 3.2).
+
+### Qué se puede pedir (gramática cerrada)
+
+- **Regla de contexto de archivos:** una ruta absoluta con el sufijo opcional `(/.*)?`
+  (una sola vez, al final) y un tipo de la lista cerrada `httpd_sys_content_t`,
+  `httpd_sys_rw_content_t`, `httpd_cache_t`, `samba_share_t`, `public_content_t`,
+  `public_content_rw_t`, `user_home_t`, `container_file_t`, `virt_image_t`.
+- **Raíces permitidas**, comparadas por componentes: `/srv`, `/mnt`, `/media`,
+  `/var/www` y `/home`. La ruta debe quedar estrictamente dentro (una raíz sola, `/srvx`
+  o `/var/wwwx` se rechazan). Cada componente usa `[A-Za-z0-9._@+-]` (1 a 255
+  caracteres), la ruta tiene como mucho 4096 y no se admiten `..`, `//`, `/` final,
+  espacios, metacaracteres, un `+` justo detrás de un `.` (`.+` es un comodín que casa
+  también con `/`: `/srv/.+` etiquetaría todo `/srv`) ni caracteres no ASCII. Nada se
+  normaliza: lo que no encaja se rechaza con `selinux.path_invalid`.
+- **`+` y `.` en el patrón de una regla:** `semanage` lee el patrón como expresión
+  regular. Un `+` en el patrón (alta y baja de regla) se **rechaza**: `/srv/c++`
+  etiquetaría `/srv/cc` y `/srv/my+dir` etiquetaría `/srv/mydir`, no la carpeta elegida.
+  En la ruta de un reetiquetado (`restorecon`, que la toma literal) el `+` sigue siendo
+  un carácter del nombre. Un `.` sí se admite (`.config`, `v1.2`, `sitio.example.com`):
+  la interfaz maneja la ruta literal y solo la orden de `semanage` lleva cada `.`
+  escapado como `\.` (`/srv/a.b(/.*)?` se envía como `/srv/a\.b(/.*)?`), de modo que
+  no etiqueta `/srv/axb` ni `/srv/a/b`. `restorecon`, la vista previa del reetiquetado y
+  la reversión usan la ruta literal, y la baja busca la regla tal como `semanage` la
+  guardó (con `\.`).
+- **Etiqueta de puerto:** protocolo `tcp` o `udp` (minúsculas), puerto `1`–`65535` o un
+  rango `a-b` con `a < b` (sin ceros a la izquierda ni signos) y un tipo de `ssh_port_t`,
+  `http_port_t`, `dns_port_t`, `smtp_port_t`, `vnc_port_t`, `syncthing_port_t`.
+- **Reetiquetado:** `restorecon` sobre una ruta sin sufijo, `recursive` (`-R`) o
+  `single`. Nunca lleva `-v`: con `-v` `restorecon` escribe una línea por archivo y, en
+  una carpeta grande, la salida superaría el límite de 256 KiB y el proceso se mataría a
+  medias. Si va unido a una regla, la ruta debe estar dentro de la base de la regla.
+
+### Órdenes
+
+Todas son argv (nunca una shell). Las que cambian algo llevan `pkexec` con la ruta
+absoluta del programa oficial; `systemd-run --user` solo es el transporte: lleva dentro
+ese `pkexec` ya completo (el servicio tiene `NoNewPrivileges`), no lo sustituye ni
+elude a Polkit.
+
+| Acción | Orden |
+|---|---|
+| `set-context` | `semanage fcontext -a -t TIPO REGEX` y, si se pide, `restorecon -R RUTA` |
+| `remove-context` | `semanage fcontext -d REGEX` y `restorecon -R BASE` (dos pasos) |
+
+`REGEX` es el patrón con cada `.` escapado como `\.` (`fcontext_regex` en
+`lib/swayshell/selinux.py`); el resto, incluido el sufijo `(/.*)?`, va tal cual.
+| `set-port` | `semanage port -a -t TIPO -p PROTO PUERTO` |
+| `remove-port` | `semanage port -d -p PROTO PUERTO` |
+| `relabel` | `restorecon [-R] RUTA` |
+| `list-local-ports` | `semanage port -l -C` (lectura privilegiada explícita) |
+
+Las vistas previas (`preview-context`, `preview-port`, `preview-relabel`,
+`preview-remove-context`, `preview-remove-port`, `preview-list-local-ports`) no
+ejecutan nada con privilegios y devuelven `command` (los pasos, uno por línea, con
+`shlex.join`), `commands`, y los datos para revertir (`revert`, `revertCommands`). La
+orden de la vista previa es exactamente la que se ejecuta. El resultado de un cambio
+trae la misma forma más la clave de resultado: `selinux.context_applied`,
+`selinux.context_relabeled`, `selinux.context_removed`,
+`selinux.context_removed_relabeled`, `selinux.relabel_applied`, `selinux.port_applied`
+o `selinux.port_removed`.
+
+### Pasos separados y cambio parcial
+
+`set-context` con reetiquetado y `remove-context` son dos pasos validados por separado.
+Si el primero falla, el segundo no se ejecuta (`partial: false`). Si el primero se
+aplica y el segundo falla, el resultado trae `partial: true`, la clave del fallo,
+`retry` (`{"action": "relabel", "path", "scope": "recursive"}`) y `revert` (en el alta
+`{"action": "remove-context", "pattern"}` y nada más, porque esa acción recibe solo el
+patrón y decide ella si la carpeta existe; `revertCommands` del alta trae el
+`restorecon -R` solo si existe, pero la interfaz debe pedir de nuevo
+`preview-remove-context` antes de revertir y mostrar esa vista previa; en la baja `set-context` con el tipo que tenía, si sigue en la lista
+cerrada, y con `relabelPath` = la base si la carpeta existe): la regla ya está puesta
+(o ya quitada) y no se oculta. Si el **primer** paso agota su plazo, no se sabe si se
+aplicó: el resultado es `partial: true` con `command` y `retry` con la misma acción,
+que es segura porque la comprobación previa rechaza el duplicado (alta) o la regla ya
+ausente (baja). Si había segundo paso, trae además `relabelRetry` (el mismo
+reetiquetado recursivo): si el primero sí se aplicó, repetir la acción se rechaza y el
+`restorecon -R` que no llegó a correr solo se reintenta con él. Los plazos son 160 s
+para una regla y 300 s para un
+reetiquetado; el servicio de la interfaz (PR 5b) debe esperar algo más que su plazo.
+Un tiempo agotado es `selinux.timeout` («pudo aplicarse»): el proceso hijo se mata y, si
+no se puede matar, no se espera sin límite.
+
+La salida de los pasos de `restorecon` se vacía y se descarta (no se acumula, no tiene
+límite y nunca mata el proceso); la salida de `semanage` sí tiene límite de 256 KiB.
+
+### Comprobaciones previas (`lib/swayshell/selinux_preflight.py`)
+
+Una segunda capa, aparte de los validadores puros, que solo puede rechazar más y que se
+repite justo antes de cada paso, porque el sistema pudo cambiar. Nada se ejecuta al
+importar ni al arrancar. Solo lee lo que un usuario puede leer y el único programa que
+lanza es `getenforce`:
+
+- **Reglas de archivos:** de `file_contexts.local`, `file_contexts.subs` y
+  `file_contexts.subs_dist` en `/etc/selinux/POLÍTICA/contexts/files/`, con POLÍTICA =
+  `SELINUXTYPE` de `/etc/selinux/config`. Un archivo ausente es «sin reglas»; uno
+  ilegible o con otra forma es `selinux.preflight.read_failed` (también un
+  `SELINUXTYPE` fuera de la lista cerrada, sin contar comillas ni comentario al final, y
+  una regla local de más de 4096 caracteres). El conflicto cubre el mismo patrón (con o
+  sin `(/.*)?`), una regla con sufijo que ya cubre la ruta, una regla por debajo (la
+  regla es una expresión regular sobre la ruta entera y `.` casa con cualquier
+  carácter, también `/`: una regla existente `/srv/w.b` etiqueta `/srv/web`, `/srv/a.b`
+  también `/srv/a/b` y `/srv/.+` todo lo que cuelga de `/srv`; dos rutas coinciden si
+  algún archivo casa con ambas, y «debajo de» es el sufijo `(/.*)?`. Se decide con un
+  producto de autómatas lineales sobre la ruta completa (búsqueda en anchura, sin motor
+  de expresiones regulares), así que `w.b` y `we+b`, `v1.2` y `v.12` o `/srv/.+` y
+  `/srv/x/y` chocan aunque ninguno case con el otro; una ruta con más de dos `+` en un
+  componente, con un `+` que no repite nada o que sigue a un `/`, con un `\` que no
+  escapa un `.`, o demasiado larga para el autómata, se da por coincidente. El patrón
+  nuevo se compara tal como lo recibe `semanage` (con `\.`), así que `/srv/a.b` no choca
+  con una regla `/srv/axb`; las reglas con `+` o con `.` sin escapar solo se leen aquí,
+  de reglas ya existentes. Una regla que no es una ruta simple se acota por su comienzo
+  literal, que termina antes del componente donde deja de serlo y, si ese componente
+  empieza por un cuantificador (`*`, `?`, `{`), también antes del nombre anterior: el
+  cuantificador actúa sobre la `/` previa y puede quitarla, así que `/srv/web/*x` casa
+  también con `/srv/webx`; si no queda ningún nombre, choca con todo) y una
+  base igual o bajo el **origen** de una equivalencia de `subs`/`subs_dist`; el destino se
+  ignora, como hace `semanage`.
+- **Reglas de puertos:** decisión: `semanage port -l -C` falla sin privilegios porque el
+  almacén de la política (`/var/lib/selinux`) es de root, así que el preflight no puede
+  basarse en leerlo como usuario. La interfaz pide las reglas con la acción privilegiada
+  explícita `list-local-ports` (una autorización de Polkit, orden visible) y las pasa
+  como último argumento opcional JSON a `preview-port`, `set-port`, `preview-remove-port`
+  y `remove-port` (una lista de `{type, protocol, port}`, validada de nuevo, como mucho
+  1024 reglas y 96 KiB). Aplicar **no** vuelve a listar, para no pedir una segunda
+  autorización: sin esos datos no se compara y `semanage` rechaza por sí mismo el
+  duplicado o la baja de una regla inexistente (`selinux.port_failed`). Las reglas
+  `sctp` y `dccp` se ignoran.
+- **Montajes:** `/proc/self/mounts`.
+
+- `selinux.preflight.disabled`: SELinux está desactivado.
+- `selinux.preflight.symlink`: algún componente de la ruta es un enlace simbólico (aunque
+  sea `/home` o `/srv`).
+- `selinux.preflight.path_missing`: la ruta a reetiquetar no existe.
+- `selinux.preflight.nested_mount`: hay algo montado dentro de una ruta que se reetiqueta
+  con `-R`.
+- `selinux.preflight.conflict`: ya hay una regla local con el mismo patrón, con un
+  ascendiente con sufijo `(/.*)?` que ya cubre la ruta o por debajo de ella (la nueva la
+  ocultaría), la base es igual o está bajo el origen de una equivalencia, o ya hay una
+  regla para ese protocolo y puerto.
+- `selinux.preflight.rule_missing`: la baja pide una regla local que no existe (de
+  archivos, solo las de «all files»).
+- `selinux.preflight.read_failed`: una lectura falló, venció el plazo, se cortó la
+  salida o una línea no se pudo interpretar; si no se puede observar el sistema, el
+  cambio no sigue.
+
+La reversión solo se ofrece si el tipo que tenía la regla está en la lista cerrada.
+
+### Puente
+
+`selinux_cli.py` añade las acciones de la tabla y de las vistas previas, con su número
+exacto de argumentos (cualquier otro es `selinux.action_invalid`; el JSON de reglas de
+puertos es el único argumento opcional y, si no es una lista exacta, se rechaza antes
+de ejecutar nada). `list-local-ports` no existe en el modo terminal. El modo terminal
+admite `set-boolean`, `set-context`, `set-port`, `relabel`, `remove-context` y
+`remove-port`, imprime todos los pasos y luego el mensaje traducido; rechaza las
+vistas previas, un idioma que no sea `es` o `en`, la ausencia de terminal y a root.
+
+### Pruebas
+
+`tests/unit/test_selinux.py` (validadores, constructores, ejecución con un ejecutor
+inyectado, plazos, paso 2 que no corre, cambio parcial, puente) y
+`tests/unit/test_selinux_preflight.py` (las lecturas, con `run`, `lstat`, `read_text` y
+`read_mounts` inyectados).

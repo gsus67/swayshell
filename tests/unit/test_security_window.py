@@ -38,7 +38,16 @@ BOOLEAN_KEYS = (
 ERROR_KEYS = ("selinux.read_failed", "selinux.timeout", "selinux.output_too_large",
               "selinux.root_unsupported", "selinux.action_invalid", "selinux.unavailable",
               "selinux.boolean_invalid", "selinux.boolean_unknown", "selinux.privilege_unavailable",
-              "selinux.apply_failed", "selinux.boolean_unchanged")
+              "selinux.apply_failed", "selinux.boolean_unchanged", "selinux.path_invalid",
+              "selinux.type_invalid", "selinux.port_invalid", "selinux.context_failed",
+              "selinux.relabel_failed", "selinux.port_failed", "selinux.preflight.symlink",
+              "selinux.preflight.path_missing", "selinux.preflight.conflict",
+              "selinux.preflight.nested_mount", "selinux.preflight.rule_missing",
+              "selinux.preflight.disabled", "selinux.preflight.read_failed")
+# What a finished change answers with (APPLIED_KEYS of the backend); the service accepts the boolean one.
+APPLIED_KEYS = ("selinux.boolean_applied", "selinux.context_applied", "selinux.context_relabeled",
+                "selinux.context_removed", "selinux.context_removed_relabeled", "selinux.relabel_applied",
+                "selinux.port_applied", "selinux.port_removed")
 
 # No backslashes inside: this is an ordinary (not raw) Python string.
 SHELL_QML = """
@@ -204,9 +213,9 @@ ShellRoot {
         const reloadOk = buttons.length === 1 && booleansAsked === 1 && !enforcing.booleansLoading
             && !enforcing.running && enforcing.booleansStatus === "";
 
-        // 10. The eleven keys of the white list are the only ones shown, each with its own text.
+        // 10. The 24 keys of the white list are the only ones shown, each with its own text.
         const keys = failed.errorKeys;
-        let keysOk = keys.length === 11;
+        let keysOk = keys.length === 24;
         for (const key of keys) {
             failed.applyOutput(0, 0, JSON.stringify({ok: false, messageKey: key}));
             keysOk = keysOk && failed.status === "error" && failed.messageKey === key
@@ -1554,16 +1563,19 @@ class SecurityWindowSourceTests(unittest.TestCase):
         backend = self.read("lib/swayshell/selinux.py")
         block = re.search(r"ERROR_KEYS = frozenset\(\{(.*?)\}\)", backend, re.DOTALL)
         self.assertIsNotNone(block)
-        backend_keys = set(re.findall(r'"(selinux\.[a-z_]+)"', block.group(1)))
-        self.assertGreaterEqual(len(backend_keys), 11)
+        backend_keys = set(re.findall(r'"(selinux\.[a-z_.]+)"', block.group(1)))
+        self.assertGreaterEqual(len(backend_keys), 24)
         source = self.read("shell/core/SelinuxService.qml")
         start = source.index("readonly property var errorKeys")
-        listed = set(re.findall(r'"(selinux\.[a-z_]+)"', source[start:source.index("]", start)]))
+        listed = set(re.findall(r'"(selinux\.[a-z_.]+)"', source[start:source.index("]", start)]))
         self.assertEqual(listed, backend_keys)
         self.assertEqual(set(ERROR_KEYS), backend_keys)
+        applied = re.search(r"APPLIED_KEYS = frozenset\(\{(.*?)\}\)", backend, re.DOTALL)
+        self.assertIsNotNone(applied)
+        self.assertEqual(set(re.findall(r'"(selinux\.[a-z_.]+)"', applied.group(1))), set(APPLIED_KEYS))
         for lang in ("es", "en"):
             table = json.loads(self.read("i18n/" + lang + ".json"))
-            for key in backend_keys | {"selinux.boolean_applied"}:
+            for key in backend_keys | set(APPLIED_KEYS):
                 self.assertTrue(table.get(key, "").strip(), (lang, key))
 
     def test_nothing_refreshes_at_startup(self):
@@ -1686,7 +1698,7 @@ class SecurityWindowSourceTests(unittest.TestCase):
         banned = re.compile("|".join(("windows", "macos", "o" + "marchy", "hyprland", "gnome", "kde", "apparmor")),
                             re.IGNORECASE)
         for lang, table in tables.items():
-            for key in NEW_KEYS + BOOLEAN_KEYS + ERROR_KEYS + ("selinux.boolean_applied",):
+            for key in NEW_KEYS + BOOLEAN_KEYS + ERROR_KEYS + APPLIED_KEYS:
                 self.assertTrue(table.get(key, "").strip(), (lang, key))
                 self.assertIsNone(banned.search(table[key]), (lang, key))
         # Same placeholders in both languages: a text never loses or invents a value.

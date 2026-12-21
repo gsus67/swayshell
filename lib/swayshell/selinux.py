@@ -1,19 +1,26 @@
-"""SELinux backend: status summary, boolean list and the validated change of one boolean.
+"""SELinux backend: status summary, boolean list and the validated changes (booleans, file
+contexts, port labels and relabeling).
 
 Only the closed list of official binaries (`sestatus`, `getenforce`, `getsebool`, `setsebool`,
-`pkexec` and `systemd-run`) is used, found by absolute path (never through PATH). Every command runs without
-a shell, with a fixed argv, a timeout, a minimal `LC_ALL=C` environment and bounded output.
-Nothing runs on import. The only change this module can build is `setsebool [-P] <name>
-<on|off>` for a boolean that `getsebool -a` lists, through pure functions with no input or
-output; there is no way to change the SELinux mode, so it never disables SELinux. Parsing and
-validation are strict: whatever does not match the expected grammar is rejected instead of
-guessed. The validated argv is what the preview shows; when `systemd-run` exists the same argv is
-only carried inside a transient user unit (the service has NoNewPrivileges, which blocks the
-setuid `pkexec`), so the executed command is exactly the previewed one after `--`.
+`semanage`, `restorecon`, `pkexec` and `systemd-run`) is used, found by absolute path (never
+through PATH). Every command runs without a shell, with a fixed argv, a timeout, a minimal
+`LC_ALL=C` environment and bounded output. Nothing runs on import. The only changes this module
+can build are `setsebool [-P] <name> <on|off>` for a boolean that `getsebool -a` lists,
+`semanage fcontext -a|-d`, `semanage port -a|-d` and `restorecon [-R]`, through pure
+validators and builders with no input or output; there is no way to change the SELinux mode, so
+it never disables SELinux. Parsing and validation are strict: whatever does not match the
+expected grammar is rejected instead of guessed (nothing is normalised, and no regular
+expression decides a permission: closed lists and path components do). The checks that need to
+observe the system (symbolic links, local rules, mounts, mode) live in the separate
+`selinux_preflight` module. The validated argv is what the preview shows; when `systemd-run`
+exists the same argv is only carried inside a transient user unit (the service has
+NoNewPrivileges, which blocks the setuid `pkexec`), so the executed command is exactly the
+previewed one after `--`.
 """
 
 import contextlib
 from dataclasses import dataclass
+import json
 import os
 import re
 import selectors
@@ -25,6 +32,8 @@ SESTATUS_PATHS = ("/usr/sbin/sestatus", "/usr/bin/sestatus")
 GETENFORCE_PATHS = ("/usr/sbin/getenforce", "/usr/bin/getenforce")
 GETSEBOOL_PATHS = ("/usr/sbin/getsebool", "/usr/bin/getsebool")
 SETSEBOOL_PATHS = ("/usr/sbin/setsebool", "/usr/bin/setsebool")
+SEMANAGE_PATHS = ("/usr/sbin/semanage", "/usr/bin/semanage")
+RESTORECON_PATHS = ("/usr/sbin/restorecon", "/usr/bin/restorecon")
 PKEXEC_PATHS = ("/usr/bin/pkexec",)
 SYSTEMD_RUN_PATHS = ("/usr/bin/systemd-run",)
 BINARY_PATHS = {
@@ -32,6 +41,8 @@ BINARY_PATHS = {
     "getenforce": GETENFORCE_PATHS,
     "getsebool": GETSEBOOL_PATHS,
     "setsebool": SETSEBOOL_PATHS,
+    "semanage": SEMANAGE_PATHS,
+    "restorecon": RESTORECON_PATHS,
     "pkexec": PKEXEC_PATHS,
     "systemd_run": SYSTEMD_RUN_PATHS,
 }
@@ -41,6 +52,9 @@ READ_BINARIES = ("sestatus", "getenforce", "getsebool")
 TIMEOUT_SECONDS = 10
 SESSION_TIMEOUT_SECONDS = 75
 PERMANENT_TIMEOUT_SECONDS = 160
+# `semanage` rebuilds part of the policy store (like a permanent boolean); `restorecon -R` walks a tree.
+CONTEXT_TIMEOUT_SECONDS = PERMANENT_TIMEOUT_SECONDS
+RELABEL_TIMEOUT_SECONDS = 300
 OUTPUT_LIMIT = 256 * 1024
 KILL_WAIT_SECONDS = 5
 MAX_BOOLEANS = 2048
@@ -62,6 +76,32 @@ SESTATUS_LINE_RE = re.compile(r"([A-Za-z][A-Za-z ]{0,62}[A-Za-z]):[ \t]+([ -~]{1
 BOOLEAN_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,127}", re.ASCII)
 BOOLEAN_VALUES = ("on", "off")
 POLICY_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", re.ASCII)
+LOCAL_TYPE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,127}", re.ASCII)
+
+# The closed lists the grammar of docs/DISENO-SELINUX-FIREWALL.md (2.4.1) authorises from. A type
+# that merely ends in `_t`, or that exists in the policy, is not enough: it must be listed here, and
+# the list only grows through a reviewed change.
+FILE_CONTEXT_TYPES = (
+    "httpd_sys_content_t", "httpd_sys_rw_content_t", "httpd_cache_t", "samba_share_t",
+    "public_content_t", "public_content_rw_t", "user_home_t", "container_file_t", "virt_image_t",
+)
+PORT_TYPES = ("ssh_port_t", "http_port_t", "dns_port_t", "smtp_port_t", "vnc_port_t", "syncthing_port_t")
+PORT_PROTOCOLS = ("tcp", "udp")
+# Roots a path must be strictly below, compared by components (never by text prefix).
+ALLOWED_ROOTS = (("srv",), ("mnt",), ("media",), ("var", "www"), ("home",))
+# Redundant guard only (never a substitute for ALLOWED_ROOTS): the first component of these is refused.
+CRITICAL_FIRST_COMPONENTS = ("etc", "usr", "bin", "sbin", "lib", "lib64", "boot", "dev", "proc", "sys", "run")
+FCONTEXT_SUFFIX = "(/.*)?"
+PATH_MAX_LENGTH = 4096
+COMPONENT_MAX_LENGTH = 255
+COMPONENT_CHARACTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._@+-")
+DIGITS = frozenset("0123456789")
+PORT_MAX = 65535
+# The local port rules the interface hands back (see `decode_local_ports`): bounded text and count.
+# The text travels as one command-line argument, which Linux limits to 128 KiB.
+LOCAL_PORTS_ARGUMENT_LIMIT = 96 * 1024
+MAX_LOCAL_PORTS = 1024
+RELABEL_SCOPES = ("recursive", "single")
 
 
 class SelinuxError(ValueError):
@@ -74,6 +114,18 @@ ERROR_KEYS = frozenset({
     "selinux.root_unsupported", "selinux.action_invalid", "selinux.unavailable",
     "selinux.boolean_invalid", "selinux.boolean_unknown", "selinux.privilege_unavailable",
     "selinux.apply_failed", "selinux.boolean_unchanged",
+    "selinux.path_invalid", "selinux.type_invalid", "selinux.port_invalid", "selinux.context_failed",
+    "selinux.relabel_failed", "selinux.port_failed",
+    # The checks that observe the system (selinux_preflight.PREFLIGHT_KEYS is exactly these seven).
+    "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
+    "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
+    "selinux.preflight.read_failed",
+})
+# What a finished change answers with (they are not errors, so error_key() never lets them through).
+APPLIED_KEYS = frozenset({
+    "selinux.boolean_applied", "selinux.context_applied", "selinux.context_relabeled",
+    "selinux.context_removed", "selinux.context_removed_relabeled", "selinux.relabel_applied",
+    "selinux.port_applied", "selinux.port_removed",
 })
 
 
@@ -107,10 +159,13 @@ def detect_binaries(exists=available):
     return {name: first_executable(paths, exists) for name, paths in BINARY_PATHS.items()}
 
 
-def run_argv(argv, *, timeout=TIMEOUT_SECONDS, limit=OUTPUT_LIMIT, env=None):
+def run_argv(argv, *, timeout=TIMEOUT_SECONDS, limit=OUTPUT_LIMIT, env=None, discard=False):
     """Run a fixed argv without a shell, with a minimal environment, a deadline and bounded output.
 
     `env` replaces the minimal `COMMAND_ENV`; only the wrapped privileged command passes one.
+    `discard` is for a command whose output nobody reads (a relabel): it is still drained, so the
+    pipe never fills, but it is neither kept nor limited, and a long output never kills the process
+    half way. The deadline still applies.
     """
     try:
         process = subprocess.Popen(  # noqa: S603 - fixed absolute executables and list argv, no shell
@@ -140,6 +195,8 @@ def run_argv(argv, *, timeout=TIMEOUT_SECONDS, limit=OUTPUT_LIMIT, env=None):
                 chunk = os.read(process.stdout.fileno(), 65536)
                 if not chunk:
                     break
+                if discard:
+                    continue
                 size += len(chunk)
                 if size > limit:
                     truncated = True
@@ -334,6 +391,265 @@ def preview_command(argv):
     return shlex.join(argv)
 
 
+def _text(value):
+    """True only for a real `str` (a subclass could lie about its content)."""
+    return type(value) is str
+
+
+def _checked_components(path):
+    """The components of an absolute path with the exact grammar of 2.4.1, strictly below a root.
+
+    Pure. `path` has no suffix. Relative paths, `//`, a trailing `/`, `.` or `..` components,
+    components outside `[A-Za-z0-9._@+-]{1,255}`, a component with a `+` right after a `.` (`.+`
+    is a wildcard in file_contexts, where `.` also matches `/`: `/srv/.+` would label everything
+    below `/srv` at any depth), more than 4096 characters, a path equal to a root or outside the
+    allowed roots raise `selinux.path_invalid`; nothing is normalised.
+    """
+    if not _text(path) or len(path) > PATH_MAX_LENGTH or not path.startswith("/"):
+        raise SelinuxError("selinux.path_invalid")
+    components = tuple(path[1:].split("/"))
+    for component in components:
+        if (not 1 <= len(component) <= COMPONENT_MAX_LENGTH or component in (".", "..")
+                or not COMPONENT_CHARACTERS.issuperset(component) or ".+" in component):
+            raise SelinuxError("selinux.path_invalid")
+    if components[0] in CRITICAL_FIRST_COMPONENTS:
+        raise SelinuxError("selinux.path_invalid")
+    for root in ALLOWED_ROOTS:
+        if len(components) > len(root) and components[:len(root)] == root:
+            return components
+    raise SelinuxError("selinux.path_invalid")
+
+
+def path_components(path):
+    """The validated components of `path` (see `_checked_components`), for the preflight walk."""
+    return _checked_components(path)
+
+
+def _split_pattern(pattern):
+    """(base path, has the `(/.*)?` suffix) of a pattern; the base is not checked here."""
+    if not _text(pattern) or len(pattern) > PATH_MAX_LENGTH:
+        raise SelinuxError("selinux.path_invalid")
+    if pattern.endswith(FCONTEXT_SUFFIX):
+        return pattern[:-len(FCONTEXT_SUFFIX)], True
+    return pattern, False
+
+
+def split_file_pattern(pattern):
+    """(base text, has the `(/.*)?` suffix) of any rule text, validated or not (the preflight reads
+    the rules of the machine, which may use shapes the validator would refuse)."""
+    return _split_pattern(pattern)
+
+
+def validate_path(path):
+    """`path` when it is an absolute path of 2.4.1 without suffix (the `restorecon` grammar)."""
+    _checked_components(path)
+    return path
+
+
+def _pattern_base(pattern):
+    """The base of a pattern for `semanage fcontext`, checked as a path and without any `+`.
+
+    `semanage` reads the pattern as a regular expression, where `+` repeats the previous
+    character: `/srv/c++` would not label `/srv/c++` but `/srv/cc`, and `/srv/my+dir` would label
+    `/srv/mydir`. A `+` is valid in a path to relabel (`restorecon` takes it literally) and in the
+    existing rules the preflight reads, but never in a pattern that is written or removed.
+    """
+    base = _split_pattern(pattern)[0]
+    _checked_components(base)
+    if "+" in base:
+        raise SelinuxError("selinux.path_invalid")
+    return base
+
+
+def validate_file_pattern(pattern):
+    """`pattern` when it is such a path (no `+`) with, at most, the one suffix `(/.*)?` at its end."""
+    _pattern_base(pattern)
+    return pattern
+
+
+def pattern_base(pattern):
+    """The validated path of a pattern without its suffix (the base `restorecon -R` receives)."""
+    return _pattern_base(pattern)
+
+
+def fcontext_regex(pattern):
+    """The regular expression `semanage` receives for a validated pattern: each `.` becomes `\\.`.
+
+    The pattern the interface handles is the literal path (with its optional suffix `(/.*)?`).
+    In the expression of `file_contexts` a bare `.` matches any character, `/` included, so
+    `/srv/a.b` would also label `/srv/axb` and `/srv/a/b`: the dots are escaped here, in the
+    `argv` of `semanage` only. `restorecon`, the preflight walk, the preview of the relabel and the
+    reversion keep the literal path. The backslash cannot be in a name, so it is never ambiguous.
+    """
+    base = _pattern_base(pattern)
+    return base.replace(".", "\\.") + pattern[len(base):]
+
+
+def validate_file_type(file_type):
+    """`file_type` when it is literally in FILE_CONTEXT_TYPES (ending in `_t` is not enough)."""
+    if not _text(file_type) or file_type not in FILE_CONTEXT_TYPES:
+        raise SelinuxError("selinux.type_invalid")
+    return file_type
+
+
+def validate_file_context(pattern, file_type):
+    """(pattern, type) for `semanage fcontext -a -t`. Pure; the path is judged before the type."""
+    return validate_file_pattern(pattern), validate_file_type(file_type)
+
+
+def validate_remove_file_context(pattern):
+    """`pattern` for `semanage fcontext -d`: exactly the grammar of the pattern of `-a`."""
+    return validate_file_pattern(pattern)
+
+
+def validate_relabel(path, recursive):
+    """(path, recursive) for `restorecon [-R] path`; `recursive` must be a real bool.
+
+    There is no `-v`: its output grows with the number of files and nobody reads it.
+    """
+    validate_path(path)
+    if type(recursive) is not bool:
+        raise SelinuxError("selinux.action_invalid")
+    return path, recursive
+
+
+def _port_number(token):
+    """The integer of a decimal token of 1 to 65535 with no sign and no leading zero."""
+    if not (_text(token) and 0 < len(token) <= 5 and DIGITS.issuperset(token) and token[0] != "0"):
+        raise SelinuxError("selinux.port_invalid")
+    number = int(token)
+    if number > PORT_MAX:
+        raise SelinuxError("selinux.port_invalid")
+    return number
+
+
+def validate_protocol(protocol):
+    """`protocol` when it is exactly `tcp` or `udp` (lower case)."""
+    if not _text(protocol) or protocol not in PORT_PROTOCOLS:
+        raise SelinuxError("selinux.port_invalid")
+    return protocol
+
+
+def validate_port_spec(port):
+    """`port` when it is `N` (1-65535) or `N-M` with N < M, with no sign and no leading zeros."""
+    if not _text(port):
+        raise SelinuxError("selinux.port_invalid")
+    first, separator, last = port.partition("-")
+    if not separator:
+        _port_number(first)
+    elif _port_number(first) >= _port_number(last):
+        raise SelinuxError("selinux.port_invalid")
+    return port
+
+
+def validate_port_type(port_type):
+    """`port_type` when it is literally in PORT_TYPES."""
+    if not _text(port_type) or port_type not in PORT_TYPES:
+        raise SelinuxError("selinux.type_invalid")
+    return port_type
+
+
+def validate_port(protocol, port, port_type):
+    """(protocol, port, type) for `semanage port -a -t -p`. Pure."""
+    return validate_protocol(protocol), validate_port_spec(port), validate_port_type(port_type)
+
+
+def validate_remove_port(protocol, port):
+    """(protocol, port) for `semanage port -d -p`: the grammar of `-a` without a type."""
+    return validate_protocol(protocol), validate_port_spec(port)
+
+
+def _privileged_tools(binaries, program, allowed):
+    """(pkexec, program) as detected official absolute paths, or `selinux.privilege_unavailable`."""
+    tools = binaries if isinstance(binaries, dict) else {}
+    pkexec, path = tools.get("pkexec"), tools.get(program)
+    if not (isinstance(pkexec, str) and pkexec in PKEXEC_PATHS and isinstance(path, str) and path in allowed):
+        raise SelinuxError("selinux.privilege_unavailable")
+    return pkexec, path
+
+
+def build_set_file_context(pattern, file_type, binaries):
+    """`[pkexec, semanage, "fcontext", "-a", "-t", type, regex]`, the regex of `fcontext_regex`. Pure."""
+    valid_pattern, valid_type = validate_file_context(pattern, file_type)
+    pkexec, semanage = _privileged_tools(binaries, "semanage", SEMANAGE_PATHS)
+    return [pkexec, semanage, "fcontext", "-a", "-t", valid_type, fcontext_regex(valid_pattern)]
+
+
+def build_remove_file_context(pattern, binaries):
+    """`[pkexec, semanage, "fcontext", "-d", regex]` (`fcontext_regex`): no `-t`, `-a`, `-D` or `-m`. Pure."""
+    valid_pattern = validate_remove_file_context(pattern)
+    pkexec, semanage = _privileged_tools(binaries, "semanage", SEMANAGE_PATHS)
+    return [pkexec, semanage, "fcontext", "-d", fcontext_regex(valid_pattern)]
+
+
+def build_restorecon(path, recursive, binaries):
+    """`[pkexec, restorecon, (-R,) path]`: no other flag, and no suffix in the path. Pure."""
+    valid_path, valid_recursive = validate_relabel(path, recursive)
+    pkexec, restorecon = _privileged_tools(binaries, "restorecon", RESTORECON_PATHS)
+    return [pkexec, restorecon] + (["-R"] if valid_recursive else []) + [valid_path]
+
+
+def build_set_port(protocol, port, port_type, binaries):
+    """`[pkexec, semanage, "port", "-a", "-t", type, "-p", protocol, port]`. Pure."""
+    valid_protocol, valid_port, valid_type = validate_port(protocol, port, port_type)
+    pkexec, semanage = _privileged_tools(binaries, "semanage", SEMANAGE_PATHS)
+    return [pkexec, semanage, "port", "-a", "-t", valid_type, "-p", valid_protocol, valid_port]
+
+
+def build_remove_port(protocol, port, binaries):
+    """`[pkexec, semanage, "port", "-d", "-p", protocol, port]`: no `-t`, `-a`, `-D` or `-m`. Pure."""
+    valid_protocol, valid_port = validate_remove_port(protocol, port)
+    pkexec, semanage = _privileged_tools(binaries, "semanage", SEMANAGE_PATHS)
+    return [pkexec, semanage, "port", "-d", "-p", valid_protocol, valid_port]
+
+
+def build_list_local_ports(binaries):
+    """`[pkexec, semanage, "port", "-l", "-C"]`: the only read that needs privileges. Pure.
+
+    The store of the policy (`/var/lib/selinux`) is only readable by root, so the local port rules
+    cannot be listed as the user: this is an explicit action with its own Polkit confirmation.
+    """
+    pkexec, semanage = _privileged_tools(binaries, "semanage", SEMANAGE_PATHS)
+    return [pkexec, semanage, "port", "-l", "-C"]
+
+
+def port_rule(selinux_type, protocol, port):
+    """(type, protocol, port) of a local port rule, or `selinux.read_failed` if it has another shape."""
+    if not _text(selinux_type) or LOCAL_TYPE_RE.fullmatch(selinux_type) is None:
+        raise SelinuxError("selinux.read_failed")
+    try:
+        return selinux_type, validate_protocol(protocol), validate_port_spec(port)
+    except SelinuxError:
+        raise SelinuxError("selinux.read_failed") from None
+
+
+def decode_local_ports(text):
+    """The list of (type, protocol, port) in the JSON text the interface got from `list_local_ports`.
+
+    Pure. It is data the interface hands back to the bridge so the preflight can compare against it
+    without a second Polkit prompt; it only ever makes a change harder (a conflict, a missing
+    rule), never wider. Anything that is not exactly a list of `{type, protocol, port}` is
+    `selinux.action_invalid`.
+    """
+    if not _text(text) or len(text) > LOCAL_PORTS_ARGUMENT_LIMIT:
+        raise SelinuxError("selinux.action_invalid")
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        raise SelinuxError("selinux.action_invalid") from None
+    if type(data) is not list or len(data) > MAX_LOCAL_PORTS:
+        raise SelinuxError("selinux.action_invalid")
+    rules = []
+    for entry in data:
+        if type(entry) is not dict or set(entry) != {"type", "protocol", "port"}:
+            raise SelinuxError("selinux.action_invalid")
+        try:
+            rules.append(port_rule(entry["type"], entry["protocol"], entry["port"]))
+        except SelinuxError:
+            raise SelinuxError("selinux.action_invalid") from None
+    return rules
+
+
 def _session_source(env=None):
     """The only place the session variables are read: `env` when given, else the process environment."""
     return os.environ if env is None else env
@@ -365,6 +681,28 @@ def wrap_privileged(argv, binaries, env=None):
     session = ["".join(("--setenv=", key, "=", source[key])) for key in SESSION_ENV_KEYS if source.get(key)]
     return [systemd_run, "--user", "--pipe", "--quiet", "--collect", "--wait", "--expand-environment=no",
             "-p", "Type=exec", *session, "--setenv=LC_ALL=C", "--setenv=LANG=C", "--", *argv]
+
+
+def _launch(argv, timeout, binaries, env, run, discard=False):
+    """Run the validated privileged `argv` (transport only: see `wrap_privileged`) with a deadline.
+
+    The deadline applies to an injected `run` too; `wrapped_environment` lets `systemd-run --user`
+    reach the user bus. `discard` (a relabel) drains the output without keeping or limiting it.
+    """
+    bus_env = wrapped_environment(binaries, env)
+    options = {} if bus_env is None else {"env": bus_env}
+    if discard:
+        options["discard"] = True
+    return (run or run_argv)(wrap_privileged(argv, binaries, env), timeout=timeout, **options)
+
+
+def _step_failure(result, failed_key):
+    """"" when the command worked; `selinux.timeout` after a deadline; else `failed_key`."""
+    if result.timed_out:
+        return "selinux.timeout"
+    if result.os_error or result.returncode != 0:
+        return failed_key
+    return ""
 
 
 def _boolean_plan(name, value, scope, binaries, run, euid):
@@ -410,12 +748,310 @@ def set_boolean(name, value, scope, *, binaries=None, run=None, euid=None, env=N
     if scope == "session" and previous == value:
         return {"ok": False, "messageKey": "selinux.boolean_unchanged", "previousValue": previous}
     timeout = PERMANENT_TIMEOUT_SECONDS if scope == "permanent" else SESSION_TIMEOUT_SECONDS
-    bus_env = wrapped_environment(binaries, env)
-    options = {} if bus_env is None else {"env": bus_env}
-    result = (run or run_argv)(wrap_privileged(argv, binaries, env), timeout=timeout, **options)
+    result = _launch(argv, timeout, binaries, env, run)
     outcome = {"command": preview_command(argv), "previousValue": previous}
+    failure = _step_failure(result, "selinux.apply_failed")
+    if failure:
+        return {"ok": False, "messageKey": failure, **outcome}
+    return {"ok": True, "messageKey": "selinux.boolean_applied", **outcome}
+
+
+def _preflight():
+    """The preflight module, imported when first needed (it imports this one for its errors)."""
+    from . import selinux_preflight  # noqa: PLC0415 - circular at import time otherwise
+    return selinux_preflight
+
+
+def _start(binaries, euid, run):
+    """(binaries, run) once UID 0 is refused; nothing has run yet."""
+    _require_user(euid)
+    return (detect_binaries() if binaries is None else binaries), (run or run_argv)
+
+
+def _outcome(argvs, revert=None, revert_argvs=(), **extra):
+    """What a plan tells the interface: the exact commands and the data to revert (2.5).
+
+    `command` is the preview of every step, one per line (the same text that runs); `revert` holds
+    typed fields that go back through the validators, never a command; `revertCommands` is only
+    their preview.
+    """
+    commands = [preview_command(argv) for argv in argvs]
+    return {"command": "\n".join(commands), "commands": commands, "revert": revert,
+            "revertCommands": [preview_command(argv) for argv in revert_argvs], **extra}
+
+
+def _run_one(argv, timeout, failed_key, applied_key, outcome, binaries, run, env, discard=False):
+    """Launch one validated step and answer with its outcome (after a timeout it may have applied)."""
+    failure = _step_failure(_launch(argv, timeout, binaries, env, run, discard), failed_key)
+    if failure:
+        return {"ok": False, "messageKey": failure, **outcome}
+    return {"ok": True, "messageKey": applied_key, **outcome}
+
+
+def _readers(readers, *names):
+    """The injected readers called `names` out of `readers` (a dict or None), and nothing else."""
+    return {name: readers[name] for name in names if readers and name in readers}
+
+
+def _context_plan(pattern, file_type, relabel_path, binaries, run, euid, readers):
+    """(steps, outcome, binaries, run) for `fcontext -a` and, optionally, `restorecon -R`.
+
+    Validation first, then the preflight (the only part that observes the system). The path to
+    relabel must be the base of the pattern or lie below it, never wider.
+    """
+    binaries, run = _start(binaries, euid, run)
+    steps = [build_set_file_context(pattern, file_type, binaries)]
+    base = pattern_base(pattern)
+    if relabel_path is not None:
+        inside, wanted = _checked_components(relabel_path), _checked_components(base)
+        if inside[:len(wanted)] != wanted:
+            raise SelinuxError("selinux.path_invalid")
+        steps.append(build_restorecon(relabel_path, True, binaries))
+    seen = _preflight().check_file_context_add(pattern, relabel_path, binaries, run,
+                                               **_readers(readers, "lstat", "read_mounts", "read_text"))
+    # As `_remove_context_plan` does, the reversion relabels the folder only if it exists; the action
+    # `remove-context` takes the pattern alone, so the interface asks for its preview again first.
+    revert = [build_remove_file_context(pattern, binaries)]
+    if seen["exists"]:
+        revert.append(build_restorecon(base, True, binaries))
+    outcome = _outcome(steps, {"action": "remove-context", "pattern": pattern}, revert)
+    return steps, outcome, binaries, run
+
+
+def preview_context(pattern, file_type, relabel_path=None, *, binaries=None, run=None, euid=None, readers=None):
+    """The commands `set_context` would run, after the preflight and without privileges."""
+    _, outcome, _, _ = _context_plan(pattern, file_type, relabel_path, binaries, run, euid, readers)
+    return {"ok": True, "messageKey": "", **outcome}
+
+
+def set_context(pattern, file_type, relabel_path=None, *, binaries=None, run=None, euid=None, env=None,
+                readers=None):
+    """`pkexec semanage fcontext -a -t` and, if `relabel_path` is given, then `pkexec restorecon -R`.
+
+    Each step is its own validated argv, run through `_launch` with its own deadline. If the first
+    fails the second never runs. The preflight runs right before the first step and the relabel
+    part of it again right before the second (the system may have changed in between). If the
+    second fails after the first applied, `partial` is true and the result carries `retry` (the
+    relabel) and `revert` (`fcontext -d` and `restorecon -R`) as typed fields. If the first one
+    times out it may still have been applied: the result is `partial` too, with the same action
+    as `retry` (the preflight then refuses it as a conflict if the rule is there) and the
+    `command` and the `revert` it would have had. The relabel runs without an output limit
+    (`discard`) and without `-v`, so a big tree never kills it half way.
+    """
+    steps, outcome, binaries, run = _context_plan(pattern, file_type, relabel_path, binaries, run, euid, readers)
+    again = {"action": "set-context", "pattern": pattern, "type": file_type, "relabelPath": relabel_path}
+    return _run_rule_steps(steps, outcome, binaries, run, env, readers, relabel_path, again,
+                           ("selinux.context_applied", "selinux.context_relabeled"))
+
+
+def _run_rule_steps(steps, outcome, binaries, run, env, readers, relabel_path, again, done_keys):
+    """Run the rule step and, if there is one, the relabel step; each with its own deadline.
+
+    `done_keys` is (key if only the rule ran, key if the relabel ran too). If the rule fails the
+    relabel never runs. A rule that timed out may still have been applied, so it is `partial` with
+    `retry` = `again` (the same action: the preflight refuses it as a conflict or as a missing
+    rule if it did apply, so repeating it is safe) and the interface checks the state first. If
+    the plan also had a relabel, the result carries it as `relabelRetry` too: when the rule did
+    apply, repeating the action is refused and the relabel that never ran is this one. A relabel
+    that fails or is refused after the rule applied is `partial` with `retry` = relabel.
+    """
+    relabel = {"action": "relabel", "path": relabel_path, "scope": "recursive"}
+    failure = _step_failure(_launch(steps[0], CONTEXT_TIMEOUT_SECONDS, binaries, env, run), "selinux.context_failed")
+    if failure == "selinux.timeout":
+        later = {"relabelRetry": relabel} if len(steps) > 1 else {}
+        return {"ok": False, "messageKey": failure, "partial": True, "retry": again, **later, **outcome}
+    if failure:
+        return {"ok": False, "messageKey": failure, "partial": False, **outcome}
+    if len(steps) == 1:
+        return {"ok": True, "messageKey": done_keys[0], "partial": False, **outcome}
+    partial = {"partial": True, "retry": relabel}
+    try:
+        _preflight().check_relabel(relabel_path, True, binaries, run, **_readers(readers, "lstat", "read_mounts"))
+    except SelinuxError as error:
+        return {"ok": False, "messageKey": error_key(str(error)), **partial, **outcome}
+    failure = _step_failure(_launch(steps[1], RELABEL_TIMEOUT_SECONDS, binaries, env, run, discard=True),
+                            "selinux.relabel_failed")
+    if failure:
+        return {"ok": False, "messageKey": failure, **partial, **outcome}
+    return {"ok": True, "messageKey": done_keys[1], "partial": False, **outcome}
+
+
+def _remove_context_plan(pattern, binaries, run, euid, readers):
+    """(steps, outcome, binaries, run) for `fcontext -d` of a local rule and the relabel after it.
+
+    `-d` does not relabel: `restorecon -R <base>` brings the files back to the current policy, in
+    the same card (2.3). If the folder of the rule no longer exists there is nothing to relabel and
+    the plan is the removal alone; a link or a mount inside it still blocks the plan.
+    """
+    binaries, run = _start(binaries, euid, run)
+    steps = [build_remove_file_context(pattern, binaries)]
+    seen = _preflight().check_file_context_remove(pattern, binaries, run, **_readers(readers, "read_text"))
+    base = pattern_base(pattern)
+    try:
+        _preflight().check_relabel(base, True, binaries, run, **_readers(readers, "lstat", "read_mounts"))
+    except SelinuxError as error:
+        if str(error) != "selinux.preflight.path_missing":
+            raise
+    else:
+        steps.append(build_restorecon(base, True, binaries))
+    revert, revert_argvs = None, []
+    if seen["type"] in FILE_CONTEXT_TYPES:  # a type that left the closed list is not offered back
+        # Putting the rule back relabels the folder as the removal did (2.3), when it exists.
+        relabel = base if len(steps) > 1 else None
+        revert = {"action": "set-context", "pattern": pattern, "type": seen["type"], "relabelPath": relabel}
+        revert_argvs = [build_set_file_context(pattern, seen["type"], binaries)]
+        if relabel:
+            revert_argvs.append(build_restorecon(base, True, binaries))
+    return steps, _outcome(steps, revert, revert_argvs), binaries, run
+
+
+def preview_remove_context(pattern, *, binaries=None, run=None, euid=None, readers=None):
+    """The commands `remove_context` would run, once the preflight found the rule as local."""
+    _, outcome, _, _ = _remove_context_plan(pattern, binaries, run, euid, readers)
+    return {"ok": True, "messageKey": "", **outcome}
+
+
+def remove_context(pattern, *, binaries=None, run=None, euid=None, env=None, readers=None):
+    """`pkexec semanage fcontext -d pattern` and then `pkexec restorecon -R <base>`, same card.
+
+    If the first fails the second never runs; if the second fails (or the system changed in
+    between) the removal stays applied and the result is `partial` with a relabel `retry`.
+    """
+    steps, outcome, binaries, run = _remove_context_plan(pattern, binaries, run, euid, readers)
+    again = {"action": "remove-context", "pattern": pattern}
+    return _run_rule_steps(steps, outcome, binaries, run, env, readers, pattern_base(pattern), again,
+                           ("selinux.context_removed", "selinux.context_removed_relabeled"))
+
+
+def _plan_local_ports(local_ports):
+    """The rules the interface handed back (already `decode_local_ports`), or None when it has none."""
+    if local_ports is None:
+        return None
+    if not isinstance(local_ports, (list, tuple)) or len(local_ports) > MAX_LOCAL_PORTS:
+        raise SelinuxError("selinux.action_invalid")
+    if not all(isinstance(rule, (list, tuple)) and len(rule) == 3 for rule in local_ports):
+        raise SelinuxError("selinux.action_invalid")
+    try:
+        return [port_rule(*rule) for rule in local_ports]
+    except SelinuxError:
+        raise SelinuxError("selinux.action_invalid") from None
+
+
+def list_local_ports(*, binaries=None, run=None, euid=None, env=None):
+    """The local port rules (`semanage port -l -C`) through one explicit Polkit confirmation.
+
+    The policy store is only readable by root, so this is not part of the unprivileged preflight:
+    the interface asks for it ("load the full customisations") and hands the answer back as
+    `local_ports` to the port previews and changes. `rules` is a list of `{type, protocol, port}`
+    (one per port or range; other protocols such as sctp are not listed). `command` is the exact
+    command, as for every privileged action.
+    """
+    binaries, run = _start(binaries, euid, run)
+    argv = build_list_local_ports(binaries)
+    outcome = {"command": preview_command(argv)}
+    result = _launch(argv, SESSION_TIMEOUT_SECONDS, binaries, env, run)
     if result.timed_out:
         return {"ok": False, "messageKey": "selinux.timeout", **outcome}
+    if result.truncated:
+        return {"ok": False, "messageKey": "selinux.output_too_large", **outcome}
     if result.os_error or result.returncode != 0:
-        return {"ok": False, "messageKey": "selinux.apply_failed", **outcome}
-    return {"ok": True, "messageKey": "selinux.boolean_applied", **outcome}
+        return {"ok": False, "messageKey": "selinux.preflight.read_failed", **outcome}
+    try:
+        rules = _preflight().parse_local_ports(result.stdout.splitlines())
+    except SelinuxError as error:
+        return {"ok": False, "messageKey": error_key(str(error)), **outcome}
+    if len(rules) > MAX_LOCAL_PORTS:  # more than can be handed back as an argument
+        return {"ok": False, "messageKey": "selinux.output_too_large", **outcome}
+    return {"ok": True, "messageKey": "", **outcome,
+            "rules": [{"type": kind, "protocol": protocol, "port": port} for kind, protocol, port in rules]}
+
+
+def preview_list_local_ports(*, binaries=None, run=None, euid=None):
+    """The command `list_local_ports` would run, without running it."""
+    binaries, _ = _start(binaries, euid, run)
+    return {"ok": True, "messageKey": "", "command": preview_command(build_list_local_ports(binaries))}
+
+
+def _port_plan(protocol, port, port_type, binaries, run, euid, local_ports):
+    """(argv, outcome, binaries, run) for `semanage port -a` after the preflight.
+
+    The rules `local_ports` (from `list_local_ports`) are only compared when given: applying never
+    asks Polkit a second time for them, and `semanage` itself refuses a duplicate.
+    """
+    binaries, run = _start(binaries, euid, run)
+    argv = build_set_port(protocol, port, port_type, binaries)
+    revert = [build_remove_port(protocol, port, binaries)]
+    _preflight().check_port_add(protocol, port, binaries, run, _plan_local_ports(local_ports))
+    outcome = _outcome([argv], {"action": "remove-port", "protocol": protocol, "port": port}, revert)
+    return argv, outcome, binaries, run
+
+
+def preview_port(protocol, port, port_type, *, binaries=None, run=None, euid=None, local_ports=None):
+    """The command `set_port` would run, after the preflight and without privileges."""
+    _, outcome, _, _ = _port_plan(protocol, port, port_type, binaries, run, euid, local_ports)
+    return {"ok": True, "messageKey": "", **outcome}
+
+
+def set_port(protocol, port, port_type, *, binaries=None, run=None, euid=None, env=None, local_ports=None):
+    """`pkexec semanage port -a -t type -p protocol port`; revert is `port -d` (no extra step).
+
+    A duplicate that the preflight could not see (no `local_ports`) is refused by `semanage` itself
+    and answers `selinux.port_failed`.
+    """
+    argv, outcome, binaries, run = _port_plan(protocol, port, port_type, binaries, run, euid, local_ports)
+    return _run_one(argv, CONTEXT_TIMEOUT_SECONDS, "selinux.port_failed", "selinux.port_applied",
+                    outcome, binaries, run, env)
+
+
+def _remove_port_plan(protocol, port, binaries, run, euid, local_ports):
+    """(argv, outcome, binaries, run) for `semanage port -d`; a rule of `local_ports` gives the revert."""
+    binaries, run = _start(binaries, euid, run)
+    argv = build_remove_port(protocol, port, binaries)
+    seen = _preflight().check_port_remove(protocol, port, binaries, run, _plan_local_ports(local_ports))
+    revert, revert_argvs = None, []
+    if seen["type"] in PORT_TYPES:
+        revert = {"action": "set-port", "protocol": protocol, "port": port, "type": seen["type"]}
+        revert_argvs = [build_set_port(protocol, port, seen["type"], binaries)]
+    return argv, _outcome([argv], revert, revert_argvs), binaries, run
+
+
+def preview_remove_port(protocol, port, *, binaries=None, run=None, euid=None, local_ports=None):
+    """The command `remove_port` would run, once the preflight found the rule in `local_ports`."""
+    _, outcome, _, _ = _remove_port_plan(protocol, port, binaries, run, euid, local_ports)
+    return {"ok": True, "messageKey": "", **outcome}
+
+
+def remove_port(protocol, port, *, binaries=None, run=None, euid=None, env=None, local_ports=None):
+    """`pkexec semanage port -d -p protocol port`; `semanage` itself refuses a rule of the policy."""
+    argv, outcome, binaries, run = _remove_port_plan(protocol, port, binaries, run, euid, local_ports)
+    return _run_one(argv, CONTEXT_TIMEOUT_SECONDS, "selinux.port_failed", "selinux.port_removed",
+                    outcome, binaries, run, env)
+
+
+def _relabel_plan(path, scope, binaries, run, euid, readers):
+    """(argv, outcome, binaries, run) for `restorecon`; `scope` is `recursive` (-R) or `single`."""
+    binaries, run = _start(binaries, euid, run)
+    if not _text(scope) or scope not in RELABEL_SCOPES:
+        raise SelinuxError("selinux.action_invalid")
+    recursive = scope == "recursive"
+    argv = build_restorecon(path, recursive, binaries)
+    _preflight().check_relabel(path, recursive, binaries, run, **_readers(readers, "lstat", "read_mounts"))
+    # restorecon keeps no copy of the old labels: there is nothing to revert automatically.
+    return argv, _outcome([argv]), binaries, run
+
+
+def preview_relabel(path, scope, *, binaries=None, run=None, euid=None, readers=None):
+    """The command `relabel` would run, after the preflight and without privileges."""
+    _, outcome, _, _ = _relabel_plan(path, scope, binaries, run, euid, readers)
+    return {"ok": True, "messageKey": "", **outcome}
+
+
+def relabel(path, scope, *, binaries=None, run=None, euid=None, env=None, readers=None):
+    """`pkexec restorecon [-R] path`: applies the current policy; the preflight runs just before.
+
+    Its output is drained and dropped, never limited: a tree with many files cannot get the process
+    killed half way through the relabel.
+    """
+    argv, outcome, binaries, run = _relabel_plan(path, scope, binaries, run, euid, readers)
+    return _run_one(argv, RELABEL_TIMEOUT_SECONDS, "selinux.relabel_failed", "selinux.relabel_applied",
+                    outcome, binaries, run, env, discard=True)

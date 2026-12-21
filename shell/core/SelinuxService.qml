@@ -29,7 +29,11 @@ Scope {
     readonly property var errorKeys: ["selinux.read_failed", "selinux.timeout", "selinux.output_too_large",
         "selinux.root_unsupported", "selinux.action_invalid", "selinux.unavailable",
         "selinux.boolean_invalid", "selinux.boolean_unknown", "selinux.privilege_unavailable",
-        "selinux.apply_failed", "selinux.boolean_unchanged"]
+        "selinux.apply_failed", "selinux.boolean_unchanged", "selinux.path_invalid", "selinux.type_invalid",
+        "selinux.port_invalid", "selinux.context_failed", "selinux.relabel_failed", "selinux.port_failed",
+        "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
+        "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
+        "selinux.preflight.read_failed"]
     // The only message key of a change that worked.
     readonly property string appliedKey: "selinux.boolean_applied"
 
