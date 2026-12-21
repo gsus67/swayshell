@@ -19,7 +19,7 @@ proyecto (`AGENTS.md`) y los requisitos del issue #150:
 | --- | --- |
 | **Nunca desactivar SELinux** | El modo (`Enforcing`, `Permissive`, `Disabled`) es de **solo lectura**. La interfaz nunca ofrece desactivar SELinux, nunca edita `/etc/selinux/config` para bajar protección ni ofrece pasar a `Permissive`. Si el equipo ya se encuentra en `Permissive`, la única acción disponible sobre el modo es **Volver a Enforcing** (`pkexec /usr/sbin/setenforce 1`, gramática y comprobaciones en 2.4.1), previa confirmación y Polkit. |
 | **Nunca desactivar el cortafuegos (`firewalld` ni `ufw`)** | La interfaz **no ofrece desactivar ni detener** ninguno de los dos motores: ni interruptor, ni botón, ni atajo, ni entrada de menú. Si el motor está activo se muestra como estado protegido de solo lectura; solo si está detenido se ofrece el botón seguro **Activar cortafuegos**. Cualquier acción existente de apagado (`ufw disable` en `argv_set_enabled`, `lib/swayshell/firewall.py:291-300`; el interruptor y la confirmación `kind: "disable"` en `shell/core/FirewallView.qml:53-54,76-77,202-203,427-435` (el interruptor `switchVisible`/`onSwitchRequested` pasa a indicador de solo lectura; el botón de activación de la línea 886 se conserva); `StopUnit` en `lib/swayshell/firewalld_dbus.py:26,39,250` (entrada de `METHODS`, pertenencia a `WRITE_METHODS` y rama `StopUnit` de `set_enabled`) y su mención en la comprobación `systemd` de `_call` (línea 163, que queda solo con `StartUnit`); la cadena `firewall.confirm_disable` de `i18n/es.json` y su par en `i18n/en.json`) se **retira o se oculta** y el PR de implementación debe **eliminarla del código** con prueba (véase 5.1 y PR 1). |
-| **Nunca desactivar Polkit ni ejecutar como `root`** | Toda escritura se solicita mediante Polkit (`pkexec` dentro de `systemd-run --user` o D-Bus con autorización interactiva), conservando `NoNewPrivileges=yes` en `systemd/swayshell.service`. Los helpers rechazan ejecutarse con `UID 0`. **La interfaz (ventana, tema, lecturas y vistas previas) corre siempre como el usuario de la sesión, sin privilegios y sin pedir contraseña para abrirse ni para mostrar el estado.** Solo el paso de aplicar un cambio ejecuta, por separado y tras confirmar, una orden con `pkexec`, y es Polkit quien eleva únicamente esa orden; la interfaz nunca se eleva. |
+| **Nunca desactivar Polkit ni ejecutar como `root`** | Toda escritura se solicita mediante Polkit (`pkexec` dentro de `systemd-run --user` o D-Bus con autorización interactiva), conservando `NoNewPrivileges=yes` en `systemd/swayshell.service`. Los helpers rechazan ejecutarse con `UID 0`. **La interfaz (ventana, tema, lecturas y vistas previas) corre siempre como el usuario de la sesión, sin privilegios.** Abrir la ventana y las lecturas normales no piden contraseña. Una consulta que necesite privilegios (la acción **Autorizar consulta**) y toda escritura (orden con `pkexec` o llamada D-Bus de `firewalld` con autorización interactiva) solicitan Polkit solo para esa orden o llamada, por separado y tras confirmar; es Polkit quien eleva únicamente esa orden o llamada y la interfaz nunca se eleva. |
 | **Solo herramientas oficiales de Fedora** | Únicamente binarios en rutas absolutas de los paquetes oficiales de Fedora: `sestatus`, `getenforce`, `getsebool`, `setsebool`, `semanage`, `restorecon`, `matchpathcon`, `setenforce`, `sealert` (`setroubleshoot-server`), `firewall-cmd`, `ufw`, `pkexec`, `systemd-run`, `ss`, `journalctl` y `foot`, más `gdbus` (paquete `glib2`, solo como transporte alternativo de las llamadas D-Bus de `firewalld` cuando `Gio` no está disponible: `lib/swayshell/firewalld_dbus.py:17,207-213`), más `systemctl` **solo para lectura** (`is-active`, como ya hace `lib/swayshell/firewall.py:946-951`). Toda herramienta que la interfaz ejecute o muestre como comando exacto debe estar en esta lista y en `APPROVED_PROGRAM_PATHS`. Sin repositorios externos ni descargas. |
 | **Sin sondeos al arrancar** | No se ejecuta ningún comando, lector ni consulta D-Bus de SELinux o cortafuegos al iniciar sesión o arrancar swayshell. Toda lectura se dispara bajo demanda al abrir la ventana, cambiar de sección o pulsar **Actualizar**. |
 | **Sin telemetría ni conexiones externas** | Todo el flujo es estrictamente local. Ningún dato de alertas, políticas o reglas sale del equipo. |
@@ -48,11 +48,16 @@ explícitamente** cualquier patrón incompatible con swayshell y Fedora:
   muestra el comando exacto en lenguaje llano y exige confirmación y Polkit.
 - **Descartado:** colores fijos o diseño exclusivo en modo oscuro. Toda la
   interfaz se vincula a `Theme.*` para adaptarse a los cuatro temas de swayshell
-  (`retro-terminal`, `cielo`, `crystalshell`, `eleven`) en modo claro y oscuro.
+  (`retro-terminal`, `cielo`, `crystalshell`, `eleven`) en modo claro y oscuro,
+  con la única excepción acotada de los tres colores de estado
+  (`Theme.statusGood`, `Theme.statusWarn` y `Theme.statusBad`) de 4.1.
 - **Adoptado del tema:** las maquetas HTML solo ilustran la composición; sus
-  colores no se copian. Cada superficie, borde, texto y estado de la interfaz
-  real sale de `Theme.*` y cambia al instante al cambiar el tema de swayshell,
-  sin colores fijos ni hojas de estilo propias.
+  colores no se copian. Cada superficie, borde y texto de la interfaz real, y
+  los estados que no son los tres colores de semáforo, salen de `Theme.*` y
+  cambian al instante al cambiar el tema de swayshell, sin hojas de estilo
+  propias. Los tres colores de estado (verde, amarillo y rojo) son la excepción
+  acotada de 4.1: no cambian con el tema, solo de luminosidad entre modo oscuro
+  y claro.
 
 ---
 
@@ -733,7 +738,7 @@ rama de `set_enabled` en la 250 y su mención en la comprobación `systemd` de
 interruptor de estado (`shell/core/FirewallView.qml:53-54,76-77,202-203,427-435`;
 el botón de activación de la línea 886 se conserva); el valor `off` de la acción `set-enabled`
 (`shell/core/FirewallService.qml:142-144`; ramas de
-`lib/swayshell/firewall.py:1438-1439,1463,1501-1503`; puente `shell/core/firewall_cli.py`), que
+`lib/swayshell/firewall.py:1438-1439,1463,1468,1501-1503`; puente `shell/core/firewall_cli.py`), que
 pasa a aceptar solo `on`; y las cadenas
 `firewall.confirm_disable` y `firewall.disabled_saved` en `i18n/es.json` y
 `i18n/en.json` (paridad). La prueba de aceptación comprueba que ningún `argv`
@@ -881,7 +886,8 @@ compartido (`CommandConfirmationCard.qml`), anclado en la parte superior del
 
 ### 4.1 Paleta semántica (`shell/core/Theme.qml`)
 
-Ningún archivo QML declara colores fijos. Toda superficie, borde, texto y
+Ningún archivo QML declara colores fijos salvo los tres tokens de estado de
+4.1 (y las constantes `black` y `white` de `shell/core/Theme.qml:65-66`). Toda superficie, borde, texto y
 estado semántico usa los tokens de `Theme.qml`, garantizando compatibilidad
 automática con los cuatro temas (`themes/retro-terminal.json`,
 `themes/cielo.json`, `themes/crystalshell.json`, `themes/eleven.json`) en modo
@@ -908,7 +914,8 @@ el tema: **verde** es lo que está bien, **amarillo** lo regular y **rojo** lo
 grave, siempre. Un rojo que por estética del tema saliera rosa, naranja o azul
 confundiría, así que estos tres colores quedan fuera de la paleta temática.
 Solo cambian de luminosidad entre modo oscuro y claro para mantener el
-contraste (mínimo `Theme.contrast` frente a la superficie). Cada píldora lleva
+contraste (relación de contraste mínima de 4.5 frente a la superficie, como el
+umbral de `shell/core/Theme.qml:71`). Cada píldora lleva
 además icono y texto (`Enforcing`, `Permissive`, `Disabled`), para no depender
 solo del color. Se definen como tres tokens propios en `Theme.qml`,
 `Theme.statusGood`, `Theme.statusWarn` y `Theme.statusBad`, con un par de
@@ -1098,7 +1105,7 @@ independiente comprobando las reglas 1, 2, 3 y 9 de `AGENTS.md`:
 
 | Orden | PR | Alcance concreto | Pruebas y criterios de aceptación |
 | --- | --- | --- | --- |
-| **PR 0** | **Tokens de estado fijos** | Añadir a `shell/core/Theme.qml` `statusGood`, `statusWarn` y `statusBad` como constantes (verde, amarillo y rojo clásicos, con valor oscuro y claro) que no leen `themes/*.json` ni `livePalette`. | Prueba de que los tres tokens son idénticos en los cuatro temas, de que ninguna paleta de usuario los sobrescribe y de que el contraste frente a la superficie cumple el mínimo en oscuro y claro; sin otros colores fijos en QML. |
+| **PR 0** | **Tokens de estado fijos** | Añadir a `shell/core/Theme.qml` `statusGood`, `statusWarn` y `statusBad` como constantes (verde, amarillo y rojo clásicos, con valor oscuro y claro) que no leen `themes/*.json` ni `livePalette`. | Prueba de que los tres tokens son idénticos en los cuatro temas, de que ninguna paleta de usuario los sobrescribe y de que la relación de contraste frente a la superficie es de al menos 4.5 (como el umbral de `shell/core/Theme.qml:71`) en oscuro y claro; sin otros colores fijos en QML. |
 | **PR 1** | **Componentes compartidos y endurecimiento de Cortafuegos** | Crear `SecurityCard.qml`, `CommandConfirmationCard.qml` y `MissingPackageCard.qml`. Adaptar `FirewallView.qml` y `lib/swayshell/firewall.py` para mostrar antes de confirmar la vista previa exacta de 3.1 (el `argv` con `pkexec` o, en `firewalld`, la llamada D-Bus real con método y parámetros) y `lib/swayshell/firewalld_dbus.py` para `preview_call`, y **eliminar la opción de desactivar `firewalld` y `ufw`** (incluido `ufw disable`, `StopUnit` y el despacho de `FirewallView.qml:202-203`). Añadir `shield`, `port` y `copy` en `Icons.qml`. | Pruebas unitarias de `preview_command` y `preview_call` (la vista previa coincide carácter a carácter con el `argv` o con los argumentos de la llamada D-Bus que recibe el ejecutor de prueba); prueba de que no existe `argv` de apagado (`disable`/`stop`) ni acción `set-enabled off` en ninguno de los dos motores, de que `StopUnit` no figura en `METHODS` ni en `WRITE_METHODS` y de que la activación de `firewalld` muestra la llamada D-Bus `StartUnit` sin caja de comando ni **Copiar**; prueba de las cadenas `firewall.confirm_disable`/`firewall.disabled_saved` retiradas con paridad es/en; pruebas QML de `CommandConfirmationCard` y `FirewallView`; `test_project_rules.py` en verde. |
 | **PR 2** | **Backend Python SELinux (solo lectura: resumen y booleanos)** | Crear `lib/swayshell/selinux.py` (lecturas `sestatus`, `getenforce`, `getsebool -a` y catálogo curado) y `shell/core/selinux_cli.py`. Registrar las rutas absolutas oficiales de SELinux en `tests/unit/test_project_rules.py`. | `tests/unit/test_selinux.py` con fixtures de `Enforcing`, `Permissive`, `Disabled`, `getsebool -a`, `UID 0`, caracteres de control y binarios ausentes; sin sondeos al importar. |
 | **PR 3** | **Ventana unificada `SecurityWindow.qml` y Resumen SELinux** | Crear `SelinuxService.qml`, `SecurityWindow.qml` y `SelinuxSummaryView.qml`. Integrar en `shell/shell.qml` (IPC `selinux`, `firewall`, `security` y cierre al bloquear pantalla) y añadir `SELinux` en `Inicio -> Sistema -> Seguridad`. | Pruebas de navegación lateral/adaptable, compatibilidad hacia atrás de `swayshell open firewall`, ausencia de sondeos al arrancar y modo solo lectura (con `setenforce 1` solo desde `Permissive`: constante `1` en el validador y comprobación previa de `getenforce`, sin reversión ofrecida). |
