@@ -9,6 +9,8 @@ StartLimitBurst=5
 Type=exec
 WorkingDirectory=%E/swayshell/app
 ExecCondition=/usr/bin/test -S ${SWAYSOCK}
+# A killed agent leaves its control socket behind; remove it so the next start can listen again.
+ExecStartPre=/usr/bin/rm -f -- %t/swayshell-polkit.sock
 ExecStart=/usr/bin/quickshell --no-color -p %E/swayshell/app/shell/polkit.qml
 Restart=on-failure
 RestartSec=2
