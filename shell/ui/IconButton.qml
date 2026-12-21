@@ -15,6 +15,8 @@ Rectangle {
     property bool highlighted: false
     property bool urgent: false
     property bool interactive: true
+    // A label or indicator that is never a control (it has no action at all).
+    property bool staticDisplay: false
     // Bar-sized control (height derived from bar.height); panels keep the roomy 28 px size.
     property bool compact: false
     property bool workspaceIndicator: false
@@ -55,9 +57,14 @@ Rectangle {
         : hovered || activeFocus ? (compact ? Theme.barHover : Theme.controlFill(button)) : Theme.clear
     border.width: !compact && activeFocus ? Theme.borderWidth : 0
     border.color: Theme.accent
-    activeFocusOnTab: interactive
-    Accessible.role: interactive ? Accessible.Button : Accessible.StaticText
+    // A control that is only unavailable for now (interactive false) keeps its place in the
+    // tab order, its focus and its Button role, so the keyboard and a screen reader do not lose
+    // it while it waits; the description says it is unavailable. staticDisplay marks the
+    // labels that never were a control (they are not focusable and read as text).
+    activeFocusOnTab: !staticDisplay
+    Accessible.role: staticDisplay ? Accessible.StaticText : Accessible.Button
     Accessible.name: Theme.plainText(description || label, 128)
+    Accessible.description: interactive || staticDisplay ? "" : I18n.t("ui.control_unavailable")
     Accessible.onPressAction: if (interactive) clicked()
 
     Rectangle {
