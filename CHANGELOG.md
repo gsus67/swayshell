@@ -9,6 +9,38 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Sin sondeos al arrancar: la comprobación de ejecutables y `CanHibernate` esperan a su
+  panel (auditoría M2b, #179).** `LocalRunner` ya no lanza `test -x` al crearse: la
+  comprobación solo corre cuando alguien llama a `check()` o justo antes del primer `run()`
+  (que espera al resultado y termina con `finished(-1)` si falta el ejecutable). Cada
+  consumidor la pide al abrir su panel o vista: energía y menú de inicio (junto con
+  `CanHibernate`, que ya no se lee al instanciar `PowerService`), perfiles de energía, sondeo
+  de gamma, información del sistema y atajos. La luz nocturna cuenta como disponible hasta que
+  un sondeo no halla `wlsunset` ni `gammastep`: su panel y el de controles la comprueban al
+  abrirse, y `toggle()` la comprueba antes de arrancar (sin ninguna llamada a `check()` al
+  crear el servicio ni al activar el módulo). El gamma de los controles espera a que los dos
+  sondeos de luz nocturna hayan terminado (`checked`): como `available` es optimista, sin
+  esa espera `gamma_probe.py` se lanzaría antes de saber si hay herramienta, y con ni
+  `wlsunset` ni `gammastep` no se lanza nunca. `SysfsService` no comprueba `brightnessctl`
+  al haber una luz de fondo: `writable` es «no falta» y el primer `run()` lo sondea; si
+  entonces falta, muestra «falta brightnessctl» (`brightness.missing`) en vez del falso aviso
+  de permisos y sin la espera exponencial de reintento. En el panel de controles, el brillo
+  (`Backlight`: `brightnessctl info` y su lectura cada 10 s) y el Bluetooth (`bluetoothctl
+  show` con su sondeo periódico) solo se leen mientras hay un panel abierto (`watching`),
+  y cada apertura lee una vez. El módulo Bluetooth suelto tampoco ejecuta nada al arrancar
+  (ni `test -x` ni `bluetoothctl show`): su widget es visible mientras el usuario tenga el
+  módulo habilitado (`available` optimista, como la luz nocturna) y su panel, o el de
+  controles, pide la primera lectura y mantiene el sondeo mientras está abierto
+  (`watch()`/`unwatch()`); si falta `bluetoothctl`, el widget se oculta y no se vuelve a
+  intentar; si una lectura falla, se oculta y se reintenta con espera creciente (30 a 300 s)
+  hasta que una lectura funciona y reaparece, sin ejecutar nada mientras no haya habido
+  un fallo ni un panel abierto. No se puede encender ni conectar nada antes de la
+  primera lectura. Las lecturas de Sway (áreas de
+  trabajo y barra de tareas) usan un `LocalRunner` con `declared: true` para `swaymsg`, que
+  forma parte de Sway: arrancan sin `test -x` previo. Pruebas en `tests/unit/test_shell_ui.py`,
+  que fallan si queda un `check()`, un `Process` con `running: true` o un `Timer` de sondeo con
+  `triggeredOnStart` activo al arrancar en esos servicios.
+
 - **Agente de autenticación: canal persistente en vez de un proceso por segundo (auditoría A2, #165).**
   El shell ya no lanza `quickshell ipc` cada segundo para mantener vivo al agente de polkit. Ahora
   mantiene un socket Unix privado (`$XDG_RUNTIME_DIR/swayshell-polkit.sock`, modo 0700, solo el propietario, sin red):

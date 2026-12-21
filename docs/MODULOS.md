@@ -729,17 +729,26 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   o al usar el teclado. La rueda sobre el widget ajusta el brillo en pasos de
   5 %. Ambos controles usan la primera fuente válida y pasan el nombre
   validado y el valor como argumentos separados a `/usr/bin/brightnessctl`.
-  Sin ejecutable, el deslizador queda en modo de lectura. Si falla una
-  escritura, recupera el valor de sysfs y respeta la espera antes de reintentar.
+  Sin ejecutable, el deslizador queda en modo de lectura; el primer intento de
+  escritura lo comprueba y muestra que falta `brightnessctl` (sin espera de
+  reintento). Si falla una escritura por otra causa (permisos), recupera el valor
+  de sysfs y respeta la espera antes de reintentar.
   Sin retroiluminación disponible, el widget queda oculto.
 - `bluetooth` usa `/usr/bin/bluetoothctl` y consultas fijas `show`, `devices`,
   `devices Paired` y `devices Connected`. Solo ofrece conectar/desconectar MAC
   mayúsculas validadas y presentes en la lista de emparejados. El interruptor
   ejecuta `power on` o `power off`. No busca ni empareja dispositivos nuevos,
   no gestiona PIN y muestra nombres externos saneados como texto plano.
-  Cada intervalo consulta solo `show`; abrir el panel o completar una acción
-  refresca los dispositivos. Sin controlador queda oculto. Los errores de sondeo
-  usan backoff de 30 a 300 segundos; los de acción muestran un mensaje y
+  No ejecuta nada al arrancar: el widget se muestra mientras el módulo esté
+  habilitado y no se comprueba `bluetoothctl` ni se lee `show` hasta que se abre un
+  panel (el suyo o el de controles) o se pide una acción. Con un panel abierto,
+  cada intervalo consulta solo `show`; abrir el panel o completar una acción
+  refresca los dispositivos. Si falta `bluetoothctl`, el widget se oculta en
+  cuanto una lectura lo comprueba y no se reintenta. Si la lectura falla (por
+  ejemplo, sin controlador), el widget se oculta y se reintenta él solo, sin
+  necesidad de abrir el panel, con espera creciente de 30 a 300 segundos
+  (backoff); reaparece en cuanto una lectura funciona. Sin fallo previo ni
+  panel abierto no se ejecuta nada. Los errores de acción muestran un mensaje y
   conservan el último estado.
 - `nightlight` permite ajustar la temperatura de 2500 a 6500 K en su panel.
   El ajuste se aplica al soltar el deslizador o al moverlo con el teclado

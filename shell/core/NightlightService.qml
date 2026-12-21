@@ -7,7 +7,10 @@ Item {
     id: service
     required property var settings
     property bool moduleEnabled: true
-    readonly property bool available: wlsunset.exists || gammastep.exists
+    // Not looked for at startup: the module counts as available until a probe finds neither tool.
+    readonly property bool available: !(wlsunset.missing && gammastep.missing)
+    // Both explicit checks are done (check() asks for them): only then is `available` a proven answer.
+    readonly property bool checked: wlsunset.checked && gammastep.checked
     readonly property bool active: child.running
     property double nextAttempt: 0
     property int retryDelay: 30000
@@ -23,12 +26,24 @@ Item {
         }
     }
     property int remaining: 16384
+    property bool startPending: false
     onModuleEnabledChanged: if (!moduleEnabled) stop()
+    // The tools are looked for when a panel that shows this module opens (its own panel or the opened
+    // controls) or when the user turns it on, never at startup.
+    function check(): void {
+        wlsunset.check(); gammastep.check();
+    }
+    // Both probes are done: finish the start that was waiting for them.
+    function probed(): void {
+        if (!startPending || !wlsunset.checked || !gammastep.checked) return;
+        startPending = false;
+        Qt.callLater(toggle);
+    }
     function setTemperature(kelvin: int): void {
         temperatureOverride = Model.temperature(kelvin);
     }
     function stop(): void {
-        restartPending = false; requested = false;
+        restartPending = false; requested = false; startPending = false;
         if (child.running) {
             if (Number(child.processId) > 0) child.signal(15);
             else child.running = false;
@@ -37,7 +52,9 @@ Item {
     }
     function toggle(): void {
         if (child.running) { stop(); return; }
-        if (!moduleEnabled || stopDeadline.running || !available || !wlsunset.checked || !gammastep.checked || Date.now() < nextAttempt) return;
+        if (!moduleEnabled || stopDeadline.running || !available || Date.now() < nextAttempt) return;
+        // The tools are looked for just before the first start; probed() calls toggle() again.
+        if (!wlsunset.checked || !gammastep.checked) { startPending = true; check(); return; }
         // wlsunset requires day > night. Keep both endpoints in the validated range.
         // The runtime directory is private to this user. flock survives a shell reload
         // with its child and refuses another owned instance without probing /proc.
@@ -56,8 +73,8 @@ Item {
     Component.onDestruction: {
         if (child.running && Number(child.processId) > 0) child.signal(15);
     }
-    LocalRunner { id: wlsunset; executable: "/usr/bin/wlsunset" }
-    LocalRunner { id: gammastep; executable: "/usr/bin/gammastep" }
+    LocalRunner { id: wlsunset; executable: "/usr/bin/wlsunset"; onCheckedChanged: service.probed() }
+    LocalRunner { id: gammastep; executable: "/usr/bin/gammastep"; onCheckedChanged: service.probed() }
     Timer {
         id: startDeadline; interval: 1500
         onTriggered: {

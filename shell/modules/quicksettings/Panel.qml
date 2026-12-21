@@ -28,6 +28,8 @@ Item {
     // unloads it when it closes: loading it is the one moment the gamma capability is checked.
     Component.onDestruction: {
         panel.controls?.panelClosed();
+        if (panel.followed)
+            panel.followed.unwatch();
         if (panel.brightness)
             panel.brightness.dragging = false;
     }
@@ -57,8 +59,18 @@ Item {
     // the panel opens and whenever the service behind it or that condition changes, as the Bluetooth
     // panel does.
     function refreshBluetooth(): void {
+        follow();
         if (panel.looseBluetoothOff && panel.bluetooth?.refreshDevices)
             panel.bluetooth.refreshDevices();
+    }
+    // Nothing reads the Bluetooth status before a panel opens: while this one is open it keeps the
+    // service (the loose module's, which is idle until then, or the controls' own) reading.
+    property var followed: null
+    function follow(): void {
+        if (followed === panel.bluetooth) return;
+        if (followed) followed.unwatch();
+        followed = panel.bluetooth?.watch ? panel.bluetooth : null;
+        if (followed) followed.watch();
     }
     onBluetoothChanged: refreshBluetooth()
     onLooseBluetoothOffChanged: refreshBluetooth()

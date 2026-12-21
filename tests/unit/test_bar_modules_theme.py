@@ -105,7 +105,7 @@ ShellRoot {
             {name: "GPU", percent: 40, used: 0, total: 0, temperature: null}]},
         memory: {available: true, snapshot: {percent: 30}},
         bluetooth: {available: true, powered: true, busy: false, devices: [], message: "",
-            refreshDevices() {}},
+            refreshDevices() {}, watch() {}, unwatch() {}},
         audio: {available: true, sinkReady: false, icon: Icons.glyph("audio-unavailable")},
         brightness: backlight,
         network: network

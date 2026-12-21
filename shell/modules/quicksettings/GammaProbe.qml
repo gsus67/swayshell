@@ -20,6 +20,7 @@ Item {
         if (!runner.checked) {
             // The runner reports whether Python exists first; the check starts then.
             waiting = true;
+            runner.check();
             return;
         }
         waiting = false;

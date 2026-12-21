@@ -124,6 +124,7 @@
   "bluetooth.open": "Bluetooth · click to open",
   "bluetooth.paired": "Paired devices",
   "brightness.failed": "Could not change brightness",
+  "brightness.missing": "Could not change brightness: brightnessctl is not installed.",
   "brightness.open": "Brightness {percent}% · click to open",
   "brightness.permission": "Could not change brightness. Check the device permissions.",
   "brightness.retry": "Could not change brightness. Wait before retrying.",

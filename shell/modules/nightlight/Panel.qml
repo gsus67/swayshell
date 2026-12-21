@@ -12,6 +12,8 @@ Item {
     implicitWidth: Math.max(toggleRow.implicitWidth, temperatureRow.implicitWidth, 18 * Theme.bodyFontSize)
         + 2 * Theme.spacing
     implicitHeight: contents.implicitHeight + 2 * Theme.spacing
+    // The tools are looked for when this panel opens, not at startup.
+    Component.onCompleted: monitor?.check()
 
     Column {
         id: contents

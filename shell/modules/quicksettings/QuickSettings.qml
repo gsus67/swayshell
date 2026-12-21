@@ -54,6 +54,8 @@ Item {
     // later), so the pending check is dropped only when the last open panel reports it closed.
     function panelOpened(): void {
         openPanels++;
+        // Nothing is looked for before this: the Night Light tools are checked as the panel opens.
+        nightlight?.check();
         gammaPending = true;
         checkGamma();
     }
@@ -64,9 +66,10 @@ Item {
             gammaPending = false;
     }
 
-    // A running Night Light needs no check.
+    // A running Night Light needs no check. `available` is optimistic until the tools were looked for, so
+    // the check waits for both of them to have been checked (`checked`) and for one to exist.
     function checkGamma(): void {
-        if (!running || !gammaPending || nightlight?.available !== true)
+        if (!running || !gammaPending || nightlight?.checked !== true || nightlight?.available !== true)
             return;
         gammaPending = false;
         if (nightlight.active)
@@ -97,6 +100,9 @@ Item {
         function onAvailableChanged(): void {
             controls.checkGamma();
         }
+        function onCheckedChanged(): void {
+            controls.checkGamma();
+        }
     }
 
     Loader {
@@ -108,7 +114,10 @@ Item {
     Loader {
         id: bluetoothLoader
         active: controls.running && !controls.hostServices?.bluetooth
-        sourceComponent: BluetoothService { settings: ({}) }
+        sourceComponent: BluetoothService {
+            settings: ({})
+            watching: controls.openPanels > 0
+        }
     }
 
     Loader {
@@ -145,6 +154,6 @@ Item {
     Loader {
         id: brightnessLoader
         active: controls.running
-        sourceComponent: Backlight {}
+        sourceComponent: Backlight { watching: controls.openPanels > 0 }
     }
 }

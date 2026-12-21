@@ -124,6 +124,7 @@
   "bluetooth.open": "Bluetooth · clic para abrir",
   "bluetooth.paired": "Dispositivos emparejados",
   "brightness.failed": "No se pudo cambiar el brillo",
+  "brightness.missing": "No se pudo cambiar el brillo: falta brightnessctl.",
   "brightness.open": "Brillo {percent} % · clic para abrir",
   "brightness.permission": "No se pudo cambiar el brillo. Comprueba los permisos del dispositivo.",
   "brightness.retry": "No se pudo cambiar el brillo. Espera para reintentar.",
