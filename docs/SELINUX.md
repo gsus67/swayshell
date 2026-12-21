@@ -3,15 +3,17 @@
 ## Backend de solo lectura (resumen y booleanos)
 
 `lib/swayshell/selinux.py` lee el estado de SELinux como usuario normal. El puente
-`shell/core/selinux_cli.py` lo expone en JSON con dos subcomandos, `summary` y
-`booleans`; cualquier otro argumento se rechaza. La interfaz (véase «Interfaz») solo
-usa `summary` y este módulo no puede cambiar nada: no existe ninguna función ni argv que modifique el
-modo o un booleano, y SELinux nunca se desactiva desde swayshell.
+`shell/core/selinux_cli.py` lo expone en JSON con dos subcomandos de lectura, `summary` y
+`booleans`, y con las acciones de escritura de un booleano descritas en «Cambiar un
+booleano (backend)»; cualquier otro argumento se rechaza. La interfaz (véase «Interfaz»)
+solo usa `summary` y el módulo no puede cambiar el modo: no existe ninguna función ni argv
+que lo modifique, y SELinux nunca se desactiva desde swayshell.
 
 ### Qué ejecuta
 
 Una lista cerrada de binarios oficiales de Fedora, buscados por ruta absoluta en
-`/usr/sbin` y `/usr/bin` (nunca por `PATH`): `sestatus`, `getenforce` y `getsebool`.
+`/usr/sbin` y `/usr/bin` (nunca por `PATH`): `sestatus`, `getenforce` y `getsebool` para
+leer, y `setsebool` y `pkexec` solo para «Cambiar un booleano (backend)».
 La búsqueda y las lecturas se hacen solo cuando se pide la información; importar el
 módulo o arrancar la sesión no ejecuta nada (regla 2 de `AGENTS.md`).
 
@@ -53,12 +55,97 @@ fallo se informa como error `selinux.read_failed`.
 Los fallos (tiempo agotado, salida demasiado grande, binario que no arranca o que
 falla) devuelven una clave `selinux.*` presente en `i18n/es.json` y `i18n/en.json`.
 
+### Cambiar un booleano (backend)
+
+Solo backend y línea de órdenes; todavía no hay botones. Es la única escritura del módulo
+y nunca desactiva SELinux ni toca el modo (no existe `setenforce`). La interfaz no se
+eleva: el proceso corre siempre como usuario normal y solo el comando `setsebool` pasa por
+`pkexec` (Polkit pide la autorización).
+
+- `validate_boolean(nombre, valor, nombres_conocidos)`, función pura (sin entrada ni salida):
+  el nombre debe ser **igual literalmente** a uno de la lista de `getsebool -a` leída en esa
+  misma consulta (sin patrones ni normalización) y el valor es solo `on` u `off` (se
+  rechazan `1`, `0`, `true`, mayúsculas, espacios y vacío). La forma
+  `^[A-Za-z][A-Za-z0-9_]{0,127}$` solo es una comprobación del token. Rechazo por defecto.
+- `build_set_boolean(nombre, valor, persistente, nombres_conocidos, binarios)` devuelve el
+  argv exacto `[pkexec, setsebool, (-P,) nombre, valor]` con las rutas absolutas detectadas
+  (`/usr/bin/pkexec`, `/usr/sbin/setsebool` o `/usr/bin/setsebool`). `persistente` debe ser
+  un `bool` real; `-P` es el único indicador y solo se añade si es `True`. Si falta
+  `pkexec` o `setsebool`, o si su ruta no es exactamente una de esas rutas oficiales
+  (por ejemplo `/tmp/x`), se rechaza con `selinux.privilege_unavailable`.
+- `preview_command(argv)` es `shlex.join` del **mismo** argv que se ejecuta (el
+  entrecomillado es solo de visualización; el argv no lleva comillas).
+- Errores (`SelinuxError` con clave `selinux.*`): `boolean_invalid`, `boolean_unknown`,
+  `privilege_unavailable`, `apply_failed` (además de `action_invalid`, `timeout`,
+  `root_unsupported` y `read_failed`) y `boolean_unchanged` (un cambio de sesión a un valor
+  que el booleano ya tiene). El éxito devuelve `selinux.boolean_applied`.
+
+Acciones del puente (`selinux_cli.py`), con lista blanca estricta de acción y número de
+argumentos (cualquier otra cosa da `selinux.action_invalid`; con UID 0, `selinux.root_unsupported`):
+
+- `preview-boolean <nombre> <on|off> <session|permanent>`: solo muestra la vista previa.
+  No ejecuta nada con privilegios; únicamente lee `getsebool -a` para validar.
+- `set-boolean <nombre> <on|off> <session|permanent>`: vuelve a leer `getsebool -a`, valida
+  de nuevo justo antes y ejecuta el argv de `pkexec setsebool` con un límite de 75 s
+  (`session`) o 160 s (`permanent`, que añade `-P`). El límite se aplica también cuando se
+  inyecta otro ejecutor.
+- `--terminal <idioma> set-boolean …`: lo mismo en una terminal para que el agente de
+  texto de Polkit pida la contraseña; imprime el comando y el mensaje traducido. El idioma
+  debe ser un código conocido (`es` o `en`); cualquier otro devuelve 2 sin ejecutar nada.
+  Aquí no se usa `systemd-run`: el agente necesita la terminal de control.
+
+El resultado es JSON con `ok`, `messageKey`, `command` (la vista previa) y
+`previousValue` (el valor leído **antes** de aplicar, para ofrecer la reversión: el mismo
+`setsebool` con el valor contrario y el mismo `-P`, siempre como acción nueva con su
+propia confirmación; sin `-P` el cambio ya se pierde al reiniciar).
+
+Tres detalles de ejecución:
+
+- **Transporte con `systemd-run`.** `swayshell.service` tiene `NoNewPrivileges=yes`, que
+  impide el `pkexec` (setuid) lanzado directamente desde el servicio. Si existe
+  `/usr/bin/systemd-run` (ruta absoluta, como el cortafuegos), el argv validado se lleva dentro de
+  una unidad de usuario transitoria: `systemd-run --user --pipe --quiet --collect --wait
+  --expand-environment=no -p Type=exec --setenv=… -- <argv validado>`. El envoltorio es solo
+  transporte: la vista previa (`command`) sigue siendo `shlex.join` del argv validado
+  `[pkexec, setsebool, …]` y lo que se ejecuta es exactamente ese argv tras `--`, sin
+  añadir ni quitar nada. Sin `systemd-run` (y en `--terminal`) se ejecuta el argv tal cual.
+  El propio cliente `systemd-run --user` necesita `XDG_RUNTIME_DIR` y
+  `DBUS_SESSION_BUS_ADDRESS` para llegar al bus de usuario; con solo `LC_ALL` y `LANG`
+  fallaría siempre desde `swayshell.service` (`selinux.apply_failed`). Por eso solo el
+  argv envuelto se lanza con `COMMAND_ENV` más esas dos variables, tomadas del mismo
+  entorno que las `--setenv` y únicamente si existen y no están vacías (no se inventa
+  ninguna). Las lecturas (`sestatus`, `getenforce`, `getsebool`) y el argv sin envolver
+  siguen con el entorno mínimo `LC_ALL=C`, `LANG=C`.
+- **Tiempo agotado.** Al vencer el límite se mata el proceso (si no se puede, por
+  `PermissionError` o porque ya terminó, no se propaga ningún error y la espera tiene un
+  tope). El resultado es `selinux.timeout` con `command` y `previousValue`, y su mensaje
+  avisa de que el cambio **pudo aplicarse**: hay que comprobar el valor actual antes de repetirlo.
+- **Sin cambio.** Solo con ámbito `session`: si el valor pedido ya es el actual
+  (`previousValue`), no se ejecuta nada y `preview-boolean` y `set-boolean` devuelven
+  `selinux.boolean_unchanged` (con `previousValue` y sin `command`). `getsebool -a` informa
+  únicamente del valor en ejecución, no del persistente, así que con ámbito `permanent`
+  nunca se corta: se muestra la vista previa y `set-boolean` ejecuta siempre `setsebool -P`
+  (así se puede persistir un valor que ya está activo en ejecución).
+
 ### Pruebas
 
 `tests/unit/test_selinux.py` usa salidas simuladas de los tres binarios (modos
 `Enforcing`, `Permissive` y `Disabled`, listas normales, vacías, mal formadas, con
 nombres inválidos, con caracteres de control y enormes), UID 0, binarios ausentes, tiempo
-agotado y comprueba que importar el módulo no lanza ningún proceso.
+agotado y comprueba que importar el módulo no lanza ningún proceso. Para el cambio de un
+booleano comprueba, sin subprocesos reales, que el validador puro rechaza todo lo que no
+sea un nombre listado con `on` u `off`, que el argv es exactamente
+`[pkexec, setsebool, -P, nombre, valor]` (con y sin `-P`), que la vista previa es
+`shlex.join` del mismo argv, los límites de 75 s y 160 s (también con un ejecutor
+inyectado), que lo ejecutado con `systemd-run` envuelve exactamente ese argv, que un
+`pkexec` o `setsebool` fuera de las rutas oficiales se rechaza, que un proceso que no se
+puede matar sigue dando un tiempo agotado, que el argv envuelto (y solo ese) lleva
+`XDG_RUNTIME_DIR` y `DBUS_SESSION_BUS_ADDRESS` en el entorno real de `Popen` sin inventarlas
+si faltan, que un cambio de sesión a un valor que el booleano ya tiene no ejecuta nada y uno
+permanente sí, que el puente rechaza acciones y argumentos fuera de la lista blanca, idiomas
+desconocidos y el UID 0, y que `set-boolean` no ejecuta nada con privilegios si la
+validación falla. Las pruebas de las funciones puras sustituyen `subprocess`, `os` y `open`
+por trampas que fallan si se usan.
 
 ## Interfaz (ventana de Seguridad)
 
@@ -126,7 +213,8 @@ prueba por separado.
   las etiquetas que nunca son un control (reloj de la barra, aviso del módulo) usan
   `staticDisplay` y siguen siendo texto sin foco.
 
-Esta etapa es solo de lectura: no hay `setenforce`, `pkexec` ni escritura alguna.
+La interfaz de esta etapa es solo de lectura: no hay `setenforce`, `pkexec` ni botones de
+escritura (el backend de booleanos aún no tiene interfaz).
 
 Pruebas: `tests/unit/test_security_window.py` ejecuta quickshell sin pantalla (falla si
 no está instalado): vista con los tres modos, sin herramientas, con error y con salidas
