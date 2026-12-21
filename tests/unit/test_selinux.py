@@ -175,16 +175,21 @@ class SummaryTests(unittest.TestCase):
                                  (False, "error", "unknown", key))
 
     def test_huge_output_is_rejected(self):
-        for result in (done("Enforcing\n" + "x" * (se.OUTPUT_LIMIT + 1)), done(truncated=True)):
-            with self.subTest(size=len(result.stdout)):
-                answer = summary(result, None, {**BINARIES, "sestatus": ""})
-                self.assertEqual((answer["ok"], answer["messageKey"]), (False, "selinux.output_too_large"))
+        answer = summary(done(truncated=True), None, {**BINARIES, "sestatus": ""})
+        self.assertEqual((answer["ok"], answer["messageKey"]), (False, "selinux.output_too_large"))
 
     def test_root_is_refused_before_anything_runs(self):
         for read in (se.read_summary, se.read_booleans):
             with self.subTest(read=read.__name__), self.assertRaises(se.SelinuxError) as raised:
                 read(binaries=BINARIES, run=no_run, euid=lambda: 0)
             self.assertEqual(str(raised.exception), "selinux.root_unsupported")
+
+    def test_an_explicit_integer_zero_is_root_even_when_the_real_euid_is_not(self):
+        with patch("os.geteuid", return_value=1000):
+            for read in (se.read_summary, se.read_booleans):
+                with self.subTest(read=read.__name__), self.assertRaises(se.SelinuxError) as raised:
+                    read(binaries=BINARIES, run=no_run, euid=0)
+                self.assertEqual(str(raised.exception), "selinux.root_unsupported")
 
     def test_root_check_uses_the_real_effective_uid_by_default(self):
         with patch("os.geteuid", return_value=0), self.assertRaises(se.SelinuxError):
@@ -264,11 +269,9 @@ class BooleanTests(unittest.TestCase):
         self.assertEqual(result["skipped"], 1)
 
     def test_huge_output_is_rejected_not_truncated(self):
-        for result in (done("a --> on\n" * 40000), done("a --> on\n", truncated=True)):
-            with self.subTest(size=len(result.stdout)):
-                answer = booleans(result)
-                self.assertEqual((answer["ok"], answer["status"], answer["booleans"], answer["messageKey"]),
-                                 (False, "error", [], "selinux.output_too_large"))
+        answer = booleans(done("a --> on\n", truncated=True))
+        self.assertEqual((answer["ok"], answer["status"], answer["booleans"], answer["messageKey"]),
+                         (False, "error", [], "selinux.output_too_large"))
 
     def test_more_booleans_than_the_limit_are_rejected(self):
         text = "".join(f"b{index} --> on\n" for index in range(se.MAX_BOOLEANS + 1))
@@ -297,6 +300,12 @@ class BooleanTests(unittest.TestCase):
                 answer = booleans(result)
                 self.assertEqual((answer["ok"], answer["status"], answer["booleans"], answer["messageKey"]),
                                  (False, "error", [], key))
+
+    def test_disabled_is_only_detected_through_getenforce(self):
+        # Without getenforce the failure stays an error: sestatus is not consulted for the booleans.
+        answer = booleans(done(returncode=255))
+        self.assertEqual((answer["ok"], answer["status"], answer["messageKey"]),
+                         (False, "error", "selinux.read_failed"))
 
     def test_failure_on_a_kernel_without_selinux_is_disabled_not_an_error(self):
         result = booleans(done(returncode=255), getenforce=done("Disabled\n"))

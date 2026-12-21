@@ -35,7 +35,9 @@ se infiere porque `getsebool -a` no la da.
 
 Si falta `getenforce` y `sestatus`, o falta `getsebool`, el estado es `unavailable` con
 la clave `selinux.unavailable`, sin excepción. Si `getsebool` falla porque el núcleo
-arrancó sin SELinux, `read_booleans()` lo indica con el estado `disabled`.
+arrancó sin SELinux, `read_booleans()` lo indica con el estado `disabled`, pero solo si
+`getenforce` existe y responde `Disabled`; sin `getenforce` (aunque haya `sestatus`) ese
+fallo se informa como error `selinux.read_failed`.
 
 ### Análisis estricto
 

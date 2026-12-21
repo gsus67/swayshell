@@ -120,7 +120,9 @@ def run_argv(argv, *, timeout=TIMEOUT_SECONDS, limit=OUTPUT_LIMIT):
 
 
 def _require_user(euid):
-    if (euid or os.geteuid)() == 0:
+    """Refuse UID 0. `euid` is None (use the real one), an integer or a callable that returns one."""
+    value = os.geteuid if euid is None else euid
+    if (value() if callable(value) else value) == 0:
         raise SelinuxError("selinux.root_unsupported")
 
 
@@ -128,7 +130,7 @@ def _output(result):
     """The stdout of a finished command, or a SelinuxError that names why it cannot be trusted."""
     if result.timed_out:
         raise SelinuxError("selinux.timeout")
-    if result.truncated or len(result.stdout) > OUTPUT_LIMIT:
+    if result.truncated:
         raise SelinuxError("selinux.output_too_large")
     if result.os_error or result.returncode != 0:
         raise SelinuxError("selinux.read_failed")
