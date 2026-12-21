@@ -168,6 +168,14 @@ def gdbus_argv(executable, destination, path, interface, method, timeout, args, 
     return argv
 
 
+def gdbus_executable():
+    """First existing, executable gdbus of GDBUS_PATHS, or "" when there is none.
+
+    The one place that chooses it: the client runs it and the preview shows it.
+    """
+    return next((path for path in GDBUS_PATHS if os.path.isfile(path) and os.access(path, os.X_OK)), "")
+
+
 def preview_call(method, *args):
     """Describe, without sending anything, the write call the client would make.
 
@@ -178,8 +186,10 @@ def preview_call(method, *args):
     destination, path, interface, signature, writing = call_spec(method, args)
     if not writing:
         raise FirewalldDBusError("failed")
-    # The same logical call when Gio is unavailable: the 60 s write timeout of _call.
-    fallback = gdbus_argv(GDBUS_PATHS[0], destination, path, interface, method, 60, args, True)
+    # The same logical call when Gio is unavailable: the 60 s write timeout of _call,
+    # through the very gdbus the client would pick. Without one no path is invented.
+    executable = gdbus_executable()
+    fallback = gdbus_argv(executable, destination, path, interface, method, 60, args, True) if executable else []
     return {
         "type": "dbus",
         "bus": "system",
@@ -192,6 +202,7 @@ def preview_call(method, *args):
         "parameters": "(" + ", ".join(repr(arg) for arg in args) + ("," if len(args) == 1 else "") + ")",
         "interactive": True,
         "fallback": fallback,
+        "fallbackAvailable": bool(fallback),
         "fallbackCommand": shlex.join(fallback),
         "copyable": False,
     }
@@ -253,7 +264,7 @@ class FirewalldClient:
                     timer.cancel()
                 values = reply.unpack()
                 return values[0] if values else None
-            executable = next((path for path in GDBUS_PATHS if os.path.isfile(path) and os.access(path, os.X_OK)), "")
+            executable = gdbus_executable()
             if not executable:
                 raise FirewalldDBusError("unavailable")
             argv = gdbus_argv(executable, destination, path, interface, method, timeout, args, writing)

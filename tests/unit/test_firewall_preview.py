@@ -185,6 +185,15 @@ class FirewalldPreviewMatchesExecutionTests(unittest.TestCase):
         self.assertEqual(shown[shown.index("--") + 1:], argv)
         self.assertEqual(len(shown), len(real))
         self.assertIn("--setenv=DISPLAY=:0", real)
+        # The card is told the values were hidden on purpose (and says so to the person).
+        self.assertTrue(step["detailsMasked"])
+
+    def test_details_are_not_marked_masked_when_nothing_was_hidden(self):
+        plain = fw.preview_action("save-permanent", [], backend="firewalld", binaries=BINS)["steps"][0]
+        self.assertFalse(plain["detailsMasked"])
+        self.assertNotIn("…", plain["details"])
+        wrapped = fw.preview_action("save-permanent", [], backend="firewalld", binaries=WRAPPED, env={})["steps"][0]
+        self.assertFalse(wrapped["detailsMasked"])
 
     def test_preview_never_probes_or_runs_anything(self):
         with patch.object(fw, "detect_backend", side_effect=AssertionError("probe")), \
@@ -218,7 +227,10 @@ class DbusPreviewMatchesExecutionTests(unittest.TestCase):
                 else:
                     sent = capture.writes
                 self.assertEqual(len(sent), 1)
-                call = fw.preview_dbus(action, args, backend="firewalld", default_zone="public")
+                # execute() ran with a present gdbus; the preview sees the same one.
+                with patch.object(dbus.os.path, "isfile", return_value=True), \
+                        patch.object(dbus.os, "access", return_value=True):
+                    call = fw.preview_dbus(action, args, backend="firewalld", default_zone="public")
                 self.assertEqual(call["method"], method)
                 self.assertEqual(call["fallback"], sent[0])
                 self.assertEqual(shlex.split(call["fallbackCommand"]), sent[0])
@@ -261,6 +273,58 @@ class DbusPreviewMatchesExecutionTests(unittest.TestCase):
         with patch.object(dbus.subprocess, "run", side_effect=AssertionError("run")), \
                 patch.object(dbus.FirewalldClient, "_call", side_effect=AssertionError("bus")):
             dbus.preview_call("setDefaultZone", "home")
+
+
+class GdbusExecutableTests(unittest.TestCase):
+    """The preview shows the very gdbus the client runs; none means no invented path."""
+
+    FIRST = "/missing/bin/gdbus"
+    SECOND = "/opt/real/bin/gdbus"
+
+    def patched(self, present):
+        return (patch.object(dbus, "GDBUS_PATHS", (self.FIRST, self.SECOND)),
+                patch.object(dbus.os.path, "isfile", side_effect=lambda path: path in present),
+                patch.object(dbus.os, "access", side_effect=lambda path, mode: path in present))
+
+    def run_client(self):
+        capture = Capture()
+        client = dbus.FirewalldClient(runner=capture, use_gio=False)
+        with patch.object(dbus.FirewalldClient, "has_owner", return_value=True):
+            client._call("setDefaultZone", "home")
+        return capture.calls
+
+    def test_preview_uses_the_executable_the_client_actually_runs(self):
+        first, isfile, access = self.patched({self.SECOND})
+        with first, isfile, access:
+            call = dbus.preview_call("setDefaultZone", "home")
+            sent = self.run_client()
+        self.assertEqual(call["fallback"][0], self.SECOND)
+        self.assertEqual(sent[0][0], self.SECOND)
+        self.assertEqual(call["fallback"][0], sent[0][0])
+        self.assertTrue(call["fallbackAvailable"])
+        self.assertNotIn(self.FIRST, call["fallbackCommand"])
+
+    def test_the_first_existing_executable_wins_for_both(self):
+        first, isfile, access = self.patched({self.FIRST, self.SECOND})
+        with first, isfile, access:
+            self.assertEqual(dbus.gdbus_executable(), self.FIRST)
+            self.assertEqual(dbus.preview_call("setDefaultZone", "home")["fallback"][0], self.FIRST)
+            self.assertEqual(self.run_client()[0][0], self.FIRST)
+
+    def test_without_any_gdbus_the_preview_says_so_and_invents_no_path(self):
+        first, isfile, access = self.patched(set())
+        with first, isfile, access:
+            self.assertEqual(dbus.gdbus_executable(), "")
+            call = dbus.preview_call("setDefaultZone", "home")
+            with self.assertRaises(dbus.FirewalldDBusError):
+                self.run_client()
+        self.assertEqual(call["fallback"], [])
+        self.assertEqual(call["fallbackCommand"], "")
+        self.assertFalse(call["fallbackAvailable"])
+        self.assertNotIn("gdbus", json.dumps(call["fallback"]))
+        # The rest of the call is still the real one.
+        self.assertEqual(call["parameters"], "('home',)")
+        self.assertEqual(call["method"], "setDefaultZone")
 
 
 class FirewalldActivationPreviewTests(unittest.TestCase):

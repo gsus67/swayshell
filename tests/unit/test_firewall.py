@@ -1312,11 +1312,15 @@ ShellRoot {
         property var calls: []
         property var previews: []
         property var previewSteps: []
+        property var previewArgs: []
         property bool previewLoading: false
         property bool previewFailed: false
 
+        // The arguments the service would run for an action (here simply its kind).
+        function actionArgs(action) { return action ? [action.kind] : null; }
         function requestPreview(action) {
             previews.push(action.kind);
+            previewArgs = actionArgs(action);
             previewSteps = action.kind === "activate"
                 ? [{type: "dbus", bus: "system", destination: "org.freedesktop.systemd1",
                     path: "/org/freedesktop/systemd1", interface: "org.freedesktop.systemd1.Manager",
@@ -1324,7 +1328,7 @@ ShellRoot {
                     interactive: true, fallbackCommand: "gdbus", copyable: false}]
                 : [{type: "argv", command: "pkexec /usr/bin/ufw " + action.kind, details: "wrapped", copyable: true}];
         }
-        function clearPreview() { previewSteps = []; }
+        function clearPreview() { previewSteps = []; previewArgs = []; }
         function validPortInput(value) { return svc.validPortInput(value); }
         function activate() { calls.push(["activate"]); active = true; }
         function setPolicy(direction, policy) {
@@ -1697,6 +1701,21 @@ ShellRoot {
             const failedBlocked = !saveView.previewReady && saveView.confirming && switchSvc.calls.length === beforeLoading;
             saveView.cancelConfirmation();
             const previewBlocksConfirmUntilLoaded = loadedFirst && loadingBlocked && failedBlocked;
+            // What runs is exactly what was previewed: a preview of other arguments never
+            // confirms; nothing runs, the preview is requested again and only then it runs.
+            saveView.armConfirmation({kind: "service", service: "https", label: "HTTPS"});
+            const beforeStale = switchSvc.calls.length;
+            const runsBeforeStale = switchSvc.previewRuns.length;
+            const expectedArgs = JSON.stringify(switchSvc.actionArgs(saveView.pendingConfirmation));
+            switchSvc.previewArgs = ["add-service", "ssh", "public"];
+            saveView.confirmPending();
+            const staleBlocked = saveView.confirming && switchSvc.calls.length === beforeStale
+                && switchSvc.previewRuns.length === runsBeforeStale + 1
+                && JSON.stringify(switchSvc.previewArgs) === expectedArgs;
+            saveView.confirmPending();
+            const previewedIsWhatRuns = !saveView.confirming && switchSvc.calls.length === beforeStale + 1
+                && JSON.stringify(switchSvc.calls[beforeStale]) === expectedArgs;
+            const previewMatchGuard = staleBlocked && previewedIsWhatRuns;
             switchSvc.applyResponse({ok: true, rules: [{kind: "service", target: "https", zone: "public", runtime: true, permanent: false, removable: true}],
                 permanentRules: [{kind: "service", target: "http", zone: "public", runtime: false, permanent: true}], permanentLoaded: true});
             saveView.advancedOpen = true;
@@ -1766,6 +1785,7 @@ ShellRoot {
                 previewCleared,
                 previewBlocksConfirmUntilLoaded,
                 previewArgsMatchRun,
+                previewMatchGuard,
                 authRetryOffersOriginalRequest,
                 successfulPortClearsField
             ];

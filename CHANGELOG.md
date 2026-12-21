@@ -21,7 +21,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   no se solicita al arrancar y, mientras no esté cargada, «Confirmar» queda
   bloqueado. Iconos nuevos `shield`, `port` y `copy`; cadenas es/en en paridad;
   pruebas de coincidencia carácter a carácter y de la tarjeta; sin colores
-  fijos en los QML nuevos. No cambia lo que se ejecuta.
+  fijos en los QML nuevos. No cambia lo que se ejecuta. Tras la revisión:
+  «Confirmar» solo ejecuta si los argumentos de la acción coinciden con los
+  previsualizados (si no, no ejecuta y repite la vista previa); la vista previa
+  del respaldo `gdbus` usa el mismo ejecutable que el cliente
+  (`gdbus_executable()`) y, sin `gdbus`, lo indica sin inventar ruta; la tarjeta
+  explica que los valores de `--setenv` se ocultan con «…» a propósito; y
+  «Copiar» avisa de que solo copia el comando de terminal cuando también se
+  ejecuta una llamada D-Bus.
 - **Cortafuegos: retirada del apagado (#184).** Se elimina del código toda
   acción de desactivar o detener el cortafuegos, en firewalld y en UFW:
   `argv_set_enabled` ya no construye `ufw disable` (llamarla con `False` lanza

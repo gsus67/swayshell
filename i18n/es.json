@@ -1730,5 +1730,8 @@
   "security.dbus_parameters": "Parámetros",
   "security.dbus_signature": "Firma",
   "security.dbus_polkit": "Polkit pedirá la autorización de forma interactiva; no se usa pkexec.",
-  "security.dbus_fallback": "Equivalente con gdbus si Gio no está disponible"
+  "security.dbus_fallback": "Equivalente con gdbus si Gio no está disponible",
+  "security.dbus_fallback_missing": "No hay gdbus instalado: no existe equivalente con gdbus que mostrar.",
+  "security.details_masked": "Los valores de las variables de sesión (--setenv) se ocultan con «…» a propósito, para no mostrar datos de tu sesión; al ejecutar se usan los valores reales.",
+  "security.copy_partial": "«Copiar» solo copia el comando de terminal. La llamada D-Bus se ejecuta aparte y no se copia."
 }

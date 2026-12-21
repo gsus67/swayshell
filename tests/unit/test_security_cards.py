@@ -47,6 +47,13 @@ ShellRoot {
         path: "/org/freedesktop/systemd1", interface: "org.freedesktop.systemd1.Manager",
         method: "StartUnit", signature: "(ss)", parameters: "('firewalld.service', 'replace')",
         interactive: true, fallbackCommand: "/usr/bin/gdbus call --system", copyable: false})
+    readonly property var maskedArgv: ({type: "argv", command: "pkexec /usr/bin/ufw allow 8080/tcp",
+        details: "systemd-run --setenv=DISPLAY=… -- pkexec /usr/bin/ufw allow 8080/tcp",
+        detailsMasked: true, copyable: true})
+    readonly property var noGdbusStep: ({type: "dbus", bus: "system", destination: "org.fedoraproject.FirewallD1",
+        path: "/org/fedoraproject/FirewallD1", interface: "org.fedoraproject.FirewallD1",
+        method: "setDefaultZone", signature: "(s)", parameters: "('home',)",
+        interactive: true, fallbackAvailable: false, fallbackCommand: "", copyable: false})
     readonly property var permanentArgv: ({type: "argv", command: "pkexec /usr/bin/firewall-cmd --permanent --add-port=80/tcp",
         details: "", copyable: true})
 
@@ -76,6 +83,20 @@ ShellRoot {
                 width: parent.width
                 summary: "Permanent?"
                 steps: [root.dbusStep, root.permanentArgv]
+                canConfirm: true
+            }
+            CommandConfirmationCard {
+                id: maskedCard
+                width: parent.width
+                summary: "Masked"
+                steps: [root.maskedArgv]
+                canConfirm: true
+            }
+            CommandConfirmationCard {
+                id: noGdbusCard
+                width: parent.width
+                summary: "No gdbus"
+                steps: [root.noGdbusStep]
                 canConfirm: true
             }
             CommandConfirmationCard {
@@ -188,6 +209,27 @@ ShellRoot {
             && visibleNamed(mixedCard, "commandPreviewText").length === 1
             && visibleNamed(mixedCard, "dbusPreview").length === 1
             && visibleNamed(mixedCard, "commandCopy").length === 1;
+        // ...and the card says so; a lone command or a lone D-Bus call needs no such note.
+        const copyNote = visibleNamed(mixedCard, "commandCopyNote");
+        const partialCopyOk = mixedCard.copyIsPartial && copyNote.length === 1
+            && copyNote[0].text === I18n.t("security.copy_partial")
+            && !argvCard.copyIsPartial && visibleNamed(argvCard, "commandCopyNote").length === 0
+            && !dbusCard.copyIsPartial && visibleNamed(dbusCard, "commandCopyNote").length === 0;
+
+        // Hidden session values are explained, only when they were hidden and details are open.
+        const maskedBefore = visibleNamed(maskedCard, "commandDetailsMasked").length === 0;
+        const maskedToggle = visibleNamed(maskedCard, "commandDetailsToggle");
+        if (maskedToggle.length === 1) maskedToggle[0].clicked();
+        const maskedNote = visibleNamed(maskedCard, "commandDetailsMasked");
+        const maskedOk = maskedBefore && maskedToggle.length === 1 && maskedNote.length === 1
+            && maskedNote[0].text === I18n.t("security.details_masked")
+            && visibleNamed(argvCard, "commandDetailsMasked").length === 0;
+
+        // Without gdbus nothing is invented: no fallback toggle, and the card says it is missing.
+        const noGdbusOk = visibleNamed(noGdbusCard, "commandDetailsToggle").length === 0
+            && visibleNamed(noGdbusCard, "dbusFallbackMissing").length === 1
+            && visibleNamed(noGdbusCard, "dbusPreview").length === 1
+            && visibleNamed(dbusCard, "dbusFallbackMissing").length === 0;
 
         // No confirming without a loaded preview, and no stale command to copy.
         const loadingOk = !loadingCard.previewReady
@@ -218,7 +260,7 @@ ShellRoot {
         if (terminalBtn) terminalBtn.clicked();
         const terminalOk = root.terminals === 1;
 
-        const checks = [argvOk, dbusOk, detailsOk, mixedOk, loadingOk, failedOk, emptyOk,
+        const checks = [argvOk, dbusOk, detailsOk, mixedOk, partialCopyOk, maskedOk, noGdbusOk, loadingOk, failedOk, emptyOk,
                         blockedOk, statusHiddenWhenReady, extraOk, missingOk, terminalOk];
         if (!checks.every(Boolean)) {
             console.error("CARDS_QML_FAILED", JSON.stringify(checks));
@@ -282,6 +324,31 @@ class SecurityCardSourceTests(unittest.TestCase):
         self.assertRegex(source, r'objectName: "commandCopy"\s+anchors\.left: parent\.left\s+anchors\.verticalCenter: parent\.verticalCenter\s+visible: card\.hasCommand')
         self.assertIn('step.type === "argv" && step.copyable', source)
         self.assertEqual(len(re.findall(r"Clipboard\.copy\(", source)), 1)
+
+    def test_copy_says_when_it_does_not_carry_every_step(self):
+        source = self.read("CommandConfirmationCard.qml")
+        self.assertIn("readonly property bool copyIsPartial", source)
+        self.assertIn('I18n.t("security.copy_partial")', source)
+        self.assertIn('I18n.t("security.details_masked")', source)
+        self.assertIn('I18n.t("security.dbus_fallback_missing")', source)
+
+    def test_new_card_texts_exist_in_both_languages(self):
+        import json
+        keys = ("security.copy_partial", "security.details_masked", "security.dbus_fallback_missing")
+        for language in ("es", "en"):
+            table = json.loads((ROOT / "i18n" / (language + ".json")).read_text(encoding="utf-8"))
+            for key in keys:
+                self.assertTrue(table.get(key, "").strip(), (language, key))
+
+    def test_firewall_view_runs_only_what_was_previewed(self):
+        view = self.read("FirewallView.qml")
+        confirm = view[view.index("function confirmPending()"):]
+        confirm = confirm[:confirm.index("component Card")]
+        self.assertIn("previewMatchesAction(pendingConfirmation)", confirm)
+        self.assertLess(confirm.index("previewMatchesAction"), confirm.index("firewall.savePermanent()"))
+        self.assertIn("firewall.requestPreview(pendingConfirmation)", confirm)
+        self.assertIn("JSON.stringify(firewall.previewArgs)", view)
+        self.assertIn("firewall.actionArgs(action)", view)
 
     def test_firewall_view_uses_the_cards(self):
         view = self.read("FirewallView.qml")

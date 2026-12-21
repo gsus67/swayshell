@@ -33,6 +33,10 @@ SecurityCard {
         return commands.join("\n");
     }
     readonly property bool hasCommand: copyText !== ""
+    // Copy carries only terminal commands: when another step (a D-Bus call) also runs,
+    // the card says so, so nobody takes the copied text for the whole change.
+    readonly property bool copyIsPartial: hasCommand && (steps || []).some(
+        step => !(step.type === "argv" && step.copyable && step.command))
     readonly property bool previewReady: !loading && !unavailable && (steps || []).length > 0
 
     signal canceled()
@@ -223,6 +227,19 @@ SecurityCard {
                     onClicked: step.detailsOpen = !step.detailsOpen
                 }
 
+                // No gdbus on this system: say so instead of showing an invented path.
+                Text {
+                    objectName: "dbusFallbackMissing"
+                    width: parent.width
+                    visible: step.isDbus && step.modelData.fallbackAvailable === false
+                    text: I18n.t("security.dbus_fallback_missing")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                }
+
                 Heading {
                     width: parent.width
                     visible: step.detailsOpen && step.isDbus
@@ -234,7 +251,32 @@ SecurityCard {
                     textName: "commandDetailsText"
                     value: step.isDbus ? (step.modelData.fallbackCommand || "") : (step.modelData.details || "")
                 }
+
+                // The details hide session values with "…" on purpose; it is said, not left to guess.
+                Text {
+                    objectName: "commandDetailsMasked"
+                    width: parent.width
+                    visible: step.detailsOpen && !step.isDbus && Boolean(step.modelData.detailsMasked)
+                    text: I18n.t("security.details_masked")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelFontSize
+                }
             }
+        }
+
+        Text {
+            objectName: "commandCopyNote"
+            width: parent.width
+            visible: card.previewReady && card.copyIsPartial
+            text: I18n.t("security.copy_partial")
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: Theme.muted
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.labelFontSize
         }
 
         Item {

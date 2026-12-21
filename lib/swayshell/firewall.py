@@ -1486,13 +1486,16 @@ def preview_dbus(action, args, *, backend, default_zone=""):
 
 def _masked_wrapped(argv, binaries, env):
     # Technical detail: the real systemd-run wrapper, session variable values shown as "…".
+    # Returns (argv, hidden): hidden tells the card that values were left out on purpose.
     wrapped = wrap_privileged_argv(argv, binaries, env=env)
     masked = []
+    hidden = False
     for item in wrapped:
         if item.startswith("--setenv=") and item not in {"--setenv=LC_ALL=C", "--setenv=LANG=C"}:
             item = item.split("=", 2)[0] + "=" + item.split("=", 2)[1] + "=…"
+            hidden = True
         masked.append(item)
-    return masked
+    return masked, hidden
 
 
 def preview_action(action, args, *, backend, binaries=None, default_zone="", env=None):
@@ -1509,11 +1512,13 @@ def preview_action(action, args, *, backend, binaries=None, default_zone="", env
         steps.append(call)
     argv = preview_command(action, args, backend=backend, binaries=bins, default_zone=default_zone)
     if argv:
+        details, hidden = _masked_wrapped(argv, bins, env)
         steps.append({
             "type": "argv",
             "argv": argv,
             "command": shlex.join(argv),
-            "details": shlex.join(_masked_wrapped(argv, bins, env)),
+            "details": shlex.join(details),
+            "detailsMasked": hidden,
             "copyable": True,
         })
     if not steps:

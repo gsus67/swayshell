@@ -206,9 +206,24 @@ Item {
             firewall.requestPreview(pendingConfirmation);
     }
 
+    // True only when the service would run, for this action, the very arguments it previewed.
+    function previewMatchesAction(action: var): bool {
+        if (!firewall || !action)
+            return false;
+        const args = firewall.actionArgs(action);
+        return Array.isArray(args) && args.length > 0 && Array.isArray(firewall.previewArgs)
+            && JSON.stringify(args) === JSON.stringify(firewall.previewArgs);
+    }
+
     function confirmPending(): void {
         if (!canConfirmPending || !previewReady)
             return;
+        // Run exactly what was previewed: if the arguments of the action to run are not
+        // those of the preview on screen, nothing runs and the preview is requested again.
+        if (!previewMatchesAction(pendingConfirmation)) {
+            firewall.requestPreview(pendingConfirmation);
+            return;
+        }
         const action = pendingConfirmation;
         pendingConfirmation = null;
         if (action.kind === "save-permanent")
