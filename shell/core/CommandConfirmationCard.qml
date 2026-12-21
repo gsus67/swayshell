@@ -5,7 +5,8 @@ import qs.ui
 // Confirmation that shows exactly what a privileged change will run, before it runs.
 // It starts nothing: the steps arrive already built (a pkexec argv or a D-Bus call),
 // and the owner reacts to canceled()/confirmed(). Copy appears only when a step is
-// a terminal command; a D-Bus call has no command to copy.
+// a terminal command (a lone D-Bus call has none); it then copies every step in
+// order, a D-Bus call as its gdbus command when there is one.
 SecurityCard {
     id: card
 
@@ -23,20 +24,30 @@ SecurityCard {
     default property alias extra: extraSlot.data
 
     readonly property Item focusedButton: confirmation.focusedButton
+    // A step the terminal can run as is: a pkexec argv, or the gdbus command of a D-Bus call.
+    function stepCommand(step: var, withDbus: bool): string {
+        if (step.type === "argv")
+            return step.copyable && step.command ? step.command : "";
+        return withDbus && step.type === "dbus" ? (step.fallbackCommand || "") : "";
+    }
+    // Copy exists when a terminal command runs (a lone D-Bus call has none) and then
+    // carries every step in execution order, each D-Bus call as its real gdbus command.
+    readonly property bool hasTerminalStep: (steps || []).some(step => stepCommand(step, false) !== "")
     readonly property string copyText: {
         const commands = [];
         // Nothing to copy while the preview is not on screen: Copy never offers a stale command.
-        for (const step of previewReady ? steps : []) {
-            if (step.type === "argv" && step.copyable && step.command)
-                commands.push(step.command);
+        for (const step of previewReady && hasTerminalStep ? steps : []) {
+            const command = stepCommand(step, true);
+            if (command)
+                commands.push(command);
         }
         return commands.join("\n");
     }
     readonly property bool hasCommand: copyText !== ""
-    // Copy carries only terminal commands: when another step (a D-Bus call) also runs,
-    // the card says so, so nobody takes the copied text for the whole change.
+    // Only when a step has no command to copy (a D-Bus call without gdbus) does the card
+    // say Copy leaves it out, so nobody takes the copied text for the whole change.
     readonly property bool copyIsPartial: hasCommand && (steps || []).some(
-        step => !(step.type === "argv" && step.copyable && step.command))
+        step => stepCommand(step, true) === "")
     readonly property bool previewReady: !loading && !unavailable && (steps || []).length > 0
 
     signal canceled()

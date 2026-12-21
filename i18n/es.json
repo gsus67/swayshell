@@ -1733,5 +1733,5 @@
   "security.dbus_fallback": "Equivalente con gdbus si Gio no está disponible",
   "security.dbus_fallback_missing": "No hay gdbus instalado: no existe equivalente con gdbus que mostrar.",
   "security.details_masked": "Los valores de las variables de sesión (--setenv) se ocultan con «…» a propósito, para no mostrar datos de tu sesión; al ejecutar se usan los valores reales.",
-  "security.copy_partial": "«Copiar» solo copia el comando de terminal. La llamada D-Bus se ejecuta aparte y no se copia."
+  "security.copy_partial": "«Copiar» no incluye todos los pasos: la llamada D-Bus sin gdbus instalado no tiene comando que copiar y se ejecuta aparte."
 }

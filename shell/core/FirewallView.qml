@@ -206,12 +206,14 @@ Item {
             firewall.requestPreview(pendingConfirmation);
     }
 
-    // True only when the service would run, for this action, the very arguments it previewed.
+    // True only when the service would run, for this action, the very arguments it previewed,
+    // on the same backend and zone the preview was built for.
     function previewMatchesAction(action: var): bool {
         if (!firewall || !action)
             return false;
         const args = firewall.actionArgs(action);
         return Array.isArray(args) && args.length > 0 && Array.isArray(firewall.previewArgs)
+            && firewall.previewBackend === firewall.backend && firewall.previewZone === firewall.zone
             && JSON.stringify(args) === JSON.stringify(firewall.previewArgs);
     }
 

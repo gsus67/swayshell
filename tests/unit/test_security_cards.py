@@ -93,6 +93,13 @@ ShellRoot {
                 canConfirm: true
             }
             CommandConfirmationCard {
+                id: partialCard
+                width: parent.width
+                summary: "Permanent without gdbus"
+                steps: [root.noGdbusStep, root.permanentArgv]
+                canConfirm: true
+            }
+            CommandConfirmationCard {
                 id: noGdbusCard
                 width: parent.width
                 summary: "No gdbus"
@@ -204,14 +211,19 @@ ShellRoot {
             && detailsText[0].text === "/usr/bin/gdbus call --system"
             && visibleNamed(dbusCard, "commandCopy").length === 0;
 
-        // D-Bus call then command: Copy carries only the terminal command.
-        const mixedOk = mixedCard.copyText === root.permanentArgv.command
+        // D-Bus call then command: Copy carries every step, in execution order (the D-Bus
+        // call as its gdbus command, then the pkexec command), and needs no partial note.
+        const mixedOk = mixedCard.copyText === root.dbusStep.fallbackCommand + "\n" + root.permanentArgv.command
+            && mixedCard.copyText.split("\n").length === 2
             && visibleNamed(mixedCard, "commandPreviewText").length === 1
             && visibleNamed(mixedCard, "dbusPreview").length === 1
-            && visibleNamed(mixedCard, "commandCopy").length === 1;
-        // ...and the card says so; a lone command or a lone D-Bus call needs no such note.
-        const copyNote = visibleNamed(mixedCard, "commandCopyNote");
-        const partialCopyOk = mixedCard.copyIsPartial && copyNote.length === 1
+            && visibleNamed(mixedCard, "commandCopy").length === 1
+            && !mixedCard.copyIsPartial && visibleNamed(mixedCard, "commandCopyNote").length === 0;
+        // Only a step without a command to copy (no gdbus) is left out, and then the card says so;
+        // a lone command or a lone D-Bus call (no Copy at all) needs no such note.
+        const copyNote = visibleNamed(partialCard, "commandCopyNote");
+        const partialCopyOk = partialCard.copyText === root.permanentArgv.command
+            && partialCard.copyIsPartial && copyNote.length === 1
             && copyNote[0].text === I18n.t("security.copy_partial")
             && !argvCard.copyIsPartial && visibleNamed(argvCard, "commandCopyNote").length === 0
             && !dbusCard.copyIsPartial && visibleNamed(dbusCard, "commandCopyNote").length === 0;
@@ -322,7 +334,9 @@ class SecurityCardSourceTests(unittest.TestCase):
     def test_copy_only_exists_for_terminal_commands(self):
         source = self.read("CommandConfirmationCard.qml")
         self.assertRegex(source, r'objectName: "commandCopy"\s+anchors\.left: parent\.left\s+anchors\.verticalCenter: parent\.verticalCenter\s+visible: card\.hasCommand')
-        self.assertIn('step.type === "argv" && step.copyable', source)
+        self.assertIn('step.type === "argv"', source)
+        self.assertIn("step.copyable && step.command", source)
+        self.assertIn("hasTerminalStep", source)
         self.assertEqual(len(re.findall(r"Clipboard\.copy\(", source)), 1)
 
     def test_copy_says_when_it_does_not_carry_every_step(self):
@@ -347,6 +361,9 @@ class SecurityCardSourceTests(unittest.TestCase):
         self.assertIn("previewMatchesAction(pendingConfirmation)", confirm)
         self.assertLess(confirm.index("previewMatchesAction"), confirm.index("firewall.savePermanent()"))
         self.assertIn("firewall.requestPreview(pendingConfirmation)", confirm)
+        matches = view[view.index("function previewMatchesAction"):view.index("function confirmPending()")]
+        self.assertIn("firewall.previewBackend === firewall.backend", matches)
+        self.assertIn("firewall.previewZone === firewall.zone", matches)
         self.assertIn("JSON.stringify(firewall.previewArgs)", view)
         self.assertIn("firewall.actionArgs(action)", view)
 

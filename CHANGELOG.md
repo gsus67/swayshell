@@ -27,8 +27,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   del respaldo `gdbus` usa el mismo ejecutable que el cliente
   (`gdbus_executable()`) y, sin `gdbus`, lo indica sin inventar ruta; la tarjeta
   explica que los valores de `--setenv` se ocultan con «…» a propósito; y
-  «Copiar» avisa de que solo copia el comando de terminal cuando también se
-  ejecuta una llamada D-Bus.
+  «Copiar» copia todos los pasos en orden de ejecución (cada llamada D-Bus como
+  su comando `gdbus` real, y después el comando `pkexec`) y solo avisa de que no
+  copia todo cuando un paso no tiene comando (sin `gdbus`); una llamada D-Bus
+  sola, como la activación de firewalld, sigue sin «Copiar». Además «Confirmar»
+  también exige que el motor y la zona de la vista previa sean los actuales.
 - **Cortafuegos: retirada del apagado (#184).** Se elimina del código toda
   acción de desactivar o detener el cortafuegos, en firewalld y en UFW:
   `argv_set_enabled` ya no construye `ufw disable` (llamarla con `False` lanza

@@ -53,6 +53,9 @@ Scope {
     // Exact preview of the pending confirmation (see requestPreview).
     property var previewResult: null
     property var previewArgs: []
+    // The backend and zone the preview was requested for: the helper previews with them.
+    property string previewBackend: ""
+    property string previewZone: ""
     property bool previewLoading: false
     property bool previewFailed: false
     property bool previewRestart: false
@@ -263,6 +266,8 @@ Scope {
         previewResult = null;
         previewFailed = false;
         previewArgs = args || [];
+        previewBackend = backend;
+        previewZone = zone;
         if (!args || !args.length) {
             previewLoading = false;
             previewFailed = true;
@@ -281,6 +286,8 @@ Scope {
         previewDeadline.stop();
         previewRestart = false;
         previewArgs = [];
+        previewBackend = "";
+        previewZone = "";
         previewResult = null;
         previewFailed = false;
         previewLoading = false;
@@ -300,7 +307,7 @@ Scope {
         previewRestart = false;
         previewStarting = true;
         previewDeadline.restart();
-        previewProcess.command = ["/usr/bin/python3", "-B", helper, "preview", backend, zone, ...previewArgs];
+        previewProcess.command = ["/usr/bin/python3", "-B", helper, "preview", previewBackend, previewZone, ...previewArgs];
         previewProcess.running = true;
     }
 

@@ -1313,6 +1313,8 @@ ShellRoot {
         property var previews: []
         property var previewSteps: []
         property var previewArgs: []
+        property string previewBackend: ""
+        property string previewZone: ""
         property bool previewLoading: false
         property bool previewFailed: false
 
@@ -1321,6 +1323,8 @@ ShellRoot {
         function requestPreview(action) {
             previews.push(action.kind);
             previewArgs = actionArgs(action);
+            previewBackend = backend;
+            previewZone = zone;
             previewSteps = action.kind === "activate"
                 ? [{type: "dbus", bus: "system", destination: "org.freedesktop.systemd1",
                     path: "/org/freedesktop/systemd1", interface: "org.freedesktop.systemd1.Manager",
@@ -1328,7 +1332,7 @@ ShellRoot {
                     interactive: true, fallbackCommand: "gdbus", copyable: false}]
                 : [{type: "argv", command: "pkexec /usr/bin/ufw " + action.kind, details: "wrapped", copyable: true}];
         }
-        function clearPreview() { previewSteps = []; previewArgs = []; }
+        function clearPreview() { previewSteps = []; previewArgs = []; previewBackend = ""; previewZone = ""; }
         function validPortInput(value) { return svc.validPortInput(value); }
         function activate() { calls.push(["activate"]); active = true; }
         function setPolicy(direction, policy) {
@@ -1715,7 +1719,24 @@ ShellRoot {
             saveView.confirmPending();
             const previewedIsWhatRuns = !saveView.confirming && switchSvc.calls.length === beforeStale + 1
                 && JSON.stringify(switchSvc.calls[beforeStale]) === expectedArgs;
-            const previewMatchGuard = staleBlocked && previewedIsWhatRuns;
+            // A preview built for another backend or zone never confirms either, even with equal arguments.
+            saveView.armConfirmation({kind: "service", service: "https", label: "HTTPS"});
+            const beforeOther = switchSvc.calls.length;
+            const runsBeforeOther = switchSvc.previewRuns.length;
+            switchSvc.previewZone = "work";
+            saveView.confirmPending();
+            const zoneBlocked = saveView.confirming && switchSvc.calls.length === beforeOther
+                && switchSvc.previewRuns.length === runsBeforeOther + 1
+                && switchSvc.previewZone === switchSvc.zone;
+            switchSvc.previewBackend = "ufw";
+            saveView.confirmPending();
+            const backendBlocked = saveView.confirming && switchSvc.calls.length === beforeOther
+                && switchSvc.previewRuns.length === runsBeforeOther + 2
+                && switchSvc.previewBackend === switchSvc.backend;
+            saveView.confirmPending();
+            const otherPreviewedRuns = !saveView.confirming && switchSvc.calls.length === beforeOther + 1;
+            const previewMatchGuard = staleBlocked && previewedIsWhatRuns && zoneBlocked
+                && backendBlocked && otherPreviewedRuns;
             switchSvc.applyResponse({ok: true, rules: [{kind: "service", target: "https", zone: "public", runtime: true, permanent: false, removable: true}],
                 permanentRules: [{kind: "service", target: "http", zone: "public", runtime: false, permanent: true}], permanentLoaded: true});
             saveView.advancedOpen = true;
