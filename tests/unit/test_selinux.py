@@ -6,9 +6,11 @@ import os
 from pathlib import Path
 import re
 import shlex
+import stat
 import subprocess
 import sys
 import time
+import types
 import unittest
 from unittest.mock import patch
 
@@ -17,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell import selinux as se
+from swayshell import selinux_preflight as preflight
 
 BINARIES = {"sestatus": "/usr/sbin/sestatus", "getenforce": "/usr/sbin/getenforce",
             "getsebool": "/usr/sbin/getsebool"}
@@ -403,6 +406,23 @@ class RunArgvTests(unittest.TestCase):
         result = se.run_argv([sys.executable, "-I", "-c", code], limit=1000)
         self.assertEqual((result.truncated, len(result.stdout)), (False, 1000))
 
+    def test_discarded_output_is_drained_never_limited_and_never_kills_the_command(self):
+        # `restorecon -R` over a big tree prints a lot: with a limit the command would be killed half
+        # way (it was a partial relabel). In `discard` mode the output is read and dropped instead.
+        code = f"import sys; sys.stdout.write('x' * {se.OUTPUT_LIMIT * 3}); sys.exit(4)"
+        result = se.run_argv([sys.executable, "-I", "-c", code])
+        self.assertTrue(result.truncated)  # the default still cuts it off ...
+        result = se.run_argv([sys.executable, "-I", "-c", code], discard=True)
+        # ... and the discard mode lets it finish: the exit status is the command's own.
+        self.assertEqual((result.returncode, result.stdout, result.truncated, result.timed_out, result.os_error),
+                         (4, "", False, False, False))
+
+    def test_discarded_output_still_has_its_deadline(self):
+        started = time.monotonic()
+        result = se.run_argv([sys.executable, "-I", "-c", "import time; time.sleep(30)"], timeout=0.5, discard=True)
+        self.assertTrue(result.timed_out)
+        self.assertLess(time.monotonic() - started, 10)
+
     def test_invalid_utf8_is_replaced_not_raised(self):
         result = se.run_argv([sys.executable, "-I", "-c", "import sys; sys.stdout.buffer.write(b'a\\xff\\xfeb')"])
         self.assertEqual(result.stdout, "a\ufffd\ufffdb")
@@ -410,8 +430,8 @@ class RunArgvTests(unittest.TestCase):
 
 class BinaryDetectionTests(unittest.TestCase):
     def test_closed_list_of_absolute_official_paths(self):
-        self.assertEqual(set(se.BINARY_PATHS),
-                         {"sestatus", "getenforce", "getsebool", "setsebool", "pkexec", "systemd_run"})
+        self.assertEqual(set(se.BINARY_PATHS), {"sestatus", "getenforce", "getsebool", "setsebool", "semanage",
+                                                "restorecon", "pkexec", "systemd_run"})
         for name, paths in se.BINARY_PATHS.items():
             for path in paths:
                 with self.subTest(path=path):
@@ -420,17 +440,20 @@ class BinaryDetectionTests(unittest.TestCase):
         self.assertEqual(se.BINARY_PATHS["systemd_run"], ("/usr/bin/systemd-run",))
         self.assertEqual(se.BINARY_PATHS["setsebool"], ("/usr/sbin/setsebool", "/usr/bin/setsebool"))
         self.assertEqual(se.BINARY_PATHS["pkexec"], ("/usr/bin/pkexec",))
+        self.assertEqual(se.BINARY_PATHS["semanage"], ("/usr/sbin/semanage", "/usr/bin/semanage"))
+        self.assertEqual(se.BINARY_PATHS["restorecon"], ("/usr/sbin/restorecon", "/usr/bin/restorecon"))
 
     def test_first_existing_path_wins_and_absent_is_empty(self):
         present = {"/usr/bin/sestatus", "/usr/sbin/getenforce", "/usr/bin/getenforce", "/usr/bin/setsebool",
-                   "/usr/bin/pkexec", "/usr/bin/systemd-run"}
+                   "/usr/bin/semanage", "/usr/sbin/restorecon", "/usr/bin/pkexec", "/usr/bin/systemd-run"}
         found = se.detect_binaries(exists=present.__contains__)
         self.assertEqual(found, {"sestatus": "/usr/bin/sestatus", "getenforce": "/usr/sbin/getenforce",
-                                 "getsebool": "", "setsebool": "/usr/bin/setsebool", "pkexec": "/usr/bin/pkexec",
-                                 "systemd_run": "/usr/bin/systemd-run"})
+                                 "getsebool": "", "setsebool": "/usr/bin/setsebool",
+                                 "semanage": "/usr/bin/semanage", "restorecon": "/usr/sbin/restorecon",
+                                 "pkexec": "/usr/bin/pkexec", "systemd_run": "/usr/bin/systemd-run"})
         self.assertEqual(se.detect_binaries(exists=lambda path: False),
-                         {"sestatus": "", "getenforce": "", "getsebool": "", "setsebool": "", "pkexec": "",
-                          "systemd_run": ""})
+                         {"sestatus": "", "getenforce": "", "getsebool": "", "setsebool": "", "semanage": "",
+                          "restorecon": "", "pkexec": "", "systemd_run": ""})
 
     def test_detection_never_consults_the_path_variable(self):
         with patch.dict(os.environ, {"PATH": "/tmp/evil"}), patch("shutil.which", side_effect=AssertionError):
@@ -464,26 +487,40 @@ class ImportAndSurfaceTests(unittest.TestCase):
         self.assertTrue(callable(module.main))
 
     def test_there_is_no_way_to_change_the_mode(self):
-        for path in ("lib/swayshell/selinux.py", "shell/core/selinux_cli.py"):
+        for path in ("lib/swayshell/selinux.py", "lib/swayshell/selinux_preflight.py", "shell/core/selinux_cli.py"):
             source = (ROOT / path).read_text()
-            for word in ("setenforce", "semanage", "restorecon",
-                         "enforce 0", "selinux=0", "/etc/selinux", "shell=True"):
+            for word in ("setenforce", "enforce 0", "selinux=0", "shell=True"):
                 with self.subTest(path=path, word=word):
                     self.assertNotIn(word, source)
+            # The policy files are read (never written) by the unprivileged preflight and by nothing else.
+            with self.subTest(path=path, word="/etc/selinux"):
+                if path.endswith("selinux_preflight.py"):
+                    self.assertIn("/etc/selinux", source)
+                    self.assertEqual(source.count('"rb"'), 2)  # both opens are read-only binary
+                    self.assertNotRegex(source, r'open\([^)]*"[wax+]')
+                else:
+                    self.assertNotIn("/etc/selinux", source)
         # The session variables (for the transient unit and for its client) are read in exactly one place.
         self.assertIn("def _session_source", (ROOT / "lib/swayshell/selinux.py").read_text())
         self.assertEqual((ROOT / "lib/swayshell/selinux.py").read_text().count("os.environ"), 1)
         self.assertNotIn("os.environ", (ROOT / "shell/core/selinux_cli.py").read_text())
-        # The only writer is the boolean one; there is no function that names the mode or SELinux itself.
+        self.assertNotIn("os.environ", (ROOT / "lib/swayshell/selinux_preflight.py").read_text())
+        # The writers are the boolean, the file context and the port ones (the others have their own
+        # names: remove_*, relabel); none of them names the mode or SELinux itself.
         self.assertEqual([name for name in dir(se) if name.startswith(("set_", "disable", "enable", "write", "perform"))],
-                         ["set_boolean"])
+                         ["set_boolean", "set_context", "set_port"])
 
     def test_only_the_official_binaries_are_named_with_a_path(self):
-        source = (ROOT / "lib/swayshell/selinux.py").read_text()
-        paths = set(re.findall(r"(?<![\w.~-])/(?:usr/)?s?bin/[\w.+-]*", source))
-        self.assertEqual(paths, {f"/usr/{directory}/{name}" for directory in ("sbin", "bin")
-                                 for name in ("sestatus", "getenforce", "getsebool", "setsebool")}
-                         | {"/usr/bin/pkexec", "/usr/bin/systemd-run"})
+        for path in ("lib/swayshell/selinux.py", "lib/swayshell/selinux_preflight.py", "shell/core/selinux_cli.py"):
+            source = (ROOT / path).read_text()
+            paths = set(re.findall(r"(?<![\w.~-])/(?:usr/)?s?bin/[\w.+-]*", source))
+            if path.endswith("/selinux.py"):
+                self.assertEqual(paths, {f"/usr/{directory}/{name}" for directory in ("sbin", "bin")
+                                         for name in ("sestatus", "getenforce", "getsebool", "setsebool",
+                                                      "semanage", "restorecon")}
+                                 | {"/usr/bin/pkexec", "/usr/bin/systemd-run"})
+            else:  # the preflight and the bridge take every program from the detected binaries
+                self.assertEqual(paths, set(), path)
 
 
 class BridgeTests(unittest.TestCase):
@@ -532,8 +569,18 @@ class BridgeTests(unittest.TestCase):
         keys = {"selinux.root_unsupported", "selinux.unavailable", "selinux.read_failed", "selinux.timeout",
                 "selinux.output_too_large", "selinux.action_invalid", "selinux.boolean_invalid",
                 "selinux.boolean_unknown", "selinux.privilege_unavailable", "selinux.apply_failed",
-                "selinux.boolean_unchanged"}
+                "selinux.boolean_unchanged", "selinux.path_invalid", "selinux.type_invalid",
+                "selinux.port_invalid", "selinux.context_failed", "selinux.relabel_failed",
+                "selinux.port_failed", "selinux.preflight.symlink", "selinux.preflight.path_missing",
+                "selinux.preflight.conflict", "selinux.preflight.nested_mount",
+                "selinux.preflight.rule_missing", "selinux.preflight.disabled",
+                "selinux.preflight.read_failed"}
         self.assertEqual(set(se.ERROR_KEYS), keys)
+        self.assertEqual({key for key in keys if key.startswith("selinux.preflight.")},
+                         set(preflight.PREFLIGHT_KEYS))
+        # A finished change is not an error: its key never leaves the bridge as one.
+        for key in se.APPLIED_KEYS:
+            self.assertEqual(se.error_key(key), "selinux.read_failed")
         for key in keys:
             self.assertEqual(se.error_key(key), key)
         # An unknown key, the key of a text that is not an error, and anything that is not a string.
@@ -558,7 +605,8 @@ class BridgeTests(unittest.TestCase):
                 self.assertEqual(self.call(["summary"]), {"ok": False, "messageKey": "selinux.read_failed"})
 
     def test_message_keys_exist_in_both_catalogs(self):
-        keys = set(se.ERROR_KEYS) | {"selinux.boolean_applied"}
+        keys = set(se.ERROR_KEYS) | set(se.APPLIED_KEYS)
+        self.assertEqual(len(se.APPLIED_KEYS), 8)
         for language in ("es", "en"):
             catalog = json.loads((ROOT / f"i18n/{language}.json").read_text())
             with self.subTest(language=language):
@@ -566,8 +614,8 @@ class BridgeTests(unittest.TestCase):
                 for key in keys:
                     self.assertTrue(catalog[key].strip())
         used = set()
-        for path in ("lib/swayshell/selinux.py", "shell/core/selinux_cli.py"):
-            used.update(re.findall(r'"(selinux\.[a-z_]+)"', (ROOT / path).read_text()))
+        for path in ("lib/swayshell/selinux.py", "lib/swayshell/selinux_preflight.py", "shell/core/selinux_cli.py"):
+            used.update(re.findall(r'"(selinux\.[a-z_.]+)"', (ROOT / path).read_text()))
         self.assertEqual(used, keys)
 
 
@@ -954,7 +1002,7 @@ class BooleanBackendTests(unittest.TestCase):
 
     def test_the_mode_is_never_touched(self):
         source = (ROOT / "lib/swayshell/selinux.py").read_text()
-        self.assertEqual(sorted(set(re.findall(r'"(setenforce|semanage|restorecon)"', source))), [])
+        self.assertEqual(sorted(set(re.findall(r'"(setenforce)"', source))), [])
         calls = []
         for name, value in (("virt_use_usb", "off"), ("abrt_anon_write", "on")):
             for scope in ("session", "permanent"):
@@ -1150,6 +1198,1236 @@ class BooleanBridgeTests(unittest.TestCase):
             lines = output.getvalue().splitlines()
             self.assertEqual(lines[0], f"{PKEXEC} {SETSEBOOL} virt_use_usb on")
             self.assertTrue(lines[1].startswith(text), lines)
+
+
+SEMANAGE = "/usr/sbin/semanage"
+RESTORECON = "/usr/sbin/restorecon"
+GETENFORCE = BINARIES["getenforce"]
+CONTEXT_BINARIES = {**BINARIES, "pkexec": PKEXEC, "semanage": SEMANAGE, "restorecon": RESTORECON}
+CONTEXT_WRAPPED = {**CONTEXT_BINARIES, "systemd_run": SYSTEMD_RUN}
+PATTERN = "/srv/web(/.*)?"
+BASE = "/srv/web"
+HTTPD = "httpd_sys_content_t"
+# The files the unprivileged preflight reads (the formats of the real ones: comments, `pattern [flag] context`,
+# `source target`), keyed by path. Nothing here is the output of a command.
+POLICY_FILES = "/etc/selinux/targeted/contexts/files/"
+FILE_RULES = {
+    "/etc/selinux/config": "SELINUX=enforcing\nSELINUXTYPE=targeted\n",
+    POLICY_FILES + "file_contexts.local": (
+        "# This file is auto-generated by libsemanage\n# Please use the semanage command to make changes\n"
+        "/srv/other(/.*)?\tsystem_u:object_r:samba_share_t:s0\n"
+        "/srv/dir(/.*)?    -d    system_u:object_r:etc_t:s0\n"),
+    POLICY_FILES + "file_contexts.subs": "/srv/copy /srv/target\n",
+    POLICY_FILES + "file_contexts.subs_dist": "/run /var/run\n",
+}
+# What `semanage port -l -C` prints (only the privileged list-local-ports action reads it) and its rules.
+PORT_LOCAL = (
+    "SELinux Port Type                    Proto    Port Number\n\n"
+    "http_port_t                          tcp      8888\n"
+    "ssh_port_t                           tcp      2222, 22\n"
+    "vnc_port_t                           udp      5900-5910\n")
+LOCAL_PORTS = [("http_port_t", "tcp", "8888"), ("ssh_port_t", "tcp", "2222"), ("ssh_port_t", "tcp", "22"),
+               ("vnc_port_t", "udp", "5900-5910")]
+
+
+def file_reader(files=None):
+    """A read_text(path) over FILE_RULES (or `files`): a missing path is FileNotFoundError."""
+    table = FILE_RULES if files is None else files
+    seen = []
+
+    def read(path):
+        seen.append(path)
+        if path not in table:
+            raise FileNotFoundError(path)
+        return table[path]
+
+    read.seen = seen
+    return read
+MOUNTS_PLAIN = "proc /proc proc rw 0 0\n/dev/sda1 /srv ext4 rw 0 0\n/dev/sda2 /srv/webx ext4 rw 0 0\n"
+MOUNTS_NESTED = MOUNTS_PLAIN + "/dev/sdb1 /srv/web/data ext4 rw 0 0\n"
+
+
+def lstat_reader(links=(), missing=()):
+    """An lstat that answers from sets: a link, a missing path, or a folder. It records every path."""
+    seen = []
+
+    def lstat(path):
+        seen.append(path)
+        if path in missing:
+            raise FileNotFoundError(path)
+        return types.SimpleNamespace(st_mode=(stat.S_IFLNK if path in links else stat.S_IFDIR) | 0o755)
+
+    lstat.seen = seen
+    return lstat
+
+
+def readers(links=(), missing=(), mounts=MOUNTS_PLAIN, files=None):
+    return {"lstat": lstat_reader(links, missing), "read_mounts": lambda: mounts, "read_text": file_reader(files)}
+
+
+# The backend functions that take the injected readers (lstat, mounts, the rules files).
+READER_FUNCTIONS = (se.set_context, se.preview_context, se.remove_context, se.preview_remove_context,
+                    se.relabel, se.preview_relabel)
+
+
+class ScriptedRun:
+    """A run() for the context tests: getenforce is answered, anything privileged by a script.
+
+    The unprivileged preflight may only run getenforce: any other program that is not wrapped in pkexec
+    or systemd-run is a failure of the test (semanage is never run as the user).
+    """
+
+    def __init__(self, mode="Enforcing\n", writes=()):
+        self.calls, self.options = [], []
+        self.mode, self.writes = mode, list(writes)
+
+    def __call__(self, argv, **options):
+        self.calls.append(list(argv))
+        self.options.append(options)
+        if argv[0] == GETENFORCE:
+            return self.mode if isinstance(self.mode, se.CommandResult) else done(self.mode)
+        if argv[0] not in (PKEXEC, SYSTEMD_RUN):
+            raise AssertionError(f"an unprivileged run of {argv}")
+        return self.writes.pop(0) if self.writes else done("")
+
+    def privileged(self):
+        return [call for call in self.calls if call[0] in (PKEXEC, SYSTEMD_RUN)]
+
+    def privileged_options(self):
+        return [option for call, option in zip(self.calls, self.options) if call[0] in (PKEXEC, SYSTEMD_RUN)]
+
+
+class PureContextTests(unittest.TestCase):
+    def setUp(self):
+        for patcher in forbidden_io():
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def reject(self, key, function, *args):
+        with self.assertRaises(se.SelinuxError) as raised:
+            function(*args)
+        self.assertEqual(str(raised.exception), key)
+
+    def test_accepts_exactly_the_patterns_of_the_grammar(self):
+        for pattern in ("/srv/web", "/srv/web(/.*)?", "/srv/a/b/c", "/mnt/disk-1/data.d(/.*)?", "/var/www/site",
+                        "/var/www/html(/.*)?", "/home/user/pub", "/media/user/USB_stick", "/srv/a@b-c", "/srv/.hidden",
+                        "/srv/site.example.com(/.*)?",
+                        "/srv/-x", "/srv/" + "a" * 255, "/mnt/x/y/z/w/v/u"):
+            with self.subTest(pattern=pattern):
+                self.assertEqual(se.validate_file_pattern(pattern), pattern)
+                self.assertEqual(se.validate_remove_file_context(pattern), pattern)
+                self.assertEqual(se.pattern_base(pattern), pattern.removesuffix("(/.*)?"))
+                self.assertEqual(se.validate_path(pattern.removesuffix("(/.*)?")), pattern.removesuffix("(/.*)?"))
+
+    def test_everything_else_is_rejected_never_normalised(self):
+        class Lying(str):
+            pass
+
+        too_long = "/srv/" + "/".join(["a" * 200] * 21)
+        for pattern in ("", "/", "//", "/srv", "/srv/", "/srv/web/", "/srv//web", "/srv/web//", "/srv/../etc",
+                        "/srv/web/..", "/srv/./web", "/srv/web/.", "/srv/web/../x", "/srv/ web", "/srv/we b",
+                        "/srv/web ", " /srv/web", "/srv/web\n", "/srv/web\t", "/srv/web\x00", "/srv/vé",
+                        "/srv/web;id", "/srv/web&x", "/srv/web|x", "/srv/web$(id)", "/srv/web`id`", "/srv/$HOME",
+                        "/srv/we*b", "/srv/we?b", "/srv/we[b]", "/srv/we{b}", "/srv/we(b)", "/srv/we\\b",
+                        "/srv/we'b", '/srv/we"b', "/srv/we<b", "/srv/we>b", "/srv/we=b", "/srv/we,b", "/srv/we:b",
+                        "/srv/we~b", "/srv/we!b", "/srv/we#b", "/srv/we%b", "/srv/we^b",
+                        "srv/web", "./srv/web", "~/web", "-t", "--help", "web",
+                        # Roots compared by components, not by prefix: equal to a root, or only alike.
+                        "/mnt", "/media", "/home", "/var", "/var/www", "/var/www/", "/srvx", "/srvx/web",
+                        "/srv-x/web", "/mnt2/x", "/medi/x", "/homes/x", "/var/wwwx/a", "/var/ww/x", "/var/log/x",
+                        "/var/lib/x", "/etc/passwd", "/etc", "/usr/share/x", "/bin/x", "/boot/x", "/dev/x",
+                        "/proc/self", "/sys/x", "/run/x", "/root/x", "/tmp/x", "/opt/x", "/lib/x", "/sbin/x",
+                        # The suffix is one literal, once, at the end.
+                        "/srv/web(/.*)", "/srv/web(/.*)?(/.*)?", "/srv/web(/.*)?/x", "/srv/(/.*)?", "/srv(/.*)?",
+                        "(/.*)?", "/srv/web(/.+)?", "/srv/web(/.*)? ", "/srv/web(/.*)?\n", "/srv/web/(/.*)?",
+                        "/srv/web(/.*)?x", "/srv/web(.*)?", "/srv/web(/*)?", "/srv/web/.*", "/srv/web(/.*)?(/.*)?",
+                        "/srv/" + "a" * 256, too_long, Lying("/srv/web"),
+                        # The literal negative cases of 2.4.1: a repeated suffix, a class, a `..` in the middle
+                        # of an allowed root, and a root that is not allowed.
+                        "/srv/web(/.*)*", "/srv/[a-z]", "/home/../etc", "/usr/x",
+                        # A `+` right after a `.` is a wildcard (and `.` also matches `/`): `/srv/.+` would
+                        # label everything below `/srv` at any depth.
+                        "/srv/.+", "/srv/a.+", "/srv/..+", "/srv/.+x", "/srv/x.+y", "/srv/web/.+",
+                        "/srv/.+/x", "/srv/.+(/.*)?", "/home/.+", "/mnt/disk/a.+b",
+                        # A `+` anywhere in a pattern is the repetition of the regular expression of
+                        # `semanage` (`/srv/c++` would label `/srv/cc`), never the character.
+                        "/srv/c++", "/srv/c++(/.*)?", "/srv/my+dir", "/srv/+x", "/srv/a@b+c", "/mnt/x+/y",
+                        "/home/u/a+", "/var/www/x+y(/.*)?",
+                        None, 5, True, b"/srv/web", ["/srv/web"], ("/srv/web",), {"/srv/web": 1}):
+            with self.subTest(pattern=pattern):
+                self.reject("selinux.path_invalid", se.validate_file_pattern, pattern)
+                self.reject("selinux.path_invalid", se.validate_remove_file_context, pattern)
+                self.reject("selinux.path_invalid", se.pattern_base, pattern)
+        self.assertGreater(len(too_long), se.PATH_MAX_LENGTH)
+
+    def test_a_plus_is_a_name_for_restorecon_but_not_for_a_pattern(self):
+        # `restorecon` takes the path literally, so `+` is a character of a name there; in the
+        # pattern it would be a repetition of `semanage` and would label other folders.
+        for path in ("/srv/c++", "/srv/my+dir", "/srv/+x", "/srv/a@b+c", "/home/u/a+"):
+            with self.subTest(path=path):
+                self.assertEqual(se.validate_path(path), path)
+                self.assertEqual(se.validate_relabel(path, True), (path, True))
+                self.assertEqual(se.build_restorecon(path, True, CONTEXT_BINARIES),
+                                 [PKEXEC, RESTORECON, "-R", path])
+                self.reject("selinux.path_invalid", se.validate_file_pattern, path)
+                self.reject("selinux.path_invalid", se.validate_remove_file_context, path + "(/.*)?")
+                self.reject("selinux.path_invalid", se.pattern_base, path)
+                self.reject("selinux.path_invalid", se.fcontext_regex, path)
+                self.reject("selinux.path_invalid", se.build_set_file_context, path, HTTPD, CONTEXT_BINARIES)
+                self.reject("selinux.path_invalid", se.build_remove_file_context, path, CONTEXT_BINARIES)
+
+    def test_semanage_receives_the_pattern_with_its_dots_escaped(self):
+        # A bare `.` of the expression of file_contexts matches any character, `/` included:
+        # `/srv/a.b` would label `/srv/axb` and `/srv/a/b` too. The interface keeps the literal path;
+        # only the `argv` of `semanage` has `\.`, and the suffix is written as it is.
+        for pattern, regex in (("/srv/web", "/srv/web"), ("/srv/web(/.*)?", "/srv/web(/.*)?"),
+                               ("/srv/a.b", "/srv/a\\.b"), ("/srv/a.b(/.*)?", "/srv/a\\.b(/.*)?"),
+                               ("/srv/.hidden", "/srv/\\.hidden"), ("/home/u/.config(/.*)?", "/home/u/\\.config(/.*)?"),
+                               ("/var/www/site.example.com", "/var/www/site\\.example\\.com"),
+                               ("/srv/a..b/c.d(/.*)?", "/srv/a\\.\\.b/c\\.d(/.*)?")):
+            with self.subTest(pattern=pattern):
+                self.assertEqual(se.fcontext_regex(pattern), regex)
+                self.assertEqual(se.build_set_file_context(pattern, HTTPD, CONTEXT_BINARIES),
+                                 [PKEXEC, SEMANAGE, "fcontext", "-a", "-t", HTTPD, regex])
+                self.assertEqual(se.build_remove_file_context(pattern, CONTEXT_BINARIES),
+                                 [PKEXEC, SEMANAGE, "fcontext", "-d", regex])
+                # The pattern itself, its base and the path `restorecon` gets stay literal.
+                self.assertEqual(se.validate_file_pattern(pattern), pattern)
+                self.assertEqual(se.pattern_base(pattern), pattern.removesuffix("(/.*)?"))
+                self.assertEqual(se.build_restorecon(se.pattern_base(pattern), True, CONTEXT_BINARIES),
+                                 [PKEXEC, RESTORECON, "-R", pattern.removesuffix("(/.*)?")])
+        for pattern in ("/srv/web\\.x", "/srv/a\\.b", "/srv/..", "/srv/a/./b", "/srv/web(/.*)?(/.*)?", None, 5):
+            with self.subTest(pattern=pattern):
+                self.reject("selinux.path_invalid", se.fcontext_regex, pattern)
+
+    def test_a_path_for_restorecon_never_has_the_suffix(self):
+        for path in ("/srv/web(/.*)?", "/srv", "/srv/", "/srv/web/", "/srv/web/..", "/srv/we*b", "", None, 5,
+                     "/srv/.+", "/srv/a.+", "/srv/..+"):
+            with self.subTest(path=path):
+                self.reject("selinux.path_invalid", se.validate_path, path)
+        self.assertEqual(se.validate_relabel("/srv/web", True), ("/srv/web", True))
+        self.assertEqual(se.validate_relabel("/srv/web", False), ("/srv/web", False))
+        for recursive in (1, 0, "True", None, "-R", "-v", [True]):
+            with self.subTest(recursive=recursive):
+                self.reject("selinux.action_invalid", se.validate_relabel, "/srv/web", recursive)
+        self.reject("selinux.path_invalid", se.validate_relabel, "/srv/web(/.*)?", True)
+        # There is no verbose flag any more: a third argument is not accepted.
+        with self.assertRaises(TypeError):
+            se.validate_relabel("/srv/web", True, False)
+        with self.assertRaises(TypeError):
+            se.build_restorecon("/srv/web", True, False, CONTEXT_BINARIES)
+
+    def test_the_file_type_is_literally_in_the_closed_list(self):
+        self.assertEqual(se.FILE_CONTEXT_TYPES, (
+            "httpd_sys_content_t", "httpd_sys_rw_content_t", "httpd_cache_t", "samba_share_t", "public_content_t",
+            "public_content_rw_t", "user_home_t", "container_file_t", "virt_image_t"))
+        for file_type in se.FILE_CONTEXT_TYPES:
+            self.assertEqual(se.validate_file_type(file_type), file_type)
+            self.assertEqual(se.validate_file_context(PATTERN, file_type), (PATTERN, file_type))
+        for file_type in ("", "httpd_t", "HTTPD_SYS_CONTENT_T", "httpd_sys_content_t ", " httpd_sys_content_t",
+                          "httpd_sys_content_t\n", "bin_t", "etc_t", "shadow_t", "user_home_dir_t", "unlabeled_t",
+                          "httpd_sys_content_t:s0", "system_u:object_r:httpd_sys_content_t:s0", "any_t", "_t",
+                          "-t", "httpd_sys_content", "ssh_port_t", None, 5, b"user_home_t", ["user_home_t"]):
+            with self.subTest(file_type=file_type):
+                self.reject("selinux.type_invalid", se.validate_file_type, file_type)
+                self.reject("selinux.type_invalid", se.validate_file_context, PATTERN, file_type)
+
+    def test_the_path_is_judged_before_the_type(self):
+        self.reject("selinux.path_invalid", se.validate_file_context, "/etc", "not_a_type")
+        self.reject("selinux.path_invalid", se.build_set_file_context, "/etc", "not_a_type", {})
+        self.reject("selinux.type_invalid", se.build_set_file_context, PATTERN, "not_a_type", {})
+
+    def test_ports_and_protocols_are_exact(self):
+        for protocol, port in (("tcp", "1"), ("tcp", "80"), ("udp", "8080"), ("tcp", "65535"), ("udp", "1-65535"),
+                               ("tcp", "8000-8010"), ("tcp", "10-11"), ("udp", "65534-65535")):
+            with self.subTest(protocol=protocol, port=port):
+                self.assertEqual(se.validate_remove_port(protocol, port), (protocol, port))
+                self.assertEqual(se.validate_port(protocol, port, "http_port_t"), (protocol, port, "http_port_t"))
+        for port in ("", "0", "65536", "99999", "100000", "01", "001", "-1", "+80", "80 ", " 80", "80\n", "8e1",
+                     "0x50", "８０", "1-1", "10-9", "1-", "-80", "1--2", "1-2-3", "0-5", "5-65536", "01-5", "5-06",
+                     "1,2", "80:90", "80;81", "80.0", "1_0", "-", "--", "tcp", None, 80, True, b"80", ["80"], 8000.0,
+                     # The literal negative cases of 2.4.1: a leading zero and a range that goes backwards.
+                     "08080", "9000-8000"):
+            with self.subTest(port=port):
+                self.reject("selinux.port_invalid", se.validate_port_spec, port)
+                self.reject("selinux.port_invalid", se.validate_remove_port, "tcp", port)
+                self.reject("selinux.port_invalid", se.validate_port, "tcp", port, "http_port_t")
+        for protocol in ("TCP", "Tcp", "UDP", "tcp ", " tcp", "tcp\n", "sctp", "dccp", "", "tcp,udp", "t", "-p",
+                         None, 6, b"tcp", ["tcp"]):
+            with self.subTest(protocol=protocol):
+                self.reject("selinux.port_invalid", se.validate_protocol, protocol)
+                self.reject("selinux.port_invalid", se.validate_remove_port, protocol, "80")
+
+    def test_the_port_type_is_literally_in_the_closed_list(self):
+        self.assertEqual(se.PORT_TYPES, ("ssh_port_t", "http_port_t", "dns_port_t", "smtp_port_t", "vnc_port_t",
+                                         "syncthing_port_t"))
+        for port_type in se.PORT_TYPES:
+            self.assertEqual(se.validate_port_type(port_type), port_type)
+        for port_type in ("", "http_t", "HTTP_PORT_T", "http_port_t ", "http_port_t\n", "http_cache_port_t",
+                          "reserved_port_t", "unreserved_port_t", "port_t", "user_home_t", "-t", None, 5,
+                          b"http_port_t"):
+            with self.subTest(port_type=port_type):
+                self.reject("selinux.type_invalid", se.validate_port_type, port_type)
+                self.reject("selinux.type_invalid", se.validate_port, "tcp", "80", port_type)
+        # The protocol and the port are judged before the type.
+        self.reject("selinux.port_invalid", se.validate_port, "sctp", "80", "nope")
+        self.reject("selinux.port_invalid", se.validate_port, "tcp", "0", "nope")
+
+    def test_builders_make_exactly_these_argv(self):
+        self.assertEqual(se.build_set_file_context(PATTERN, HTTPD, CONTEXT_BINARIES),
+                         [PKEXEC, SEMANAGE, "fcontext", "-a", "-t", HTTPD, PATTERN])
+        self.assertEqual(se.build_remove_file_context(PATTERN, CONTEXT_BINARIES),
+                         [PKEXEC, SEMANAGE, "fcontext", "-d", PATTERN])
+        self.assertEqual(se.build_restorecon(BASE, True, CONTEXT_BINARIES), [PKEXEC, RESTORECON, "-R", BASE])
+        self.assertEqual(se.build_restorecon(BASE, False, CONTEXT_BINARIES), [PKEXEC, RESTORECON, BASE])
+        self.assertEqual(se.build_list_local_ports(CONTEXT_BINARIES), [PKEXEC, SEMANAGE, "port", "-l", "-C"])
+        self.assertEqual(se.build_set_port("tcp", "8080", "http_port_t", CONTEXT_BINARIES),
+                         [PKEXEC, SEMANAGE, "port", "-a", "-t", "http_port_t", "-p", "tcp", "8080"])
+        self.assertEqual(se.build_set_port("udp", "5900-5910", "vnc_port_t", CONTEXT_BINARIES),
+                         [PKEXEC, SEMANAGE, "port", "-a", "-t", "vnc_port_t", "-p", "udp", "5900-5910"])
+        self.assertEqual(se.build_remove_port("tcp", "8080", CONTEXT_BINARIES),
+                         [PKEXEC, SEMANAGE, "port", "-d", "-p", "tcp", "8080"])
+        usr_bin = {"pkexec": PKEXEC, "semanage": "/usr/bin/semanage", "restorecon": "/usr/bin/restorecon"}
+        self.assertEqual(se.build_remove_file_context(PATTERN, usr_bin), [PKEXEC, "/usr/bin/semanage", "fcontext",
+                                                                          "-d", PATTERN])
+        self.assertEqual(se.build_restorecon(BASE, False, usr_bin), [PKEXEC, "/usr/bin/restorecon", BASE])
+        self.assertEqual(se.build_list_local_ports(usr_bin), [PKEXEC, "/usr/bin/semanage", "port", "-l", "-C"])
+        for argv in (se.build_restorecon(BASE, True, CONTEXT_BINARIES), se.build_restorecon(BASE, False, CONTEXT_BINARIES)):
+            self.assertNotIn("-v", argv)
+        for argv in (se.build_set_file_context(PATTERN, HTTPD, CONTEXT_BINARIES),
+                     se.build_set_port("tcp", "80", "http_port_t", CONTEXT_BINARIES)):
+            for flag in ("-D", "-m", "-f", "-l", "--extract", "-N", "-S"):
+                self.assertNotIn(flag, argv)
+
+    def test_builders_validate_before_they_look_at_the_programs(self):
+        self.reject("selinux.path_invalid", se.build_remove_file_context, "/etc/x", {})
+        self.reject("selinux.path_invalid", se.build_restorecon, "/srv", True, None)
+        self.reject("selinux.action_invalid", se.build_restorecon, BASE, 1, {})
+        self.reject("selinux.port_invalid", se.build_set_port, "tcp", "0", "http_port_t", {})
+        self.reject("selinux.type_invalid", se.build_set_port, "tcp", "80", "nope", {})
+        self.reject("selinux.port_invalid", se.build_remove_port, "TCP", "80", {})
+
+    def test_missing_relative_or_unofficial_programs_are_refused(self):
+        for binaries in (None, {}, {"pkexec": PKEXEC}, {"semanage": SEMANAGE, "restorecon": RESTORECON},
+                         {**CONTEXT_BINARIES, "pkexec": ""}, {**CONTEXT_BINARIES, "semanage": ""},
+                         {**CONTEXT_BINARIES, "semanage": "semanage"}, {**CONTEXT_BINARIES, "semanage": "/tmp/semanage"},
+                         {**CONTEXT_BINARIES, "semanage": "/usr/local/bin/semanage"},
+                         {**CONTEXT_BINARIES, "semanage": "/usr/sbin/../sbin/semanage"},
+                         {**CONTEXT_BINARIES, "semanage": "/usr/sbin/semanage "},
+                         {**CONTEXT_BINARIES, "semanage": RESTORECON}, {**CONTEXT_BINARIES, "semanage": None},
+                         {**CONTEXT_BINARIES, "pkexec": "/usr/sbin/pkexec"}, {**CONTEXT_BINARIES, "pkexec": 7}):
+            with self.subTest(binaries=binaries):
+                for builder, args in ((se.build_set_file_context, (PATTERN, HTTPD)),
+                                      (se.build_remove_file_context, (PATTERN,)),
+                                      (se.build_set_port, ("tcp", "80", "http_port_t")),
+                                      (se.build_remove_port, ("tcp", "80")),
+                                      (lambda *args: se.build_list_local_ports(args[-1]), (None,))):
+                    if binaries and binaries.get("semanage") == SEMANAGE and binaries.get("pkexec") == PKEXEC:
+                        continue
+                    self.reject("selinux.privilege_unavailable", builder, *args, binaries)
+        for binaries in ({**CONTEXT_BINARIES, "restorecon": ""}, {**CONTEXT_BINARIES, "restorecon": "/tmp/restorecon"},
+                         {**CONTEXT_BINARIES, "restorecon": SEMANAGE}, {**CONTEXT_BINARIES, "restorecon": "restorecon"},
+                         {**CONTEXT_BINARIES, "pkexec": ""}, {}, None):
+            with self.subTest(restorecon=binaries):
+                self.reject("selinux.privilege_unavailable", se.build_restorecon, BASE, True, binaries)
+
+    def test_the_previews_are_shlex_join_of_the_same_argv(self):
+        for argv in (se.build_set_file_context(PATTERN, HTTPD, CONTEXT_BINARIES),
+                     se.build_remove_file_context(PATTERN, CONTEXT_BINARIES),
+                     se.build_restorecon(BASE, True, CONTEXT_BINARIES),
+                     se.build_list_local_ports(CONTEXT_BINARIES),
+                     se.build_set_port("tcp", "8000-8010", "http_port_t", CONTEXT_BINARIES),
+                     se.build_remove_port("udp", "53", CONTEXT_BINARIES)):
+            before = list(argv)
+            with self.subTest(argv=argv):
+                self.assertEqual(se.preview_command(argv), shlex.join(argv))
+                self.assertEqual(shlex.split(se.preview_command(argv)), argv)
+                self.assertEqual(argv, before)
+        # Quoting is display only: the pattern keeps its parentheses in the argv itself.
+        self.assertIn("'/srv/web(/.*)?'", se.preview_command(se.build_remove_file_context(PATTERN, CONTEXT_BINARIES)))
+
+    def test_the_rules_handed_back_decode_to_exactly_the_tuples_they_hold(self):
+        text = json.dumps([{"type": kind, "protocol": protocol, "port": port} for kind, protocol, port in LOCAL_PORTS])
+        self.assertEqual(se.decode_local_ports(text), LOCAL_PORTS)
+        self.assertEqual(se.decode_local_ports("[]"), [])
+        # The order of the keys does not matter; the set of keys does.
+        self.assertEqual(se.decode_local_ports('[{"port":"80","protocol":"tcp","type":"http_port_t"}]'),
+                         [("http_port_t", "tcp", "80")])
+
+    def test_rules_that_are_not_exactly_a_list_of_type_protocol_port_are_refused(self):
+        one = '{"type":"http_port_t","protocol":"tcp","port":"80"}'
+        for bad in (None, 5, [], {}, b"[]", "", " ", "x", "[", "{}", "null", "[null]", "[1]", "[[]]", '"[]"',
+                    "[" + one + ",]", "[" + one + "] x", "NaN", "[" + one.replace('"80"', "80") + "]",
+                    "[" + one.replace('"type":"http_port_t",', "") + "]",
+                    "[" + one.replace("}", ',"extra":"x"}') + "]",
+                    "[" + one.replace("http_port_t", "bad type") + "]", "[" + one.replace("http_port_t", "") + "]",
+                    "[" + one.replace('"tcp"', '"sctp"') + "]", "[" + one.replace('"tcp"', '"TCP"') + "]",
+                    "[" + one.replace('"80"', '"0"') + "]", "[" + one.replace('"80"', '"08080"') + "]",
+                    "[" + one.replace('"80"', '"9000-8000"') + "]", "[" + one.replace('"80"', '"65536"') + "]",
+                    "[" + ",".join([one] * (se.MAX_LOCAL_PORTS + 1)) + "]",
+                    "[" + " " * se.LOCAL_PORTS_ARGUMENT_LIMIT + "]", "[" * 100000):
+            with self.subTest(bad=str(bad)[:40]):
+                self.reject("selinux.action_invalid", se.decode_local_ports, bad)
+        # The largest list still fits in the limit of one argument (so it fits in an argv).
+        biggest = "[" + ",".join([one] * se.MAX_LOCAL_PORTS) + "]"
+        self.assertLessEqual(len(biggest), se.LOCAL_PORTS_ARGUMENT_LIMIT)
+        self.assertEqual(len(se.decode_local_ports(biggest)), se.MAX_LOCAL_PORTS)
+
+
+class ContextBackendTests(unittest.TestCase):
+    def plan(self, function, *args, run=None, binaries=CONTEXT_BINARIES, **options):
+        run = run or ScriptedRun()
+        if function in READER_FUNCTIONS:
+            options.setdefault("readers", readers())
+        return function(*args, binaries=binaries, run=run, **USER, **options), run
+
+    def test_preview_shows_both_commands_and_runs_nothing_privileged(self):
+        result, run = self.plan(se.preview_context, PATTERN, HTTPD, BASE)
+        first = [PKEXEC, SEMANAGE, "fcontext", "-a", "-t", HTTPD, PATTERN]
+        second = [PKEXEC, RESTORECON, "-R", BASE]
+        revert = [[PKEXEC, SEMANAGE, "fcontext", "-d", PATTERN], [PKEXEC, RESTORECON, "-R", BASE]]
+        self.assertEqual(result, {
+            "ok": True, "messageKey": "", "command": shlex.join(first) + "\n" + shlex.join(second),
+            "commands": [shlex.join(first), shlex.join(second)],
+            "revert": {"action": "remove-context", "pattern": PATTERN},
+            "revertCommands": [shlex.join(argv) for argv in revert]})
+        self.assertEqual(run.privileged(), [])
+        # The only command it runs is getenforce: the rules come from the files of the policy.
+        self.assertEqual(run.calls, [[GETENFORCE]])
+        self.assertEqual(json.loads(json.dumps(result)), result)
+
+    def test_reverting_a_rule_whose_folder_does_not_exist_yet_does_not_relabel(self):
+        # As the preview of the removal does: `remove-context` takes the pattern alone and relabels the
+        # folder only if it exists, so the preview of the rule must not promise a `restorecon -R` then.
+        result, run = self.plan(se.preview_context, PATTERN, HTTPD, readers=readers(missing=(BASE,)))
+        self.assertEqual(result["revert"], {"action": "remove-context", "pattern": PATTERN})
+        self.assertEqual(result["revertCommands"],
+                         [shlex.join([PKEXEC, SEMANAGE, "fcontext", "-d", PATTERN])])
+        # The same pattern with the folder there: both steps, and the same typed revert.
+        with_folder, _ = self.plan(se.preview_context, PATTERN, HTTPD)
+        self.assertEqual(with_folder["revert"], result["revert"])
+        self.assertEqual(with_folder["revertCommands"][1], shlex.join([PKEXEC, RESTORECON, "-R", BASE]))
+        self.assertEqual(run.privileged(), [])
+        # The reversion the interface offers is the one the preview of `remove-context` shows.
+        files = {**FILE_RULES, POLICY_FILES + "file_contexts.local":
+                 FILE_RULES[POLICY_FILES + "file_contexts.local"] + f"{PATTERN}\tsystem_u:object_r:{HTTPD}:s0\n"}
+        removal, _ = self.plan(se.preview_remove_context, PATTERN, readers=readers(missing=(BASE,), files=files))
+        self.assertEqual(len(removal["commands"]), 1)
+
+    def test_the_rule_alone_has_one_command(self):
+        result, run = self.plan(se.preview_context, PATTERN, HTTPD)
+        self.assertEqual(result["commands"], [shlex.join([PKEXEC, SEMANAGE, "fcontext", "-a", "-t", HTTPD, PATTERN])])
+        self.assertEqual(result["command"], result["commands"][0])
+        result, run = self.plan(se.set_context, PATTERN, HTTPD)
+        self.assertEqual((result["ok"], result["messageKey"], result["partial"]), (True, "selinux.context_applied", False))
+        self.assertEqual(run.privileged(), [[PKEXEC, SEMANAGE, "fcontext", "-a", "-t", HTTPD, PATTERN]])
+        self.assertEqual(run.privileged_options(), [{"timeout": 160}])
+
+    def test_a_pattern_with_dots_keeps_the_literal_path_everywhere_but_in_the_semanage_expression(self):
+        pattern, base, regex = "/srv/site.d(/.*)?", "/srv/site.d", "/srv/site\\.d(/.*)?"
+        add, relabel = [PKEXEC, SEMANAGE, "fcontext", "-a", "-t", HTTPD, regex], [PKEXEC, RESTORECON, "-R", base]
+        remove = [PKEXEC, SEMANAGE, "fcontext", "-d", regex]
+        preview, run = self.plan(se.preview_context, pattern, HTTPD, base)
+        self.assertEqual(preview["commands"], [shlex.join(add), shlex.join(relabel)])
+        # The reversion is asked for with the literal pattern; its commands are the escaped removal and
+        # the relabel of the literal folder.
+        self.assertEqual(preview["revert"], {"action": "remove-context", "pattern": pattern})
+        self.assertEqual(preview["revertCommands"], [shlex.join(remove), shlex.join(relabel)])
+        self.assertEqual(run.privileged(), [])
+        result, run = self.plan(se.set_context, pattern, HTTPD, base)
+        self.assertEqual(run.privileged(), [add, relabel])
+        # The rule the machine has is the escaped one: `remove-context` finds it from the literal
+        # pattern, and the reversion it offers puts the literal pattern back.
+        files = {**FILE_RULES, POLICY_FILES + "file_contexts.local":
+                 FILE_RULES[POLICY_FILES + "file_contexts.local"] + f"{regex}\tsystem_u:object_r:{HTTPD}:s0\n"}
+        preview, run = self.plan(se.preview_remove_context, pattern, readers=readers(files=files))
+        self.assertEqual(preview["commands"], [shlex.join(remove), shlex.join(relabel)])
+        self.assertEqual(preview["revert"], {"action": "set-context", "pattern": pattern, "type": HTTPD,
+                                             "relabelPath": base})
+        self.assertEqual(preview["revertCommands"], [shlex.join(add), shlex.join(relabel)])
+        result, run = self.plan(se.remove_context, pattern, readers=readers(files=files))
+        self.assertEqual(run.privileged(), [remove, relabel])
+        # A rule written with a bare dot (by hand) is another expression: it is not this pattern's.
+        bare = {**FILE_RULES, POLICY_FILES + "file_contexts.local":
+                FILE_RULES[POLICY_FILES + "file_contexts.local"] + f"{pattern}\tsystem_u:object_r:{HTTPD}:s0\n"}
+        run = ScriptedRun()
+        with self.assertRaises(se.SelinuxError) as raised:
+            self.plan(se.remove_context, pattern, run=run, readers=readers(files=bare))
+        self.assertEqual(str(raised.exception), "selinux.preflight.rule_missing")
+        self.assertEqual(run.privileged(), [])
+        # And the rule of the machine for this very pattern is a conflict when it is added again.
+        with self.assertRaises(se.SelinuxError) as raised:
+            self.plan(se.set_context, pattern, HTTPD, readers=readers(files=files))
+        self.assertEqual(str(raised.exception), "selinux.preflight.conflict")
+
+    def test_a_plus_in_a_pattern_stops_every_plan_before_the_system_is_read(self):
+        for function, args in ((se.set_context, ("/srv/c++", HTTPD)), (se.preview_context, ("/srv/c++(/.*)?", HTTPD)),
+                               (se.remove_context, ("/srv/my+dir",)), (se.preview_remove_context, ("/srv/+x",))):
+            run = ScriptedRun()
+            with self.subTest(function=function.__name__), self.assertRaises(se.SelinuxError) as raised:
+                self.plan(function, *args, run=run)
+            self.assertEqual(str(raised.exception), "selinux.path_invalid")
+            self.assertEqual(run.calls, [])
+
+    def test_set_runs_the_rule_and_then_the_relabel_each_with_its_own_deadline(self):
+        result, run = self.plan(se.set_context, PATTERN, HTTPD, BASE)
+        self.assertEqual(run.privileged(), [[PKEXEC, SEMANAGE, "fcontext", "-a", "-t", HTTPD, PATTERN],
+                                            [PKEXEC, RESTORECON, "-R", BASE]])
+        # The relabel output is drained and dropped, never limited (it would kill restorecon half way).
+        self.assertEqual(run.privileged_options(), [{"timeout": 160}, {"timeout": 300, "discard": True}])
+        self.assertEqual((se.CONTEXT_TIMEOUT_SECONDS, se.RELABEL_TIMEOUT_SECONDS), (160, 300))
+        self.assertEqual((result["ok"], result["messageKey"], result["partial"]),
+                         (True, "selinux.context_relabeled", False))
+        preview, _ = self.plan(se.preview_context, PATTERN, HTTPD, BASE)
+        self.assertEqual(result["command"], preview["command"])
+        self.assertEqual(result["revert"], preview["revert"])
+        # The system is observed again right before each change.
+        self.assertEqual([call[0] for call in run.calls], [GETENFORCE, PKEXEC, GETENFORCE, PKEXEC])
+
+    def test_a_relabel_may_be_a_folder_inside_the_pattern_never_wider(self):
+        result, run = self.plan(se.set_context, PATTERN, HTTPD, "/srv/web/sub")
+        self.assertEqual(run.privileged()[1], [PKEXEC, RESTORECON, "-R", "/srv/web/sub"])
+        for path in ("/srv", "/srv/other", "/srv/webx", "/srv/we", "/mnt/web", "/srv/web(/.*)?", "/srv/web/", "/",
+                     "/etc", "", "/srv/web/..", "/srv/web/../x", b"/srv/web", ["/srv/web"], 5):
+            with self.subTest(path=path):
+                with self.assertRaises(se.SelinuxError) as raised:
+                    self.plan(se.set_context, PATTERN, HTTPD, path, run=ScriptedRun())
+                self.assertEqual(str(raised.exception), "selinux.path_invalid")
+        # None is not a path: it is the absence of a relabel, so only the rule runs.
+        result, run = self.plan(se.set_context, PATTERN, HTTPD, None)
+        self.assertEqual(len(run.privileged()), 1)
+        self.assertEqual((result["ok"], result["messageKey"]), (True, "selinux.context_applied"))
+
+    def test_if_the_rule_fails_the_relabel_never_runs(self):
+        for outcome, key in ((done("", returncode=1), "selinux.context_failed"),
+                             (done("", returncode=126), "selinux.context_failed"),
+                             (done("", returncode=-2, os_error=True), "selinux.context_failed")):
+            run = ScriptedRun(writes=[outcome, done("")])
+            with self.subTest(key=key, returncode=outcome.returncode):
+                result, run = self.plan(se.set_context, PATTERN, HTTPD, BASE, run=run)
+                self.assertEqual((result["ok"], result["messageKey"], result["partial"]), (False, key, False))
+                self.assertNotIn("retry", result)
+                self.assertEqual(len(run.privileged()), 1)
+                self.assertEqual(run.privileged()[0][1:3], [SEMANAGE, "fcontext"])
+                self.assertIn("command", result)
+                self.assertEqual(result["revert"]["action"], "remove-context")
+
+    def test_a_rule_that_timed_out_may_have_been_applied_so_it_is_partial_with_a_retry(self):
+        # `semanage fcontext -a` may have finished after the deadline: it is not "nothing changed". The
+        # result keeps the command and the revert, says it may be applied and offers the same action again
+        # (the preflight refuses it as a conflict if it did apply), and the relabel never runs.
+        run = ScriptedRun(writes=[done("", returncode=-1, timed_out=True), done("")])
+        result, run = self.plan(se.set_context, PATTERN, HTTPD, BASE, run=run)
+        self.assertEqual((result["ok"], result["messageKey"], result["partial"]), (False, "selinux.timeout", True))
+        self.assertEqual(result["retry"], {"action": "set-context", "pattern": PATTERN, "type": HTTPD,
+                                           "relabelPath": BASE})
+        self.assertEqual(result["revert"], {"action": "remove-context", "pattern": PATTERN})
+        # If the rule did apply, repeating the action is refused: the relabel that never ran is offered too.
+        self.assertEqual(result["relabelRetry"], {"action": "relabel", "path": BASE, "scope": "recursive"})
+        self.assertIn("command", result)
+        self.assertEqual(len(run.privileged()), 1)
+        self.assertEqual(json.loads(json.dumps(result)), result)
+        # The same happens without a relabel, and the retry has no path (nor a relabel to retry) then.
+        run = ScriptedRun(writes=[done("", returncode=-1, timed_out=True)])
+        result, _ = self.plan(se.set_context, PATTERN, HTTPD, run=run)
+        self.assertEqual((result["ok"], result["messageKey"], result["partial"]), (False, "selinux.timeout", True))
+        self.assertEqual(result["retry"]["relabelPath"], None)
+        self.assertNotIn("relabelRetry", result)
+
+    def test_a_timed_out_rule_is_refused_when_repeated_if_it_did_apply(self):
+        # The retry goes through the whole preflight again: once the rule exists it is a conflict.
+        files = {**FILE_RULES, POLICY_FILES + "file_contexts.local":
+                 FILE_RULES[POLICY_FILES + "file_contexts.local"] + f"{PATTERN}\tsystem_u:object_r:{HTTPD}:s0\n"}
+        with self.assertRaises(se.SelinuxError) as raised:
+            self.plan(se.set_context, PATTERN, HTTPD, BASE, readers=readers(files=files))
+        self.assertEqual(str(raised.exception), "selinux.preflight.conflict")
+
+    def test_a_failed_relabel_after_the_rule_is_a_partial_change_with_a_retry(self):
+        for outcome, key in ((done("", returncode=1), "selinux.relabel_failed"),
+                             (done("", returncode=-1, timed_out=True), "selinux.timeout")):
+            run = ScriptedRun(writes=[done(""), outcome])
+            with self.subTest(key=key):
+                result, run = self.plan(se.set_context, PATTERN, HTTPD, BASE, run=run)
+                self.assertEqual((result["ok"], result["messageKey"], result["partial"]), (False, key, True))
+                self.assertEqual(result["retry"], {"action": "relabel", "path": BASE, "scope": "recursive"})
+                self.assertEqual(result["revert"], {"action": "remove-context", "pattern": PATTERN})
+                self.assertEqual(len(run.privileged()), 2)
+                self.assertEqual(json.loads(json.dumps(result)), result)
+
+    def test_a_system_that_changed_between_the_rule_and_the_relabel_stops_the_second_step(self):
+        mounts = iter([MOUNTS_PLAIN, MOUNTS_NESTED])
+        options = {"readers": {"lstat": lstat_reader(), "read_mounts": lambda: next(mounts),
+                               "read_text": file_reader()}}
+        result, run = self.plan(se.set_context, PATTERN, HTTPD, BASE, **options)
+        self.assertEqual((result["ok"], result["messageKey"], result["partial"]),
+                         (False, "selinux.preflight.nested_mount", True))
+        self.assertEqual(result["retry"]["action"], "relabel")
+        self.assertEqual(len(run.privileged()), 1)
+
+    def test_nothing_runs_and_nothing_is_read_when_the_validation_fails(self):
+        for args in ((se.set_context, "/etc/x", HTTPD), (se.set_context, PATTERN, "bin_t"),
+                     (se.preview_context, "/srv", HTTPD), (se.set_port, "tcp", "0", "http_port_t"),
+                     (se.set_port, "sctp", "80", "http_port_t"), (se.set_port, "tcp", "80", "bin_t"),
+                     (se.remove_port, "tcp", "99999"), (se.remove_context, "/srv"),
+                     (se.relabel, "/srv/web(/.*)?", "recursive"), (se.relabel, BASE, "all"),
+                     (se.preview_relabel, BASE, None), (se.relabel, "/etc", "single")):
+            run, supplied = ScriptedRun(), readers()
+            with self.subTest(args=args), self.assertRaises(se.SelinuxError):
+                self.plan(*args, run=run, **({"readers": supplied} if args[0] in READER_FUNCTIONS else {}))
+            self.assertEqual(run.calls, [])
+            self.assertEqual(supplied["read_text"].seen, [])
+            self.assertEqual(supplied["lstat"].seen, [])
+
+    def test_missing_programs_block_before_anything_runs(self):
+        for binaries in ({**CONTEXT_BINARIES, "pkexec": ""}, {**CONTEXT_BINARIES, "semanage": ""}):
+            run = ScriptedRun()
+            with self.subTest(binaries=binaries), self.assertRaises(se.SelinuxError) as raised:
+                self.plan(se.set_context, PATTERN, HTTPD, BASE, run=run, binaries=binaries)
+            self.assertEqual(str(raised.exception), "selinux.privilege_unavailable")
+            self.assertEqual(run.calls, [])
+        run = ScriptedRun()
+        with self.assertRaises(se.SelinuxError) as raised:
+            self.plan(se.relabel, BASE, "recursive", run=run, binaries={**CONTEXT_BINARIES, "restorecon": ""})
+        self.assertEqual(str(raised.exception), "selinux.privilege_unavailable")
+        self.assertEqual(run.calls, [])
+
+    def test_root_is_refused_before_anything_runs(self):
+        for function, args in ((se.set_context, (PATTERN, HTTPD)), (se.preview_context, (PATTERN, HTTPD)),
+                               (se.remove_context, (PATTERN,)), (se.set_port, ("tcp", "80", "http_port_t")),
+                               (se.preview_port, ("tcp", "80", "http_port_t")), (se.remove_port, ("tcp", "80")),
+                               (se.relabel, (BASE, "recursive")), (se.preview_relabel, (BASE, "single"))):
+            with self.subTest(function=function.__name__), self.assertRaises(se.SelinuxError) as raised:
+                function(*args, binaries=CONTEXT_BINARIES, run=no_run, euid=lambda: 0)
+            self.assertEqual(str(raised.exception), "selinux.root_unsupported")
+
+    OTHER = "/srv/other(/.*)?"
+    OTHER_REMOVAL = [PKEXEC, SEMANAGE, "fcontext", "-d", OTHER]
+    OTHER_RELABEL = [PKEXEC, RESTORECON, "-R", "/srv/other"]
+
+    def test_removing_a_rule_relabels_in_the_same_card_and_offers_to_put_it_back(self):
+        # `-d` does not relabel: the restorecon is the second step of the same action, not a follow-up.
+        preview, run = self.plan(se.preview_remove_context, self.OTHER)
+        again = [PKEXEC, SEMANAGE, "fcontext", "-a", "-t", "samba_share_t", self.OTHER]
+        commands = [shlex.join(self.OTHER_REMOVAL), shlex.join(self.OTHER_RELABEL)]
+        # Putting the rule back relabels the folder too, as the reversion of the addition does.
+        self.assertEqual(preview, {
+            "ok": True, "messageKey": "", "command": "\n".join(commands), "commands": commands,
+            "revert": {"action": "set-context", "pattern": self.OTHER, "type": "samba_share_t",
+                       "relabelPath": "/srv/other"},
+            "revertCommands": [shlex.join(again), shlex.join(self.OTHER_RELABEL)]})
+        self.assertNotIn("followUp", preview)
+        self.assertEqual(run.privileged(), [])
+        self.assertEqual({call[0] for call in run.calls}, {GETENFORCE})
+        result, run = self.plan(se.remove_context, self.OTHER)
+        self.assertEqual(run.privileged(), [self.OTHER_REMOVAL, self.OTHER_RELABEL])
+        self.assertEqual(run.privileged_options(), [{"timeout": 160}, {"timeout": 300, "discard": True}])
+        self.assertEqual((result["ok"], result["messageKey"], result["partial"]),
+                         (True, "selinux.context_removed_relabeled", False))
+        self.assertEqual((result["revert"], result["command"]), (preview["revert"], preview["command"]))
+        self.assertNotIn("followUp", result)
+        self.assertEqual({call[0] for call in run.calls}, {GETENFORCE, PKEXEC})
+
+    def test_if_the_removal_fails_the_relabel_never_runs(self):
+        for outcome, key, partial in ((done("", returncode=1), "selinux.context_failed", False),
+                                      (done("", returncode=-2, os_error=True), "selinux.context_failed", False),
+                                      (done("", returncode=-1, timed_out=True), "selinux.timeout", True)):
+            result, run = self.plan(se.remove_context, self.OTHER, run=ScriptedRun(writes=[outcome, done("")]))
+            with self.subTest(key=key):
+                self.assertEqual((result["ok"], result["messageKey"], result["partial"]), (False, key, partial))
+                self.assertEqual(run.privileged(), [self.OTHER_REMOVAL])
+                self.assertEqual(result["command"], "\n".join([shlex.join(self.OTHER_REMOVAL),
+                                                               shlex.join(self.OTHER_RELABEL)]))
+                self.assertIn("revert", result)
+                # A removal that timed out may have applied: the same action is offered again (the
+                # preflight then refuses it as a missing rule if it did apply).
+                self.assertEqual(result.get("retry"), {"action": "remove-context", "pattern": self.OTHER}
+                                 if partial else None)
+                # The removal may have applied while the relabel never ran: that relabel is offered too.
+                self.assertEqual(result.get("relabelRetry"), {"action": "relabel", "path": "/srv/other",
+                                                              "scope": "recursive"} if partial else None)
+
+    def test_a_removal_that_timed_out_without_a_folder_has_no_relabel_to_retry(self):
+        run = ScriptedRun(writes=[done("", returncode=-1, timed_out=True)])
+        result, _ = self.plan(se.remove_context, self.OTHER, run=run, readers=readers(missing=("/srv/other",)))
+        self.assertEqual((result["ok"], result["messageKey"], result["partial"]), (False, "selinux.timeout", True))
+        self.assertEqual(result["retry"], {"action": "remove-context", "pattern": self.OTHER})
+        self.assertNotIn("relabelRetry", result)
+
+    def test_putting_back_a_rule_whose_folder_is_gone_does_not_relabel(self):
+        preview, _ = self.plan(se.preview_remove_context, self.OTHER, readers=readers(missing=("/srv/other",)))
+        self.assertEqual(preview["revert"], {"action": "set-context", "pattern": self.OTHER,
+                                             "type": "samba_share_t", "relabelPath": None})
+        self.assertEqual(len(preview["revertCommands"]), 1)
+
+    def test_a_failed_relabel_after_the_removal_is_partial_with_a_relabel_retry(self):
+        for outcome, key in ((done("", returncode=1), "selinux.relabel_failed"),
+                             (done("", returncode=-1, timed_out=True), "selinux.timeout")):
+            result, run = self.plan(se.remove_context, self.OTHER, run=ScriptedRun(writes=[done(""), outcome]))
+            with self.subTest(key=key):
+                self.assertEqual((result["ok"], result["messageKey"], result["partial"]), (False, key, True))
+                self.assertEqual(result["retry"], {"action": "relabel", "path": "/srv/other", "scope": "recursive"})
+                self.assertEqual(result["revert"]["action"], "set-context")
+                self.assertEqual(len(run.privileged()), 2)
+
+    def test_a_system_that_changed_after_the_removal_stops_the_relabel(self):
+        mounts = iter([MOUNTS_PLAIN, MOUNTS_PLAIN + "/dev/sdb1 /srv/other/data ext4 rw 0 0\n"])
+        options = {"readers": {"lstat": lstat_reader(), "read_mounts": lambda: next(mounts),
+                               "read_text": file_reader()}}
+        result, run = self.plan(se.remove_context, self.OTHER, **options)
+        self.assertEqual((result["ok"], result["messageKey"], result["partial"]),
+                         (False, "selinux.preflight.nested_mount", True))
+        self.assertEqual(result["retry"]["action"], "relabel")
+        self.assertEqual(run.privileged(), [self.OTHER_REMOVAL])
+
+    def test_a_removal_with_the_folder_gone_is_only_the_removal(self):
+        preview, _ = self.plan(se.preview_remove_context, self.OTHER, readers=readers(missing=("/srv/other",)))
+        self.assertEqual(preview["commands"], [shlex.join(self.OTHER_REMOVAL)])
+        result, run = self.plan(se.remove_context, self.OTHER, readers=readers(missing=("/srv/other",)))
+        self.assertEqual(run.privileged(), [self.OTHER_REMOVAL])
+        self.assertEqual((result["ok"], result["messageKey"], result["partial"]),
+                         (True, "selinux.context_removed", False))
+        # A link or a mount inside the folder still blocks it: only a missing folder is let through.
+        for options, key in (({"links": ("/srv/other",)}, "selinux.preflight.symlink"),
+                             ({"mounts": MOUNTS_PLAIN + "/dev/sdb1 /srv/other/data ext4 rw 0 0\n"},
+                              "selinux.preflight.nested_mount")):
+            run = ScriptedRun()
+            with self.subTest(key=key), self.assertRaises(se.SelinuxError) as raised:
+                self.plan(se.remove_context, self.OTHER, run=run, readers=readers(**options))
+            self.assertEqual(str(raised.exception), key)
+            self.assertEqual(run.privileged(), [])
+
+    def test_a_removed_rule_whose_type_left_the_list_is_not_offered_back(self):
+        files = {**FILE_RULES, POLICY_FILES + "file_contexts.local":
+                 "/srv/odd(/.*)?\tsystem_u:object_r:etc_t:s0\n"}
+        preview, _ = self.plan(se.preview_remove_context, "/srv/odd(/.*)?", readers=readers(files=files))
+        self.assertEqual((preview["ok"], preview["revert"], preview["revertCommands"]), (True, None, []))
+        self.assertEqual(len(preview["commands"]), 2)
+
+    def test_only_a_local_rule_for_all_files_can_be_removed(self):
+        for pattern in (PATTERN, "/srv/dir(/.*)?", "/srv/other", "/srv/others(/.*)?"):
+            run = ScriptedRun()
+            with self.subTest(pattern=pattern), self.assertRaises(se.SelinuxError) as raised:
+                self.plan(se.remove_context, pattern, run=run)
+            self.assertEqual(str(raised.exception), "selinux.preflight.rule_missing")
+            self.assertEqual(run.privileged(), [])
+
+    def test_ports_are_added_with_one_validated_command(self):
+        add = [PKEXEC, SEMANAGE, "port", "-a", "-t", "http_port_t", "-p", "tcp", "8080"]
+        preview, run = self.plan(se.preview_port, "tcp", "8080", "http_port_t", local_ports=LOCAL_PORTS)
+        self.assertEqual(preview, {
+            "ok": True, "messageKey": "", "command": shlex.join(add), "commands": [shlex.join(add)],
+            "revert": {"action": "remove-port", "protocol": "tcp", "port": "8080"},
+            "revertCommands": [shlex.join([PKEXEC, SEMANAGE, "port", "-d", "-p", "tcp", "8080"])]})
+        self.assertEqual(run.privileged(), [])
+        # semanage is never run as the user: only getenforce is (the rules come as a parameter).
+        self.assertEqual(run.calls, [[GETENFORCE]])
+        result, run = self.plan(se.set_port, "tcp", "8080", "http_port_t", local_ports=LOCAL_PORTS)
+        self.assertEqual(run.privileged(), [add])
+        # Applying never lists the rules again (no second Polkit): exactly one privileged command.
+        self.assertEqual(len(run.privileged()), 1)
+        # Without the rules the port still works: semanage itself refuses a duplicate (port_failed below).
+        result, run = self.plan(se.set_port, "tcp", "8080", "http_port_t")
+        self.assertEqual(run.privileged(), [add])
+        self.assertEqual(run.privileged_options(), [{"timeout": 160}])
+        self.assertEqual((result["ok"], result["messageKey"]), (True, "selinux.port_applied"))
+        self.assertEqual(result["command"], preview["command"])
+        for outcome, key in ((done("", returncode=1), "selinux.port_failed"),
+                             (done("", returncode=-2, os_error=True), "selinux.port_failed"),
+                             (done("", returncode=-1, timed_out=True), "selinux.timeout")):
+            result, _ = self.plan(se.set_port, "tcp", "8080", "http_port_t", run=ScriptedRun(writes=[outcome]))
+            with self.subTest(key=key):
+                self.assertEqual((result["ok"], result["messageKey"], result["command"]), (False, key, shlex.join(add)))
+
+    def test_a_local_rule_for_exactly_the_same_protocol_and_port_is_a_conflict(self):
+        for protocol, port in (("tcp", "8888"), ("tcp", "2222"), ("tcp", "22"), ("udp", "5900-5910")):
+            run = ScriptedRun()
+            with self.subTest(protocol=protocol, port=port), self.assertRaises(se.SelinuxError) as raised:
+                self.plan(se.set_port, protocol, port, "http_port_t", run=run, local_ports=LOCAL_PORTS)
+            self.assertEqual(str(raised.exception), "selinux.preflight.conflict")
+            self.assertEqual(run.privileged(), [])
+        for protocol, port in (("udp", "8888"), ("tcp", "8889"), ("tcp", "5900-5910"), ("udp", "5900-5911"),
+                               ("tcp", "88"), ("tcp", "222")):
+            with self.subTest(protocol=protocol, port=port):
+                result, _ = self.plan(se.preview_port, protocol, port, "http_port_t", local_ports=LOCAL_PORTS)
+                self.assertTrue(result["ok"])
+
+    def test_the_rules_handed_back_by_the_interface_are_validated_again(self):
+        for bad in ("tcp 80", {"type": "http_port_t"}, [("http_port_t", "tcp")], [("bad type", "tcp", "80")],
+                    [("http_port_t", "sctp", "80")], [("http_port_t", "tcp", "0")], [["x"] * 3],
+                    [("http_port_t", "tcp", "80")] * (se.MAX_LOCAL_PORTS + 1), [None], 5):
+            for function in (se.set_port, se.remove_port):
+                args = ("tcp", "8080", "http_port_t") if function is se.set_port else ("tcp", "8080")
+                run = ScriptedRun()
+                with self.subTest(bad=str(bad)[:40], function=function.__name__), \
+                        self.assertRaises(se.SelinuxError) as raised:
+                    self.plan(function, *args, run=run, local_ports=bad)
+                self.assertEqual(str(raised.exception), "selinux.action_invalid")
+                self.assertEqual(run.privileged(), [])
+
+    def test_a_local_port_rule_is_removed_with_the_type_it_has(self):
+        for protocol, port, port_type in (("tcp", "8888", "http_port_t"), ("tcp", "22", "ssh_port_t"),
+                                          ("tcp", "2222", "ssh_port_t"), ("udp", "5900-5910", "vnc_port_t")):
+            with self.subTest(protocol=protocol, port=port):
+                result, run = self.plan(se.remove_port, protocol, port, local_ports=LOCAL_PORTS)
+                self.assertEqual(run.privileged(), [[PKEXEC, SEMANAGE, "port", "-d", "-p", protocol, port]])
+                self.assertEqual(result["revert"], {"action": "set-port", "protocol": protocol, "port": port,
+                                                    "type": port_type})
+                self.assertEqual(result["revertCommands"], [shlex.join(
+                    [PKEXEC, SEMANAGE, "port", "-a", "-t", port_type, "-p", protocol, port])])
+                self.assertEqual((result["ok"], result["messageKey"]), (True, "selinux.port_removed"))
+        for protocol, port in (("udp", "8888"), ("tcp", "5900-5910"), ("tcp", "80"), ("tcp", "2222-2223")):
+            run = ScriptedRun()
+            with self.subTest(missing=(protocol, port)), self.assertRaises(se.SelinuxError) as raised:
+                self.plan(se.remove_port, protocol, port, run=run, local_ports=LOCAL_PORTS)
+            self.assertEqual(str(raised.exception), "selinux.preflight.rule_missing")
+            self.assertEqual(run.privileged(), [])
+
+    def test_removing_a_port_without_the_rules_leaves_the_check_to_semanage(self):
+        # No `local_ports`: nothing can be compared, so there is no revert to offer and semanage decides.
+        result, run = self.plan(se.remove_port, "tcp", "8888")
+        self.assertEqual(run.privileged(), [[PKEXEC, SEMANAGE, "port", "-d", "-p", "tcp", "8888"]])
+        self.assertEqual((result["ok"], result["revert"], result["revertCommands"]), (True, None, []))
+        for outcome in (done("", returncode=1), done("", returncode=-2, os_error=True)):
+            result, _ = self.plan(se.remove_port, "tcp", "8888", run=ScriptedRun(writes=[outcome]))
+            self.assertEqual((result["ok"], result["messageKey"]), (False, "selinux.port_failed"))
+
+    def test_a_removed_port_whose_type_left_the_list_is_not_offered_back(self):
+        result, _ = self.plan(se.preview_remove_port, "tcp", "7777", local_ports=[("reserved_port_t", "tcp", "7777")])
+        self.assertEqual((result["revert"], result["revertCommands"]), (None, []))
+
+    def test_relabel_runs_one_restorecon_with_the_deadline_of_five_minutes(self):
+        for scope, flags in (("recursive", ["-R"]), ("single", [])):
+            with self.subTest(scope=scope):
+                result, run = self.plan(se.relabel, BASE, scope)
+                argv = [PKEXEC, RESTORECON, *flags, BASE]
+                self.assertEqual(run.privileged(), [argv])
+                # The output is drained and dropped: a big tree cannot kill restorecon half way.
+                self.assertEqual(run.privileged_options(), [{"timeout": 300, "discard": True}])
+                self.assertEqual(result, {"ok": True, "messageKey": "selinux.relabel_applied",
+                                          "command": shlex.join(argv), "commands": [shlex.join(argv)],
+                                          "revert": None, "revertCommands": []})
+        for scope in ("Recursive", "RECURSIVE", "all", "-R", "", " single", None, True, ["single"]):
+            with self.subTest(scope=scope), self.assertRaises(se.SelinuxError) as raised:
+                self.plan(se.relabel, BASE, scope, run=ScriptedRun())
+            self.assertEqual(str(raised.exception), "selinux.action_invalid")
+        result, _ = self.plan(se.relabel, BASE, "recursive", run=ScriptedRun(writes=[done("", returncode=1)]))
+        self.assertEqual((result["ok"], result["messageKey"]), (False, "selinux.relabel_failed"))
+        result, _ = self.plan(se.relabel, BASE, "recursive",
+                              run=ScriptedRun(writes=[done("", returncode=-1, timed_out=True)]))
+        self.assertEqual((result["ok"], result["messageKey"]), (False, "selinux.timeout"))
+
+    def test_the_local_port_rules_are_one_explicit_privileged_read(self):
+        command = [PKEXEC, SEMANAGE, "port", "-l", "-C"]
+        preview = se.preview_list_local_ports(binaries=CONTEXT_BINARIES, run=no_run, **USER)
+        self.assertEqual(preview, {"ok": True, "messageKey": "", "command": shlex.join(command)})
+        result, run = self.plan(se.list_local_ports, run=ScriptedRun(writes=[done(PORT_LOCAL)]))
+        self.assertEqual(run.calls, [command])  # no getenforce: it reads, it never changes the system
+        self.assertEqual(run.privileged_options(), [{"timeout": 75}])
+        self.assertEqual(result, {"ok": True, "messageKey": "", "command": shlex.join(command),
+                                  "rules": [{"type": kind, "protocol": protocol, "port": port}
+                                            for kind, protocol, port in LOCAL_PORTS]})
+        self.assertEqual(json.loads(json.dumps(result)), result)
+        # What it returns is what the port actions take back: they accept it as it is.
+        self.assertEqual(se.decode_local_ports(json.dumps(result["rules"])), LOCAL_PORTS)
+        # Nothing at all (no local rules) is a valid answer, not an error.
+        result, _ = self.plan(se.list_local_ports,
+                              run=ScriptedRun(writes=[done("SELinux Port Type  Proto  Port Number\n\n")]))
+        self.assertEqual((result["ok"], result["rules"]), (True, []))
+
+    def test_the_local_port_rules_are_listed_through_the_transient_unit_like_every_privileged_command(self):
+        run = ScriptedRun(writes=[done(PORT_LOCAL)])
+        session_env = {"XDG_RUNTIME_DIR": "/run/user/1000", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus",
+                       "WAYLAND_DISPLAY": "wayland-1"}
+        result = se.list_local_ports(binaries=CONTEXT_WRAPPED, run=run, env=session_env, **USER)
+        call = run.calls[0]
+        self.assertEqual(call[0], SYSTEMD_RUN)
+        self.assertEqual(call[call.index("--") + 1:], [PKEXEC, SEMANAGE, "port", "-l", "-C"])
+        self.assertTrue(result["ok"])
+        self.assertNotIn("systemd-run", result["command"])
+
+    def test_the_local_port_rules_fail_with_listed_keys_and_the_command(self):
+        command = shlex.join([PKEXEC, SEMANAGE, "port", "-l", "-C"])
+        for outcome, key in ((done("", returncode=-1, timed_out=True), "selinux.timeout"),
+                             (done("", returncode=-1, truncated=True), "selinux.output_too_large"),
+                             (done("", returncode=-2, os_error=True), "selinux.preflight.read_failed"),
+                             (done("", returncode=126), "selinux.preflight.read_failed"),
+                             (done("", returncode=1), "selinux.preflight.read_failed"),
+                             (done("http_port_t tcp\n"), "selinux.preflight.read_failed"),
+                             (done("http_port_t tcp 99999\n"), "selinux.preflight.read_failed"),
+                             (done("bad type tcp 80\n"), "selinux.preflight.read_failed")):
+            result, run = self.plan(se.list_local_ports, run=ScriptedRun(writes=[outcome]))
+            with self.subTest(key=key, returncode=outcome.returncode):
+                self.assertEqual(result, {"ok": False, "messageKey": key, "command": command})
+                self.assertIn(key, se.ERROR_KEYS)
+        # More rules than can be handed back as one argument is too much, not a partial list.
+        lines = "".join(f"http_port_t tcp {number}\n" for number in range(1, se.MAX_LOCAL_PORTS + 2))
+        result, _ = self.plan(se.list_local_ports, run=ScriptedRun(writes=[done(lines)]))
+        self.assertEqual((result["ok"], result["messageKey"]), (False, "selinux.output_too_large"))
+
+    def test_other_protocols_in_the_local_rules_do_not_block_tcp_and_udp(self):
+        text = PORT_LOCAL + "sip_port_t                           sctp     5060\ndccp_port_t   dccp  5061\n"
+        result, _ = self.plan(se.list_local_ports, run=ScriptedRun(writes=[done(text)]))
+        self.assertTrue(result["ok"])
+        self.assertEqual([rule["protocol"] for rule in result["rules"]], ["tcp", "tcp", "tcp", "udp"])
+
+    def test_listing_the_local_ports_is_refused_for_root_and_without_the_programs(self):
+        with self.assertRaises(se.SelinuxError) as raised:
+            se.list_local_ports(binaries=CONTEXT_BINARIES, run=no_run, euid=lambda: 0)
+        self.assertEqual(str(raised.exception), "selinux.root_unsupported")
+        for binaries in ({**CONTEXT_BINARIES, "pkexec": ""}, {**CONTEXT_BINARIES, "semanage": ""}):
+            run = ScriptedRun()
+            with self.assertRaises(se.SelinuxError) as raised:
+                self.plan(se.list_local_ports, run=run, binaries=binaries)
+            self.assertEqual(str(raised.exception), "selinux.privilege_unavailable")
+            self.assertEqual(run.calls, [])
+
+    def test_a_relabel_with_a_huge_output_is_not_killed_and_runs_the_same_command_as_the_preview(self):
+        # The command that is previewed is the command that runs, and it never asks for a listing of
+        # every file (`-v`): a real restorecon over a big tree would otherwise exceed the output limit.
+        preview, _ = self.plan(se.preview_relabel, BASE, "recursive")
+        result, run = self.plan(se.relabel, BASE, "recursive")
+        self.assertEqual(result["command"], preview["command"])
+        self.assertEqual(run.privileged(), [[PKEXEC, RESTORECON, "-R", BASE]])
+        self.assertEqual(run.privileged_options(), [{"timeout": 300, "discard": True}])
+        # With the real runner a child that prints far more than the limit finishes with its own status.
+        flood = f"import sys; sys.stdout.write('x' * {se.OUTPUT_LIMIT * 4}); sys.exit(0)"
+        script = ScriptedRun()
+
+        def run_flood(argv, **options):
+            if argv[0] == GETENFORCE or not options.get("discard"):  # only the relabel step floods
+                return script(argv, **options)
+            return se.run_argv([sys.executable, "-I", "-c", flood], **options)
+
+        result, _ = self.plan(se.relabel, BASE, "recursive", run=run_flood)
+        self.assertEqual((result["ok"], result["messageKey"]), (True, "selinux.relabel_applied"))
+        # The same happens in the second step of a rule + relabel and of a removal + relabel.
+        result, _ = self.plan(se.set_context, PATTERN, HTTPD, BASE, run=run_flood)
+        self.assertEqual((result["ok"], result["partial"]), (True, False))
+        result, _ = self.plan(se.remove_context, "/srv/other(/.*)?", run=run_flood)
+        self.assertEqual((result["ok"], result["messageKey"]), (True, "selinux.context_removed_relabeled"))
+
+    def test_a_recursive_relabel_with_something_mounted_inside_is_refused(self):
+        run = ScriptedRun()
+        with self.assertRaises(se.SelinuxError) as raised:
+            self.plan(se.relabel, BASE, "recursive", run=run, readers=readers(mounts=MOUNTS_NESTED))
+        self.assertEqual(str(raised.exception), "selinux.preflight.nested_mount")
+        self.assertEqual(run.privileged(), [])
+        # A single file or folder (no -R) never enters what is mounted below it.
+        result, run = self.plan(se.relabel, BASE, "single", readers=readers(mounts=MOUNTS_NESTED))
+        self.assertTrue(result["ok"])
+
+    def test_the_wrapped_commands_run_the_validated_argv_in_a_transient_unit(self):
+        session_env = {"WAYLAND_DISPLAY": "wayland-1", "XDG_RUNTIME_DIR": "/run/user/1000",
+                       "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus", "OTHER": "x"}
+        run = ScriptedRun()
+        result = se.set_context(PATTERN, HTTPD, BASE, binaries=CONTEXT_WRAPPED, run=run, env=session_env,
+                                readers=readers(), **USER)
+        validated = [[PKEXEC, SEMANAGE, "fcontext", "-a", "-t", HTTPD, PATTERN], [PKEXEC, RESTORECON, "-R", BASE]]
+        wrapped = run.privileged()
+        self.assertEqual(len(wrapped), 2)
+        for call, argv in zip(wrapped, validated):
+            self.assertEqual(call[0], SYSTEMD_RUN)
+            self.assertEqual(call.count("--"), 1)
+            self.assertEqual(call[call.index("--") + 1:], argv)
+            self.assertIn("--setenv=WAYLAND_DISPLAY=wayland-1", call)
+            self.assertFalse([part for part in call if "OTHER" in part])
+        bus = {"LC_ALL": "C", "LANG": "C", "XDG_RUNTIME_DIR": "/run/user/1000",
+               "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus"}
+        self.assertEqual(run.privileged_options(), [{"timeout": 160, "env": bus},
+                                                    {"timeout": 300, "env": bus, "discard": True}])
+        self.assertEqual(result["command"], "\n".join(shlex.join(argv) for argv in validated))
+        self.assertNotIn("systemd-run", result["command"])
+        # The reads keep the minimal environment: only the privileged command carries one.
+        for call, options in zip(run.calls, run.options):
+            if call[0] in (GETENFORCE, SEMANAGE):
+                self.assertNotIn("env", options)
+
+    def test_a_child_that_cannot_be_killed_is_a_timeout_result_for_every_new_command(self):
+        class Child:
+            returncode = None
+
+            def __init__(self):
+                # One pipe per child: run_argv closes the child's stdout, so it cannot be shared.
+                reader, writer = os.pipe()
+                self.stdout = os.fdopen(reader, "rb")
+                self.writer = writer
+
+            def poll(self):
+                return None
+
+            def kill(self):
+                raise PermissionError(1, "denied")
+
+            def wait(self, timeout=None):
+                if timeout is None:
+                    raise AssertionError("unbounded wait on a child that may survive")
+                raise subprocess.TimeoutExpired("child", timeout)
+
+        for function, args in ((se.set_context, (PATTERN, HTTPD)), (se.remove_context, ("/srv/other(/.*)?",)),
+                               (se.set_port, ("tcp", "8080", "http_port_t")), (se.remove_port, ("tcp", "8888")),
+                               (se.relabel, (BASE, "recursive"))):
+            script = ScriptedRun()
+
+            def run(argv, **options):
+                if argv[0] == GETENFORCE:
+                    return script(argv, **options)
+                return se.run_argv(argv, **options)
+
+            extra = {"readers": readers()} if function in READER_FUNCTIONS else {}
+            child = Child()
+            self.addCleanup(os.close, child.writer)
+            with self.subTest(function=function.__name__), patch("subprocess.Popen", return_value=child), \
+                    patch.object(se, "CONTEXT_TIMEOUT_SECONDS", 0.1), patch.object(se, "RELABEL_TIMEOUT_SECONDS", 0.1):
+                result = function(*args, binaries=CONTEXT_BINARIES, run=run, **extra, **USER)
+                self.assertEqual((result["ok"], result["messageKey"]), (False, "selinux.timeout"))
+                self.assertIn("command", result)
+                self.assertTrue(child.stdout.closed)
+
+    def test_the_mode_is_never_changed_by_any_command(self):
+        for function, args in ((se.set_context, (PATTERN, HTTPD, BASE)), (se.remove_context, ("/srv/other(/.*)?",)),
+                               (se.set_port, ("tcp", "8080", "http_port_t")), (se.remove_port, ("tcp", "8888")),
+                               (se.relabel, (BASE, "recursive"))):
+            extra = {"readers": readers()} if function in READER_FUNCTIONS else {}
+            run = ScriptedRun()
+            function(*args, binaries=CONTEXT_BINARIES, run=run, **extra, **USER)
+            for call in run.calls:
+                with self.subTest(function=function.__name__, call=call):
+                    # semanage is only ever run through pkexec: never as the user (it needs the store).
+                    self.assertIn(call[0], (GETENFORCE, PKEXEC))
+                    if call[0] == PKEXEC:
+                        self.assertIn(call[1], (SEMANAGE, RESTORECON))
+                    self.assertNotIn("setenforce", " ".join(call))
+
+    def test_importing_the_preflight_runs_nothing(self):
+        def forbidden(*args, **kwargs):
+            raise AssertionError(f"executed on import: {args}")
+
+        with patch("subprocess.Popen", forbidden), patch("subprocess.run", forbidden), \
+                patch("os.system", forbidden), patch("os.path.isfile", forbidden), patch("os.access", forbidden):
+            import importlib
+            importlib.reload(preflight)
+        self.assertTrue(callable(preflight.check_relabel))
+
+
+class ContextBridgeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("swayshell_selinux_cli_context", ROOT / "shell/core/selinux_cli.py")
+        cls.cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.cli)
+
+    # The same rules the interface would hand back after `list-local-ports`, as the JSON argument.
+    RULES_JSON = json.dumps([{"type": kind, "protocol": protocol, "port": port}
+                             for kind, protocol, port in LOCAL_PORTS])
+
+    def call(self, arguments, run=None, **options):
+        options.setdefault("euid", lambda: 1000)
+        # The actions that read the system take their readers (lstat, mounts, rules files) from the test.
+        if arguments and arguments[0].replace("preview-", "") in ("context", "set-context", "relabel",
+                                                                  "remove-context"):
+            options.setdefault("readers", readers())
+        run = run or ScriptedRun()
+        return self.cli.main(arguments, binaries=CONTEXT_BINARIES, run=run, **options), run
+
+    def test_the_actions_and_their_argument_counts_are_exactly_these(self):
+        self.assertEqual({name: entry[1:] for name, entry in self.cli.CONTEXT_ACTIONS.items()}, {
+            "preview-context": (2, 3), "set-context": (2, 3), "preview-port": (3, 4), "set-port": (3, 4),
+            "preview-relabel": (2, 2), "relabel": (2, 2), "preview-remove-context": (1, 1),
+            "remove-context": (1, 1), "preview-remove-port": (2, 3), "remove-port": (2, 3),
+            "preview-list-local-ports": (0, 0), "list-local-ports": (0, 0)})
+        self.assertEqual(self.cli.LOCAL_PORTS_ACTIONS,
+                         {"preview-port": 3, "set-port": 3, "preview-remove-port": 2, "remove-port": 2})
+        # Listing is a read through Polkit, not a change: the terminal helper never runs it.
+        self.assertEqual(self.cli.TERMINAL_ACTIONS,
+                         ("set-boolean", "set-context", "set-port", "relabel", "remove-context", "remove-port"))
+
+    def test_previews_show_the_commands_and_run_nothing_privileged(self):
+        for arguments, lines in (
+                (["preview-context", PATTERN, HTTPD, BASE], 2), (["preview-context", PATTERN, HTTPD], 1),
+                (["preview-port", "tcp", "8080", "http_port_t"], 1), (["preview-relabel", BASE, "recursive"], 1),
+                (["preview-port", "tcp", "8080", "http_port_t", self.RULES_JSON], 1),
+                (["preview-remove-context", "/srv/other(/.*)?"], 2), (["preview-remove-port", "tcp", "8888"], 1),
+                (["preview-remove-port", "tcp", "8888", self.RULES_JSON], 1),
+                (["preview-list-local-ports"], 1)):
+            with self.subTest(arguments=arguments):
+                result, run = self.call(arguments)
+                self.assertTrue(result["ok"], result)
+                self.assertEqual(len(result["command"].splitlines()), lines)
+                self.assertEqual(run.privileged(), [])
+                self.assertEqual(json.loads(json.dumps(result)), result)
+
+    def test_changes_run_through_pkexec_and_answer_with_their_key(self):
+        for arguments, key, privileged in (
+                (["set-context", PATTERN, HTTPD, BASE], "selinux.context_relabeled", 2),
+                (["set-context", PATTERN, HTTPD], "selinux.context_applied", 1),
+                (["set-port", "udp", "5353", "dns_port_t"], "selinux.port_applied", 1),
+                (["set-port", "udp", "5353", "dns_port_t", self.RULES_JSON], "selinux.port_applied", 1),
+                (["relabel", BASE, "single"], "selinux.relabel_applied", 1),
+                (["remove-context", "/srv/other(/.*)?"], "selinux.context_removed_relabeled", 2),
+                (["remove-port", "tcp", "22"], "selinux.port_removed", 1),
+                (["remove-port", "tcp", "22", self.RULES_JSON], "selinux.port_removed", 1)):
+            with self.subTest(arguments=arguments):
+                result, run = self.call(arguments)
+                self.assertEqual((result["ok"], result["messageKey"]), (True, key))
+                self.assertEqual(len(run.privileged()), privileged)
+                self.assertTrue(all(call[0] == PKEXEC for call in run.privileged()))
+
+    def test_listing_the_local_ports_is_one_privileged_read_and_hands_the_rules_back(self):
+        run = ScriptedRun(writes=[done(PORT_LOCAL)])
+        result, run = self.call(["list-local-ports"], run=run)
+        self.assertEqual(run.calls, [[PKEXEC, SEMANAGE, "port", "-l", "-C"]])
+        self.assertEqual((result["ok"], result["messageKey"]), (True, ""))
+        self.assertEqual(result["command"], shlex.join([PKEXEC, SEMANAGE, "port", "-l", "-C"]))
+        # What comes back is exactly what the port actions take as their last (JSON) argument.
+        self.assertEqual(json.dumps(result["rules"]), self.RULES_JSON)
+        self.assertEqual(json.loads(json.dumps(result)), result)
+        result, run = self.call(["list-local-ports"], run=ScriptedRun(writes=[done("", returncode=1)]))
+        self.assertEqual(result, {"ok": False, "messageKey": "selinux.preflight.read_failed",
+                                  "command": shlex.join([PKEXEC, SEMANAGE, "port", "-l", "-C"])})
+
+    def test_the_rules_of_the_json_argument_reach_the_preflight(self):
+        for arguments, key in ((["set-port", "tcp", "8888", "http_port_t", self.RULES_JSON], "selinux.preflight.conflict"),
+                               (["preview-port", "udp", "5900-5910", "vnc_port_t", self.RULES_JSON],
+                                "selinux.preflight.conflict"),
+                               (["remove-port", "tcp", "9", self.RULES_JSON], "selinux.preflight.rule_missing"),
+                               (["preview-remove-port", "tcp", "9", self.RULES_JSON], "selinux.preflight.rule_missing")):
+            with self.subTest(arguments=arguments):
+                result, run = self.call(arguments)
+                self.assertEqual(result, {"ok": False, "messageKey": key})
+                self.assertEqual(run.privileged(), [])
+        # Without them nothing is compared and semanage decides.
+        result, run = self.call(["set-port", "tcp", "8888", "http_port_t"])
+        self.assertEqual((result["ok"], len(run.privileged())), (True, 1))
+
+    def test_a_bad_json_argument_is_refused_before_anything_runs(self):
+        for bad in ("", "x", "[", "{}", "[1]", "null", '"text"', "[[]]", '[{"type":"http_port_t"}]',
+                    '[{"type":"http_port_t","protocol":"tcp","port":"80","extra":1}]',
+                    '[{"type":"bad type","protocol":"tcp","port":"80"}]',
+                    '[{"type":"http_port_t","protocol":"sctp","port":"80"}]',
+                    '[{"type":"http_port_t","protocol":"tcp","port":"0"}]',
+                    '[{"type":"http_port_t","protocol":"tcp","port":80}]',
+                    "[" + ",".join(['{"type":"a","protocol":"tcp","port":"1"}'] * (se.MAX_LOCAL_PORTS + 1)) + "]",
+                    "[" + " " * se.LOCAL_PORTS_ARGUMENT_LIMIT + "]"):
+            for arguments in (["set-port", "tcp", "80", "http_port_t", bad], ["remove-port", "tcp", "80", bad],
+                              ["preview-port", "tcp", "80", "http_port_t", bad],
+                              ["preview-remove-port", "tcp", "80", bad]):
+                with self.subTest(arguments=arguments[:1], bad=bad[:30]):
+                    result, run = self.call(arguments, run=no_run)
+                    self.assertEqual(result, {"ok": False, "messageKey": "selinux.action_invalid"})
+
+    def test_a_refused_request_leaves_with_a_listed_key_and_runs_nothing(self):
+        for arguments, key in ((["set-context", "/etc/x", HTTPD], "selinux.path_invalid"),
+                               (["set-context", PATTERN, "bin_t"], "selinux.type_invalid"),
+                               (["set-context", PATTERN, HTTPD, "/srv/other"], "selinux.path_invalid"),
+                               (["set-port", "tcp", "0", "http_port_t"], "selinux.port_invalid"),
+                               (["set-port", "tcp", "80", "bin_t"], "selinux.type_invalid"),
+                               (["remove-port", "TCP", "80"], "selinux.port_invalid"),
+                               (["relabel", BASE, "all"], "selinux.action_invalid"),
+                               (["set-port", "tcp", "8888", "http_port_t", self.RULES_JSON],
+                                "selinux.preflight.conflict"),
+                               (["remove-port", "tcp", "9", self.RULES_JSON], "selinux.preflight.rule_missing"),
+                               (["remove-context", "/srv/web(/.*)?"], "selinux.preflight.rule_missing"),
+                               (["set-port", "tcp", "80", "http_port_t", "x"], "selinux.action_invalid")):
+            with self.subTest(arguments=arguments):
+                result, run = self.call(arguments)
+                self.assertEqual(result, {"ok": False, "messageKey": key})
+                self.assertEqual(run.privileged(), [])
+                self.assertIn(key, se.ERROR_KEYS)
+
+    def test_only_the_exact_actions_and_argument_counts_are_accepted(self):
+        for arguments in (["set-context"], ["set-context", PATTERN], ["set-context", PATTERN, HTTPD, BASE, "x"],
+                          ["preview-context", PATTERN], ["set-port"], ["set-port", "tcp", "80"],
+                          ["set-port", "tcp", "80", "http_port_t", "x"], ["preview-port", "tcp", "80"],
+                          ["relabel", BASE], ["relabel", BASE, "recursive", "x"], ["preview-relabel", BASE],
+                          ["remove-context"], ["remove-context", PATTERN, "x"], ["remove-port", "tcp"],
+                          ["remove-port", "tcp", "80", "x"], ["Set-Context", PATTERN, HTTPD],
+                          ["set_context", PATTERN, HTTPD], ["fcontext", "-a", "-t", HTTPD, PATTERN],
+                          ["semanage", "fcontext", "-a"], ["restorecon", "-R", BASE], ["setenforce", "0"],
+                          ["set-mode", "permissive"], ["relabel-all", BASE, "recursive"], ["--terminal"], [""]):
+            with self.subTest(arguments=arguments):
+                result, _ = self.call(arguments, run=no_run)
+                self.assertEqual(result, {"ok": False, "messageKey": "selinux.action_invalid"})
+
+    def test_root_is_refused_for_every_new_action(self):
+        for name, (low, _) in ((name, entry[1:]) for name, entry in self.cli.CONTEXT_ACTIONS.items()):
+            with self.subTest(action=name):
+                result, _ = self.call([name, *["x"] * low], run=no_run, euid=lambda: 0)
+                self.assertEqual(result, {"ok": False, "messageKey": "selinux.root_unsupported"})
+
+    def test_the_failure_key_of_a_change_is_sanitised(self):
+        for value in ("selinux.nonsense", "selinux.title", "selinux.context_applied", None, 7):
+            with self.subTest(reported=value), patch.dict(
+                    self.cli.CONTEXT_ACTIONS,
+                    {"set-port": (lambda *args, **options: {"ok": False, "messageKey": value}, 3, 3)}):
+                result, _ = self.call(["set-port", "tcp", "80", "http_port_t"], run=no_run)
+                self.assertEqual(result, {"ok": False, "messageKey": "selinux.read_failed"})
+        with patch.dict(self.cli.CONTEXT_ACTIONS, {"set-port": (lambda *args, **options: 1 / 0, 3, 3)}):
+            result, _ = self.call(["set-port", "tcp", "80", "http_port_t"], run=no_run)
+        self.assertEqual(result, {"ok": False, "messageKey": "selinux.read_failed"})
+
+    def terminal(self, arguments, main_result=None, tty=True, euid=1000):
+        class Terminal:
+            @staticmethod
+            def isatty():
+                return tty
+
+        seen, output = [], io.StringIO()
+
+        def fake_main(action, **options):
+            seen.append((action, options))
+            return main_result or {"ok": True, "messageKey": ""}
+
+        with patch("sys.stdin", Terminal()), patch("os.geteuid", return_value=euid), \
+                patch.object(self.cli, "main", fake_main), \
+                patch.object(self.cli, "detect_binaries", return_value=CONTEXT_BINARIES), \
+                contextlib.redirect_stdout(output):
+            code = self.cli.terminal_main(arguments)
+        return code, seen, output.getvalue()
+
+    def test_terminal_mode_accepts_each_change_with_its_exact_arguments(self):
+        for action in (["set-context", PATTERN, HTTPD], ["set-context", PATTERN, HTTPD, BASE],
+                       ["set-port", "tcp", "8080", "http_port_t"], ["relabel", BASE, "recursive"],
+                       ["remove-context", PATTERN], ["remove-port", "tcp", "8080"],
+                       ["set-port", "tcp", "8080", "http_port_t", self.RULES_JSON],
+                       ["remove-port", "tcp", "8080", self.RULES_JSON],
+                       ["set-boolean", "virt_use_usb", "on", "session"]):
+            with self.subTest(action=action):
+                code, seen, _ = self.terminal(["en", *action])
+                self.assertEqual(code, 0)
+                # No systemd-run: the terminal stays available to the Polkit text agent.
+                self.assertEqual(seen, [(action, {"binaries": {**CONTEXT_BINARIES, "systemd_run": ""}})])
+
+    def test_terminal_mode_refuses_everything_else_before_running(self):
+        for bad in ([], ["en"], ["en", "set-context"], ["en", "set-context", PATTERN],
+                    ["en", "set-context", PATTERN, HTTPD, BASE, "x"], ["en", "set-port", "tcp", "80"],
+                    ["en", "relabel", BASE], ["en", "remove-context"], ["en", "remove-port", "tcp"],
+                    ["en", "preview-context", PATTERN, HTTPD], ["en", "preview-port", "tcp", "80", "http_port_t"],
+                    ["en", "preview-relabel", BASE, "single"], ["en", "preview-remove-port", "tcp", "80"],
+                    ["en", "list-local-ports"], ["en", "preview-list-local-ports"],
+                    ["en", "set-port", "tcp", "80", "http_port_t", self.RULES_JSON, "x"],
+                    ["en", "summary"], ["en", "booleans"], ["en", "setenforce", "0"],
+                    ["xx", "set-port", "tcp", "80", "http_port_t"], ["EN", "relabel", BASE, "single"],
+                    ["", "remove-port", "tcp", "80"], ["../en", "remove-port", "tcp", "80"],
+                    ["set-port", "tcp", "80", "http_port_t", "x"]):
+            with self.subTest(arguments=bad):
+                code, seen, _ = self.terminal(bad)
+                self.assertEqual((code, seen), (2, []))
+        action = ["en", "set-port", "tcp", "80", "http_port_t"]
+        self.assertEqual(self.terminal(action, tty=False)[:2], (2, []))
+        self.assertEqual(self.terminal(action, euid=0)[:2], (2, []))
+
+    def test_terminal_mode_prints_every_command_and_the_translated_message(self):
+        result = {"ok": True, "messageKey": "selinux.context_relabeled", "command": "first one\nsecond one"}
+        for language, text in (("en", "The file context rule was added and the files were relabelled."),
+                               ("es", "Se añadió la regla de contexto de archivos y se reetiquetaron los archivos.")):
+            code, _, output = self.terminal([language, "set-context", PATTERN, HTTPD, BASE], result)
+            with self.subTest(language=language):
+                self.assertEqual(code, 0)
+                self.assertEqual(output.splitlines(), ["first one", "second one", text])
+        code, _, output = self.terminal(["en", "relabel", BASE, "recursive"],
+                                        {"ok": False, "messageKey": "selinux.relabel_failed", "command": "x"})
+        self.assertEqual(code, 1)
+        self.assertTrue(output.splitlines()[1].startswith("The files were not relabelled"))
 
 
 if __name__ == "__main__":
