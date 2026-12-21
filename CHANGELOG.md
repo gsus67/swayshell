@@ -9,6 +9,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **SELinux: adaptador de avisos de denegaciones (PR 6a, refs #207).** Módulo puro
+  `lib/swayshell/selinux_alerts.py` que interpreta la salida de `sealert` y clasifica sus
+  sugerencias en seguras, avanzadas o descartadas con un tokenizador cerrado (sin shell),
+  límites de tamaño y de cantidad, y nuevas claves `selinux.alert.*` en español e inglés.
+  Las sugerencias seguras vuelven a pasar por los validadores de `selinux.py`; `setenforce`
+  se descarta y un `restorecon` junto a una regla de contexto queda como avanzado. Aún no
+  ejecuta nada ni tiene interfaz.
 - **SELinux: lecturas de contextos y puertos (PR 5c, refs #203).** La página «Contextos»
   de la ventana de Seguridad (`SecurityWindow`) añade, solo con una acción del usuario y
   sin leer nada al abrirla: la lista de reglas locales de archivos (se lee sin
