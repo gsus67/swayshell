@@ -118,6 +118,7 @@ Item {
         radius: Theme.controlRadius
         visible: host.failed
         interactive: false
+        staticDisplay: true
         urgent: true
         icon: Icons.glyph("warning")
         description: I18n.t("module.load_error", {name: host.entry.name})

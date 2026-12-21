@@ -468,6 +468,33 @@ class BridgeTests(unittest.TestCase):
         outputs = {BINARIES["getenforce"]: RuntimeError("boom")}
         self.assertEqual(self.call(["summary"], outputs), {"ok": False, "messageKey": "selinux.read_failed"})
 
+    def test_only_listed_error_keys_leave_the_bridge(self):
+        keys = {"selinux.root_unsupported", "selinux.unavailable", "selinux.read_failed", "selinux.timeout",
+                "selinux.output_too_large", "selinux.action_invalid"}
+        self.assertEqual(set(se.ERROR_KEYS), keys)
+        for key in keys:
+            self.assertEqual(se.error_key(key), key)
+        # An unknown key, the key of a text that is not an error, and anything that is not a string.
+        for value in ("selinux.nonsense", "selinux.title", "selinux.loading", "../etc/passwd", "", None, 5,
+                      ["selinux.timeout"], {"k": 1}):
+            with self.subTest(value=value):
+                self.assertEqual(se.error_key(value), "selinux.read_failed")
+
+        def failing(message):
+            def reader(**options):
+                raise se.SelinuxError(message)
+            return reader
+
+        for message, expected in (("selinux.timeout", "selinux.timeout"), ("selinux.title", "selinux.read_failed"),
+                                  ("whatever", "selinux.read_failed")):
+            with self.subTest(error=message), patch.dict(self.cli.READERS, {"summary": failing(message)}):
+                self.assertEqual(self.call(["summary"]), {"ok": False, "messageKey": expected})
+        # A reader that reports a failure with a key outside the list is sanitised too.
+        for value in ("selinux.nonsense", "selinux.title", None, 7):
+            with self.subTest(reported=value), patch.dict(
+                    self.cli.READERS, {"summary": lambda **options: {"ok": False, "messageKey": value}}):
+                self.assertEqual(self.call(["summary"]), {"ok": False, "messageKey": "selinux.read_failed"})
+
     def test_message_keys_exist_in_both_catalogs(self):
         keys = {"selinux.root_unsupported", "selinux.unavailable", "selinux.read_failed", "selinux.timeout",
                 "selinux.output_too_large", "selinux.action_invalid"}

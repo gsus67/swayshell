@@ -70,10 +70,15 @@ ShellRoot {
         panelHost.entry = {id: moduleId};
     }
     QtObject {
-        id: firewallWindow
+        id: securityWindow
         property var lastScreen: null
+        property string lastPage: "selinux"
         property int opens: 0
-        function openOn(screen) { lastScreen = screen; opens++; }
+        function openOn(screen, page) { lastScreen = screen; lastPage = page; opens++; }
+        // The IPC entry of SecurityWindow: "security" goes back to the section visited last.
+        function openModule(screen, moduleId) {
+            openOn(screen, moduleId === "security" ? lastPage : moduleId);
+        }
     }
     QtObject { id: workspaceService; property string focusedOutput: "" }
     QtObject { id: sessionLockScreen; property bool locked: false }
@@ -94,12 +99,23 @@ ShellRoot {
             panelHost.entry = {id: "clock"};
             workspaceService.focusedOutput = Quickshell.screens[0].name;
             ipc.open("firewall");
-            const firewallOpened = firewallWindow.opens === 1 && !panelHost.isOpen
-                && firewallWindow.lastScreen === Quickshell.screens[0];
+            const firewallOpened = securityWindow.opens === 1 && !panelHost.isOpen
+                && securityWindow.lastScreen === Quickshell.screens[0]
+                && securityWindow.lastPage === "firewall";
+            panelHost.entry = {id: "clock"};
+            ipc.open("selinux");
+            const selinuxOpened = securityWindow.opens === 2 && !panelHost.isOpen
+                && securityWindow.lastPage === "selinux";
+            panelHost.entry = {id: "clock"};
+            ipc.open("security");
+            const securityOpened = securityWindow.opens === 3 && !panelHost.isOpen
+                && securityWindow.lastPage === "selinux";
             sessionLockScreen.locked = true;
             ipc.open("firewall");
-            const firewallLocked = firewallWindow.opens === 1 && !panelHost.isOpen;
+            ipc.open("selinux");
+            const firewallLocked = securityWindow.opens === 3;
             console.log("FIREWALL_IPC", firewallOpened, firewallLocked);
+            console.log("SECURITY_IPC", selinuxOpened, securityOpened);
             ipc.toggleStartMenu();
             console.log("STARTMENU_TOGGLE", opened, closed, panelHost.isOpen);
             Qt.quit();
@@ -120,6 +136,7 @@ ShellRoot {
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("STARTMENU_TOGGLE true true false", result.stdout + result.stderr)
         self.assertIn("FIREWALL_IPC true true", result.stdout + result.stderr)
+        self.assertIn("SECURITY_IPC true true", result.stdout + result.stderr)
 
 
 class ProportionTests(unittest.TestCase):
@@ -221,7 +238,7 @@ class ProportionTests(unittest.TestCase):
         security = panel_source[panel_source.index("        security: ["):
                                 panel_source.index("        system: [")]
         self.assertIn('item("security", "security.title", "locked"', system)
-        for entry in ('item("firewall"', 'item("disks"', 'item("autologin"'):
+        for entry in ('item("selinux"', 'item("firewall"', 'item("disks"', 'item("autologin"'):
             with self.subTest(entry=entry):
                 self.assertNotIn(entry, system)
                 self.assertIn(entry, security)
@@ -233,7 +250,7 @@ class ProportionTests(unittest.TestCase):
                          "the automatic mounting shortcut must not be a separate entry")
         self.assertIn("Montaje automático discos", security,
                       "Disks must inherit the automatic mounting search words")
-        for parent in ('security: "system"', 'firewall: "security"', 'disks: "security"',
+        for parent in ('security: "system"', 'firewall: "security"', 'selinux: "security"', 'disks: "security"',
                        'autologin: "security"'):
             with self.subTest(parent=parent):
                 self.assertIn(parent, panel_source)
@@ -1241,9 +1258,9 @@ ShellRoot {
                     "apps,install,remove,update,appearance,modules,system,first-steps,energy", "wrong Spanish root order");
                 root.require(!panel.categories.some(entry => entry.id === "security"),
                     "Security must not be a first-level category");
-                const securityIds = ["firewall", "disks", "autologin"];
+                const securityIds = ["selinux", "firewall", "disks", "autologin"];
                 root.require(panel.pages.security.map(entry => entry.id).join(",") === securityIds.join(","),
-                    "Security must contain Firewall, Disks and automatic login in order");
+                    "Security must contain SELinux, Firewall, Disks and automatic login in order");
                 for (const id of securityIds) {
                     const owners = Object.keys(panel.pages).filter(page => panel.pages[page].some(entry => entry.id === id));
                     root.require(owners.join(",") === "security", "Security entry duplicated or moved: " + id);

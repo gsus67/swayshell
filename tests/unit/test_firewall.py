@@ -1166,7 +1166,7 @@ class FirewallWorkflowTests(unittest.TestCase):
         )
 
     def test_firewall_window_keyboard_focus_and_service_deadline(self):
-        window_qml = (ROOT / "shell/core/FirewallWindow.qml").read_text(encoding="utf-8")
+        window_qml = (ROOT / "shell/core/SecurityWindow.qml").read_text(encoding="utf-8")
         self.assertIn("WlrKeyboardFocus.OnDemand", window_qml)
         self.assertNotIn("WlrKeyboardFocus.Exclusive", window_qml)
 
@@ -1178,18 +1178,23 @@ class FirewallWorkflowTests(unittest.TestCase):
         service_qml = (ROOT / "shell/core/FirewallService.qml").read_text(encoding="utf-8")
         self.assertIn("readonly property bool terminalRunning: terminal.running", service_qml)
 
-        window_qml = (ROOT / "shell/core/FirewallWindow.qml").read_text(encoding="utf-8")
+        window_qml = (ROOT / "shell/core/SecurityWindow.qml").read_text(encoding="utf-8")
         # La superficie se oculta mientras la terminal pide la clave, sin cerrar el estado:
         # visible depende de terminalRunning pero open sigue siendo true.
-        self.assertIn(
-            "visible: overlay.open && !(overlay.firewall && overlay.firewall.terminalRunning)",
-            window_qml,
-        )
-        self.assertNotIn("open = false;", window_qml.split("function close")[0])
-        # El clic-fuera no cierra el panel mientras la terminal está abierta.
+        # En cualquier página: la capa Overlay nunca debe tapar la terminal de la clave.
         self.assertRegex(
             window_qml,
-            r"onClicked:\s*\{\s*if \(overlay\.firewall && overlay\.firewall\.terminalRunning\)\s*return;",
+            r"surfaceVisible: open && !Boolean\(firewall && firewall\.terminalRunning\)",
+        )
+        self.assertIn("visible: overlay.surfaceVisible", window_qml)
+        self.assertNotIn("open = false;", window_qml.split("function close")[0])
+        # El clic-fuera (en el contenido de la ventana) no cierra el panel mientras la terminal
+        # está abierta.
+        body_qml = (ROOT / "shell/core/SecurityWindowBody.qml").read_text(encoding="utf-8")
+        self.assertRegex(
+            body_qml,
+            r"onClicked:\s*\{\s*if \(rootItem\.controller\.firewall && rootItem\.controller\.firewall\.terminalRunning\)"
+            r"\s*return;",
         )
 
     def test_no_shutdown_action_remains_in_sources(self):
@@ -1842,7 +1847,7 @@ class FirewallScrollTests(unittest.TestCase):
     def test_firewall_window_keeps_scroll_and_bounds_activity_on_short_screens(self):
         # PanelWindow no arranca sin Wayland: solo se comprueba el cableado; el
         # comportamiento se prueba con StableFlickable y FirewallView en quickshell.
-        window_qml = (ROOT / "shell/core/FirewallWindow.qml").read_text(encoding="utf-8")
+        window_qml = (ROOT / "shell/core/SecurityWindowBody.qml").read_text(encoding="utf-8")
         self.assertRegex(window_qml, r"StableFlickable \{\s*id: scroller")
         bound = re.search(r"activityMaxHeight:([^\n]*)", window_qml)
         self.assertIsNotNone(bound)

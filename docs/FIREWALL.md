@@ -50,7 +50,9 @@ políticas Entrada/Salida muestran «Requiere autorización (pulsa Cargar reglas
 El botón «Cargar reglas» permite solicitar la autorización explícitamente.
 También se puede abrir la ventana directamente mediante
 `qs ipc call swayshell open firewall`; se usa la pantalla enfocada y se ignora
-la petición mientras la sesión está bloqueada.
+la petición mientras la sesión está bloqueada. El cortafuegos es una página de la
+ventana de Seguridad (`shell/core/SecurityWindow.qml`, con SELinux en la barra
+lateral; véase `docs/SELINUX.md`); `open firewall` la abre en esta página.
 
 Pruebas simuladas de ambos transportes, del respaldo y de equivalencia JSON:
 `python3 -m unittest discover -s tests/unit -p 'test_firewal*.py'`.

@@ -51,6 +51,7 @@ Item {
         contentColor: module.contentColor
         description: module.tooltip
         interactive: module.hasPanel
+        staticDisplay: !module.hasPanel
         highlighted: module.visualState === "active"
         urgent: module.visualState === "warning"
         onClicked: module.togglePanel()

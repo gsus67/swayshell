@@ -42,6 +42,18 @@ class SelinuxError(ValueError):
     """Failure identified by an i18n message key."""
 
 
+# The only keys an error may carry towards the interface (the QML service has the same list).
+ERROR_KEYS = frozenset({
+    "selinux.read_failed", "selinux.timeout", "selinux.output_too_large",
+    "selinux.root_unsupported", "selinux.action_invalid", "selinux.unavailable",
+})
+
+
+def error_key(value):
+    """`value` if it is one of ERROR_KEYS; anything else (unknown, not a string) is a read failure."""
+    return value if isinstance(value, str) and value in ERROR_KEYS else "selinux.read_failed"
+
+
 @dataclass(frozen=True)
 class CommandResult:
     returncode: int

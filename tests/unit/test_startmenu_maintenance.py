@@ -692,7 +692,7 @@ class MaintenanceTests(unittest.TestCase):
 
     def test_window_close_buttons_have_localized_names_and_keyboard_activation(self):
         ui = (ROOT / "shell/ui/IconButton.qml").read_text(encoding="utf-8")
-        for binding in ("activeFocusOnTab: interactive", "Accessible.name:", "Accessible.onPressAction:",
+        for binding in ("activeFocusOnTab: !staticDisplay", "Accessible.name:", "Accessible.onPressAction:",
                         "Keys.onSpacePressed:", "Keys.onReturnPressed:", "Theme.controlFill(button)"):
             self.assertIn(binding, ui)
 

@@ -9,6 +9,45 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Seguridad: correcciones de la revisión de la ventana unificada (refs #194).**
+  Mientras el cortafuegos trabaja o la terminal pide la clave, la página del
+  cortafuegos no cede la selección (`selectPage`, barra lateral, pestañas y
+  `openOn`), y el teclado y la visibilidad de la superficie solo dependen del
+  cortafuegos en esa página, no en la de SELinux. `open security` vuelve a la
+  última sección visitada (`SecurityWindow.openModule()` y `lastPage`; SELinux la
+  primera vez) y `openOn(pantalla)` sin página sigue abriendo el cortafuegos. El
+  contenido pasa a `SecurityWindowBody.qml` con marco de hasta 920 px, barra
+  lateral de 196 px, grupos SELINUX y CORTAFUEGOS y, por debajo de 820 px,
+  pestañas en un `Flow`. Las claves de error del puente se limitan a una lista
+  blanca de seis (`selinux.read_failed`, `timeout`, `output_too_large`,
+  `root_unsupported`, `action_invalid`, `unavailable`) en QML y en
+  `selinux_cli.py` (`error_key()`); cualquier otra se muestra como
+  `selinux.read_failed`. Tras un tiempo agotado «Volver a leer» espera a que el
+  proceso termine (antes se habilitaba sin poder leer); el intérprete que no
+  arranca da `selinux.read_failed`. Al releer sobre un estado ya mostrado la
+  tarjeta se atenúa y muestra «Leyendo el estado de SELinux…». `openOn` con la
+  ventana abierta mueve el foco a la página nueva y salir del cortafuegos cancela
+  su confirmación. Un `IconButton` desactivado conserva foco y rol de botón y
+  expone «No disponible ahora»; los textos fijos (reloj, aviso) usan
+  `staticDisplay`. Pruebas de ejecución con quickshell en
+  `tests/unit/test_security_window.py` (que ahora falla si falta quickshell) y
+  `tests/unit/test_selinux.py`. Documentado en `docs/SELINUX.md`.
+- **Seguridad: ventana unificada y resumen de SELinux (PR 3, refs #194).** Nueva
+  `shell/core/SecurityWindow.qml` con barra lateral (SELinux › Resumen y
+  Cortafuegos) que sustituye a `FirewallWindow.qml` (eliminada): mismo marco,
+  Esc, clic fuera y ocultación mientras la terminal pide la clave, navegación por
+  teclado (Tab y flechas) y `openOn(pantalla, página)` con `selinux` o `firewall`
+  (predeterminada). `swayshell open firewall` sigue igual; `open selinux` abre
+  la sección de SELinux y `open security` la última visitada; el menú de inicio añade Seguridad
+  › SELinux. `SelinuxService.qml` ejecuta `selinux_cli.py summary` solo al abrir
+  la página o con «Volver a leer» (nunca al arrancar) y descarta cualquier
+  salida que no tenga la forma exacta del puente. `SelinuxSummaryView.qml`
+  muestra Enforcing (verde), Permissive (amarillo, «Solo registro») y Disabled
+  (rojo, sin tocar el arranque), o el mensaje `selinux.*` si no está disponible;
+  «Esta interfaz no permite desactivarlo». Solo lectura: sin `setenforce`, sin
+  `pkexec`, sin botones de escritura y solo tokens de `Theme`. Cadenas es/en en
+  paridad y pruebas en `tests/unit/test_security_window.py`. Documentado en
+  `docs/SELINUX.md`.
 - **SELinux: backend de solo lectura (PR 2, refs #188).** Nuevo
   `lib/swayshell/selinux.py` con `read_summary()` (modo `enforcing`,
   `permissive` o `disabled`, política cargada, modo configurado y qué binarios
