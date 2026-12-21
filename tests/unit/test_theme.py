@@ -2220,9 +2220,9 @@ ShellRoot {
                          self.solid_rgb(bundled["surface"]))
 
     def test_two_inks_cannot_cover_every_surface(self):
-        # The 4.5 guarantee covers the surfaces of the bundled themes (above) and any clearly dark or light user
-        # surface (previous test), not every surface a user may paint: a mid gray leaves every token under 4.5 with
-        # either ink.
+        # The 4.5 guarantee covers only the surfaces of the bundled themes (above), not every surface a user may
+        # paint: grays between about #343434 and #d8d8d8 and colored surfaces are not guaranteed; a mid gray leaves
+        # every token under 4.5 with either ink.
         for name, pair in self.status_inks().items():
             best = max(self.contrast_ratio(ink, "#808080") for ink in pair.values())
             self.assertLess(best, 4.5, name)
