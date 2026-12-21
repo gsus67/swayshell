@@ -122,6 +122,9 @@ class ReadmeTest(unittest.TestCase):
         self.assertIn("QT_LOGGING_RULES=qml.debug=true", contributing)
         self.assertIn("systemctl --user edit swayshell.service", contributing)
         self.assertIn("Environment=QT_LOGGING_RULES=qml.debug=true", contributing)
+        self.assertIn("systemctl --user restart swayshell.service", contributing)
+        self.assertIn("journalctl --user -u swayshell.service", contributing)
+        self.assertIn("systemctl --user revert swayshell.service", contributing)
         self.assertIn("`codeql.yml`", (ROOT / "docs/CI.md").read_text(encoding="utf-8"))
 
 
