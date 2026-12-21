@@ -19,7 +19,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   todos los temas incluidos, en modo oscuro y en claro. Son la única excepción a «sin colores
   fijos» y preparan los indicadores de estado de la futura interfaz de Seguridad. Pruebas en
   `tests/unit/test_theme.py`, que además impiden colores fijos en el QML de Seguridad,
-  cortafuegos y SELinux.
+  cortafuegos y SELinux (hex, nombres de color en propiedades `color`/`*Color` y en ternarios,
+  y `Qt.rgba/hsla/hsva/tint/lighter/darker` con un canal o nombre literal) y comprueban que la
+  elección sigue a la superficie de la paleta y de la paleta del usuario. Una paleta o una
+  superficie arbitraria, como un gris medio, no tiene garantía de contraste 4.5 con solo dos
+  tintas.
 
 ## v0.1.121
 

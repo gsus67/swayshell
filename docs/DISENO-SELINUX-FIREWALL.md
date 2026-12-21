@@ -913,14 +913,21 @@ seguridad usan los colores clásicos de un cortafuegos y no cambian de tono con
 el tema: **verde** es lo que está bien, **amarillo** lo regular y **rojo** lo
 grave, siempre. Un rojo que por estética del tema saliera rosa, naranja o azul
 confundiría, así que estos tres colores quedan fuera de la paleta temática.
-Solo cambian de luminosidad entre modo oscuro y claro para mantener el
-contraste (relación de contraste mínima de 4.5 frente a la superficie, como el
-umbral de `shell/core/Theme.qml:71`). Cada píldora lleva
+Solo cambian de luminosidad para mantener el contraste (relación de
+contraste mínima de 4.5 frente a la superficie, como el umbral de
+`shell/core/Theme.qml:71`): cada token tiene dos tintas literales, una oscura
+y otra clara, y `Theme.qml` elige la que mejor contrasta con la superficie
+realmente pintada (`Theme.surface`), no según el modo oscuro o claro, porque un
+tema, la paleta o la paleta del usuario pueden pintar una superficie clara en
+modo oscuro o al revés. Cada píldora lleva
 además icono y texto (`Enforcing`, `Permissive`, `Disabled`), para no depender
 solo del color. Se definen como tres tokens propios en `Theme.qml`,
 `Theme.statusGood`, `Theme.statusWarn` y `Theme.statusBad`, con un par de
-valores (oscuro y claro) constante que los archivos `themes/*.json` no pueden
-sobrescribir. El resto de la interfaz (superficies, bordes, texto, acento,
+tintas constante que no lee temas ni paletas (la superficie solo decide cuál de
+las dos se usa) y que los archivos `themes/*.json` no pueden sobrescribir.
+Dos tintas no cubren cualquier superficie: el contraste de 4.5 está garantizado
+en los temas incluidos y en superficies claramente oscuras o claras, pero no en
+un gris medio. El resto de la interfaz (superficies, bordes, texto, acento,
 foco) sigue el tema como se describe arriba. Esta es la única excepción a «sin
 colores fijos» y se limita a esos tres tokens, en una PR previa y pequeña
 (PR 0 de 5.2).
