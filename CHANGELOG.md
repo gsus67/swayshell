@@ -11,7 +11,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 - **Agente de autenticación: canal persistente en vez de un proceso por segundo (auditoría A2, #165).**
   El shell ya no lanza `quickshell ipc` cada segundo para mantener vivo al agente de polkit. Ahora
-  mantiene un socket Unix privado (`$XDG_RUNTIME_DIR/swayshell-polkit.sock`, modo 0600, sin red):
+  mantiene un socket Unix privado (`$XDG_RUNTIME_DIR/swayshell-polkit.sock`, modo 0700, solo el propietario, sin red):
   envía el estado (bloqueo y monitor) al conectar, cuando cambia y cada segundo como latido, por el
   mismo socket y sin crear procesos; así el agente se recupera solo en el siguiente latido si se
   bloqueó por un parón del shell. El agente conserva el bloqueo preventivo (3 s sin líneas válidas)
