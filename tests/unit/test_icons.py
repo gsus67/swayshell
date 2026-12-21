@@ -42,6 +42,27 @@ class IconTests(unittest.TestCase):
                 ids = re.findall(r'"((?:audio|wifi|battery|network)-[\w-]+)"', text)
                 self.assertFalse(set(ids) - unicode.keys())
 
+    def test_security_card_icons_exist_with_their_own_text_glyphs(self):
+        unicode = table("unicode")
+        nerd = table("nerd")
+        for key in ("shield", "port", "copy"):
+            with self.subTest(icon=key):
+                self.assertIn(key, unicode)
+                self.assertIn(key, nerd)
+                self.assertTrue(json.loads('"' + unicode[key] + '"').endswith("\ufe0e"))
+                # No other icon of either table shares the glyph.
+                for icons in (unicode, nerd):
+                    owners = [name for name, raw in icons.items()
+                              if json.loads('"' + raw + '"').removesuffix("\ufe0e")
+                              == json.loads('"' + icons[key] + '"').removesuffix("\ufe0e")]
+                    self.assertEqual(owners, [key])
+        # Nerd Fonts v3: Material Design shield (plane 15) and Font Awesome port and copy.
+        self.assertEqual(json.loads('"' + nerd["shield"] + '"'), "\U000F0498")
+        self.assertEqual(json.loads('"' + nerd["port"] + '"'), "\uF0E8")
+        self.assertEqual(json.loads('"' + nerd["copy"] + '"'), "\uF0C5")
+        card = (ROOT / "shell/core/CommandConfirmationCard.qml").read_text(encoding="utf-8")
+        self.assertIn('Icons.glyph("copy")', card)
+
     def test_icon_font_flows_from_config_through_theme_into_icons(self):
         shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
         theme = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
@@ -228,6 +249,7 @@ class IconTests(unittest.TestCase):
         nerd = table("nerd")
         for key in ("download", "trash", "package", "web", "flatpak", "chat", "aur", "shell-update",
                     "tools", "appearance", "timezone", "energy", "palette", "windows-vm",
+                    "shield", "port", "copy",
                     *sorted(name for name in nerd if name.startswith("tool-"))):
             codepoint = ord(json.loads('"' + nerd[key] + '"'))
             with self.subTest(icon=key, codepoint=hex(codepoint)):

@@ -152,6 +152,63 @@ Las pruebas simulan las cuatro operaciones, éxito, aplicación parcial,
 denegación, fallos ambiguos, configuración solo permanente, validación y lectura
 posterior, sin modificar el cortafuegos del equipo.
 
+## Vista previa exacta antes de confirmar
+
+Toda confirmación de un cambio privilegiado (reglas, política, zona, «Guardar
+permanente» y «Activar cortafuegos») usa la tarjeta `CommandConfirmationCard`
+(`shell/core`), construida sobre `SecurityCard` (solo tokens de `Theme`). Antes
+de poder pulsar «Confirmar» la tarjeta muestra lo que se va a ejecutar, sin
+cambiar nada de lo que se ejecuta:
+
+- **Comando de terminal** (`pkexec …`): el argv exacto, entrecomillado para
+  `sh`, en un cuadro seleccionable. Aparece el botón «Copiar» y solo copia ese
+  texto. En «Detalles técnicos» se ve el envoltorio real de `systemd-run`; los
+  valores de las variables de sesión (`--setenv=DISPLAY=…`) se ocultan con «…»
+  a propósito, para no mostrar datos de la sesión. La tarjeta lo dice (texto
+  `security.details_masked`, es/en) cuando se han ocultado valores; al ejecutar
+  se usan los valores reales y el paso informa de ello con `detailsMasked`.
+- **Llamada D-Bus**: bus, destino, objeto, interfaz y método, parámetros y firma
+  reales, con la indicación de que Polkit pedirá autorización. No hay cuadro de
+  comando ni «Copiar», porque no existe ningún comando que copiar; «Detalles
+  técnicos» muestra solo como información la orden `gdbus` equivalente que se
+  usa si Gio no está disponible; usa el mismo `gdbus` que elige el cliente
+  (`firewalld_dbus.gdbus_executable()`, el primero existente y ejecutable de
+  `GDBUS_PATHS`) y, si no hay ninguno, la tarjeta lo indica sin inventar una ruta
+  (`fallbackAvailable: false`). «Activar cortafuegos» en firewalld es
+  `org.freedesktop.systemd1.Manager.StartUnit('firewalld.service', 'replace')`
+  y se presenta así, sin comando.
+- Una regla de firewalld «Permanente» muestra, en el orden en que se ejecutan, la
+  llamada D-Bus de runtime y después el comando `pkexec firewall-cmd --permanent …`;
+  «Copiar» solo copia el comando de terminal, no la llamada D-Bus, que se ejecuta
+  aparte; la tarjeta lo indica con una nota bajo la vista previa
+  (`security.copy_partial`, es/en).
+
+La vista previa la construye Python a partir de los mismos datos ya validados y
+de los mismos constructores que ejecutan la acción: `preview_command()` (argv),
+`preview_dbus()` y `firewalld_dbus.preview_call()` (llamada), reunidas en
+`preview_action()`. QML nunca compone un comando. Se expone en modo de solo
+lectura con `firewall_cli.py preview <backend> <zona predeterminada> <acción>
+[argumentos…]`; el backend y la zona los aporta el servicio con el estado que ya
+tiene, de modo que la vista previa no sondea nada, no ejecuta nada y no usa
+privilegios. Se solicita solo al abrir la confirmación (o al cambiar su
+alcance) y nunca al arrancar. Mientras carga, si falla o si no hay pasos, el
+botón «Confirmar» queda bloqueado (fallo cerrado) y no se ofrece «Copiar». Al
+confirmar, `FirewallView.confirmPending()` compara los argumentos de la acción
+que se va a ejecutar (`actionArgs`) con los previsualizados (`previewArgs`); si
+no coinciden no ejecuta nada y vuelve a pedir la vista previa, de modo que lo que
+se ejecuta es exactamente lo que se mostró.
+
+`MissingPackageCard` sustituye el aviso de paquete ausente: muestra el comando
+que la persona puede ejecutar por su cuenta y, si hay terminal, un botón para
+abrirla; no instala nada. Los iconos `shield`, `port` y `copy` de `Icons.qml`
+sirven a estas tarjetas.
+
+Las pruebas (`tests/unit/test_firewall_preview.py`, `test_security_cards.py` y la
+prueba QML de `FirewallView`) comparan carácter a carácter la vista previa con el
+argv y los argumentos D-Bus que recibe el ejecutor simulado, comprueban que la
+activación de firewalld muestra `StartUnit` sin cuadro de comando ni «Copiar» y
+que no hay colores fijos en los QML nuevos.
+
 ## Conexiones y registros
 
 Las pestañas Conexiones y Registros consultan datos reales como usuario normal.

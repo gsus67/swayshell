@@ -1268,6 +1268,16 @@ ShellRoot {
         id: switchSvc
         property var calls: []
         function run(args, privileged) { calls = calls.concat([args]); return true; }
+        // The real helper is not started: the preview answers at once with the
+        // arguments the service built, so the confirmation can complete.
+        property var previewRuns: []
+        function previewStart() {
+            previewRuns = previewRuns.concat([previewArgs]);
+            previewStarting = false;
+            previewLoading = false;
+            previewResult = {ok: true, steps: [{type: "argv", command: "pkexec " + previewArgs.join(" "),
+                details: "", copyable: true}]};
+        }
     }
     QtObject {
         id: mockSvc
@@ -1300,7 +1310,29 @@ ShellRoot {
         property bool messageIsError: false
         property string detail: ""
         property var calls: []
+        property var previews: []
+        property var previewSteps: []
+        property var previewArgs: []
+        property string previewBackend: ""
+        property string previewZone: ""
+        property bool previewLoading: false
+        property bool previewFailed: false
 
+        // The arguments the service would run for an action (here simply its kind).
+        function actionArgs(action) { return action ? [action.kind] : null; }
+        function requestPreview(action) {
+            previews.push(action.kind);
+            previewArgs = actionArgs(action);
+            previewBackend = backend;
+            previewZone = zone;
+            previewSteps = action.kind === "activate"
+                ? [{type: "dbus", bus: "system", destination: "org.freedesktop.systemd1",
+                    path: "/org/freedesktop/systemd1", interface: "org.freedesktop.systemd1.Manager",
+                    method: "StartUnit", signature: "(ss)", parameters: "('firewalld.service', 'replace')",
+                    interactive: true, fallbackCommand: "gdbus", copyable: false}]
+                : [{type: "argv", command: "pkexec /usr/bin/ufw " + action.kind, details: "wrapped", copyable: true}];
+        }
+        function clearPreview() { previewSteps = []; previewArgs = []; previewBackend = ""; previewZone = ""; }
         function validPortInput(value) { return svc.validPortInput(value); }
         function activate() { calls.push(["activate"]); active = true; }
         function setPolicy(direction, policy) {
@@ -1396,8 +1428,16 @@ ShellRoot {
             const policyArmed = confirmView.confirming && mockSvc.calls.length === callsBeforePolicy
                 && confirmText.text.includes(I18n.t("firewall.policy_incoming"))
                 && confirmText.text.includes(I18n.t("firewall.policy_allow"));
+            // The exact command is shown before confirming, with Copy for a terminal command.
+            const previewShown = root.findBy(confirmView, item => item.objectName === "commandPreviewText").text
+                    === "pkexec /usr/bin/ufw policy"
+                && root.findBy(confirmView, item => item.objectName === "commandCopy").visible
+                && root.findBy(confirmView, item => item.objectName === "firewallConfirmation").copyText
+                    === "pkexec /usr/bin/ufw policy"
+                && mockSvc.previews[mockSvc.previews.length - 1] === "policy";
             cancelBtn.clicked();
-            const policyCanceled = !confirmView.confirming && mockSvc.calls.length === callsBeforePolicy;
+            const previewCleared = mockSvc.previewSteps.length === 0;
+            const policyCanceled =!confirmView.confirming && mockSvc.calls.length === callsBeforePolicy;
             allowInBtn.clicked();
             confirmBtn.clicked();
             const policyConfirmed = !confirmView.confirming
@@ -1439,6 +1479,21 @@ ShellRoot {
             addService.clicked();
             const inactiveBlocksWrite = mockSvc.calls.length === callsBeforeInactive;
             activate.clicked();
+            // Activation asks first and shows the D-Bus StartUnit call: no command box, no Copy.
+            const activateAsksFirst = confirmView.confirming && mockSvc.calls.length === callsBeforeInactive
+                && confirmView.pendingConfirmation.kind === "activate"
+                && confirmText.text === I18n.t("firewall.confirm_activate");
+            const activateStartUnit = root.findBy(confirmView, item => item.objectName === "dbusMethod").text
+                    === "org.freedesktop.systemd1.Manager.StartUnit"
+                && root.findBy(confirmView, item => item.objectName === "dbusParameters").text
+                    === "('firewalld.service', 'replace')"
+                && !root.findBy(confirmView, item => item.objectName === "commandPreviewText").visible
+                && root.findBy(confirmView, item => item.objectName === "dbusPreview").visible
+                && !root.findBy(confirmView, item => item.objectName === "commandCopy").visible;
+            cancelBtn.clicked();
+            const activateCanceled = !confirmView.confirming && mockSvc.calls.length === callsBeforeInactive;
+            activate.clicked();
+            confirmBtn.clicked();
             const activateDispatches = JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1]) === '["activate"]'
                 && mockSvc.calls.length === callsBeforeInactive + 1;
             const activateHiddenWhenActive = mockSvc.active && !activate.visible;
@@ -1632,8 +1687,56 @@ ShellRoot {
             saveView.armConfirmation({kind: "remove", rule: {kind: "service", target: "https", zone: "public", removable: true}});
             const removeDefaultsRuntime = saveView.pendingConfirmation.permanent === false;
             permanentChoice.clicked();
+            // The preview is requested with the very arguments that then run.
+            const removePreviewArgs = JSON.stringify(switchSvc.previewArgs);
             saveView.confirmPending();
             const permanentRemoved = JSON.stringify(switchSvc.calls[beforePermanent + 1]) === '["remove-service","https","public","--permanent"]';
+            const previewArgsMatchRun = removePreviewArgs === JSON.stringify(switchSvc.calls[beforePermanent + 1]);
+            // Nothing runs while the exact preview is loading or failed.
+            saveView.armConfirmation({kind: "service", service: "https", label: "HTTPS"});
+            const beforeLoading = switchSvc.calls.length;
+            const loadedFirst = saveView.previewReady;
+            switchSvc.previewLoading = true;
+            saveView.confirmPending();
+            const loadingBlocked = !saveView.previewReady && saveView.confirming && switchSvc.calls.length === beforeLoading;
+            switchSvc.previewLoading = false;
+            switchSvc.previewFailed = true;
+            saveView.confirmPending();
+            const failedBlocked = !saveView.previewReady && saveView.confirming && switchSvc.calls.length === beforeLoading;
+            saveView.cancelConfirmation();
+            const previewBlocksConfirmUntilLoaded = loadedFirst && loadingBlocked && failedBlocked;
+            // What runs is exactly what was previewed: a preview of other arguments never
+            // confirms; nothing runs, the preview is requested again and only then it runs.
+            saveView.armConfirmation({kind: "service", service: "https", label: "HTTPS"});
+            const beforeStale = switchSvc.calls.length;
+            const runsBeforeStale = switchSvc.previewRuns.length;
+            const expectedArgs = JSON.stringify(switchSvc.actionArgs(saveView.pendingConfirmation));
+            switchSvc.previewArgs = ["add-service", "ssh", "public"];
+            saveView.confirmPending();
+            const staleBlocked = saveView.confirming && switchSvc.calls.length === beforeStale
+                && switchSvc.previewRuns.length === runsBeforeStale + 1
+                && JSON.stringify(switchSvc.previewArgs) === expectedArgs;
+            saveView.confirmPending();
+            const previewedIsWhatRuns = !saveView.confirming && switchSvc.calls.length === beforeStale + 1
+                && JSON.stringify(switchSvc.calls[beforeStale]) === expectedArgs;
+            // A preview built for another backend or zone never confirms either, even with equal arguments.
+            saveView.armConfirmation({kind: "service", service: "https", label: "HTTPS"});
+            const beforeOther = switchSvc.calls.length;
+            const runsBeforeOther = switchSvc.previewRuns.length;
+            switchSvc.previewZone = "work";
+            saveView.confirmPending();
+            const zoneBlocked = saveView.confirming && switchSvc.calls.length === beforeOther
+                && switchSvc.previewRuns.length === runsBeforeOther + 1
+                && switchSvc.previewZone === switchSvc.zone;
+            switchSvc.previewBackend = "ufw";
+            saveView.confirmPending();
+            const backendBlocked = saveView.confirming && switchSvc.calls.length === beforeOther
+                && switchSvc.previewRuns.length === runsBeforeOther + 2
+                && switchSvc.previewBackend === switchSvc.backend;
+            saveView.confirmPending();
+            const otherPreviewedRuns = !saveView.confirming && switchSvc.calls.length === beforeOther + 1;
+            const previewMatchGuard = staleBlocked && previewedIsWhatRuns && zoneBlocked
+                && backendBlocked && otherPreviewedRuns;
             switchSvc.applyResponse({ok: true, rules: [{kind: "service", target: "https", zone: "public", runtime: true, permanent: false, removable: true}],
                 permanentRules: [{kind: "service", target: "http", zone: "public", runtime: false, permanent: true}], permanentLoaded: true});
             saveView.advancedOpen = true;
@@ -1694,8 +1797,16 @@ ShellRoot {
                 serviceAdded,
                 inactiveOffersActivation,
                 inactiveBlocksWrite,
+                activateAsksFirst,
+                activateStartUnit,
+                activateCanceled,
                 activateDispatches,
                 activateHiddenWhenActive,
+                previewShown,
+                previewCleared,
+                previewBlocksConfirmUntilLoaded,
+                previewArgsMatchRun,
+                previewMatchGuard,
                 authRetryOffersOriginalRequest,
                 successfulPortClearsField
             ];
