@@ -928,8 +928,8 @@ las dos se usa) y que los archivos `themes/*.json` no pueden sobrescribir.
 Dos tintas no cubren cualquier superficie: el contraste de 4.5 está garantizado
 solo en los temas incluidos (en modo oscuro y claro); en una superficie
 personalizada puede no cumplirse (los grises entre aproximadamente `#343434` y
-`#d8d8d8` y las superficies de color no quedan garantizados). El resto de la interfaz (superficies, bordes, texto, acento,
-foco) sigue el tema como se describe arriba. Esta es la única excepción a «sin
+`#d8d8d8` y las superficies de color no quedan garantizados). El resto de la
+interfaz (superficies, bordes, texto, acento, foco) sigue el tema como se describe arriba. Esta es la única excepción a «sin
 colores fijos» y se limita a esos tres tokens, en una PR previa y pequeña
 (PR 0 de 5.2).
 
