@@ -9,6 +9,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **VPN: icono propio de WireGuard en el módulo VPN (#170).** El panel VPN y el indicador de la
+  barra muestran un icono propio del proyecto para los túneles WireGuard, que no es el logotipo de
+  WireGuard: `shell/icons/vpn/wireguard.svg`, un escudo con una W dibujado para el proyecto, sin
+  descargas ni dependencias. Se obtiene mediante `Icons.wireguardSource`.
+  En la barra sustituye al candado solo mientras un túnel WireGuard está activo o
+  levantado sin respuesta (el color sigue indicando el estado) y el aviso añade
+  «· WireGuard»; sin túnel activo, o antes de la primera lectura, se mantiene el glifo.
+  Cada túnel del ayudante declara `kind: "wireguard"` y no se añade ningún sondeo al arrancar.
+  `BarModule` admite `iconSource` e `iconTone`.
+
 - **Guía de contribución: depuración de QML (#169).** `CONTRIBUTING.md` explica que
   Quickshell 0.2.1 oculta `console.log` y que se depura con
   `QT_LOGGING_RULES=qml.debug=true`; una prueba comprueba la nota.

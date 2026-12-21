@@ -123,6 +123,8 @@ Item {
         ListRow {
             width: parent.width
             label: I18n.t("module.vpn.name") + " · WireGuard"
+            iconSource: Icons.wireguardSource
+            iconTone: Icons.wireguardTone
         }
 
         ListView {

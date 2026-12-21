@@ -14,6 +14,10 @@ Singleton {
         : families.includes("Noto Sans Symbols 2") ? "Noto Sans Symbols 2"
         : families.includes("Symbola") ? "Symbola" : "sans-serif"
 
+    // Own monochrome icon for WireGuard tunnels (shell/icons/vpn); tinted with the ink of the control.
+    readonly property url wireguardSource: Qt.resolvedUrl("../icons/vpn/wireguard.svg")
+    readonly property string wireguardTone: "dark"
+
     readonly property var unicode: ({
         "about": "i", "keyboard": "K", "warning": "⚠\uFE0E",
         "audio-unavailable": "V?", "audio-muted": "V0", "audio-low": "V1", "audio-medium": "V2", "audio-high": "V3",
