@@ -54,6 +54,8 @@ Item {
     // later), so the pending check is dropped only when the last open panel reports it closed.
     function panelOpened(): void {
         openPanels++;
+        // Nothing is looked for before this: the Night Light tools are checked as the panel opens.
+        nightlight?.check();
         gammaPending = true;
         checkGamma();
     }
@@ -108,7 +110,10 @@ Item {
     Loader {
         id: bluetoothLoader
         active: controls.running && !controls.hostServices?.bluetooth
-        sourceComponent: BluetoothService { settings: ({}) }
+        sourceComponent: BluetoothService {
+            settings: ({})
+            watching: controls.openPanels > 0
+        }
     }
 
     Loader {
@@ -145,6 +150,6 @@ Item {
     Loader {
         id: brightnessLoader
         active: controls.running
-        sourceComponent: Backlight {}
+        sourceComponent: Backlight { watching: controls.openPanels > 0 }
     }
 }

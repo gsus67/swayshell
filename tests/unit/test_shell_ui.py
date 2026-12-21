@@ -48,6 +48,87 @@ class ShellSourceTests(unittest.TestCase):
             if "onCheckedChanged" in source:
                 self.assertRegex(source, r"\bcheck\(\)", str(path.relative_to(ROOT)))
 
+    def test_services_look_for_nothing_and_start_nothing_at_startup(self):
+        # Regla 2: ni `test -x`, ni bluetoothctl, ni brightnessctl, ni sondeo periódico al arrancar.
+        def source_of(path):
+            return strip_qml_comments((ROOT / path).read_text(encoding="utf-8"))
+
+        def blocks(source, kind):
+            found = []
+            for match in re.finditer(r"\b" + kind + r"\s*\{", source):
+                depth, end = 1, match.end()
+                while depth and end < len(source):
+                    depth += {"{": 1, "}": -1}.get(source[end], 0)
+                    end += 1
+                found.append(source[match.start():end])
+            return found
+
+        files = {
+            "nightlight": source_of("shell/core/NightlightService.qml"),
+            "sysfs": source_of("shell/core/SysfsService.qml"),
+            "backlight": source_of("shell/modules/quicksettings/Backlight.qml"),
+            "bluetooth": source_of("shell/core/BluetoothService.qml"),
+            "workspace": source_of("shell/core/WorkspaceService.qml"),
+            "taskbar": source_of("shell/core/TaskbarService.qml"),
+        }
+        controls = source_of("shell/modules/quicksettings/QuickSettings.qml")
+        for name, source in files.items():
+            with self.subTest(file=name):
+                # Ningún Process arranca por sí solo y ningún Timer de sondeo dispara al crearse.
+                for process in blocks(source, "Process"):
+                    self.assertNotRegex(process, r"\brunning\s*:\s*true")
+                for timer in blocks(source, "Timer"):
+                    if name != "sysfs":  # su Timer solo recarga archivos de /sys ya listados
+                        self.assertNotRegex(timer, r"\brunning\s*:\s*true")
+                    if re.search(r"\btriggeredOnStart\s*:\s*true", timer):
+                        self.assertNotRegex(timer, r"\brunning\s*:\s*true")
+                if name != "nightlight":  # solo ella espera sus dos sondeos, que pide toggle()
+                    self.assertNotIn("onCheckedChanged", source)
+
+        # Luz nocturna: disponible hasta que un sondeo no halla ninguna herramienta; check() solo la
+        # llama toggle() justo antes de arrancar (el panel y los controles la piden al abrirse).
+        nightlight = files["nightlight"]
+        self.assertNotIn("Component.onCompleted", nightlight)
+        self.assertNotRegex(nightlight, r"onModuleEnabledChanged:[^\n]*\bcheck\(\)")
+        self.assertRegex(nightlight, r"readonly property bool available:\s*!\(wlsunset\.missing && gammastep\.missing\)")
+        # Llamadas sueltas a check() (sin punto delante ni `: void` detrás): solo la de toggle().
+        self.assertEqual(re.findall(r"(?<![.\w])check\(\)(?!\s*:)", nightlight), ["check()"])
+        self.assertRegex(nightlight, r"startPending = true;\s*check\(\)")
+        self.assertNotRegex(nightlight, r"onCheckedChanged:[^\n]*\bcheck\(\)")
+        self.assertIn("check()", source_of("shell/modules/nightlight/Panel.qml"))
+        self.assertRegex(controls, r"function panelOpened\(\)[^}]*nightlight\?\.check\(\)")
+
+        # Sysfs: ningún check() automático; el primer run() sondea.
+        sysfs = files["sysfs"]
+        self.assertNotRegex(sysfs, r"\bcheck\(\)")
+        self.assertNotIn("onAvailableChanged", sysfs)
+        self.assertNotIn("Component.onCompleted", sysfs)
+        self.assertRegex(sysfs, r"writable:[^\n]*writerLoader\.item\s*!==\s*null\s*&&\s*!writerLoader\.item\.missing")
+
+        # Brillo: nada hasta que se abre el panel de controles.
+        backlight = files["backlight"]
+        self.assertNotRegex(backlight, r"\bcheck\(\)")
+        self.assertNotIn("Component.onCompleted", backlight)
+        self.assertRegex(backlight, r"property bool watching:\s*false")
+        self.assertRegex(backlight, r"running:\s*backlight\.watching\b")
+        self.assertRegex(backlight, r"onWatchingChanged:\s*if \(watching\) refresh\(\)")
+        self.assertRegex(controls, r"Backlight\s*\{\s*watching:\s*controls\.openPanels\s*>\s*0\s*\}")
+
+        # Bluetooth: el sondeo de los controles solo corre con el panel abierto.
+        bluetooth = files["bluetooth"]
+        self.assertNotRegex(bluetooth, r"\bcheck\(\)")
+        self.assertRegex(bluetooth, r"running:\s*service\.watching;[^\n]*triggeredOnStart:\s*true")
+        self.assertRegex(controls, r"BluetoothService\s*\{[\s\S]{0,80}?watching:\s*controls\.openPanels\s*>\s*0")
+
+        # Áreas de trabajo y barra de tareas: swaymsg declarado, sin `test -x` previo.
+        for name in ("workspace", "taskbar"):
+            self.assertNotRegex(files[name], r"\bcheck\(\)")
+            reader = [b for b in blocks(files[name], "LocalRunner") if "/usr/bin/swaymsg" in b]
+            self.assertEqual(len(reader), 1, name)
+            self.assertRegex(reader[0], r"\bdeclared\s*:\s*true")
+        runner = source_of("shell/core/LocalRunner.qml")
+        self.assertRegex(runner, r"if \(checked \|\| declared\) \{ launch\(args\); return true; \}")
+
     def test_script_process_reports_signal_deaths_and_stops_with_its_owner(self):
         source = strip_qml_comments((ROOT / "shell/core/ScriptProcess.qml").read_text(encoding="utf-8"))
         # Listas completas: ningún otro manejador puede emitir el código sin mirar el estado.

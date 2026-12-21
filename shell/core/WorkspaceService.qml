@@ -66,7 +66,8 @@ Scope {
 
         executable: "/usr/bin/swaymsg"
         outputLimit: 4194304
-        // The first tree is read through run(), which looks for swaymsg just before it starts.
+        // swaymsg ships with Sway: it is declared, so the first tree is read without any probe.
+        declared: true
         Component.onCompleted: refresh.start()
         onFinished: (code, data) => {
             if (code !== 0)

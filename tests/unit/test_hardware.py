@@ -146,6 +146,7 @@ ShellRoot {
 Item {
     required property string executable
     property bool exists: true
+    readonly property bool missing: false
     signal finished(int code, string data)
     function check() {}
     function run(args) { console.log("ARGS " + args.join(" ")); finished(1, ""); return true; }

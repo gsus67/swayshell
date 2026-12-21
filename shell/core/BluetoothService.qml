@@ -5,6 +5,9 @@ import "HardwareModel.js" as Model
 Item {
     id: service
     required property var settings
+    // The status is read only while this is true: the loose module reads it from the start (the user
+    // enabled it), the controls panel only while a panel is open.
+    property bool watching: true
     property var snapshot: null
     readonly property bool available: runner.exists && snapshot !== null
     readonly property bool powered: available && snapshot.powered
@@ -89,7 +92,7 @@ Item {
     }
     Timer {
         interval: Math.max(5, Model.interval(service.settings.interval)) * 1000
-        running: true; repeat: true; triggeredOnStart: true
+        running: service.watching; repeat: true; triggeredOnStart: true
         onTriggered: service.refresh()
     }
 }

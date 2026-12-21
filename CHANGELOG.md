@@ -13,11 +13,22 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   panel (auditoría M2b, #179).** `LocalRunner` ya no lanza `test -x` al crearse: la
   comprobación solo corre cuando alguien llama a `check()` o justo antes del primer `run()`
   (que espera al resultado y termina con `finished(-1)` si falta el ejecutable). Cada
-  consumidor la pide al mostrarse: energía y menú de inicio al abrirse (junto con
-  `CanHibernate`, que ya no se lee al instanciar `PowerService`), Bluetooth, brillo, perfiles
-  de energía, sondeo de gamma, información del sistema y atajos al abrir su vista, y la luz
-  nocturna al mostrarse su módulo. Las lecturas de Sway (áreas de trabajo y barra de tareas)
-  comprueban `swaymsg` con su primer `run()`. Pruebas en `tests/unit/test_shell_ui.py`.
+  consumidor la pide al abrir su panel o vista: energía y menú de inicio (junto con
+  `CanHibernate`, que ya no se lee al instanciar `PowerService`), perfiles de energía, sondeo
+  de gamma, información del sistema y atajos. La luz nocturna cuenta como disponible hasta que
+  un sondeo no halla `wlsunset` ni `gammastep`: su panel y el de controles la comprueban al
+  abrirse, y `toggle()` la comprueba antes de arrancar (sin ninguna llamada a `check()` al
+  crear el servicio ni al activar el módulo). `SysfsService` no comprueba `brightnessctl` al
+  haber una luz de fondo: `writable` es «no falta» y el primer `run()` lo sondea. En el panel
+  de controles, el brillo (`Backlight`: `brightnessctl info` y su lectura cada 10 s) y el
+  Bluetooth de los controles (`bluetoothctl show` con su sondeo periódico) solo se leen
+  mientras hay un panel abierto (`watching`), y cada apertura lee una vez. Sigue leyéndose
+  desde el arranque el módulo Bluetooth suelto cuando el usuario lo habilita en la
+  configuración, porque su estado es lo que muestra la barra. Las lecturas de Sway (áreas de
+  trabajo y barra de tareas) usan un `LocalRunner` con `declared: true` para `swaymsg`, que
+  forma parte de Sway: arrancan sin `test -x` previo. Pruebas en `tests/unit/test_shell_ui.py`,
+  que fallan si queda un `check()`, un `Process` con `running: true` o un `Timer` de sondeo con
+  `triggeredOnStart` activo al arrancar en esos servicios.
 
 - **Agente de autenticación: canal persistente en vez de un proceso por segundo (auditoría A2, #165).**
   El shell ya no lanza `quickshell ipc` cada segundo para mantener vivo al agente de polkit. Ahora

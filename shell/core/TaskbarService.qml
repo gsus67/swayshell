@@ -78,7 +78,8 @@ Scope {
         id: reader
         executable: "/usr/bin/swaymsg"
         outputLimit: Model.TREE_OUTPUT_LIMIT
-        // The first tree is read through run(), which looks for swaymsg just before it starts.
+        // swaymsg ships with Sway: it is declared, so the first tree is read without any probe.
+        declared: true
         Component.onCompleted: refresh.restart()
         onFinished: (code, data) => {
             if (code !== 0) return;

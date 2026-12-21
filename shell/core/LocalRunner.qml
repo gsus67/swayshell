@@ -4,9 +4,12 @@ import Quickshell.Io
 // Single bounded child, with a one-time existence probe. Callers supply allowlisted arguments.
 // Nothing runs at creation: the probe starts when a caller asks with check(), or just before the
 // first run() when no check has been made. `missing` is true only once the probe found no executable.
+// A `declared` runner is for a tool that the system always has (swaymsg ships with Sway): it never
+// probes, and run() starts it at once.
 Item {
     id: runner
     required property string executable
+    property bool declared: false
     property bool checked: false
     property bool exists: false
     readonly property bool missing: checked && !exists
@@ -25,7 +28,7 @@ Item {
     function run(args): bool {
         if (missing || busy || child.running) return false;
         output = ""; remaining = outputLimit; failed = false; busy = true;
-        if (checked) { launch(args); return true; }
+        if (checked || declared) { launch(args); return true; }
         // The first run waits for the existence probe; a missing executable ends it with finished(-1).
         pendingArgs = args; deadline.restart(); check();
         return true;
