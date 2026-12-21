@@ -802,14 +802,19 @@ compartido (`CommandConfirmationCard.qml`), anclado en la parte superior del
      `wrap_privileged_argv` (`lib/swayshell/firewall.py:409-438`) no ensucia la
      caja: se muestra completo en «Ver detalles técnicos», con los valores de las
      variables `--setenv=` de la sesión sustituidos por `…`. Lleva botón
-     **Copiar** (copia la caja, es decir, `pkexec …`).
+     **Copiar** (copia la caja, es decir, `pkexec …`). Si la confirmación
+     incluye además una llamada D-Bus (regla permanente de `firewalld`), **Copiar**
+     copia todos los pasos en orden de ejecución: el comando `gdbus` real de cada
+     llamada D-Bus y después el comando `pkexec`; solo si un paso no tiene comando
+     (sin `gdbus`) avisa de que la copia no lo incluye.
    - **Llamada D-Bus** (todas las acciones de `firewalld` sobre el estado en
      ejecución y su activación): la caja muestra el bus (`system`), destino, ruta
      de objeto, `interfaz.método` y los parámetros con su firma, tal como los
      envía `FirewalldClient._call` (`lib/swayshell/firewalld_dbus.py:160-237`),
      generados por `preview_call(method, args)` desde la misma tabla `METHODS` y
-     los mismos argumentos ya validados. No lleva **Copiar** (no hay comando que
-     pegar en un terminal) y nunca se inventa un `firewall-cmd` equivalente. Se
+     los mismos argumentos ya validados. Sola no lleva **Copiar** (la llamada no es un
+     comando de terminal; solo se copia su equivalente `gdbus` junto a un paso
+     `pkexec`, como se dijo arriba) y nunca se inventa un `firewall-cmd` equivalente. Se
      indica que la llamada pide autorización interactiva de Polkit
      (`ALLOW_INTERACTIVE_AUTHORIZATION`), sin `pkexec`. Si `Gio` no está
      disponible, el cliente usa `/usr/bin/gdbus call --system --interactive …`

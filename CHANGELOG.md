@@ -9,6 +9,29 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Cortafuegos: tarjetas de Seguridad y vista previa exacta (PR 1b, refs #150).**
+  Nuevas `SecurityCard`, `CommandConfirmationCard` y `MissingPackageCard`
+  (`shell/core`, solo tokens de `Theme`, sin privilegios). Antes de confirmar un
+  cambio privilegiado la interfaz muestra lo que se ejecutará: el argv `pkexec`
+  exacto con «Copiar», o la llamada D-Bus real (destino, método, parámetros y
+  firma) sin comando ni «Copiar»; la activación de firewalld es un `StartUnit`
+  de systemd. La vista previa la construye Python con los mismos constructores
+  que la ejecución (`preview_command`, `preview_dbus`, `preview_call`,
+  `preview_action`) y se expone en solo lectura con `firewall_cli.py preview`;
+  no se solicita al arrancar y, mientras no esté cargada, «Confirmar» queda
+  bloqueado. Iconos nuevos `shield`, `port` y `copy`; cadenas es/en en paridad;
+  pruebas de coincidencia carácter a carácter y de la tarjeta; sin colores
+  fijos en los QML nuevos. No cambia lo que se ejecuta. Tras la revisión:
+  «Confirmar» solo ejecuta si los argumentos de la acción coinciden con los
+  previsualizados (si no, no ejecuta y repite la vista previa); la vista previa
+  del respaldo `gdbus` usa el mismo ejecutable que el cliente
+  (`gdbus_executable()`) y, sin `gdbus`, lo indica sin inventar ruta; la tarjeta
+  explica que los valores de `--setenv` se ocultan con «…» a propósito; y
+  «Copiar» copia todos los pasos en orden de ejecución (cada llamada D-Bus como
+  su comando `gdbus` real, y después el comando `pkexec`) y solo avisa de que no
+  copia todo cuando un paso no tiene comando (sin `gdbus`); una llamada D-Bus
+  sola, como la activación de firewalld, sigue sin «Copiar». Además «Confirmar»
+  también exige que el motor y la zona de la vista previa sean los actuales.
 - **Cortafuegos: retirada del apagado (#184).** Se elimina del código toda
   acción de desactivar o detener el cortafuegos, en firewalld y en UFW:
   `argv_set_enabled` ya no construye `ufw disable` (llamarla con `False` lanza

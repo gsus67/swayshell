@@ -10,12 +10,14 @@ import ipaddress
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import time
 import unicodedata
 import xml.etree.ElementTree as ET
 
+from . import firewalld_dbus as _dbus
 from .firewalld_dbus import FirewalldClient, FirewalldDBusError
 
 FIREWALL_CMD_PATHS = (
@@ -372,6 +374,18 @@ def argv_remove_ufw_rule(action, direction, target, *, binaries):
     if valid_direction == "out":
         return [pkexec, ufw, "--force", "delete", valid_action, "out", valid_target]
     return [pkexec, ufw, "--force", "delete", valid_action, valid_target]
+
+
+def argv_firewalld_permanent(action, zone, target, *, binaries):
+    """The pkexec step that persists one firewalld port or service change."""
+    if action not in {"add-port", "remove-port", "add-service", "remove-service"}:
+        raise FirewallError("firewall.action_invalid")
+    zone = validate_zone(zone)
+    target = (validate_firewalld_port_spec(target) if action.endswith("port")
+              else validate_firewalld_service(target))
+    return [_require_binary(binaries, "pkexec", "firewall.pkexec_missing"),
+            _require_binary(binaries, "firewall_cmd"), "--permanent", "--zone=" + zone,
+            "--" + action + "=" + target]
 
 
 def argv_firewalld_runtime_to_permanent(*, binaries):
@@ -1311,6 +1325,19 @@ def read_status(
     return payload
 
 
+def _firewalld_runtime_target(action, args):
+    """Validate the arguments of a firewalld rule action; return (target, zone)."""
+    if action == "add-port" and 2 <= len(args) <= 3:
+        return format_port_spec("firewalld", args[0], args[1]), (args[2] if len(args) == 3 else "")
+    if action == "remove-port" and 1 <= len(args) <= 2:
+        return validate_firewalld_port_spec(args[0]), (args[1] if len(args) == 2 else "")
+    if action in {"add-service", "remove-service"} and 1 <= len(args) <= 2:
+        target = (validate_common_service(args[0])["firewalld"] if action == "add-service"
+                  else validate_firewalld_service(args[0]))
+        return target, (args[1] if len(args) == 2 else "")
+    raise FirewallError("firewall.action_invalid")
+
+
 def _perform_firewalld_runtime(action, args, client, read, permanent_write=None):
     """Write runtime and optional persistence, then return an independent snapshot."""
     zone = ""
@@ -1318,18 +1345,7 @@ def _perform_firewalld_runtime(action, args, client, read, permanent_write=None)
     detail = ""
     try:
         # Validate all user input before even resolving the default zone.
-        if action == "add-port" and 2 <= len(args) <= 3:
-            target = format_port_spec("firewalld", args[0], args[1])
-            zone = args[2] if len(args) == 3 else ""
-        elif action == "remove-port" and 1 <= len(args) <= 2:
-            target = validate_firewalld_port_spec(args[0])
-            zone = args[1] if len(args) == 2 else ""
-        elif action in {"add-service", "remove-service"} and 1 <= len(args) <= 2:
-            target = (validate_common_service(args[0])["firewalld"] if action == "add-service"
-                      else validate_firewalld_service(args[0]))
-            zone = args[1] if len(args) == 2 else ""
-        else:
-            raise FirewallError("firewall.action_invalid")
+        target, zone = _firewalld_runtime_target(action, args)
         if zone != "":
             validate_zone(zone)
         else:
@@ -1407,6 +1423,134 @@ def _perform_firewalld_runtime(action, args, client, read, permanent_write=None)
     return state
 
 
+FIREWALLD_RULE_ACTIONS = ("add-port", "remove-port", "add-service", "remove-service")
+
+
+def _split_scope(args):
+    """Split the trailing --permanent/--runtime flag; return (arguments, permanent)."""
+    args = list(args)
+    permanent = bool(args and args[-1] == "--permanent")
+    if args and args[-1] in {"--permanent", "--runtime"}:
+        args.pop()
+    return args, permanent
+
+
+def _preview_zone(zone, default_zone):
+    # An action without a zone resolves the default zone before writing; show it resolved.
+    return validate_zone(zone if zone != "" else default_zone)
+
+
+def preview_command(action, args, *, backend, binaries=None, default_zone=""):
+    """Return exactly the privileged argv (``pkexec`` first) the action would run.
+
+    Read-only: nothing is executed and no privilege is used. It reuses the argv
+    constructors that perform_action uses. Actions that only use D-Bus, and
+    firewalld rule changes limited to the running state, run no argv and give [].
+    The backend is passed in; the caller already detected it and nothing is probed.
+    """
+    bins = detect_binaries() if binaries is None else binaries
+    args = list(args)
+    if backend == "firewalld" and action in {"set-zone", "set-enabled"}:
+        return []
+    if backend == "firewalld" and action in FIREWALLD_RULE_ACTIONS:
+        args, permanent = _split_scope(args)
+        target, zone = _firewalld_runtime_target(action, args)
+        if not permanent:
+            return []
+        return argv_firewalld_permanent(action, _preview_zone(zone, default_zone), target, binaries=bins)
+    return _privileged_command(action, args, backend, bins)[0]
+
+
+def preview_dbus(action, args, *, backend, default_zone=""):
+    """Return the D-Bus call (see firewalld_dbus.preview_call) of a firewalld action, or None."""
+    args = list(args)
+    if backend != "firewalld":
+        return None
+    if action == "set-zone" and len(args) == 1:
+        return _dbus.preview_call("setDefaultZone", validate_zone(args[0]))
+    if action == "set-enabled" and args == ["on"]:
+        return _dbus.preview_call("StartUnit", "firewalld.service", "replace")
+    if action not in FIREWALLD_RULE_ACTIONS:
+        return None
+    args, _permanent = _split_scope(args)
+    target, zone = _firewalld_runtime_target(action, args)
+    zone = _preview_zone(zone, default_zone)
+    adding = action.startswith("add-")
+    if action.endswith("port"):
+        port, protocol = target.rsplit("/", 1)
+        call = _dbus.FirewalldClient._port_args(zone, port, protocol)
+        return _dbus.preview_call("addPort", *call, 0) if adding else _dbus.preview_call("removePort", *call)
+    call = _dbus.FirewalldClient._service_args(zone, target)
+    return _dbus.preview_call("addService", *call, 0) if adding else _dbus.preview_call("removeService", *call)
+
+
+def _masked_wrapped(argv, binaries, env):
+    # Technical detail: the real systemd-run wrapper, session variable values shown as "…".
+    # Returns (argv, hidden): hidden tells the card that values were left out on purpose.
+    wrapped = wrap_privileged_argv(argv, binaries, env=env)
+    masked = []
+    hidden = False
+    for item in wrapped:
+        if item.startswith("--setenv=") and item not in {"--setenv=LC_ALL=C", "--setenv=LANG=C"}:
+            item = item.split("=", 2)[0] + "=" + item.split("=", 2)[1] + "=…"
+            hidden = True
+        masked.append(item)
+    return masked, hidden
+
+
+def preview_action(action, args, *, backend, binaries=None, default_zone="", env=None):
+    """Return the exact, ordered steps a confirmed action would run.
+
+    Each step is a D-Bus call (``type: "dbus"``, no copyable command) or a
+    privileged argv (``type: "argv"``, with its shell-quoted ``command``). Raises
+    FirewallError for anything perform_action would reject.
+    """
+    bins = detect_binaries() if binaries is None else binaries
+    steps = []
+    call = preview_dbus(action, args, backend=backend, default_zone=default_zone)
+    if call is not None:
+        steps.append(call)
+    argv = preview_command(action, args, backend=backend, binaries=bins, default_zone=default_zone)
+    if argv:
+        details, hidden = _masked_wrapped(argv, bins, env)
+        steps.append({
+            "type": "argv",
+            "argv": argv,
+            "command": shlex.join(argv),
+            "details": shlex.join(details),
+            "detailsMasked": hidden,
+            "copyable": True,
+        })
+    if not steps:
+        raise FirewallError("firewall.action_invalid")
+    return {"ok": True, "steps": steps}
+
+
+def _privileged_command(action, args, backend, bins):
+    """Return (argv, success message key) of the pkexec step for one action."""
+    if action == "set-enabled" and len(args) == 1 and args[0] == "on":
+        return argv_set_enabled(backend, True, binaries=bins), "firewall.enabled_saved"
+    if action == "set-policy" and len(args) == 2 and backend == "ufw":
+        return argv_set_policy(args[0], args[1], binaries=bins), "firewall.policy_saved"
+    if action == "add-port" and 2 <= len(args) <= 3:
+        zone = args[2] if len(args) == 3 else ""
+        return argv_add_port(backend, args[0], args[1], zone=zone, binaries=bins), "firewall.rule_added"
+    if action == "remove-port" and 1 <= len(args) <= 2:
+        zone = args[1] if len(args) == 2 else ""
+        return argv_remove_port(backend, args[0], zone=zone, binaries=bins), "firewall.rule_removed"
+    if action == "add-service" and 1 <= len(args) <= 2:
+        zone = args[1] if len(args) == 2 else ""
+        return argv_add_service(backend, args[0], zone=zone, binaries=bins), "firewall.rule_added"
+    if action == "remove-service" and 1 <= len(args) <= 2 and backend == "firewalld":
+        zone = args[1] if len(args) == 2 else ""
+        return argv_remove_service(args[0], zone=zone, binaries=bins), "firewall.rule_removed"
+    if action == "remove-rule" and len(args) == 3 and backend == "ufw":
+        return argv_remove_ufw_rule(args[0], args[1], args[2], binaries=bins), "firewall.rule_removed"
+    if action == "save-permanent" and len(args) == 0 and backend == "firewalld":
+        return argv_firewalld_runtime_to_permanent(binaries=bins), "firewall.permanent_saved"
+    raise FirewallError("firewall.action_invalid")
+
+
 def perform_action(
     action,
     args,
@@ -1477,56 +1621,18 @@ def perform_action(
                 no_new_privs=no_new_privs, dbus_client=client, firewalld_zone=zone,
             )
 
-        args = list(args)
-        permanent = bool(args and args[-1] == "--permanent")
-        if args and args[-1] in {"--permanent", "--runtime"}:
-            args.pop()
+        args, permanent = _split_scope(args)
 
         def write_permanent(zone, target):
             # Revalidate at the privileged boundary; never copy all runtime rules.
-            zone = validate_zone(zone)
-            kind = "port" if action.endswith("port") else "service"
-            target = (validate_firewalld_port_spec(target) if kind == "port"
-                      else validate_firewalld_service(target))
-            cmd = [_require_binary(bins, "pkexec", "firewall.pkexec_missing"),
-                   _require_binary(bins, "firewall_cmd"), "--permanent", "--zone=" + zone,
-                   "--" + action + "=" + target]
+            cmd = argv_firewalld_permanent(action, zone, target, binaries=bins)
             return runner(wrap_privileged_argv(cmd, bins, no_new_privs=no_new_privs), timeout=60)
 
         return _perform_firewalld_runtime(action, args, client, read,
                                          write_permanent if permanent else None)
 
     try:
-        if action == "set-enabled" and len(args) == 1 and args[0] == "on":
-            cmd = argv_set_enabled(backend, True, binaries=bins)
-            success_key = "firewall.enabled_saved"
-        elif action == "set-policy" and len(args) == 2 and backend == "ufw":
-            cmd = argv_set_policy(args[0], args[1], binaries=bins)
-            success_key = "firewall.policy_saved"
-        elif action == "add-port" and 2 <= len(args) <= 3:
-            zone = args[2] if len(args) == 3 else ""
-            cmd = argv_add_port(backend, args[0], args[1], zone=zone, binaries=bins)
-            success_key = "firewall.rule_added"
-        elif action == "remove-port" and 1 <= len(args) <= 2:
-            zone = args[1] if len(args) == 2 else ""
-            cmd = argv_remove_port(backend, args[0], zone=zone, binaries=bins)
-            success_key = "firewall.rule_removed"
-        elif action == "add-service" and 1 <= len(args) <= 2:
-            zone = args[1] if len(args) == 2 else ""
-            cmd = argv_add_service(backend, args[0], zone=zone, binaries=bins)
-            success_key = "firewall.rule_added"
-        elif action == "remove-service" and 1 <= len(args) <= 2 and backend == "firewalld":
-            zone = args[1] if len(args) == 2 else ""
-            cmd = argv_remove_service(args[0], zone=zone, binaries=bins)
-            success_key = "firewall.rule_removed"
-        elif action == "remove-rule" and len(args) == 3 and backend == "ufw":
-            cmd = argv_remove_ufw_rule(args[0], args[1], args[2], binaries=bins)
-            success_key = "firewall.rule_removed"
-        elif action == "save-permanent" and len(args) == 0 and backend == "firewalld":
-            cmd = argv_firewalld_runtime_to_permanent(binaries=bins)
-            success_key = "firewall.permanent_saved"
-        else:
-            raise FirewallError("firewall.action_invalid")
+        cmd, success_key = _privileged_command(action, args, backend, bins)
     except FirewallError as error:
         state = read_status(
             privileged=False,
