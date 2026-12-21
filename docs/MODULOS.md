@@ -1230,7 +1230,7 @@ Los únicos imports de swayshell permitidos para un módulo son `qs.core` y
 `qs.ui`. Usa `QtQuick` para sus componentes visuales. `BarModule` recibe
 `settings`, `screen` y `services`. Su widget estándar toma `icon`, `tooltip`
 (descripción accesible) y `visualState` (`active` o `warning`). Opcionalmente
-`iconSource` (imagen local que sustituye al glifo mientras carga) e `iconTone`
+`iconSource` (imagen local que sustituye al glifo cuando ya ha cargado; hasta entonces se ve el glifo) e `iconTone`
 (`dark` o `light`, para teñir una imagen monocroma con el color del indicador).
 También ofrece `barPosition` (`top`, `bottom`, `left` o `right`), útil para
 abrir menús alejándose de la barra, y `detailText`, una segunda línea que

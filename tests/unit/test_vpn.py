@@ -618,7 +618,7 @@ class VpnTests(unittest.TestCase):
         self.assertRegex(panel, r"(?m)^\s*fileMode: FileDialog\.OpenFile$")
         self.assertIn("panelItem?.fileDialogOpen === true", host)
 
-    def test_wireguard_mark_is_a_self_contained_packaged_svg_in_the_icon_system(self):
+    def test_wireguard_icon_is_a_self_contained_packaged_svg_in_the_icon_system(self):
         svg = ROOT / "shell/icons/vpn/wireguard.svg"
         self.assertTrue(svg.is_file())
         text = svg.read_text(encoding="utf-8")
@@ -2475,7 +2475,7 @@ ShellRoot {
         self.assertEqual(len({inactive_icon, pending_icon, active_icon}), 3)
         self.assertFalse(same_color)
 
-    def test_widget_shows_the_wireguard_mark_only_while_a_wireguard_tunnel_is_active(self):
+    def test_widget_shows_the_wireguard_icon_only_while_a_wireguard_tunnel_is_active(self):
         fixture = '''
 pragma ComponentBehavior: Bound
 import QtQuick
@@ -2553,7 +2553,7 @@ ShellRoot {
         )
         payload, _ = self.run_shell(fixture, helper)
         seen = json.loads(payload)
-        # Nothing is read at startup: the first state has no mark and no request was made for it.
+        # Nothing is read at startup: the first state has no icon and no request was made for it.
         self.assertEqual(seen["unknown"][0], "")
         self.assertEqual(seen["unknown"][1], "")
         self.assertEqual(seen["unknown"][4], 0)
@@ -2567,7 +2567,7 @@ ShellRoot {
                 self.assertTrue(tooltip.endswith(" · WireGuard"), tooltip)
                 self.assertTrue(loaded)
 
-    def test_widget_has_no_wireguard_mark_for_a_tunnel_that_is_not_declared_wireguard(self):
+    def test_widget_has_no_wireguard_icon_for_a_tunnel_that_is_not_declared_wireguard(self):
         fixture = '''
 pragma ComponentBehavior: Bound
 import QtQuick
