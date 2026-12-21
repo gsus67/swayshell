@@ -3,9 +3,12 @@ import QtQuick
 import qs.ui
 
 // SELinux summary: mode, policy and configured mode. Read only: it has no control
-// that changes SELinux and never offers to turn it off. Colours are Theme tokens.
+// that changes SELinux and never offers to turn it off; its one extra button only asks the
+// window to show the booleans page. Colours are Theme tokens.
 Item {
     id: view
+
+    signal booleansRequested()
 
     // SelinuxService (status, mode, policy, configMode, messageKey, loading).
     property var selinux: null
@@ -220,6 +223,14 @@ Item {
                     font.pixelSize: Theme.labelFontSize
                 }
             }
+        }
+
+        // Only moves to the booleans page; it changes nothing by itself.
+        IconButton {
+            objectName: "selinuxViewBooleans"
+            label: I18n.t("selinux.view_booleans")
+            color: Theme.surfaceGlass
+            onClicked: view.booleansRequested()
         }
     }
 }

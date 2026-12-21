@@ -22,8 +22,23 @@ NEW_KEYS = (
     "security.nav_selinux", "security.nav_selinux_summary", "security.nav_firewall",
     "security.nav_firewall_group", "ui.control_unavailable", "startmenu.selinux",
 )
+# The texts of the booleans page (SelinuxBooleansView.qml and the summary button that opens it).
+BOOLEAN_KEYS = (
+    "security.nav_selinux_booleans", "selinux.booleans_title", "selinux.booleans_summary",
+    "selinux.booleans_search", "selinux.booleans_loading", "selinux.booleans_empty",
+    "selinux.booleans_disabled", "selinux.booleans_showing", "selinux.booleans_more",
+    "selinux.booleans_filters", "selinux.cat_all", "selinux.cat_web", "selinux.cat_containers",
+    "selinux.cat_virt", "selinux.cat_ssh", "selinux.cat_files", "selinux.cat_network",
+    "selinux.cat_other", "selinux.bool_on", "selinux.bool_off", "selinux.scope_label",
+    "selinux.scope_session", "selinux.scope_permanent", "selinux.scope_session_note",
+    "selinux.scope_permanent_note", "selinux.polkit_note", "selinux.confirm_set", "selinux.revert",
+    "selinux.retry_terminal", "selinux.terminal_note", "selinux.view_booleans", "selinux.persistence_note",
+)
+# The same list as ERROR_KEYS in lib/swayshell/selinux.py (a test compares both).
 ERROR_KEYS = ("selinux.read_failed", "selinux.timeout", "selinux.output_too_large",
-              "selinux.root_unsupported", "selinux.action_invalid", "selinux.unavailable")
+              "selinux.root_unsupported", "selinux.action_invalid", "selinux.unavailable",
+              "selinux.boolean_invalid", "selinux.boolean_unknown", "selinux.privilege_unavailable",
+              "selinux.apply_failed", "selinux.boolean_unchanged")
 
 # No backslashes inside: this is an ordinary (not raw) Python string.
 SHELL_QML = """
@@ -180,13 +195,18 @@ ShellRoot {
         garbage.applyOutput(0, 0, summary("enforcing", "targeted", "enforcing"));
         const timedOutOk = garbage.mode === "permissive";
 
-        // 9. The reload button is the only control and it only reads.
+        // 9. The reload button is the only control that acts and it only reads; the other button
+        // only asks to show the booleans page.
         const buttons = findAll(enforcingView, i => i.objectName === "selinuxReload", []);
-        const reloadOk = buttons.length === 1;
+        let booleansAsked = 0;
+        enforcingView.booleansRequested.connect(() => { booleansAsked++; });
+        named(enforcingView, "selinuxViewBooleans").clicked();
+        const reloadOk = buttons.length === 1 && booleansAsked === 1 && !enforcing.booleansLoading
+            && !enforcing.running && enforcing.booleansStatus === "";
 
-        // 10. The six keys of the white list are the only ones shown, each with its own text.
+        // 10. The eleven keys of the white list are the only ones shown, each with its own text.
         const keys = failed.errorKeys;
-        let keysOk = keys.length === 6;
+        let keysOk = keys.length === 11;
         for (const key of keys) {
             failed.applyOutput(0, 0, JSON.stringify({ok: false, messageKey: key}));
             keysOk = keysOk && failed.status === "error" && failed.messageKey === key
@@ -227,7 +247,11 @@ ShellRoot {
     QtObject {
         id: fakeSelinux
         property int refreshes: 0
+        property int booleanLoads: 0
+        property bool applying: false
+        property bool terminalRunning: false
         function refresh() { refreshes++; }
+        function loadBooleans() { booleanLoads++; return true; }
     }
     QtObject {
         id: fakeFirewall
@@ -251,8 +275,10 @@ ShellRoot {
 
         // Defaults and the page list.
         results.defaults = win.page === "firewall" && win.lastPage === "selinux" && !win.open
-            && win.pages.length === 2 && win.pages[0].id === "selinux" && win.pages[1].id === "firewall"
+            && win.pages.length === 3 && win.pages[0].id === "selinux" && win.pages[1].id === "booleans"
+            && win.pages[2].id === "firewall" && win.pages[1].groupKey === win.pages[0].groupKey
             && win.validPage("selinux") === "selinux" && win.validPage("firewall") === "firewall"
+            && win.validPage("booleans") === "booleans" && fakeSelinux.booleanLoads === 0
             && win.validPage(undefined) === "firewall" && win.validPage("security") === "firewall"
             && win.validPage({}) === "firewall" && is(counts(), [0, 0]);
 
@@ -363,6 +389,44 @@ ShellRoot {
         win.openOn(null, "selinux");
         results.focusRequested = moved && same && root.focusSignals === opened + 1;
 
+        // 8. The booleans page loads the booleans and nothing else; the summary is not read for it.
+        win.close();
+        const loadsBefore = fakeSelinux.booleanLoads;
+        const summaryBefore = fakeSelinux.refreshes;
+        win.openOn(null, "booleans");
+        results.booleansOpen = win.page === "booleans" && fakeSelinux.booleanLoads === loadsBefore + 1
+            && fakeSelinux.refreshes === summaryBefore;
+        win.selectPage("selinux");
+        win.selectPage("booleans");
+        results.booleansSelect = win.page === "booleans" && fakeSelinux.booleanLoads === loadsBefore + 2
+            && fakeSelinux.refreshes === summaryBefore + 1;
+        win.selectPage("booleans");
+        results.booleansSame = fakeSelinux.booleanLoads === loadsBefore + 2;
+        win.close();
+        win.openModule(null, "security");
+        results.booleansLastPage = win.page === "booleans";
+        win.close();
+        win.openModule(null, "selinux");
+        results.selinuxModuleIsSummary = win.page === "selinux";
+
+        // 9. While a boolean is applied (or its terminal is open) the booleans page is locked, and the
+        // surface is hidden only while the terminal runs.
+        win.selectPage("booleans");
+        fakeSelinux.applying = true;
+        win.selectPage("firewall");
+        const lockedApply = win.pageLocked && win.page === "booleans" && win.surfaceVisible;
+        fakeSelinux.applying = false;
+        fakeSelinux.terminalRunning = true;
+        const hiddenTerminal = win.pageLocked && win.surfaceVisible === false;
+        fakeSelinux.terminalRunning = false;
+        win.selectPage("firewall");
+        results.booleansLock = lockedApply && hiddenTerminal && win.page === "firewall" && !win.pageLocked
+            && win.surfaceVisible === true;
+        // The lock belongs to the booleans page: the working service never blocks the firewall page.
+        fakeSelinux.applying = true;
+        results.booleansLockIsLocal = !win.pageLocked;
+        fakeSelinux.applying = false;
+
         const bad = Object.keys(results).filter(key => !results[key]);
         if (bad.length > 0) {
             console.error("WINDOW_QML_FAILED", JSON.stringify(bad), JSON.stringify(counts()));
@@ -422,6 +486,7 @@ ShellRoot {
         // Inside the window so that they can take the keyboard focus.
         IconButton { id: unavailableButton; label: "A"; interactive: false }
         IconButton { id: availableButton; label: "B" }
+        IconButton { id: choiceButton; label: "D"; checkable: true }
         IconButton { id: staticButton; label: "C"; interactive: false; staticDisplay: true }
     }
     Component {
@@ -481,7 +546,10 @@ ShellRoot {
             check(tag + "_groups", first && second && first.visible && second.visible
                 && first.text === I18n.t("security.nav_selinux") && second.text === I18n.t("security.nav_firewall_group")
                 && first.font.capitalization === Font.AllUppercase);
-            check(tag + "_nav_rows", shown(body, "securityNav_selinux") && shown(body, "securityNav_firewall")
+            // The SELinux heading shows once: the booleans entry sits under it without a second one.
+            check(tag + "_group_once", !shown(body, "securityGroup_booleans"));
+            check(tag + "_nav_rows", shown(body, "securityNav_selinux") && shown(body, "securityNav_booleans")
+                && shown(body, "securityNav_firewall") && inside(named(body, "securityNav_booleans"), frame)
                 && inside(named(body, "securityNav_firewall"), frame));
             check(tag + "_page_clear_of_sidebar", body.scrollerItem.x >= body.sidebarItem.width);
         } else {
@@ -491,6 +559,9 @@ ShellRoot {
             check(tag + "_tabs", selinuxTab && firewallTab && selinuxTab.visible && firewallTab.visible
                 && inside(selinuxTab, frame) && inside(firewallTab, frame)
                 && tabs.height > 0 && body.scrollerItem.y >= tabs.y + tabs.height);
+            const booleansTab = named(body, "securityTab_booleans");
+            check(tag + "_booleans_tab", booleansTab && booleansTab.visible && inside(booleansTab, frame)
+                && booleansTab.label === I18n.t("security.nav_selinux_booleans"));
             check(tag + "_tab_labels", selinuxTab.label === I18n.t("security.nav_selinux")
                 && firewallTab.label === I18n.t("security.nav_firewall"));
             check(tag + "_no_sidebar_rows", !body.sidebarItem.visible);
@@ -504,12 +575,24 @@ ShellRoot {
         body.stepPage(-1);
         check("up_stops", win.page === "selinux");
         body.stepPage(1);
-        check("down_moves", win.page === "firewall");
+        check("down_moves", win.page === "booleans");
+        body.stepPage(1);
+        check("down_moves_firewall", win.page === "firewall");
         body.stepPage(1);
         check("down_stops", win.page === "firewall");
         body.stepPage(-1);
-        check("up_moves", win.page === "selinux");
+        check("up_moves", win.page === "booleans");
+        body.stepPage(-1);
+        check("up_moves_selinux", win.page === "selinux");
         check("focus_follows", body.currentEntry() !== null && body.currentEntry().activeFocus);
+
+        // The summary button only moves to the booleans page (and its confirmation does not exist yet).
+        win.open = true;
+        win.page = "selinux";
+        named(body.selinuxPage, "selinuxViewBooleans").clicked();
+        check("summary_to_booleans", win.page === "booleans" && !body.booleansPage.confirming
+            && named(body, "securityNav_booleans").activeFocus);
+        win.page = "selinux";
 
         // 7a. openOn on the open window moves the focus together with the page.
         win.open = true;
@@ -550,9 +633,30 @@ ShellRoot {
         win.selectPage("selinux");
         check("select_leave_cancels", !body.firewallPage.confirming);
 
+        // The booleans page: Esc cancels its confirmation first, and leaving the page cancels it too.
+        win.open = true;
+        win.page = "booleans";
+        body.booleansPage.pendingConfirmation = {name: "httpd_can_network_connect", value: "on", scope: "session"};
+        check("bool_confirming", body.booleansPage.confirming);
+        body.handleEscape();
+        check("bool_esc_cancels", !body.booleansPage.confirming && win.open);
+        body.handleEscape();
+        check("bool_esc_closes", !win.open);
+        win.open = true;
+        win.page = "booleans";
+        body.booleansPage.pendingConfirmation = {name: "httpd_can_network_connect", value: "on", scope: "session"};
+        win.page = "selinux";
+        check("bool_leave_cancels", !body.booleansPage.confirming);
+        win.page = "firewall";
+        body.firewallPage.pendingConfirmation = {kind: "bogus"};
+        win.page = "booleans";
+        check("fw_leave_for_booleans_cancels", !body.firewallPage.confirming);
+
         // Tabs below 820 px: the keyboard and the click use the same functions.
         body.width = 640;
         win.page = "selinux";
+        body.stepPage(1);
+        check("tabs_step_booleans", win.page === "booleans" && named(body, "securityTab_booleans").activeFocus);
         body.stepPage(1);
         check("tabs_step", win.page === "firewall" && named(body, "securityTab_firewall").activeFocus);
         body.stepPage(1);
@@ -610,7 +714,186 @@ ShellRoot {
             && availableButton.Accessible.description === "");
         check("button_static", staticButton.Accessible.role === Accessible.StaticText
             && !staticButton.activeFocusOnTab && staticButton.Accessible.description === "");
+        // A plain button does not claim to be a choice; a checkable one tells which state it is in.
+        check("button_not_checkable", !availableButton.Accessible.checkable && !availableButton.Accessible.checked
+            && !availableButton.checkable);
+        choiceButton.checked = false;
+        check("choice_off", choiceButton.Accessible.checkable && !choiceButton.Accessible.checked);
+        choiceButton.checked = true;
+        check("choice_on", choiceButton.Accessible.checkable && choiceButton.Accessible.checked);
 
+        // The booleans page (the list is handed in once the reads that opening the page started have
+        // ended): the steps below wait for the layout between them.
+        win.open = true;
+        win.page = "booleans";
+        queue = [booleansList, booleansFrame, booleansTab, booleansConfirm, booleansCancelled, booleansApply,
+                 booleansPageChange];
+        stepTimer.start();
+    }
+
+    property var tallBody: null
+    property var queue: []
+    Timer { id: stepTimer; interval: 500; onTriggered: root.nextStep() }
+
+    function nextStep() {
+        const step = queue.shift();
+        step();
+    }
+    function later() {
+        if (queue.length > 0)
+            stepTimer.restart();
+    }
+
+    function viewport(item, scroller) {
+        const point = item.mapToItem(scroller, 0, 0);
+        return point.y >= -0.5 && point.y + item.height <= scroller.height + 0.5;
+    }
+    function rowOf(name) { return named(keyboardBody, "selinuxBoolean_" + name); }
+
+    function booleansList() {
+        const entries = [];
+        for (let i = 0; i < 80; i++)
+            entries.push({name: "bool_number_" + (1000 + i), value: "off"});
+        sel.applyBooleansOutput(0, 0, JSON.stringify({ok: true, status: "ok", booleans: entries, total: 80,
+                                                      enabled: 0, skipped: 0, messageKey: ""}));
+        // A tall window beside the 800 px one: the frame does not follow the screen height.
+        tallBody = bodyFactory.createObject(stage, {width: 1280, height: 1400});
+        later();
+    }
+
+    function booleansFrame() {
+        const tall = tallBody;
+        const body = keyboardBody;
+        check("cap_value", tall.maxFrameHeight === 760 && body.maxFrameHeight === 800 * 0.85);
+        check("tall_frame_capped", tall.frameItem.height <= 760.5 && tall.frameItem.height > 500
+            && tall.scrollerItem.contentHeight > tall.scrollerItem.height);
+        check("short_frame_capped", body.frameItem.height <= body.maxFrameHeight + 0.5
+            && body.scrollerItem.contentHeight > body.scrollerItem.height);
+        tall.destroy();
+        later();
+    }
+
+    // Tab through the rows: each one that takes the focus is brought into view.
+    function booleansTab() {
+        const body = keyboardBody;
+        const view = body.booleansPage;
+        const scroller = body.scrollerItem;
+        const first = rowOf(view.shown[0].name);
+        const last = rowOf(view.shown[49].name);
+        check("tab_rows", view.shown.length === 50 && first !== null && last !== null && first.activeFocusOnTab
+            && !viewport(last, scroller));
+        first.forceActiveFocus(Qt.TabFocusReason);
+        check("tab_first_in_view", first.activeFocus && viewport(first, scroller));
+        let item = first;
+        let outside = 0;
+        let steps = 0;
+        while (item !== last && steps < 300) {
+            item = item.nextItemInFocusChain(true);
+            item.forceActiveFocus(Qt.TabFocusReason);
+            steps++;
+            if (item.objectName.startsWith("selinuxBoolean_") && !viewport(item, scroller))
+                outside++;
+        }
+        check("tab_reaches_last", item === last && last.activeFocus && steps >= 49);
+        check("tab_always_in_view", outside === 0 && scroller.contentY > 0);
+        for (let i = 0; i < steps; i++) {
+            item = item.nextItemInFocusChain(false);
+            item.forceActiveFocus(Qt.BacktabFocusReason);
+            if (item.objectName.startsWith("selinuxBoolean_") && !viewport(item, scroller))
+                outside++;
+        }
+        check("backtab_in_view", outside === 0 && item === first && scroller.contentY === 0);
+        later();
+    }
+
+    // A switch in the middle of the list opens the card at the top; the card keeps the keyboard in view.
+    property real scrollBefore: 0
+    function booleansConfirm() {
+        const body = keyboardBody;
+        const view = body.booleansPage;
+        const scroller = body.scrollerItem;
+        const target = rowOf(view.shown[30].name);
+        target.forceActiveFocus(Qt.TabFocusReason);
+        scrollBefore = scroller.contentY;
+        check("confirm_before", scrollBefore > 0 && target.activeFocus && viewport(target, scroller));
+        target.switchRequested();
+        check("confirm_armed", view.confirming && scroller.contentY === 0
+            && view.focusOrigin === target.objectName && body.scrollBeforeConfirmation === scrollBefore);
+        later();
+    }
+
+    // Cancelling gives back both the scroll position and the switch it came from.
+    function booleansCancelled() {
+        const body = keyboardBody;
+        const view = body.booleansPage;
+        const scroller = body.scrollerItem;
+        const target = rowOf(view.shown[30].name);
+        const card = named(body, "selinuxBooleansConfirmation");
+        check("card_focus_in_view", card.visible && card.focusedButton.activeFocus
+            && viewport(card.focusedButton, scroller));
+        body.handleEscape();
+        check("cancel_restores_scroll", !view.confirming && Math.abs(scroller.contentY - scrollBefore) < 1
+            && body.scrollBeforeConfirmation === -1);
+        check("cancel_returns_focus", target.activeFocus);
+        // Once the card is gone and the page has been laid out again nothing has moved.
+        queue.unshift(function() {
+            check("cancel_settled", Math.abs(scroller.contentY - scrollBefore) < 1 && target.activeFocus
+                && viewport(target, scroller) && win.open);
+            later();
+        });
+        later();
+    }
+
+    // Confirming returns the focus to the switch too (the card closes and the change runs).
+    function booleansApply() {
+        const body = keyboardBody;
+        const view = body.booleansPage;
+        const scroller = body.scrollerItem;
+        const name = view.shown[30].name;
+        const target = rowOf(name);
+        target.forceActiveFocus(Qt.TabFocusReason);
+        const before = scroller.contentY;
+        target.switchRequested();
+        sel.previewRestart = false;
+        sel.completePreview(0, 0, JSON.stringify({ok: true, command: "/usr/bin/pkexec /usr/sbin/setsebool " + name + " on",
+                                                  previousValue: "off", messageKey: ""}));
+        check("apply_ready", view.canConfirmPending);
+        view.confirmPending();
+        check("apply_started", sel.applying && !view.confirming);
+        check("apply_returns_focus", Math.abs(scroller.contentY - before) < 1 && target.activeFocus);
+        sel.stopApply();
+        later();
+    }
+
+    // A confirmation cancelled by a page change must not carry the old scroll onto the new page.
+    property var pageChangeTargets: ["firewall", "selinux"]
+    function booleansPageChange() {
+        const body = keyboardBody;
+        const view = body.booleansPage;
+        const scroller = body.scrollerItem;
+        for (const targetPage of pageChangeTargets) {
+            win.page = "booleans";
+            scroller.contentY = Math.min(300, body.maxScroll());
+            const before = scroller.contentY;
+            rowOf(view.shown[30].name).switchRequested();
+            check("pagechange_armed_" + targetPage, before > 0 && view.confirming && scroller.contentY === 0
+                && body.scrollBeforeConfirmation === before);
+            // The page that opens needs room to scroll as far as the old position: the frame follows
+            // a short page, so its maxScroll() is 0 and Math.min() would hide a stale position. A
+            // taller page than the viewport is stood in for by pinning the content height (the
+            // binding to the page is dropped for the rest of this body, the last step that uses it).
+            scroller.contentHeight = 5000;
+            check("pagechange_room_" + targetPage, body.maxScroll() > before && scroller.contentY === 0);
+            win.page = targetPage;
+            check("pagechange_cancelled_" + targetPage, !view.confirming && win.page === targetPage);
+            check("pagechange_top_" + targetPage, scroller.contentY === 0);
+            check("pagechange_reset_" + targetPage, body.scrollBeforeConfirmation === -1);
+        }
+        finish();
+    }
+
+    function finish() {
+        sel.stopApply();
         const bad = Object.keys(results).filter(key => !results[key]);
         if (bad.length > 0) {
             console.error("BODY_QML_FAILED", JSON.stringify(bad));
@@ -764,6 +1047,332 @@ ShellRoot {
 """
 
 
+# The booleans page with the real service. Every step runs synchronously from one timer, with the
+# answers of the helper handed to the service's own parsers, so nothing depends on timing. The
+# interpreter does not exist: no helper ever starts, and `pkexec` could not be reached anyway.
+BOOLEANS_QML = """
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    function findBy(item, predicate) {
+        if (!item) return null;
+        if (predicate(item)) return item;
+        const list = item.children || [];
+        for (let i = 0; i < list.length; i++) {
+            const found = findBy(list[i], predicate);
+            if (found) return found;
+        }
+        return null;
+    }
+    function named(item, name) { return findBy(item, i => i.objectName === name); }
+    function shown(item, name) { const i = named(item, name); return i !== null && i.visible; }
+
+    // Each scenario has its own service: a started helper (it sleeps and never answers) keeps
+    // `running` true, so one service can run one change, and the answers are handed in by hand.
+    SelinuxService { id: idle; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxService { id: svc; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxService { id: svcB; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxService { id: svcC; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxService { id: svcD; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxService { id: svcE; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxService { id: svcF; interpreter: %(python)s; helper: %(helper)s }
+
+    Window {
+        visible: true
+        width: 760
+        height: 900
+        Column {
+            width: 720
+            SelinuxBooleansView { id: idleView; width: parent.width; selinux: idle }
+            SelinuxBooleansView { id: view; width: parent.width; selinux: svc }
+            SelinuxBooleansView { id: viewB; width: parent.width; selinux: svcB }
+            SelinuxBooleansView { id: viewC; width: parent.width; selinux: svcC }
+            SelinuxBooleansView { id: viewD; width: parent.width; selinux: svcD }
+            SelinuxBooleansView { id: viewE; width: parent.width; selinux: svcE }
+            SelinuxBooleansView { id: viewF; width: parent.width; selinux: svcF }
+        }
+    }
+
+    // The helper answers with the preview of the change on screen (what a finished preview does).
+    function preview(service, command, previous) {
+        service.previewRestart = false;
+        service.completePreview(0, 0, previewOutput(command, previous));
+    }
+    // Arms the change of one switch, previews it with the right command and confirms it.
+    function change(service, panel, name, command) {
+        panel.armChange(name, panel.realValue(name) === "on" ? "off" : "on", "session");
+        preview(service, command, panel.realValue(name));
+        panel.confirmPending();
+    }
+    function stopAll() {
+        for (const service of [idle, svc, svcB, svcC, svcD, svcE, svcF]) {
+            service.stopApply();
+            service.stopBooleans();
+            service.clearPreview();
+        }
+    }
+
+    function listOutput(names) {
+        const entries = names.map(item => ({name: item[0], value: item[1]}));
+        return JSON.stringify({ok: true, status: "ok", booleans: entries, total: entries.length,
+                               enabled: entries.filter(entry => entry.value === "on").length,
+                               skipped: 0, messageKey: ""});
+    }
+    function previewOutput(command, previous) {
+        return JSON.stringify({ok: true, command: command, previousValue: previous, messageKey: ""});
+    }
+    function appliedOutput(previous) {
+        return JSON.stringify({ok: true, messageKey: "selinux.boolean_applied", previousValue: previous});
+    }
+
+    Timer {
+        interval: 0
+        running: true
+        onTriggered: root.run()
+    }
+
+    function run() {
+        const results = {};
+        const check = (name, ok) => { results[name] = Boolean(ok); };
+        const net = "httpd_can_network_connect";
+        const row = name => named(view, "selinuxBoolean_" + name);
+
+        // 1. Nothing is read or started until the owner asks: the view only says it is reading.
+        check("idle", idle.booleansStatus === "" && !idle.booleansLoading && !idle.previewLoading
+            && !idle.applying && shown(idleView, "selinuxBooleansMessage")
+            && named(idleView, "selinuxBooleansMessage").text === I18n.t("selinux.booleans_loading")
+            && !shown(idleView, "selinuxBooleansSearch") && !shown(idleView, "selinuxBooleansConfirmation"));
+
+        // 2. The list: one switch per boolean showing the value SELinux reports.
+        svc.applyBooleansOutput(0, 0, listOutput([[net, "off"], ["ssh_keysign", "on"], ["virt_use_nfs", "off"],
+                                                   ["container_manage_cgroup", "on"], ["zzz_other", "off"]]));
+        check("list", svc.booleansStatus === "ok" && view.shown.length === 5 && row(net) !== null
+            && row(net).switchChecked === false && row("ssh_keysign").switchChecked === true
+            && row(net).switchInteractive && shown(view, "selinuxBooleansSearch")
+            && shown(view, "selinuxBooleansFilters") && !shown(view, "selinuxBooleansConfirmation")
+            && !shown(view, "selinuxBooleansMessage"));
+        check("row_names", row(net).label === net && row(net).switchVisible);
+
+        // 3. Pressing the switch opens the confirmation and asks for the preview; it changes nothing.
+        row(net).switchRequested();
+        check("armed", view.confirming && view.pendingConfirmation.name === net
+            && view.pendingConfirmation.value === "on" && view.pendingConfirmation.scope === "session"
+            && !svc.applying && svc.booleansStatus === "ok" && svc.previewName === net
+            && shown(view, "selinuxBooleansConfirmation")
+            && row(net).switchChecked === true && !row(net).switchInteractive
+            && !view.canConfirmPending);
+        check("armed_text", named(view, "selinuxBooleansConfirmationText").text
+            === I18n.t("selinux.confirm_set", {name: net, value: I18n.t("selinux.bool_on")}));
+
+        // 4. Cancelling returns the switch to the real state and clears the preview.
+        view.cancelConfirmation();
+        check("cancel_back", !view.confirming && row(net).switchChecked === false && row(net).switchInteractive
+            && svc.previewName === "" && svc.previewResult === null && !shown(view, "selinuxBooleansConfirmation")
+            && svc.booleansStatus === "ok" && !svc.applying);
+        // The same through the card's own cancel signal.
+        row(net).switchRequested();
+        named(view, "selinuxBooleansConfirmation").canceled();
+        check("cancel_card", !view.confirming && row(net).switchChecked === false);
+
+        // 5. Nothing can be confirmed before the preview of that same change is there.
+        row(net).switchRequested();
+        check("refuse_without_preview", svc.applyBoolean(net, "on", "session") === false && !svc.applying
+            && !view.canConfirmPending);
+        // A preview with another command, name, value or duration is not the one on screen.
+        preview(svc, "/usr/bin/pkexec /usr/sbin/setsebool -P " + net + " on", "off");
+        check("preview_other_scope", svc.previewFailed && svc.previewResult === null && !view.canConfirmPending);
+        view.cancelConfirmation();
+        row(net).switchRequested();
+        preview(svc, "/usr/bin/pkexec /usr/sbin/setsebool ssh_keysign on", "off");
+        check("preview_other_name", svc.previewFailed && svc.previewResult === null && !view.canConfirmPending
+            && shown(view, "selinuxBooleansPreviewMessage"));
+        check("refuse_mismatch", svc.applyBoolean(net, "on", "session") === false && !svc.applying);
+        view.cancelConfirmation();
+        row(net).switchRequested();
+        preview(svc, "/usr/bin/pkexec /usr/sbin/setsebool " + net + " on; reboot", "off");
+        check("preview_injected", svc.previewFailed && svc.previewResult === null && !view.canConfirmPending);
+        view.cancelConfirmation();
+
+        // 6. The exact command is on screen, then confirming applies exactly that.
+        row(net).switchRequested();
+        preview(svc, "/usr/bin/pkexec /usr/sbin/setsebool " + net + " on", "off");
+        check("preview_ok", svc.previewReady && view.canConfirmPending
+            && svc.previewMatches(net, "on", "session") && !svc.previewMatches(net, "on", "permanent")
+            && !svc.previewMatches(net, "off", "session") && !svc.previewMatches("ssh_keysign", "on", "session"));
+        // Another duration asks for a new preview and drops the old one.
+        view.setScope("permanent");
+        check("scope_rearm", view.pendingConfirmation.scope === "permanent" && svc.previewResult === null
+            && !view.canConfirmPending && svc.previewScope === "permanent");
+        preview(svc, "/usr/bin/pkexec /usr/sbin/setsebool -P " + net + " on", "off");
+        check("permanent_preview", view.canConfirmPending && svc.previewMatches(net, "on", "permanent"));
+        // The selected duration is exposed to a screen reader, not only painted.
+        const sessionChoice = named(view, "selinuxBooleansScope_session");
+        const permanentChoice = named(view, "selinuxBooleansScope_permanent");
+        check("scope_checked", sessionChoice.Accessible.checkable && permanentChoice.Accessible.checkable
+            && !sessionChoice.Accessible.checked && permanentChoice.Accessible.checked);
+        view.setScope("session");
+        preview(svc, "/usr/bin/pkexec /usr/sbin/setsebool " + net + " on", "off");
+        check("session_preview", view.canConfirmPending);
+        check("scope_checked_back", sessionChoice.Accessible.checked && !permanentChoice.Accessible.checked);
+
+        view.confirmPending();
+        check("applying", svc.applying && !view.confirming && view.busy && !view.canChange
+            && !row(net).switchInteractive && svc.lastRequest.name === net && svc.lastRequest.scope === "session");
+        // While it runs no other switch can start a change.
+        row("ssh_keysign").switchRequested();
+        check("busy_blocks", !view.confirming && svc.applying);
+
+        // 7. The result: success with the way back, and the list read again.
+        svc.completeApply(0, 0, appliedOutput("off"));
+        check("applied", !svc.applying && svc.applyOk && svc.applied.name === net && svc.applied.value === "on"
+            && svc.applied.previousValue === "off" && svc.booleansLoading
+            && shown(view, "selinuxBooleansResult")
+            && named(view, "selinuxBooleansResultText").text === I18n.t("selinux.boolean_applied")
+            && shown(view, "selinuxBooleansRevert"));
+        // The list is the one the system reports now.
+        svc.applyBooleansOutput(0, 0, listOutput([[net, "on"], ["ssh_keysign", "on"], ["virt_use_nfs", "off"],
+                                                   ["container_manage_cgroup", "on"], ["zzz_other", "off"]]));
+        check("list_after", row(net).switchChecked === true && row(net).switchInteractive && !svc.booleansLoading);
+        // The way back arms the opposite change over the same duration.
+        view.revertApplied();
+        check("revert", view.confirming && view.pendingConfirmation.name === net
+            && view.pendingConfirmation.value === "off" && view.pendingConfirmation.scope === "session"
+            && !shown(view, "selinuxBooleansResult") && row(net).switchChecked === false);
+        view.cancelConfirmation();
+        check("revert_cancel", row(net).switchChecked === true);
+
+        // 8. A change that did not happen is reported with its own key, and the list is read again.
+        const small = [["zzz_other", "off"], ["ssh_keysign", "on"]];
+        const setOther = "/usr/bin/pkexec /usr/sbin/setsebool zzz_other on";
+        svcB.applyBooleansOutput(0, 0, listOutput(small));
+        change(svcB, viewB, "zzz_other", setOther);
+        check("b_applying", svcB.applying && svcB.lastRequest.name === "zzz_other");
+        svcB.completeApply(0, 0, JSON.stringify({ok: false, messageKey: "selinux.boolean_unchanged"}));
+        check("unchanged", !svcB.applying && !svcB.applyOk && svcB.applied === null
+            && svcB.applyMessageKey === "selinux.boolean_unchanged" && shown(viewB, "selinuxBooleansResult")
+            && named(viewB, "selinuxBooleansResultText").text === I18n.t("selinux.boolean_unchanged")
+            && !shown(viewB, "selinuxBooleansRevert") && svcB.booleansLoading);
+
+        // A key the backend does not know is never shown as a raw key.
+        svcC.applyBooleansOutput(0, 0, listOutput(small));
+        change(svcC, viewC, "zzz_other", setOther);
+        svcC.completeApply(0, 0, JSON.stringify({ok: false, messageKey: "selinux.something_new"}));
+        check("unknown_key", svcC.errorKeys.indexOf(svcC.applyMessageKey) >= 0
+            && svcC.applyMessageKey !== "selinux.something_new" && !svcC.applyOk);
+
+        // Garbage from the helper is a failure to apply.
+        svcD.applyBooleansOutput(0, 0, listOutput(small));
+        change(svcD, viewD, "zzz_other", setOther);
+        svcD.completeApply(0, 0, "not json");
+        check("garbage", svcD.applyMessageKey === "selinux.apply_failed" && !svcD.applyOk && !svcD.applying);
+
+        // 8b. Trying again in a terminal is offered only after a failure of the command (not after an
+        // unchanged value or an unknown answer), and it asks again before anything runs.
+        check("no_retry_unchanged", !svcB.canRetryInTerminal && !shown(viewB, "selinuxBooleansRetryTerminal"));
+        check("no_retry_other_error", !svcC.canRetryInTerminal && !shown(viewC, "selinuxBooleansRetryTerminal"));
+        svcD.applyBooleansOutput(0, 0, listOutput(small));
+        const retry = named(viewD, "selinuxBooleansRetryTerminal");
+        check("retry_offered", svcD.canRetryInTerminal && retry.visible && retry.interactive
+            && shown(viewD, "selinuxBooleansResult") && retry.label === I18n.t("selinux.retry_terminal"));
+        // A click shows the exact command of a fresh preview; the terminal does not start.
+        retry.clicked();
+        check("retry_arms", viewD.confirming && viewD.pendingConfirmation.terminal === true
+            && viewD.pendingConfirmation.name === "zzz_other" && viewD.pendingConfirmation.value === "on"
+            && svcD.previewName === "zzz_other" && !svcD.terminalStarting && !svcD.terminalRunning
+            && shown(viewD, "selinuxBooleansConfirmation") && shown(viewD, "selinuxBooleansTerminalNote")
+            && !shown(viewD, "selinuxBooleansResult"));
+        check("retry_needs_preview", !viewD.canConfirmPending
+            && svcD.retryInTerminal("zzz_other", "on", "session") === false && !svcD.terminalStarting);
+        viewD.confirmPending();
+        check("retry_confirm_without_preview", viewD.confirming && !svcD.terminalStarting && !svcD.terminalRunning);
+        // The preview of another change does not allow it either.
+        preview(svcD, "/usr/bin/pkexec /usr/sbin/setsebool ssh_keysign on", "off");
+        check("retry_other_preview", !viewD.canConfirmPending && !svcD.terminalStarting);
+        viewD.cancelConfirmation();
+        check("retry_cancel_back", !viewD.confirming && !svcD.terminalStarting && svcD.canRetryInTerminal
+            && shown(viewD, "selinuxBooleansResult") && shown(viewD, "selinuxBooleansRetryTerminal"));
+        retry.clicked();
+        preview(svcD, setOther, "off");
+        check("retry_preview_shown", viewD.canConfirmPending && svcD.previewSteps.length === 1
+            && svcD.previewSteps[0].command === setOther && !svcD.terminalStarting
+            && named(viewD, "selinuxBooleansTerminalNote").text === I18n.t("selinux.terminal_note"));
+        viewD.confirmPending();
+        // The process is requested at once; whether Qt has already reported it as started (which ends
+        // `terminalStarting`) is up to the event loop, so either state shows that it was launched.
+        check("retry_runs_after_confirm", !viewD.confirming && (svcD.terminalStarting || svcD.terminalRunning)
+            && svcD.applyMessageKey === "" && !svcD.canRetryInTerminal && (viewD.busy || svcD.terminalStarting)
+            && !svcD.applying && svcD.lastRequest.name === "zzz_other" && svcD.lastRequest.value === "on");
+
+        // The choices tell a screen reader which one is selected; a plain button says nothing.
+        check("plain_button_not_checkable", named(view, "selinuxBooleansReload").Accessible.checkable === false
+            && named(view, "selinuxBooleansReload").Accessible.checked === false);
+
+        // 9. Search and groups act on the list; the list is cut and can grow.
+        const rowE = name => named(viewE, "selinuxBoolean_" + name);
+        svcE.applyBooleansOutput(0, 0, listOutput([[net, "on"], ["ssh_keysign", "on"], ["virt_use_nfs", "off"],
+                                                    ["container_manage_cgroup", "on"], ["zzz_other", "off"]]));
+        viewE.query = "SSH";
+        check("search", viewE.filtered.length === 1 && viewE.shown[0].name === "ssh_keysign" && rowE(net) === null
+            && rowE("ssh_keysign") !== null);
+        viewE.query = "no_such_boolean";
+        check("search_empty", viewE.shown.length === 0 && shown(viewE, "selinuxBooleansMessage")
+            && named(viewE, "selinuxBooleansMessage").text === I18n.t("selinux.booleans_empty"));
+        viewE.query = "";
+        check("filter_checked_all", named(viewE, "selinuxBooleansFilter_all").Accessible.checkable
+            && named(viewE, "selinuxBooleansFilter_all").Accessible.checked
+            && !named(viewE, "selinuxBooleansFilter_containers").Accessible.checked);
+        viewE.category = "containers";
+        check("filter_checked_other", named(viewE, "selinuxBooleansFilter_containers").Accessible.checked
+            && !named(viewE, "selinuxBooleansFilter_all").Accessible.checked);
+        check("category",viewE.filtered.length === 1 && viewE.filtered[0].name === "container_manage_cgroup");
+        viewE.category = "all";
+        check("category_all", viewE.filtered.length === 5 && viewE.categories[0] === "all"
+            && viewE.categories.indexOf("other") > 0);
+        const many = [];
+        for (let i = 0; i < 120; i++)
+            many.push(["bool_number_" + (1000 + i), "off"]);
+        svcE.applyBooleansOutput(0, 0, listOutput(many));
+        check("capped", viewE.filtered.length === 120 && viewE.shown.length === 50 && shown(viewE, "selinuxBooleansMore"));
+        viewE.shownLimit += viewE.pageSize;
+        check("more", viewE.shown.length === 100 && shown(viewE, "selinuxBooleansMore"));
+        viewE.shownLimit += viewE.pageSize;
+        check("all_shown", viewE.shown.length === 120 && !shown(viewE, "selinuxBooleansMore"));
+        viewE.query = "9";
+        check("query_resets_limit", viewE.shownLimit === 50);
+        viewE.query = "";
+
+        // 10. A list that is not the one SELinux reported cannot start a change, and a pending
+        // confirmation does not outlive it.
+        svcF.applyBooleansOutput(0, 0, listOutput([[net, "off"]]));
+        named(viewF, "selinuxBoolean_" + net).switchRequested();
+        check("armed_again", viewF.confirming);
+        svcF.failBooleans("selinux.read_failed");
+        check("lost_list", !viewF.confirming && !viewF.canChange && svcF.previewName === ""
+            && named(viewF, "selinuxBooleansMessage").text === I18n.t("selinux.read_failed"));
+        viewF.armChange(net, "on", "session");
+        check("no_arm_on_error", !viewF.confirming);
+        svcF.applyBooleansOutput(0, 0, JSON.stringify({ok: true, status: "disabled", booleans: [], messageKey: ""}));
+        check("disabled", named(viewF, "selinuxBooleansMessage").text === I18n.t("selinux.booleans_disabled")
+            && !viewF.canChange);
+
+        stopAll();
+        const bad = Object.keys(results).filter(key => !results[key]);
+        if (bad.length > 0) {
+            console.error("BOOLEANS_QML_FAILED", JSON.stringify(bad));
+            Qt.exit(1);
+            return;
+        }
+        console.log("BOOLEANS_QML_OK");
+        Qt.quit();
+    }
+}
+"""
+
+
 class QuickshellCase(unittest.TestCase):
     """Runs a QML program under offscreen quickshell with the real shell/core and shell/ui."""
 
@@ -832,6 +1441,21 @@ class SelinuxQmlTests(QuickshellCase):
     def test_summary_view_and_service(self):
         self.run_qml(SHELL_QML, "SELINUX_QML_OK")
 
+    def test_booleans_view_arms_cancels_and_applies_only_the_previewed_change(self):
+        def build(base):
+            # A helper that starts and never answers: nothing is changed, and each service keeps
+            # exactly the state the test gives it. It is stopped before the test ends.
+            script = base / "sleeping_helper.py"
+            script.write_text("import time\ntime.sleep(20)\n", encoding="utf-8")
+            return BOOLEANS_QML % {"python": json.dumps(sys.executable), "helper": json.dumps(str(script))}
+
+        # The retry in a terminal really starts a process once it is confirmed: the test runs a harmless
+        # program in place of systemd-run (the argv built after it is the real one).
+        harmless = {"SelinuxService.qml": [
+            ('terminal.command = ["/usr/bin/systemd-run", "--user"', 'terminal.command = ["/usr/bin/true", "--user"'),
+        ]}
+        self.run_qml(build, "BOOLEANS_QML_OK", patches=harmless)
+
     def test_window_pages_lock_and_last_section(self):
         self.run_qml(WINDOW_QML, "WINDOW_QML_OK")
 
@@ -877,7 +1501,8 @@ class SecurityWindowSourceTests(unittest.TestCase):
 
     def test_files_are_registered_and_the_old_window_is_gone(self):
         qmldir = self.read("shell/core/qmldir")
-        for name in ("SelinuxService", "SelinuxSummaryView", "SecurityWindow", "SecurityWindowBody"):
+        for name in ("SelinuxService", "SelinuxSummaryView", "SelinuxBooleansView", "SecurityWindow",
+                     "SecurityWindowBody"):
             self.assertRegex(qmldir, r"(?m)^" + name + r" 1\.0 " + name + r"\.qml$")
         self.assertNotIn("FirewallWindow", qmldir)
         self.assertFalse((CORE / "FirewallWindow.qml").exists())
@@ -889,11 +1514,21 @@ class SecurityWindowSourceTests(unittest.TestCase):
         self.assertNotIn("Component.onCompleted", source)
         self.assertNotRegex(source, r"running:\s*true")
         self.assertNotRegex(source, r"Timer\s*\{[^}]*running:\s*true")
-        # The only place the process starts is refresh().
-        self.assertEqual(source.count("process.running = true"), 1)
-        refresh = source[source.index("function refresh()"):source.index("function failRead")]
-        self.assertIn("process.running = true", refresh)
-        self.assertIn('[interpreter, "-B", helper, "summary"]', refresh)
+        # Each process starts in one place, and only the function that its action names starts it.
+        for needle, function, argv in (
+            ("process.running = true", "function refresh()", '[interpreter, "-B", helper, "summary"]'),
+            ("booleansProcess.running = true", "function loadBooleans()",
+             '[interpreter, "-B", helper, "booleans"]'),
+            ("previewProcess.running = true", "function previewStart()", '"preview-boolean", previewName'),
+            ("applyProcess.running = true", "function applyBoolean(", '"set-boolean", name, value, scope]'),
+            ("terminal.running = true", "function retryInTerminal(", '"--terminal"'),
+        ):
+            self.assertEqual(source.count(needle), 1, needle)
+            start = source.index(function)
+            body = source[start:source.index("\n    }\n", start)]
+            self.assertIn(needle, body, function)
+            self.assertIn(argv, body, function)
+        self.assertEqual(source.count(".running = true"), 5)
         self.assertIn('property string interpreter: "/usr/bin/python3"', source)
         self.assertIn('Quickshell.shellPath("core/selinux_cli.py")', source)
         # The white list of error keys replaces any pattern on the key the helper sends.
@@ -901,8 +1536,35 @@ class SecurityWindowSourceTests(unittest.TestCase):
         self.assertIn("errorKeys.includes(value)", source)
         for key in ERROR_KEYS:
             self.assertIn('"' + key + '"', source)
-        for forbidden in ("booleans", "setenforce", "pkexec", "sudo", "execDetached", "stdinEnabled: true"):
+        # The interface never raises its own privileges: pkexec exists only in the exact command
+        # that the helper previews, which the service compares before it runs anything.
+        for forbidden in ("setenforce", "sudo", "execDetached", "stdinEnabled: true", "runAsRoot"):
             self.assertNotIn(forbidden, source)
+        code = "\n".join(line for line in source.splitlines() if not line.strip().startswith("//"))
+        self.assertEqual(code.count("pkexec"), 1)
+        self.assertIn("/usr/bin/pkexec /usr/s?bin/setsebool", code)
+        # A change runs only the previewed command: applyBoolean checks the preview on screen first.
+        apply_function = source[source.index("function applyBoolean("):]
+        self.assertLess(apply_function.index("previewMatches(name, value, scope)"),
+                        apply_function.index("applyProcess.running = true"))
+
+    def test_error_keys_cover_every_key_of_the_backend(self):
+        # The keys of the service are the keys of lib/swayshell/selinux.py, no more and no fewer:
+        # a key the backend can answer with that the service lacks would be shown as a read failure.
+        backend = self.read("lib/swayshell/selinux.py")
+        block = re.search(r"ERROR_KEYS = frozenset\(\{(.*?)\}\)", backend, re.DOTALL)
+        self.assertIsNotNone(block)
+        backend_keys = set(re.findall(r'"(selinux\.[a-z_]+)"', block.group(1)))
+        self.assertGreaterEqual(len(backend_keys), 11)
+        source = self.read("shell/core/SelinuxService.qml")
+        start = source.index("readonly property var errorKeys")
+        listed = set(re.findall(r'"(selinux\.[a-z_]+)"', source[start:source.index("]", start)]))
+        self.assertEqual(listed, backend_keys)
+        self.assertEqual(set(ERROR_KEYS), backend_keys)
+        for lang in ("es", "en"):
+            table = json.loads(self.read("i18n/" + lang + ".json"))
+            for key in backend_keys | {"selinux.boolean_applied"}:
+                self.assertTrue(table.get(key, "").strip(), (lang, key))
 
     def test_nothing_refreshes_at_startup(self):
         window = self.read("shell/core/SecurityWindow.qml")
@@ -911,7 +1573,14 @@ class SecurityWindowSourceTests(unittest.TestCase):
         # Both services are refreshed from the functions that open or switch the page, nowhere else.
         calls = [m.start() for m in re.finditer(r"\.refresh\(\)", window)]
         self.assertEqual(len(calls), 1)
-        self.assertIn("service.refresh()", window[window.index("function refresh()"):])
+        refresh = window[window.index("function refresh()"):window.index("function selectPage")]
+        self.assertIn("service.refresh()", refresh)
+        # The booleans are read from that same function and from nowhere else, never at startup.
+        self.assertEqual(len(re.findall(r"\.loadBooleans\(\)", window)), 1)
+        self.assertIn("selinux.loadBooleans()", refresh)
+        for name in ("shell/shell.qml", "shell/core/SecurityWindowBody.qml", "shell/core/SelinuxSummaryView.qml"):
+            self.assertNotIn("loadBooleans", self.read(name), name)
+        self.assertNotIn("Component.onCompleted", self.read("shell/core/SelinuxBooleansView.qml"))
         self.assertNotIn("SelinuxService", shell)
         self.assertNotIn("selinux.refresh", shell)
 
@@ -945,7 +1614,8 @@ class SecurityWindowSourceTests(unittest.TestCase):
             self.assertIn(needle, window)
         self.assertNotIn("WlrKeyboardFocus.Exclusive", window)
         for needle in ("Keys.onEscapePressed", "Keys.onUpPressed", "Keys.onDownPressed", "FirewallView {",
-                       "SelinuxSummaryView {", "cancelConfirmation()", "required property var controller"):
+                       "SelinuxSummaryView {", "SelinuxBooleansView {", "booleansView.cancelConfirmation()",
+                       "cancelConfirmation()", "required property var controller"):
             self.assertIn(needle, body)
         self.assertNotIn("PanelWindow {", body)
         # A page that is not the firewall one never depends on the state of the firewall.
@@ -962,16 +1632,45 @@ class SecurityWindowSourceTests(unittest.TestCase):
             self.assertIn("staticDisplay:", self.read("shell/core/" + name))
 
     def test_summary_view_has_no_write_controls(self):
-        for name in ("SelinuxSummaryView.qml", "SelinuxService.qml"):
+        for name in ("SelinuxSummaryView.qml", "SelinuxBooleansView.qml"):
             source = self.read("shell/core/" + name)
-            self.assertNotRegex(source, r"\b(setenforce|pkexec|sudo|execDetached|selinux/config)\b", name)
+            self.assertNotRegex(source, r"\b(setenforce|pkexec|sudo|execDetached|selinux/config|semanage)\b", name)
+            self.assertNotRegex(source, r"\b(Process|SplitParser|MouseArea|TextField|Switch|CheckBox)\b", name)
+        service = self.read("shell/core/SelinuxService.qml")
+        self.assertNotRegex(service, r"\b(setenforce|sudo|execDetached|selinux/config|semanage)\b")
         view = self.read("shell/core/SelinuxSummaryView.qml")
-        self.assertNotRegex(view, r"\b(Process|SplitParser|MouseArea|TextField|Switch|CheckBox)\b")
-        self.assertEqual(view.count("IconButton {"), 1)
+        # The reload button reads; the second button only asks the window to show the booleans page.
+        self.assertEqual(view.count("IconButton {"), 2)
         self.assertIn("onClicked: view.selinux.refresh()", view)
+        self.assertIn("onClicked: view.booleansRequested()", view)
+        self.assertNotRegex(view, r"selinux\.(applyBoolean|requestPreview|loadBooleans|retryInTerminal)")
+
+    def test_booleans_view_never_elevates_and_only_runs_what_was_previewed(self):
+        view = self.read("shell/core/SelinuxBooleansView.qml")
+        # The view never runs a helper, a command or a terminal by itself.
+        self.assertNotRegex(view, r"\b(Process|Quickshell\.execDetached|systemd-run|pkexec)\b")
+        # A switch only arms a confirmation; the change is started from the confirmation card.
+        self.assertIn("onSwitchRequested: if (switchInteractive)", view)
+        row = view[view.index("onSwitchRequested:"):]
+        self.assertIn("view.armChange(", row[:200])
+        self.assertNotIn("applyBoolean", row[:200])
+        self.assertEqual(view.count("selinux.applyBoolean("), 1)
+        confirm = view[view.index("function confirmPending()"):view.index("function revertApplied()")]
+        self.assertIn("canConfirmPending", confirm)
+        self.assertLess(confirm.index("selinux.applyBoolean("), confirm.index("closeConfirmation(true)"))
+        # The command on screen is the one the helper previewed.
+        self.assertIn("selinux.requestPreview(", view)
+        self.assertIn("selinux.previewMatches(", view)
+        self.assertIn("steps: view.selinux && view.selinux.previewSteps", view)
+        # Keyboard: the confirmation takes the keys like the firewall one, and Esc cancels it.
+        self.assertIn("Keys.forwardTo: confirming ? [confirmationCard.focusedButton] : []", view)
+        self.assertIn("Keys.onEscapePressed", view)
+        # No persistence label is invented and the removed filter does not exist.
+        self.assertNotRegex(view, r"semanage|modified|\"Modificados\"")
 
     def test_new_qml_uses_only_theme_colours(self):
-        for name in ("SelinuxSummaryView.qml", "SelinuxService.qml", "SecurityWindow.qml", "SecurityWindowBody.qml"):
+        for name in ("SelinuxSummaryView.qml", "SelinuxService.qml", "SecurityWindow.qml", "SecurityWindowBody.qml",
+                     "SelinuxBooleansView.qml", "SelinuxBooleans.js"):
             source = self.read("shell/core/" + name)
             self.assertNotRegex(source, r"#[0-9a-fA-F]{3,8}\b", name)
             self.assertNotRegex(source, r"Qt\.rgba\(|Qt\.hsla\(|Qt\.lighter\(|Qt\.darker\(", name)
@@ -987,9 +1686,19 @@ class SecurityWindowSourceTests(unittest.TestCase):
         banned = re.compile("|".join(("windows", "macos", "o" + "marchy", "hyprland", "gnome", "kde", "apparmor")),
                             re.IGNORECASE)
         for lang, table in tables.items():
-            for key in NEW_KEYS:
+            for key in NEW_KEYS + BOOLEAN_KEYS + ERROR_KEYS + ("selinux.boolean_applied",):
                 self.assertTrue(table.get(key, "").strip(), (lang, key))
                 self.assertIsNone(banned.search(table[key]), (lang, key))
+        # Same placeholders in both languages: a text never loses or invents a value.
+        for key in BOOLEAN_KEYS:
+            self.assertEqual(set(re.findall(r"\{(\w+)\}", tables["es"][key])),
+                             set(re.findall(r"\{(\w+)\}", tables["en"][key])), key)
+        self.assertEqual(set(re.findall(r"\{(\w+)\}", tables["en"]["selinux.confirm_set"])), {"name", "value"})
+        self.assertEqual(set(re.findall(r"\{(\w+)\}", tables["en"]["selinux.revert"])), {"name", "value"})
+        self.assertEqual(set(re.findall(r"\{(\w+)\}", tables["en"]["selinux.booleans_summary"])),
+                         {"enabled", "total"})
+        self.assertEqual(set(re.findall(r"\{(\w+)\}", tables["en"]["selinux.booleans_showing"])),
+                         {"shown", "total"})
         self.assertEqual(tables["es"]["selinux.cannot_disable"], "Esta interfaz no permite desactivarlo")
         for mode in ("enforcing", "permissive", "disabled"):
             self.assertIn("selinux.mode_" + mode, tables["es"])
@@ -997,9 +1706,11 @@ class SecurityWindowSourceTests(unittest.TestCase):
         for lang, table in tables.items():
             for key in ERROR_KEYS:
                 self.assertTrue(table.get(key, "").strip(), (lang, key))
-        for name in ("SelinuxSummaryView.qml", "SecurityWindow.qml", "SecurityWindowBody.qml", "SelinuxService.qml"):
+        for name in ("SelinuxSummaryView.qml", "SecurityWindow.qml", "SecurityWindowBody.qml", "SelinuxService.qml",
+                     "SelinuxBooleansView.qml"):
             source = self.read("shell/core/" + name)
-            for key in re.findall(r'(?:I18n\.t\(|failRead\(|messageKey \|\| )"([a-z_.]+)"', source):
+            for key in re.findall(r'(?:I18n\.t\(|failRead\(|failApply\(|failBooleans\(|messageKey \|\| )"([a-z_.]+)"',
+                                  source):
                 if key.endswith(("_", ".")):  # a prefix completed at run time
                     self.assertTrue(any(name.startswith(key) for name in tables["es"]), key)
                     continue
