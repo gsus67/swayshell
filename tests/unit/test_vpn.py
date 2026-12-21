@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -129,9 +130,10 @@ class VpnTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as directory, patch.object(vpn, "SYS_NET", Path(directory)):
             self.assertEqual(vpn.parse_connections(output), [
-                {"name": r"Office: West\East", "active": True, "connected": False, "actionable": True},
-                {"name": "Casa", "active": False, "connected": False, "actionable": True},
-                {"name": "Lab", "active": False, "connected": False, "actionable": False},
+                {"name": r"Office: West\East", "kind": "wireguard", "active": True, "connected": False,
+                 "actionable": True},
+                {"name": "Casa", "kind": "wireguard", "active": False, "connected": False, "actionable": True},
+                {"name": "Lab", "kind": "wireguard", "active": False, "connected": False, "actionable": False},
             ])
 
     def test_name_validation_and_argv(self):
@@ -275,7 +277,7 @@ class VpnTests(unittest.TestCase):
                 active = bool(down_code)
                 # The new interface has received nothing: raised at most, never connected.
                 self.assertEqual(result["tunnels"],
-                                 [{"name": "wg0", "active": active, "connected": False, "actionable": True}])
+                                 [{"name": "wg0", "kind": "wireguard", "active": active, "connected": False, "actionable": True}])
                 self.assertIs(result["active"], active)
                 self.assertIs(result["connected"], False)
 
@@ -616,6 +618,32 @@ class VpnTests(unittest.TestCase):
         self.assertRegex(panel, r"(?m)^\s*fileMode: FileDialog\.OpenFile$")
         self.assertIn("panelItem?.fileDialogOpen === true", host)
 
+    def test_wireguard_icon_is_a_self_contained_packaged_svg_in_the_icon_system(self):
+        svg = ROOT / "shell/icons/vpn/wireguard.svg"
+        self.assertTrue(svg.is_file())
+        text = svg.read_text(encoding="utf-8")
+        root = ElementTree.fromstring(text)  # noqa: S314 - file of this repository
+        self.assertEqual(root.tag, "{http://www.w3.org/2000/svg}svg")
+        # Only simple drawn shapes: no scripts, images, styles or references to anything else.
+        tags = {element.tag.rsplit("}", 1)[-1] for element in root.iter()}
+        self.assertEqual(tags, {"svg", "path"})
+        self.assertNotRegex(text, r"(?i)href|<!|<\?|url\(|@import")
+        self.assertEqual(text.count("http"), 1)
+        self.assertLess(len(text.encode("utf-8")), 1024)
+        icons = (ROOT / "shell/core/Icons.qml").read_text(encoding="utf-8")
+        self.assertRegex(icons, r'readonly property url wireguardSource: Qt\.resolvedUrl\("\.\./icons/vpn/wireguard\.svg"\)')
+        self.assertIn("wireguard.svg", (ROOT / "shell/icons/CREDITS").read_text(encoding="utf-8"))
+        bar_module = (ROOT / "shell/core/BarModule.qml").read_text(encoding="utf-8")
+        for fragment in ("property url iconSource", "iconSource: module.iconSource", "iconTone: module.iconTone"):
+            self.assertIn(fragment, bar_module)
+        panel = (ROOT / "shell/modules/vpn/Panel.qml").read_text(encoding="utf-8")
+        self.assertIn("iconSource: Icons.wireguardSource", panel)
+
+    def test_every_listed_tunnel_declares_its_kind(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(vpn, "SYS_NET", Path(directory)):
+            tunnels = vpn.parse_connections("Office:wireguard:wg0\nCasa:wireguard:\nVPN:vpn:tun0\n")
+        self.assertEqual([tunnel["kind"] for tunnel in tunnels], ["wireguard", "wireguard"])
+
 
 # QML helpers: the first item under `item` that matches, and the button with a translated label.
 QML_FIND = """
@@ -647,7 +675,7 @@ class VpnQmlTests(unittest.TestCase):
             root = Path(directory)
             shell = root / "shell"
             shell.mkdir()
-            for name in ("ui", "modules") if core_stubs else ("core", "ui", "modules"):
+            for name in ("icons", "ui", "modules") if core_stubs else ("core", "icons", "ui", "modules"):
                 (shell / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
             if core_stubs:
                 (shell / "core").mkdir()
@@ -2446,3 +2474,136 @@ ShellRoot {
         self.assertTrue(inactive_icon and pending_icon and active_icon)
         self.assertEqual(len({inactive_icon, pending_icon, active_icon}), 3)
         self.assertFalse(same_color)
+
+    def test_widget_shows_the_wireguard_icon_only_while_a_wireguard_tunnel_is_active(self):
+        fixture = '''
+pragma ComponentBehavior: Bound
+import QtQuick
+import Quickshell
+import qs.core
+import qs.ui
+import "modules/vpn" as Vpn
+
+ShellRoot {
+    id: root
+    property var seen: ({})
+    property int step: 0
+    property var services: ({vpn: service.item})
+    Loader { id: service; source: "core/VpnService.qml" }
+    Vpn.Widget { id: widget; settings: ({}); screen: null; services: root.services }
+
+    function find(item: Item, matches: var): Item {
+        if (matches(item))
+            return item;
+        for (const child of item.children) {
+            const found = find(child, matches);
+            if (found)
+                return found;
+        }
+        return null;
+    }
+
+    function snap(name: string): void {
+        const button = find(widget, child => child.hasImage !== undefined);
+        const next = Object.assign({}, seen);
+        next[name] = [String(widget.iconSource), widget.iconTone, widget.tooltip, button ? button.hasImage : null,
+            service.item.requests];
+        seen = next;
+    }
+
+    Timer {
+        running: true
+        repeat: true
+        interval: 25
+        onTriggered: {
+            const monitor = service.item;
+            if (!monitor || monitor.busy)
+                return;
+            if (root.step === 0 && widget.stateName === "unknown") {
+                root.snap("unknown");
+                root.step = 1;
+                monitor.run("list");
+            } else if (root.step === 1 && widget.stateName === "inactive") {
+                root.snap("inactive");
+                root.step = 2;
+                monitor.run("up", "Office");
+            } else if (root.step === 2 && widget.stateName === "connecting") {
+                root.snap("connecting");
+                root.step = 3;
+            } else if (root.step === 3 && widget.stateName === "active") {
+                root.snap("active");
+                console.log("RESULT " + JSON.stringify(root.seen));
+                Qt.quit();
+            }
+        }
+    }
+    Timer { running: true; interval: 8000; onTriggered: Qt.quit() }
+}
+'''
+        helper = (
+            'import json, pathlib, sys\n'
+            'raised = pathlib.Path(__file__).with_name("raised")\n'
+            'if sys.argv[1] == "up":\n'
+            '    raised.touch()\n'
+            'active = raised.exists()\n'
+            'connected = active and sys.argv[1] == "list"\n'
+            'tunnel = {"name": "Office", "kind": "wireguard", "active": active, "connected": connected,\n'
+            '          "actionable": True}\n'
+            'print(json.dumps({"active": active, "connected": connected, "tunnels": [tunnel]}))\n'
+        )
+        payload, _ = self.run_shell(fixture, helper)
+        seen = json.loads(payload)
+        # Nothing is read at startup: the first state has no icon and no request was made for it.
+        self.assertEqual(seen["unknown"][0], "")
+        self.assertEqual(seen["unknown"][1], "")
+        self.assertEqual(seen["unknown"][4], 0)
+        self.assertEqual(seen["inactive"][0], "")
+        self.assertFalse(seen["inactive"][3])
+        for state in ("connecting", "active"):
+            with self.subTest(state=state):
+                source, tone, tooltip, loaded, _ = seen[state]
+                self.assertTrue(source.endswith("/icons/vpn/wireguard.svg"), source)
+                self.assertEqual(tone, "dark")
+                self.assertTrue(tooltip.endswith(" · WireGuard"), tooltip)
+                self.assertTrue(loaded)
+
+    def test_widget_has_no_wireguard_icon_for_a_tunnel_that_is_not_declared_wireguard(self):
+        fixture = '''
+pragma ComponentBehavior: Bound
+import QtQuick
+import Quickshell
+import qs.core
+import "modules/vpn" as Vpn
+
+ShellRoot {
+    id: root
+    property var services: ({vpn: service.item})
+    Loader {
+        id: service
+        source: "core/VpnService.qml"
+        onLoaded: item.run("list")
+    }
+    Vpn.Widget { id: widget; settings: ({}); screen: null; services: root.services }
+    Timer {
+        running: true
+        repeat: true
+        interval: 25
+        onTriggered: {
+            if (service.item && !service.item.busy && widget.stateName === "active") {
+                console.log("RESULT " + JSON.stringify([String(widget.iconSource), widget.tooltip]));
+                Qt.quit();
+            }
+        }
+    }
+    Timer { running: true; interval: 8000; onTriggered: Qt.quit() }
+}
+'''
+        helper = (
+            'import json\n'
+            'tunnel = {"name": "Office", "kind": "other", "active": True, "connected": True, "actionable": True}\n'
+            'print(json.dumps({"active": True, "connected": True, "tunnels": [tunnel]}))\n'
+        )
+        payload, _ = self.run_shell(fixture, helper)
+        source, tooltip = json.loads(payload)
+        self.assertEqual(source, "")
+        self.assertNotIn("WireGuard", tooltip)
