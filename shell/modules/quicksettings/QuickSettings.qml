@@ -66,9 +66,10 @@ Item {
             gammaPending = false;
     }
 
-    // A running Night Light needs no check.
+    // A running Night Light needs no check. `available` is optimistic until the tools were looked for, so
+    // the check waits for both of them to have been checked (`checked`) and for one to exist.
     function checkGamma(): void {
-        if (!running || !gammaPending || nightlight?.available !== true)
+        if (!running || !gammaPending || nightlight?.checked !== true || nightlight?.available !== true)
             return;
         gammaPending = false;
         if (nightlight.active)
@@ -97,6 +98,9 @@ Item {
         target: controls.nightlight ?? null
         ignoreUnknownSignals: true
         function onAvailableChanged(): void {
+            controls.checkGamma();
+        }
+        function onCheckedChanged(): void {
             controls.checkGamma();
         }
     }

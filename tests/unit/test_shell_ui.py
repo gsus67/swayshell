@@ -114,11 +114,20 @@ class ShellSourceTests(unittest.TestCase):
         self.assertRegex(backlight, r"onWatchingChanged:\s*if \(watching\) refresh\(\)")
         self.assertRegex(controls, r"Backlight\s*\{\s*watching:\s*controls\.openPanels\s*>\s*0\s*\}")
 
-        # Bluetooth: el sondeo de los controles solo corre con el panel abierto.
+        # Bluetooth: ni el módulo suelto ni los controles leen nada al arrancar; solo corre con un
+        # panel abierto (watching de los controles o watch() de un panel). El widget suelto es visible
+        # (available optimista) hasta que una comprobación o lectura demuestre que falta.
         bluetooth = files["bluetooth"]
         self.assertNotRegex(bluetooth, r"\bcheck\(\)")
-        self.assertRegex(bluetooth, r"running:\s*service\.watching;[^\n]*triggeredOnStart:\s*true")
+        self.assertRegex(bluetooth, r"property bool watching:\s*false")
+        self.assertRegex(bluetooth, r"readonly property bool available:\s*!runner\.missing && !failed")
+        self.assertRegex(bluetooth, r"running:\s*service\.watching \|\| service\.viewers > 0;[^\n]*triggeredOnStart:\s*true")
         self.assertRegex(controls, r"BluetoothService\s*\{[\s\S]{0,80}?watching:\s*controls\.openPanels\s*>\s*0")
+        shell = source_of("shell/shell.qml")
+        self.assertNotIn("watching", re.search(r"id: bluetoothLoader.*?\n    \}", shell, re.S).group(0))
+        # La luz nocturna: el gamma espera a que los dos sondeos hayan terminado.
+        self.assertRegex(nightlight, r"readonly property bool checked:\s*wlsunset\.checked && gammastep\.checked")
+        self.assertRegex(controls, r"nightlight\?\.checked !== true \|\| nightlight\?\.available !== true")
 
         # Áreas de trabajo y barra de tareas: swaymsg declarado, sin `test -x` previo.
         for name in ("workspace", "taskbar"):

@@ -60,7 +60,10 @@ Item {
         sourceComponent: LocalRunner {
             executable: "/usr/bin/brightnessctl"
             onFinished: (code, data) => {
-                if (code !== 0) {
+                if (code !== 0 && missing) {
+                    // The first write looked for the tool and found none: say so, with no permission wait.
+                    service.messageKey = "brightness.missing";
+                } else if (code !== 0) {
                     service.messageKey = "brightness.permission";
                     service.nextWrite = Date.now() + service.writeRetry;
                     service.writeRetry = Math.min(300000, service.writeRetry * 2);

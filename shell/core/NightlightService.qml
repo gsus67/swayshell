@@ -9,6 +9,8 @@ Item {
     property bool moduleEnabled: true
     // Not looked for at startup: the module counts as available until a probe finds neither tool.
     readonly property bool available: !(wlsunset.missing && gammastep.missing)
+    // Both explicit checks are done (check() asks for them): only then is `available` a proven answer.
+    readonly property bool checked: wlsunset.checked && gammastep.checked
     readonly property bool active: child.running
     property double nextAttempt: 0
     property int retryDelay: 30000

@@ -93,17 +93,24 @@ function bluetoothService() {
     const calls = [];
     const ctx = vm.createContext({Model: model, snapshot: null, stage: '', nextAttempt: 0,
         retryDelay: 30000, messageKey: '', devicesPending: false, showOutput: '', knownOutput: '',
-        pairedOutput: '', connectedOutput: '', runner: {exists: true, busy: false,
+        pairedOutput: '', connectedOutput: '', watching: false, viewers: 0, failed: false,
+        runner: {missing: false, busy: false,
             run(args) { calls.push(Array.from(args)); return this.accept !== false; }}});
     ctx.service = ctx;
     Object.defineProperties(ctx, {
         busy: {get() {return this.runner.busy || this.stage !== '';}},
-        available: {get() {return this.runner.exists && this.snapshot !== null;}},
-        powered: {get() {return this.available && this.snapshot.powered;}},
-        devices: {get() {return this.available ? this.snapshot.devices : [];}}
+        available: {get() {return !this.runner.missing && !this.failed;}},
+        known: {get() {return this.snapshot !== null;}},
+        powered: {get() {return this.known && this.snapshot.powered;}},
+        devices: {get() {return this.known ? this.snapshot.devices : [];}}
     });
-    const methods = [...source.matchAll(/^    function (\w+)\((.*?)\): \w+ \{([\s\S]*?)^    \}/gm)]
-        .map(m => 'function ' + m[1] + '(' + m[2] + ') {' + m[3] + '}').join('\n');
+    // One-line functions (`function f(): void { ...; }`) are taken first and removed, so the lazy
+    // multi-line pattern cannot swallow the methods that follow them.
+    const oneLine = /^    function (\w+)\((.*?)\): \w+ \{(.*)\}$/gm;
+    const multiLine = /^    function (\w+)\((.*?)\): \w+ \{([\s\S]*?)^    \}/gm;
+    const render = m => 'function ' + m[1] + '(' + m[2] + ') {' + m[3] + '}';
+    const methods = [...source.matchAll(oneLine)].map(render)
+        .concat([...source.replace(oneLine, '').matchAll(multiLine)].map(render)).join('\n');
     vm.runInContext(methods, ctx);
     const handler = source.match(/onFinished: \(code, data\) => \{([\s\S]*?)^        \}/m)[1];
     ctx.reply = (code, data = '') => {ctx.code = code; ctx.data = data;

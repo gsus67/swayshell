@@ -144,6 +144,19 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
             self.assertEqual(len(runs), 2)
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_gamma_check_waits_for_the_night_light_checks_and_never_runs_without_tools(self):
+        with self.run_panel(QML_GAMMA_WAITS_FOR_CHECKS, "GAMMA_WAITS_PASSED") as root:
+            runs = (root / "modules/quicksettings/gamma-runs").read_text().splitlines()
+            self.assertEqual(len(runs), 1)
+
+    def test_gamma_check_source_waits_for_both_night_light_checks(self):
+        controls = (MODULE / "QuickSettings.qml").read_text(encoding="utf-8")
+        self.assertRegex(controls, r"nightlight\?\.checked !== true \|\| nightlight\?\.available !== true")
+        self.assertRegex(controls, r"function onCheckedChanged\(\): void \{\s*controls\.checkGamma\(\);")
+        service = (ROOT / "shell/core/NightlightService.qml").read_text(encoding="utf-8")
+        self.assertRegex(service, r"readonly property bool checked: wlsunset\.checked && gammastep\.checked")
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_eleven_and_crystal_tiles_and_bar_status(self):
         for style in ("eleven", "crystalshell"):
             for minimal in (True, False):
@@ -266,6 +279,7 @@ ShellRoot {
     QtObject {
         id: nightlight
         property bool available: root.hardware
+        property bool checked: true
         property bool active: false
         // The real service looks for its tools in check(), which the controls call as a panel opens.
         property int checks: 0
@@ -643,6 +657,7 @@ ShellRoot {
     QtObject {
         id: readyNightlight
         property bool available: true
+        property bool checked: true
         property bool active: false
         function check() {}
         function toggle() {}
@@ -775,6 +790,60 @@ ShellRoot {
 '''
 
 
+# The Night Light tool is optimistic (`available` is true until a check proves it missing), so the gamma
+# check must wait for `checked`: it never runs before both tools were looked for, and never when neither exists.
+_GAMMA_HEAD = QML_GAMMA_LIFECYCLE[:QML_GAMMA_LIFECYCLE.index("    function verify() {")]
+_GAMMA_TAIL = QML_GAMMA_LIFECYCLE[QML_GAMMA_LIFECYCLE.index("    // Number of gamma checks so far"):]
+QML_GAMMA_WAITS_FOR_CHECKS = _GAMMA_HEAD.replace(
+    "        id: nightlight\n        property bool available: root.hardware\n        property bool checked: true\n",
+    "        id: nightlight\n        property bool available: root.hardware\n        property bool checked: root.looked\n",
+).replace("    property bool wifiHardware: false\n",
+          "    property bool wifiHardware: false\n    property bool looked: false\n") + r'''    function verify() {
+        const settings = primary.item?.widget?.quickSettings;
+        if (phase === -1 && settings?.running && settings.widgets === 1) {
+            // The tool counts as available before anything looked for it: opening the panel must not run the check.
+            hardware = true;
+            panel.open();
+            require(panel.item && settings.gammaPending && !settings.gammaRequested,
+                "abrir con la herramienta aún sin comprobar deja el gamma pendiente");
+            since = Date.now();
+            phase++;
+        } else if (phase === 0 && Date.now() - since > 700) {
+            // gammaRequested is what instantiates GammaProbe, so while it is false nothing ran (the run
+            // log does not exist yet and is not read).
+            require(settings.gammaPending && !settings.gammaRequested,
+                "sin comprobar la herramienta no se lanza gamma_probe.py");
+            looked = true;
+            since = Date.now();
+            phase++;
+        } else if (phase === 1 && Date.now() - since > 1200) {
+            require(runs() === 1 && !settings.gammaPending, "al terminar la comprobación se lanza una vez: " + runs());
+            // Neither tool exists: the check is done, available is false and the probe never runs.
+            panel.active = false;
+            hardware = false;
+            looked = false;
+            panel.open();
+            // gammaRequested stays true after the first check (the probe is loaded for good), so the
+            // reopening is pending and, below, the run count proves nothing ran.
+            require(panel.item && settings.gammaPending, "reapertura pendiente");
+            looked = true;
+            since = Date.now();
+            phase++;
+        } else if (phase === 2 && Date.now() - since > 1200) {
+            require(runs() === 1 && settings.gammaPending, "sin ninguna herramienta no se lanza nunca: " + runs());
+            console.log("GAMMA_WAITS_PASSED");
+            panel.active = false;
+            primary.active = false;
+            phase++;
+            since = Date.now();
+        } else if (phase === 3 && Date.now() - since > 300) {
+            Qt.exit(0);
+        }
+    }
+
+''' + _GAMMA_TAIL
+
+
 QML_ELEVEN = r'''
 pragma ComponentBehavior: Bound
 import QtQuick
@@ -858,6 +927,7 @@ ShellRoot {
     QtObject {
         id: nightlight
         property bool available: root.hasNightlight
+        property bool checked: true
         property bool active: false
         function check() {}
         function toggle() { active = !active; root.record("nightlight"); }

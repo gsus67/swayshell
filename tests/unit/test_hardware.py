@@ -182,6 +182,135 @@ ShellRoot {
         self.assertIn("ARGS --device intel_backlight --min-value=1 set 72%", output)
 
     @unittest.skipUnless(QS, "quickshell requerido")
+    def test_brightness_write_without_brightnessctl_says_the_tool_is_missing(self):
+        def prepare(root):
+            mock = root / "mock"
+            mock.mkdir()
+            for name in ("SysfsService.qml", "HardwareModel.js"):
+                (mock / name).symlink_to(ROOT / "shell/core" / name)
+            # The first run() looks for the tool, finds none and ends with finished(-1), as LocalRunner does.
+            (mock / "LocalRunner.qml").write_text('''import QtQuick
+Item {
+    required property string executable
+    property bool missing: false
+    signal finished(int code, string data)
+    function run(args) { console.log("ARGS " + args.join(" ")); missing = true; finished(-1, ""); return true; }
+}
+''')
+            (root / "intel_backlight").mkdir()
+            (root / "intel_backlight/brightness").write_text("50")
+            (root / "intel_backlight/max_brightness").write_text("100")
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock" as Mock
+ShellRoot {
+    Mock.SysfsService { id: brightness; batteryMode: false; settings: ({}); directory: FIXTURE }
+    Timer {
+        interval: 300; running: true
+        onTriggered: {
+            brightness.adjust(-1);
+            console.log("FIRST " + JSON.stringify([brightness.messageKey, brightness.nextWrite, brightness.writeRetry]));
+            brightness.adjust(-1);
+            console.log("SECOND " + JSON.stringify([brightness.messageKey, brightness.nextWrite, brightness.writable]));
+            Qt.quit();
+        }
+    }
+}
+''', prepare)
+        first = next(line.split("FIRST ", 1)[1] for line in output.splitlines() if "FIRST " in line)
+        self.assertEqual(json.loads(first), ["brightness.missing", 0, 30000])
+        second = next(line.split("SECOND ", 1)[1] for line in output.splitlines() if "SECOND " in line)
+        self.assertEqual(json.loads(second), ["brightness.missing", 0, False])
+        self.assertEqual(output.count("ARGS "), 1)
+        for language in ("es", "en"):
+            texts = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
+            self.assertIn("brightnessctl", texts["brightness.missing"], language)
+            self.assertNotEqual(texts["brightness.missing"], texts["brightness.permission"], language)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_loose_bluetooth_runs_nothing_until_a_panel_opens(self):
+        def prepare(root):
+            mock = root / "mock"
+            mock.mkdir()
+            for name in ("BluetoothService.qml", "HardwareModel.js"):
+                (mock / name).symlink_to(ROOT / "shell/core" / name)
+            # Counts every look at the tool and every run: the service must ask for none of them by itself.
+            (mock / "LocalRunner.qml").write_text('''import QtQuick
+Item {
+    id: runner
+    required property string executable
+    property bool checked: false
+    property bool exists: false
+    readonly property bool missing: checked && !exists
+    property bool busy: false
+    signal finished(int code, string data)
+    function check() { console.log("CHECK " + executable); }
+    function run(args) {
+        if (busy) return false;
+        console.log("RUN " + args.join(" "));
+        busy = true;
+        reply.start();
+        return true;
+    }
+    Timer {
+        id: reply; interval: 20
+        onTriggered: {
+            runner.checked = true; runner.exists = true; runner.busy = false;
+            runner.finished(0, "Controller AA:BB:CC:DD:EE:FF (public)\\n\\tPowered: yes\\n");
+        }
+    }
+}
+''')
+        output = self.run_qml('''
+import QtQuick
+import Quickshell
+import "mock" as Mock
+ShellRoot {
+    Mock.BluetoothService { id: bluetooth; settings: ({interval: 5}) }
+    Timer {
+        interval: 700; running: true
+        onTriggered: {
+            console.log("IDLE " + JSON.stringify([bluetooth.available, bluetooth.known, bluetooth.powered]));
+            // Acting before the first read must not switch anything.
+            bluetooth.setPower();
+            console.log("PANEL_OPENS");
+            bluetooth.watch();
+            after.start();
+        }
+    }
+    Timer {
+        id: after; interval: 400
+        onTriggered: {
+            console.log("OPEN " + JSON.stringify([bluetooth.available, bluetooth.known, bluetooth.powered]));
+            bluetooth.unwatch();
+            Qt.quit();
+        }
+    }
+}
+''', prepare)
+        before, _, after = output.partition("PANEL_OPENS")
+        self.assertNotIn("CHECK ", before)
+        self.assertNotIn("RUN ", before)
+        self.assertEqual(json.loads(before.split("IDLE ", 1)[1].splitlines()[0]), [True, False, False])
+        self.assertEqual(after.count("RUN show"), 1)
+        self.assertNotIn("RUN power", after)
+        self.assertEqual(json.loads(after.split("OPEN ", 1)[1].splitlines()[0]), [True, True, True])
+
+    def test_loose_bluetooth_is_not_started_by_the_shell_and_panels_ask_for_it(self):
+        shell = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
+        loader = re.search(r"id: bluetoothLoader.*?\n    \}", shell, re.S).group(0)
+        self.assertNotIn("watching", loader)
+        service = (ROOT / "shell/core/BluetoothService.qml").read_text(encoding="utf-8")
+        self.assertRegex(service, r"property bool watching: false")
+        self.assertRegex(service, r"readonly property bool available: !runner\.missing && !failed")
+        self.assertRegex(service, r"running: service\.watching \|\| service\.viewers > 0")
+        for panel in ("bluetooth", "quicksettings"):
+            source = (ROOT / f"shell/modules/{panel}/Panel.qml").read_text(encoding="utf-8")
+            self.assertRegex(source, r"followed\.watch\(\)", panel)
+            self.assertRegex(source, r"followed\.unwatch\(\)", panel)
+
+    @unittest.skipUnless(QS, "quickshell requerido")
     def test_brightness_icon_slider_and_missing_device(self):
         output = self.run_qml('''
 import QtQuick

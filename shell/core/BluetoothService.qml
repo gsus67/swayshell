@@ -5,13 +5,18 @@ import "HardwareModel.js" as Model
 Item {
     id: service
     required property var settings
-    // The status is read only while this is true: the loose module reads it from the start (the user
-    // enabled it), the controls panel only while a panel is open.
-    property bool watching: true
+    // Nothing is looked for or read at startup. The status is read, and then repeated, only while an
+    // owner asks for it (`watching`) or a panel showing it is open (watch()/unwatch()).
+    property bool watching: false
+    property int viewers: 0
     property var snapshot: null
-    readonly property bool available: runner.exists && snapshot !== null
-    readonly property bool powered: available && snapshot.powered
-    readonly property var devices: available ? snapshot.devices : []
+    // Optimistic like the Night Light tool: the module counts as available (its widget is shown) until
+    // a look at the tool or a read proves otherwise.
+    property bool failed: false
+    readonly property bool available: !runner.missing && !failed
+    readonly property bool known: snapshot !== null
+    readonly property bool powered: known && snapshot.powered
+    readonly property var devices: known ? snapshot.devices : []
     readonly property bool busy: runner.busy || stage !== ""
     property string stage: ""
     property string showOutput: ""
@@ -23,7 +28,10 @@ Item {
     property int retryDelay: 30000
     property string messageKey: ""
     readonly property string message: Core.I18n.t(messageKey)
+    function watch(): void { viewers++; }
+    function unwatch(): void { viewers = Math.max(0, viewers - 1); }
     function failure(): void {
+        failed = true;
         if (snapshot !== null) snapshot = null;
         stage = "";
         nextAttempt = Date.now() + retryDelay;
@@ -46,11 +54,11 @@ Item {
         refresh();
     }
     function setPower(): void {
-        if (!available || busy) return;
+        if (!known || busy) return;
         start("action", ["power", powered ? "off" : "on"]);
     }
     function toggleDevice(address): void {
-        if (!available || !powered || busy) return;
+        if (!known || !powered || busy) return;
         const device = devices.find(row => row.address === address);
         const args = device ? Model.deviceArgs(device.connected ? "disconnect" : "connect", address, devices) : null;
         if (args) start("action", args);
@@ -59,6 +67,7 @@ Item {
         const next = Model.bluetooth(showOutput, knownOutput, pairedOutput, connectedOutput);
         stage = "";
         if (next === null) { failure(); return; }
+        failed = false;
         if (JSON.stringify(snapshot) !== JSON.stringify(next)) snapshot = next;
         retryDelay = 30000; nextAttempt = 0;
     }
@@ -92,7 +101,7 @@ Item {
     }
     Timer {
         interval: Math.max(5, Model.interval(service.settings.interval)) * 1000
-        running: service.watching; repeat: true; triggeredOnStart: true
+        running: service.watching || service.viewers > 0; repeat: true; triggeredOnStart: true
         onTriggered: service.refresh()
     }
 }
