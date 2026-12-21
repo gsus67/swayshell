@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Guía de contribución: depuración de QML (#169).** `CONTRIBUTING.md` explica que
+  Quickshell 0.2.1 oculta `console.log` y que se depura con
+  `QT_LOGGING_RULES=qml.debug=true`; una prueba comprueba la nota.
+
 - **RPM de ChatGPT: se rechaza un paquete sin firma (auditoría C02, #166).** `rpm -K`
   sale con 0 cuando el paquete no está firmado y solo valida los resúmenes
   (`digests OK`). Ahora la instalación exige `signatures OK` en su salida; sin ella
