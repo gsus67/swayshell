@@ -12,10 +12,10 @@ if LIB_DIR.is_dir():
 
 from swayshell.i18n import LANGUAGES, t, using_language
 from swayshell.selinux import (
-    SelinuxError, decode_local_ports, detect_binaries, error_key, list_local_ports, preview_boolean,
-    preview_context, preview_list_local_ports, preview_port, preview_relabel, preview_remove_context,
-    preview_remove_port, read_booleans, read_summary, relabel, remove_context, remove_port, set_boolean,
-    set_context, set_port,
+    SelinuxError, check_label, decode_local_ports, detect_binaries, error_key, list_file_rules,
+    list_local_ports, list_policy_ports, preview_boolean, preview_context, preview_list_local_ports,
+    preview_list_policy_ports, preview_port, preview_relabel, preview_remove_context, preview_remove_port,
+    read_booleans, read_summary, relabel, remove_context, remove_port, set_boolean, set_context, set_port,
 )
 
 READERS = {"summary": read_summary, "booleans": read_booleans}
@@ -28,9 +28,15 @@ BOOLEAN_ACTIONS = {"preview-boolean": preview_boolean, "set-boolean": set_boolea
 #   preview-remove-context / remove-context  <pattern>
 #   preview-remove-port / remove-port        <tcp|udp> <port or range> [<local rules JSON>]
 #   preview-list-local-ports / list-local-ports   (no arguments)
+#   preview-list-policy-ports / list-policy-ports (no arguments)
+#   list-file-rules                          (no arguments)
+#   check-label                              <path>
 # The preview ones show the exact commands and run nothing with privileges; the others ask Polkit.
-# `list-local-ports` is the only read that asks Polkit (the local port rules are root-only); its
-# `rules` come back as the optional JSON argument of the port actions, checked by `decode_local_ports`.
+# `list-local-ports` and `list-policy-ports` are the only reads that ask Polkit (the policy store is
+# root-only): `list-local-ports` rules come back as the optional JSON argument of the port actions,
+# checked by `decode_local_ports`; the ones of `list-policy-ports` are only shown. `list-file-rules`
+# (the file `file_contexts.local`) and `check-label` (`matchpathcon`) read as the user, with no
+# privilege and no preview, and never change anything.
 CONTEXT_ACTIONS = {
     "preview-context": (preview_context, 2, 3),
     "set-context": (set_context, 2, 3),
@@ -44,6 +50,10 @@ CONTEXT_ACTIONS = {
     "remove-port": (remove_port, 2, 3),
     "preview-list-local-ports": (preview_list_local_ports, 0, 0),
     "list-local-ports": (list_local_ports, 0, 0),
+    "preview-list-policy-ports": (preview_list_policy_ports, 0, 0),
+    "list-policy-ports": (list_policy_ports, 0, 0),
+    "list-file-rules": (list_file_rules, 0, 0),
+    "check-label": (check_label, 1, 1),
 }
 # The actions whose last optional argument is the JSON of the local port rules, and the position
 # (arguments after the action) from which it is that argument.

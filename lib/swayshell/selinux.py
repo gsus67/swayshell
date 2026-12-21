@@ -2,8 +2,8 @@
 contexts, port labels and relabeling).
 
 Only the closed list of official binaries (`sestatus`, `getenforce`, `getsebool`, `setsebool`,
-`semanage`, `restorecon`, `pkexec` and `systemd-run`) is used, found by absolute path (never
-through PATH). Every command runs without a shell, with a fixed argv, a timeout, a minimal
+`semanage`, `restorecon`, `matchpathcon`, `pkexec` and `systemd-run`) is used, found by absolute
+path (never through PATH). `matchpathcon` only reads (the label of a path against the policy). Every command runs without a shell, with a fixed argv, a timeout, a minimal
 `LC_ALL=C` environment and bounded output. Nothing runs on import. The only changes this module
 can build are `setsebool [-P] <name> <on|off>` for a boolean that `getsebool -a` lists,
 `semanage fcontext -a|-d`, `semanage port -a|-d` and `restorecon [-R]`, through pure
@@ -34,6 +34,7 @@ GETSEBOOL_PATHS = ("/usr/sbin/getsebool", "/usr/bin/getsebool")
 SETSEBOOL_PATHS = ("/usr/sbin/setsebool", "/usr/bin/setsebool")
 SEMANAGE_PATHS = ("/usr/sbin/semanage", "/usr/bin/semanage")
 RESTORECON_PATHS = ("/usr/sbin/restorecon", "/usr/bin/restorecon")
+MATCHPATHCON_PATHS = ("/usr/sbin/matchpathcon", "/usr/bin/matchpathcon")
 PKEXEC_PATHS = ("/usr/bin/pkexec",)
 SYSTEMD_RUN_PATHS = ("/usr/bin/systemd-run",)
 BINARY_PATHS = {
@@ -43,6 +44,7 @@ BINARY_PATHS = {
     "setsebool": SETSEBOOL_PATHS,
     "semanage": SEMANAGE_PATHS,
     "restorecon": RESTORECON_PATHS,
+    "matchpathcon": MATCHPATHCON_PATHS,
     "pkexec": PKEXEC_PATHS,
     "systemd_run": SYSTEMD_RUN_PATHS,
 }
@@ -101,6 +103,17 @@ PORT_MAX = 65535
 # The text travels as one command-line argument, which Linux limits to 128 KiB.
 LOCAL_PORTS_ARGUMENT_LIMIT = 96 * 1024
 MAX_LOCAL_PORTS = 1024
+# The read-only lists (nothing is handed back to an action): the rules of `file_contexts.local`, the
+# ports of the whole policy, and the label of one path. Every count and length is bounded; what does
+# not fit is `selinux.output_too_large`, never a cut list.
+MAX_FILE_RULES = 512
+FILE_RULE_PATTERN_MAX = 512
+CONTEXT_MAX_LENGTH = 256
+MAX_POLICY_PORTS = 4096
+LABEL_OUTPUT_LIMIT = 4096
+LABEL_REASON_MAX = 128  # the longest reason (a system error) of `matchpathcon -V` that is accepted
+CONTEXT_RE = re.compile(r"[A-Za-z0-9_:.,-]{1,256}", re.ASCII)
+NO_CONTEXT = "<<none>>"  # what a rule that removes the label has as its context
 RELABEL_SCOPES = ("recursive", "single")
 
 
@@ -115,7 +128,7 @@ ERROR_KEYS = frozenset({
     "selinux.boolean_invalid", "selinux.boolean_unknown", "selinux.privilege_unavailable",
     "selinux.apply_failed", "selinux.boolean_unchanged",
     "selinux.path_invalid", "selinux.type_invalid", "selinux.port_invalid", "selinux.context_failed",
-    "selinux.relabel_failed", "selinux.port_failed",
+    "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
     # The checks that observe the system (selinux_preflight.PREFLIGHT_KEYS is exactly these seven).
     "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
     "selinux.preflight.nested_mount", "selinux.preflight.rule_missing", "selinux.preflight.disabled",
@@ -613,6 +626,16 @@ def build_list_local_ports(binaries):
     return [pkexec, semanage, "port", "-l", "-C"]
 
 
+def build_list_policy_ports(binaries):
+    """`[pkexec, semanage, "port", "-l"]`: every port label of the policy, read-only. Pure.
+
+    It reads the same root-only policy store as the local rules (`build_list_local_ports`), so it is
+    an explicit action with its own Polkit confirmation too.
+    """
+    pkexec, semanage = _privileged_tools(binaries, "semanage", SEMANAGE_PATHS)
+    return [pkexec, semanage, "port", "-l"]
+
+
 def port_rule(selinux_type, protocol, port):
     """(type, protocol, port) of a local port rule, or `selinux.read_failed` if it has another shape."""
     if not _text(selinux_type) or LOCAL_TYPE_RE.fullmatch(selinux_type) is None:
@@ -947,7 +970,11 @@ def list_local_ports(*, binaries=None, run=None, euid=None, env=None):
     command, as for every privileged action.
     """
     binaries, run = _start(binaries, euid, run)
-    argv = build_list_local_ports(binaries)
+    return _read_port_rules(build_list_local_ports(binaries), MAX_LOCAL_PORTS, binaries, run, env)
+
+
+def _read_port_rules(argv, limit, binaries, run, env):
+    """The rules `semanage port -l [-C]` prints, through one privileged read; at most `limit` of them."""
     outcome = {"command": preview_command(argv)}
     result = _launch(argv, SESSION_TIMEOUT_SECONDS, binaries, env, run)
     if result.timed_out:
@@ -960,7 +987,7 @@ def list_local_ports(*, binaries=None, run=None, euid=None, env=None):
         rules = _preflight().parse_local_ports(result.stdout.splitlines())
     except SelinuxError as error:
         return {"ok": False, "messageKey": error_key(str(error)), **outcome}
-    if len(rules) > MAX_LOCAL_PORTS:  # more than can be handed back as an argument
+    if len(rules) > limit:  # more than can be handed back (or shown) as one answer
         return {"ok": False, "messageKey": "selinux.output_too_large", **outcome}
     return {"ok": True, "messageKey": "", **outcome,
             "rules": [{"type": kind, "protocol": protocol, "port": port} for kind, protocol, port in rules]}
@@ -970,6 +997,144 @@ def preview_list_local_ports(*, binaries=None, run=None, euid=None):
     """The command `list_local_ports` would run, without running it."""
     binaries, _ = _start(binaries, euid, run)
     return {"ok": True, "messageKey": "", "command": preview_command(build_list_local_ports(binaries))}
+
+
+def list_policy_ports(*, binaries=None, run=None, euid=None, env=None):
+    """The ports the whole policy labels (`semanage port -l`): a read, through one explicit Polkit read.
+
+    The policy store is root-only for this listing too (as for the local rules), so it is the same
+    kind of explicit action with its own confirmation, never a raise of the interface's own
+    privileges. The answer is only shown: it is never handed back to a change. Same shape as
+    `list_local_ports`.
+    """
+    binaries, run = _start(binaries, euid, run)
+    return _read_port_rules(build_list_policy_ports(binaries), MAX_POLICY_PORTS, binaries, run, env)
+
+
+def preview_list_policy_ports(*, binaries=None, run=None, euid=None):
+    """The command `list_policy_ports` would run, without running it."""
+    binaries, _ = _start(binaries, euid, run)
+    return {"ok": True, "messageKey": "", "command": preview_command(build_list_policy_ports(binaries))}
+
+
+def list_file_rules(*, binaries=None, run=None, euid=None, readers=None):
+    """The local file rules (`file_contexts.local`), read as the user without running any program.
+
+    `rules` is a list of `{pattern, fileType, context}`: `fileType` is `all` or the flag of the
+    rule (`--`, `-d`, ...), and the context is the whole text. The file of the active policy is read
+    exactly as the preflight reads it; no privilege is used and nothing is changed.
+    """
+    _require_user(euid)
+    reader = _readers(readers, "read_text").get("read_text")
+    return {"ok": True, "messageKey": "", "rules": _preflight().read_local_rule_list(reader)}
+
+
+def _single_line(text):
+    """The only line of `text` (without its end of line), or `selinux.read_failed`."""
+    lines = text.splitlines()
+    if len(lines) != 1:
+        raise SelinuxError("selinux.read_failed")
+    return lines[0]
+
+
+def _context(text):
+    """`text` when it is a SELinux context of the bounded grammar (or `<<none>>`), else `selinux.read_failed`."""
+    if not _text(text) or not (text == NO_CONTEXT or (CONTEXT_RE.fullmatch(text) and text.count(":") >= 2)):
+        raise SelinuxError("selinux.read_failed")
+    return text
+
+
+def _label_verification_output(result):
+    """(stdout, exit code) of a finished `matchpathcon -V`, or a SelinuxError for what cannot be trusted.
+
+    The program exits with 0 when the label is right and with 1 when it is not (or cannot be read)
+    and prints the answer on stdout in both cases. Any other code, a timeout, a cut output or a
+    failure to start it is a failed read.
+    """
+    if result.timed_out:
+        raise SelinuxError("selinux.timeout")
+    if result.truncated:
+        raise SelinuxError("selinux.output_too_large")
+    if result.os_error or result.returncode not in (0, 1):
+        raise SelinuxError("selinux.read_failed")
+    return result.stdout, result.returncode
+
+
+def _label_reason(reason):
+    """`reason` when it is the bounded printable text of a system error, else `selinux.read_failed`."""
+    if not (_text(reason) and 0 < len(reason) <= LABEL_REASON_MAX and reason.isprintable()):
+        raise SelinuxError("selinux.read_failed")
+    return reason
+
+
+def parse_label_verification(text, path, expected, returncode):
+    """(status, actual) of the output of `matchpathcon -V PATH` that exited with `returncode`.
+
+    Only four exact lines are accepted, each with the exit code the program gives it:
+    `PATH verified.` (exit 0, `match`, `actual` is "": the comparison ignores the SELinux user, so
+    the label on disk is not claimed to be the expected one) and, all of them with exit 1,
+    `PATH has context ACTUAL, should be EXPECTED` (`mismatch`),
+    `actual context unknown: REASON, should be EXPECTED` and `PATH error: REASON` (the path does not
+    exist or cannot be read; both are `unknown`, `actual` is ""). The EXPECTED of a line must be the
+    context that `matchpathcon -n` gave (`expected`). Any other text or code is
+    `selinux.read_failed`; the contexts are checked, never trusted.
+    """
+    line = _single_line(text)
+    if line == f"{path} verified.":
+        if returncode != 0:
+            raise SelinuxError("selinux.read_failed")
+        return "match", ""
+    if returncode != 1:
+        raise SelinuxError("selinux.read_failed")
+    prefix = f"{path} has context "
+    if line.startswith(prefix):
+        actual, separator, should = line[len(prefix):].partition(", should be ")
+        if separator and _context(should) == expected and _context(actual) != expected:
+            return "mismatch", actual
+    prefix = "actual context unknown: "
+    if line.startswith(prefix):
+        reason, separator, should = line[len(prefix):].rpartition(", should be ")
+        if separator and _context(should) == expected:
+            _label_reason(reason)
+            return "unknown", ""
+    prefix = f"{path} error: "
+    if line.startswith(prefix):
+        _label_reason(line[len(prefix):])
+        return "unknown", ""
+    raise SelinuxError("selinux.read_failed")
+
+
+def check_label(path, *, binaries=None, run=None, euid=None, readers=None):
+    """Whether the label of `path` is the one the policy expects (`matchpathcon`), read-only, as the user.
+
+    Two reads with a fixed argv, both without translation (`-N`, the raw contexts):
+    `matchpathcon -N -n PATH` (the expected context) and `matchpathcon -N -V PATH` (it compares with
+    the label on disk; exit 0 when it is right, 1 when it is not). The path has the grammar of every
+    other action (below an allowed root, no `..`, no pattern), so it never starts with `-`;
+    `matchpathcon` never changes a label. `status` is `match` (`current` is "": the comparison
+    ignores the SELinux user, so the label on disk is not claimed to be the expected one),
+    `mismatch` (`current` is the label on disk) or `unknown` (the label on disk could not be read,
+    for instance because the path does not exist or cannot be read; `current` is "").
+
+    `matchpathcon -V` resolves the real path before it reads the label and the rule, while `-n` and
+    the `should be` of `-V` look the path up as it is written: with a symbolic link in any part of
+    the path the two would describe different files. So, before anything runs, every component is
+    read without following links (`lstat`, the reader of the preflight) and a link is refused as
+    `selinux.path_symlink`; a component that does not exist ends the walk (the answer is `unknown`).
+    """
+    binaries, run = _start(binaries, euid, run)
+    validate_path(path)
+    program = binaries.get("matchpathcon")
+    if not (_text(program) and program in MATCHPATHCON_PATHS):
+        raise SelinuxError("selinux.unavailable")
+    _preflight().check_no_link(path, **_readers(readers, "lstat"))
+    expected = _context(_single_line(_output(
+        run([program, "-N", "-n", path], timeout=TIMEOUT_SECONDS, limit=LABEL_OUTPUT_LIMIT))))
+    text, code = _label_verification_output(
+        run([program, "-N", "-V", path], timeout=TIMEOUT_SECONDS, limit=LABEL_OUTPUT_LIMIT))
+    status, actual = parse_label_verification(text, path, expected, code)
+    return {"ok": True, "messageKey": "", "path": path, "status": status, "current": actual,
+            "expected": expected}
 
 
 def _port_plan(protocol, port, port_type, binaries, run, euid, local_ports):

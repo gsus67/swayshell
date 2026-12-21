@@ -200,8 +200,9 @@ prueba por separado.
   `selinux.boolean_invalid`, `selinux.boolean_unknown`, `selinux.privilege_unavailable`,
   `selinux.apply_failed`, `selinux.boolean_unchanged`, las de contextos y puertos
   (`selinux.path_invalid`, `selinux.type_invalid`, `selinux.port_invalid`,
-  `selinux.context_failed`, `selinux.relabel_failed`, `selinux.port_failed`) y las siete
-  `selinux.preflight.*` (las 24 del `ERROR_KEYS` del backend; una prueba compara ambas
+  `selinux.context_failed`, `selinux.relabel_failed`, `selinux.port_failed`,
+  `selinux.path_symlink`) y las siete
+  `selinux.preflight.*` (las 25 del `ERROR_KEYS` del backend; una prueba compara ambas
   listas); cualquier otra (desconocida, de un texto que
   no es un error, o que no es una cadena) se muestra como `selinux.read_failed`. La
   misma lista la aplica el puente (`error_key()` en `lib/swayshell/selinux.py`, usada por `selinux_cli.py`) antes de imprimir el JSON.
@@ -558,8 +559,8 @@ allí. Los rangos no tienen enlace.
 
 ### Qué no hace todavía
 
-- No lista las reglas locales de archivos ni comprueba la etiqueta de una ruta (el puente
-  no tiene esas acciones), ni muestra los puertos de la política en solo lectura.
+- Las lecturas de solo lectura (reglas locales de archivos, etiqueta de una ruta y puertos
+  de la política) se añaden en el PR 5c, más abajo.
 
 ### Pruebas
 
@@ -569,3 +570,113 @@ la del cambio, reglas de puertos como último argumento, plazos de 160 y 300 s, 
 reintentos (también tras un plazo agotado y con la ruta de reetiquetado comprobada),
 reintento en terminal, enlace a Cortafuegos, claves de error, paridad de `i18n` y que las
 vistas nuevas solo usan colores del tema.
+
+## Lecturas de contextos y puertos (PR 5c)
+
+Cubre los tres huecos de `docs/DISENO-SELINUX-FIREWALL.md` (§2.3). Las tres lecturas se
+ejecutan solo con una acción explícita del usuario: abrir la página no lee nada.
+
+### Reglas locales de archivos (`list-file-rules`)
+
+Lee sin privilegios `file_contexts.local` de la política activa
+(`/etc/selinux/POLÍTICA/contexts/files/`, con POLÍTICA = `SELINUXTYPE` de
+`/etc/selinux/config`, la misma que usa la comprobación previa; no se fija `targeted`) con
+el mismo lector y el mismo analizador que la comprobación previa (`read_local_rule_list` y
+`_local_rule_lines` en `selinux_preflight.py`) y devuelve cada regla como patrón, tipo de
+archivo y contexto. No ejecuta ningún programa.
+
+- Límites: 512 reglas, 512 caracteres (puntos de código) por patrón y 256 por contexto;
+  pasarse de uno responde `selinux.output_too_large` y no se recorta nada. Una línea con
+  otra forma, un patrón que no empieza por `/`, un carácter de control o un contexto fuera
+  de la gramática de SELinux responde `selinux.preflight.read_failed`. La interfaz exige lo
+  mismo de cada regla (`validFileRules`: patrón que empieza por `/`, imprimible, hasta 512
+  caracteres contados por punto de código, no por unidad UTF-16) y rechaza la lista entera
+  si una no lo cumple. Si el archivo no existe, la lista está vacía.
+- `fileType` es `all` o el indicador de la regla (`--`, `-d`, ...).
+- Tamaño máximo de la respuesta: el ayudante imprime el JSON con `ensure_ascii`, así que un
+  carácter fuera del plano básico ocupa 12 (dos escapes `\uXXXX`). La interfaz calcula su
+  límite (`fileRulesResponseLimit` en `SelinuxContexts.js`) con las mismas cotas, 512 ×
+  ((512 + 256) × 12 + 64) + 1024 = 4752384 caracteres, y no con un número redondo que una
+  lista válida pueda superar; las pruebas imprimen la peor lista posible y comprueban que
+  cabe.
+- La interfaz muestra «Cargar reglas», una búsqueda y «Mostrar más».
+
+### Etiqueta de una ruta (`check-label`)
+
+Ejecuta `matchpathcon` (paquete oficial de Fedora `libselinux-utils`, ruta absoluta de
+una lista cerrada, sin `PATH`) como el usuario, dos veces y siempre con `-N` (contextos
+sin traducir): `-N -n RUTA` para la etiqueta que debería tener y `-N -V RUTA` para
+compararla con la actual.
+
+- La ruta se valida igual que en las demás acciones (`validate_path`: bajo una raíz
+  permitida, sin `..` ni patrones, por lo que nunca empieza por `-`). Antes de ejecutar
+  nada se rechaza una ruta o unos argumentos incorrectos.
+- Ningún enlace simbólico en la ruta: `matchpathcon -V` resuelve la ruta real antes de leer
+  la etiqueta del disco y la regla, mientras que `-n` y el `should be` de `-V` buscan la
+  ruta tal como se escribió; con un enlace en cualquier carpeta de la ruta (por ejemplo
+  `/srv/www` → `/data/www`) la interfaz mostraría `match` con una etiqueta esperada que no
+  es la que `restorecon` aplicaría. Por eso, antes de ejecutar nada, se lee cada componente
+  de la ruta sin seguir enlaces (`lstat`, el mismo lector inyectable de la comprobación
+  previa: `check_no_link` en `selinux_preflight.py`) y, si alguno es un enlace, se responde
+  `selinux.path_symlink` («usa la ruta real») sin ejecutar `matchpathcon`. Un componente
+  que no existe termina el recorrido sin error (el resultado es `unknown`, como antes) y
+  uno que no se puede leer es `selinux.read_failed`. La interfaz muestra el mensaje como
+  cualquier otro error de la comprobación.
+- Resultado: `match`, `mismatch` o `unknown` (la etiqueta del disco no se pudo leer, por
+  ejemplo porque la ruta no existe o no se puede leer), con la etiqueta esperada y, solo en
+  `mismatch`, la actual. En `match` no se devuelve la etiqueta actual: `matchpathcon -V`
+  compara sin el usuario SELinux, así que la del disco puede diferir de la esperada en ese
+  campo; la interfaz solo pinta la esperada. Cada ejecución tiene un plazo de 10 s y una
+  salida limitada a 4096 bytes.
+- La línea de `-V` solo puede ser una de cuatro formas exactas (las de `matchpathcon.c` de
+  libselinux), cada una con su código de salida: `RUTA verified.` con código 0 (`match`) y,
+  con código 1, `RUTA has context ACTUAL, should be ESPERADA` (`mismatch`),
+  `actual context unknown: MOTIVO, should be ESPERADA` y `RUTA error: MOTIVO` (ruta
+  inexistente o ilegible, `ENOENT` o `EACCES`; las dos últimas son `unknown`). El motivo
+  debe ser texto imprimible de hasta 128 caracteres; la `ESPERADA` de la línea debe ser la
+  de `-n`, y una etiqueta actual igual a la esperada no es un `mismatch`. Un código distinto
+  de 0 y 1, `verified` con código 1, cualquier otra forma con código 0, un plazo agotado, una
+  salida cortada o un fallo al lanzar el programa son `selinux.read_failed`,
+  `selinux.timeout` o `selinux.output_too_large`; nunca un resultado.
+- La interfaz solo muestra el resultado, y también el fallo, de la ruta escrita: una
+  respuesta que llega después de cambiar el campo se ignora y un mensaje de error deja de
+  verse al editar la ruta (`labelMessagePath`).
+- Se añade `matchpathcon` a `scripts/install.sh` (paquete `libselinux-utils`) y a la
+  lista de programas aprobados de `tests/unit/test_project_rules.py`.
+
+### Puertos de la política (`list-policy-ports`)
+
+`semanage port -l` necesita privilegios, así que usa el patrón explícito de
+`list-local-ports`: `preview-list-policy-ports` muestra la orden exacta, el usuario
+confirma y solo entonces se ejecuta `pkexec semanage port -l` con Polkit. La interfaz
+no se eleva nunca ni lo hace por su cuenta.
+
+- La interfaz muestra una fila por puerto o rango (`tipo`, protocolo, puerto), no una fila
+  por tipo con todos sus puertos agrupados como sugiere `docs/DISENO-SELINUX-FIREWALL.md`
+  (§2.3): `semanage port -l` agrupa por tipo y aquí se desagrupa para poder buscar y
+  mostrar de forma acotada. Es una diferencia deliberada con el diseño.
+- Hasta 4096 reglas; el resultado se guarda aparte de las reglas locales
+  (`policyPorts` frente a `localPorts`), de modo que no las sustituye ni las mezcla. El
+  límite de la respuesta (`policyPortsResponseLimit` en `SelinuxContexts.js`) sale de las
+  mismas cotas, con 12 caracteres por carácter del tipo como en las reglas de archivos:
+  4096 × (128 × 12 + 128) + 1024 = 6816768; la peor lista válida (4096 reglas con el tipo
+  más largo) ya superaba los 524288 que se aceptaban antes.
+- Plazo de 75 s más margen (85 s en la interfaz). Si falla, se usa la clave de error
+  `selinux.preflight.read_failed`; no se añade ninguna clave de error nueva.
+- La interfaz muestra la nota, «Cargar puertos de la política», búsqueda y «Mostrar más».
+
+### Plazos de la interfaz
+
+`list-file-rules` y `check-label` se ejecutan como el usuario con su propio proceso y plazo
+(30 s) en `SelinuxContextsService.qml`, de uno en uno y separados del proceso de cambios.
+Un plazo agotado se muestra con `selinux.timeout`.
+
+### Pruebas de las lecturas
+
+`tests/unit/test_selinux.py` (`ReadOnlyContextTests` y el puente): reglas, etiquetas
+coincidentes, distintas y desconocidas, rechazo de rutas y argumentos, que nada se
+ejecute con privilegios y que el asistente de terminal no las acepte.
+`tests/unit/test_security_window.py` (quickshell sin pantalla): nada se lee al abrir,
+una lectura a la vez, resultado solo para la ruta escrita, respuestas incorrectas,
+límites, plazo agotado, vista previa y confirmación de los puertos y que se guardan aparte
+de las reglas locales.

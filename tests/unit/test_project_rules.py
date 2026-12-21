@@ -938,11 +938,11 @@ APPROVED_PROGRAM_PATHS = frozenset(
         bwrap chromium chromium-browser cp curl dnf dnf5 env fastfetch ffmpeg find findmnt firewall-cmd flatpak foot
         fwupdmgr fzf gcc gdbus getenforce getsebool gh ghb gimp gio git google-chrome google-chrome-beta google-chrome-stable
         google-chrome-unstable gsettings icotool inkscape install journalctl jq kdenlive krita lsblk lspci lutris
-        make makepkg mise mkdir mount mv nmcli node notify-send npm nvim obs paccache pacman pacman-conf pactl paru
+        make makepkg matchpathcon mise mkdir mount mv nmcli node notify-send npm nvim obs paccache pacman pacman-conf pactl paru
         pip3 pkexec podman python3 restorecon rg rm rmdir rpm sdl-freerdp sdl-freerdp3 semanage sestatus setsebool stat sudo swaymsg systemctl systemd-run
         thunar timedatectl top udevadm udisksctl ufw umu-run update-desktop-database wg wrestool xdg-mime xdg-open
         xdg-settings xdg-terminal-exec xfconf-query xfreerdp xfreerdp3 yay""".split()]
-    + [f"/usr/sbin/{name}" for name in ("firewall-cmd", "getenforce", "getsebool", "restorecon", "semanage", "sestatus", "setsebool", "sshd", "ufw")]
+    + [f"/usr/sbin/{name}" for name in ("firewall-cmd", "getenforce", "getsebool", "matchpathcon", "restorecon", "semanage", "sestatus", "setsebool", "sshd", "ufw")]
     + [f"/bin/{name}" for name in ("firewall-cmd", "gdbus", "systemctl", "ufw")]
     + [f"/sbin/{name}" for name in ("firewall-cmd", "ufw")]
     + ["/usr/local/bin/umu-run"])

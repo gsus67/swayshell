@@ -40,8 +40,8 @@ ERROR_KEYS = ("selinux.read_failed", "selinux.timeout", "selinux.output_too_larg
               "selinux.boolean_invalid", "selinux.boolean_unknown", "selinux.privilege_unavailable",
               "selinux.apply_failed", "selinux.boolean_unchanged", "selinux.path_invalid",
               "selinux.type_invalid", "selinux.port_invalid", "selinux.context_failed",
-              "selinux.relabel_failed", "selinux.port_failed", "selinux.preflight.symlink",
-              "selinux.preflight.path_missing", "selinux.preflight.conflict",
+              "selinux.relabel_failed", "selinux.port_failed", "selinux.path_symlink",
+              "selinux.preflight.symlink", "selinux.preflight.path_missing", "selinux.preflight.conflict",
               "selinux.preflight.nested_mount", "selinux.preflight.rule_missing",
               "selinux.preflight.disabled", "selinux.preflight.read_failed")
 # What a finished change answers with (APPLIED_KEYS of the backend); the service accepts the boolean one.
@@ -213,9 +213,9 @@ ShellRoot {
         const reloadOk = buttons.length === 1 && booleansAsked === 1 && !enforcing.booleansLoading
             && !enforcing.running && enforcing.booleansStatus === "";
 
-        // 10. The 24 keys of the white list are the only ones shown, each with its own text.
+        // 10. The 25 keys of the white list are the only ones shown, each with its own text.
         const keys = failed.errorKeys;
-        let keysOk = keys.length === 24;
+        let keysOk = keys.length === 25;
         for (const key of keys) {
             failed.applyOutput(0, 0, JSON.stringify({ok: false, messageKey: key}));
             keysOk = keysOk && failed.status === "error" && failed.messageKey === key
@@ -1519,6 +1519,9 @@ ShellRoot {
     SelinuxContextsService { id: sl; interpreter: %(python)s; helper: %(helper)s }
     SelinuxContextsService { id: sm; interpreter: %(python)s; helper: %(helper)s }
     SelinuxContextsService { id: sn; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxContextsService { id: so; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxContextsService { id: sp; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxContextsService { id: sq; interpreter: %(python)s; helper: %(helper)s }
 
     Window {
         visible: true
@@ -1541,6 +1544,9 @@ ShellRoot {
             SelinuxContextsView { id: vl; width: parent.width; contexts: sl }
             SelinuxContextsView { id: vm; width: parent.width; contexts: sm }
             SelinuxContextsView { id: vn; width: parent.width; contexts: sn }
+            SelinuxContextsView { id: vo; width: parent.width; contexts: so }
+            SelinuxContextsView { id: vp; width: parent.width; contexts: sp }
+            SelinuxContextsView { id: vq; width: parent.width; contexts: sq }
         }
     }
 
@@ -1565,8 +1571,19 @@ ShellRoot {
         service.completePreview(0, 0, JSON.stringify({ok: true, messageKey: "", command: command}));
     }
     function done(service, value) { service.completeApply(0, 0, JSON.stringify(value)); }
+    // Python's json.dumps with ensure_ascii: every UTF-16 unit above 127 is written as a backslash, u and
+    // four hex digits (6 characters), so a character outside the BMP is 12.
+    function asciiEscaped(text) {
+        let escaped = "";
+        for (let index = 0; index < text.length; index++) {
+            const code = text.charCodeAt(index);
+            escaped += code < 128 ? text.charAt(index) : String.fromCharCode(92) + "u" + code.toString(16).padStart(4, "0");
+        }
+        return escaped;
+    }
     function stopAll() {
-        for (const service of [idle, sa, sb, si, sc, sd, se, sf, sg, sh, sj, sk, sl, sm, sn]) {
+        for (const service of [idle, sa, sb, si, sc, sd, se, sf, sg, sh, sj, sk, sl, sm, sn, so, sp, sq]) {
+            service.stopRead();
             service.stopApply();
             service.clearPreview();
         }
@@ -2362,6 +2379,383 @@ ShellRoot {
         check("o_unreadable_remove_context", sn.applyPartial && same(sn.applyRetry, removeWeb)
             && same(sn.applyRelabelRetry, relabelRequest));
 
+        // 20. The new reads. Opening the page, switching tabs and typing never read anything.
+        check("r_idle", !idle.reading && !idle.readRunning && argv(idle.readCommand).length === 0
+            && idle.fileRules === null && !idle.fileRulesLoaded && idle.labelResult === null
+            && idle.policyPorts === null && !idle.policyPortsLoaded && !so.reading && !sp.reading && !sq.reading);
+        check("r_cards_files", shown(vp, "selinuxCtxLabelCard") && shown(vp, "selinuxCtxFileRulesCard")
+            && !shown(vp, "selinuxCtxPolicyPortsCard") && shown(vp, "selinuxCtxFileRulesLoad")
+            && !shown(vp, "selinuxCtxFileRulesSearch") && !shown(vp, "selinuxCtxLabelResult")
+            && named(vp, "selinuxCtxFileRulesMessage").text === I18n.t("selinux.ctx_rules_not_loaded")
+            && !sp.reading && !sq.reading);
+        vp.tab = "ports";
+        check("r_cards_ports", !shown(vp, "selinuxCtxLabelCard") && !shown(vp, "selinuxCtxFileRulesCard")
+            && shown(vp, "selinuxCtxPolicyPortsCard") && shown(vp, "selinuxCtxPortsCard") && shown(vp, "selinuxCtxPolicyLoad")
+            && shown(vp, "selinuxCtxPolicyNote") && !shown(vp, "selinuxCtxPolicySearch")
+            && named(vp, "selinuxCtxPolicyMessage").text === I18n.t("selinux.ctx_policy_not_loaded")
+            && !sp.reading && !sp.applying && sp.previewCommand.length === 0 && argv(sp.readCommand).length === 0);
+        vp.tab = "files";
+
+        // 20.1 The label of a path: only a valid path, only by a click, one read at a time.
+        vp.labelPath = "/etc/passwd";
+        check("r_label_invalid", vp.labelInvalid && !vp.labelValid && !named(vp, "selinuxCtxLabelCheck").interactive);
+        vp.checkLabel();
+        named(vp, "selinuxCtxLabelCheck").clicked();
+        check("r_label_invalid_not_run", !sp.reading && argv(sp.readCommand).length === 0 && sp.labelResult === null);
+        for (const badPath of ["/srv", "/srv/web; reboot", "/srv/../etc", "srv/web", "-n"]) {
+            vp.labelPath = badPath;
+            vp.checkLabel();
+            check("r_label_refused_" + badPath, !vp.labelValid && !sp.reading && argv(sp.readCommand).length === 0);
+        }
+        // A `+` is a character of a name for a path (matchpathcon and restorecon take it literally; only a
+        // rule pattern refuses it), so the helper's check-label accepts it and the form does not refuse it.
+        vp.labelPath = "/srv/a+b";
+        check("r_label_plus_is_a_name", vp.labelValid && !vp.labelInvalid
+            && same(vp.labelRequest, {action: "check-label", path: "/srv/a+b"}) && !sp.reading
+            && argv(sp.readCommand).length === 0);
+        vp.labelPath = "/srv/web";
+        check("r_label_valid", vp.labelValid && !vp.labelInvalid && named(vp, "selinuxCtxLabelCheck").interactive
+            && same(vp.labelRequest, {action: "check-label", path: "/srv/web"}) && vp.readIdle);
+        named(vp, "selinuxCtxLabelCheck").clicked();
+        const ranLabel = argv(sp.readCommand);
+        check("r_label_started", sp.reading && vp.checkingLabel && !sp.applying && !sp.previewLoading
+            && sp.previewCommand.length === 0 && sp.applyCommand.length === 0 && ranLabel.length === 5
+            && ranLabel[1] === "-B" && ranLabel[3] === "check-label" && ranLabel[4] === "/srv/web"
+            && same(sp.readRequest, {action: "check-label", path: "/srv/web"})
+            && named(vp, "selinuxCtxLabelResult").text === I18n.t("selinux.ctx_label_checking")
+            && !vp.readIdle && !named(vp, "selinuxCtxLabelCheck").interactive
+            && !named(vp, "selinuxCtxFileRulesLoad").interactive);
+        check("r_one_at_a_time", !sp.requestFileRules() && !sp.requestLabel("/srv/other") && !vp.confirming
+            && same(sp.readRequest, {action: "check-label", path: "/srv/web"}));
+        vp.loadFileRules();
+        vp.checkLabel();
+        check("r_one_at_a_time_view", sp.readRequest.action === "check-label" && argv(sp.readCommand).length === 5);
+        const labelCurrent = "unconfined_u:object_r:user_home_t:s0";
+        const labelExpected = "system_u:object_r:httpd_sys_content_t:s0";
+        const labelAnswer = (status, current, expected) => ({ok: true, messageKey: "", path: "/srv/web", status: status,
+            current: current, expected: expected});
+        const readLabel = (value, code, exitStatus) => {
+            sp.readRequest = {action: "check-label", path: "/srv/web"};
+            sp.labelResult = null;
+            sp.labelMessageKey = "";
+            sp.completeRead(code === undefined ? 0 : code, exitStatus === undefined ? 0 : exitStatus,
+                typeof value === "string" ? value : JSON.stringify(value));
+        };
+        readLabel(labelAnswer("mismatch", labelCurrent, labelExpected));
+        check("r_label_mismatch", !sp.reading && sp.labelMessageKey === "" && vp.readIdle
+            && same(sp.labelResult, {path: "/srv/web", status: "mismatch", current: labelCurrent, expected: labelExpected})
+            && named(vp, "selinuxCtxLabelResult").text === I18n.t("selinux.ctx_label_mismatch")
+            && named(vp, "selinuxCtxLabelCurrent").text === I18n.t("selinux.ctx_label_current", {context: labelCurrent})
+            && named(vp, "selinuxCtxLabelExpected").text === I18n.t("selinux.ctx_label_expected", {context: labelExpected})
+            && shown(vp, "selinuxCtxLabelCurrent") && shown(vp, "selinuxCtxLabelExpected"));
+        // The result belongs to the path that was checked: after an edit it is not shown any more.
+        vp.labelPath = "/srv/web2";
+        check("r_label_edit_hides", vp.labelResult === null && !shown(vp, "selinuxCtxLabelCurrent")
+            && !shown(vp, "selinuxCtxLabelResult") && vp.labelValid);
+        vp.labelPath = "/srv/web";
+        check("r_label_same_path_shows", vp.labelResult !== null && shown(vp, "selinuxCtxLabelCurrent"));
+        // A match compares without the SELinux user: it has no `current`, and none is painted.
+        readLabel(labelAnswer("match", "", labelExpected));
+        check("r_label_match", sp.labelResult.status === "match" && sp.labelResult.current === ""
+            && named(vp, "selinuxCtxLabelResult").text === I18n.t("selinux.ctx_label_match")
+            && !shown(vp, "selinuxCtxLabelCurrent") && shown(vp, "selinuxCtxLabelExpected"));
+        readLabel(labelAnswer("unknown", "", labelExpected));
+        check("r_label_unknown", sp.labelResult.status === "unknown" && sp.labelResult.current === ""
+            && named(vp, "selinuxCtxLabelResult").text === I18n.t("selinux.ctx_label_unknown"));
+        readLabel(labelAnswer("mismatch", labelCurrent, "<<none>>"));
+        check("r_label_expected_none", sp.labelResult !== null && sp.labelResult.expected === "<<none>>");
+        const wrongLabels = {
+            other_path: {ok: true, messageKey: "", path: "/srv/other", status: "mismatch", current: labelCurrent,
+                expected: labelExpected},
+            bad_status: labelAnswer("bogus", labelCurrent, labelExpected),
+            match_differs: labelAnswer("match", labelCurrent, labelExpected),
+            match_claims_expected: labelAnswer("match", labelExpected, labelExpected),
+            mismatch_equal: labelAnswer("mismatch", labelExpected, labelExpected),
+            unknown_current: labelAnswer("unknown", labelCurrent, labelExpected),
+            bad_current: labelAnswer("mismatch", "not a context", labelExpected),
+            bad_expected: labelAnswer("mismatch", labelCurrent, "x"),
+            long_context: labelAnswer("mismatch", "a:b:" + "c".repeat(300), labelExpected),
+            control_context: labelAnswer("mismatch", labelCurrent + String.fromCharCode(10) + "x", labelExpected),
+            with_message: {ok: true, messageKey: "selinux.title", path: "/srv/web", status: "mismatch",
+                current: labelCurrent, expected: labelExpected},
+            extra_key: {ok: true, messageKey: "", path: "/srv/web", status: "mismatch", current: labelCurrent,
+                expected: labelExpected, command: "x"},
+            missing_key: {ok: true, messageKey: "", path: "/srv/web", status: "mismatch", current: labelCurrent},
+            array: [labelAnswer("mismatch", labelCurrent, labelExpected)]
+        };
+        for (const name of Object.keys(wrongLabels)) {
+            readLabel(wrongLabels[name]);
+            check("r_label_wrong_" + name, sp.labelResult === null && sp.labelMessageKey === "selinux.read_failed"
+                && !sp.reading && named(vp, "selinuxCtxLabelResult").text === I18n.t("selinux.read_failed"));
+        }
+        readLabel("this is not json");
+        check("r_label_garbage", sp.labelResult === null && sp.labelMessageKey === "selinux.read_failed");
+        readLabel("");
+        check("r_label_empty", sp.labelResult === null && sp.labelMessageKey === "selinux.read_failed");
+        readLabel(labelAnswer("mismatch", labelCurrent, labelExpected), 1);
+        check("r_label_exit_code", sp.labelResult === null && sp.labelMessageKey === "selinux.read_failed");
+        readLabel(labelAnswer("mismatch", labelCurrent, labelExpected), 0, 1);
+        check("r_label_crash", sp.labelResult === null && sp.labelMessageKey === "selinux.read_failed");
+        readLabel("x".repeat(8193));
+        check("r_label_too_long", sp.labelResult === null && sp.labelMessageKey === "selinux.read_failed");
+        readLabel({ok: false, messageKey: "selinux.path_invalid"});
+        check("r_label_known_key", sp.labelResult === null && sp.labelMessageKey === "selinux.path_invalid"
+            && named(vp, "selinuxCtxLabelResult").text === I18n.t("selinux.path_invalid"));
+        // The failure belongs to the path that was checked, like a result: after an edit it is not shown.
+        vp.labelPath = "/srv/web2";
+        check("r_label_failure_edit_hides", sp.labelMessageKey === "selinux.path_invalid"
+            && !shown(vp, "selinuxCtxLabelResult") && named(vp, "selinuxCtxLabelResult").text === "");
+        vp.labelPath = " /srv/web ";
+        check("r_label_failure_same_path_shows", named(vp, "selinuxCtxLabelResult").text === I18n.t("selinux.path_invalid"));
+        vp.labelPath = "/srv/web";
+        readLabel({ok: false, messageKey: "<b>selinux.title</b>"});
+        check("r_label_unknown_key", sp.labelMessageKey === "selinux.read_failed");
+        readLabel({ok: false, messageKey: "selinux.root_unsupported"});
+        check("r_label_root_key", sp.labelMessageKey === "selinux.root_unsupported");
+        // A link in the path is refused by the helper with its own key, shown as text, never as a result.
+        readLabel({ok: false, messageKey: "selinux.path_symlink"});
+        check("r_label_symlink_key", sp.labelResult === null && sp.labelMessageKey === "selinux.path_symlink"
+            && named(vp, "selinuxCtxLabelResult").text === I18n.t("selinux.path_symlink")
+            && I18n.t("selinux.path_symlink") !== "selinux.path_symlink");
+        // An answer that nobody asked for is ignored.
+        sp.readRequest = null;
+        sp.labelResult = null;
+        sp.labelMessageKey = "";
+        sp.completeRead(0, 0, JSON.stringify(labelAnswer("match", "", labelExpected)));
+        check("r_label_unasked", sp.labelResult === null && sp.labelMessageKey === "");
+        // A request that is not valid is refused by the service itself, whatever the page does.
+        for (const badRequest of [{action: "check-label", path: "/etc/passwd"}, {action: "check-label"},
+                                  {action: "check-label", path: "/srv/web", extra: 1}, {action: "list-file-rules", path: "/srv/web"},
+                                  {action: "relabel", path: "/srv/web", scope: "single"}, {action: "set-port"}, null, "check-label"]) {
+            check("r_request_refused_" + JSON.stringify(badRequest), sq.requestRead(badRequest) === false && !sq.reading
+                && argv(sq.readCommand).length === 0);
+        }
+        sq.labelMessageKey = "";
+        sq.fileRulesMessageKey = "";
+
+        // 20.2 The local file rules: read by a click, validated rule by rule.
+        named(vq, "selinuxCtxFileRulesLoad").clicked();
+        const ranRules = argv(sq.readCommand);
+        check("r_rules_started", sq.reading && vq.loadingFileRules && !sq.applying && !sq.previewLoading
+            && sq.previewCommand.length === 0 && ranRules.length === 4 && ranRules[1] === "-B"
+            && ranRules[3] === "list-file-rules" && same(sq.readRequest, {action: "list-file-rules"})
+            && named(vq, "selinuxCtxFileRulesMessage").text === I18n.t("selinux.ctx_rules_loading")
+            && !named(vq, "selinuxCtxFileRulesLoad").interactive && !sq.requestLabel("/srv/web"));
+        const goodRules = [
+            {pattern: "/srv/web(/.*)?", fileType: "all", context: "system_u:object_r:httpd_sys_content_t:s0"},
+            {pattern: "/srv/dir(/.*)?", fileType: "-d", context: "system_u:object_r:etc_t:s0"},
+            {pattern: "/srv/none", fileType: "-l", context: "<<none>>"}];
+        const readRules = (value, code, exitStatus) => {
+            sq.readRequest = {action: "list-file-rules"};
+            sq.fileRules = null;
+            sq.fileRulesMessageKey = "";
+            sq.completeRead(code === undefined ? 0 : code, exitStatus === undefined ? 0 : exitStatus,
+                typeof value === "string" ? value : JSON.stringify(value));
+        };
+        readRules({ok: true, messageKey: "", rules: goodRules});
+        check("r_rules_loaded", sq.fileRulesLoaded && same(sq.fileRules, goodRules) && !sq.reading
+            && sq.fileRulesMessageKey === "" && sq.localPorts === null && !sq.portsLoaded && sq.policyPorts === null
+            && sq.applyMessageKey === "" && !sq.applyOk && vq.readIdle);
+        check("r_rules_rows", shown(vq, "selinuxCtxFileRule_0") && shown(vq, "selinuxCtxFileRule_1")
+            && shown(vq, "selinuxCtxFileRule_2") && !shown(vq, "selinuxCtxFileRule_3")
+            && named(vq, "selinuxCtxFileRule_1").text.indexOf("/srv/dir(/.*)?") === 0
+            && named(vq, "selinuxCtxFileRule_1").text.indexOf(I18n.t("selinux.ctx_ftype_dir")) > 0
+            && named(vq, "selinuxCtxFileRule_1").text.indexOf("system_u:object_r:etc_t:s0") > 0
+            && named(vq, "selinuxCtxFileRule_0").text.indexOf(I18n.t("selinux.ctx_ftype_all")) > 0
+            && named(vq, "selinuxCtxFileRule_2").text.indexOf(I18n.t("selinux.ctx_ftype_link")) > 0
+            && shown(vq, "selinuxCtxFileRulesSearch") && !shown(vq, "selinuxCtxFileRulesMore")
+            && named(vq, "selinuxCtxFileRulesSummary").text === I18n.t("selinux.ctx_ports_summary", {shown: 3, total: 3})
+            && !shown(vq, "selinuxCtxFileRulesMessage"));
+        vq.fileRuleQuery = "etc_t";
+        check("r_rules_search", vq.fileRulesFiltered.length === 1 && vq.fileRulesFiltered[0].pattern === "/srv/dir(/.*)?"
+            && shown(vq, "selinuxCtxFileRule_0") && !shown(vq, "selinuxCtxFileRule_1"));
+        vq.fileRuleQuery = "no_such_rule";
+        check("r_rules_search_empty", vq.fileRulesShown.length === 0 && named(vq, "selinuxCtxFileRulesMessage").text
+            === I18n.t("selinux.ctx_rules_no_match") && shown(vq, "selinuxCtxFileRulesClear"));
+        vq.fileRuleQuery = "";
+        readRules({ok: true, messageKey: "", rules: []});
+        check("r_rules_empty", sq.fileRulesLoaded && sq.fileRules.length === 0 && named(vq, "selinuxCtxFileRulesMessage").text
+            === I18n.t("selinux.ctx_rules_empty") && !shown(vq, "selinuxCtxFileRulesSearch"));
+        const manyRules = Array.from({length: 513}, (value, number) =>
+            ({pattern: "/srv/p" + number, fileType: "all", context: "system_u:object_r:etc_t:s0"}));
+        const wrongRules = {
+            too_many: {ok: true, messageKey: "", rules: manyRules},
+            not_array: {ok: true, messageKey: "", rules: {pattern: "/srv/x"}},
+            missing_rules: {ok: true, messageKey: ""},
+            with_message: {ok: true, messageKey: "selinux.title", rules: goodRules},
+            bad_type: {ok: true, messageKey: "", rules: [{pattern: "/srv/x", fileType: "-x", context: "system_u:object_r:etc_t:s0"}]},
+            relative: {ok: true, messageKey: "", rules: [{pattern: "srv/x", fileType: "all", context: "system_u:object_r:etc_t:s0"}]},
+            long_pattern: {ok: true, messageKey: "", rules: [{pattern: "/" + "a".repeat(512), fileType: "all",
+                context: "system_u:object_r:etc_t:s0"}]},
+            control_pattern: {ok: true, messageKey: "", rules: [{pattern: "/srv/x" + String.fromCharCode(10) + "y",
+                fileType: "all", context: "system_u:object_r:etc_t:s0"}]},
+            bad_context: {ok: true, messageKey: "", rules: [{pattern: "/srv/x", fileType: "all", context: "etc_t"}]},
+            long_context: {ok: true, messageKey: "", rules: [{pattern: "/srv/x", fileType: "all",
+                context: "a:b:" + "c".repeat(300)}]},
+            extra_key: {ok: true, messageKey: "", rules: [{pattern: "/srv/x", fileType: "all",
+                context: "system_u:object_r:etc_t:s0", extra: 1}]},
+            missing_key: {ok: true, messageKey: "", rules: [{pattern: "/srv/x", fileType: "all"}]},
+            not_object: {ok: true, messageKey: "", rules: ["/srv/x"]},
+            null_rule: {ok: true, messageKey: "", rules: [null]}
+        };
+        for (const name of Object.keys(wrongRules)) {
+            readRules(wrongRules[name]);
+            check("r_rules_wrong_" + name, !sq.fileRulesLoaded && sq.fileRules === null
+                && sq.fileRulesMessageKey === "selinux.read_failed" && !sq.reading
+                && named(vq, "selinuxCtxFileRulesMessage").text === I18n.t("selinux.read_failed"));
+        }
+        readRules({ok: true, messageKey: "", rules: Array.from({length: 512}, (value, number) =>
+            ({pattern: "/srv/p" + number, fileType: "all", context: "system_u:object_r:etc_t:s0"}))});
+        check("r_rules_limit_ok", sq.fileRulesLoaded && sq.fileRules.length === 512 && shown(vq, "selinuxCtxFileRulesMore"));
+        // The limit of a pattern counts characters (code points), as the helper does, not UTF-16 units.
+        const astralChar = String.fromCodePoint(0x1F600);
+        readRules({ok: true, messageKey: "", rules: [{pattern: "/" + astralChar.repeat(511), fileType: "all",
+            context: "system_u:object_r:etc_t:s0"}]});
+        check("r_rules_pattern_in_characters", sq.fileRulesLoaded && sq.fileRules.length === 1);
+        readRules({ok: true, messageKey: "", rules: [{pattern: "/" + astralChar.repeat(512), fileType: "all",
+            context: "system_u:object_r:etc_t:s0"}]});
+        check("r_rules_pattern_over_in_characters", !sq.fileRulesLoaded && sq.fileRulesMessageKey === "selinux.read_failed");
+        // The longest answer the helper can print (the same bounds as its own test): every rule with the
+        // longest pattern of astral characters and the longest context, written as json.dumps does. It is
+        // longer than the old limit of 1 MiB and must still be read.
+        const worstRuleRow = '{"pattern": ' + asciiEscaped(JSON.stringify("/" + astralChar.repeat(511)))
+            + ', "fileType": "--", "context": "a:b:' + "c".repeat(252) + '"}';
+        const worstRulesAnswer = '{"ok": true, "messageKey": "", "rules": [' + Array(512).fill(worstRuleRow).join(", ") + "]}";
+        check("r_rules_worst_answer_size", worstRulesAnswer.length > 1048576);
+        readRules(worstRulesAnswer);
+        check("r_rules_worst_answer", sq.fileRulesLoaded && sq.fileRules.length === 512 && sq.fileRulesMessageKey === ""
+            && sq.fileRules[0].pattern === "/" + astralChar.repeat(511) && sq.fileRules[0].context.length === 256);
+        // The limit itself is 4752384 (checked against SelinuxContexts.js by test_selinux.py): one more is refused.
+        readRules(worstRulesAnswer + " ".repeat(4752385 - worstRulesAnswer.length));
+        check("r_rules_over_the_limit", !sq.fileRulesLoaded && sq.fileRulesMessageKey === "selinux.read_failed");
+        readRules("this is not json");
+        check("r_rules_garbage", !sq.fileRulesLoaded && sq.fileRulesMessageKey === "selinux.read_failed");
+        readRules({ok: true, messageKey: "", rules: goodRules}, 1);
+        check("r_rules_exit_code", !sq.fileRulesLoaded && sq.fileRulesMessageKey === "selinux.read_failed");
+        readRules({ok: true, messageKey: "", rules: goodRules}, 0, 1);
+        check("r_rules_crash", !sq.fileRulesLoaded && sq.fileRulesMessageKey === "selinux.read_failed");
+        readRules("[]");
+        check("r_rules_array_answer", !sq.fileRulesLoaded && sq.fileRulesMessageKey === "selinux.read_failed");
+        readRules({ok: false, messageKey: "selinux.preflight.read_failed"});
+        check("r_rules_known_key", !sq.fileRulesLoaded && sq.fileRulesMessageKey === "selinux.preflight.read_failed"
+            && named(vq, "selinuxCtxFileRulesMessage").text === I18n.t("selinux.preflight.read_failed"));
+        readRules({ok: false, messageKey: "other"});
+        check("r_rules_unknown_key", sq.fileRulesMessageKey === "selinux.read_failed");
+
+        // 20.3 The ports of the whole policy: the explicit Polkit read, with its own confirmation, kept
+        // apart from the local rules and never handed to a change.
+        vo.tab = "ports";
+        check("r_policy_not_loaded", !so.policyPortsLoaded && so.policyPorts === null && !so.reading
+            && shown(vo, "selinuxCtxPolicyPortsCard") && named(vo, "selinuxCtxPolicyMessage").text
+            === I18n.t("selinux.ctx_policy_not_loaded") && shown(vo, "selinuxCtxPolicyLoad")
+            && !shown(vo, "selinuxCtxPolicySearch") && so.previewCommand.length === 0 && !so.applying
+            && so.previewRequest === null);
+        named(vo, "selinuxCtxPolicyLoad").clicked();
+        const askedPolicy = argv(so.previewCommand);
+        check("r_policy_armed", vo.confirming && so.previewRequest.action === "list-policy-ports" && so.previewLoading
+            && !so.applying && !so.policyPortsLoaded && askedPolicy.length === 4
+            && askedPolicy[3] === "preview-list-policy-ports" && !so.reading
+            && named(vo, "selinuxCtxConfirmationText").text === I18n.t("selinux.ctx_confirm_load_policy"));
+        pvLoad(so, bin + "semanage port -l -C");
+        check("r_policy_refuse_local_command", so.previewFailed && !vo.canConfirmPending);
+        vo.cancelConfirmation();
+        vo.loadPolicyPorts();
+        pvLoad(so, bin + "semanage port -l");
+        check("r_policy_preview", so.previewReady && vo.canConfirmPending && so.previewSteps.length === 1
+            && so.previewResult.revert === null && so.previewSteps[0].command === bin + "semanage port -l");
+        vo.confirmPending();
+        const ranPolicy = argv(so.applyCommand);
+        check("r_policy_started", so.applying && so.applyIntervalMs === 85000 && ranPolicy.length === 4
+            && ranPolicy[3] === "list-policy-ports" && named(vo, "selinuxCtxPolicyMessage").text
+            === I18n.t("selinux.ctx_policy_loading") && vo.loadingPolicy);
+        const policyRules = [{type: "http_port_t", protocol: "tcp", port: "80"}, {type: "http_port_t", protocol: "tcp", port: "443"},
+                             {type: "ssh_port_t", protocol: "tcp", port: "22"}, {type: "dns_port_t", protocol: "udp", port: "53"},
+                             {type: "vnc_port_t", protocol: "udp", port: "5900-5910"}];
+        done(so, {ok: true, messageKey: "", command: "semanage port -l", rules: policyRules});
+        check("r_policy_loaded", so.policyPortsLoaded && same(so.policyPorts, policyRules) && so.applyOk
+            && so.applyMessageKey === "selinux.policy_ports_loaded" && so.localPorts === null && !so.portsLoaded
+            && named(vo, "selinuxCtxResultText").text === I18n.t("selinux.policy_ports_loaded")
+            && !shown(vo, "selinuxCtxRevert") && !shown(vo, "selinuxCtxPartialNote"));
+        check("r_policy_rows", shown(vo, "selinuxCtxPolicyPort_0") && shown(vo, "selinuxCtxPolicyPort_4")
+            && !shown(vo, "selinuxCtxPolicyPort_5") && shown(vo, "selinuxCtxPolicySearch")
+            && named(vo, "selinuxCtxPolicySummary").text === I18n.t("selinux.ctx_ports_summary", {shown: 5, total: 5})
+            && !shown(vo, "selinuxCtxPortRule_tcp_22") && !shown(vo, "selinuxCtxPortRemove_tcp_22"));
+        vo.policyQuery = "dns";
+        check("r_policy_search", vo.policyFiltered.length === 1 && vo.policyFiltered[0].port === "53"
+            && shown(vo, "selinuxCtxPolicyPort_0") && !shown(vo, "selinuxCtxPolicyPort_1"));
+        vo.policyQuery = "no_such_type";
+        check("r_policy_search_empty", vo.policyShown.length === 0 && named(vo, "selinuxCtxPolicyMessage").text
+            === I18n.t("selinux.ctx_policy_no_match") && shown(vo, "selinuxCtxPolicyClear"));
+        vo.policyQuery = "";
+        // A list that is not valid is not kept, and nothing else changes with it.
+        const readPolicy = value => {
+            so.policyPorts = null;
+            so.localPorts = sshRules;
+            so.resetResult();
+            so.lastRequest = {action: "list-policy-ports"};
+            so.lastSteps = 1;
+            done(so, value);
+        };
+        for (const [name, rules] of Object.entries({
+                bad_type: [{type: "bad type", protocol: "tcp", port: "80"}],
+                bad_protocol: [{type: "http_port_t", protocol: "sctp", port: "80"}],
+                bad_port: [{type: "http_port_t", protocol: "tcp", port: "0"}],
+                extra_key: [{type: "http_port_t", protocol: "tcp", port: "80", extra: 1}],
+                not_array: {type: "http_port_t"}, too_many: Array.from({length: 4097}, () =>
+                    ({type: "http_port_t", protocol: "tcp", port: "80"}))})) {
+            readPolicy({ok: true, messageKey: "", rules: rules});
+            check("r_policy_wrong_" + name, !so.policyPortsLoaded && so.policyPorts === null && !so.applyOk
+                && so.applyMessageKey === "selinux.preflight.read_failed" && same(so.localPorts, sshRules));
+        }
+        readPolicy({ok: true, messageKey: "selinux.ports_loaded", rules: policyRules});
+        check("r_policy_wrong_key", !so.policyPortsLoaded && so.applyMessageKey === "selinux.preflight.read_failed");
+        readPolicy({ok: true, messageKey: "", partial: true, rules: policyRules});
+        check("r_policy_wrong_partial", !so.policyPortsLoaded && so.applyMessageKey === "selinux.preflight.read_failed");
+        readPolicy({ok: false, messageKey: "selinux.privilege_unavailable"});
+        check("r_policy_known_key", !so.policyPortsLoaded && so.applyMessageKey === "selinux.privilege_unavailable"
+            && !so.applyPartial && so.applyRetry === null && so.applyRevert === null);
+        readPolicy({ok: false, messageKey: "other"});
+        check("r_policy_unknown_key", so.applyMessageKey === "selinux.preflight.read_failed");
+        // The longest answer the helper can print for the ports of the policy: 4096 rules with the longest
+        // type, written as json.dumps does. It is longer than the old limit of 512 KiB and must still be read.
+        const worstPortRow = '{"type": "' + "p".repeat(128) + '", "protocol": "tcp", "port": "10000-65535"}';
+        const worstPortsAnswer = '{"ok": true, "messageKey": "", "command": "pkexec /usr/bin/semanage port -l", "rules": ['
+            + Array(4096).fill(worstPortRow).join(", ") + "]}";
+        check("r_policy_worst_answer_size", worstPortsAnswer.length > 524288);
+        so.policyPorts = null;
+        so.localPorts = sshRules;
+        so.resetResult();
+        so.lastRequest = {action: "list-policy-ports"};
+        so.lastSteps = 1;
+        so.completeApply(0, 0, worstPortsAnswer);
+        check("r_policy_worst_answer", so.policyPortsLoaded && so.policyPorts.length === 4096 && so.applyOk
+            && so.applyMessageKey === "selinux.policy_ports_loaded");
+        // The limit itself is 6816768 (checked against SelinuxContexts.js by test_selinux.py): one more is refused.
+        so.policyPorts = null;
+        so.resetResult();
+        so.lastRequest = {action: "list-policy-ports"};
+        so.lastSteps = 1;
+        so.completeApply(0, 0, worstPortsAnswer + " ".repeat(6816769 - worstPortsAnswer.length));
+        check("r_policy_over_the_limit", !so.policyPortsLoaded && so.policyPorts === null && !so.applyOk
+            && so.applyMessageKey === "selinux.preflight.read_failed");
+        readPolicy("this is not json");
+        check("r_policy_garbage_plain", !so.policyPortsLoaded && !so.applyOk && so.applyMessageKey
+            === "selinux.preflight.read_failed" && !so.applyPartial && so.applyRetry === null && so.applyRevert === null);
+        so.resetResult();
+        so.lastRequest = {action: "list-policy-ports"};
+        so.failUnknown();
+        check("r_policy_unknown_outcome", so.applyMessageKey === "selinux.timeout" && !so.applyPartial
+            && so.applyRetry === null);
+        // The local rules and the ones of the policy do not mix: loading one never replaces the other.
+        readPolicy({ok: true, messageKey: "", rules: policyRules});
+        check("r_policy_apart", so.policyPortsLoaded && same(so.policyPorts, policyRules) && same(so.localPorts, sshRules));
+        so.localPorts = null;
+        so.resetResult();
+        so.lastRequest = {action: "list-local-ports"};
+        so.lastSteps = 1;
+        done(so, {ok: true, messageKey: "", rules: sshRules});
+        check("r_local_apart", so.portsLoaded && same(so.localPorts, sshRules) && same(so.policyPorts, policyRules));
+
         stopAll();
         const bad = Object.keys(results).filter(key => !results[key]);
         if (bad.length > 0) {
@@ -2390,6 +2784,7 @@ ShellRoot {
 
     SelinuxContextsService { id: lateRule; interpreter: %(python)s; helper: %(slow)s; marginMs: 300 }
     SelinuxContextsService { id: latePort; interpreter: %(python)s; helper: %(slow)s; marginMs: 300 }
+    SelinuxContextsService { id: lateRead; interpreter: %(python)s; helper: %(slow)s; readTimeoutMs: 300 }
 
     property var results: ({})
     property int ticks: 0
@@ -2408,6 +2803,7 @@ ShellRoot {
     function finish() {
         lateRule.stopApply();
         latePort.stopApply();
+        lateRead.stopRead();
         lateRule.clearPreview();
         latePort.clearPreview();
         const bad = Object.keys(results).filter(key => !results[key]);
@@ -2439,6 +2835,9 @@ ShellRoot {
         preview(latePort, portRequest, [bin + "semanage port -a -t ssh_port_t -p tcp 2222"], backPort);
         check("port_started", latePort.applyRequest(portRequest) && latePort.applying
             && latePort.applyIntervalMs === 300);
+        // A read as the user has its own deadline (the time-out key), and only one runs at a time.
+        check("read_started", lateRead.requestLabel("/srv/web") && lateRead.reading && !lateRead.requestFileRules()
+            && !lateRead.requestLabel("/srv/other") && lateRead.readRequest.path === "/srv/web");
         stage = 1;
     }
 
@@ -2446,7 +2845,9 @@ ShellRoot {
         ticks++;
         // The deadline itself ran (the Timer, not a call by hand): the key is the time-out.
         if (stage === 1 && lateRule.applyMessageKey === "selinux.timeout"
-                && latePort.applyMessageKey === "selinux.timeout") {
+                && latePort.applyMessageKey === "selinux.timeout" && lateRead.labelMessageKey === "selinux.timeout") {
+            check("read_timed_out", !lateRead.reading && lateRead.labelResult === null
+                && lateRead.fileRulesMessageKey === "" && !lateRead.fileRulesLoaded);
             check("rule_uncertain", !lateRule.applying && !lateRule.applyOk && lateRule.applyPartial
                 && same(lateRule.applyRetry, ruleRequest) && same(lateRule.applyRelabelRetry, relabelRequest)
                 && same(lateRule.applyRevert, backRule) && lateRule.applyTimedOut);
@@ -2458,7 +2859,11 @@ ShellRoot {
         }
         // The killed helper has exited (its exit went through the real handler) and a late answer
         // that it did manage to print arrives: neither may change what the deadline decided.
-        if (stage === 2 && !lateRule.applyRunning && !latePort.applyRunning) {
+        if (stage === 2 && !lateRule.applyRunning && !latePort.applyRunning && !lateRead.readRunning) {
+            lateRead.completeRead(0, 0, JSON.stringify({ok: true, messageKey: "", path: "/srv/web", status: "match",
+                current: "", expected: "system_u:object_r:httpd_sys_content_t:s0"}));
+            check("read_late_ignored", lateRead.labelResult === null && lateRead.labelMessageKey === "selinux.timeout"
+                && !lateRead.reading);
             lateRule.completeApply(0, 0, JSON.stringify({ok: true, messageKey: "selinux.context_relabeled"}));
             latePort.completeApply(0, 0, JSON.stringify({ok: true, messageKey: "selinux.port_applied", command: "x"}));
             check("rule_late_ignored", lateRule.applyMessageKey === "selinux.timeout" && !lateRule.applyOk
@@ -2834,10 +3239,28 @@ class SecurityWindowSourceTests(unittest.TestCase):
         for source in (service, view):
             self.assertNotIn("Component.onCompleted", source)
             self.assertNotRegex(source, r"running:\s*true")
-        self.assertEqual(service.count(".running = true"), 3)
+        self.assertEqual(service.count(".running = true"), 4)
         self.assertEqual(service.count("previewProcess.running = true"), 1)
         self.assertEqual(service.count("applyProcess.running = true"), 1)
         self.assertEqual(service.count("terminal.running = true"), 1)
+        # The read as the user (file rules, label) starts in one place, after the request is validated,
+        # one at a time, with a fixed argv, and only a click of the page asks for it.
+        self.assertEqual(service.count("readProcess.running = true"), 1)
+        read_function = service[service.index("function requestRead("):service.index("function requestFileRules(")]
+        self.assertIn("if (reading || readProcess.running)", read_function)
+        self.assertLess(read_function.index("Contexts.validReadRequest(request)"),
+                        read_function.index("readProcess.running = true"))
+        self.assertIn('[interpreter, "-B", helper, request.action, ...Contexts.readArguments(request)]', read_function)
+        self.assertEqual(view.count("contexts.requestFileRules("), 1)
+        self.assertEqual(view.count("contexts.requestLabel("), 1)
+        self.assertNotIn("requestRead(", view)
+        for source in (window, body):
+            self.assertNotRegex(source, r"requestFileRules|requestLabel|requestRead|readProcess")
+        self.assertIn("if (readIdle)", view[view.index("function loadFileRules()"):])
+        self.assertIn("if (readIdle && labelValid)", view[view.index("function checkLabel()"):])
+        # The read of the ports of the whole policy is the explicit, confirmed Polkit read, never a read here.
+        self.assertIn('"list-policy-ports": [""]', service)
+        self.assertIn("arm(policyRequest, false, false)", view)
         preview_start = service[service.index("function previewStart()"):]
         self.assertIn('"preview-" + previewRequest.action', preview_start[:400])
         # An action starts only after the preview on screen is compared with the request.

@@ -9,6 +9,20 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **SELinux: lecturas de contextos y puertos (PR 5c, refs #203).** La página «Contextos»
+  de la ventana de Seguridad (`SecurityWindow`) añade, solo con una acción del usuario y
+  sin leer nada al abrirla: la lista de reglas locales de archivos (se lee sin
+  privilegios `file_contexts.local`, hasta 512 reglas), la comprobación de la etiqueta de
+  una ruta («Comprobar etiqueta», con `matchpathcon` del paquete `libselinux-utils`,
+  como el usuario y con la misma validación de ruta que el reetiquetado) y la lista de
+  puertos de la política en solo lectura (`semanage port -l`, que necesita privilegios:
+  vista previa, confirmación y Polkit, sin elevar la interfaz, guardada aparte de las
+  reglas locales). «Comprobar etiqueta» rechaza (`selinux.path_symlink`) una ruta con un
+  enlace simbólico en cualquier parte, antes de ejecutar `matchpathcon`, que resuelve la
+  ruta real y podría mostrar una etiqueta esperada de otro archivo. Los límites de tamaño
+  de las respuestas de las dos listas largas se calculan con las cotas del ayudante (un
+  carácter no ASCII ocupa 12 en su JSON) para que nunca rechacen una lista válida. Textos
+  en `es` y `en`; véase `docs/SELINUX.md`.
 - **SELinux: interfaz de contextos de archivos y puertos (PR 5b, refs #202).** Nueva
   página «Contextos» en la ventana de Seguridad (SELinux › Contextos), con las pestañas
   Archivos y Puertos: añadir, quitar y reetiquetar reglas de archivos, y añadir y quitar

@@ -14,6 +14,31 @@ const criticalFirst = ["etc", "usr", "bin", "sbin", "lib", "lib64", "boot", "dev
 const suffix = "(/.*)?";
 const maxPath = 4096;
 const maxLocalPorts = 1024;
+// The read-only lists (the same limits as lib/swayshell/selinux.py): rules of the local file
+// contexts, ports of the whole policy and the length of a pattern and of a context.
+const maxFileRules = 512;
+const maxPolicyPorts = 4096;
+const maxPatternLength = 512;
+const maxContextLength = 256;
+const maxTypeLength = 128;
+// The most the helper can answer to `list-file-rules` and `list-policy-ports`, from the bounds above.
+// The helper prints its JSON with ensure_ascii: a character outside the BMP is written as two \uXXXX
+// escapes, so any character of a pattern, a context or a type is at most 12 characters of the answer.
+// The margin of a rule is its keys, quotes, values and separators; the one of the answer is the rest
+// (`ok`, `messageKey`, and the command shown for the policy ports).
+const escapedCharacterMax = 12;
+const fileRuleMargin = 64;
+const policyPortMargin = 128;
+const answerMargin = 1024;
+const fileRulesResponseLimit = maxFileRules * ((maxPatternLength + maxContextLength) * escapedCharacterMax + fileRuleMargin) + answerMargin;
+const policyPortsResponseLimit = maxPolicyPorts * (maxTypeLength * escapedCharacterMax + policyPortMargin) + answerMargin;
+// `all` or the flag of the file type column of a rule (the helper's `FILE_TYPES`).
+const ruleFileTypes = ["all", "--", "-d", "-c", "-b", "-s", "-l", "-p"];
+const ruleFileTypeKeys = {"all": "all", "--": "file", "-d": "dir", "-c": "char", "-b": "block", "-s": "socket",
+    "-l": "link", "-p": "pipe"};
+const labelStatuses =["match", "mismatch", "unknown"];
+const contextRule = /^[A-Za-z0-9_:.,-]{1,256}$/;
+const noContext = "<<none>>";
 const componentRule = /^[A-Za-z0-9._@+-]{1,255}$/;
 const typeRule = /^[A-Za-z][A-Za-z0-9_]{0,127}$/;
 
@@ -139,9 +164,97 @@ function validRequest(request) {
         return sameKeys(request, ["action", "protocol", "port"]) && validProtocol(request.protocol)
             && validPort(request.port);
     case "list-local-ports":
+    case "list-policy-ports":
         return sameKeys(request, ["action"]);
     }
     return false;
+}
+
+// The two reads of the ports: both ask Polkit, and neither changes anything.
+function isListing(request) {
+    return Boolean(request) && (request.action === "list-local-ports" || request.action === "list-policy-ports");
+}
+
+// ---- The reads that need no privilege (nothing to preview, nothing to confirm) -----------------
+
+// `list-file-rules` (the file of the local rules) and `check-label <path>` (matchpathcon): the
+// requests the page may make as the user. The helper validates the path again.
+function validReadRequest(request) {
+    if (!request || typeof request !== "object" || Array.isArray(request) || !isText(request.action))
+        return false;
+    switch (request.action) {
+    case "list-file-rules":
+        return sameKeys(request, ["action"]);
+    case "check-label":
+        return sameKeys(request, ["action", "path"]) && validPath(request.path);
+    }
+    return false;
+}
+
+function readArguments(request) {
+    return request.action === "check-label" ? [request.path] : [];
+}
+
+function sameReadRequest(first, second) {
+    return Boolean(first) && Boolean(second) && requestKey(first) === requestKey(second);
+}
+
+function isContext(value) {
+    return isText(value) && (value === noContext || (contextRule.test(value) && value.split(":").length >= 3));
+}
+
+// The characters (code points) of a text: a surrogate pair counts once, as the helper counts them.
+function codePointCount(value) {
+    let count = 0;
+    for (let index = 0; index < value.length; index++) {
+        const unit = value.charCodeAt(index);
+        if (unit >= 0xD800 && unit <= 0xDBFF && index + 1 < value.length
+                && value.charCodeAt(index + 1) >= 0xDC00 && value.charCodeAt(index + 1) <= 0xDFFF)
+            index++;
+        count++;
+    }
+    return count;
+}
+
+function printable(value) {
+    return isText(value) && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value);
+}
+
+// The rules the helper listed: a list of {pattern, fileType, context}, or null if it is not one.
+function validFileRules(rules) {
+    if (!Array.isArray(rules) || rules.length > maxFileRules)
+        return null;
+    const list = [];
+    for (const rule of rules) {
+        if (!rule || typeof rule !== "object" || Array.isArray(rule) || !sameKeys(rule, ["pattern", "fileType", "context"])
+                || !printable(rule.pattern) || rule.pattern.charAt(0) !== "/"
+                || codePointCount(rule.pattern) > maxPatternLength
+                || ruleFileTypes.indexOf(rule.fileType) < 0 || !isContext(rule.context)
+                || rule.context.length > maxContextLength)
+            return null;
+        list.push({pattern: rule.pattern, fileType: rule.fileType, context: rule.context});
+    }
+    return list;
+}
+
+// The i18n key of the name of a file type column of a rule.
+function fileTypeKey(fileType) {
+    return "selinux.ctx_ftype_" + (ruleFileTypeKeys[fileType] || "all");
+}
+
+// The whole answer of `check-label` for `path`: {path, status, current, expected} or null. Only a
+// mismatch has a `current` (the label on disk, other than the expected one): a match compares
+// without the SELinux user, so it never claims the label on disk, and an unreadable one has none.
+function validLabel(label, path) {
+    if (!label || typeof label !== "object" || Array.isArray(label)
+            || !sameKeys(label, ["ok", "messageKey", "path", "status", "current", "expected"])
+            || label.ok !== true || label.messageKey !== "" || label.path !== path || labelStatuses.indexOf(label.status) < 0
+            || !isContext(label.expected))
+        return null;
+    if (label.status === "mismatch" ? !isContext(label.current) || label.current === label.expected
+            : label.current !== "")
+        return null;
+    return {path: label.path, status: label.status, current: label.current, expected: label.expected};
 }
 
 function requestKey(request) {
@@ -189,6 +302,30 @@ function validRules(rules) {
         list.push({type: rule.type, protocol: rule.protocol, port: rule.port});
     }
     return list;
+}
+
+// The ports of the whole policy (`list-policy-ports`): the same shape, but a type may own many
+// ports and the list only reads, so there is no dedupe and the limit is the policy's.
+function validPolicyRules(rules) {
+    if (!Array.isArray(rules) || rules.length > maxPolicyPorts)
+        return null;
+    const list = [];
+    for (const rule of rules) {
+        if (!rule || typeof rule !== "object" || Array.isArray(rule) || !sameKeys(rule, ["type", "protocol", "port"])
+                || !isText(rule.type) || !typeRule.test(rule.type) || !validProtocol(rule.protocol)
+                || !validPort(rule.port))
+            return null;
+        list.push({type: rule.type, protocol: rule.protocol, port: rule.port});
+    }
+    return list;
+}
+
+// The text search of the file rules list: the pattern, the file type and the context.
+function filterFileRules(rules, query) {
+    const text = String(query || "").trim().toLowerCase();
+    if (text === "")
+        return rules.slice();
+    return rules.filter(rule => (rule.pattern + " " + rule.fileType + " " + rule.context).toLowerCase().indexOf(text) >= 0);
 }
 
 function withRule(rules, rule) {
@@ -265,6 +402,8 @@ function stepsFor(request, withRelabel) {
         return [["semanage", ["port", "-d", "-p", request.protocol, request.port]]];
     case "list-local-ports":
         return [["semanage", ["port", "-l", "-C"]]];
+    case "list-policy-ports":
+        return [["semanage", ["port", "-l"]]];
     }
     return [];
 }
@@ -343,6 +482,7 @@ function seconds(request, relabelCount) {
     case "relabel":
         return relabelSeconds;
     case "list-local-ports":
+    case "list-policy-ports":
         return loadSeconds;
     case "set-context":
         return ruleSeconds + (request.relabelPath ? relabelSeconds : 0);
