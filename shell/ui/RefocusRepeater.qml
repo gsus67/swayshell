@@ -17,8 +17,9 @@ Repeater {
     function key(entry: var): string {
         if (!entry)
             return "";
+        // A network port also goes by its protocol: 22/tcp and 22/udp are two rows.
         if (entry.port !== undefined)
-            return JSON.stringify([entry.card ?? "", entry.node ?? "", entry.port]);
+            return JSON.stringify([entry.card ?? "", entry.node ?? "", entry.port, entry.protocol ?? ""]);
         return JSON.stringify([entry.isStream ? entry.id ?? entry.name : entry.name]);
     }
 

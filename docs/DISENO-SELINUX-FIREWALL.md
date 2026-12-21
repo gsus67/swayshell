@@ -408,6 +408,9 @@ estado en ejecución y, si elige **Permanente**, además el `argv` `pkexec
 /usr/bin/firewall-cmd --permanent --zone=<zona> --add-port=2222/tcp`; en `ufw`,
 el `argv` `pkexec /usr/sbin/ufw allow 2222/tcp`) y autoriza con Polkit; nunca se
 abre un puerto automáticamente.
+*Implementado en el PR 5b:* el enlace solo se muestra para un puerto único (los
+rangos no lo tienen), cambia de página y rellena el formulario
+(`FirewallView.prefillPort`); no confirma ni llama a ninguna acción del cortafuegos.
 
 ---
 
@@ -943,6 +946,12 @@ compartido (`CommandConfirmationCard.qml`), anclado en la parte superior del
    `SecurityWindow`, lanza el helper en una terminal flotante `foot`
    (`ThemedTerminal.js`) con `--terminal` y recarga el estado automáticamente al
    cerrarse.
+   *Contextos y puertos (PR 5b):* tras un fallo del propio comando se ofrece el
+   mismo botón con las claves `selinux.retry_terminal` y `selinux.terminal_note`.
+   Solo arma la confirmación con una vista previa nueva; `Confirmar` lanza
+   `systemd-run --user` con `--terminal`. Un plazo agotado sin respuesta no es un
+   fallo simple sino un resultado incierto: borra la lista de puertos cargada y
+   ofrece reintentar (y reetiquetar de nuevo, si lo había), nunca ese botón.
 5. **Post-confirmación:** tras cualquier escritura, el servicio vuelve a
    consultar la fuente real del sistema (`sestatus`, `getsebool`, `semanage`,
    `firewall-cmd`) para reflejar siempre el estado verdadero, nunca un estado

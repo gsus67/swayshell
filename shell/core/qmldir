@@ -25,6 +25,8 @@ MissingPackageCard 1.0 MissingPackageCard.qml
 FirewallService 1.0 FirewallService.qml
 FirewallView 1.0 FirewallView.qml
 SelinuxBooleansView 1.0 SelinuxBooleansView.qml
+SelinuxContextsService 1.0 SelinuxContextsService.qml
+SelinuxContextsView 1.0 SelinuxContextsView.qml
 SelinuxService 1.0 SelinuxService.qml
 SelinuxSummaryView 1.0 SelinuxSummaryView.qml
 SecurityWindow 1.0 SecurityWindow.qml
