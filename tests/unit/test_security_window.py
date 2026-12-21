@@ -269,7 +269,13 @@ ShellRoot {
         property int refreshes: 0
         function refresh() { refreshes++; }
     }
-    SecurityWindow { id: win; selinux: fakeSelinux; firewall: fakeFirewall }
+    QtObject {
+        id: fakeContexts
+        property bool applying: false
+        property int refreshes: 0
+        function refresh() { refreshes++; }
+    }
+    SecurityWindow { id: win; selinux: fakeSelinux; firewall: fakeFirewall; contexts: fakeContexts }
 
     property int focusSignals: 0
     Connections { target: win; function onFocusRequested() { root.focusSignals++; } }
@@ -284,10 +290,12 @@ ShellRoot {
 
         // Defaults and the page list.
         results.defaults = win.page === "firewall" && win.lastPage === "selinux" && !win.open
-            && win.pages.length === 3 && win.pages[0].id === "selinux" && win.pages[1].id === "booleans"
-            && win.pages[2].id === "firewall" && win.pages[1].groupKey === win.pages[0].groupKey
+            && win.pages.length === 4 && win.pages[0].id === "selinux" && win.pages[1].id === "booleans"
+            && win.pages[2].id === "contexts" && win.pages[3].id === "firewall"
+            && win.pages[1].groupKey === win.pages[0].groupKey && win.pages[2].groupKey === win.pages[0].groupKey
             && win.validPage("selinux") === "selinux" && win.validPage("firewall") === "firewall"
-            && win.validPage("booleans") === "booleans" && fakeSelinux.booleanLoads === 0
+            && win.validPage("booleans") === "booleans" && win.validPage("contexts") === "contexts"
+            && fakeSelinux.booleanLoads === 0
             && win.validPage(undefined) === "firewall" && win.validPage("security") === "firewall"
             && win.validPage({}) === "firewall" && is(counts(), [0, 0]);
 
@@ -436,6 +444,33 @@ ShellRoot {
         results.booleansLockIsLocal = !win.pageLocked;
         fakeSelinux.applying = false;
 
+        // 10. The contexts page reads nothing when it opens or is selected (its first read is an explicit
+        // step that asks for authorization), is remembered by `open security`, and is locked while a
+        // rule or a relabel is applied (the lock is local to it).
+        win.close();
+        const readsBefore = JSON.stringify([counts(), fakeSelinux.booleanLoads, fakeContexts.refreshes]);
+        win.openOn(null, "contexts");
+        results.contextsOpen = win.open && win.page === "contexts"
+            && JSON.stringify([counts(), fakeSelinux.booleanLoads, fakeContexts.refreshes]) === readsBefore;
+        win.selectPage("selinux");
+        const afterSummary = fakeSelinux.refreshes;
+        win.selectPage("contexts");
+        results.contextsSelectReadsNothing = win.page === "contexts" && fakeSelinux.refreshes === afterSummary
+            && fakeSelinux.booleanLoads === JSON.parse(readsBefore)[1] && fakeContexts.refreshes === 0;
+        win.close();
+        win.openModule(null, "security");
+        results.contextsLastPage = win.page === "contexts" && win.lastPage === "contexts";
+        fakeContexts.applying = true;
+        win.selectPage("firewall");
+        results.contextsLock = win.pageLocked && win.page === "contexts" && win.surfaceVisible
+            && win.contextsWorking;
+        fakeContexts.applying = false;
+        results.contextsUnlock = !win.pageLocked;
+        win.selectPage("firewall");
+        fakeContexts.applying = true;
+        results.contextsLockIsLocal = !win.pageLocked && win.page === "firewall";
+        fakeContexts.applying = false;
+
         const bad = Object.keys(results).filter(key => !results[key]);
         if (bad.length > 0) {
             console.error("WINDOW_QML_FAILED", JSON.stringify(bad), JSON.stringify(counts()));
@@ -481,8 +516,9 @@ ShellRoot {
     // Reading SELinux with an interpreter that does not exist ends at once and harmlessly; the
     // harness replaces FirewallService.refresh() by a counter (no helper process at all).
     SelinuxService { id: sel; interpreter: "/nonexistent/swayshell-python3" }
+    SelinuxContextsService { id: ctx; interpreter: "/nonexistent/swayshell-python3" }
     FirewallService { id: fw }
-    SecurityWindow { id: win; selinux: sel; firewall: fw }
+    SecurityWindow { id: win; selinux: sel; contexts: ctx; firewall: fw }
 
     // The offscreen platform activates the window when it shows, which keyboard focus needs.
     Window {
@@ -586,9 +622,13 @@ ShellRoot {
         body.stepPage(1);
         check("down_moves", win.page === "booleans");
         body.stepPage(1);
+        check("down_moves_contexts", win.page === "contexts");
+        body.stepPage(1);
         check("down_moves_firewall", win.page === "firewall");
         body.stepPage(1);
         check("down_stops", win.page === "firewall");
+        body.stepPage(-1);
+        check("up_moves_contexts", win.page === "contexts");
         body.stepPage(-1);
         check("up_moves", win.page === "booleans");
         body.stepPage(-1);
@@ -661,11 +701,59 @@ ShellRoot {
         win.page = "booleans";
         check("fw_leave_for_booleans_cancels", !body.firewallPage.confirming);
 
+        // The contexts page: Esc cancels its confirmation first, and leaving the page cancels it too.
+        win.open = true;
+        win.page = "contexts";
+        body.contextsPage.pendingConfirmation = {action: "relabel", path: "/srv/web", scope: "recursive"};
+        check("ctx_confirming", body.contextsPage.confirming && body.contextsPage.visible);
+        body.handleEscape();
+        check("ctx_esc_cancels", !body.contextsPage.confirming && win.open);
+        body.handleEscape();
+        check("ctx_esc_closes", !win.open);
+        win.open = true;
+        win.page = "contexts";
+        body.contextsPage.pendingConfirmation = {action: "relabel", path: "/srv/web", scope: "recursive"};
+        win.page = "booleans";
+        check("ctx_leave_cancels", !body.contextsPage.confirming && !body.contextsPage.visible);
+
+        // The link of a port label opens the firewall with the port typed in, and nothing else: no
+        // firewall action is called, no confirmation is armed, and a range gets no link at all.
+        win.open = true;
+        win.page = "contexts";
+        ctx.localPorts = [{type: "ssh_port_t", protocol: "tcp", port: "2222"},
+                          {type: "ssh_port_t", protocol: "udp", port: "1000-2000"}];
+        body.contextsPage.tab = "ports";
+        fw.runCalls = 0;
+        const linkTcp = named(body.contextsPage, "selinuxCtxPortFirewall_tcp_2222");
+        check("ctx_link_shown", linkTcp !== null && linkTcp.visible && linkTcp.interactive
+            && linkTcp.label === I18n.t("selinux.ctx_open_firewall", {port: "2222", protocol: "tcp"})
+            && !shown(body.contextsPage, "selinuxCtxPortFirewall_udp_1000-2000"));
+        body.contextsPage.openInFirewall({type: "ssh_port_t", protocol: "udp", port: "1000-2000"});
+        check("ctx_link_range_does_nothing", win.page === "contexts" && body.firewallPage.portText === "");
+        body.firewallPage.portText = "";
+        body.firewallPage.protocol = "udp";
+        body.firewallPage.editorOpen = false;
+        body.firewallPage.addMode = 1;
+        linkTcp.clicked();
+        check("ctx_link_opens_firewall_prefilled", win.page === "firewall" && body.firewallPage.visible
+            && !body.contextsPage.visible && body.firewallPage.currentTab === 0 && body.firewallPage.editorOpen
+            && body.firewallPage.addMode === 0 && body.firewallPage.portText === "2222"
+            && body.firewallPage.protocol === "tcp");
+        check("ctx_link_changes_nothing", !body.firewallPage.confirming && body.firewallPage.pendingConfirmation === null
+            && fw.runCalls === 0 && !fw.busy && !ctx.applying && ctx.previewRequest === null
+            && !body.contextsPage.confirming);
+        body.firewallPage.portText = "";
+        body.firewallPage.editorOpen = false;
+        ctx.localPorts = null;
+        win.page = "selinux";
+
         // Tabs below 820 px: the keyboard and the click use the same functions.
         body.width = 640;
         win.page = "selinux";
         body.stepPage(1);
         check("tabs_step_booleans", win.page === "booleans" && named(body, "securityTab_booleans").activeFocus);
+        body.stepPage(1);
+        check("tabs_step_contexts", win.page === "contexts" && named(body, "securityTab_contexts").activeFocus);
         body.stepPage(1);
         check("tabs_step", win.page === "firewall" && named(body, "securityTab_firewall").activeFocus);
         body.stepPage(1);
@@ -1382,6 +1470,1018 @@ ShellRoot {
 """
 
 
+# The file contexts and ports page. Each action that runs needs its own service (a started helper
+# sleeps and never answers, so `running` stays true) and the answers are handed in by hand. Nothing
+# here may hold a percent sign or a backslash: the text goes through Python's % formatting.
+CONTEXTS_QML = """
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    property int closedIdle: 0
+    property int closedA: 0
+
+    function findBy(item, predicate) {
+        if (!item) return null;
+        if (predicate(item)) return item;
+        const list = item.children || [];
+        for (let i = 0; i < list.length; i++) {
+            const found = findBy(list[i], predicate);
+            if (found) return found;
+        }
+        return null;
+    }
+    function named(item, name) { return findBy(item, i => i.objectName === name); }
+    function shown(item, name) { const i = named(item, name); return i !== null && i.visible; }
+    function argv(list) {
+        const out = [];
+        for (let i = 0; i < list.length; i++)
+            out.push(String(list[i]));
+        return out;
+    }
+    function same(first, second) { return JSON.stringify(first) === JSON.stringify(second); }
+
+    SelinuxContextsService { id: idle; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxContextsService { id: sa; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxContextsService { id: sb; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxContextsService { id: si; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxContextsService { id: sc; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxContextsService { id: sd; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxContextsService { id: se; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxContextsService { id: sf; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxContextsService { id: sg; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxContextsService { id: sh; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxContextsService { id: sj; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxContextsService { id: sk; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxContextsService { id: sl; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxContextsService { id: sm; interpreter: %(python)s; helper: %(helper)s }
+    SelinuxContextsService { id: sn; interpreter: %(python)s; helper: %(helper)s }
+
+    Window {
+        visible: true
+        width: 760
+        height: 900
+        Column {
+            width: 720
+            SelinuxContextsView { id: idleView; width: parent.width; contexts: idle }
+            SelinuxContextsView { id: va; width: parent.width; contexts: sa }
+            SelinuxContextsView { id: vb; width: parent.width; contexts: sb }
+            SelinuxContextsView { id: vi; width: parent.width; contexts: si }
+            SelinuxContextsView { id: vc; width: parent.width; contexts: sc }
+            SelinuxContextsView { id: vd; width: parent.width; contexts: sd }
+            SelinuxContextsView { id: ve; width: parent.width; contexts: se }
+            SelinuxContextsView { id: vf; width: parent.width; contexts: sf }
+            SelinuxContextsView { id: vg; width: parent.width; contexts: sg }
+            SelinuxContextsView { id: vh; width: parent.width; contexts: sh }
+            SelinuxContextsView { id: vj; width: parent.width; contexts: sj }
+            SelinuxContextsView { id: vk; width: parent.width; contexts: sk }
+            SelinuxContextsView { id: vl; width: parent.width; contexts: sl }
+            SelinuxContextsView { id: vm; width: parent.width; contexts: sm }
+            SelinuxContextsView { id: vn; width: parent.width; contexts: sn }
+        }
+    }
+
+    Connections {
+        target: idleView
+        function onConfirmationClosed() { root.closedIdle += 1; }
+    }
+    Connections {
+        target: va
+        function onConfirmationClosed() { root.closedA += 1; }
+    }
+
+    // What a finished preview does: the helper answers with the exact commands of the request.
+    function pv(service, commands, revert) {
+        service.previewRestart = false;
+        service.completePreview(0, 0, JSON.stringify({ok: true, messageKey: "", command: commands.join(String.fromCharCode(10)),
+            commands: commands, revert: revert === undefined ? null : revert, revertCommands: []}));
+    }
+    // The preview of the read of the local rules answers only with its command.
+    function pvLoad(service, command) {
+        service.previewRestart = false;
+        service.completePreview(0, 0, JSON.stringify({ok: true, messageKey: "", command: command}));
+    }
+    function done(service, value) { service.completeApply(0, 0, JSON.stringify(value)); }
+    function stopAll() {
+        for (const service of [idle, sa, sb, si, sc, sd, se, sf, sg, sh, sj, sk, sl, sm, sn]) {
+            service.stopApply();
+            service.clearPreview();
+        }
+    }
+
+    Timer {
+        interval: 0
+        running: true
+        onTriggered: root.run()
+    }
+
+    function run() {
+        const results = {};
+        const check = (name, ok) => { results[name] = Boolean(ok); };
+        const bin = "/usr/bin/pkexec /usr/sbin/";
+        const pattern = "/srv/web(/.*)?";
+        const rule = bin + "semanage fcontext -a -t httpd_sys_content_t '/srv/web(/.*)?'";
+        const restore = bin + "restorecon -R /srv/web";
+        const removeRule = bin + "semanage fcontext -d '/srv/web(/.*)?'";
+        const removeBack = {action: "remove-context", pattern: pattern};
+        const setBack = {action: "set-context", pattern: pattern, type: "httpd_sys_content_t", relabelPath: null};
+        const sshRules = [{type: "ssh_port_t", protocol: "tcp", port: "22"}];
+
+        // 1. Nothing is read or started until the owner asks.
+        check("idle", idle.previewCommand.length === 0 && idle.applyCommand.length === 0 && !idle.applying
+            && !idle.previewLoading && idle.previewRequest === null && !idle.portsLoaded && !idle.applyRunning
+            && !idleView.confirming && idleView.idle && shown(idleView, "selinuxCtxTitle")
+            && named(idleView, "selinuxCtxTitle").text === I18n.t("selinux.contexts_title")
+            && !shown(idleView, "selinuxCtxConfirmation") && !shown(idleView, "selinuxCtxResult")
+            && !shown(idleView, "selinuxCtxWorking"));
+
+        // 2. The two tabs: files first, then ports.
+        check("tab_files", idleView.tab === "files" && shown(idleView, "selinuxCtxFileAddCard")
+            && shown(idleView, "selinuxCtxFileRemoveCard") && shown(idleView, "selinuxCtxRelabelCard")
+            && !shown(idleView, "selinuxCtxPortsCard") && !shown(idleView, "selinuxCtxPortAddCard")
+            && named(idleView, "selinuxCtxTab_files").checked);
+        named(idleView, "selinuxCtxTab_ports").clicked();
+        check("tab_ports", idleView.tab === "ports" && shown(idleView, "selinuxCtxPortsCard")
+            && shown(idleView, "selinuxCtxPortAddCard") && !shown(idleView, "selinuxCtxFileAddCard")
+            && !shown(idleView, "selinuxCtxRelabelCard") && !idle.applying && idle.previewRequest === null
+            && !idle.portsLoaded && named(idleView, "selinuxCtxPortsMessage").text
+            === I18n.t("selinux.ctx_ports_not_loaded"));
+        named(idleView, "selinuxCtxTab_files").clicked();
+        check("tab_back", idleView.tab === "files" && shown(idleView, "selinuxCtxFileAddCard"));
+
+        // 3. The forms accept only what the helper accepts; an invalid one cannot be reviewed.
+        idleView.filePath = "/srv/web";
+        check("form_valid", idleView.fileValid && named(idleView, "selinuxCtxFileReview").interactive
+            && same(idleView.fileRequest, {action: "set-context", pattern: pattern, type: "httpd_sys_content_t",
+                                           relabelPath: null}));
+        idleView.fileSubfolders = false;
+        check("form_no_subfolders", idleView.fileRequest.pattern === "/srv/web");
+        idleView.fileSubfolders = true;
+        for (const bad of ["/etc/passwd", "/srv/web; reboot", "/srv/../etc", "srv/web", "/usr/share", "/srv/a+b"]) {
+            idleView.filePath = bad;
+            check("form_invalid_" + bad, !idleView.fileValid && !named(idleView, "selinuxCtxFileReview").interactive);
+            idleView.review(idleView.fileRequest);
+            check("form_not_armed_" + bad, !idleView.confirming && idle.previewRequest === null
+                && idle.previewCommand.length === 0);
+        }
+        idleView.filePath = "/etc/passwd";
+        check("form_invalid_flag", idleView.filePathInvalid);
+        idleView.filePath = "/srv/web";
+        idleView.fileRelabel = true;
+        idleView.fileRelabelPath = "/srv/other";
+        check("form_relabel_outside", !idleView.fileValid && idleView.fileRelabelInvalid);
+        idleView.fileRelabelPath = "/srv/web/sub";
+        check("form_relabel_inside", idleView.fileValid && idleView.fileRequest.relabelPath === "/srv/web/sub");
+        idleView.fileRelabelPath = "";
+        check("form_relabel_default", idleView.fileRequest.relabelPath === "/srv/web");
+        idleView.fileRelabel = false;
+        for (const bad of ["0", "70000", "22-10", "abc", "-5", "01", "1 2"]) {
+            idleView.portSpec = bad;
+            check("port_invalid_" + bad, !idleView.portValid && !named(idleView, "selinuxCtxPortReview").interactive);
+        }
+        for (const good of ["2222", "8000-8010", "65535"]) {
+            idleView.portSpec = good;
+            check("port_valid_" + good, idleView.portValid && named(idleView, "selinuxCtxPortReview").interactive);
+        }
+        idleView.portSpec = "";
+        idleView.removePattern = "/etc(/.*)?";
+        check("remove_invalid", !idleView.removeValid && !named(idleView, "selinuxCtxRemoveReview").interactive);
+        idleView.removePattern = pattern;
+        check("remove_valid", idleView.removeValid && named(idleView, "selinuxCtxRemoveReview").interactive);
+        idleView.relabelPath = "/var/lib";
+        check("relabel_invalid", !idleView.relabelValid && !named(idleView, "selinuxCtxRelabelReview").interactive);
+        idleView.relabelPath = "/srv/web";
+        check("relabel_valid", idleView.relabelValid && named(idleView, "selinuxCtxRelabelReview").interactive);
+        idleView.relabelPath = "";
+        idleView.removePattern = "";
+
+        // 4. Review opens the confirmation and asks for the preview: it runs nothing with privileges.
+        idleView.filePath = "/srv/web";
+        named(idleView, "selinuxCtxFileReview").clicked();
+        const asked = argv(idle.previewCommand);
+        check("armed", idleView.confirming && idle.previewLoading && idle.previewRequest.action === "set-context"
+            && !idle.applying && !idle.applyRunning && idle.applyCommand.length === 0
+            && shown(idleView, "selinuxCtxConfirmation") && shown(idleView, "selinuxCtxPolkitNote")
+            && !idleView.canConfirmPending && asked.length === 6 && asked[3] === "preview-set-context"
+            && asked[4] === pattern && asked[5] === "httpd_sys_content_t");
+        check("armed_text", named(idleView, "selinuxCtxConfirmationText").text
+            === I18n.t("selinux.ctx_confirm_set_context", {pattern: pattern, type: "httpd_sys_content_t"}));
+        check("not_before_preview", !idle.applyRequest(idleView.pendingConfirmation) && !idle.applying
+            && !idle.applyRunning);
+        idleView.confirmPending();
+        check("confirm_waits", !idle.applying && idleView.confirming);
+
+        // 5. A preview that is not the command of this request is refused, whatever it says.
+        const refused = (commands, revert) => {
+            idleView.cancelConfirmation();
+            idleView.review(idleView.fileRequest);
+            pv(idle, commands, revert);
+            return idle.previewFailed && idle.previewMessageKey === "selinux.read_failed"
+                && !idleView.canConfirmPending && idle.previewSteps.length === 0
+                && !idle.applyRequest(idleView.pendingConfirmation) && !idle.applying
+                && shown(idleView, "selinuxCtxPreviewMessage");
+        };
+        check("refuse_type", refused([bin + "semanage fcontext -a -t samba_share_t '/srv/web(/.*)?'"], removeBack));
+        check("refuse_pattern", refused([bin + "semanage fcontext -a -t httpd_sys_content_t '/srv/other(/.*)?'"], removeBack));
+        check("refuse_injection", refused([rule + "; reboot"], removeBack));
+        check("refuse_no_pkexec", refused(["/usr/sbin/semanage fcontext -a -t httpd_sys_content_t '/srv/web(/.*)?'"], removeBack));
+        check("refuse_program", refused(["/usr/bin/pkexec /tmp/semanage fcontext -a -t httpd_sys_content_t '/srv/web(/.*)?'"], removeBack));
+        check("refuse_sudo", refused(["sudo /usr/sbin/semanage fcontext -a -t httpd_sys_content_t '/srv/web(/.*)?'"], removeBack));
+        check("refuse_extra_relabel", refused([rule, restore], removeBack));
+        check("refuse_other_revert", refused([rule], {action: "remove-context", pattern: "/srv/other(/.*)?"}));
+        check("refuse_revert_shape", refused([rule], {action: "remove-context", pattern: pattern, extra: "x"}));
+        idleView.cancelConfirmation();
+        idleView.review(idleView.fileRequest);
+        idle.previewRestart = false;
+        idle.completePreview(0, 0, JSON.stringify({ok: true, messageKey: "", command: rule, commands: [rule, "x"]}));
+        check("refuse_joined", idle.previewFailed && !idleView.canConfirmPending);
+        idleView.cancelConfirmation();
+        idleView.review(idleView.fileRequest);
+        idle.previewRestart = false;
+        idle.completePreview(0, 0, JSON.stringify({ok: false, messageKey: "selinux.preflight.conflict"}));
+        check("preview_error_key", idle.previewFailed && idle.previewMessageKey === "selinux.preflight.conflict"
+            && !idleView.canConfirmPending && named(idleView, "selinuxCtxPreviewMessage").text
+            === I18n.t("selinux.preflight.conflict"));
+        idleView.cancelConfirmation();
+        idleView.review(idleView.fileRequest);
+        idle.previewRestart = false;
+        idle.completePreview(0, 0, JSON.stringify({ok: false, messageKey: "selinux.not_a_known_key"}));
+        check("preview_unknown_key", idle.previewFailed && idle.previewMessageKey === "selinux.read_failed");
+        idleView.cancelConfirmation();
+        idleView.review(idleView.fileRequest);
+        idle.previewRestart = false;
+        idle.completePreview(1, 0, "");
+        check("preview_exit", idle.previewFailed && idle.previewMessageKey === "selinux.read_failed");
+        idleView.cancelConfirmation();
+        idleView.review(idleView.fileRequest);
+        pv(idle, [rule], removeBack);
+        check("preview_ok", idle.previewReady && idleView.canConfirmPending && idle.previewSteps.length === 1
+            && idle.previewSteps[0].command === rule && idle.previewResult.command === rule
+            && same(idle.previewResult.revert, removeBack) && !shown(idleView, "selinuxCtxPreviewMessage"));
+        check("not_another_request", !idle.applyRequest({action: "set-context", pattern: pattern, type: "samba_share_t",
+                relabelPath: null}) && !idle.applyRequest({action: "remove-context", pattern: pattern})
+            && !idle.applyRequest(null) && !idle.applyRequest({action: "set-context", pattern: pattern + "; reboot",
+                type: "httpd_sys_content_t", relabelPath: null}) && !idle.applying && !idle.applyRunning);
+        // The form changes while the confirmation is open: the request on screen does not.
+        idleView.filePath = "/srv/changed";
+        check("request_is_a_copy", idleView.pendingConfirmation.pattern === pattern && idleView.canConfirmPending
+            && !named(idleView, "selinuxCtxFilePath").enabled);
+        idleView.filePath = "/srv/web";
+        const closedBefore = root.closedIdle;
+        idleView.cancelConfirmation();
+        check("cancel", !idleView.confirming && idle.previewRequest === null && idle.previewResult === null
+            && !idle.applying && root.closedIdle === closedBefore + 1 && !idleView.showResult);
+
+        // The other previews, checked against the same exact commands (nothing is applied here).
+        idleView.removePattern = pattern;
+        idleView.review(idleView.removeRequest);
+        pv(idle, [removeRule], setBack);
+        check("remove_one_command", idle.previewReady && idleView.canConfirmPending
+            && named(idleView, "selinuxCtxConfirmationText").text
+            === I18n.t("selinux.ctx_confirm_remove_context", {pattern: pattern}));
+        idleView.cancelConfirmation();
+        idleView.review(idleView.removeRequest);
+        pv(idle, [removeRule, restore], setBack);
+        check("remove_with_relabel", idle.previewReady && idle.previewSteps.length === 2);
+        idleView.cancelConfirmation();
+        idleView.review(idleView.removeRequest);
+        pv(idle, [removeRule, bin + "restorecon -R /srv/other"], setBack);
+        check("remove_refuse_other_folder", idle.previewFailed && !idleView.canConfirmPending);
+        idleView.cancelConfirmation();
+        idleView.relabelPath = "/srv/web";
+        idleView.relabelScope = "single";
+        idleView.review(idleView.relabelRequest);
+        pv(idle, [bin + "restorecon -R /srv/web"], null);
+        check("relabel_single_refuses_recursive", idle.previewFailed && !idleView.canConfirmPending);
+        idleView.cancelConfirmation();
+        idleView.review(idleView.relabelRequest);
+        pv(idle, [bin + "restorecon /srv/web"], null);
+        check("relabel_single_ok", idle.previewReady && named(idleView, "selinuxCtxConfirmationText").text
+            === I18n.t("selinux.ctx_confirm_relabel_single", {path: "/srv/web"}));
+        idleView.cancelConfirmation();
+        idleView.relabelScope = "recursive";
+        idleView.review(idleView.relabelRequest);
+        pv(idle, [bin + "restorecon /srv/web"], null);
+        check("relabel_recursive_refuses_single", idle.previewFailed && !idleView.canConfirmPending);
+        idleView.cancelConfirmation();
+        idleView.review(idleView.relabelRequest);
+        pv(idle, [bin + "restorecon -R /srv/web"], null);
+        check("relabel_recursive_ok", idle.previewReady && named(idleView, "selinuxCtxConfirmationText").text
+            === I18n.t("selinux.ctx_confirm_relabel", {path: "/srv/web"}));
+        idleView.cancelConfirmation();
+        idleView.portSpec = "2222";
+        idleView.review(idleView.portRequest);
+        pv(idle, [bin + "semanage port -a -t ssh_port_t -p tcp 2222"], {action: "remove-port", protocol: "tcp", port: "2222"});
+        check("port_preview_ok", idle.previewReady && named(idleView, "selinuxCtxConfirmationText").text
+            === I18n.t("selinux.ctx_confirm_set_port", {port: "2222", protocol: "tcp", type: "ssh_port_t"}));
+        idleView.cancelConfirmation();
+        idleView.review(idleView.portRequest);
+        pv(idle, [bin + "semanage port -a -t http_port_t -p tcp 2222"], null);
+        check("port_refuses_other_type", idle.previewFailed && !idleView.canConfirmPending);
+        idleView.cancelConfirmation();
+        idleView.review(idleView.portRequest);
+        pv(idle, [bin + "semanage port -a -t ssh_port_t -p udp 2222"], null);
+        check("port_refuses_other_protocol", idle.previewFailed && !idleView.canConfirmPending);
+        idleView.cancelConfirmation();
+        idleView.portSpec = "";
+        // Removing a rule of the ports needs the full list: without it nothing is previewed.
+        idleView.removePort({protocol: "tcp", port: "2222"});
+        check("remove_port_needs_list", idleView.confirming && idle.previewFailed && !idle.previewLoading
+            && idle.previewMessageKey === "selinux.preflight.read_failed" && !idleView.canConfirmPending
+            && named(idleView, "selinuxCtxPreviewMessage").text === I18n.t("selinux.preflight.read_failed"));
+        idleView.cancelConfirmation();
+        check("rules_only_when_loaded", idle.rulesFor({action: "set-port", protocol: "tcp", port: "1", type: "ssh_port_t"}) === null
+            && idle.rulesFor(idleView.fileRequest) === null && idle.rulesFor(null) === null);
+        check("idle_never_applied", idle.applyCommand.length === 0 && !idle.applying && !idle.applyRunning
+            && !idle.applyOk && idle.applyMessageKey === "");
+
+        // 6. A rule of files: the exact command, then the change, then the way back (which asks again).
+        va.filePath = "/srv/web";
+        va.review(va.fileRequest);
+        pv(sa, [rule], removeBack);
+        check("a_preview", sa.previewReady && va.canConfirmPending && sa.previewSteps.length === 1
+            && sa.previewSteps[0].command === rule && !sa.applying);
+        va.confirmPending();
+        const ranA = argv(sa.applyCommand);
+        check("a_started", sa.applying && !va.confirming && va.busy && !va.idle && sa.applyIntervalMs === 170000
+            && sa.lastSteps === 1 && ranA.length === 6 && ranA[3] === "set-context" && ranA[4] === pattern
+            && ranA[5] === "httpd_sys_content_t" && shown(va, "selinuxCtxWorking") && root.closedA === 1
+            && named(va, "selinuxCtxWorking").text === I18n.t("selinux.ctx_working")
+            && sa.previewRequest === null && !named(va, "selinuxCtxFilePath").enabled
+            && !named(va, "selinuxCtxFileReview").interactive);
+        va.review(va.fileRequest);
+        check("a_busy_blocks", !va.confirming && !sa.applyRequest(va.fileRequest));
+        done(sa, {ok: true, messageKey: "selinux.context_applied", command: rule});
+        check("a_done", !sa.applying && sa.applyOk && sa.applyMessageKey === "selinux.context_applied" && va.showResult
+            && shown(va, "selinuxCtxResult") && named(va, "selinuxCtxResultText").text === I18n.t("selinux.context_applied")
+            && !shown(va, "selinuxCtxPartialNote") && !shown(va, "selinuxCtxRetry") && !shown(va, "selinuxCtxWorking")
+            && shown(va, "selinuxCtxRevert") && same(sa.revertRequest, removeBack));
+        named(va, "selinuxCtxRevert").clicked();
+        check("a_revert_asks_again", va.confirming && !sa.applying && sa.previewRequest.action === "remove-context"
+            && sa.previewRequest.pattern === pattern && !va.canConfirmPending && !va.showResult);
+        pv(sa, [removeRule, restore], setBack);
+        check("a_revert_preview", sa.previewReady && va.canConfirmPending && !sa.applying && sa.previewSteps.length === 2
+            && named(va, "selinuxCtxConfirmationText").text === I18n.t("selinux.ctx_confirm_remove_context",
+                {pattern: pattern}));
+        va.cancelConfirmation();
+        check("a_revert_cancelled", !va.confirming && sa.applyOk && va.showResult && sa.previewRequest === null
+            && root.closedA === 2);
+
+        // 7. A rule with its relabel: two commands, both deadlines, the path as the last argument.
+        vb.filePath = "/srv/web";
+        vb.fileRelabel = true;
+        vb.fileRelabelPath = "/srv/web/sub";
+        vb.review(vb.fileRequest);
+        check("b_armed_text", named(vb, "selinuxCtxConfirmationText").text
+            === I18n.t("selinux.ctx_confirm_set_context_relabel", {pattern: pattern, type: "httpd_sys_content_t",
+                path: "/srv/web/sub"}));
+        pv(sb, [rule, bin + "restorecon -R /srv/web/sub"], removeBack);
+        check("b_preview", sb.previewReady && sb.previewSteps.length === 2
+            && sb.previewResult.command === rule + String.fromCharCode(10) + bin + "restorecon -R /srv/web/sub");
+        vb.confirmPending();
+        const ranB = argv(sb.applyCommand);
+        check("b_started", sb.applying && sb.applyIntervalMs === 470000 && sb.lastSteps === 2 && ranB.length === 7
+            && ranB[3] === "set-context" && ranB[6] === "/srv/web/sub");
+        done(sb, {ok: true, messageKey: "selinux.context_relabeled", command: rule});
+        check("b_done", sb.applyOk && sb.applyMessageKey === "selinux.context_relabeled" && !sb.applyPartial
+            && named(vb, "selinuxCtxResultText").text === I18n.t("selinux.context_relabeled"));
+
+        // 8. Remove a rule: the relabel of its folder is part of what was previewed.
+        vi.removePattern = pattern;
+        vi.review(vi.removeRequest);
+        pv(si, [removeRule, restore], setBack);
+        vi.confirmPending();
+        const ranI = argv(si.applyCommand);
+        check("i_started", si.applying && si.applyIntervalMs === 470000 && si.lastSteps === 2 && ranI.length === 5
+            && ranI[3] === "remove-context" && ranI[4] === pattern);
+        done(si, {ok: true, messageKey: "selinux.context_removed_relabeled", command: removeRule});
+        check("i_done", si.applyOk && vi.showResult && named(vi, "selinuxCtxResultText").text
+            === I18n.t("selinux.context_removed_relabeled") && same(si.revertRequest, setBack)
+            && shown(vi, "selinuxCtxRevert"));
+        named(vi, "selinuxCtxRevert").clicked();
+        check("i_revert_asks_again", vi.confirming && si.previewRequest.action === "set-context"
+            && si.previewRequest.pattern === pattern && si.previewRequest.relabelPath === null && !si.applying);
+
+        // 9. A relabel: 300 s, and after a time-out the same step is offered again (with a new preview).
+        vc.relabelPath = "/srv/web";
+        vc.review(vc.relabelRequest);
+        pv(sc, [restore], null);
+        vc.confirmPending();
+        const ranC = argv(sc.applyCommand);
+        check("c_started", sc.applying && sc.applyIntervalMs === 310000 && ranC.length === 6 && ranC[3] === "relabel"
+            && ranC[4] === "/srv/web" && ranC[5] === "recursive");
+        const again = {action: "relabel", path: "/srv/web", scope: "recursive"};
+        done(sc, {ok: false, messageKey: "selinux.timeout", partial: true, retry: again});
+        check("c_partial", !sc.applying && !sc.applyOk && sc.applyPartial && sc.applyMessageKey === "selinux.timeout"
+            && vc.showResult && shown(vc, "selinuxCtxPartialNote") && shown(vc, "selinuxCtxRetry")
+            && !shown(vc, "selinuxCtxRetryRelabel") && !shown(vc, "selinuxCtxRevert")
+            && named(vc, "selinuxCtxResultText").text === I18n.t("selinux.timeout"));
+        named(vc, "selinuxCtxRetry").clicked();
+        check("c_retry_asks_again", vc.confirming && !sc.applying && same(sc.previewRequest, again)
+            && !vc.canConfirmPending);
+
+        // 10. A rule that applied but whose relabel did not: the relabel (and the way back) are offered.
+        vd.filePath = "/srv/web";
+        vd.fileRelabel = true;
+        vd.review(vd.fileRequest);
+        pv(sd, [rule, restore], removeBack);
+        vd.confirmPending();
+        done(sd, {ok: false, messageKey: "selinux.relabel_failed", partial: true, relabelRetry: again});
+        check("d_partial", sd.applyPartial && !sd.applyOk && same(sd.applyRelabelRetry, again) && sd.applyRetry === null
+            && shown(vd, "selinuxCtxRetryRelabel") && !shown(vd, "selinuxCtxRetry") && shown(vd, "selinuxCtxRevert")
+            && shown(vd, "selinuxCtxPartialNote") && named(vd, "selinuxCtxResultText").text
+            === I18n.t("selinux.relabel_failed"));
+        named(vd, "selinuxCtxRetryRelabel").clicked();
+        check("d_relabel_asks_again", vd.confirming && !sd.applying && same(sd.previewRequest, again));
+        vd.cancelConfirmation();
+        check("d_cancel_keeps_result", !vd.confirming && vd.showResult && sd.applyPartial && shown(vd, "selinuxCtxRevert"));
+
+        // 11. The local rules of the ports: an explicit confirmed step, then they travel with each port action.
+        ve.tab = "ports";
+        check("e_not_loaded", !se.portsLoaded && named(ve, "selinuxCtxPortsMessage").text
+            === I18n.t("selinux.ctx_ports_not_loaded") && shown(ve, "selinuxCtxPortsLoad")
+            && !shown(ve, "selinuxCtxPortsSearch") && se.previewCommand.length === 0);
+        named(ve, "selinuxCtxPortsLoad").clicked();
+        const askedE = argv(se.previewCommand);
+        check("e_armed", ve.confirming && se.previewRequest.action === "list-local-ports" && se.previewLoading
+            && !se.applying && !se.portsLoaded && askedE.length === 4 && askedE[3] === "preview-list-local-ports"
+            && named(ve, "selinuxCtxConfirmationText").text === I18n.t("selinux.ctx_confirm_load"));
+        pvLoad(se, bin + "semanage port -l");
+        check("e_refuse_other_command", se.previewFailed && !ve.canConfirmPending);
+        ve.cancelConfirmation();
+        ve.loadPorts();
+        pvLoad(se, bin + "semanage port -l -C");
+        check("e_preview", se.previewReady && ve.canConfirmPending && se.previewSteps.length === 1
+            && se.previewResult.revert === null && se.previewSteps[0].command === bin + "semanage port -l -C");
+        ve.confirmPending();
+        const ranE = argv(se.applyCommand);
+        check("e_started", se.applying && se.applyIntervalMs === 85000 && ranE.length === 4 && ranE[3] === "list-local-ports"
+            && named(ve, "selinuxCtxPortsMessage").text === I18n.t("selinux.ctx_ports_loading"));
+        done(se, {ok: true, messageKey: "", command: "semanage port -l -C",
+            rules: [{type: "ssh_port_t", protocol: "tcp", port: "2222"}, {type: "http_port_t", protocol: "tcp", port: "8080"},
+                    {type: "ssh_port_t", protocol: "udp", port: "2222"}]});
+        check("e_loaded", se.portsLoaded && se.localPorts.length === 3 && se.applyOk
+            && se.applyMessageKey === "selinux.ports_loaded" && named(ve, "selinuxCtxResultText").text
+            === I18n.t("selinux.ports_loaded") && !shown(ve, "selinuxCtxRevert") && !shown(ve, "selinuxCtxPartialNote"));
+        check("e_rows", shown(ve, "selinuxCtxPortRule_tcp_2222") && shown(ve, "selinuxCtxPortRule_udp_2222")
+            && shown(ve, "selinuxCtxPortRule_tcp_8080") && shown(ve, "selinuxCtxPortRemove_tcp_8080")
+            && named(ve, "selinuxCtxPortsSummary").text === I18n.t("selinux.ctx_ports_summary", {shown: 3, total: 3}));
+        ve.portQuery = "http";
+        check("e_search", ve.portsFiltered.length === 1 && ve.portsFiltered[0].port === "8080"
+            && !shown(ve, "selinuxCtxPortRule_tcp_2222"));
+        ve.portQuery = "no_such_type";
+        check("e_search_empty", ve.portsShown.length === 0 && named(ve, "selinuxCtxPortsMessage").text
+            === I18n.t("selinux.ctx_ports_no_match") && shown(ve, "selinuxCtxPortsClear"));
+        ve.portQuery = "";
+        // The list that is not valid is not kept.
+        sh.lastRequest = {action: "list-local-ports"};
+        sh.lastSteps = 1;
+        done(sh, {ok: true, messageKey: "", rules: [{type: "ssh_port_t", protocol: "tcp", port: "22"},
+                                                    {type: "ssh_port_t", protocol: "tcp", port: "22"}]});
+        check("e_bad_list_rules", !sh.portsLoaded && !sh.applyOk && sh.applyMessageKey === "selinux.preflight.read_failed");
+        done(sh, {ok: true, messageKey: "", rules: [{type: "ssh_port_t; reboot", protocol: "tcp", port: "22"}]});
+        check("e_bad_list_type", !sh.portsLoaded && sh.applyMessageKey === "selinux.preflight.read_failed");
+        done(sh, {ok: true, messageKey: "selinux.ports_loaded", rules: sshRules});
+        check("e_bad_list_key", !sh.portsLoaded && sh.applyMessageKey === "selinux.preflight.read_failed");
+        done(sh, {ok: false, messageKey: "selinux.timeout"});
+        check("e_list_timeout", !sh.portsLoaded && sh.applyMessageKey === "selinux.timeout" && !sh.applyPartial);
+
+        // 12. A rule of the ports travels with the list; what it says is the new state.
+        sf.localPorts = sshRules;
+        vf.tab = "ports";
+        vf.portProtocol = "tcp";
+        vf.portSpec = "2222";
+        vf.portType = "ssh_port_t";
+        check("f_rules_for", same(sf.rulesFor(vf.portRequest), sshRules) && sf.rulesFor(vf.fileRequest) === null);
+        named(vf, "selinuxCtxPortReview").clicked();
+        const askedF = argv(sf.previewCommand);
+        check("f_asked_with_rules", vf.confirming && askedF.length === 8 && askedF[3] === "preview-set-port"
+            && askedF[4] === "tcp" && askedF[5] === "2222" && askedF[6] === "ssh_port_t"
+            && askedF[7] === JSON.stringify(sshRules));
+        const backPort = {action: "remove-port", protocol: "tcp", port: "2222"};
+        pv(sf, [bin + "semanage port -a -t ssh_port_t -p tcp 2222"], backPort);
+        check("f_preview", sf.previewReady && vf.canConfirmPending && same(sf.previewResult.rules, sshRules));
+        vf.confirmPending();
+        const ranF = argv(sf.applyCommand);
+        check("f_started", sf.applying && sf.applyIntervalMs === 170000 && sf.lastSteps === 1 && ranF.length === 8
+            && ranF[3] === "set-port" && ranF[4] === "tcp" && ranF[5] === "2222" && ranF[6] === "ssh_port_t"
+            && ranF[7] === JSON.stringify(sshRules));
+        done(sf, {ok: true, messageKey: "selinux.port_applied", command: "x"});
+        check("f_done", sf.applyOk && sf.applyMessageKey === "selinux.port_applied" && sf.localPorts.length === 2
+            && sf.localPorts.some(item => item.port === "2222" && item.protocol === "tcp" && item.type === "ssh_port_t")
+            && shown(vf, "selinuxCtxPortRule_tcp_2222") && same(sf.revertRequest, backPort)
+            && shown(vf, "selinuxCtxRevert") && !vf.revertNeedsPorts && named(vf, "selinuxCtxRevert").interactive);
+        named(vf, "selinuxCtxRevert").clicked();
+        check("f_revert_asks_again", vf.confirming && !sf.applying && same(sf.previewRequest, backPort));
+        pv(sf, [bin + "semanage port -d -p tcp 2222"], {action: "set-port", protocol: "tcp", port: "2222", type: "ssh_port_t"});
+        check("f_revert_preview", sf.previewReady && vf.canConfirmPending && same(sf.previewResult.rules, sf.localPorts)
+            && named(vf, "selinuxCtxConfirmationText").text
+            === I18n.t("selinux.ctx_confirm_remove_port", {port: "2222", protocol: "tcp"}));
+        vf.cancelConfirmation();
+
+        // 13. Removing a rule from the list: its row, the preview with the rules, the new list.
+        sg.localPorts = [{type: "ssh_port_t", protocol: "tcp", port: "2222"}, {type: "ssh_port_t", protocol: "udp", port: "2222"}];
+        vg.tab = "ports";
+        named(vg, "selinuxCtxPortRemove_udp_2222").clicked();
+        const askedG = argv(sg.previewCommand);
+        check("g_armed", vg.confirming && same(vg.pendingConfirmation, {action: "remove-port", protocol: "udp", port: "2222"})
+            && askedG.length === 7 && askedG[3] === "preview-remove-port" && askedG[4] === "udp" && askedG[5] === "2222"
+            && askedG[6] === JSON.stringify(sg.localPorts)
+            && named(vg, "selinuxCtxConfirmationText").text
+            === I18n.t("selinux.ctx_confirm_remove_port", {port: "2222", protocol: "udp"}));
+        const setPort = {action: "set-port", protocol: "udp", port: "2222", type: "ssh_port_t"};
+        pv(sg, [bin + "semanage port -d -p udp 2222"], setPort);
+        vg.confirmPending();
+        const ranG = argv(sg.applyCommand);
+        check("g_started", sg.applying && sg.applyIntervalMs === 170000 && ranG.length === 7 && ranG[3] === "remove-port"
+            && ranG[4] === "udp" && ranG[5] === "2222" && ranG[6] === JSON.stringify([
+                {type: "ssh_port_t", protocol: "tcp", port: "2222"}, {type: "ssh_port_t", protocol: "udp", port: "2222"}]));
+        done(sg, {ok: true, messageKey: "selinux.port_removed", command: "x"});
+        check("g_done", sg.applyOk && sg.localPorts.length === 1 && sg.localPorts[0].protocol === "tcp"
+            && !shown(vg, "selinuxCtxPortRule_udp_2222") && shown(vg, "selinuxCtxPortRule_tcp_2222")
+            && same(sg.revertRequest, setPort) && shown(vg, "selinuxCtxRevert"));
+
+        // 14. What the helper answers is read, never trusted: wrong keys, odd shapes, a lost answer.
+        const answer = (request, steps, value, code) => {
+            sh.lastRequest = request;
+            sh.lastSteps = steps;
+            sh.resetResult();
+            sh.completeApply(code === undefined ? 0 : code, 0, typeof value === "string" ? value : JSON.stringify(value));
+        };
+        const setContext = {action: "set-context", pattern: pattern, type: "httpd_sys_content_t", relabelPath: null};
+        const withRelabel = {action: "set-context", pattern: pattern, type: "httpd_sys_content_t", relabelPath: "/srv/web"};
+        const portRule = {action: "set-port", protocol: "tcp", port: "2222", type: "ssh_port_t"};
+        const relabelRequest = {action: "relabel", path: "/srv/web", scope: "recursive"};
+        // An answer of a change that cannot be read says nothing about what was done: it is as uncertain
+        // as the time-out (the same request stays on offer, the cached rules of the ports go).
+        const unknownOutcome = service => !service.applyOk && service.applyMessageKey === "selinux.timeout"
+            && service.applyPartial && service.applyRetry !== null;
+        answer(setContext, 1, {ok: true, messageKey: "selinux.context_relabeled"});
+        check("h_key_of_other_step", unknownOutcome(sh));
+        answer(withRelabel, 2, {ok: true, messageKey: "selinux.context_applied"});
+        check("h_key_without_relabel", unknownOutcome(sh));
+        answer(setContext, 1, {ok: true, messageKey: "selinux.port_applied"});
+        check("h_key_of_other_action", unknownOutcome(sh));
+        answer(setContext, 1, {ok: true, messageKey: "selinux.context_applied", partial: true});
+        check("h_ok_and_partial", unknownOutcome(sh));
+        answer(setContext, 1, {ok: false, messageKey: "selinux.not_a_known_key"});
+        check("h_unknown_key_context", sh.applyMessageKey === "selinux.context_failed");
+        answer(portRule, 1, {ok: false, messageKey: "selinux.not_a_known_key"});
+        check("h_unknown_key_port", sh.applyMessageKey === "selinux.port_failed");
+        answer(relabelRequest, 1, {ok: false, messageKey: "<b>selinux.relabel_failed</b>"});
+        check("h_unknown_key_relabel", sh.applyMessageKey === "selinux.relabel_failed");
+        answer({action: "list-local-ports"}, 1, {ok: false, messageKey: "other"});
+        check("h_unknown_key_list", sh.applyMessageKey === "selinux.preflight.read_failed");
+        answer(setContext, 1, "this is not json");
+        check("h_garbage", unknownOutcome(sh) && sh.applyRevert === null);
+        answer(setContext, 1, "[]");
+        check("h_array", unknownOutcome(sh));
+        answer(setContext, 1, {ok: true, messageKey: "selinux.context_applied"}, 1);
+        check("h_exit_code", unknownOutcome(sh));
+        answer(setContext, 1, "");
+        check("h_empty", unknownOutcome(sh));
+        // The read of the rules changes nothing: an unreadable answer is a plain failure there.
+        answer({action: "list-local-ports"}, 1, "this is not json");
+        check("h_list_garbage_plain", !sh.applyOk && sh.applyMessageKey === "selinux.preflight.read_failed"
+            && !sh.applyPartial && sh.applyRetry === null && sh.applyRevert === null);
+        for (const key of ["selinux.preflight.conflict", "selinux.preflight.symlink", "selinux.privilege_unavailable",
+                           "selinux.unavailable", "selinux.apply_failed", "selinux.path_invalid", "selinux.type_invalid"]) {
+            // The way back is typed before the answer: an error that changed nothing drops it.
+            sh.lastRequest = setContext;
+            sh.lastSteps = 1;
+            sh.resetResult();
+            sh.applyRevert = removeBack;
+            sh.completeApply(0, 0, JSON.stringify({ok: false, messageKey: key}));
+            check("h_known_" + key, !sh.applyOk && sh.applyMessageKey === key && !sh.applyPartial && sh.applyRevert === null);
+        }
+        vh.resultVisible = true;
+        check("h_view_shows_the_key", vh.showResult && shown(vh, "selinuxCtxResult") && named(vh, "selinuxCtxResultText").text
+            === I18n.t("selinux.type_invalid") && !shown(vh, "selinuxCtxRevert") && !shown(vh, "selinuxCtxRetry"));
+        // A partial answer offers only a retry of the very same rule.
+        answer(portRule, 1, {ok: false, messageKey: "selinux.timeout", partial: true, retry: portRule});
+        check("h_retry_same", sh.applyPartial && same(sh.applyRetry, portRule) && sh.applyRelabelRetry === null);
+        answer(portRule, 1, {ok: false, messageKey: "selinux.timeout", partial: true,
+            retry: {action: "set-port", protocol: "tcp", port: "1", type: "ssh_port_t"}});
+        check("h_retry_other_rule", sh.applyPartial && sh.applyRetry === null);
+        answer(portRule, 1, {ok: false, messageKey: "selinux.timeout", partial: true,
+            retry: {action: "remove-port", protocol: "tcp", port: "2222"}});
+        check("h_retry_other_action", sh.applyPartial && sh.applyRetry === null);
+        answer(withRelabel, 2, {ok: false, messageKey: "selinux.relabel_failed", partial: true,
+            relabelRetry: {action: "relabel", path: "/srv/web; reboot", scope: "recursive"}});
+        check("h_relabel_retry_invalid", sh.applyPartial && sh.applyRelabelRetry === null);
+        // After a time-out the change may have happened: the way back and the same request stay, the list goes.
+        sh.localPorts = sshRules;
+        sh.lastRequest = portRule;
+        sh.resetResult();
+        sh.applyRevert = removeBack;
+        sh.failUnknown();
+        check("h_unknown_outcome", sh.applyMessageKey === "selinux.timeout" && sh.applyPartial && same(sh.applyRetry, portRule)
+            && sh.localPorts === null && !sh.portsLoaded && same(sh.applyRevert, removeBack));
+        sh.lastRequest = {action: "list-local-ports"};
+        sh.resetResult();
+        sh.failUnknown();
+        check("h_unknown_outcome_list", sh.applyMessageKey === "selinux.timeout" && !sh.applyPartial && sh.applyRetry === null);
+        // Without a loaded list a revert that removes a port cannot be asked for: the page says why.
+        sh.resetResult();
+        sh.lastRequest = portRule;
+        sh.applyOk = true;
+        sh.applyMessageKey = "selinux.port_applied";
+        sh.applyRevert = {action: "remove-port", protocol: "tcp", port: "2222"};
+        vh.resultVisible = true;
+        check("h_revert_needs_ports", vh.revertNeedsPorts && shown(vh, "selinuxCtxRevertPortsNote")
+            && shown(vh, "selinuxCtxRevert") && !named(vh, "selinuxCtxRevert").interactive);
+        named(vh, "selinuxCtxRevert").clicked();
+        check("h_revert_button_does_nothing", !vh.confirming && sh.previewRequest === null && !sh.applying);
+        vh.armAgain(sh.revertRequest);
+        check("h_revert_refused_by_service", vh.confirming && sh.previewFailed && !sh.previewLoading
+            && sh.previewMessageKey === "selinux.preflight.read_failed" && !vh.canConfirmPending
+            && !sh.applyRequest(vh.pendingConfirmation));
+
+        // 15. Trying again in a terminal: offered after a failure of the command itself, it asks for a
+        // fresh preview, and it starts only the request that was previewed (a harmless program stands in
+        // for systemd-run, the arguments after it are the real ones).
+        const outcomeOf = (service, request, steps, value) => {
+            service.lastRequest = request;
+            service.lastSteps = steps;
+            service.resetResult();
+            service.completeApply(0, 0, JSON.stringify(value));
+        };
+        vj.filePath = "/srv/web";
+        vj.review(vj.fileRequest);
+        pv(sj, [rule], removeBack);
+        vj.confirmPending();
+        done(sj, {ok: false, messageKey: "selinux.context_failed"});
+        const retryJ = named(vj, "selinuxCtxRetryTerminal");
+        check("j_retry_offered", sj.canRetryInTerminal && vj.showResult && retryJ.visible && retryJ.interactive
+            && retryJ.label === I18n.t("selinux.retry_terminal") && !shown(vj, "selinuxCtxRetry"));
+        retryJ.clicked();
+        check("j_retry_arms", vj.confirming && vj.confirmViaTerminal && same(sj.previewRequest, setContext)
+            && !sj.terminalStarting && !sj.terminalRunning && !vj.canConfirmPending
+            && shown(vj, "selinuxCtxTerminalNote")
+            && named(vj, "selinuxCtxTerminalNote").text === I18n.t("selinux.terminal_note")
+            && !shown(vj, "selinuxCtxResult"));
+        check("j_retry_needs_preview", sj.retryInTerminal(setContext) === false && !sj.terminalStarting);
+        vj.confirmPending();
+        check("j_confirm_without_preview", vj.confirming && !sj.terminalStarting && !sj.terminalRunning);
+        // The preview of another request does not allow it either.
+        pv(sj, [removeRule], setBack);
+        check("j_other_preview", !vj.canConfirmPending && sj.retryInTerminal(setContext) === false
+            && !sj.terminalStarting);
+        check("j_other_request", sj.retryInTerminal({action: "remove-context", pattern: pattern}) === false
+            && !sj.terminalStarting);
+        vj.cancelConfirmation();
+        check("j_cancel_back", !vj.confirming && !vj.confirmViaTerminal && !sj.terminalStarting
+            && sj.canRetryInTerminal && shown(vj, "selinuxCtxResult") && shown(vj, "selinuxCtxRetryTerminal")
+            && sj.applyMessageKey === "selinux.context_failed");
+        named(vj, "selinuxCtxRetryTerminal").clicked();
+        pv(sj, [rule], removeBack);
+        check("j_preview_shown", vj.canConfirmPending && sj.previewSteps.length === 1
+            && sj.previewSteps[0].command === rule && !sj.terminalStarting);
+        vj.confirmPending();
+        check("j_runs_after_confirm", !vj.confirming && !vj.confirmViaTerminal
+            && (sj.terminalStarting || sj.terminalRunning) && sj.applyMessageKey === "" && !sj.canRetryInTerminal
+            && !sj.applying && vj.busy && same(sj.lastRequest, setContext));
+        const cmdJ = argv(sj.terminalCommand);
+        const afterJ = cmdJ.indexOf("--terminal");
+        check("j_command", afterJ > 0 && cmdJ[afterJ + 1] === I18n.selectedLanguage
+            && same(cmdJ.slice(afterJ + 2), ["set-context", pattern, "httpd_sys_content_t"])
+            && cmdJ.indexOf("--hold") > 0 && cmdJ.indexOf("--hold") < afterJ
+            && !cmdJ.some(item => item.indexOf("pkexec") >= 0));
+        // While the terminal is open nothing else runs and the page keeps still.
+        check("j_refuses_while_open", !sj.applyRequest(setContext) && vj.busy && !vj.idle);
+        vj.review(vj.fileRequest);
+        sj.requestPreview(setContext);
+        check("j_nothing_while_open", !vj.confirming && sj.previewRequest === null && !sj.previewLoading
+            && !sj.applying);
+        // When the terminal is closed the page does not guess what it did.
+        sj.terminalStarting = false;
+        sj.terminalFinished();
+        check("j_terminal_done", sj.terminalDone && !sj.applyOk && !sj.applyPartial && sj.applyRevert === null
+            && sj.applyMessageKey === "selinux.ctx_terminal_done" && !sj.canRetryInTerminal && vj.showResult
+            && named(vj, "selinuxCtxResultText").text === I18n.t("selinux.ctx_terminal_done")
+            && !shown(vj, "selinuxCtxRetryTerminal"));
+
+        // Only a failure of the command offers it: not a success, not an unknown or partial outcome, not
+        // a refusal of the preflight, not the read of the rules.
+        vk.resultVisible = true;
+        const offered = [
+            [setContext, "selinux.context_failed"], [setContext, "selinux.privilege_unavailable"],
+            [{action: "remove-context", pattern: pattern}, "selinux.context_failed"],
+            [relabelRequest, "selinux.relabel_failed"], [portRule, "selinux.port_failed"]];
+        for (const [request, key] of offered) {
+            outcomeOf(sk, request, 1, {ok: false, messageKey: key});
+            check("k_offered_" + request.action + "_" + key, sk.canRetryInTerminal
+                && shown(vk, "selinuxCtxRetryTerminal"));
+        }
+        outcomeOf(sk, setContext, 1, {ok: true, messageKey: "selinux.context_applied"});
+        check("k_not_after_success", !sk.canRetryInTerminal && !shown(vk, "selinuxCtxRetryTerminal"));
+        outcomeOf(sk, setContext, 1, {ok: false, messageKey: "selinux.timeout", partial: true, retry: setContext});
+        check("k_not_after_partial", !sk.canRetryInTerminal && !shown(vk, "selinuxCtxRetryTerminal")
+            && shown(vk, "selinuxCtxRetry"));
+        outcomeOf(sk, portRule, 1, {ok: false, messageKey: "selinux.timeout"});
+        check("k_not_after_timeout", !sk.canRetryInTerminal && !shown(vk, "selinuxCtxRetryTerminal"));
+        for (const key of ["selinux.preflight.conflict", "selinux.apply_failed", "selinux.path_invalid"]) {
+            outcomeOf(sk, setContext, 1, {ok: false, messageKey: key});
+            check("k_not_after_" + key, !sk.canRetryInTerminal && !shown(vk, "selinuxCtxRetryTerminal"));
+        }
+        outcomeOf(sk, {action: "list-local-ports"}, 1, {ok: false, messageKey: "selinux.privilege_unavailable"});
+        check("k_not_for_the_list", !sk.canRetryInTerminal && !shown(vk, "selinuxCtxRetryTerminal"));
+        outcomeOf(sk, setContext, 1, {ok: false, messageKey: "selinux.context_failed"});
+        check("k_unpreviewed_run_refused", sk.retryInTerminal(setContext) === false && !sk.terminalStarting);
+
+        // A port rule: the rules that were loaded travel with it, and closing the terminal drops them.
+        sl.localPorts = sshRules;
+        outcomeOf(sl, portRule, 1, {ok: false, messageKey: "selinux.port_failed"});
+        vl.resultVisible = true;
+        check("l_retry_offered", sl.canRetryInTerminal && shown(vl, "selinuxCtxRetryTerminal"));
+        named(vl, "selinuxCtxRetryTerminal").clicked();
+        const askedL = argv(sl.previewCommand);
+        check("l_asked_with_rules", vl.confirming && askedL[3] === "preview-set-port"
+            && askedL[askedL.length - 1] === JSON.stringify(sshRules));
+        pv(sl, [bin + "semanage port -a -t ssh_port_t -p tcp 2222"], {action: "remove-port", protocol: "tcp", port: "2222"});
+        vl.confirmPending();
+        const cmdL = argv(sl.terminalCommand);
+        const afterL = cmdL.indexOf("--terminal");
+        check("l_command", afterL > 0 && same(cmdL.slice(afterL + 2),
+            ["set-port", "tcp", "2222", "ssh_port_t", JSON.stringify(sshRules)]));
+        sl.terminalStarting = false;
+        sl.terminalFinished();
+        check("l_done_drops_rules", sl.terminalDone && sl.localPorts === null && !sl.portsLoaded);
+
+        // 16. An answer that never came (or a single command of the helper that ran out of time) is not a
+        // plain failure: the port may have changed, so the cached rules go and the same change can be
+        // asked for again.
+        sm.localPorts = sshRules;
+        sm.lastRequest = portRule;
+        sm.lastSteps = 1;
+        sm.resetResult();
+        sm.applyRevert = backPort;
+        sm.completeApply(0, 0, JSON.stringify({ok: false, messageKey: "selinux.timeout"}));
+        vm.resultVisible = true;
+        check("m_port_timeout_uncertain", sm.applyMessageKey === "selinux.timeout" && sm.applyPartial
+            && same(sm.applyRetry, portRule) && sm.localPorts === null && !sm.portsLoaded
+            && same(sm.applyRevert, backPort) && sm.applyRelabelRetry === null && !sm.canRetryInTerminal
+            && shown(vm, "selinuxCtxRetry") && named(vm, "selinuxCtxRetry").interactive && !vm.retryNeedsPorts
+            && shown(vm, "selinuxCtxPartialNote"));
+        outcomeOf(sm, relabelRequest, 1, {ok: false, messageKey: "selinux.timeout"});
+        check("m_relabel_timeout_uncertain", sm.applyPartial && same(sm.applyRetry, relabelRequest)
+            && sm.applyRelabelRetry === null);
+        sm.localPorts = sshRules;
+        sm.lastRequest = backPort;
+        sm.lastSteps = 1;
+        sm.resetResult();
+        sm.completeApply(0, 0, JSON.stringify({ok: false, messageKey: "selinux.timeout"}));
+        check("m_remove_timeout_waits_for_rules", sm.applyPartial && same(sm.applyRetry, backPort)
+            && sm.localPorts === null && vm.retryNeedsPorts && shown(vm, "selinuxCtxRetryPortsNote")
+            && named(vm, "selinuxCtxRetryPortsNote").text === I18n.t("selinux.ctx_retry_ports_note")
+            && shown(vm, "selinuxCtxRetry") && !named(vm, "selinuxCtxRetry").interactive);
+        named(vm, "selinuxCtxRetry").clicked();
+        check("m_remove_retry_does_nothing", !vm.confirming && sm.previewRequest === null);
+        sm.localPorts = sshRules;
+        check("m_remove_retry_after_loading", !vm.retryNeedsPorts && !shown(vm, "selinuxCtxRetryPortsNote")
+            && named(vm, "selinuxCtxRetry").interactive);
+        named(vm, "selinuxCtxRetry").clicked();
+        check("m_retry_asks_again", vm.confirming && same(sm.previewRequest, backPort) && !sm.previewFailed
+            && !vm.canConfirmPending);
+        vm.cancelConfirmation();
+        // The read of the rules is not a change: nothing is uncertain about it.
+        outcomeOf(sm, {action: "list-local-ports"}, 1, {ok: false, messageKey: "selinux.timeout"});
+        check("m_list_timeout_plain", !sm.applyPartial && sm.applyRetry === null);
+
+        // 17. After a time-out the relabel that followed the rule is offered again too.
+        const withSub = {action: "set-context", pattern: pattern, type: "httpd_sys_content_t", relabelPath: "/srv/web/sub"};
+        const removeWeb = {action: "remove-context", pattern: pattern};
+        const relabelSub = {action: "relabel", path: "/srv/web/sub", scope: "recursive"};
+        vn.resultVisible = true;
+        sn.lastRequest = withRelabel;
+        sn.lastSteps = 2;
+        sn.resetResult();
+        sn.applyRevert = removeBack;
+        sn.failUnknown();
+        check("n_unknown_set_context", sn.applyMessageKey === "selinux.timeout" && sn.applyPartial
+            && same(sn.applyRetry, withRelabel) && same(sn.applyRelabelRetry, relabelRequest)
+            && same(sn.applyRevert, removeBack) && shown(vn, "selinuxCtxRetry") && shown(vn, "selinuxCtxRetryRelabel"));
+        named(vn, "selinuxCtxRetryRelabel").clicked();
+        check("n_relabel_asks_again", vn.confirming && same(sn.previewRequest, relabelRequest) && !sn.applying);
+        vn.cancelConfirmation();
+        sn.lastRequest = withSub;
+        sn.resetResult();
+        sn.failUnknown();
+        check("n_unknown_set_context_below", same(sn.applyRelabelRetry, relabelSub));
+        sn.lastRequest = removeWeb;
+        sn.lastSteps = 2;
+        sn.resetResult();
+        sn.failUnknown();
+        check("n_unknown_remove_context", sn.applyPartial && same(sn.applyRetry, removeWeb)
+            && same(sn.applyRelabelRetry, relabelRequest) && shown(vn, "selinuxCtxRetryRelabel"));
+        sn.lastSteps = 1;
+        sn.resetResult();
+        sn.failUnknown();
+        check("n_unknown_remove_context_no_relabel", sn.applyPartial && sn.applyRelabelRetry === null
+            && !shown(vn, "selinuxCtxRetryRelabel"));
+        sn.lastRequest = setContext;
+        sn.resetResult();
+        sn.failUnknown();
+        check("n_unknown_set_context_no_relabel", sn.applyPartial && sn.applyRelabelRetry === null);
+        sn.lastRequest = portRule;
+        sn.resetResult();
+        sn.failUnknown();
+        check("n_unknown_port_no_relabel", sn.applyPartial && sn.applyRelabelRetry === null);
+
+        // 18. A relabel belongs to the rule only if its path is the base of the rule or lies below it.
+        const relabelOutside = {action: "relabel", path: "/srv/other", scope: "recursive"};
+        const relabelPrefix = {action: "relabel", path: "/srv/webextra", scope: "recursive"};
+        const relabelParent = {action: "relabel", path: "/srv", scope: "recursive"};
+        for (const [name, path] of [["outside", relabelOutside], ["prefix", relabelPrefix], ["parent", relabelParent]]) {
+            outcomeOf(sn, withRelabel, 2, {ok: false, messageKey: "selinux.relabel_failed", partial: true,
+                relabelRetry: path});
+            check("n_relabel_retry_" + name, sn.applyPartial && sn.applyRelabelRetry === null
+                && !shown(vn, "selinuxCtxRetryRelabel"));
+            outcomeOf(sn, removeWeb, 2, {ok: false, messageKey: "selinux.relabel_failed", partial: true, retry: path});
+            check("n_retry_" + name, sn.applyPartial && sn.applyRetry === null);
+            outcomeOf(sn, relabelRequest, 1, {ok: false, messageKey: "selinux.timeout", partial: true, retry: path});
+            check("n_relabel_action_retry_" + name, sn.applyPartial && sn.applyRetry === null);
+        }
+        outcomeOf(sn, withRelabel, 2, {ok: false, messageKey: "selinux.relabel_failed", partial: true,
+            relabelRetry: relabelSub});
+        check("n_relabel_retry_below", same(sn.applyRelabelRetry, relabelSub) && shown(vn, "selinuxCtxRetryRelabel"));
+        outcomeOf(sn, withRelabel, 2, {ok: false, messageKey: "selinux.relabel_failed", partial: true,
+            relabelRetry: relabelRequest});
+        check("n_relabel_retry_base", same(sn.applyRelabelRetry, relabelRequest));
+        outcomeOf(sn, removeWeb, 2, {ok: false, messageKey: "selinux.relabel_failed", partial: true,
+            retry: relabelRequest});
+        check("n_retry_of_remove_is_the_relabel", same(sn.applyRetry, relabelRequest));
+        outcomeOf(sn, portRule, 1, {ok: false, messageKey: "selinux.timeout", partial: true, retry: relabelRequest});
+        check("n_port_never_relabels", sn.applyPartial && sn.applyRetry === null);
+        outcomeOf(sn, relabelRequest, 1, {ok: false, messageKey: "selinux.timeout", partial: true,
+            retry: relabelRequest});
+        check("n_relabel_of_itself", same(sn.applyRetry, relabelRequest));
+
+        // 19. A helper that was cut short (crash exit) or whose answer cannot be read is as uncertain as
+        // the time-out of the interface: the rules of the ports are dropped, the way back and the retry
+        // (and the relabel that follows the rule) stay.
+        sm.localPorts = sshRules;
+        sm.lastRequest = portRule;
+        sm.lastSteps = 1;
+        sm.resetResult();
+        sm.applyRevert = backPort;
+        sm.completeApply(0, 1, "");
+        check("o_crash_exit_uncertain", !sm.applying && !sm.applyOk && sm.applyMessageKey === "selinux.timeout"
+            && sm.applyPartial && same(sm.applyRetry, portRule) && sm.localPorts === null && !sm.portsLoaded
+            && same(sm.applyRevert, backPort) && sm.applyRelabelRetry === null && !sm.canRetryInTerminal);
+        sm.localPorts = sshRules;
+        sm.lastRequest = portRule;
+        sm.lastSteps = 1;
+        sm.resetResult();
+        sm.applyRevert = backPort;
+        sm.completeApply(0, 0, "basura");
+        check("o_unreadable_uncertain", !sm.applying && !sm.applyOk && sm.applyMessageKey === "selinux.timeout"
+            && sm.applyPartial && same(sm.applyRetry, portRule) && sm.localPorts === null && !sm.portsLoaded
+            && same(sm.applyRevert, backPort) && sm.applyRelabelRetry === null && !sm.canRetryInTerminal);
+        sm.localPorts = sshRules;
+        sm.lastRequest = backPort;
+        sm.lastSteps = 1;
+        sm.resetResult();
+        sm.completeApply(0, 1, "");
+        check("o_crash_exit_remove_port", sm.applyPartial && same(sm.applyRetry, backPort) && sm.localPorts === null);
+        sn.lastRequest = withRelabel;
+        sn.lastSteps = 2;
+        sn.resetResult();
+        sn.applyRevert = removeBack;
+        sn.completeApply(0, 1, "");
+        check("o_crash_exit_relabel_offered", sn.applyMessageKey === "selinux.timeout" && sn.applyPartial
+            && same(sn.applyRetry, withRelabel) && same(sn.applyRelabelRetry, relabelRequest)
+            && same(sn.applyRevert, removeBack));
+        sn.lastRequest = removeWeb;
+        sn.lastSteps = 2;
+        sn.resetResult();
+        sn.completeApply(0, 0, "basura");
+        check("o_unreadable_remove_context", sn.applyPartial && same(sn.applyRetry, removeWeb)
+            && same(sn.applyRelabelRetry, relabelRequest));
+
+        stopAll();
+        const bad = Object.keys(results).filter(key => !results[key]);
+        if (bad.length > 0) {
+            console.error("CONTEXTS_QML_FAILED", JSON.stringify(bad));
+            Qt.exit(1);
+            return;
+        }
+        console.log("CONTEXTS_QML_OK");
+        Qt.quit();
+    }
+}
+"""
+
+
+# The real time-out of a change: a helper that never answers, a short deadline (the test replaces the
+# seconds of the helper's own limits, so only the interface's margin is left) and the real Timer. After
+# the deadline the outcome is uncertain, and what the killed helper reports afterwards (its exit, or an
+# answer that arrives late) must not overwrite it. Nothing here may hold a percent sign.
+CONTEXTS_DEADLINE_QML = """
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    SelinuxContextsService { id: lateRule; interpreter: %(python)s; helper: %(slow)s; marginMs: 300 }
+    SelinuxContextsService { id: latePort; interpreter: %(python)s; helper: %(slow)s; marginMs: 300 }
+
+    property var results: ({})
+    property int ticks: 0
+    property int stage: 0
+    readonly property var sshRules: [{type: "ssh_port_t", protocol: "tcp", port: "22"}]
+    readonly property var ruleRequest: ({action: "set-context", pattern: "/srv/web(/.*)?",
+        type: "httpd_sys_content_t", relabelPath: "/srv/web"})
+    readonly property var relabelRequest: ({action: "relabel", path: "/srv/web", scope: "recursive"})
+    readonly property var portRequest: ({action: "set-port", protocol: "tcp", port: "2222", type: "ssh_port_t"})
+    readonly property var backPort: ({action: "remove-port", protocol: "tcp", port: "2222"})
+    readonly property var backRule: ({action: "remove-context", pattern: "/srv/web(/.*)?"})
+
+    function check(name, ok) { results[name] = Boolean(ok); }
+    function same(first, second) { return JSON.stringify(first) === JSON.stringify(second); }
+
+    function finish() {
+        lateRule.stopApply();
+        latePort.stopApply();
+        lateRule.clearPreview();
+        latePort.clearPreview();
+        const bad = Object.keys(results).filter(key => !results[key]);
+        if (bad.length > 0) {
+            console.error("DEADLINE_QML_FAILED", JSON.stringify(bad), stage, lateRule.applyMessageKey,
+                          latePort.applyMessageKey);
+            Qt.exit(1);
+            return;
+        }
+        console.log("DEADLINE_QML_OK");
+        Qt.quit();
+    }
+
+    function preview(service, request, commands, revert) {
+        service.requestPreview(request);
+        service.previewRestart = false;
+        service.completePreview(0, 0, JSON.stringify({ok: true, messageKey: "",
+            command: commands.join(String.fromCharCode(10)), commands: commands, revert: revert,
+            revertCommands: []}));
+    }
+
+    function startAll() {
+        const bin = "/usr/bin/pkexec /usr/sbin/";
+        preview(lateRule, ruleRequest, [bin + "semanage fcontext -a -t httpd_sys_content_t '/srv/web(/.*)?'",
+            bin + "restorecon -R /srv/web"], backRule);
+        check("rule_started", lateRule.applyRequest(ruleRequest) && lateRule.applying
+            && lateRule.applyIntervalMs === 300);
+        latePort.localPorts = sshRules;
+        preview(latePort, portRequest, [bin + "semanage port -a -t ssh_port_t -p tcp 2222"], backPort);
+        check("port_started", latePort.applyRequest(portRequest) && latePort.applying
+            && latePort.applyIntervalMs === 300);
+        stage = 1;
+    }
+
+    function tick() {
+        ticks++;
+        // The deadline itself ran (the Timer, not a call by hand): the key is the time-out.
+        if (stage === 1 && lateRule.applyMessageKey === "selinux.timeout"
+                && latePort.applyMessageKey === "selinux.timeout") {
+            check("rule_uncertain", !lateRule.applying && !lateRule.applyOk && lateRule.applyPartial
+                && same(lateRule.applyRetry, ruleRequest) && same(lateRule.applyRelabelRetry, relabelRequest)
+                && same(lateRule.applyRevert, backRule) && lateRule.applyTimedOut);
+            check("port_uncertain", !latePort.applying && !latePort.applyOk && latePort.applyPartial
+                && same(latePort.applyRetry, portRequest) && latePort.applyRelabelRetry === null
+                && same(latePort.applyRevert, backPort) && latePort.applyTimedOut
+                && latePort.localPorts === null && !latePort.portsLoaded);
+            stage = 2;
+        }
+        // The killed helper has exited (its exit went through the real handler) and a late answer
+        // that it did manage to print arrives: neither may change what the deadline decided.
+        if (stage === 2 && !lateRule.applyRunning && !latePort.applyRunning) {
+            lateRule.completeApply(0, 0, JSON.stringify({ok: true, messageKey: "selinux.context_relabeled"}));
+            latePort.completeApply(0, 0, JSON.stringify({ok: true, messageKey: "selinux.port_applied", command: "x"}));
+            check("rule_late_ignored", lateRule.applyMessageKey === "selinux.timeout" && !lateRule.applyOk
+                && lateRule.applyPartial && same(lateRule.applyRetry, ruleRequest)
+                && same(lateRule.applyRelabelRetry, relabelRequest) && same(lateRule.applyRevert, backRule));
+            check("port_late_ignored", latePort.applyMessageKey === "selinux.timeout" && !latePort.applyOk
+                && latePort.applyPartial && same(latePort.applyRetry, portRequest)
+                && latePort.localPorts === null && same(latePort.applyRevert, backPort));
+            finish();
+            return;
+        }
+        if (ticks > 400) {
+            check("deadline_" + stage, false);
+            finish();
+        }
+    }
+
+    Timer { interval: 0; running: true; onTriggered: root.startAll() }
+    Timer { interval: 25; running: true; repeat: true; onTriggered: root.tick() }
+}
+"""
+
+
 class QuickshellCase(unittest.TestCase):
     """Runs a QML program under offscreen quickshell with the real shell/core and shell/ui."""
 
@@ -1465,6 +2565,38 @@ class SelinuxQmlTests(QuickshellCase):
         ]}
         self.run_qml(build, "BOOLEANS_QML_OK", patches=harmless)
 
+    def test_contexts_view_previews_before_every_change_and_hands_back_the_rules(self):
+        def build(base):
+            # A helper that starts and never answers: nothing is changed, the answers are handed in
+            # by the test, and every service is stopped before it ends.
+            script = base / "sleeping_helper.py"
+            script.write_text("import time\ntime.sleep(20)\n", encoding="utf-8")
+            return CONTEXTS_QML % {"python": json.dumps(sys.executable), "helper": json.dumps(str(script))}
+
+        # The retry in a terminal really starts a process once it is confirmed: the test runs a harmless
+        # program in place of systemd-run (the argv built after it is the real one).
+        harmless = {"SelinuxContextsService.qml": [
+            ('terminal.command = ["/usr/bin/systemd-run", "--user"', 'terminal.command = ["/usr/bin/true", "--user"'),
+        ]}
+        self.run_qml(build, "CONTEXTS_QML_OK", timeout=120, patches=harmless)
+
+    def test_contexts_service_deadline_makes_the_outcome_uncertain(self):
+        def build(base):
+            # A helper that starts and never answers (like the slow one of the summary test): only
+            # the Timer of the interface can end the change.
+            script = base / "slow_helper.py"
+            script.write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
+            return CONTEXTS_DEADLINE_QML % {"python": json.dumps(sys.executable),
+                                            "slow": json.dumps(str(script))}
+
+        # The limits of the helper are minutes: the seconds are dropped so that only the margin (300 ms
+        # in the test) remains. The Timer, the kill and the handlers are the real ones.
+        short = {"SelinuxContextsService.qml": [
+            ("return Contexts.seconds(request, steps) * 1000 + marginMs;",
+             "return Contexts.seconds(request, steps) * 0 + marginMs;"),
+        ]}
+        self.run_qml(build, "DEADLINE_QML_OK", patches=short)
+
     def test_window_pages_lock_and_last_section(self):
         self.run_qml(WINDOW_QML, "WINDOW_QML_OK")
 
@@ -1474,6 +2606,11 @@ class SelinuxQmlTests(QuickshellCase):
         stub = {"FirewallService.qml": [
             ("    function refresh(): void {\n        run([\"status\"], false);\n    }",
              "    property int refreshes: 0\n    function refresh(): void {\n        refreshes++;\n    }"),
+            # Every command of the firewall goes through run(): the counter proves that a link that
+            # only prefills a form never reaches it.
+            ("    function run(args: var, privileged: bool): bool {\n        if (busy || process.running)",
+             "    property int runCalls: 0\n    function run(args: var, privileged: bool): bool {\n"
+             "        runCalls++;\n        if (busy || process.running)"),
         ]}
         self.run_qml(BODY_QML, "BODY_QML_OK", patches=stub)
 
@@ -1510,9 +2647,12 @@ class SecurityWindowSourceTests(unittest.TestCase):
 
     def test_files_are_registered_and_the_old_window_is_gone(self):
         qmldir = self.read("shell/core/qmldir")
-        for name in ("SelinuxService", "SelinuxSummaryView", "SelinuxBooleansView", "SecurityWindow",
-                     "SecurityWindowBody"):
+        for name in ("SelinuxService", "SelinuxSummaryView", "SelinuxBooleansView", "SelinuxContextsService",
+                     "SelinuxContextsView", "SecurityWindow", "SecurityWindowBody"):
             self.assertRegex(qmldir, r"(?m)^" + name + r" 1\.0 " + name + r"\.qml$")
+        # The pure helpers are a library imported by path: they are not a qmldir type.
+        self.assertNotIn("SelinuxContexts.js", qmldir)
+        self.assertTrue((CORE / "SelinuxContexts.js").is_file())
         self.assertNotIn("FirewallWindow", qmldir)
         self.assertFalse((CORE / "FirewallWindow.qml").exists())
         for path in (ROOT / "shell").rglob("*.qml"):
@@ -1680,9 +2820,123 @@ class SecurityWindowSourceTests(unittest.TestCase):
         # No persistence label is invented and the removed filter does not exist.
         self.assertNotRegex(view, r"semanage|modified|\"Modificados\"")
 
+    def test_contexts_service_and_view_run_only_what_was_previewed(self):
+        service = self.read("shell/core/SelinuxContextsService.qml")
+        view = self.read("shell/core/SelinuxContextsView.qml")
+        library = self.read("shell/core/SelinuxContexts.js")
+        window = self.read("shell/core/SecurityWindow.qml")
+        body = self.read("shell/core/SecurityWindowBody.qml")
+
+        def code(source):
+            return "\n".join(line for line in source.splitlines() if not line.strip().startswith("//"))
+
+        # Nothing runs when the page loads: the two processes start in one place each.
+        for source in (service, view):
+            self.assertNotIn("Component.onCompleted", source)
+            self.assertNotRegex(source, r"running:\s*true")
+        self.assertEqual(service.count(".running = true"), 3)
+        self.assertEqual(service.count("previewProcess.running = true"), 1)
+        self.assertEqual(service.count("applyProcess.running = true"), 1)
+        self.assertEqual(service.count("terminal.running = true"), 1)
+        preview_start = service[service.index("function previewStart()"):]
+        self.assertIn('"preview-" + previewRequest.action', preview_start[:400])
+        # An action starts only after the preview on screen is compared with the request.
+        apply_function = service[service.index("function applyRequest("):]
+        self.assertLess(apply_function.index("!previewMatches(request)"),
+                        apply_function.index("applyProcess.running = true"))
+        self.assertIn("Contexts.cliArguments(request, rules)", apply_function)
+        # The answer of a preview is compared with the exact commands before it is kept.
+        self.assertIn("Contexts.commandsMatch(commands, previewRequest)", service)
+        self.assertIn("Contexts.revertMatches(parsed.revert, previewRequest)", service)
+        # The same change in a terminal runs only after the preview on screen is compared with the request,
+        # as the user (systemd-run --user, never elevated), through the helper's terminal mode.
+        terminal_function = service[service.index("function retryInTerminal("):service.index("function terminalFinished(")]
+        self.assertLess(terminal_function.index("!previewMatches(request)"),
+                        terminal_function.index("terminal.running = true"))
+        self.assertIn("!canRetryInTerminal", terminal_function)
+        self.assertIn("Contexts.sameRequest(request, lastRequest)", terminal_function)
+        self.assertIn('"--terminal", I18n.selectedLanguage', terminal_function)
+        self.assertIn("Contexts.cliArguments(request, rules)", terminal_function)
+        self.assertIn('"/usr/bin/systemd-run", "--user"', terminal_function)
+        self.assertNotRegex(terminal_function, r"pkexec|sudo|setenforce|execDetached")
+        self.assertIn("if (terminalNeverStarted)", service)
+        self.assertEqual(window.count("contexts.terminalRunning"), 2)
+        self.assertIn("contexts.terminalRunning", body)
+        # Only the confirmation of a previewed retry starts it, and the click of the button only arms it.
+        self.assertEqual(view.count("contexts.retryInTerminal("), 1)
+        confirm_body = view[view.index("function confirmPending()"):view.index("function typeLabel(")]
+        self.assertIn("if (confirmViaTerminal)", confirm_body)
+        self.assertLess(confirm_body.index("canConfirmPending"), confirm_body.index("contexts.retryInTerminal("))
+        self.assertIn("contexts.retryInTerminal(pendingConfirmation)", confirm_body)
+        arm_terminal = view[view.index("function armRetryTerminal("):]
+        arm_terminal = arm_terminal[:arm_terminal.index("\n    }")]
+        self.assertNotIn("retryInTerminal(", arm_terminal)
+        self.assertIn("contexts.canRetryInTerminal", arm_terminal)
+        self.assertIn("arm(contexts.lastRequest, true, true)", arm_terminal)
+        # The link to the firewall only prefills the form of the other page: no action of its own.
+        firewall = self.read("shell/core/FirewallView.qml")
+        prefill = firewall[firewall.index("function prefillPort("):]
+        prefill = prefill[:prefill.index("\n    }")]
+        self.assertIn("cancelConfirmation()", prefill)
+        self.assertNotRegex(prefill, r"firewall\.|armConfirmation|submitPort|addPort|requestPreview|\brun\(")
+        self.assertNotRegex(code(view), r"\bfirewall\.|FirewallService|firewallView")
+        self.assertIn("signal firewallRequested(string port, string protocol)", view)
+        self.assertIn("onFirewallRequested: (port, protocol) => rootItem.openFirewallWith(port, protocol)", body)
+        open_with = body[body.index("function openFirewallWith("):]
+        open_with = open_with[:open_with.index("\n    }")]
+        self.assertIn("firewallView.prefillPort(port, protocol)", open_with)
+        self.assertNotRegex(open_with, r"confirmPending|applyRequest|armConfirmation|submitPort|addPort")
+        # Nothing here raises privileges: pkexec lives only in the commands that are compared with.
+        service_code = code(service).replace(code(terminal_function), "")
+        for source in (service_code, code(view)):
+            self.assertNotRegex(source, r"\b(setenforce|sudo|execDetached|systemd-run|pkexec|runAsRoot)\b")
+            self.assertNotIn("stdinEnabled: true", source)
+        self.assertNotRegex(code(view), r"\b(Process|SplitParser|MouseArea|TextField|Switch|CheckBox)\b")
+        self.assertEqual(code(library).count("pkexec"), 1)
+        self.assertIn('"/usr/bin/pkexec "', library)
+        # The view arms a confirmation; it applies only through the service and only what was previewed.
+        self.assertEqual(view.count("contexts.applyRequest("), 1)
+        confirm = view[view.index("function confirmPending()"):view.index("function typeLabel(")]
+        self.assertIn("canConfirmPending", confirm)
+        self.assertIn("contexts.requestPreview(pendingConfirmation)", view)
+        self.assertIn("contexts.previewMatches(pendingConfirmation)", view)
+        self.assertIn("steps: view.contexts && view.contexts.previewSteps", view)
+        self.assertIn("Keys.forwardTo: confirming ? [confirmationCard.focusedButton] : []", view)
+        self.assertIn("Keys.onEscapePressed", view)
+        # The limits of the helper: 160 s a rule, 300 s a relabel, and the read of the rules.
+        backend = self.read("lib/swayshell/selinux.py")
+        self.assertIn("PERMANENT_TIMEOUT_SECONDS = 160", backend)
+        self.assertIn("RELABEL_TIMEOUT_SECONDS = 300", backend)
+        self.assertIn("const ruleSeconds = 160;", library)
+        self.assertIn("const relabelSeconds = 300;", library)
+        self.assertIn("Contexts.seconds(request, steps) * 1000 + marginMs", service)
+        # The error keys are the backend ones, and the success keys are the ones it can answer with.
+        block = re.search(r"ERROR_KEYS = frozenset\(\{(.*?)\}\)", backend, re.DOTALL)
+        self.assertIsNotNone(block)
+        start = service.index("readonly property var errorKeys")
+        listed = set(re.findall(r'"(selinux\.[a-z_.]+)"', service[start:service.index("]", start)]))
+        self.assertEqual(listed, set(re.findall(r'"(selinux\.[a-z_.]+)"', block.group(1))))
+        start = service.index("readonly property var appliedKeys")
+        applied = set(re.findall(r'"(selinux\.[a-z_.]+)"', service[start:service.index("})", start)]))
+        self.assertTrue(applied)
+        self.assertLessEqual(applied, set(APPLIED_KEYS))
+        # The page is in the window, reads nothing when it opens and locks while it works.
+        self.assertIn('id: "contexts"', window)
+        self.assertIn("property var contexts: defaultContexts", window)
+        self.assertIn("SelinuxContextsService {", window)
+        self.assertIn("SelinuxContextsView {", body)
+        self.assertIn("contextsView.cancelConfirmation()", body)
+        refresh = window[window.index("function refresh()"):window.index("function selectPage")]
+        self.assertLess(refresh.index('page === "contexts"'), refresh.index("loadBooleans"))
+        self.assertNotIn("contexts.", refresh)
+        # Only the rules the user loaded travel with a port action, as the last JSON argument.
+        self.assertIn("[request.protocol, request.port, request.type].concat(json)", library)
+        self.assertIn("[request.protocol, request.port].concat(json)", library)
+
     def test_new_qml_uses_only_theme_colours(self):
         for name in ("SelinuxSummaryView.qml", "SelinuxService.qml", "SecurityWindow.qml", "SecurityWindowBody.qml",
-                     "SelinuxBooleansView.qml", "SelinuxBooleans.js"):
+                     "SelinuxBooleansView.qml", "SelinuxBooleans.js", "SelinuxContextsView.qml",
+                     "SelinuxContextsService.qml", "SelinuxContexts.js"):
             source = self.read("shell/core/" + name)
             self.assertNotRegex(source, r"#[0-9a-fA-F]{3,8}\b", name)
             self.assertNotRegex(source, r"Qt\.rgba\(|Qt\.hsla\(|Qt\.lighter\(|Qt\.darker\(", name)
@@ -1718,8 +2972,29 @@ class SecurityWindowSourceTests(unittest.TestCase):
         for lang, table in tables.items():
             for key in ERROR_KEYS:
                 self.assertTrue(table.get(key, "").strip(), (lang, key))
-        for name in ("SelinuxSummaryView.qml", "SecurityWindow.qml", "SecurityWindowBody.qml", "SelinuxService.qml",
-                     "SelinuxBooleansView.qml"):
+        # The texts of the contexts page: all of them in both languages, with the same placeholders.
+        context_keys = sorted(key for key in tables["es"] if key.startswith("selinux.ctx_")) + [
+            "selinux.contexts_title", "selinux.ports_loaded", "security.nav_selinux_contexts"]
+        self.assertGreater(len(context_keys), 40)
+        for suffix in ("tab_files", "tab_ports", "relabel_single", "relabel_recursive"):
+            self.assertIn("selinux.ctx_" + suffix, context_keys)
+        for key in context_keys:
+            for lang, table in tables.items():
+                self.assertTrue(table.get(key, "").strip(), (lang, key))
+                self.assertIsNone(banned.search(table[key]), (lang, key))
+            self.assertEqual(set(re.findall(r"\{(\w+)\}", tables["es"][key])),
+                             set(re.findall(r"\{(\w+)\}", tables["en"][key])), key)
+        self.assertEqual(set(re.findall(r"\{(\w+)\}", tables["en"]["selinux.ctx_ports_summary"])),
+                         {"shown", "total"})
+        self.assertEqual(set(re.findall(r"\{(\w+)\}", tables["en"]["selinux.ctx_open_firewall"])),
+                         {"port", "protocol"})
+        for key in ("ctx_retry_ports_note", "ctx_terminal_done", "ctx_open_firewall"):
+            self.assertIn("selinux." + key, context_keys)
+        for key in ("selinux.retry_terminal", "selinux.terminal_note"):
+            for lang, table in tables.items():
+                self.assertTrue(table.get(key, "").strip(), (lang, key))
+        for name in ("SelinuxSummaryView.qml", "SecurityWindow.qml","SecurityWindowBody.qml", "SelinuxService.qml",
+                     "SelinuxBooleansView.qml", "SelinuxContextsView.qml", "SelinuxContextsService.qml"):
             source = self.read("shell/core/" + name)
             for key in re.findall(r'(?:I18n\.t\(|failRead\(|failApply\(|failBooleans\(|messageKey \|\| )"([a-z_.]+)"',
                                   source):
@@ -1733,6 +3008,13 @@ class SecurityWindowSourceTests(unittest.TestCase):
         self.assertIn("SecurityWindow", self.read("docs/SELINUX.md"))
         self.assertIn("SecurityWindow", self.read("CHANGELOG.md"))
         self.assertNotIn("FirewallWindow", self.read("docs/FIREWALL.md"))
+        docs = self.read("docs/SELINUX.md")
+        self.assertIn("## Interfaz de contextos y puertos (PR 5b)", docs)
+        self.assertIn("Cargar personalizaciones completas", docs)
+        self.assertIn("#202", self.read("CHANGELOG.md"))
+        section = docs[docs.index("## Interfaz de contextos y puertos (PR 5b)"):]
+        section = section.split("\n## ", 2)[0] if section.count("\n## ") else section
+        self.assertLessEqual(max(len(line) for line in section.splitlines()), 90)
 
 
 if __name__ == "__main__":

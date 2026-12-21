@@ -465,3 +465,107 @@ vistas previas, un idioma que no sea `es` o `en`, la ausencia de terminal y a ro
 inyectado, plazos, paso 2 que no corre, cambio parcial, puente) y
 `tests/unit/test_selinux_preflight.py` (las lecturas, con `run`, `lstat`, `read_text` y
 `read_mounts` inyectados).
+
+## Interfaz de contextos y puertos (PR 5b)
+
+Página «Contextos» de la ventana de Seguridad (SELinux › Contextos), con dos pestañas:
+Archivos y Puertos. La forman `SelinuxContextsView.qml` (la vista),
+`SelinuxContextsService.qml` (el servicio, aparte de `SelinuxService.qml`) y
+`SelinuxContexts.js` (las reglas que la interfaz repite del backend para validar antes
+de pedir nada y para comparar la vista previa). La ventana la registra en `pages`
+(`contexts`), la guarda en `lastPage` y, mientras se aplica un cambio, no cede la página
+ni da el teclado (Polkit lo necesita). Nada se lee al abrirla: no hay lectura inicial.
+
+### Formularios y confirmación
+
+- **Archivos**: añadir una regla (ruta, «Incluir todo lo que hay dentro», uno de los 9
+  tipos y, si se quiere, reetiquetar al guardar), quitar una regla por su patrón exacto y
+  reetiquetar una ruta (recursivo o solo ella). La interfaz solo aplica la gramática
+  cerrada del backend: un campo con texto que el puente rechazaría se marca como no
+  válido y su botón no se habilita.
+- **Puertos**: añadir una regla (TCP o UDP, puerto o rango, uno de los 6 tipos) y quitar
+  una regla de la lista cargada. La lista de reglas locales no se lee sola: el paso
+  explícito «Cargar personalizaciones completas (autorización)» pide la vista previa de
+  `list-local-ports` y, solo si se confirma, lo ejecuta con Polkit. La lista cargada se
+  pasa como último argumento JSON (`rules`) de `set-port` y `remove-port`, tanto en la
+  vista previa como al aplicar; sin ella, quitar una regla se rechaza con
+  `selinux.preflight.read_failed`. Hay búsqueda y «Limpiar búsqueda»; la lista se corta a
+  50 filas y «Mostrar más» añade otras 50.
+- Ningún formulario ejecuta nada: «Revisar cambio» abre la tarjeta de confirmación con la
+  orden exacta que devuelve la vista previa (`preview-set-context`, `preview-remove-port`,
+  etc.), lista para copiar, y la nota de que el sistema pedirá autorización. «Confirmar»
+  solo se habilita si la vista previa en pantalla es exactamente el cambio pendiente
+  (`previewMatches`: mismo patrón, tipo y ruta, y órdenes con la forma
+  `pkexec semanage|restorecon …` que corresponde a ese cambio); el servicio lo comprueba
+  de nuevo antes de lanzar la acción. La interfaz nunca se eleva ni ejecuta `pkexec`:
+  solo el puente lo hace. No hay forma de desactivar SELinux.
+
+### Plazos, parcial, reintento y reversión
+
+- Plazos del lado de QML: 160 s por regla y 300 s por reetiquetado (los de `semanage` y
+  `restorecon` del backend), más 10 s de margen; una acción de dos pasos suma los dos
+  (170, 310 y 470 s) y la carga de puertos espera 85 s. Si vence el plazo, el resultado es
+  parcial: el cambio pudo aplicarse y se ofrece reintentarlo.
+- Un resultado parcial (`partial`) muestra su aviso y, según lo que devuelva el puente,
+  «Intentarlo de nuevo» (`retry`) o «Reetiquetar de nuevo» (`relabelRetry`: la regla ya
+  está y falta el reetiquetado). Ninguno ejecuta nada: arman la confirmación y piden otra
+  vista previa.
+- «Deshacer este cambio» usa `revert`/`relabelPath` del resultado y también pasa por una
+  vista previa nueva (deshacer una regla de archivos pide `preview-remove-context`).
+  Deshacer un cambio de puertos necesita la lista cargada y, si no la hay, lo explica.
+  Un reetiquetado no tiene reversión.
+- Un plazo agotado sin respuesta (o de una sola orden del puente: `set-port`,
+  `remove-port`, `relabel`), un puente que termina con salida anómala (cierre brusco,
+  código distinto de 0) o una respuesta ilegible o de otra forma no son un fallo simple:
+  el cambio pudo aplicarse. Se trata como
+  incierto (`markUncertain`): resultado parcial con la misma acción para reintentar, se
+  borra la lista de puertos cargada y se conserva la reversión. Quitar un puerto pide
+  cargar la lista de nuevo (`selinux.ctx_retry_ports_note`) y su botón no se habilita
+  hasta entonces. Si el cambio tenía reetiquetado (regla con ruta o baja de dos pasos),
+  también se ofrece «Reetiquetar de nuevo». La lectura de reglas (`list-local-ports`) no
+  cambia nada y sigue siendo un fallo simple.
+- Un `relabelRetry` solo se acepta si su ruta es la base de la regla o está por debajo
+  (`retryMatches`): una ruta ajena, un prefijo textual (`/srv/webextra`) o un ascendiente
+  se descartan.
+- El resultado usa las claves de `errorKeys` (las mismas 24 que `ERROR_KEYS`) o la de
+  éxito exacta de la acción; cualquier otra pasa a la clave genérica de la acción. Los
+  textos están en `i18n/es.json` y `i18n/en.json` con las mismas claves.
+
+### Reintento en una terminal
+
+- Tras un fallo del propio comando (`selinux.context_failed`, `selinux.relabel_failed`,
+  `selinux.port_failed` o `selinux.privilege_unavailable`) aparece «Reintentar en una
+  terminal». No aparece tras un éxito, un resultado parcial o incierto, un rechazo previo
+  ni al leer las reglas. El botón solo arma la confirmación: pide una vista previa nueva
+  (con la lista de puertos cargada, si la acción la lleva) y una nota de que se abrirá una
+  terminal.
+- Solo «Confirmar», con la vista previa en pantalla igual al cambio
+  (`previewMatches`), llama a `retryInTerminal`: `systemd-run --user` con la terminal
+  del tema y `selinux_cli.py --terminal <idioma> <acción> …`, con las mismas
+  claves de texto que los booleanos (`selinux.retry_terminal`, `selinux.terminal_note`).
+  Se ejecuta como el usuario y no se eleva: la autorización la pide el puente en la
+  terminal. Mientras está abierta, la ventana se oculta, no cede la página y se rechaza
+  cualquier otra acción.
+- Al cerrarse, la página no supone qué pasó (`selinux.ctx_terminal_done`): se borra la
+  lista de puertos cargada y el siguiente cambio la pide de nuevo.
+
+### Acceso directo a Cortafuegos
+
+Cada regla de puerto con un puerto único muestra «Abrir N/proto en Cortafuegos». Solo
+cambia a esa página y rellena el formulario de puerto (`prefillPort`); no confirma nada
+ni llama a una acción del cortafuegos: la zona y la orden exacta se revisan y confirman
+allí. Los rangos no tienen enlace.
+
+### Qué no hace todavía
+
+- No lista las reglas locales de archivos ni comprueba la etiqueta de una ruta (el puente
+  no tiene esas acciones), ni muestra los puertos de la política en solo lectura.
+
+### Pruebas
+
+`tests/unit/test_security_window.py` (quickshell sin pantalla): navegación y bloqueo de la
+página, vista previa obligatoria antes de aplicar, rechazo de una vista previa que no es
+la del cambio, reglas de puertos como último argumento, plazos de 160 y 300 s, reversión,
+reintentos (también tras un plazo agotado y con la ruta de reetiquetado comprobada),
+reintento en terminal, enlace a Cortafuegos, claves de error, paridad de `i18n` y que las
+vistas nuevas solo usan colores del tema.

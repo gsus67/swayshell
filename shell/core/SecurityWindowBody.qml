@@ -28,6 +28,7 @@ FocusScope {
     readonly property Item tabsItem: tabsFlow
     readonly property Item selinuxPage: selinuxView
     readonly property Item booleansPage: booleansView
+    readonly property Item contextsPage: contextsView
     readonly property Item firewallPage: firewallView
     readonly property Item scrollerItem: scroller
 
@@ -98,12 +99,23 @@ FocusScope {
         focusCurrentPage();
     }
 
-    // Esc cancels the confirmation open on the Firewall or booleans page; otherwise it closes the window.
+    // The firewall page with a port and protocol already typed in the form of a new rule. The window
+    // only changes page and fills the form; the user reviews and confirms any change there.
+    function openFirewallWith(port: string, protocol: string): void {
+        chooseEntry("firewall");
+        firewallView.prefillPort(port, protocol);
+        scroller.contentY = 0;
+    }
+
+    // Esc cancels the confirmation open on the Firewall, booleans or contexts page; otherwise it
+    // closes the window.
     function handleEscape(): void {
         if (controller.page === "firewall" && firewallView.confirming)
             firewallView.cancelConfirmation();
         else if (controller.page === "booleans" && booleansView.confirming)
             booleansView.cancelConfirmation();
+        else if (controller.page === "contexts" && contextsView.confirming)
+            contextsView.cancelConfirmation();
         else
             controller.close();
     }
@@ -129,6 +141,8 @@ FocusScope {
                 firewallView.cancelConfirmation();
             if (rootItem.controller.page !== "booleans")
                 booleansView.cancelConfirmation();
+            if (rootItem.controller.page !== "contexts")
+                contextsView.cancelConfirmation();
         }
     }
 
@@ -146,6 +160,8 @@ FocusScope {
             if (rootItem.controller.firewall && rootItem.controller.firewall.terminalRunning)
                 return;
             if (rootItem.controller.selinux && rootItem.controller.selinux.terminalRunning)
+                return;
+            if (rootItem.controller.contexts && rootItem.controller.contexts.terminalRunning)
                 return;
             rootItem.controller.close();
         }
@@ -387,10 +403,11 @@ FocusScope {
                 width: scroller.width - scrollBar.gutterWidth
                 height: rootItem.controller.page === "selinux" ? selinuxView.implicitHeight
                     : rootItem.controller.page === "booleans" ? booleansView.implicitHeight
+                    : rootItem.controller.page === "contexts" ? contextsView.implicitHeight
                     : firewallView.implicitHeight
 
                 // The card grows when its preview arrives: its buttons must stay in view.
-                onHeightChanged: if (booleansView.confirming) rootItem.revealFocused()
+                onHeightChanged: if (booleansView.confirming || contextsView.confirming) rootItem.revealFocused()
 
                 SelinuxSummaryView {
                     id: selinuxView
@@ -419,6 +436,29 @@ FocusScope {
                         // A card cancelled by a page change must not drag the old position onto the
                         // page that opens: only the booleans page gets its scroll back.
                         if (rootItem.scrollBeforeConfirmation >= 0 && rootItem.controller.page === "booleans")
+                            scroller.contentY = Math.min(rootItem.scrollBeforeConfirmation, rootItem.maxScroll());
+                        rootItem.scrollBeforeConfirmation = -1;
+                    }
+                }
+
+                SelinuxContextsView {
+                    id: contextsView
+                    objectName: "securityContextsView"
+                    width: parent.width
+                    visible: rootItem.controller.page === "contexts"
+                    contexts: rootItem.controller.contexts
+                    // The link of a port label: the firewall page opens with the port typed in and
+                    // nothing else (no confirmation is armed, no firewall action is called).
+                    onFirewallRequested: (port, protocol) => rootItem.openFirewallWith(port, protocol)
+                    // Same scroll contract as the booleans page.
+                    onConfirmingChanged: {
+                        if (confirming) {
+                            rootItem.scrollBeforeConfirmation = scroller.contentY;
+                            scroller.contentY = 0;
+                        }
+                    }
+                    onConfirmationClosed: {
+                        if (rootItem.scrollBeforeConfirmation >= 0 && rootItem.controller.page === "contexts")
                             scroller.contentY = Math.min(rootItem.scrollBeforeConfirmation, rootItem.maxScroll());
                         rootItem.scrollBeforeConfirmation = -1;
                     }

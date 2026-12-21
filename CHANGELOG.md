@@ -9,6 +9,23 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **SELinux: interfaz de contextos de archivos y puertos (PR 5b, refs #202).** Nueva
+  página «Contextos» en la ventana de Seguridad (SELinux › Contextos), con las pestañas
+  Archivos y Puertos: añadir, quitar y reetiquetar reglas de archivos, y añadir y quitar
+  reglas de puertos. Ningún formulario ejecuta nada: abre la tarjeta de confirmación con
+  la orden exacta de la vista previa y la nota de Polkit, y solo «Confirmar» la aplica si
+  la vista previa es la del cambio. Las reglas locales de puertos se cargan con un paso
+  explícito («Cargar personalizaciones completas») y se pasan como último argumento de
+  `set-port` y `remove-port`. Plazos de 160 s por regla y 300 s por reetiquetado; un
+  resultado parcial ofrece reintentar, reetiquetar de nuevo o deshacer, y los tres piden
+  otra vista previa. Nada se lee al abrir la página. Un plazo agotado sin parcial (puerto
+  o reetiquetado), un puente que se cierra de forma anómala o una respuesta ilegible de un
+  cambio se tratan como incierto: borra la lista de puertos y ofrece reintentar,
+  y también reetiquetar de nuevo si lo había; el reetiquetado solo se acepta si su ruta
+  es la base de la regla o está por debajo. Tras un fallo del comando se ofrece
+  «Reintentar en una terminal» (vista previa y confirmación, `systemd-run --user`, sin
+  elevar la interfaz), y cada puerto único enlaza con «Abrir N/proto en Cortafuegos»,
+  que solo rellena el formulario. Textos en `es` y `en`; véase `docs/SELINUX.md`.
 - **SELinux: backend de contextos de archivos y puertos (PR 5a, refs #200).** Nuevas
   acciones del puente `preview-context`/`set-context`, `preview-port`/`set-port`,
   `preview-relabel`/`relabel`, `preview-remove-context`/`remove-context` y

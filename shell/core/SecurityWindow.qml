@@ -3,8 +3,9 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 
-// One Security window with a sidebar (tabs on a narrow screen): SELinux (summary and booleans) and
-// Firewall. openOn(screen, page) opens it on "selinux", "booleans" or "firewall" (the default). Nothing
+// One Security window with a sidebar (tabs on a narrow screen): SELinux (summary, booleans and file
+// contexts and ports) and Firewall. openOn(screen, page) opens it on "selinux", "booleans", "contexts"
+// or "firewall" (the default). Nothing
 // is read until it opens: the page that opens refreshes only its own service.
 // The content (sidebar, tabs, pages, keyboard) is SecurityWindowBody.qml.
 Scope {
@@ -15,6 +16,8 @@ Scope {
             tabKey: "security.nav_selinux"},
         {id: "booleans", groupKey: "security.nav_selinux", labelKey: "security.nav_selinux_booleans",
             tabKey: "security.nav_selinux_booleans"},
+        {id: "contexts", groupKey: "security.nav_selinux", labelKey: "security.nav_selinux_contexts",
+            tabKey: "security.nav_selinux_contexts"},
         {id: "firewall", groupKey: "security.nav_firewall_group", labelKey: "security.nav_firewall",
             tabKey: "security.nav_firewall"}
     ]
@@ -26,6 +29,7 @@ Scope {
     property string lastPage: "selinux"
     property var firewall: defaultFirewall
     property var selinux: defaultSelinux
+    property var contexts: defaultContexts
 
     // The Firewall page is reading or working, or the terminal is asking for the password: while
     // the window is open the page must not change to another one, so that the operation in
@@ -35,20 +39,22 @@ Scope {
     readonly property bool firewallWorking: Boolean(firewall && (firewall.busy || firewall.terminalRunning))
     // The same holds for the booleans page while a change is applied or its terminal is open.
     readonly property bool selinuxWorking: Boolean(selinux && (selinux.applying || selinux.terminalRunning))
+    readonly property bool contextsWorking: Boolean(contexts && (contexts.applying || contexts.terminalRunning
+        || contexts.terminalStarting))
     readonly property bool pageLocked: open && ((page === "firewall" && firewallWorking)
-        || (page === "booleans" && selinuxWorking))
+        || (page === "booleans" && selinuxWorking) || (page === "contexts" && contextsWorking))
     // The surface is hidden while the terminal asks for the sudo password, whatever the page: the
     // full-screen Overlay layer must never cover that terminal (a click outside is ignored then,
     // so only Esc would close it). The state is kept and the window reappears when it ends.
     readonly property bool surfaceVisible: open && !Boolean(firewall && firewall.terminalRunning)
-        && !Boolean(selinux && selinux.terminalRunning)
+        && !Boolean(selinux && selinux.terminalRunning) && !Boolean(contexts && contexts.terminalRunning)
 
     signal closed()
     // The page on screen changed while the window was open: the content moves the keyboard focus.
     signal focusRequested()
 
     function validPage(value: var): string {
-        return value === "selinux" || value === "booleans" ? value : "firewall";
+        return value === "selinux" || value === "booleans" || value === "contexts" ? value : "firewall";
     }
 
     // Shows `next` unless the current page is locked; true when the page changed.
@@ -87,8 +93,11 @@ Scope {
     }
 
     // Reads again only what the page on screen shows: the booleans page loads the booleans (and
-    // not the summary), the other two read their own state.
+    // not the summary), the contexts page reads nothing (its first read is an explicit step that
+    // asks for authorization), the other two read their own state.
     function refresh(): void {
+        if (page === "contexts")
+            return;
         if (page === "booleans") {
             if (selinux)
                 selinux.loadBooleans();
@@ -114,6 +123,10 @@ Scope {
         id: defaultSelinux
     }
 
+    SelinuxContextsService {
+        id: defaultContexts
+    }
+
     Loader {
         id: windowLoader
         active: overlay.open
@@ -132,9 +145,11 @@ Scope {
                 WlrLayershell.layer: WlrLayer.Overlay
                 // Sin teclado mientras el cortafuegos trabaja (solo en su página: la de SELinux
                 // nunca depende del estado del cortafuegos) ni mientras se aplica un booleano
-                // (el agente de polkit necesita el teclado para pedir la autorización).
+                // o un contexto o puerto (el agente de polkit necesita el teclado para pedir la
+                // autorización).
                 WlrLayershell.keyboardFocus: visible && !(overlay.page === "firewall" && overlay.firewall
                     && overlay.firewall.busy) && !(overlay.page === "booleans" && overlay.selinuxWorking)
+                    && !(overlay.page === "contexts" && overlay.contextsWorking)
                     ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
                 surfaceFormat.opaque: false
                 color: Theme.clear

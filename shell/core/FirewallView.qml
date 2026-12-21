@@ -171,6 +171,20 @@ Item {
         return [verb, dir].filter(Boolean).join(" · ");
     }
 
+    // Opens the form of a new rule in port mode with `port` and `protocol` typed in (the link from the
+    // SELinux port labels). It only fills the fields: nothing is armed, confirmed or sent to the
+    // firewall; the user reviews the zone and the exact action, and confirms it themselves.
+    function prefillPort(port: string, newProtocol: string): void {
+        if (!/^[1-9][0-9]{0,4}$/.test(port) || (newProtocol !== "tcp" && newProtocol !== "udp"))
+            return;
+        cancelConfirmation();
+        currentTab = 0;
+        addMode = 0;
+        portText = port;
+        protocol = newProtocol;
+        editorOpen = true;
+    }
+
     function submitPort(): void {
         if (rulesEditable && portValid)
             armConfirmation({kind: "port", port: portText, protocol: protocol, label: portText + "/" + protocol});
