@@ -9,6 +9,37 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **SELinux: backend de booleanos (PR 4a, refs #196).** `lib/swayshell/selinux.py`
+  añade `validate_boolean()`, `build_set_boolean()` y `preview_command()` (funciones
+  puras, sin entrada ni salida): el nombre debe estar literalmente en la lista de
+  `getsebool -a` de la misma consulta, el valor es solo `on` u `off` y `persistent`
+  debe ser un `bool`; el argv es `[pkexec, setsebool, (-P,) nombre, valor]` con rutas
+  absolutas y la vista previa es `shlex.join` de ese mismo argv. El puente
+  `shell/core/selinux_cli.py` añade `preview-boolean` (solo vista previa) y
+  `set-boolean` (`pkexec setsebool`, 75 s en sesión y 160 s permanente, con la
+  validación repetida justo antes de ejecutar) y el modo `--terminal` (solo con un
+  código de idioma conocido, `es` o `en`, y sin `systemd-run`); el resultado
+  trae `command` y `previousValue` para la reversión. Como `swayshell.service` tiene
+  `NoNewPrivileges=yes`, el argv validado se lleva dentro de `systemd-run --user`
+  (`systemd_run` en la lista de binarios, como el cortafuegos): la vista previa sigue
+  siendo `shlex.join` del argv validado y lo ejecutado es exactamente ese argv. El
+  límite de tiempo también rige con un ejecutor inyectado; si al vencer no se puede
+  matar el proceso (`PermissionError`, `ProcessLookupError`) no se propaga ningún
+  error y `selinux.timeout` devuelve `command` y `previousValue` con un mensaje que
+  avisa de que el cambio pudo aplicarse. `pkexec` y `setsebool` deben estar en sus
+  rutas oficiales, no en cualquier ruta absoluta. El argv envuelto se lanza con
+  `LC_ALL`, `LANG`, `XDG_RUNTIME_DIR` y `DBUS_SESSION_BUS_ADDRESS` (estas dos solo si
+  existen) para que `systemd-run --user` llegue al bus de usuario desde
+  `swayshell.service`; las lecturas siguen con el entorno mínimo. Un cambio de
+  sesión a un valor que el booleano ya tiene no ejecuta nada y devuelve
+  `selinux.boolean_unchanged`; uno permanente muestra la vista previa y ejecuta siempre
+  `setsebool -P`, porque `getsebool -a` solo informa del valor en ejecución y no del
+  persistente. Lista blanca estricta de
+  acciones y argumentos; con UID 0 se rechaza y nunca se desactiva SELinux ni se
+  toca el modo. `setsebool` y `pkexec` buscados por ruta absoluta, `setsebool` en los
+  mapas de paquetes de `scripts/install.sh` y en `APPROVED_PROGRAM_PATHS`, claves
+  `selinux.*` es/en en paridad y pruebas en `tests/unit/test_selinux.py`.
+  Documentado en `docs/SELINUX.md`. Aún sin interfaz.
 - **Seguridad: correcciones de la revisión de la ventana unificada (refs #194).**
   Mientras el cortafuegos trabaja o la terminal pide la clave, la página del
   cortafuegos no cede la selección (`selectPage`, barra lateral, pestañas y
