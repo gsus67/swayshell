@@ -9,6 +9,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+## v0.1.121
+
 - **Sin sondeos al arrancar: la comprobación de ejecutables y `CanHibernate` esperan a su
   panel (auditoría M2b, #179).** `LocalRunner` ya no lanza `test -x` al crearse: la
   comprobación solo corre cuando alguien llama a `check()` o justo antes del primer `run()`
