@@ -38,6 +38,17 @@ sesión gráfica adecuados. Un test omitido no valida ese comportamiento.
 Los dobles de procesos verifican decisiones locales, sin probar la instalación
 real ni la política de autorización del equipo.
 
+## Depurar la interfaz
+
+Quickshell 0.2.1 oculta la salida de `console.log` de QML. Para verla, arranca el
+shell con `QT_LOGGING_RULES=qml.debug=true`. Como `systemd` arranca la unidad
+`swayshell.service`, una variable antepuesta al comando no le llega: añádela con
+`systemctl --user edit swayshell.service` (sección `[Service]`, línea
+`Environment=QT_LOGGING_RULES=qml.debug=true`) y reinicia la unidad con
+`systemctl --user restart swayshell.service`. Lee la salida con
+`journalctl --user -u swayshell.service -f`. Para deshacerlo, ejecuta
+`systemctl --user revert swayshell.service` y reinicia la unidad.
+
 ## Comprobaciones
 
 Usa las herramientas disponibles y registra su versión y resultado en el PR.
