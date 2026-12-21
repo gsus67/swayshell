@@ -165,6 +165,19 @@ Singleton {
     readonly property color accentText: contrastingInk(accent)
     readonly property color warning: tone("warning", text)
     readonly property color critical: tone("critical", text)
+    // Only fixed colors allowed (the exception to "no fixed colors"): status traffic light, never themed.
+    // Each token has two literal inks, one for dark and one for light surfaces. They are never read from a
+    // theme or palette. The ink with the better contrast against the real `surface` (what is painted, so a
+    // theme whose surface does not follow `light`, such as Eleven in dark mode, still gets a readable one) wins.
+    readonly property color statusGoodForDark: "#4ade80"
+    readonly property color statusGoodForLight: "#166534"
+    readonly property color statusWarnForDark: "#facc15"
+    readonly property color statusWarnForLight: "#854d0e"
+    readonly property color statusBadForDark: "#f87171"
+    readonly property color statusBadForLight: "#b91c1c"
+    readonly property color statusGood: contrast(statusGoodForDark, surface) >= contrast(statusGoodForLight, surface) ? statusGoodForDark : statusGoodForLight
+    readonly property color statusWarn: contrast(statusWarnForDark, surface) >= contrast(statusWarnForLight, surface) ? statusWarnForDark : statusWarnForLight
+    readonly property color statusBad: contrast(statusBadForDark, surface) >= contrast(statusBadForLight, surface) ? statusBadForDark : statusBadForLight
     readonly property int radius: livePalette.radius ?? palette.radius ?? selectedTheme.radius ?? 0
     readonly property var shape: Resolved.resolveShape(livePalette, palette, selectedTheme, radius)
     readonly property string switchShape: shape.switchShape

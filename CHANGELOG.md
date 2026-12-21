@@ -9,6 +9,22 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Tokens de estado fijos en `Theme.qml` (#182).** `Theme.statusGood`, `Theme.statusWarn` y
+  `Theme.statusBad` (verde, amarillo y rojo clásicos) tienen cada uno dos valores literales,
+  uno para superficies oscuras y otro para claras, que no se leen de `themes/*.json` ni de la
+  paleta del usuario: ningún tema puede cambiarles el tono. Theme elige entre los dos el que
+  mejor contrasta con la superficie realmente pintada (`Theme.surface`), no según el modo,
+  porque un tema puede pintar una superficie clara en modo oscuro (Eleven). Con ello alcanzan
+  una relación de contraste de al menos 4.5 frente a la superficie y al fondo del panel de
+  todos los temas incluidos, en modo oscuro y en claro. Son la única excepción a «sin colores
+  fijos» y preparan los indicadores de estado de la futura interfaz de Seguridad. Pruebas en
+  `tests/unit/test_theme.py`, que además impiden colores fijos en el QML de Seguridad,
+  cortafuegos y SELinux (hex, nombres de color en propiedades `color`/`*Color` y en ternarios,
+  y `Qt.rgba/hsla/hsva/tint/lighter/darker` con un canal o nombre literal) y comprueban que la
+  elección sigue a la superficie de la paleta y de la paleta del usuario. Una paleta o una
+  superficie arbitraria, como un gris medio, no tiene garantía de contraste 4.5 con solo dos
+  tintas.
+
 ## v0.1.121
 
 - **Sin sondeos al arrancar: la comprobación de ejecutables y `CanHibernate` esperan a su

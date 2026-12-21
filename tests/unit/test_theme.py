@@ -1898,3 +1898,394 @@ ShellRoot {
             })
             self.assertEqual(data["light"], {"base": "#f3f3f3", "accent": "#0067c0"})
             self.assertEqual(data["overridden"], {"base": "#202020", "accent": "#123456"})
+
+    # Status tokens (#182). Theme.qml keeps two literal inks per token (for dark and for light surfaces) and
+    # picks, with Theme.contrast, the one that reads better against the real `surface`. The tests mirror that.
+    STATUS_NAMES = ("statusGood", "statusWarn", "statusBad")
+    THEME_QML = ROOT / "shell/core/Theme.qml"
+    STATUS_FORBIDDEN_WORDS = ("palette", "livePalette", "selectedTheme", "bundled", "themes", "tone", "accent", "light")
+    # Closed list of Security/Firewall/SELinux QML files allowed to hold fixed colors: empty, none does today.
+    FIXED_COLOR_EXCEPTIONS = frozenset()
+
+    @classmethod
+    def theme_qml_lines(cls):
+        return cls.THEME_QML.read_text(encoding="utf-8").splitlines()
+
+    @classmethod
+    def status_inks(cls):
+        """Return {token: {"dark": hex, "light": hex}} read from the literal declarations in Theme.qml."""
+        lines = cls.theme_qml_lines()
+        found = {}
+        for name in cls.STATUS_NAMES:
+            for variant, suffix in (("dark", "ForDark"), ("light", "ForLight")):
+                pattern = re.compile(rf'^\s*readonly property color {name}{suffix}: "(#[0-9a-f]{{6}})"\s*$')
+                matches = [m.group(1) for m in map(pattern.match, lines) if m]
+                if len(matches) == 1:
+                    found.setdefault(name, {})[variant] = matches[0]
+        return found
+
+    @staticmethod
+    def relative_luminance(color):
+        # Same formula as Theme.luminance in shell/core/Theme.qml.
+        channels = [int(color[index:index + 2], 16) / 255 for index in (1, 3, 5)]
+        r, g, b = (value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4 for value in channels)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    @classmethod
+    def contrast_ratio(cls, first, second):
+        # Same formula as Theme.contrast in shell/core/Theme.qml.
+        a = cls.relative_luminance(first) + 0.05
+        b = cls.relative_luminance(second) + 0.05
+        return max(a, b) / min(a, b)
+
+    @classmethod
+    def status_pick(cls, inks, surface):
+        # Same rule as Theme.qml: `contrast(dark, surface) >= contrast(light, surface) ? dark : light`.
+        if cls.contrast_ratio(inks["dark"], surface) >= cls.contrast_ratio(inks["light"], surface):
+            return inks["dark"]
+        return inks["light"]
+
+    @staticmethod
+    def solid_rgb(color):
+        # Theme.contrast only reads r, g and b: "#aarrggbb" (or "#rrggbb") keeps its last six digits.
+        return "#" + color[-6:].lower()
+
+    @classmethod
+    def effective_tones(cls, theme, light, palette=None, live=None):
+        """Return the solid {base, surface} colors Theme.qml paints for a theme in dark or light mode.
+
+        Mirrors Theme.tone() with source "swayshell". Per key the first value found wins: the user's live
+        palette (`live`, Theme.livePalette, in any mode), the resolved `palette` (Theme.palette), the selected
+        theme, then the bundled retro-terminal one. Light mode reads each source's `light` object, dark mode its
+        top-level keys, whatever the theme's own `panelMode`. A palette that owns a `base` is a resolved theme
+        (Theme.hasResolvedTheme): the selected theme is then the bundled one and `theme` is ignored. A missing
+        base is white or black and a missing surface is the base. `light` is true for panelMode "light" or for
+        "auto" on a theme whose panelMode is "light".
+        """
+        bundled = load_json(ROOT / "themes/retro-terminal.json")
+        palette = palette if isinstance(palette, dict) else {}
+        live = live if isinstance(live, dict) else {}
+        selected = bundled if "base" in palette else theme
+
+        def layer(data):
+            part = data.get("light") if light else data
+            return part if isinstance(part, dict) else {}
+
+        def tone(key):
+            chain = (live.get(key), layer(palette).get(key), layer(selected).get(key), layer(bundled).get(key))
+            return next((value for value in chain if value), None)
+
+        base = tone("base") or ("#ffffff" if light else "#000000")
+        surface = tone("surface") or base
+        return {"base": cls.solid_rgb(base), "surface": cls.solid_rgb(surface)}
+
+    # Quoted names Qt reads as colors (SVG color keywords); "transparent" is deliberately not one of them.
+    COLOR_NAMES = frozenset("""
+        aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown
+        burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan
+        darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid
+        darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet
+        deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro
+        ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki
+        lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow
+        lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray
+        lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine
+        mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise
+        mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab
+        orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru
+        pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown
+        seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan
+        teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen
+    """.split())
+    NUMBER_LITERAL = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+    QUOTED_NAME = re.compile(r"""(["'])([A-Za-z]+)\1""")
+
+    @staticmethod
+    def skip_string(text, start):
+        """Return the index just past the string literal that opens at text[start] (a lone quote ends at EOL)."""
+        quote, index = text[start], start + 1
+        while index < len(text) and text[index] != quote and (quote == "`" or text[index] != "\n"):
+            index += 2 if text[index] == "\\" else 1
+        return min(index + 1, len(text))
+
+    @classmethod
+    def strip_qml_comments(cls, text):
+        """Drop // and /* */ comments but keep string literals whole (a `//` inside "https://x" is not one)."""
+        out, index = [], 0
+        while index < len(text):
+            if text[index] in "\"'`":
+                end = cls.skip_string(text, index)
+                out.append(text[index:end])
+                index = end
+            elif text.startswith("//", index):
+                end = text.find("\n", index)
+                index = len(text) if end < 0 else end
+            elif text.startswith("/*", index):
+                end = text.find("*/", index + 2)
+                index = len(text) if end < 0 else end + 2
+                out.append(" ")
+            else:
+                out.append(text[index])
+                index += 1
+        return "".join(out)
+
+    @classmethod
+    def call_arguments(cls, text, open_paren):
+        """Return (top-level arguments, index of the closing paren) of the call opened at text[open_paren]."""
+        depth, arguments, current, index = 0, [], [], open_paren
+        while index < len(text):
+            char = text[index]
+            if char in "\"'`":
+                end = cls.skip_string(text, index)
+                current.append(text[index:end])
+                index = end
+                continue
+            if char in "([{":
+                depth += 1
+                if depth > 1:
+                    current.append(char)
+            elif char in ")]}":
+                depth -= 1
+                if depth == 0:
+                    arguments.append("".join(current).strip())
+                    return arguments, index
+                current.append(char)
+            elif char == "," and depth == 1:
+                arguments.append("".join(current).strip())
+                current = []
+            else:
+                current.append(char)
+            index += 1
+        return None
+
+    @classmethod
+    def is_quoted_color_name(cls, argument):
+        named = cls.QUOTED_NAME.fullmatch(argument)
+        return bool(named) and named.group(2).lower() != "transparent"
+
+    @classmethod
+    def fixed_calls_in(cls, text):
+        """Qt.rgba/hsla/hsva with a literal color channel; Qt.tint/lighter/darker given a quoted color name."""
+        found = []
+        for match in re.finditer(r"\bQt\.(rgba|hsla|hsva|tint|lighter|darker)\s*\(", text):
+            parsed = cls.call_arguments(text, match.end() - 1)
+            if parsed is None:
+                continue
+            arguments, end = parsed
+            if match.group(1) in ("rgba", "hsla", "hsva"):
+                # The first three arguments are the color channels; a literal alpha stays allowed.
+                fixed = any(cls.NUMBER_LITERAL.fullmatch(argument) for argument in arguments[:3])
+            else:
+                # Hex literals are reported by the hex rule.
+                colors = arguments[:2] if match.group(1) == "tint" else arguments[:1]
+                fixed = any(cls.is_quoted_color_name(argument) for argument in colors)
+            if fixed:
+                found.append(text[match.start():end + 1])
+        return found
+
+    @classmethod
+    def fixed_colors_in(cls, text):
+        """Hex colors, quoted color names (as the value of a `color` or `*Color` property, or as a ternary
+        branch) and Qt color calls that hold a literal channel or color name."""
+        text = cls.strip_qml_comments(text)
+        found = re.findall(r"#[0-9a-fA-F]{3,8}\b", text)
+        pattern = r"""\b(?:property\s+color\s+\w+|\w*[Cc]olor)\s*:\s*(["'])([A-Za-z]+)\1"""
+        found += [m.group(0) for m in re.finditer(pattern, text) if m.group(2).lower() != "transparent"]
+        for match in cls.QUOTED_NAME.finditer(text):
+            if match.group(2).lower() not in cls.COLOR_NAMES:
+                continue
+            before = text[text.rfind("\n", 0, match.start()) + 1:match.start()].strip()
+            # A ternary branch: right after `?`, or after the `:` of a line that holds the `?` (or that starts
+            # with the `:` of a continued ternary).
+            if before.endswith("?") or (before.endswith(":") and ("?" in before or before == ":")):
+                found.append(match.group(0))
+        return found + cls.fixed_calls_in(text)
+
+    def test_status_tokens_are_literals_and_pick_only_by_surface_contrast(self):
+        inks = self.status_inks()
+        self.assertEqual(set(inks), set(self.STATUS_NAMES))
+        for name, pair in inks.items():
+            self.assertEqual(set(pair), {"dark", "light"}, name)
+            self.assertNotEqual(pair["dark"], pair["light"], f"{name} needs distinct dark and light inks")
+        lines = self.theme_qml_lines()
+        # The premise of the rule: `surface` is the theme's own surface tone, nothing derived from the status.
+        self.assertIn('    readonly property color surface: tone("surface", base)', lines)
+        self.assertTrue(any(re.match(r"\s*function contrast\(first: color, second: color\): real \{", line)
+                            for line in lines))
+        declared = set()
+        for name in self.STATUS_NAMES:
+            dark, light = f"{name}ForDark", f"{name}ForLight"
+            expression = (rf"contrast\({dark}, surface\) >= contrast\({light}, surface\) "
+                          rf"\? {dark} : {light}")
+            pattern = re.compile(rf"^\s*readonly property color {name}: ({expression})\s*$")
+            lines_found = [m for m in map(pattern.match, lines) if m]
+            self.assertEqual(len(lines_found), 1, f"{name} must pick between its two literal inks by contrast")
+            # Only literals (by name), `surface` and `contrast` appear in the expression.
+            identifiers = set(re.findall(r"[A-Za-z_]\w*", lines_found[0].group(1)))
+            self.assertEqual(identifiers, {"contrast", "surface", dark, light}, name)
+            for word in self.STATUS_FORBIDDEN_WORDS:
+                self.assertNotIn(word, lines_found[0].group(0), f"{name} must not read the theme or the palette")
+            declared.update((name, dark, light))
+        # Nothing else in Theme.qml or in the shell's JS reads, assigns or derives them.
+        mentions = {word for line in lines for word in re.findall(r"\bstatus(?:Good|Warn|Bad)\w*", line)}
+        self.assertEqual(mentions, declared)
+        for path in sorted((ROOT / "shell/core").glob("*.js")):
+            self.assertNotRegex(path.read_text(encoding="utf-8"), r"status(Good|Warn|Bad)", path.name)
+
+    def test_status_tokens_reach_contrast_4_5_on_the_effective_surface_of_every_theme_and_mode(self):
+        inks = self.status_inks()
+        self.assertEqual(set(inks), set(self.STATUS_NAMES))
+        themes = sorted((ROOT / "themes").glob("*.json"))
+        self.assertGreaterEqual(len(themes), 4)
+        checked = 0
+        for path in themes:
+            theme = load_json(path)
+            for mode, light in (("dark", False), ("light", True)):
+                tones = self.effective_tones(theme, light)
+                for name, pair in inks.items():
+                    chosen = self.status_pick(pair, tones["surface"])
+                    # The pick follows the surface, then must also read on the panel base under it.
+                    for where in ("surface", "base"):
+                        with self.subTest(theme=path.stem, mode=mode, token=name, on=where):
+                            ratio = self.contrast_ratio(chosen, tones[where])
+                            self.assertGreaterEqual(ratio, 4.5, f"{chosen} on {tones[where]}: {ratio:.2f}")
+                            checked += 1
+        self.assertEqual(checked, len(themes) * 2 * len(inks) * 2)
+
+    def test_status_pick_follows_a_surface_that_does_not_match_the_mode(self):
+        # Eleven's own tones are light while the default panelMode is dark: the dark mode paints a light surface,
+        # so choosing by `light` would put the dark-surface inks on white. The surface decides instead.
+        self.assertEqual(load_json(ROOT / "config/config.default.json")["bar"]["panelMode"], "dark")
+        eleven = load_json(ROOT / "themes/eleven.json")
+        self.assertEqual(eleven.get("panelMode"), "light")
+        surface = self.effective_tones(eleven, False)["surface"]
+        self.assertGreater(self.relative_luminance(surface), 0.5)
+        for name, pair in self.status_inks().items():
+            self.assertEqual(self.status_pick(pair, surface), pair["light"], name)
+            self.assertLess(self.contrast_ratio(pair["dark"], surface), 4.5, name)
+        # And the opposite: a dark surface picks the dark inks.
+        cielo = self.effective_tones(load_json(ROOT / "themes/cielo.json"), False)["surface"]
+        for name, pair in self.status_inks().items():
+            self.assertEqual(self.status_pick(pair, cielo), pair["dark"], name)
+
+    def test_status_pick_follows_the_palette_and_the_live_palette_over_the_theme(self):
+        inks = self.status_inks()
+        cielo = load_json(ROOT / "themes/cielo.json")
+        eleven = load_json(ROOT / "themes/eleven.json")
+        # (theme, light, palette, live, surface that must be painted, ink side that must win). Each case flips
+        # what the theme alone would pick, so the rule is checked against the surface actually painted.
+        cases = {
+            "palette surface light over a dark theme": (cielo, False, {"base": "#101010", "surface": "#fafafa"}, None,
+                                                          "#fafafa", "light"),
+            "live surface dark over a light theme": (eleven, False, None, {"surface": "#000000"}, "#000000", "dark"),
+            "palette light surface dark in light mode": (eleven, True, {"base": "#ffffff", "light": {"surface": "#0b0b0b"}},
+                                                          None, "#0b0b0b", "dark"),
+            "live wins over the palette": (cielo, False, {"base": "#101010", "surface": "#050505"},
+                                           {"surface": "#f0f0f0"}, "#f0f0f0", "light"),
+        }
+        for label, (theme, light, palette, live, surface, side) in cases.items():
+            tones = self.effective_tones(theme, light, palette, live)
+            self.assertEqual(tones["surface"], surface, label)
+            alone = self.effective_tones(theme, light)["surface"]
+            for name, pair in inks.items():
+                with self.subTest(case=label, token=name):
+                    chosen = self.status_pick(pair, tones["surface"])
+                    other = pair["dark" if side == "light" else "light"]
+                    self.assertEqual(chosen, pair[side])
+                    # The pick is the better of the two inks on that surface and it reads (>= 4.5).
+                    self.assertGreaterEqual(self.contrast_ratio(chosen, tones["surface"]),
+                                            self.contrast_ratio(other, tones["surface"]))
+                    self.assertGreaterEqual(self.contrast_ratio(chosen, tones["surface"]), 4.5)
+                    # Without the palette the theme alone would have picked the other side.
+                    self.assertEqual(self.status_pick(pair, alone), other)
+
+    def test_resolved_palette_replaces_the_selected_theme_and_a_plain_one_does_not(self):
+        eleven = load_json(ROOT / "themes/eleven.json")
+        bundled = load_json(ROOT / "themes/retro-terminal.json")
+        # A palette that owns `base` is a resolved theme: eleven's own keys are not read, the bundled ones are.
+        resolved = self.effective_tones(eleven, False, {"base": "#202020"})
+        self.assertEqual(resolved, {"base": "#202020", "surface": self.solid_rgb(bundled["surface"])})
+        self.assertEqual(self.effective_tones(eleven, True, {"base": "#202020"})["surface"],
+                         self.solid_rgb(bundled["light"]["surface"]))
+        # Without `base` the palette is not resolved: the theme still supplies what the palette does not.
+        plain = self.effective_tones(eleven, False, {"text": "#ffffff"})
+        self.assertEqual(plain, self.effective_tones(eleven, False))
+        self.assertEqual(self.effective_tones(eleven, False, {"surface": "#010101"})["surface"], "#010101")
+        # The live palette beats both; a theme without a surface gets the bundled one, not its own base.
+        self.assertEqual(self.effective_tones(eleven, False, {"base": "#202020"}, {"surface": "#0a0a0a"})["surface"],
+                         "#0a0a0a")
+        self.assertEqual(self.effective_tones(bundled, False, {"base": "#202020"}, {"base": "#303030"}),
+                         {"base": "#303030", "surface": self.solid_rgb(bundled["surface"])})
+        self.assertEqual(self.effective_tones({"base": "#abcdef"}, False)["surface"],
+                         self.solid_rgb(bundled["surface"]))
+
+    def test_two_inks_cannot_cover_every_surface(self):
+        # The 4.5 guarantee covers only the surfaces of the bundled themes (above), not every surface a user may
+        # paint: grays between about #343434 and #d8d8d8 and colored surfaces are not guaranteed; a mid gray leaves
+        # every token under 4.5 with either ink.
+        for name, pair in self.status_inks().items():
+            best = max(self.contrast_ratio(ink, "#808080") for ink in pair.values())
+            self.assertLess(best, 4.5, name)
+
+    def test_fixed_color_detector_finds_what_it_must(self):
+        self.assertEqual(self.fixed_colors_in('color: "#4ade80"; x: #abc'), ["#4ade80", "#abc"])
+        self.assertEqual(self.fixed_colors_in("no colors, // issue #123 here\n/* #fff */"), [])
+        self.assertEqual(self.fixed_colors_in('color: "red"'), ['color: "red"'])
+        self.assertEqual(self.fixed_colors_in("color: Qt.rgba(0, 0, 0, 0.35)"), ["Qt.rgba(0, 0, 0, 0.35)"])
+        self.assertEqual(self.fixed_colors_in("color: Theme.statusGood"), [])
+        self.assertEqual(self.fixed_colors_in('color: "transparent"'), [])
+        self.assertEqual(self.fixed_colors_in('color: "Transparent"'), [])
+        # Named colors in a `property color` declaration and in any `color` or `*Color` property.
+        self.assertEqual(self.fixed_colors_in('property color x: "green"'), ['property color x: "green"'])
+        self.assertEqual(self.fixed_colors_in('border.color: "red"'), ['color: "red"'])
+        self.assertEqual(self.fixed_colors_in("selectionColor: 'navy'"), ["selectionColor: 'navy'"])
+        self.assertEqual(self.fixed_colors_in('labelColor: "transparent"'), [])
+        # Named colors as the branch of a ternary, on one line or continued on the next.
+        self.assertEqual(self.fixed_colors_in('x: ok ? "green" : Theme.text'), ['"green"'])
+        self.assertEqual(self.fixed_colors_in('x: ok ? Theme.text : "red"'), ['"red"'])
+        self.assertEqual(self.fixed_colors_in('x: ok ? Theme.text\n    : "red"'), ['"red"'])
+        self.assertEqual(self.fixed_colors_in('x: ok ? Theme.text : "transparent"'), [])
+        # Strings that are not colors, even in a ternary or next to a color word, are not reported.
+        self.assertEqual(self.fixed_colors_in('x: ok ? "allow" : "deny"; y: z === "red" ? 1 : 2'), [])
+        # Color calls: a literal channel (alpha excepted) or a quoted color name is a fixed color.
+        self.assertEqual(self.fixed_colors_in("color: Qt.rgba(0,0,0,Theme.x)"), ["Qt.rgba(0,0,0,Theme.x)"])
+        self.assertEqual(self.fixed_colors_in("color: Qt.rgba(Theme.base.r, Theme.base.g, 0, 0.35)"),
+                         ["Qt.rgba(Theme.base.r, Theme.base.g, 0, 0.35)"])
+        self.assertEqual(self.fixed_colors_in("color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.35)"), [])
+        self.assertEqual(self.fixed_colors_in("color: Qt.hsla(0.5, Theme.s, Theme.l, Theme.a)"),
+                         ["Qt.hsla(0.5, Theme.s, Theme.l, Theme.a)"])
+        self.assertEqual(self.fixed_colors_in("color: Qt.hsva(Theme.h, Theme.s, Theme.v, 1)"), [])
+        self.assertEqual(self.fixed_colors_in("color: Qt.hsva(Theme.h, 1, Theme.v, Theme.a)"),
+                         ["Qt.hsva(Theme.h, 1, Theme.v, Theme.a)"])
+        self.assertEqual(self.fixed_colors_in('color: Qt.lighter("red", 1.2)'), ['Qt.lighter("red", 1.2)'])
+        self.assertEqual(self.fixed_colors_in('color: Qt.darker("green")'), ['Qt.darker("green")'])
+        self.assertEqual(self.fixed_colors_in("color: Qt.darker(Theme.accent, 1.2)"), [])
+        self.assertEqual(self.fixed_colors_in('color: Qt.tint(Theme.base, "blue")'), ['Qt.tint(Theme.base, "blue")'])
+        self.assertEqual(self.fixed_colors_in('color: Qt.tint("blue", Theme.base)'), ['Qt.tint("blue", Theme.base)'])
+        self.assertEqual(self.fixed_colors_in("color: Qt.tint(Theme.base, Qt.rgba(1, 0, 0, Theme.a))"),
+                         ["Qt.rgba(1, 0, 0, Theme.a)"])
+        self.assertEqual(self.fixed_colors_in("color: Qt.tint(Theme.base, Theme.accent)"), [])
+        # Comments: a `//` inside a string is not a comment, and what follows it stays visible.
+        self.assertEqual(self.fixed_colors_in('url: "https://example.org/a"; color: Theme.text // #fff'), [])
+        self.assertEqual(self.fixed_colors_in('url: "https://example.org/a"; color: "red"'), ['color: "red"'])
+        self.assertEqual(self.fixed_colors_in('x: "a//b" + "#fff"'), ["#fff"])
+        self.assertEqual(self.fixed_colors_in("x: 1 /* color: \"red\" */ // color: 'red'\ny: 2"), [])
+
+    def test_no_fixed_colors_in_any_security_qml(self):
+        # Any QML under shell/ whose path mentions security, firewall or selinux: Theme tokens only.
+        # PolkitPromptWindow.qml:61 (Qt.rgba(0, 0, 0, 0.35)) is a neutral veil of the polkit prompt, not
+        # Security UI, so it stays outside this glob on purpose.
+        pattern = re.compile(r"security|firewall|selinux", re.IGNORECASE)
+        paths = sorted(path for path in (ROOT / "shell").rglob("*.qml")
+                       if pattern.search(str(path.relative_to(ROOT / "shell"))))
+        names = {path.name for path in paths}
+        self.assertNotIn("PolkitPromptWindow.qml", names)
+        self.assertTrue({"FirewallView.qml", "FirewallWindow.qml", "FirewallService.qml", "SecurityPage.qml"} <= names,
+                        "the glob must reach shell/core/Firewall*.qml and shell/ui/SecurityPage.qml")
+        for path in paths:
+            relative = str(path.relative_to(ROOT))
+            with self.subTest(path=relative):
+                if relative in self.FIXED_COLOR_EXCEPTIONS:
+                    continue
+                self.assertEqual(self.fixed_colors_in(path.read_text(encoding="utf-8")), [],
+                                 "Security QML uses only Theme tokens, never literal colors")
