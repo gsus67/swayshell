@@ -1714,5 +1714,21 @@
   "firewall.persistence_hint": "Las reglas avanzadas muestran diferencias entre runtime y la configuración permanente. Elige la duración al confirmar cada cambio.",
   "firewall.permanent_unavailable": "No se pudo leer la configuración permanente; se desconoce la persistencia de las reglas.",
   "firewall.rule_partial": "Solo se aplicó parte del cambio: runtime y la configuración permanente difieren. Revisa las reglas reales antes de reintentar.",
-  "firewall.rule_uncertain": "No se pudo confirmar el cambio en runtime y en la configuración permanente. Revisa las reglas reales antes de reintentar."
+  "firewall.rule_uncertain": "No se pudo confirmar el cambio en runtime y en la configuración permanente. Revisa las reglas reales antes de reintentar.",
+  "firewall.confirm_activate": "¿Activar el cortafuegos? Puede cambiar el acceso a la red.",
+  "security.preview_command": "Comando exacto que se ejecutará",
+  "security.preview_dbus": "Llamada D-Bus exacta (no es un comando de terminal)",
+  "security.preview_loading": "Preparando la vista previa exacta…",
+  "security.preview_unavailable": "No se pudo preparar la vista previa exacta. No se aplicará ningún cambio.",
+  "security.copy": "Copiar",
+  "security.details_show": "Ver detalles técnicos",
+  "security.details_hide": "Ocultar detalles técnicos",
+  "security.dbus_bus": "Bus",
+  "security.dbus_destination": "Destino",
+  "security.dbus_path": "Ruta del objeto",
+  "security.dbus_method": "Método",
+  "security.dbus_parameters": "Parámetros",
+  "security.dbus_signature": "Firma",
+  "security.dbus_polkit": "Polkit pedirá la autorización de forma interactiva; no se usa pkexec.",
+  "security.dbus_fallback": "Equivalente con gdbus si Gio no está disponible"
 }

@@ -58,13 +58,20 @@ Item {
             return Boolean(firewall && firewall.active);
         if (pendingConfirmation.kind === "remove")
             return Boolean(firewall && firewall.active);
+        if (pendingConfirmation.kind === "activate")
+            return Boolean(firewall && !firewall.active && firewall.canSetEnabled !== false);
         return false;
     }
+    // Confirming is allowed only once the exact preview of this very action has loaded.
+    readonly property bool previewReady: Boolean(confirming && firewall && !firewall.previewLoading
+        && !firewall.previewFailed && firewall.previewSteps && firewall.previewSteps.length > 0)
     readonly property string confirmationText: {
         if (!pendingConfirmation)
             return "";
         if (pendingConfirmation.kind === "save-permanent")
             return I18n.t("firewall.confirm_save_permanent");
+        if (pendingConfirmation.kind === "activate")
+            return I18n.t("firewall.confirm_activate");
         if (pendingConfirmation.kind === "zone")
             return I18n.t("firewall.confirm_zone", {zone: pendingConfirmation.zone});
         if (pendingConfirmation.kind === "toggle" && !pendingConfirmation.allowed)
@@ -125,7 +132,7 @@ Item {
             pendingConfirmation = null;
     }
 
-    Keys.forwardTo: confirming ? [confirmation.focusedButton] : []
+    Keys.forwardTo: confirming ? [confirmationCard.focusedButton] : []
     Keys.onEscapePressed: event => {
         event.accepted = confirming;
         if (event.accepted && !event.isAutoRepeat)
@@ -188,8 +195,19 @@ Item {
         pendingConfirmation = null;
     }
 
+    // The exact command or D-Bus call is requested only when a confirmation opens
+    // or its duration changes, never at startup, and nothing runs until confirmed.
+    onPendingConfirmationChanged: {
+        if (!firewall)
+            return;
+        if (pendingConfirmation === null)
+            firewall.clearPreview();
+        else
+            firewall.requestPreview(pendingConfirmation);
+    }
+
     function confirmPending(): void {
-        if (!canConfirmPending)
+        if (!canConfirmPending || !previewReady)
             return;
         const action = pendingConfirmation;
         pendingConfirmation = null;
@@ -207,14 +225,11 @@ Item {
             firewall.addService(action.service, action.permanent);
         else if (action.kind === "toggle")
             firewall.toggleService(action.service, action.allowed, action.permanent);
+        else if (action.kind === "activate")
+            firewall.activate();
     }
 
-    component Card: Rectangle {
-        radius: Theme.controlRadius
-        color: Theme.surfaceGlass
-        border.width: Theme.borderWidth
-        border.color: Qt.alpha(Theme.muted, 0.3)
-    }
+    component Card: SecurityCard {}
 
     component SectionHeading: Text {
         textFormat: Text.PlainText
@@ -455,165 +470,51 @@ Item {
         }
 
         // Confirmation prompt for disabling the firewall, changing default policy, or removing a rule.
-        Card {
+        CommandConfirmationCard {
             id: confirmationCard
             objectName: "firewallConfirmation"
+            summaryObjectName: "firewallConfirmationText"
+            buttonsObjectName: "firewallConfirmationButtons"
             width: parent.width
             visible: view.confirming
-            border.color: Theme.warning
-            implicitHeight: confirmationColumn.implicitHeight + 2 * Theme.spacing
+            summary: view.confirmationText
+            steps: view.firewall && view.firewall.previewSteps ? view.firewall.previewSteps : []
+            loading: Boolean(view.firewall && view.firewall.previewLoading)
+            unavailable: Boolean(view.firewall && view.firewall.previewFailed)
+            active: view.confirming
+            canConfirm: view.canConfirmPending
+            onCanceled: view.cancelConfirmation()
+            onConfirmed: view.confirmPending()
 
-            Column {
-                id: confirmationColumn
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: Theme.spacing
-                spacing: Theme.spacing
-
-                Row {
-                    width: parent.width
-                    spacing: Theme.spacing
-
-                    IconGlyph {
-                        id: confirmWarnIcon
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: Icons.glyph("warning")
-                        color: Theme.warning
-                    }
-                    Text {
-                        id: confirmationLabel
-                        objectName: "firewallConfirmationText"
-                        width: Math.max(0, parent.width - confirmWarnIcon.implicitWidth - parent.spacing)
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: view.confirmationText
-                        textFormat: Text.PlainText
-                        wrapMode: Text.WordWrap
-                        color: Theme.text
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.bodyFontSize
-                    }
-                }
-
-                Flow {
-                    width: parent.width
-                    spacing: Theme.menuRowSpacing
-                    visible: Boolean(view.firewall && view.firewall.backend === "firewalld"
-                        && view.pendingConfirmation && ["port", "service", "toggle", "remove"].includes(view.pendingConfirmation.kind))
-                    Repeater {
-                        model: ["firewall.until_restart", "firewall.per_rule_permanent"]
-                        IconButton {
-                            required property string modelData
-                            required property int index
-                            label: I18n.t(modelData)
-                            highlighted: Boolean(view.pendingConfirmation && view.pendingConfirmation.permanent) === (index === 1)
-                            interactive: view.canMutateNow && (index === 0 || view.firewall.canSavePermanent !== false)
-                            onClicked: if (interactive) view.pendingConfirmation = Object.assign({}, view.pendingConfirmation, {permanent: index === 1})
-                        }
-                    }
-                }
-
-                Item {
-                    width: parent.width
-                    implicitHeight: confirmation.implicitHeight
-
-                    ConfirmationButtons {
-                        id: confirmation
-                        objectName: "firewallConfirmationButtons"
-                        anchors.right: parent.right
-                        active: view.confirming
-                        canConfirm: view.canConfirmPending
-                        onCanceled: view.cancelConfirmation()
-                        onConfirmed: view.confirmPending()
+            Flow {
+                width: parent.width
+                spacing: Theme.menuRowSpacing
+                visible: Boolean(view.firewall && view.firewall.backend === "firewalld"
+                    && view.pendingConfirmation && ["port", "service", "toggle", "remove"].includes(view.pendingConfirmation.kind))
+                Repeater {
+                    model: ["firewall.until_restart", "firewall.per_rule_permanent"]
+                    IconButton {
+                        required property string modelData
+                        required property int index
+                        label: I18n.t(modelData)
+                        highlighted: Boolean(view.pendingConfirmation && view.pendingConfirmation.permanent) === (index === 1)
+                        interactive: view.canMutateNow && (index === 0 || view.firewall.canSavePermanent !== false)
+                        onClicked: if (interactive) view.pendingConfirmation = Object.assign({}, view.pendingConfirmation, {permanent: index === 1})
                     }
                 }
             }
         }
 
         // Missing backend notice (never installs anything automatically).
-        Card {
+        MissingPackageCard {
+            objectName: "firewallMissingBackend"
             width: parent.width
             visible: Boolean(view.firewall && view.firewall.backend === "none")
-            implicitHeight: missingColumn.implicitHeight + 2 * Theme.spacing
-
-            Column {
-                id: missingColumn
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: Theme.spacing
-                spacing: Theme.spacing
-
-                Row {
-                    width: parent.width
-                    spacing: Theme.spacing
-
-                    IconGlyph {
-                        id: warnIcon
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: Icons.glyph("warning")
-                        color: Theme.warning
-                    }
-                    Text {
-                        width: Math.max(0, parent.width - warnIcon.implicitWidth - parent.spacing)
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: I18n.t("firewall.none_title")
-                        textFormat: Text.PlainText
-                        wrapMode: Text.Wrap
-                        color: Theme.text
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.bodyFontSize
-                        font.bold: true
-                    }
-                }
-
-                Text {
-                    width: parent.width
-                    text: I18n.t("firewall.none_description")
-                    textFormat: Text.PlainText
-                    wrapMode: Text.WordWrap
-                    color: Theme.muted
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.labelFontSize
-                }
-
-                Rectangle {
-                    width: parent.width
-                    visible: Boolean(view.firewall && view.firewall.installHint)
-                    implicitHeight: commandText.implicitHeight + Theme.spacing
-                    radius: Theme.controlRadius
-                    color: Theme.panelBackground
-                    border.width: Theme.borderWidth
-                    border.color: Theme.muted
-
-                    TextEdit {
-                        id: commandText
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.margins: Theme.spacing / 2
-                        readOnly: true
-                        textFormat: TextEdit.PlainText
-                        selectByMouse: true
-                        wrapMode: TextEdit.WrapAnywhere
-                        text: view.firewall ? Theme.plainText(view.firewall.installHint, 200) : ""
-                        color: Theme.text
-                        selectionColor: Theme.accent
-                        selectedTextColor: Theme.accentText
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.labelFontSize
-                    }
-                }
-
-                IconButton {
-                    visible: Boolean(view.firewall && view.firewall.canOpenTerminal)
-                    icon: Icons.glyph("aur")
-                    label: I18n.t("firewall.open_terminal")
-                    highlighted: true
-                    color: Theme.accentGlass
-                    onClicked: view.firewall.openTerminal()
-                }
-            }
+            title: I18n.t("firewall.none_title")
+            description: I18n.t("firewall.none_description")
+            command: view.firewall ? view.firewall.installHint : ""
+            canOpenTerminal: Boolean(view.firewall && view.firewall.canOpenTerminal)
+            onOpenTerminalRequested: view.firewall.openTerminal()
         }
 
         Row {
@@ -868,7 +769,7 @@ Item {
                             label: I18n.t("firewall.activate")
                             interactive: view.readyToMutate && view.firewall.canSetEnabled !== false
                             highlighted: interactive
-                            onClicked: if (interactive && view.firewall.canSetEnabled !== false) view.firewall.activate()
+                            onClicked: if (interactive && view.firewall.canSetEnabled !== false) view.armConfirmation({kind: "activate"})
                         }
 
                         Column {

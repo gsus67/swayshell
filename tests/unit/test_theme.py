@@ -2276,12 +2276,15 @@ ShellRoot {
         # PolkitPromptWindow.qml:61 (Qt.rgba(0, 0, 0, 0.35)) is a neutral veil of the polkit prompt, not
         # Security UI, so it stays outside this glob on purpose.
         pattern = re.compile(r"security|firewall|selinux", re.IGNORECASE)
+        # Shared Security components whose names do not match the glob.
+        components = {"CommandConfirmationCard.qml", "MissingPackageCard.qml"}
         paths = sorted(path for path in (ROOT / "shell").rglob("*.qml")
-                       if pattern.search(str(path.relative_to(ROOT / "shell"))))
+                       if pattern.search(str(path.relative_to(ROOT / "shell"))) or path.name in components)
         names = {path.name for path in paths}
         self.assertNotIn("PolkitPromptWindow.qml", names)
-        self.assertTrue({"FirewallView.qml", "FirewallWindow.qml", "FirewallService.qml", "SecurityPage.qml"} <= names,
-                        "the glob must reach shell/core/Firewall*.qml and shell/ui/SecurityPage.qml")
+        self.assertTrue({"FirewallView.qml", "FirewallWindow.qml", "FirewallService.qml", "SecurityPage.qml",
+                         "SecurityCard.qml"} | components <= names,
+                        "the glob must reach shell/core/Firewall*.qml, shell/ui/SecurityPage.qml and the cards")
         for path in paths:
             relative = str(path.relative_to(ROOT))
             with self.subTest(path=relative):

@@ -4,6 +4,7 @@ import ast
 import math
 import os
 import re
+import shlex
 import subprocess
 import threading
 import time
@@ -137,6 +138,65 @@ def parse_reply(text):
     return result[0] if result else None
 
 
+def call_spec(method, args):
+    """Validate one call and return (destination, path, interface, signature, writing).
+
+    The client and preview_call share it, so both describe the same logical call.
+    """
+    if method not in METHODS:
+        raise FirewalldDBusError("failed")
+    interface, signature = METHODS[method]
+    systemd = method == "StartUnit"
+    destination, path = (SYSTEMD_NAME, SYSTEMD_PATH) if systemd else (BUS_NAME, OBJECT_PATH)
+    if systemd and tuple(args) != ("firewalld.service", "replace"):
+        raise FirewalldDBusError("failed")
+    data_args = args[:-1] if method in {"addPort", "addService"} else args
+    if any(not isinstance(arg, str) or len(arg) > 128 or "\x00" in arg for arg in data_args):
+        raise FirewalldDBusError("failed")
+    if method == "NameHasOwner":
+        destination, path = DBUS_NAME, DBUS_PATH
+    return destination, path, interface, signature, method in WRITE_METHODS
+
+
+def gdbus_argv(executable, destination, path, interface, method, timeout, args, writing):
+    """The gdbus fallback argv for one call, used when Gio is unavailable."""
+    argv = [executable, "call", "--system", "--dest", destination,
+            "--object-path", path, "--method", interface + "." + method,
+            "--timeout", str(math.ceil(timeout)), *[repr(arg) for arg in args]]
+    if writing:
+        argv.insert(2, "--interactive")
+    return argv
+
+
+def preview_call(method, *args):
+    """Describe, without sending anything, the write call the client would make.
+
+    Only write methods are previewed. The fields are the real bus, destination,
+    object path, interface, method, signature and arguments; ``parameters`` renders
+    the arguments the way the gdbus fallback receives them.
+    """
+    destination, path, interface, signature, writing = call_spec(method, args)
+    if not writing:
+        raise FirewalldDBusError("failed")
+    # The same logical call when Gio is unavailable: the 60 s write timeout of _call.
+    fallback = gdbus_argv(GDBUS_PATHS[0], destination, path, interface, method, 60, args, True)
+    return {
+        "type": "dbus",
+        "bus": "system",
+        "destination": destination,
+        "path": path,
+        "interface": interface,
+        "method": method,
+        "signature": signature,
+        "arguments": [repr(arg) for arg in args],
+        "parameters": "(" + ", ".join(repr(arg) for arg in args) + ("," if len(args) == 1 else "") + ")",
+        "interactive": True,
+        "fallback": fallback,
+        "fallbackCommand": shlex.join(fallback),
+        "copyable": False,
+    }
+
+
 class FirewalldClient:
     def __init__(self, *, runner=None, timeout=3, use_gio=True):
         self.runner = runner
@@ -157,20 +217,8 @@ class FirewalldClient:
         return owner
 
     def _call(self, method, *args, ignore_deadline=False):
-        if method not in METHODS:
-            raise FirewalldDBusError("failed")
-        interface, signature = METHODS[method]
-        writing = method in WRITE_METHODS
-        systemd = method == "StartUnit"
-        destination, path = (SYSTEMD_NAME, SYSTEMD_PATH) if systemd else (BUS_NAME, OBJECT_PATH)
-        if systemd and args != ("firewalld.service", "replace"):
-            raise FirewalldDBusError("failed")
-        data_args = args[:-1] if method in {"addPort", "addService"} else args
-        if any(not isinstance(arg, str) or len(arg) > 128 or "\x00" in arg for arg in data_args):
-            raise FirewalldDBusError("failed")
-        if method == "NameHasOwner":
-            destination, path = DBUS_NAME, DBUS_PATH
-        elif not systemd and not self.has_owner(ignore_deadline=writing):
+        destination, path, interface, signature, writing = call_spec(method, args)
+        if method not in {"NameHasOwner", "StartUnit"} and not self.has_owner(ignore_deadline=writing):
             raise FirewalldDBusError("inactive")
         cancellable = None
         call_timeout = 60 if writing else self.timeout
@@ -208,11 +256,7 @@ class FirewalldClient:
             executable = next((path for path in GDBUS_PATHS if os.path.isfile(path) and os.access(path, os.X_OK)), "")
             if not executable:
                 raise FirewalldDBusError("unavailable")
-            argv = [executable, "call", "--system", "--dest", destination,
-                    "--object-path", path, "--method", interface + "." + method,
-                    "--timeout", str(math.ceil(timeout)), *[repr(arg) for arg in args]]
-            if writing:
-                argv.insert(2, "--interactive")
+            argv = gdbus_argv(executable, destination, path, interface, method, timeout, args, writing)
             if self.runner is None:
                 result = subprocess.run(  # noqa: S603 - fixed absolute executable and allowlisted methods; no shell
                     argv, capture_output=True, text=True, check=False,
@@ -266,7 +310,8 @@ class FirewalldClient:
     def query_port(self, zone, port, protocol):
         return self._call("queryPort", zone, port, protocol)
 
-    def _port_args(self, zone, port, protocol):
+    @staticmethod
+    def _port_args(zone, port, protocol):
         # Lazy import avoids the firewall/client module cycle.
         from .firewall import FirewallError, validate_firewalld_port_spec, validate_protocol, validate_zone
         zone = validate_zone(zone)
@@ -282,7 +327,8 @@ class FirewalldClient:
     def remove_port(self, zone, port, protocol):
         return self._call("removePort", *self._port_args(zone, port, protocol))
 
-    def _service_args(self, zone, service):
+    @staticmethod
+    def _service_args(zone, service):
         from .firewall import validate_firewalld_service, validate_zone
         return validate_zone(zone), validate_firewalld_service(service)
 

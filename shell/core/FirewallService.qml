@@ -50,9 +50,19 @@ Scope {
     property bool timedOut: false
     readonly property bool terminalRunning: terminal.running
 
+    // Exact preview of the pending confirmation (see requestPreview).
+    property var previewResult: null
+    property var previewArgs: []
+    property bool previewLoading: false
+    property bool previewFailed: false
+    property bool previewRestart: false
+    property bool previewStarting: false
+    readonly property var previewSteps: previewResult && !previewLoading && !previewFailed ? previewResult.steps : []
+
     Component.onDestruction: stopProcess()
 
     function stopProcess(): void {
+        clearPreview();
         deadline.stop();
         if (process.running) {
             if (Number(process.processId) > 0)
@@ -155,51 +165,165 @@ Scope {
             run(["set-policy", direction, policy], true);
     }
 
+    // The argv builders below are shared by the real actions and by the preview,
+    // so what the confirmation shows is built from the same arguments that run.
+    function scopeArgs(permanent: bool): var {
+        return backend === "firewalld" ? [permanent ? "--permanent" : "--runtime"] : [];
+    }
+
+    function zoneArgs(): var {
+        return backend === "firewalld" && (ruleZone || zone) ? [ruleZone || zone] : [];
+    }
+
+    function portArgs(portValue: string, protocol: string, permanent: bool): var {
+        const trimmed = (portValue || "").trim();
+        if (!validPortInput(trimmed) || !["tcp", "udp"].includes(protocol))
+            return null;
+        return ["add-port", trimmed, protocol, ...zoneArgs(), ...scopeArgs(permanent)];
+    }
+
+    function serviceArgs(serviceId: string, permanent: bool): var {
+        if (!commonServices.some(item => item.id === serviceId))
+            return null;
+        return ["add-service", serviceId, ...zoneArgs(), ...scopeArgs(permanent)];
+    }
+
+    function removeArgs(rule: var, permanent: bool): var {
+        if (!rule || !rule.removable || rule.system)
+            return null;
+        if (backend === "firewalld") {
+            if (["service", "port"].includes(rule.kind) && rule.zone)
+                return ["remove-" + rule.kind, rule.target, rule.zone, ...scopeArgs(permanent)];
+            return null;
+        }
+        if (backend === "ufw")
+            return ["remove-rule", rule.action, rule.direction, rule.target];
+        return null;
+    }
+
+    // Arguments of a pending confirmation, or null when it cannot run.
+    function actionArgs(action: var): var {
+        if (!action || !active && action.kind !== "activate")
+            return null;
+        switch (action.kind) {
+        case "activate": return canSetEnabled ? ["set-enabled", "on"] : null;
+        case "save-permanent": return canSavePermanent && backend === "firewalld" ? ["save-permanent"] : null;
+        case "policy": return backend === "ufw" && action.direction && action.policy
+            ? ["set-policy", action.direction, action.policy] : null;
+        case "zone": return canSetZone && backend === "firewalld" && zones.includes(action.zone) && action.zone !== zone
+            ? ["set-zone", action.zone] : null;
+        case "port": return portArgs(action.port, action.protocol, action.permanent);
+        case "service": return serviceArgs(action.service, action.permanent);
+        case "remove": return removeArgs(action.rule, action.permanent);
+        case "toggle": {
+            const item = serviceRules.find(entry => entry.id === action.service);
+            if (!item || !item.editable)
+                return null;
+            return action.allowed ? serviceArgs(action.service, action.permanent) : removeArgs(item.rule, action.permanent);
+        }
+        default: return null;
+        }
+    }
+
     function addPort(portValue: string, protocol: string, permanent: bool): bool {
         if (!active || !canMutate)
             return false;
-        const trimmed = (portValue || "").trim();
-        if (!validPortInput(trimmed) || !["tcp", "udp"].includes(protocol)) {
+        const args = portArgs(portValue, protocol, permanent);
+        if (!args) {
             messageKey = "firewall.port_invalid";
             messageIsError = true;
             return false;
         }
-        const args = ["add-port", trimmed, protocol];
-        if (backend === "firewalld" && (ruleZone || zone))
-            args.push(ruleZone || zone);
-        if (backend === "firewalld")
-            args.push(permanent ? "--permanent" : "--runtime");
         return run(args, true);
     }
 
     function addService(serviceId: string, permanent: bool): bool {
-        if (!active || !canMutate || !commonServices.some(item => item.id === serviceId))
+        const args = serviceArgs(serviceId, permanent);
+        if (!active || !canMutate || !args)
             return false;
-        const args = ["add-service", serviceId];
-        if (backend === "firewalld" && (ruleZone || zone))
-            args.push(ruleZone || zone);
-        if (backend === "firewalld")
-            args.push(permanent ? "--permanent" : "--runtime");
         return run(args, true);
     }
 
     function removeRule(rule: var, permanent: bool): bool {
-        if (!active || !canMutate || !rule || !rule.removable || rule.system)
+        const args = removeArgs(rule, permanent);
+        if (!active || !canMutate || !args)
             return false;
-        if (backend === "firewalld") {
-            if (["service", "port"].includes(rule.kind) && rule.zone)
-                return run(["remove-" + rule.kind, rule.target, rule.zone, permanent ? "--permanent" : "--runtime"], true);
-            return false;
-        }
-        if (backend === "ufw") {
-            return run(["remove-rule", rule.action, rule.direction, rule.target], true);
-        }
-        return false;
+        return run(args, true);
     }
 
     function savePermanent(): void {
         if (canSavePermanent && backend === "firewalld" && active)
             run(["save-permanent"], true);
+    }
+
+    // Preview: asks the helper, as the unprivileged user, for the exact command or
+    // D-Bus call that confirming would run. It starts only when a confirmation opens.
+    function requestPreview(action: var): void {
+        const args = actionArgs(action);
+        previewResult = null;
+        previewFailed = false;
+        previewArgs = args || [];
+        if (!args || !args.length) {
+            previewLoading = false;
+            previewFailed = true;
+            return;
+        }
+        previewLoading = true;
+        if (previewProcess.running) {
+            previewRestart = true;
+            previewStop();
+            return;
+        }
+        previewStart();
+    }
+
+    function clearPreview(): void {
+        previewDeadline.stop();
+        previewRestart = false;
+        previewArgs = [];
+        previewResult = null;
+        previewFailed = false;
+        previewLoading = false;
+        previewStop();
+    }
+
+    function previewStop(): void {
+        if (previewProcess.running) {
+            if (Number(previewProcess.processId) > 0)
+                previewProcess.signal(9);
+            else
+                previewProcess.running = false;
+        }
+    }
+
+    function previewStart(): void {
+        previewRestart = false;
+        previewStarting = true;
+        previewDeadline.restart();
+        previewProcess.command = ["/usr/bin/python3", "-B", helper, "preview", backend, zone, ...previewArgs];
+        previewProcess.running = true;
+    }
+
+    function completePreview(code: int, status: int, response: string): void {
+        previewStarting = false;
+        if (previewRestart) {
+            previewStart();
+            return;
+        }
+        if (!previewLoading)
+            return;
+        previewDeadline.stop();
+        previewLoading = false;
+        if (code === 0 && status === 0) {
+            try {
+                const parsed = JSON.parse(response);
+                if (parsed && parsed.ok === true && Array.isArray(parsed.steps) && parsed.steps.length > 0) {
+                    previewResult = parsed;
+                    return;
+                }
+            } catch (error) {}
+        }
+        previewFailed = true;
     }
 
     function launchTerminal(arguments_: var): void {
@@ -366,6 +490,38 @@ Scope {
             }
         }
         onExited: (code, status) => service.completeRequest(code, status, output.text)
+    }
+
+    Timer {
+        id: previewDeadline
+        interval: 10000
+        repeat: false
+        onTriggered: {
+            service.previewRestart = false;
+            service.previewLoading = false;
+            service.previewFailed = true;
+            service.previewStop();
+        }
+    }
+
+    Process {
+        id: previewProcess
+        stdinEnabled: false
+        stdout: StdioCollector { id: previewOutput }
+        onStarted: service.previewStarting = false
+        onRunningChanged: {
+            if (!running && service.previewStarting) {
+                service.previewStarting = false;
+                if (service.previewRestart) {
+                    service.previewStart();
+                    return;
+                }
+                previewDeadline.stop();
+                service.previewLoading = false;
+                service.previewFailed = true;
+            }
+        }
+        onExited: (code, status) => service.completePreview(code, status, previewOutput.text)
     }
 
     Process {

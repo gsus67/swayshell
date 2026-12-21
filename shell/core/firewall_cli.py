@@ -10,7 +10,9 @@ LIB_DIR = Path(__file__).resolve().parents[2] / "lib"
 if LIB_DIR.is_dir():
     sys.path.insert(0, str(LIB_DIR))
 
-from swayshell.firewall import FirewallError, detect_binaries, perform_action, read_activity, read_status
+from swayshell.firewall import (
+    BACKENDS, FirewallError, detect_binaries, perform_action, preview_action, read_activity, read_status,
+)
 from swayshell.i18n import t, using_language
 
 
@@ -22,6 +24,14 @@ def _main(arguments, **options):
             if len(arguments) != 1:
                 return {"ok": False, "messageKey": "firewall.action_failed"}
             return read_activity(arguments[0], **options)
+        if arguments and arguments[0] == "preview":
+            # Read-only: shows the exact command or D-Bus call of an action. Nothing runs.
+            if len(arguments) < 4 or arguments[1] not in BACKENDS:
+                return {"ok": False, "messageKey": "firewall.action_invalid"}
+            return preview_action(
+                arguments[3], arguments[4:], backend=arguments[1], default_zone=arguments[2],
+                binaries=options.get("binaries"), env=options.get("env"),
+            )
         if not arguments or arguments[0] == "status":
             return read_status(privileged=False, **options)
         if arguments[0] == "status-auth":
