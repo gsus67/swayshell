@@ -23,7 +23,6 @@ METHODS = {
     "getDefaultZone": (BUS_NAME, "()"),
     "setDefaultZone": (BUS_NAME, "(s)"),
     "StartUnit": (SYSTEMD_INTERFACE, "(ss)"),
-    "StopUnit": (SYSTEMD_INTERFACE, "(ss)"),
     "getActiveZones": (ZONE_INTERFACE, "()"),
     "getZones": (ZONE_INTERFACE, "()"),
     "getZoneSettings2": (ZONE_INTERFACE, "(s)"),
@@ -36,7 +35,7 @@ METHODS = {
 }
 
 WRITE_METHODS = frozenset({"addPort", "removePort", "addService", "removeService",
-                           "setDefaultZone", "StartUnit", "StopUnit"})
+                           "setDefaultZone", "StartUnit"})
 
 
 class FirewalldDBusError(ValueError):
@@ -158,9 +157,11 @@ class FirewalldClient:
         return owner
 
     def _call(self, method, *args, ignore_deadline=False):
+        if method not in METHODS:
+            raise FirewalldDBusError("failed")
         interface, signature = METHODS[method]
         writing = method in WRITE_METHODS
-        systemd = method in {"StartUnit", "StopUnit"}
+        systemd = method == "StartUnit"
         destination, path = (SYSTEMD_NAME, SYSTEMD_PATH) if systemd else (BUS_NAME, OBJECT_PATH)
         if systemd and args != ("firewalld.service", "replace"):
             raise FirewalldDBusError("failed")
@@ -245,9 +246,10 @@ class FirewalldClient:
 
     def set_enabled(self, enabled):
         from .firewall import FirewallError
-        if not isinstance(enabled, bool):
+        # Only activation exists: the firewall is never switched off.
+        if enabled is not True:
             raise FirewallError("firewall.action_invalid")
-        return self._call("StartUnit" if enabled else "StopUnit", "firewalld.service", "replace")
+        return self._call("StartUnit", "firewalld.service", "replace")
 
     def get_active_zones(self):
         return self._call("getActiveZones")

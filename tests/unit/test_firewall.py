@@ -168,7 +168,7 @@ class FirewallBridgeTests(unittest.TestCase):
         cli = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cli)
         with patch.object(cli.os, "geteuid", return_value=0), patch.object(cli, "perform_action") as action, patch.object(cli, "read_status") as status:
-            self.assertEqual(cli.main(["set-enabled", "off"]), {
+            self.assertEqual(cli.main(["set-enabled", "on"]), {
                 "ok": False, "messageKey": "firewall.root_unsupported",
             })
             self.assertFalse(cli.main(["status"])["ok"])
@@ -451,10 +451,6 @@ class FirewallArgvTests(unittest.TestCase):
             ["/usr/bin/pkexec", "/usr/bin/ufw", "--force", "enable"],
         )
         self.assertEqual(
-            fw.argv_set_enabled("ufw", False, binaries=self.bins),
-            ["/usr/bin/pkexec", "/usr/bin/ufw", "disable"],
-        )
-        self.assertEqual(
             fw.argv_set_policy("incoming", "deny", binaries=self.bins),
             ["/usr/bin/pkexec", "/usr/bin/ufw", "default", "deny", "incoming"],
         )
@@ -482,6 +478,51 @@ class FirewallArgvTests(unittest.TestCase):
             fw.argv_privileged_status("ufw", binaries=self.bins),
             ["/usr/bin/pkexec", "/usr/bin/ufw", "status", "verbose"],
         )
+
+    def test_no_argv_can_switch_the_firewall_off(self):
+        # The firewall is never switched off: no value but True builds an argv.
+        for backend in ("ufw", "firewalld", "none"):
+            for value in (False, None, 0, 1, "on", "off", ""):
+                with self.subTest(backend=backend, value=value):
+                    with self.assertRaises(fw.FirewallError):
+                        fw.argv_set_enabled(backend, value, binaries=self.bins)
+        # Activation is the only argv that exists, and it carries no stop verb.
+        argv = fw.argv_set_enabled("ufw", True, binaries=self.bins)
+        self.assertEqual(argv, ["/usr/bin/pkexec", "/usr/bin/ufw", "--force", "enable"])
+        self.assertFalse({"disable", "stop"} & set(argv))
+        with self.assertRaises(fw.FirewallError):
+            fw.argv_set_enabled("firewalld", True, binaries=self.bins)
+        for name in dir(fw):
+            if name.startswith("argv_"):
+                self.assertNotIn("disable", name)
+
+    def test_set_enabled_off_is_rejected_by_both_backends(self):
+        # Only one engine is installed in each case so the backend is unambiguous.
+        engines = {
+            "ufw": {**self.bins, "firewall_cmd": ""},
+            "firewalld": {**self.bins, "ufw": ""},
+        }
+        for backend, bins in engines.items():
+            for args in (["off"], ["on", "off"], ["disable"], ["stop"], []):
+                with self.subTest(backend=backend, args=args):
+                    calls = []
+
+                    def runner(argv, timeout=None):
+                        calls.append(list(argv))
+                        return fw.CommandResult(1, "")
+
+                    client = Mock()
+                    with patch.object(fw, "read_status", return_value={"ok": True}):
+                        result = fw.perform_action(
+                            "set-enabled", args, binaries=bins, runner=runner,
+                            no_new_privs=False, dbus_client=client,
+                        )
+                    self.assertFalse(result["ok"])
+                    self.assertEqual(result["messageKey"], "firewall.action_invalid")
+                    client.set_enabled.assert_not_called()
+                    for argv in calls:
+                        self.assertFalse({"disable", "stop"} & set(argv))
+                        self.assertNotEqual(argv[:1], [bins["pkexec"]])
 
     def test_missing_pkexec_raises_clear_error(self):
         no_pkexec = {**self.bins, "pkexec": ""}
@@ -950,6 +991,45 @@ class FirewallWorkflowTests(unittest.TestCase):
             self.assertEqual(rejected["messageKey"], "firewall.port_invalid")
             self.assertFalse(any(c[0] == "/usr/bin/pkexec" for c in calls[before:]))
 
+    def _ufw_set_enabled_on(self, conf_text):
+        """Run ufw set-enabled on; the readback reads ufw.conf with conf_text."""
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            ufw_conf = base / "ufw.conf"
+            ufw_default = base / "ufw"
+            ufw_conf.write_text(conf_text, encoding="utf-8")
+            ufw_default.write_text('DEFAULT_INPUT_POLICY="DROP"\n', encoding="utf-8")
+            bins = {
+                "firewall_cmd": "", "ufw": "/usr/bin/ufw", "pkexec": "/usr/bin/pkexec",
+                "systemctl": "/usr/bin/systemctl", "systemd_run": "", "foot": "/usr/bin/foot",
+            }
+            calls = []
+
+            def runner(argv, timeout=15):
+                calls.append(list(argv))
+                if argv[0] == "/usr/bin/ufw":
+                    return fw.CommandResult(1, "", "ERROR: You need to be root\n")
+                return fw.CommandResult(0, "")
+
+            result = fw.perform_action(
+                "set-enabled", ["on"], binaries=bins, runner=runner,
+                ufw_conf_path=ufw_conf, ufw_default_path=ufw_default, no_new_privs=False,
+            )
+            self.assertIn(["/usr/bin/pkexec", "/usr/bin/ufw", "--force", "enable"], calls)
+            return result
+
+    def test_ufw_set_enabled_on_succeeds_when_readback_is_active(self):
+        result = self._ufw_set_enabled_on("ENABLED=yes\n")
+        self.assertTrue(result["active"])
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["messageKey"], "firewall.enabled_saved")
+
+    def test_ufw_set_enabled_on_is_uncertain_when_state_unchanged(self):
+        result = self._ufw_set_enabled_on("ENABLED=no\n")
+        self.assertFalse(result["active"])
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["messageKey"], "firewall.change_uncertain")
+
     def test_firewalld_read_and_action_flow(self):
         bins = {
             "firewall_cmd": "/usr/bin/firewall-cmd", "ufw": "", "pkexec": "/usr/bin/pkexec",
@@ -1112,6 +1192,32 @@ class FirewallWorkflowTests(unittest.TestCase):
             r"onClicked:\s*\{\s*if \(overlay\.firewall && overlay\.firewall\.terminalRunning\)\s*return;",
         )
 
+    def test_no_shutdown_action_remains_in_sources(self):
+        view = (ROOT / "shell/core/FirewallView.qml").read_text(encoding="utf-8")
+        service = (ROOT / "shell/core/FirewallService.qml").read_text(encoding="utf-8")
+        bridge = (ROOT / "shell/core/firewall_cli.py").read_text(encoding="utf-8")
+        python = {
+            "firewall.py": (ROOT / "lib/swayshell/firewall.py").read_text(encoding="utf-8"),
+            "firewalld_dbus.py": (ROOT / "lib/swayshell/firewalld_dbus.py").read_text(encoding="utf-8"),
+        }
+        self.assertNotRegex(view, r'kind\s*:\s*"disable"')
+        self.assertNotRegex(view, r'kind\s*===\s*"disable"')
+        self.assertNotIn("setEnabled(", view)
+        self.assertNotIn("confirm_disable", view)
+        # The state row is a read-only indicator, never a switch.
+        self.assertNotIn("firewallStatusToggle", view)
+        self.assertNotIn("switchRequested", view.split('objectName: "firewallStatusRow"')[1].split("}")[0])
+        self.assertNotIn("setEnabled", service)
+        self.assertNotIn('"off"', service)
+        self.assertIn('run(["set-enabled", "on"], true)', service)
+        self.assertNotRegex(bridge, r'"off"|"disable"|StopUnit')
+        for name, text in python.items():
+            with self.subTest(file=name):
+                self.assertNotIn("StopUnit", text)
+                self.assertNotIn("disabled_saved", text)
+                self.assertNotRegex(text, r'"disable"')
+                self.assertNotRegex(text, r'\{\s*"on"\s*,\s*"off"\s*\}')
+
     def test_firewall_i18n_keys_exist_in_spanish_and_english(self):
         es = json.loads((ROOT / "i18n/es.json").read_text(encoding="utf-8"))
         en = json.loads((ROOT / "i18n/en.json").read_text(encoding="utf-8"))
@@ -1119,8 +1225,11 @@ class FirewallWorkflowTests(unittest.TestCase):
         en_fw = {k for k in en if k.startswith("firewall.") or k == "startmenu.firewall"}
         self.assertEqual(es_fw, en_fw)
         self.assertGreaterEqual(len(es_fw), 40)
+        # The shutdown action no longer exists, so neither do its strings.
+        for key in ("firewall.confirm_disable", "firewall.disabled_saved"):
+            self.assertNotIn(key, es)
+            self.assertNotIn(key, en)
         for key in (
-            "firewall.confirm_disable",
             "firewall.confirm_policy",
             "firewall.confirm_remove",
             "firewall.confirm_save_permanent",
@@ -1193,7 +1302,7 @@ ShellRoot {
         property var calls: []
 
         function validPortInput(value) { return svc.validPortInput(value); }
-        function setEnabled(enabled) { calls.push(["setEnabled", enabled]); active = enabled; }
+        function activate() { calls.push(["activate"]); active = true; }
         function setPolicy(direction, policy) {
             calls.push(["setPolicy", direction, policy]);
             if (direction === "incoming") incoming = policy;
@@ -1258,7 +1367,8 @@ ShellRoot {
                 protocol: "tcp", action: "allow", direction: "in", from: "Anywhere", families: "IPv4/IPv6", removable: true}];
             svc.commonServices = [{id: "ssh", label: "SSH", port: "22/tcp"}];
 
-            const statusToggle = root.findBy(confirmView, item => item.objectName === "firewallStatusToggle");
+            const statusRow = root.findBy(confirmView, item => item.objectName === "firewallStatusRow");
+            const legacyToggle = root.findBy(confirmView, item => item.objectName === "firewallStatusToggle");
             const confirmCard = root.findBy(confirmView, item => item.objectName === "firewallConfirmation");
             const confirmText = root.findBy(confirmView, item => item.objectName === "firewallConfirmationText");
             const confirmButtons = root.findBy(confirmView, item => item.objectName === "firewallConfirmationButtons");
@@ -1269,22 +1379,16 @@ ShellRoot {
 
             confirmView.editorOpen = true;
             confirmView.advancedOpen = true;
-            // Disabling firewall requires confirmation.
-            statusToggle.switchRequested();
-            const disableArmed = confirmView.confirming && confirmCard.visible
-                && confirmText.text === I18n.t("firewall.confirm_disable")
-                && mockSvc.calls.length === 0;
-            cancelBtn.clicked();
-            const disableCanceled = !confirmView.confirming && mockSvc.calls.length === 0;
-            statusToggle.switchRequested();
-            confirmBtn.clicked();
-            const disableConfirmed = !confirmView.confirming && !mockSvc.active
-                && JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1]) === JSON.stringify(["setEnabled", false]);
-
-            // Enabling firewall runs directly without confirmation.
-            statusToggle.switchRequested();
-            const enableDirect = !confirmView.confirming && mockSvc.active
-                && JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1]) === JSON.stringify(["setEnabled", true]);
+            // The firewall can never be switched off: the active state is a plain
+            // read-only row (no switch) and nothing in the view can arm a shutdown.
+            const noDisableSwitch = Boolean(statusRow) && !legacyToggle && !statusRow.switchVisible
+                && !statusRow.switchInteractive;
+            statusRow.switchRequested();
+            const noDisableArmed = !confirmView.confirming && mockSvc.active && mockSvc.calls.length === 0;
+            confirmView.armConfirmation({kind: "disable"});
+            const disableKindRejected = !confirmView.canConfirmPending;
+            confirmView.pendingConfirmation = null;
+            const noDisableAction = mockSvc.setEnabled === undefined && mockSvc.calls.length === 0;
 
             // Changing default policy requires confirmation.
             const callsBeforePolicy = mockSvc.calls.length;
@@ -1334,6 +1438,10 @@ ShellRoot {
             const callsBeforeInactive = mockSvc.calls.length;
             addService.clicked();
             const inactiveBlocksWrite = mockSvc.calls.length === callsBeforeInactive;
+            activate.clicked();
+            const activateDispatches = JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1]) === '["activate"]'
+                && mockSvc.calls.length === callsBeforeInactive + 1;
+            const activateHiddenWhenActive = mockSvc.active && !activate.visible;
 
             svc.pendingRequest = ["add-port", "8080", "tcp"];
             svc.applyResponse({ok: false, messageKey: "firewall.polkit_agent_missing"});
@@ -1569,12 +1677,12 @@ ShellRoot {
                 !svc.validPortInput("80;id"),
                 view.implicitHeight > 0,
                 view.subtitleText === I18n.t("firewall.rule_added"),
-                Boolean(statusToggle && confirmCard && confirmText && confirmButtons
+                Boolean(statusRow && confirmCard && confirmText && confirmButtons
                     && cancelBtn && confirmBtn && allowInBtn && removeBtn),
-                disableArmed,
-                disableCanceled,
-                disableConfirmed,
-                enableDirect,
+                noDisableSwitch,
+                noDisableArmed,
+                disableKindRejected,
+                noDisableAction,
                 policyArmed,
                 policyCanceled,
                 policyConfirmed,
@@ -1586,6 +1694,8 @@ ShellRoot {
                 serviceAdded,
                 inactiveOffersActivation,
                 inactiveBlocksWrite,
+                activateDispatches,
+                activateHiddenWhenActive,
                 authRetryOffersOriginalRequest,
                 successfulPortClearsField
             ];

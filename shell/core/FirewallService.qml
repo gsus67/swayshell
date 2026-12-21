@@ -139,9 +139,10 @@ Scope {
         run(["status-auth"], true);
     }
 
-    function setEnabled(enabled: bool): void {
+    // Only activation exists: the firewall is never switched off.
+    function activate(): void {
         if (canSetEnabled)
-            run(["set-enabled", enabled ? "on" : "off"], true);
+            run(["set-enabled", "on"], true);
     }
 
     function setZone(newZone: string): void {

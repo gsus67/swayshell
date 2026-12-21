@@ -63,18 +63,23 @@ interrumpir una conexión remota. Tras confirmar se valida el nombre y se llama
 La zona predeterminada es persistente según la API de firewalld; no usa el
 selector de duración de las reglas.
 
-Encender y apagar llama exclusivamente a `StartUnit` o `StopUnit` en
+Solo existe el encendido: llama exclusivamente a `StartUnit` en
 `org.freedesktop.systemd1.Manager`, objeto `/org/freedesktop/systemd1`, destino
 `org.freedesktop.systemd1`, con los argumentos fijos `firewalld.service` y
-`replace`. Se permite autorización interactiva mediante Polkit. Estos métodos
-cambian el estado actual del servicio, sin cambiar su habilitación al arrancar.
-Se conserva la confirmación antes de apagar. UFW conserva su ruta y comportamiento.
+`replace`. Se permite autorización interactiva mediante Polkit. Este método
+cambia el estado actual del servicio, sin cambiar su habilitación al arrancar.
+SwayShell no ofrece apagar ni detener el cortafuegos, ni en firewalld ni en UFW:
+`StopUnit` no figura entre los métodos permitidos, `ufw disable` no se construye,
+la acción `set-enabled` solo admite `on` y no hay interruptor de apagado. Con el
+cortafuegos activo la tarjeta de estado es de solo lectura; el botón «Activar
+cortafuegos» solo aparece cuando está detenido. UFW usa
+`pkexec /usr/sbin/ufw --force enable` para encender.
 Las capacidades `canSetZone` y `canSetEnabled` de firewalld no dependen de pkexec;
 la escritura permanente de reglas mantiene su capacidad independiente.
 
 Después de cada intento de cambio de zona o encendido se relee el estado básico
-sin privilegios, sin cargar reglas ni exigirlas para verificar el cambio. Para encendido
-y apagado se conserva la consulta mediante la CLI de estado. Una respuesta de
+sin privilegios, sin cargar reglas ni exigirlas para verificar el cambio. Para el
+encendido se conserva la consulta mediante la CLI de estado. Una respuesta de
 systemd solo confirma
 que se ha encolado un trabajo: si el estado leído aún no coincide, se muestra
 un resultado incierto y el usuario puede actualizar para ver su finalización.

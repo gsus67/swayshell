@@ -50,8 +50,6 @@ Item {
         if (pendingConfirmation.kind === "save-permanent")
             return Boolean(firewall && firewall.backend === "firewalld" && firewall.active
                 && firewall.canSavePermanent !== false);
-        if (pendingConfirmation.kind === "disable")
-            return Boolean(firewall && firewall.active && firewall.canSetEnabled !== false);
         if (pendingConfirmation.kind === "policy")
             return Boolean(firewall && firewall.backend === "ufw");
         if (pendingConfirmation.kind === "zone")
@@ -73,8 +71,6 @@ Item {
             return I18n.t("firewall.confirm_remove", {rule: pendingConfirmation.label});
         if (["port", "service", "toggle"].includes(pendingConfirmation.kind))
             return I18n.t("firewall.confirm_open", {rule: pendingConfirmation.label});
-        if (pendingConfirmation.kind === "disable")
-            return I18n.t("firewall.confirm_disable");
         if (pendingConfirmation.kind === "policy") {
             const directionLabel = pendingConfirmation.direction === "outgoing"
                 ? I18n.t("firewall.policy_outgoing") : I18n.t("firewall.policy_incoming");
@@ -199,8 +195,6 @@ Item {
         pendingConfirmation = null;
         if (action.kind === "save-permanent")
             firewall.savePermanent();
-        else if (action.kind === "disable")
-            firewall.setEnabled(false);
         else if (action.kind === "policy")
             firewall.setPolicy(action.direction, action.policy);
         else if (action.kind === "remove")
@@ -416,23 +410,14 @@ Item {
                         color: view.firewall && view.firewall.active ? Theme.accent : Theme.critical
                     }
                     ListRow {
-                        id: statusToggle
-                        objectName: "firewallStatusToggle"
+                        id: statusRow
+                        objectName: "firewallStatusRow"
                         width: parent.width - statusShield.implicitWidth - parent.spacing
                         anchors.verticalCenter: parent.verticalCenter
                         icon: ""
                         label: view.firewall && view.firewall.active ? I18n.t("firewall.state_active") : I18n.t("firewall.state_inactive")
                         labelColor: view.firewall && view.firewall.active ? Theme.accent : Theme.critical
                         detail: view.firewall && view.firewall.active ? I18n.t("firewall.badge_active") : I18n.t("firewall.badge_inactive")
-                        switchVisible: true
-                        switchChecked: Boolean(view.firewall && view.firewall.active)
-                        switchInteractive: view.readyToMutate && view.firewall.canSetEnabled !== false
-                        onSwitchRequested: if (statusToggle.switchInteractive) {
-                            if (view.firewall.active)
-                                view.armConfirmation({kind: "disable"});
-                            else
-                                view.firewall.setEnabled(true);
-                        }
                     }
                 }
 
@@ -883,7 +868,7 @@ Item {
                             label: I18n.t("firewall.activate")
                             interactive: view.readyToMutate && view.firewall.canSetEnabled !== false
                             highlighted: interactive
-                            onClicked: if (interactive && view.firewall.canSetEnabled !== false) view.firewall.setEnabled(true)
+                            onClicked: if (interactive && view.firewall.canSetEnabled !== false) view.firewall.activate()
                         }
 
                         Column {
