@@ -47,6 +47,16 @@ ShellRoot {
         path: "/org/freedesktop/systemd1", interface: "org.freedesktop.systemd1.Manager",
         method: "StartUnit", signature: "(ss)", parameters: "('firewalld.service', 'replace')",
         interactive: true, fallbackCommand: "/usr/bin/gdbus call --system", copyable: false})
+    // A realistic firewalld write step, as firewalld_dbus.preview_call("addPort", "public", "8080", "tcp", 0)
+    // describes it (shlex.join quotes the repr of each argument for the gdbus fallback).
+    readonly property var permanentDbusStep: ({type: "dbus", bus: "system", destination: "org.fedoraproject.FirewallD1",
+        path: "/org/fedoraproject/FirewallD1", interface: "org.fedoraproject.FirewallD1.zone",
+        method: "addPort", signature: "(sssi)", parameters: "('public', '8080', 'tcp', 0)",
+        arguments: ["'public'", "'8080'", "'tcp'", "0"], interactive: true, fallbackAvailable: true,
+        fallbackCommand: "/usr/bin/gdbus call --interactive --system --dest org.fedoraproject.FirewallD1" +
+            " --object-path /org/fedoraproject/FirewallD1 --method org.fedoraproject.FirewallD1.zone.addPort" +
+            " --timeout 60 ''\\"'\\"'public'\\"'\\"'' ''\\"'\\"'8080'\\"'\\"'' ''\\"'\\"'tcp'\\"'\\"'' 0",
+        copyable: false})
     readonly property var maskedArgv: ({type: "argv", command: "pkexec /usr/bin/ufw allow 8080/tcp",
         details: "systemd-run --setenv=DISPLAY=… -- pkexec /usr/bin/ufw allow 8080/tcp",
         detailsMasked: true, copyable: true})
@@ -82,7 +92,7 @@ ShellRoot {
                 id: mixedCard
                 width: parent.width
                 summary: "Permanent?"
-                steps: [root.dbusStep, root.permanentArgv]
+                steps: [root.permanentDbusStep, root.permanentArgv]
                 canConfirm: true
             }
             CommandConfirmationCard {
@@ -213,7 +223,10 @@ ShellRoot {
 
         // D-Bus call then command: Copy carries every step, in execution order (the D-Bus
         // call as its gdbus command, then the pkexec command), and needs no partial note.
-        const mixedOk = mixedCard.copyText === root.dbusStep.fallbackCommand + "\n" + root.permanentArgv.command
+        const mixedOk = mixedCard.copyText === root.permanentDbusStep.fallbackCommand + "\n" + root.permanentArgv.command
+            && mixedCard.copyText.indexOf("/usr/bin/gdbus call --interactive --system") === 0
+            && mixedCard.copyText.indexOf("zone.addPort") > 0
+            && mixedCard.copyText.split("\n")[1] === root.permanentArgv.command
             && mixedCard.copyText.split("\n").length === 2
             && visibleNamed(mixedCard, "commandPreviewText").length === 1
             && visibleNamed(mixedCard, "dbusPreview").length === 1
