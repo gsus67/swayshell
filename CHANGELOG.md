@@ -9,6 +9,14 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Tokens de estado fijos en `Theme.qml` (#182).** `Theme.statusGood`, `Theme.statusWarn` y
+  `Theme.statusBad` (verde, amarillo y rojo clásicos) son literales con un valor para modo
+  oscuro y otro para claro: no leen `themes/*.json` ni la paleta del usuario, así que ningún
+  tema puede cambiarles el tono. Alcanzan una relación de contraste de al menos 4.5 frente a
+  la superficie de todos los temas incluidos. Son la única excepción a «sin colores fijos» y
+  preparan los indicadores de estado de la futura interfaz de Seguridad. Pruebas en
+  `tests/unit/test_theme.py`.
+
 ## v0.1.121
 
 - **Sin sondeos al arrancar: la comprobación de ejecutables y `CanHibernate` esperan a su

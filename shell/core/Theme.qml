@@ -165,6 +165,10 @@ Singleton {
     readonly property color accentText: contrastingInk(accent)
     readonly property color warning: tone("warning", text)
     readonly property color critical: tone("critical", text)
+    // Only fixed colors allowed (the exception to "no fixed colors"): status traffic light, never themed, only `light` picks the value.
+    readonly property color statusGood: light ? "#166534" : "#4ade80"
+    readonly property color statusWarn: light ? "#854d0e" : "#facc15"
+    readonly property color statusBad: light ? "#b91c1c" : "#f87171"
     readonly property int radius: livePalette.radius ?? palette.radius ?? selectedTheme.radius ?? 0
     readonly property var shape: Resolved.resolveShape(livePalette, palette, selectedTheme, radius)
     readonly property string switchShape: shape.switchShape

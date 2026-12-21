@@ -1898,3 +1898,112 @@ ShellRoot {
             })
             self.assertEqual(data["light"], {"base": "#f3f3f3", "accent": "#0067c0"})
             self.assertEqual(data["overridden"], {"base": "#202020", "accent": "#123456"})
+
+    STATUS_TOKENS = ("statusGood", "statusWarn", "statusBad")
+    STATUS_LINE = r'^\s*readonly property color {name}: light \? "(#[0-9a-f]{{6}})" : "(#[0-9a-f]{{6}})"\s*$'
+
+    @classmethod
+    def status_tokens(cls):
+        """Return {token: (dark, light)} read from the literals in Theme.qml."""
+        source = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
+        found = {}
+        for name in cls.STATUS_TOKENS:
+            match = re.search(cls.STATUS_LINE.format(name=name), source, re.MULTILINE)
+            if match:
+                found[name] = (match.group(2), match.group(1))
+        return found
+
+    @staticmethod
+    def relative_luminance(color):
+        # Same formula as Theme.luminance in shell/core/Theme.qml.
+        channels = [int(color[index:index + 2], 16) / 255 for index in (1, 3, 5)]
+        r, g, b = (value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4 for value in channels)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    @classmethod
+    def contrast_ratio(cls, first, second):
+        # Same formula as Theme.contrast in shell/core/Theme.qml.
+        a = cls.relative_luminance(first) + 0.05
+        b = cls.relative_luminance(second) + 0.05
+        return max(a, b) / min(a, b)
+
+    @staticmethod
+    def solid_rgb(color):
+        # "#aarrggbb" keeps only its RGB part: the surface under translucent black is the panel itself.
+        return "#" + color[-6:].lower()
+
+    @classmethod
+    def theme_surfaces(cls, theme):
+        """Return the base and surface colors a theme paints in dark and in light mode."""
+        light = theme.get("light") or {}
+        dark_tones = {key: theme[key] for key in ("base", "surface") if key in theme}
+        light_tones = {key: light.get(key, theme.get(key)) for key in ("base", "surface")}
+        return ({key: cls.solid_rgb(value) for key, value in dark_tones.items()},
+                {key: cls.solid_rgb(value) for key, value in light_tones.items() if value})
+
+    @staticmethod
+    def hex_colors_in(text):
+        return re.findall(r"#[0-9a-fA-F]{3,8}\b", text)
+
+    def test_status_tokens_are_literal_constants_in_theme_qml(self):
+        source = (ROOT / "shell/core/Theme.qml").read_text(encoding="utf-8")
+        found = self.status_tokens()
+        self.assertEqual(set(found), set(self.STATUS_TOKENS), "Theme.qml must declare the three status tokens as literals")
+        for name in self.STATUS_TOKENS:
+            line = next(line for line in source.splitlines() if re.search(rf"\bproperty color {name}\b", line))
+            for word in ("palette", "livePalette", "selectedTheme", "bundled", "themes", "tone(", "accent"):
+                self.assertNotIn(word, line, f"{name} must not read the theme")
+        # Nothing else in the shell reassigns or derives them from a palette key.
+        for path in sorted((ROOT / "shell/core").glob("*.js")):
+            self.assertNotRegex(path.read_text(encoding="utf-8"), r"status(Good|Warn|Bad)", path.name)
+
+    def test_status_tokens_do_not_depend_on_any_theme(self):
+        found = self.status_tokens()
+        self.assertEqual(set(found), set(self.STATUS_TOKENS))
+        themes = sorted((ROOT / "themes").glob("*.json"))
+        self.assertTrue(themes)
+        for path in themes:
+            with self.subTest(theme=path.stem):
+                data = load_json(path)
+                for name in self.STATUS_TOKENS:
+                    self.assertNotIn(name, json.dumps(data))
+                # The same constant pair is what every theme gets: it is not read from the theme.
+                self.assertEqual(self.status_tokens(), found)
+        for name, (dark, light) in found.items():
+            self.assertNotEqual(dark, light, f"{name} needs distinct dark and light values")
+
+    def test_status_tokens_reach_contrast_4_5_on_every_theme_surface(self):
+        found = self.status_tokens()
+        self.assertEqual(set(found), set(self.STATUS_TOKENS))
+        checked = 0
+        for path in sorted((ROOT / "themes").glob("*.json")):
+            theme = load_json(path)
+            dark, light = self.theme_surfaces(theme)
+            # A theme whose own mode is light (panelMode) never paints its top-level tones in dark mode.
+            modes = {"light": light}
+            if theme.get("panelMode") != "light":
+                modes["dark"] = dark
+            for mode, surfaces in modes.items():
+                self.assertTrue(surfaces, f"{path.stem} {mode}")
+                for surface_name, surface in surfaces.items():
+                    for name, (dark_value, light_value) in found.items():
+                        token = light_value if mode == "light" else dark_value
+                        with self.subTest(theme=path.stem, mode=mode, surface=surface_name, token=name):
+                            ratio = self.contrast_ratio(token, surface)
+                            self.assertGreaterEqual(ratio, 4.5, f"{token} on {surface}: {ratio:.2f}")
+                            checked += 1
+        self.assertGreaterEqual(checked, 3 * 2 * 4)
+
+    def test_no_other_fixed_colors_in_security_qml(self):
+        # The helper itself must work: it finds hex colors and ignores the allowed Theme.qml tokens elsewhere.
+        self.assertEqual(self.hex_colors_in('color: "#4ade80"; x: #abc'), ["#4ade80", "#abc"])
+        self.assertEqual(self.hex_colors_in("no colors, issue #12 here"), [])
+        paths = set()
+        for pattern in ("shell/modules/security*/**/*.qml", "shell/modules/firewall*/**/*.qml",
+                        "shell/modules/selinux*/**/*.qml", "shell/ui/Security*.qml", "shell/ui/Firewall*.qml",
+                        "shell/ui/Selinux*.qml"):
+            paths.update(ROOT.glob(pattern))
+        for path in sorted(paths):
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                self.assertEqual(self.hex_colors_in(path.read_text(encoding="utf-8")), [],
+                                 "Security QML uses only Theme tokens, never literal colors")
