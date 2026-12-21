@@ -34,7 +34,7 @@ ShellRoot {
                                       bluetooth: bluetoothLoader.item, nightlight: nightlightLoader.item,
                                       vpn: vpnLoader.item,
                                       power: powerLoader.item, appearance: appearanceWriter, settingsWriter: settingsWriter,
-                                      firewall: firewallWindow, lock: sessionLockScreen, packages: packageWindow,
+                                      firewall: securityWindow, lock: sessionLockScreen, packages: packageWindow,
                                       exeSaves: exeSavesWindow,
                                       openModule: (moduleId, output) => root.openModule(moduleId, output),
                                       openTaskManager: () => root.openTaskManager(),
@@ -318,9 +318,11 @@ ShellRoot {
             if (screens.length === 0)
                 return;
             const screen = screens.find(item => item.name === workspaceService.focusedOutput) || screens[0];
-            if (moduleId === "firewall") {
+            // "firewall" keeps its old meaning; "security" opens the same window on the section
+            // visited last in this session (SELinux the first time).
+            if (moduleId === "firewall" || moduleId === "selinux" || moduleId === "security") {
                 panelHost.close();
-                firewallWindow.openOn(screen);
+                securityWindow.openModule(screen, moduleId);
                 return;
             }
             if (moduleId === "thispc") {
@@ -425,13 +427,13 @@ ShellRoot {
 
     PackageWindow {
         id: packageWindow
-        firewall: firewallWindow
+        firewall: securityWindow
     }
 
     ExeSavesWindow { id: exeSavesWindow }
 
-    FirewallWindow {
-        id: firewallWindow
+    SecurityWindow {
+        id: securityWindow
     }
 
     PolkitAgentController {
@@ -446,7 +448,7 @@ ShellRoot {
         wallpapers: powerLoader.item?.wallpapers ?? null
         onLockRequested: {
             panelHost.close();
-            firewallWindow.close();
+            securityWindow.close();
             polkitAgent.dismiss();
             for (const window of dockWindows.instances) window.closeMenu();
         }

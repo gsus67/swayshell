@@ -2282,9 +2282,9 @@ ShellRoot {
                        if pattern.search(str(path.relative_to(ROOT / "shell"))) or path.name in components)
         names = {path.name for path in paths}
         self.assertNotIn("PolkitPromptWindow.qml", names)
-        self.assertTrue({"FirewallView.qml", "FirewallWindow.qml", "FirewallService.qml", "SecurityPage.qml",
-                         "SecurityCard.qml"} | components <= names,
-                        "the glob must reach shell/core/Firewall*.qml, shell/ui/SecurityPage.qml and the cards")
+        self.assertTrue({"FirewallView.qml", "SecurityWindow.qml", "SecurityWindowBody.qml", "FirewallService.qml", "SecurityPage.qml",
+                         "SecurityCard.qml", "SelinuxService.qml", "SelinuxSummaryView.qml"} | components <= names,
+                        "the glob must reach shell/core/Firewall*.qml, Selinux*.qml, SecurityWindow.qml, shell/ui/SecurityPage.qml and the cards")
         for path in paths:
             relative = str(path.relative_to(ROOT))
             with self.subTest(path=relative):

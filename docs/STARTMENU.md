@@ -346,8 +346,9 @@ fina de separación, claves alineadas y una barra con los colores del terminal
 al final. Funciona igual en tema claro y oscuro. **Sistema → Atajos** permite editar o restaurar los atajos
 de Sway y **Sistema → Predeterminadas** elige el navegador,
 el gestor de archivos, el terminal, el editor, el visor de imágenes y el
-reproductor de vídeo. **Sistema → Seguridad** agrupa Firewall, Discos e Inicio
-automático. Discos es una única entrada que también responde a la búsqueda de
+reproductor de vídeo. **Sistema → Seguridad** agrupa SELinux, Firewall, Discos e Inicio
+automático (SELinux y Firewall abren la misma ventana de Seguridad, cada uno en su
+página; SELinux es de solo lectura). Discos es una única entrada que también responde a la búsqueda de
 «montaje automático». Dentro hay una fila por disco (identificado por su UUID)
 que abre sus cuatro acciones: **Abrir**, **Desmontar**, **Montar al iniciar**
 (o quitarlo) y **Mostrar en el gestor de archivos**. Las que no se pueden usar
