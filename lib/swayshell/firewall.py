@@ -1557,6 +1557,12 @@ def perform_action(
         state["detail"] = sanitize_text(result.stderr or result.stdout, 140)
         return state
 
+    if action == "set-enabled" and not state.get("active"):
+        # The helper returned 0 but the readback still shows it inactive.
+        state["ok"] = False
+        state["messageKey"] = "firewall.change_uncertain"
+        return state
+
     state["ok"] = True
     state["messageKey"] = success_key
     return state

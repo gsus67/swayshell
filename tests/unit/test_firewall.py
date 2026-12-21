@@ -991,6 +991,45 @@ class FirewallWorkflowTests(unittest.TestCase):
             self.assertEqual(rejected["messageKey"], "firewall.port_invalid")
             self.assertFalse(any(c[0] == "/usr/bin/pkexec" for c in calls[before:]))
 
+    def _ufw_set_enabled_on(self, conf_text):
+        """Run ufw set-enabled on; the readback reads ufw.conf with conf_text."""
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            ufw_conf = base / "ufw.conf"
+            ufw_default = base / "ufw"
+            ufw_conf.write_text(conf_text, encoding="utf-8")
+            ufw_default.write_text('DEFAULT_INPUT_POLICY="DROP"\n', encoding="utf-8")
+            bins = {
+                "firewall_cmd": "", "ufw": "/usr/bin/ufw", "pkexec": "/usr/bin/pkexec",
+                "systemctl": "/usr/bin/systemctl", "systemd_run": "", "foot": "/usr/bin/foot",
+            }
+            calls = []
+
+            def runner(argv, timeout=15):
+                calls.append(list(argv))
+                if argv[0] == "/usr/bin/ufw":
+                    return fw.CommandResult(1, "", "ERROR: You need to be root\n")
+                return fw.CommandResult(0, "")
+
+            result = fw.perform_action(
+                "set-enabled", ["on"], binaries=bins, runner=runner,
+                ufw_conf_path=ufw_conf, ufw_default_path=ufw_default, no_new_privs=False,
+            )
+            self.assertIn(["/usr/bin/pkexec", "/usr/bin/ufw", "--force", "enable"], calls)
+            return result
+
+    def test_ufw_set_enabled_on_succeeds_when_readback_is_active(self):
+        result = self._ufw_set_enabled_on("ENABLED=yes\n")
+        self.assertTrue(result["active"])
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["messageKey"], "firewall.enabled_saved")
+
+    def test_ufw_set_enabled_on_is_uncertain_when_state_unchanged(self):
+        result = self._ufw_set_enabled_on("ENABLED=no\n")
+        self.assertFalse(result["active"])
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["messageKey"], "firewall.change_uncertain")
+
     def test_firewalld_read_and_action_flow(self):
         bins = {
             "firewall_cmd": "/usr/bin/firewall-cmd", "ufw": "", "pkexec": "/usr/bin/pkexec",
@@ -1399,6 +1438,10 @@ ShellRoot {
             const callsBeforeInactive = mockSvc.calls.length;
             addService.clicked();
             const inactiveBlocksWrite = mockSvc.calls.length === callsBeforeInactive;
+            activate.clicked();
+            const activateDispatches = JSON.stringify(mockSvc.calls[mockSvc.calls.length - 1]) === '["activate"]'
+                && mockSvc.calls.length === callsBeforeInactive + 1;
+            const activateHiddenWhenActive = mockSvc.active && !activate.visible;
 
             svc.pendingRequest = ["add-port", "8080", "tcp"];
             svc.applyResponse({ok: false, messageKey: "firewall.polkit_agent_missing"});
@@ -1651,6 +1694,8 @@ ShellRoot {
                 serviceAdded,
                 inactiveOffersActivation,
                 inactiveBlocksWrite,
+                activateDispatches,
+                activateHiddenWhenActive,
                 authRetryOffersOriginalRequest,
                 successfulPortClearsField
             ];

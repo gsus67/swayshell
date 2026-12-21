@@ -18,7 +18,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   retiran el interruptor de apagado y la confirmación «disable»: con el
   cortafuegos activo el estado es de solo lectura y el botón «Activar
   cortafuegos» solo aparece cuando está detenido. Se eliminan las cadenas
-  `firewall.confirm_disable` y `firewall.disabled_saved` (es/en).
+  `firewall.confirm_disable` y `firewall.disabled_saved` (es/en). En UFW,
+  `set-enabled on` relee el estado tras activar y, si sigue inactivo, devuelve
+  `firewall.change_uncertain` en vez de `firewall.enabled_saved`, igual que
+  firewalld; la prueba QML cubre que «Activar cortafuegos» despacha `activate()`
+  y que desaparece con el cortafuegos activo.
 - **Tokens de estado fijos en `Theme.qml` (#182).** `Theme.statusGood`, `Theme.statusWarn` y
   `Theme.statusBad` (verde, amarillo y rojo clásicos) tienen cada uno dos valores literales,
   uno para superficies oscuras y otro para claras, que no se leen de `themes/*.json` ni de la
