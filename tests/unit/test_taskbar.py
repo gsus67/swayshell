@@ -3,9 +3,11 @@ import os
 import runpy
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -16,6 +18,126 @@ from swayshell.manifest import discover
 from swayshell.resolve import resolve
 
 QS = shutil.which("quickshell") or shutil.which("qs")
+
+
+def group_running(pgid):
+    """Whether a process of the group can still run; a zombie cannot write and may never be reaped."""
+    for stat in Path("/proc").glob("[0-9]*/task/[0-9]*/stat"):
+        try:
+            # After the command name: state, parent, process group.
+            fields = stat.read_bytes().rpartition(b")")[2].split()
+        except OSError:
+            continue
+        if int(fields[2]) == pgid and fields[0] not in (b"Z", b"X"):
+            return True
+    return False
+
+
+def end_group(pgid, timeout=5):
+    """Kill the process group and wait until nothing in it is running.
+
+    The group leader must still be unreaped: that keeps its id from being reused by another group.
+    """
+    os.killpg(pgid, signal.SIGKILL)
+    deadline = time.monotonic() + timeout
+    while group_running(pgid):
+        if time.monotonic() > deadline:
+            raise AssertionError(f"Process group {pgid} survived SIGKILL")
+        time.sleep(0.01)
+
+
+def run_in_group(args, timeout, **options):
+    """Capture a command's text in its own session; nothing left in its process group outlives the call."""
+    # Files, not pipes: communicate() would reap the leader before the group is ended.
+    # A killed process may stop halfway through a character: decoding must not hide the timeout.
+    text = {"encoding": "utf-8", "errors": "backslashreplace"}
+    with tempfile.TemporaryFile("w+", **text) as stdout, tempfile.TemporaryFile("w+", **text) as stderr:
+        with subprocess.Popen(args, start_new_session=True, stdout=stdout,  # noqa: S603 - fixed local argv
+                              stderr=stderr, **options) as process:
+            try:
+                deadline = time.monotonic() + timeout
+                # WNOWAIT leaves the leader unreaped; Popen reaps it on leaving, after end_group.
+                while not (exited := os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)):
+                    if time.monotonic() > deadline:
+                        break
+                    time.sleep(0.01)
+            finally:
+                end_group(process.pid)
+        stdout.seek(0)
+        stderr.seek(0)
+        output, errors = stdout.read(), stderr.read()
+    if not exited:
+        raise subprocess.TimeoutExpired(args, timeout, output, errors)
+    return subprocess.CompletedProcess(args, process.returncode, output, errors)
+
+
+# Keeps creating files in the given directory, for longer than any leader below stays;
+# bounded so a failing test cannot leave it forever.
+LATE_WRITER = """
+import pathlib, sys, time
+directory, deadline, count = pathlib.Path(sys.argv[1]), time.monotonic() + 30, 0
+while time.monotonic() < deadline:
+    (directory / f"late-{count % 100}").write_text("x")
+    if not count:
+        print("ready", flush=True)
+    count += 1
+    time.sleep(0.001)
+"""
+
+# Starts the writer, reports its pid once it is writing and leaves it running.
+LEAVES_WRITER = """
+import subprocess, sys, time
+writer = subprocess.Popen([sys.executable, "-c", sys.argv[1], sys.argv[2]],
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+writer.stdout.readline()
+print(writer.pid, flush=True)
+time.sleep(float(sys.argv[3]))
+"""
+
+
+class ProbeProcessTests(unittest.TestCase):
+    def assert_stopped(self, pid, directory):
+        try:
+            arguments = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        except (FileNotFoundError, ProcessLookupError):
+            return
+        # Only the writer still running has the directory there: a zombie or a reused pid does not.
+        # No signal is sent by number; a writer left over stops by itself.
+        self.assertNotIn(os.fsencode(directory), arguments, f"Grandchild {pid} is still writing")
+
+    def command(self, directory, linger):
+        return [sys.executable, "-c", LEAVES_WRITER, LATE_WRITER, directory, str(linger)]
+
+    def test_no_grandchild_keeps_writing_after_the_child_exits(self):
+        # A writer left over must not turn the failure into a cleanup error.
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+            result = run_in_group(self.command(directory, 0), timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assert_stopped(int(result.stdout), directory)
+
+    def test_timeout_keeps_the_output_and_stops_the_grandchild(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+            with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                run_in_group(self.command(directory, 10), timeout=5)
+            self.assert_stopped(int(raised.exception.stdout), directory)
+
+    def test_timeout_keeps_output_cut_in_the_middle_of_a_character(self):
+        # \xc3 is the first of the two bytes of a UTF-8 character.
+        source = ("import sys, time\n"
+                  "for stream in (sys.stdout.buffer, sys.stderr.buffer):\n"
+                  "    stream.write(b'ok \\xc3')\n"
+                  "    stream.flush()\n"
+                  "time.sleep(30)\n")
+        with self.assertRaises(subprocess.TimeoutExpired) as raised:
+            run_in_group([sys.executable, "-c", source], timeout=5)
+        self.assertEqual((raised.exception.stdout, raised.exception.stderr), ("ok \\xc3", "ok \\xc3"))
+
+    def test_an_unreaped_member_does_not_block_the_group_wait(self):
+        # CI containers may run an init that never reaps orphans.
+        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],  # noqa: S603 - fixed argv
+                              start_new_session=True) as process:
+            end_group(process.pid)
+            self.assertFalse(group_running(process.pid))
 
 
 class TaskbarTests(unittest.TestCase):
@@ -314,9 +436,9 @@ class TaskbarTests(unittest.TestCase):
             for name in ("WAYLAND_DISPLAY", "SWAYSOCK", "I3SOCK"):
                 env.pop(name, None)
             try:
-                result = subprocess.run(  # noqa: S603 - resolved quickshell, local probe written here
-                    [QS, "-p", str(shell / "shell.qml"), "--no-color"],
-                    env=env, text=True, capture_output=True, timeout=15)
+                # Children of the shell may still be writing here when it exits.
+                result = run_in_group([QS, "-p", str(shell / "shell.qml"), "--no-color"],
+                                      timeout=15, env=env)
             except subprocess.TimeoutExpired as error:
                 self.fail(f"Probe timed out: {error.stdout!r} {error.stderr!r}")
         output = result.stdout + result.stderr
