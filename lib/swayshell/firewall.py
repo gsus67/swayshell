@@ -289,14 +289,13 @@ def _require_binary(binaries, key, error_key="firewall.backend_unsupported"):
 
 
 def argv_set_enabled(backend, enabled, *, binaries):
-    if not isinstance(enabled, bool):
+    # Only activation exists: the firewall is never switched off.
+    if enabled is not True:
         raise FirewallError("firewall.action_invalid")
     pkexec = _require_binary(binaries, "pkexec", "firewall.pkexec_missing")
     if backend == "ufw":
         ufw = _require_binary(binaries, "ufw")
-        if enabled:
-            return [pkexec, ufw, "--force", "enable"]
-        return [pkexec, ufw, "disable"]
+        return [pkexec, ufw, "--force", "enable"]
     raise FirewallError("firewall.backend_unsupported")
 
 
@@ -1435,8 +1434,8 @@ def perform_action(
         try:
             if action == "set-zone" and len(args) == 1:
                 client.set_default_zone(validate_zone(args[0]))
-            elif action == "set-enabled" and len(args) == 1 and args[0] in {"on", "off"}:
-                client.set_enabled(args[0] == "on")
+            elif action == "set-enabled" and len(args) == 1 and args[0] == "on":
+                client.set_enabled(True)
             else:
                 raise FirewallError("firewall.action_invalid")
         except FirewallError as error:
@@ -1460,12 +1459,12 @@ def perform_action(
             state.update(ok=False, messageKey=error_key, detail=detail)
         elif (not state["ok"]
               or (action == "set-zone" and state["zone"] != args[0])
-              or (action == "set-enabled" and state["active"] != (args[0] == "on"))):
+              or (action == "set-enabled" and not state["active"])):
             # systemd returns a queued job; acceptance alone is not success.
             state.update(ok=False, messageKey="firewall.change_uncertain")
         else:
             state["messageKey"] = ("firewall.zone_saved" if action == "set-zone" else
-                                   "firewall.enabled_saved" if args[0] == "on" else "firewall.disabled_saved")
+                                   "firewall.enabled_saved")
         return state
 
     if backend == "firewalld" and action in {"add-port", "remove-port", "add-service", "remove-service"}:
@@ -1498,9 +1497,9 @@ def perform_action(
                                          write_permanent if permanent else None)
 
     try:
-        if action == "set-enabled" and len(args) == 1 and args[0] in {"on", "off"}:
-            cmd = argv_set_enabled(backend, args[0] == "on", binaries=bins)
-            success_key = "firewall.enabled_saved" if args[0] == "on" else "firewall.disabled_saved"
+        if action == "set-enabled" and len(args) == 1 and args[0] == "on":
+            cmd = argv_set_enabled(backend, True, binaries=bins)
+            success_key = "firewall.enabled_saved"
         elif action == "set-policy" and len(args) == 2 and backend == "ufw":
             cmd = argv_set_policy(args[0], args[1], binaries=bins)
             success_key = "firewall.policy_saved"
@@ -1556,6 +1555,12 @@ def perform_action(
         state["ok"] = False
         state["messageKey"] = _classify_privileged_failure(result)
         state["detail"] = sanitize_text(result.stderr or result.stdout, 140)
+        return state
+
+    if action == "set-enabled" and not state.get("active"):
+        # The helper returned 0 but the readback still shows it inactive.
+        state["ok"] = False
+        state["messageKey"] = "firewall.change_uncertain"
         return state
 
     state["ok"] = True

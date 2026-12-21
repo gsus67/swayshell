@@ -93,7 +93,7 @@ class OwnershipTests(unittest.TestCase):
     def test_stopped_service_blocks_every_firewalld_method(self):
         for transport in ("gio", "gdbus"):
             for method, (_, signature) in dbus.METHODS.items():
-                if method in {"NameHasOwner", "StartUnit", "StopUnit"}:
+                if method in {"NameHasOwner", "StartUnit"}:
                     continue
                 with self.subTest(transport=transport, method=method):
                     client, calls = self.client(transport, False)
@@ -317,7 +317,7 @@ class ControlTransportTests(unittest.TestCase):
             self.assertEqual(argv[argv.index("--method") + 1], dbus.BUS_NAME + ".setDefaultZone")
             self.assertEqual(argv[-1], "'home'")
             runner.return_value = fw.CommandResult(0, "(objectpath '/org/freedesktop/systemd1/job/1',)")
-            for enabled, method in ((True, "StartUnit"), (False, "StopUnit")):
+            for enabled, method in ((True, "StartUnit"),):
                 client.set_enabled(enabled)
                 argv = runner.call_args.args[0]
                 self.assertEqual(argv[argv.index("--dest") + 1], dbus.SYSTEMD_NAME)
@@ -338,10 +338,10 @@ class ControlTransportTests(unittest.TestCase):
         glib.Variant.assert_called_with("(s)", ("home",))
         self.assertEqual(connection.call_sync.call_args.args[:4],
                          (dbus.BUS_NAME, dbus.OBJECT_PATH, dbus.BUS_NAME, "setDefaultZone"))
-        client.set_enabled(False)
+        client.set_enabled(True)
         glib.Variant.assert_called_with("(ss)", ("firewalld.service", "replace"))
         self.assertEqual(connection.call_sync.call_args.args[:4],
-                         (dbus.SYSTEMD_NAME, dbus.SYSTEMD_PATH, dbus.SYSTEMD_INTERFACE, "StopUnit"))
+                         (dbus.SYSTEMD_NAME, dbus.SYSTEMD_PATH, dbus.SYSTEMD_INTERFACE, "StartUnit"))
         self.assertEqual(connection.call_sync.call_args.args[6], 3)
 
     def test_invalid_arguments_never_reach_bus(self):
@@ -350,20 +350,43 @@ class ControlTransportTests(unittest.TestCase):
         for zone in ("bad zone", "--evil", "../home", "home;id", "", None):
             with self.subTest(zone=zone), self.assertRaises(fw.FirewallError):
                 client.set_default_zone(zone)
-        for enabled in ("on", 1, None):
-            with self.assertRaises(fw.FirewallError):
+        for enabled in ("on", 1, None, False, 0):
+            with self.subTest(enabled=enabled), self.assertRaises(fw.FirewallError):
                 client.set_enabled(enabled)
-        with self.assertRaises(dbus.FirewalldDBusError):
-            client._call("StopUnit", "sshd.service", "replace")
+        for unit in ("sshd.service", "firewalld.service"):
+            with self.subTest(unit=unit), self.assertRaises(dbus.FirewalldDBusError):
+                client._call("StopUnit", unit, "replace")
         runner.assert_not_called()
+
+    def test_stop_unit_does_not_exist_in_any_method_table(self):
+        # The firewall is never switched off: no stop method can be called.
+        self.assertNotIn("StopUnit", dbus.METHODS)
+        self.assertNotIn("StopUnit", dbus.WRITE_METHODS)
+        self.assertEqual({name for name in dbus.METHODS if "Stop" in name or "stop" in name}, set())
+        self.assertLessEqual(dbus.WRITE_METHODS, set(dbus.METHODS))
+        systemd_methods = {name for name, (interface, _) in dbus.METHODS.items()
+                           if interface == dbus.SYSTEMD_INTERFACE}
+        self.assertEqual(systemd_methods, {"StartUnit"})
+
+    def test_set_enabled_false_raises_and_never_reaches_the_bus(self):
+        runner = Mock()
+        client = dbus.FirewalldClient(runner=runner, use_gio=False)
+        with self.assertRaises(fw.FirewallError):
+            client.set_enabled(False)
+        runner.assert_not_called()
+        gio, glib = Mock(), Mock()
+        gio_client = dbus.FirewalldClient(use_gio=False)
+        gio_client.gio, gio_client.glib = gio, glib
+        with self.assertRaises(fw.FirewallError):
+            gio_client.set_enabled(False)
+        gio.bus_get_sync.return_value.call_sync.assert_not_called()
 
 
 class ControlActionTests(unittest.TestCase):
     def test_success_denied_cancelled_and_ambiguous_always_read_actual_state(self):
         bins = {"firewall_cmd": "/usr/bin/firewall-cmd", "pkexec": ""}
         for action, args, method in (("set-zone", ["home"], "set_default_zone"),
-                                     ("set-enabled", ["on"], "set_enabled"),
-                                     ("set-enabled", ["off"], "set_enabled")):
+                                     ("set-enabled", ["on"], "set_enabled")):
             for error in (None, "denied", "cancelled", "timeout", "failed", "unavailable"):
                 with self.subTest(action=action, args=args, error=error):
                     client, runner = Mock(), Mock()
@@ -372,11 +395,11 @@ class ControlActionTests(unittest.TestCase):
                         write.side_effect = dbus.FirewalldDBusError(error)
                     applied = error in (None, "timeout", "failed")
                     snapshot = fw._base_payload("firewalld", bins)
-                    snapshot.update(active=(args[0] != "off" if applied else args[0] == "off"),
+                    snapshot.update(active=applied,
                                     zone="home" if applied else "public", rulesLoaded=True)
                     with patch.object(fw, "read_status", return_value=snapshot) as read:
                         result = fw.perform_action(action, args, binaries=bins, runner=runner, dbus_client=client)
-                    write.assert_called_once_with(args[0] if action == "set-zone" else args[0] == "on")
+                    write.assert_called_once_with(args[0] if action == "set-zone" else True)
                     read.assert_called_once()
                     self.assertEqual(read.call_args.kwargs["firewalld_cli"], action == "set-enabled")
                     self.assertEqual(result["ok"], error is None)
@@ -388,8 +411,8 @@ class ControlActionTests(unittest.TestCase):
                     runner.assert_not_called()
 
     def test_accepted_job_or_zone_without_observed_change_is_uncertain(self):
-        for action, args in (("set-zone", ["home"]), ("set-enabled", ["on"]), ("set-enabled", ["off"])):
-            state = dict(ok=True, rulesLoaded=True, zone="public", active=args[0] == "off")
+        for action, args in (("set-zone", ["home"]), ("set-enabled", ["on"])):
+            state = dict(ok=True, rulesLoaded=True, zone="public", active=False)
             with patch.object(fw, "read_status", return_value=state):
                 result = fw.perform_action(action, args, binaries={"firewall_cmd": "f"}, dbus_client=Mock())
             self.assertFalse(result["ok"])
@@ -413,17 +436,19 @@ class ControlActionTests(unittest.TestCase):
             self.assertFalse(result["ok"])
             self.assertEqual(result["messageKey"], "firewall.change_uncertain")
 
-    def test_stop_reads_inactive_state_without_dbus_activation_or_pkexec(self):
-        client = Mock()
-        runner = Mock(return_value=fw.CommandResult(252, "not running"))
-        result = fw.perform_action("set-enabled", ["off"],
-                                   binaries={"firewall_cmd": "/usr/bin/firewall-cmd", "pkexec": ""},
-                                   runner=runner, dbus_client=client)
-        self.assertTrue(result["ok"])
-        self.assertFalse(result["active"])
-        client.set_enabled.assert_called_once_with(False)
-        client.get_default_zone.assert_not_called()
-        runner.assert_called_once_with(["/usr/bin/firewall-cmd", "--state"], timeout=3)
+    def test_set_enabled_off_is_rejected_and_never_stops_firewalld(self):
+        for args in (["off"], ["stop"], ["disable"], ["on", "off"], []):
+            with self.subTest(args=args):
+                client = Mock()
+                runner = Mock(return_value=fw.CommandResult(0, "running"))
+                with patch.object(fw, "read_status", return_value={"ok": True, "active": True}):
+                    result = fw.perform_action("set-enabled", args,
+                                               binaries={"firewall_cmd": "/usr/bin/firewall-cmd", "pkexec": ""},
+                                               runner=runner, dbus_client=client)
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["messageKey"], "firewall.action_invalid")
+                client.set_enabled.assert_not_called()
+                runner.assert_not_called()
 
     def test_zone_change_reads_actual_new_zone_without_privileged_commands(self):
         client = Mock()

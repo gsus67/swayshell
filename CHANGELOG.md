@@ -9,6 +9,20 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Cortafuegos: retirada del apagado (#184).** Se elimina del código toda
+  acción de desactivar o detener el cortafuegos, en firewalld y en UFW:
+  `argv_set_enabled` ya no construye `ufw disable` (llamarla con `False` lanza
+  `FirewallError`), `StopUnit` sale de `METHODS` y `WRITE_METHODS` en
+  `firewalld_dbus.py` y `FirewalldClient.set_enabled(False)` lanza
+  `FirewallError`. La acción `set-enabled` solo admite `on`. En la interfaz se
+  retiran el interruptor de apagado y la confirmación «disable»: con el
+  cortafuegos activo el estado es de solo lectura y el botón «Activar
+  cortafuegos» solo aparece cuando está detenido. Se eliminan las cadenas
+  `firewall.confirm_disable` y `firewall.disabled_saved` (es/en). En UFW,
+  `set-enabled on` relee el estado tras activar y, si sigue inactivo, devuelve
+  `firewall.change_uncertain` en vez de `firewall.enabled_saved`, igual que
+  firewalld; la prueba QML cubre que «Activar cortafuegos» despacha `activate()`
+  y que desaparece con el cortafuegos activo.
 - **Tokens de estado fijos en `Theme.qml` (#182).** `Theme.statusGood`, `Theme.statusWarn` y
   `Theme.statusBad` (verde, amarillo y rojo clásicos) tienen cada uno dos valores literales,
   uno para superficies oscuras y otro para claras, que no se leen de `themes/*.json` ni de la
