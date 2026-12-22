@@ -793,11 +793,12 @@ def fix_positions(tracked, executor, rects, wanted):
 
 
 def find_places(tracked, executor, before, entries, wanted):
-    """Busca sitio a las pantallas ajustadas sin posición, sin dejar solapes ni huecos.
+    """Busca sitio a las pantallas ajustadas sin posición.
 
-    Una entrada sin posición es de una pantalla cuyo sitio se desconoce. Si otras piden la suya,
-    esas no se mueven; si ninguna la pide, las vecinas lo siguen siendo, como en `reflow`, y se
-    quitan los huecos. Una entrada sin giro puede seguir duplicando a otra pantalla.
+    Una entrada sin posición es de una pantalla cuyo sitio se desconoce: se aparta de las que pisa
+    y se pega a alguna. Una sin giro puede seguir duplicando exactamente a otra. Si otras entradas
+    piden posición, solo se mueven las que no la piden. Si ninguna la pide, las vecinas lo siguen
+    siendo, como en `reflow`, y todas acaban unidas entre sí, sin huecos.
     """
     loose = {entry["name"]: "transform" not in entry for entry in entries
              if "x" not in entry and entry.get("active") is not False}
@@ -831,6 +832,9 @@ def find_places(tracked, executor, before, entries, wanted):
                           key=lambda spot: (abs(spot[0] - rect[0]) + abs(spot[1] - rect[1]), -spot[1], -spot[0]))
         placed.append(rect)
     if not pinned:
+        # Tocar a una no basta: puede quedar otra suelta, o unida solo por una esquina.
+        rejoin(rects, {name: list(rect) for name, rect in rects.items()},
+               min(rects, key=lambda other: rects[other][:2]))
         compact(rects)
     # Si todas siguen igual entre sí, no hay nada que mover.
     if len({(rect[0] - current[name][0], rect[1] - current[name][1]) for name, rect in rects.items()}) > 1:

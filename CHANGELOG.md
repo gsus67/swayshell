@@ -22,9 +22,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   al mismo monitor en el mismo conector: si ahí aparece otro, a ese no se le repone nada y lo
   pendiente espera a que vuelva el suyo; si eso pasa mientras se pregunta por esa pantalla, la
   pregunta se cierra sin guardar. Pedir el lado que ya ocupa no pregunta nada y el panel se
-  desplaza cuando no cabe. A una pantalla repuesta sin sitio conocido se le busca uno sin
-  huecos ni solapes, y si las pantallas no se pueden releer tras una orden, el panel ofrece
-  volver a leerlas y no cambia ni guarda nada hasta conseguirlo.
+  desplaza cuando no cabe. A una pantalla repuesta sin sitio conocido se le busca uno que
+  comparta borde con otra y no la pise (si no cambia su giro, puede seguir duplicándola); si
+  tampoco se repone la posición de ninguna otra, además todas quedan unidas entre sí y sin
+  huecos. Si las pantallas no se pueden releer tras una orden, el panel ofrece volver a
+  leerlas y no cambia ni guarda nada hasta conseguirlo.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

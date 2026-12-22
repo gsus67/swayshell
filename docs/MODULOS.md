@@ -926,11 +926,15 @@ ejemplo:
 `[{"name":"eDP-1","active":false},{"name":"DP-1","active":true,"scale":1.25,"x":0,"y":0}]`.
 
 En `apply` y `apply-save`, una entrada sin `x` e `y` (y sin `"active": false`) es
-de una pantalla cuyo sitio se desconoce: si pisa a otra o queda suelta, se lleva
-al hueco libre más cercano, y para ello se fija la posición de todas. Si otras
-entradas piden su posición, esas no se mueven. Si ninguna la pide, las vecinas lo
-siguen siendo aunque cambie un tamaño y se quitan los huecos. Una entrada sin
-`transform` puede seguir duplicando exactamente a otra.
+de una pantalla cuyo sitio se desconoce: si pisa a otra o no comparte borde con
+ninguna, se lleva al hueco libre más cercano. Una entrada sin `transform` puede
+seguir duplicando exactamente a otra. Si otras entradas piden posición, solo se
+mueven las pantallas sin ella, y las demás quedan como estén, aunque alguna esté
+suelta. Si ninguna la pide, las vecinas lo siguen siendo aunque cambie un tamaño y
+después se unen todas entre sí: la que quedara suelta, o unida solo por una
+esquina, se acerca hasta compartir borde, sin crear solapes (las que ya se
+superponen siguen así), y se quitan los huecos. Cuando cambia la posición de unas
+respecto a otras, se fija la posición de todas; si no, no se mueve ninguna.
 
 El CLI valida cada argumento antes de usarlo: el nombre debe cumplir
 `^[A-Za-z0-9._:-]{1,40}$` y existir en Sway; salvo `enable`, `disable` o una
@@ -977,8 +981,8 @@ cambios, no guarda y no olvida lo que tenía confirmado.
 Si una pantalla se desconecta antes de deshacer su cambio, el panel recuerda lo
 que tenía y lo repone cuando vuelve a su conector. Si entretanto se confirma otro
 cambio, ya no repone su posición, porque manda la disposición nueva; lo demás lo
-repone antes de guardar, aunque ya coincida, para que la CLI le busque sitio sin
-huecos ni solapes, y si eso falla no guarda (`display.error_unreverted`):
+repone antes de guardar, aunque ya coincida, para que la CLI le busque sitio como
+se ha descrito arriba, y si eso falla no guarda (`display.error_unreverted`):
 el guardado queda esperando y se hace cuando la reposición sale bien o ya no
 queda nada sin deshacer. Si el panel se cierra entretanto, repone y guarda con
 `apply-save`, que no guarda si la reposición falla. Lo pendiente se pierde si el

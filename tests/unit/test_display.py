@@ -2076,6 +2076,54 @@ class WriteTests(unittest.TestCase):
                 self.assertEqual({other: (item["x"], item["y"]) for other, item in sway.state().items()},
                                  expected)
 
+    def assert_joined(self, sway):
+        """Cada pantalla encendida alcanza a las demás por un borde o por estar superpuestas."""
+        rects = CLI.geometry(list(sway.state().values()))
+        joined = list(rects)[:1]
+        for name in joined:
+            joined += [other for other in rects if other not in joined
+                       and (CLI.touching(rects[name], rects[other]) or CLI.overlapping(rects[name], rects[other]))]
+        self.assertEqual(sorted(joined), sorted(rects), rects)
+
+    def test_restoring_a_screen_leaves_no_other_one_loose(self):
+        # nombre: (pantallas tal como están, posiciones que quedan al reponer el giro de DP-1)
+        cases = {
+            "joined only by a corner": (
+                [screen("DP-1", 0, 0, 1080, 1920, "90"), screen("DP-2", 0, 0, 1280, 720),
+                 screen("DP-3", 1280, 0, 1280, 720)],
+                {"DP-1": (0, 720), "DP-2": (0, 0), "DP-3": (1280, 0)}),
+            "already loose": (
+                [screen("DP-1", 3840), screen("DP-2", 1920), screen("DP-3", 0, 1080)],
+                {"DP-1": (3840, 0), "DP-2": (1920, 0), "DP-3": (0, 0)}),
+        }
+        for name, (outputs, expected) in cases.items():
+            with self.subTest(case=name):
+                sway = FakeSway(outputs=outputs)
+                self.assertEqual(run_main(layout({"name": "DP-1", "transform": "normal"}), sway), (0, {"ok": True}))
+                self.assert_joined(sway)
+                self.assertEqual({other: (item["x"], item["y"]) for other, item in sway.state().items()},
+                                 expected)
+
+    def test_restoring_one_of_three_screens_never_leaves_one_loose(self):
+        spots = (0, 0), (1280, 0), (1920, 0), (3840, 0), (0, 720), (0, 1080), (1920, 1080)
+        sizes = (1920, 1080), (1280, 720)
+        turns = (1080, 1920, "90"), (1920, 1080, "normal")
+        loose = []
+        for turn, second, third in itertools.product(turns, sizes, sizes):
+            for first_spot, second_spot, third_spot in itertools.product(spots, repeat=3):
+                sway = FakeSway(outputs=[screen("DP-1", *first_spot, *turn), screen("DP-2", *second_spot, *second),
+                                         screen("DP-3", *third_spot, *third)])
+                self.assertEqual(run_main(layout({"name": "DP-1", "transform": "normal"}), sway), (0, {"ok": True}))
+                rects = CLI.geometry(list(sway.state().values()))
+                # La repuesta pide giro: no puede quedar encima de ninguna.
+                self.assertFalse(any(CLI.overlapping(rects["DP-1"], rects[other]) for other in ("DP-2", "DP-3")),
+                                 rects)
+                try:
+                    self.assert_joined(sway)
+                except AssertionError:
+                    loose.append((turn, second, third, first_spot, second_spot, third_spot))
+        self.assertEqual(len(loose), 0, loose[:5])
+
     def test_a_layout_already_in_order_is_not_moved(self):
         # Ni siquiera para llevarla a 0 0: nada la pisa ni queda suelta.
         sway = FakeSway(outputs=[screen("eDP-1", 100), screen("HDMI-A-1", 2020)])
