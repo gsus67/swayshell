@@ -333,6 +333,7 @@ class FakeSwayIpc:
         self.react = react
         self._connections = itertools.count(1)
         self._subscribers = {}  # conexión -> socket que pidió «input»
+        self._clients = []  # todas las conexiones aceptadas, para cortarlas al cerrar
         self._reacted = False
         self._idle = threading.Event()  # apagado mientras el caso actúa
         self._idle.set()
@@ -340,12 +341,19 @@ class FakeSwayIpc:
         self.server = socket.socket(socket.AF_UNIX)
         self.server.bind(self.path)
         self.server.listen()
+        # Más que el límite del shell (20 s): ninguna espera del servidor queda sin fin.
+        self.server.settimeout(30)
         threading.Thread(target=self._accept, daemon=True).start()
 
     def close(self):
-        """Cierra el servidor y espera a que termine el caso, que puede estar escribiendo."""
+        """Cierra el servidor y las conexiones y espera a que termine el caso, que puede estar escribiendo."""
         with self._lock:
             self._reacted = True  # ninguna actuación nueva
+            for client in self._clients:
+                try:
+                    client.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass  # ya cerrada
         try:
             self.server.shutdown(socket.SHUT_RDWR)
         except OSError:
@@ -359,7 +367,10 @@ class FakeSwayIpc:
             try:
                 client = self.server.accept()[0]
             except OSError:
-                return
+                return  # cerrado, o sin conexiones en todo el límite
+            client.settimeout(30)  # limita cada lectura y cada envío
+            with self._lock:
+                self._clients.append(client)
             threading.Thread(target=self._serve, args=(client,), daemon=True).start()
 
     @staticmethod
@@ -409,6 +420,21 @@ class FakeSwayIpc:
         finally:
             with self._lock:
                 self._subscribers.pop(connection, None)
+
+
+class FakeSwayIpcTests(unittest.TestCase):
+    def test_close_cuts_the_connections_it_was_still_reading(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sway = FakeSwayIpc(Path(directory) / "sway.sock", None)
+            self.addCleanup(sway.close)
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(5)
+                client.connect(sway.path)
+                # La respuesta demuestra que el servidor ya aceptó la conexión y la está leyendo.
+                client.sendall(struct.pack("=6sII", b"i3-ipc", 0, 1))
+                self.assertTrue(client.recv(4096))
+                sway.close()
+                self.assertEqual(client.recv(4096), b"")
 
 
 @unittest.skipUnless(QS, "quickshell requerido para probar el comportamiento del panel")
@@ -467,10 +493,20 @@ class PanelRestoreTests(unittest.TestCase):
                 while len(log.read_text().splitlines()) < count and time.monotonic() < deadline:
                     time.sleep(0.05)
                 # Espera a que el último sustituto suelte el directorio antes de borrarlo.
-                with (root / "lock").open("a") as lock:
-                    fcntl.flock(lock, fcntl.LOCK_EX)
-                # El caso puede seguir escribiendo en el directorio desde el hilo del servidor.
-                sway.close()
+                try:
+                    with (root / "lock").open("a") as lock:
+                        deadline = time.monotonic() + 15
+                        while True:
+                            try:
+                                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                                break
+                            except BlockingIOError:
+                                if time.monotonic() > deadline:
+                                    self.fail("Un sustituto no suelta el directorio")
+                                time.sleep(0.05)
+                finally:
+                    # El caso puede seguir escribiendo en el directorio desde el hilo del servidor.
+                    sway.close()
             self.reads = len(reads.read_text().splitlines())
             self.subscriptions = sway.subscriptions
             self.requests = sway.requests

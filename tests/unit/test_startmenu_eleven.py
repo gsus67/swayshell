@@ -99,8 +99,9 @@ class PreferenceTests(unittest.TestCase):
                 update("toggle", "extra.desktop", env)
             self.assertEqual(saved.read_bytes(), before)
             self.assertEqual(update("list", environment=env)["pinned"], ids)
-            result = subprocess.run([sys.executable, str(MODULE / "preferences.py"), "toggle", "extra.desktop"],
-                                    env={**os.environ, **env}, capture_output=True, check=False)
+            result = subprocess.run(  # noqa: S603 - fixed local CLI and test arguments
+                [sys.executable, str(MODULE / "preferences.py"), "toggle", "extra.desktop"],
+                env={**os.environ, **env}, capture_output=True, check=False)
             self.assertEqual(result.returncode, 1)
             self.assertEqual(saved.read_bytes(), before)
             self.assertEqual(update("toggle", ids[10], env)["pinned"], [*ids[:10], *ids[11:]])

@@ -1,11 +1,13 @@
 import os
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
-from tests.unit.probe_process import end_group, group_running, popen_in_group, run_in_group
+from tests.unit.probe_process import end_group, group_running, popen_in_group, read_until_closed, run_in_group
 
 # Keeps creating files in the given directory, for longer than any leader below stays;
 # bounded so a failing test cannot leave it forever.
@@ -83,9 +85,39 @@ class ProbeProcessTests(unittest.TestCase):
             run_in_group([sys.executable, "-c", source], timeout=5)
         self.assertEqual((raised.exception.stdout, raised.exception.stderr), ("ok \\xc3", "ok \\xc3"))
 
+    def test_reading_returns_everything_sent_before_the_peer_closes(self):
+        reader, writer = socket.socketpair()
+        with reader:
+            with writer:
+                writer.sendall(b"one\ntwo\n")
+            self.assertEqual(read_until_closed(reader, timeout=5), b"one\ntwo\n")
+
+    def test_reading_gives_up_on_a_peer_that_keeps_writing(self):
+        # Every read succeeds well inside any per-read timeout: only the total limit can end the loop.
+        reader, writer = socket.socketpair()
+        stop = threading.Event()
+
+        def heartbeat():
+            # Bounded so a failing test ends: the peer closes by itself after 10 s.
+            with writer:
+                for _ in range(1000):
+                    if stop.wait(0.01):
+                        return
+                    writer.sendall(b"beat\n")
+
+        thread = threading.Thread(target=heartbeat, daemon=True)
+        with reader:
+            thread.start()
+            try:
+                with self.assertRaisesRegex(TimeoutError, "beat"):
+                    read_until_closed(reader, timeout=0.5)
+            finally:
+                stop.set()
+                thread.join(5)
+
     def test_an_unreaped_member_does_not_block_the_group_wait(self):
         # CI containers may run an init that never reaps orphans.
-        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],  # noqa: S603 - argv fijo
                               start_new_session=True) as process:
             end_group(process.pid)
             self.assertFalse(group_running(process.pid))

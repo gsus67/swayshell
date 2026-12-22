@@ -17,7 +17,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT))
-from tests.unit.probe_process import popen_in_group, run_in_group
+from tests.unit.probe_process import popen_in_group, read_until_closed, run_in_group
 CORE = ROOT / "shell" / "core"
 PROMPT = CORE / "PolkitPrompt.qml"
 WINDOW = CORE / "PolkitPromptWindow.qml"
@@ -253,13 +253,8 @@ ShellRoot {{
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT))
             connection, _ = server.accept()
             self.addCleanup(connection.close)
-            connection.settimeout(10)
-            received = b""
-            while True:
-                chunk = connection.recv(4096)
-                if not chunk:
-                    break
-                received += chunk
+            # Quickshell quits after 4.6 s; the heartbeat would otherwise keep a read loop alive forever.
+            received = read_until_closed(connection, timeout=20)
             output, _ = process.communicate(timeout=15)
             self.assertEqual(process.returncode, 0, output)
             lines = received.decode().splitlines()
@@ -311,6 +306,7 @@ QtObject {
             path = base / "swayshell-polkit.sock"
             client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             self.addCleanup(client.close)
+            client.settimeout(10)
             for _ in range(100):
                 try:
                     client.connect(str(path))
@@ -356,6 +352,7 @@ QtObject {
             path = base / "swayshell-polkit.sock"
             client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             self.addCleanup(client.close)
+            client.settimeout(10)
             for _ in range(100):
                 try:
                     client.connect(str(path))

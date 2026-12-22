@@ -218,7 +218,7 @@ class VpnTests(unittest.TestCase):
             (["down", "Office"], "set_connection", None, "vpn.list_failed"),
             (["down", "Office"], "set_connection", "vpn.action_failed", "vpn.action_failed"),
             (["down", "Office"], "set_connection", "vpn.remember_failed", "vpn.remember_failed"),
-            (["import", "/tmp/wg0.conf"], "import_config", "vpn.import_failed", "vpn.import_failed"),
+            (["import", "/nonexistent/wg0.conf"], "import_config", "vpn.import_failed", "vpn.import_failed"),
         ):
             with self.subTest(arguments=arguments, failure=failure), \
                     patch.object(vpn, "executable", return_value=True), \
@@ -1339,7 +1339,7 @@ ShellRoot {
             // Picking a file fills the path; it does not open the import field by itself.
             panel.importing = false;
             panel.openFilePicker();
-            panel.finishFilePicker("file:///tmp/other.conf");
+            panel.finishFilePicker("file:///nonexistent/other.conf");
             const filled = [panel.importing, path.visible, path.text];
             panel.importing = true;
             panel.openFilePicker();
@@ -1364,7 +1364,7 @@ FIND}
         self.assertEqual(remote, ["vpn.invalid_file", False])
         # A rejected file leaves what was typed; only an accepted one replaces it.
         self.assertEqual(rejected, [["vpn.invalid_file", True]] * 4 + [["", False]])
-        self.assertEqual(filled, [False, False, "/tmp/other.conf"])
+        self.assertEqual(filled, [False, False, "/nonexistent/other.conf"])
         # Choosing a file only fills the field, which stays open until the import is asked for.
         self.assertEqual(accepted, ["", False, True, True])
         self.assertEqual(calls, ["list", "import /tmp/Mi VPN 100% #1?/wg0.conf"])
@@ -1856,7 +1856,7 @@ FIND
             fake.calls = [];
             panel.importing = true;
             panel.deleting = "Office";
-            path.text = "/tmp/wg0.conf";
+            path.text = "/nonexistent/wg0.conf";
             const blocked = controls();
             panel.deleteTunnel();
             panel.importFile();
@@ -1880,7 +1880,7 @@ FIND
             panel.importing = true;
             panel.deleting = "Office";
             panel.deleteTunnel();
-            path.text = "/tmp/wg0.conf";
+            path.text = "/nonexistent/wg0.conf";
             panel.importFile();
             console.log("RESULT " + JSON.stringify([blocked, refused, allowed, empty, fake.calls,
                 [path.text, panel.importing], offered]));
@@ -1894,10 +1894,10 @@ FIND
         blocked, refused, allowed, empty, asked, imported, offered = json.loads(payload)
         self.assertEqual(blocked, [False] * 5)
         self.assertEqual(offered, [False, True, False])
-        self.assertEqual(refused, ["Office", "/tmp/wg0.conf", True, False, []])
+        self.assertEqual(refused, ["Office", "/nonexistent/wg0.conf", True, False, []])
         self.assertEqual(allowed, [True] * 5)
         self.assertEqual(empty, [])
-        self.assertEqual(asked, [["delete", "Office"], ["import", "/tmp/wg0.conf"]])
+        self.assertEqual(asked, [["delete", "Office"], ["import", "/nonexistent/wg0.conf"]])
         # A requested import empties and closes the field.
         self.assertEqual(imported, ["", False])
 

@@ -37,6 +37,27 @@ def end_group(pgid, timeout=5):
         time.sleep(0.01)
 
 
+def read_until_closed(connection, timeout):
+    """Everything the peer sends until it closes; TimeoutError if it has not closed within the time limit.
+
+    A per-read timeout is not enough: a peer that keeps writing, like a heartbeat, never reaches it.
+    """
+    deadline = time.monotonic() + timeout
+    received = b""
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"The peer did not close the socket within {timeout} s: {received[-500:]!r}")
+        connection.settimeout(remaining)
+        try:
+            chunk = connection.recv(4096)
+        except TimeoutError:
+            continue
+        if not chunk:
+            return received
+        received += chunk
+
+
 @contextlib.contextmanager
 def popen_in_group(args, **options):
     """Popen in its own session; nothing left in its process group outlives the block.

@@ -268,11 +268,13 @@ class RdpReadyTests(unittest.TestCase):
         self.addCleanup(server.close)
         server.bind(("127.0.0.1", 0))
         server.listen()
+        server.settimeout(5)  # the thread must not outlive a probe that never connects
         received = []
 
         def answer():
             connection, _ = server.accept()
             with connection:
+                connection.settimeout(5)
                 received.append(connection.recv(64))
                 if reply:
                     connection.sendall(reply)
