@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Actualizar funciona con la instalación rápida (#245).** Con un clon `--depth 1` por
+  delante del último release, el canal estable decía que el historial se había desviado.
+  Ahora consulta también la historia completa de `main` en el repositorio temporal y avisa
+  de que ya vas por delante, sin modificar el checkout. La lista de cambios deja además de
+  contar como nuevos commits anteriores a lo instalado cuando entra una rama fusionada.
 - **Seguridad: accesibilidad y pulido de las ventanas de SELinux y cortafuegos (refs #150).**
   Las opciones elegidas, los botones repetidos, los campos no válidos (que ahora explican el
   motivo) y los grupos de opciones tienen nombre o estado accesible, y los títulos son

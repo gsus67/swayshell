@@ -375,6 +375,83 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertFalse(self.actions.exists())
         self.assertFalse((self.root / "state/swayshell/last-working.json").exists())
 
+    def quick_install_clone(self):
+        """The documented quick install: `git clone --depth 1` of main, which hides every parent of HEAD."""
+        self.clone = self.root / "shallow checkout"
+        self.git(self.root, "clone", "-q", "--depth", "1", "--", f"file://{self.upstream}", str(self.clone))
+        self.git(self.clone, "remote", "set-url", "origin", shell_update.ORIGIN)
+        self.assertEqual(self.git(self.clone, "rev-parse", "--is-shallow-repository"), "true")
+
+    def add_unreleased_commit(self):
+        """Move upstream main past the latest tag."""
+        self.add_commit(self.upstream, "unreleased", "not released yet")
+        self.git(self.upstream, "tag", "-d", f"v0.0.{self.release_number}")
+
+    def assert_stable_ahead_without_changes(self):
+        head = self.git(self.clone, "rev-parse", "HEAD")
+        before = {path.relative_to(self.clone): path.read_bytes()
+                  for path in self.clone.rglob("*") if path.is_file()}
+        for language, message in (("en", "already ahead of the latest stable release"),
+                                  ("es", "por delante del último release estable")):
+            status, output, prompt = self.run_update("y", language=language)
+            self.assertEqual(status, 0, output)
+            self.assertIn(message, output)
+            prompt.assert_not_called()
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), head)
+        self.assertEqual(before, {path.relative_to(self.clone): path.read_bytes()
+                                  for path in self.clone.rglob("*") if path.is_file()})
+        self.assertFalse(self.actions.exists())
+
+    def test_stable_quick_install_ahead_of_the_release_is_reported_as_ahead(self):
+        self.add_unreleased_commit()
+        self.quick_install_clone()
+        self.assert_stable_ahead_without_changes()
+
+    def test_stable_quick_install_with_local_commits_is_reported_as_ahead(self):
+        self.add_unreleased_commit()
+        self.quick_install_clone()
+        self.add_commit(self.clone, "local", "local history")
+        self.assert_stable_ahead_without_changes()
+
+    def test_stable_quick_install_of_a_rewritten_main_is_reported_as_diverged(self):
+        self.add_unreleased_commit()
+        self.quick_install_clone()
+        head = self.git(self.clone, "rev-parse", "HEAD")
+        # A new root: the parents of the installed commit are no longer published.
+        self.git(self.upstream, "checkout", "-q", "--orphan", "rewritten")
+        self.add_commit(self.upstream, "other", "rewritten history")
+        self.git(self.upstream, "branch", "-q", "-D", "main")
+        self.git(self.upstream, "branch", "-q", "-m", "main")
+        for tag in self.git(self.upstream, "tag").splitlines()[:-1]:
+            self.git(self.upstream, "tag", "-d", tag)
+
+        status, output, prompt = self.run_update("y")
+
+        self.assertEqual(status, 1, output)
+        self.assertIn("diverged", output)
+        prompt.assert_not_called()
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), head)
+
+    def test_quick_install_change_list_omits_history_hidden_by_the_shallow_clone(self):
+        self.add_commit(self.upstream, "base", "already installed")
+        self.quick_install_clone()
+        # A branch forked before the installed commit and merged afterwards.
+        self.git(self.upstream, "checkout", "-q", "-b", "side", self.original)
+        self.add_commit(self.upstream, "side", "side change")
+        self.git(self.upstream, "checkout", "-q", "main")
+        self.git(self.upstream, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 "merge", "-q", "--no-ff", "-m", "Merge pull request #1", "side")
+        latest = self.newer_version()
+
+        status, output, _ = self.run_update("y")
+
+        self.assertEqual(status, 0, output)
+        self.assertIn("side change", output)
+        self.assertNotIn("initial checkout", output)
+        self.assertNotIn("already installed", output)
+        self.assertNotIn("and 1 more", output)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), latest)
+
     def test_rollback_preserves_later_local_commits_in_backup_branch(self):
         self.newer_version()
         self.assertEqual(self.run_update("y")[0], 0)
