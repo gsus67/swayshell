@@ -868,8 +868,23 @@ ShellRoot {
     property var listBackup: []
     property bool hasPorts: false
     property var focusedPort: null
+    property var opened: []
     readonly property var services: ({network: network, bluetooth: bluetooth, nightlight: nightlight,
-        audio: audio, battery: battery, power: power, notifications: minimal ? null : dnd})
+        audio: audio, battery: battery, power: power, notifications: minimal ? null : dnd,
+        openModule: (moduleId, output) => root.opened = root.opened.concat([moduleId])})
+
+    // The wheel and the middle click of the volume button that the bar hides behind this one.
+    function checkVolumeGestures() {
+        const before = calls;
+        const area = find(bar.item, "volumeGestures");
+        require(area.enabled, "sin gestos de volumen en el botón");
+        keys.mouseClick(area, area.width / 2, area.height / 2, Qt.MiddleButton);
+        keys.mouseClick(area, area.width / 2, area.height / 2, Qt.MiddleButton);
+        keys.mouseWheel(area, area.width / 2, area.height / 2, 0, 120);
+        require(JSON.stringify(calls.slice(before.length)) === '["mute:usb","mute:usb","adjust:120"]',
+            "gestos de volumen: " + calls.slice(before.length));
+        calls = before;
+    }
 
     function record(call) { calls = calls.concat([call]); }
     function find(item, name) {
@@ -1000,6 +1015,7 @@ ShellRoot {
         property string inputIcon: "M"
         function setVolume(node, value) { root.record("volume:" + node.name); }
         function toggleMute(node) { node.audio.muted = !node.audio.muted; root.record("mute:" + node.name); }
+        function adjust(delta) { root.record("adjust:" + delta); }
         function select(node, input) {}
         function nodeLabel(node) { return node.description; }
         function streamLabel(node) { return node.name; }
@@ -1683,6 +1699,10 @@ ShellRoot {
                 phase++;
         } else if (phase === 1) {
             requireClassic();
+            // Classic themes keep the loose modules, so nothing stands in for their panels.
+            require(!find(panel.item, "battery").actionable && !find(panel.item, "networkPanel").visible,
+                "accesos a paneles en el tema clásico");
+            require(bar.item.replaces.length === 0, "el tema clásico oculta módulos");
             Theme.themeName = style;
             phase++;
         } else if (phase === 2) {
@@ -1732,6 +1752,14 @@ ShellRoot {
             require(!bt.active && bt.status === I18n.t("common.off"), "estado Bluetooth");
             require(sound.active && sound.status === "42%", "estado del sonido");
             require(mic.active && mic.status === I18n.t("common.on"), "estado del micrófono");
+            require(JSON.stringify(bar.item.replaces) === '["network","audio","battery"]',
+                "módulos sustituidos: " + bar.item.replaces);
+            checkVolumeGestures();
+            // The power profiles are only in the battery panel: the row opens it.
+            const batteryLink = find(panel.item, "battery");
+            require(batteryLink.actionable && batteryLink.activeFocusOnTab, "batería sin acceso a su panel");
+            batteryLink.Accessible.pressAction();
+            require(JSON.stringify(opened) === '["battery"]', "no abre la batería: " + opened);
             sound.clicked();
             mic.clicked();
             require(!sound.active && sound.status === I18n.t("quicksettings.muted"), "sonido silenciado");
@@ -1812,20 +1840,32 @@ ShellRoot {
                 "listas duplicadas con el módulo suelto activo en el tema clásico");
             require(find(panel.item, "wifiNetwork") === null && find(panel.item, "bluetoothDevice") === null,
                 "filas con el módulo suelto activo en el tema clásico");
+            require(!find(panel.item, "networkPanel").visible, "acceso a Red con su botón en la barra");
             // The loose Bluetooth module reads the devices itself: the panel does not ask again.
             require(bluetooth.refreshes === refreshed, "el panel pide dispositivos con el módulo suelto activo");
             Theme.themeName = crystal ? "crystalshell" : "eleven";
             phase++;
         } else if (phase === 11) {
             require(find(panel.item, "elevenTiles").visible, "rejilla oculta");
-            require(!find(panel.item, "wifiList").visible && !find(panel.item, "bluetoothList").visible,
-                "listas duplicadas con el módulo suelto activo en un tema con mosaicos");
-            require(find(panel.item, "wifiNetwork") === null && find(panel.item, "bluetoothDevice") === null,
-                "filas con el módulo suelto activo en un tema con mosaicos");
+            // The bar hides the loose network button behind this one: its networks and panel are here.
+            require(find(panel.item, "wifiList").visible && !find(panel.item, "bluetoothList").visible,
+                "listas con los módulos sueltos activos en un tema con mosaicos");
+            const link = find(panel.item, "networkPanel");
+            require(link.visible && link.actionable && link.activeFocusOnTab, "sin acceso al panel de Red");
+            opened = [];
+            link.Accessible.pressAction();
+            require(JSON.stringify(opened) === '["network"]', "no abre Red: " + opened);
+            // Kept in the tray, this module hides nothing: the loose ones are in the bar.
+            panel.item.services = Object.assign(panelServices(true), {overflow: [{id: "quicksettings"}]});
+            phase++;
+        } else if (phase === 12) {
+            require(!find(panel.item, "wifiList").visible && !find(panel.item, "networkPanel").visible,
+                "red duplicada con los controles en la bandeja");
             // Off again, with the same tiled theme: the lists come back.
             panel.item.services = panelServices(false);
             phase++;
-        } else if (phase === 12) {
+        } else if (phase === 13) {
+            require(!find(panel.item, "networkPanel").visible, "acceso a Red sin el módulo");
             require(find(panel.item, "wifiList").visible && find(panel.item, "bluetoothList").visible,
                 "listas ocultas con el módulo suelto apagado en un tema con mosaicos");
             require(findAll(panel.item, "wifiNetwork").length === 5

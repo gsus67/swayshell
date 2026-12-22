@@ -19,6 +19,9 @@ Grid {
     // Counted from the glyphs: visibility is effective and would depend on this count.
     readonly property int count: [statusNetwork.text, statusVolume.text, statusBattery.text]
         .filter(glyph => glyph !== "").length
+    // The loose modules whose icon is on this button.
+    readonly property var modules: [statusNetwork.text !== "" ? "network" : "",
+        statusVolume.text !== "" ? "audio" : "", statusBattery.text !== "" ? "battery" : ""].filter(id => id !== "")
     // Crystal uses the sizes of the other compact bar icons.
     readonly property int iconSize: Theme.crystal ? Theme.barIconCanvas
         : Math.max(12, Math.min(24, Theme.controlHeight - 8))
@@ -51,6 +54,8 @@ Grid {
         id: statusNetwork
         objectName: "statusNetwork"
         text: strip.controls.network?.available ? strip.controls.network.icon ?? "" : ""
+        // The warning of the hidden network button stays visible here.
+        color: strip.controls.network?.error ? Theme.critical : Theme.barForeground
     }
     StatusGlyph {
         id: statusVolume

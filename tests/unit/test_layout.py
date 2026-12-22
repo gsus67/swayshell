@@ -486,6 +486,8 @@ ShellRoot {
         property bool vertical
         property string barPosition: "top"
         property bool wanted: true
+        property var replaces: []
+        property bool replaced: false
         signal panelRequested()
         function openPanel() {}
         implicitWidth: 50
@@ -512,6 +514,8 @@ ShellRoot {
             height: vertical ? %WIDTH% : 26
             property var modelData: ({name: "test"})
             property var barDrag: null
+            property var replacedModules: []
+            function updateReplaced() {}
             property alias center: centerSection
             property var sections: [leftSection, centerLeftSection, centerSection, centerRightSection, rightSection]
             %SECTIONS%

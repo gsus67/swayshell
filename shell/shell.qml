@@ -478,6 +478,19 @@ ShellRoot {
             onWantedCountChanged: Qt.callLater(bar.updateShown)
             Component.onCompleted: Qt.callLater(bar.updateShown)
 
+            // Modules that a button of this bar already shows (ModuleHost.replaces), so they are not repeated.
+            property var replacedModules: []
+            // Run later: hiding them moves the sections that the answer was measured on.
+            function updateReplaced(): void {
+                let ids = [];
+                for (const section of [leftSection, centerLeftSection, centerSection, centerRightSection, rightSection]) {
+                    for (const host of section.hosts(false))
+                        ids = ids.concat(host.replacing);
+                }
+                if (JSON.stringify(ids) !== JSON.stringify(replacedModules))
+                    replacedModules = ids;
+            }
+
             screen: modelData
             visible: shown
             anchors {
@@ -640,13 +653,20 @@ ShellRoot {
             return found;
         }
 
-        // Intent length of the preceding islands, including section spacing.
-        function lengthBefore(islandIndex) {
+        // Deferred: the bar measures every section, and may still be creating them.
+        function refreshReplaced() {
+            barWindow.updateReplaced();
+        }
+        // Rebuilt islands may no longer hold the button that replaced some modules.
+        onEntriesChanged: Qt.callLater(section.refreshReplaced)
+
+        // Intent length of the preceding islands, including section spacing; `skip` as in lengthThrough.
+        function lengthBefore(islandIndex, skip) {
             let used = 0;
             for (const island of islandItems) {
                 if (island.index >= islandIndex)
                     break;
-                const length = island.intentLength;
+                const length = skip ? island.lengthThrough(Infinity, skip) : island.intentLength;
                 if (length <= 0)
                     continue;
                 used += (used > 0 ? spacing : 0) + length;
@@ -698,12 +718,15 @@ ShellRoot {
                 // cannot feed back into the calculation.
                 readonly property real intentLength: lengthThrough(Infinity)
 
-                function lengthThrough(last) {
+                // `skip` measures as if those modules were already hidden; a failed one never is.
+                function lengthThrough(last, skip) {
                     let used = 0;
                     let any = false;
                     for (const item of moduleItems) {
                         if (item.index > last)
                             break;
+                        if (skip?.includes(item.entry.id) && !item.failed)
+                            continue;
                         if (!item.wanted)
                             continue;
                         used += (any ? Theme.barControlSpacing : 0)
@@ -781,6 +804,21 @@ ShellRoot {
                             return before + (before > 0 ? section.spacing : 0) + own <= section.maxLength;
                         }
 
+                        // What this module stands in for: only if it is on the bar once those are gone.
+                        // Modules kept in the tray are not on the bar.
+                        readonly property var replacing: {
+                            if (!module.wanted || module.replaces.length === 0)
+                                return [];
+                            const overflow = Resolved.overflowIds(root.runtime);
+                            const ids = module.replaces.filter(id => !overflow.includes(id));
+                            const own = island.lengthThrough(module.index, ids);
+                            const before = section.lengthBefore(island.index, ids);
+                            const used = before + (before > 0 ? section.spacing : 0) + own;
+                            return used <= section.maxLength ? ids : [];
+                        }
+                        onReplacingChanged: Qt.callLater(section.refreshReplaced)
+                        replaced: section.barWindow.replacedModules.includes(modelData.id)
+
                         visible: wanted && fits
                         // Controls are a little shorter than the island: breathing room, not a slab.
                         vertical: section.vertical
@@ -824,10 +862,12 @@ ShellRoot {
                                     return;
                                 if (module.entry.id === moduleId) {
                                     module.openPanel();
-                                } else if (module.entry.id === "tray" && module.visible
-                                        && Resolved.overflowIds(root.runtime).includes(moduleId)) {
+                                } else if (module.visible && (module.replacing.includes(moduleId)
+                                        || (module.entry.id === "tray"
+                                            && Resolved.overflowIds(root.runtime).includes(moduleId)))) {
+                                    // A module without its own button: kept in the tray or replaced by this one.
                                     const hidden = root.runtime.modules[moduleId];
-                                    if (hidden.panel !== "")
+                                    if (hidden && hidden.panel !== "")
                                         module.present(hidden);
                                 }
                             }

@@ -9,6 +9,7 @@ BarModule {
     // Eleven and Crystal replace the generic glyph with the status icons, when there is any to show.
     readonly property bool showsStatus: (Theme.eleven || Theme.crystal) && (strip.item?.count ?? 0) > 0
     available: quickSettings.hasControls
+    replaces: showsStatus ? strip.item.modules : []
     icon: Icons.glyph("active")
     contentColor: showsStatus ? Theme.clear : Theme.barForeground
     minimumWidth: showsStatus && !vertical ? Math.max(44, strip.item.implicitWidth + 2 * Theme.barPadding) : 0
@@ -23,6 +24,20 @@ BarModule {
         sourceComponent: ElevenStatusIcons {
             controls: widget.quickSettings
             vertical: widget.vertical
+        }
+    }
+
+    // The wheel and the middle click of the hidden volume button work on this one.
+    MouseArea {
+        objectName: "volumeGestures"
+        anchors.fill: parent
+        enabled: widget.replaces.includes("audio")
+        acceptedButtons: Qt.MiddleButton
+        onClicked: widget.quickSettings.audio?.toggleMute(widget.quickSettings.audio.sink)
+        onWheel: wheel => {
+            if (wheel.angleDelta.y !== 0)
+                widget.quickSettings.audio?.adjust(wheel.angleDelta.y);
+            wheel.accepted = true;
         }
     }
 
