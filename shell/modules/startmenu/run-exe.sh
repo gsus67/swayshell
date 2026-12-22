@@ -1,15 +1,31 @@
 #!/usr/bin/bash
 # swayshell run-exe launcher
 
+# Same choice as scripts/sway-keys.sh: the configured language, else the locale.
+notification_language() {
+    local language=${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}
+    python3 -I -B -c '
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]).resolve().parents[3] / "lib"))
+from swayshell.config import configured_language
+print(configured_language(fallback="es" if sys.argv[2].startswith("es") else "en"))
+' "$0" "$language" 2>/dev/null || printf '%s\n' "$language"
+}
+
+# Usage: notify_failure SPANISH_BODY ENGLISH_BODY
 notify_failure() {
-    local body=$1
+    local body
+    command -v notify-send >/dev/null || return 0
+    case $(notification_language) in
+        es*) body=$1 ;;
+        *) body=$2 ;;
+    esac
     body=${body//\\/\\\\}
     body=${body//&/'&amp;'}
     body=${body//</'&lt;'}
     body=${body//>/'&gt;'}
-    if command -v notify-send >/dev/null; then
-        notify-send -- 'swayshell · Proton' "$body" || :
-    fi
+    notify-send -- 'swayshell · Proton' "$body" || :
 }
 
 make_log() {
@@ -56,19 +72,19 @@ make_log() {
 if (($# != 1)) || [[ $1 != /* ]] ||
     ! IFS= read -r -d '' file < <(realpath -ze -- "$1") ||
     ! IFS= read -r -d '' lexical < <(realpath -zms -- "$1") || [[ $file != "$lexical" || ! -f $file ]]; then
-    notify_failure 'Select an existing .exe or .msi file.'
+    notify_failure 'Selecciona un archivo .exe o .msi que exista.' 'Select an existing .exe or .msi file.'
     exit 2
 fi
 case $file in
     *.[mM][sS][iI]) args=(msiexec /i "$file") ;;
     *.[eE][xX][eE]) args=("$file") ;;
-    *) notify_failure 'Select an existing .exe or .msi file.'; exit 2 ;;
+    *) notify_failure 'Selecciona un archivo .exe o .msi que exista.' 'Select an existing .exe or .msi file.'; exit 2 ;;
 esac
 
 previous_umask=$(umask)
 umask 077
 if ! make_log "$file"; then
-    notify_failure 'Could not create the launch log.'
+    notify_failure 'No se pudo crear el registro de ejecución.' 'Could not create the launch log.'
     exit 1
 fi
 exec {log_lock}<&-
@@ -83,7 +99,7 @@ if ! command -v "$umu" >/dev/null; then
     umu=/usr/local/bin/umu-run
     if [[ ! -f $umu || ! -x $umu ]]; then
         printf '%s\n' 'umu-run is missing.' >&"$log_fd"
-        notify_failure "umu-run is missing. Log: $log"
+        notify_failure "Falta umu-run. Registro: $log" "umu-run is missing. Log: $log"
         exit 127
     fi
 fi
@@ -91,6 +107,7 @@ fi
 (cd -- "${file%/*}/" && "$umu" "${args[@]}") >&"$log_fd" 2>&1
 result=$?
 if ((result != 0)); then
-    notify_failure "Could not open $file (exit $result). Log: $log"
+    notify_failure "No se pudo abrir $file (código $result). Registro: $log" \
+        "Could not open $file (exit $result). Log: $log"
 fi
 exit "$result"
