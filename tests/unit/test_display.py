@@ -66,18 +66,62 @@ SUCCESS = json.dumps([{"success": True}])
 
 
 class FakeSway:
-    """Sustituye a swaymsg: registra los argv y responde con fixtures."""
+    """Sustituye a swaymsg: registra los argv, aplica los «output» y responde con fixtures.
 
-    def __init__(self, command_reply=SUCCESS, outputs=OUTPUTS, inputs=INPUTS):
+    `ignore` son palabras con las que Sway responde bien sin aplicar; `fail`, palabras cuyo
+    comando rechaza. Con `once`, cada una afecta solo al primer comando que la contiene.
+    """
+
+    def __init__(self, command_reply=SUCCESS, outputs=OUTPUTS, inputs=INPUTS, ignore=(), fail=(), once=True):
         self.calls = []
         self.command_reply = command_reply
         self.replies = {"get_outputs": json.dumps(outputs), "get_inputs": json.dumps(inputs)}
+        self.ignore, self.fail, self.once = set(ignore), set(fail), once
 
     def __call__(self, argv):
         self.calls.append(list(argv))
         if argv[:3] == [CLI.SWAYMSG, "-r", "-t"]:
             return self.replies[argv[3]]
+        if argv[3] == "output" and self.command_reply == SUCCESS:
+            words = argv[5:]
+            for triggers, reply in ((self.fail, json.dumps([{"success": False}])), (self.ignore, SUCCESS)):
+                hit = triggers.intersection(words)
+                if hit:
+                    if self.once:
+                        triggers.difference_update(hit)
+                    return reply
+            self.apply(argv[4], list(words))
         return self.command_reply
+
+    def apply(self, name, words):
+        outputs = json.loads(self.replies["get_outputs"])
+        output = next(item for item in outputs if item.get("name") == name)
+        while words:
+            word = words.pop(0)
+            if word == "disable":
+                output.update(active=False, rect={"x": 0, "y": 0, "width": 0, "height": 0})
+                for key in ("scale", "transform", "current_mode"):
+                    output.pop(key, None)
+            elif word == "enable":
+                output["active"] = True
+                output.setdefault("scale", 1.0)
+                output.setdefault("transform", "normal")
+                output.setdefault("current_mode", output["modes"][0])
+            elif word == "mode":
+                text = words.pop(0)
+                output["current_mode"] = next(m for m in output["modes"] if CLI.format_mode(m) == text)
+            elif word == "scale":
+                output["scale"] = round(float(words.pop(0)) * 120) / 120
+            elif word == "transform":
+                output["transform"] = words.pop(0)
+            elif word == "position":
+                output["rect"] = {**output["rect"], "x": int(words.pop(0)), "y": int(words.pop(0))}
+            else:
+                raise AssertionError(word)
+        self.replies["get_outputs"] = json.dumps(outputs)
+
+    def state(self):
+        return {item["name"]: item for item in CLI.parse_outputs(json.loads(self.replies["get_outputs"]))}
 
     @property
     def commands(self):
@@ -86,7 +130,7 @@ class FakeSway:
 
 def run_main(argv, executor):
     out = StringIO()
-    with patch.object(CLI.os, "geteuid", return_value=1000):
+    with patch.object(CLI.os, "geteuid", return_value=1000), patch.object(CLI.time, "sleep"):
         code = CLI.main(argv, executor=executor, stdout=out)
     return code, json.loads(out.getvalue())
 
@@ -678,8 +722,9 @@ class ValidationTests(unittest.TestCase):
     def test_scales(self):
         self.assertEqual([CLI.validate_scale(v) for v in ("0.5", "1", "1.5", "2.0", "4", "4.0", "3.9")],
                          ["0.5", "1", "1.5", "2", "4", "4", "3.9"])
-        for value in ("0.4", "0", "4.1", "5", "10", "1.25", "1.", ".5", "-1", "1e1", "nan", "inf",
-                      "1,5", "", "1 ", "01", "x", None):
+        self.assertEqual([CLI.validate_scale(v) for v in ("1.25", "1.50", "0.75")], ["1.25", "1.5", "0.75"])
+        for value in ("0.4", "0.49", "0", "4.1", "4.01", "5", "10", "1.255", "1.", ".5", "-1", "1e1", "nan",
+                      "inf", "1,5", "", "1 ", "01", "x", "\u0661", None):
             with self.subTest(value=value), self.assertRaises(CLI.DisplayError):
                 CLI.validate_scale(value)
 
@@ -723,7 +768,7 @@ class CommandTests(unittest.TestCase):
             (["mode", "eDP-1", "1280x720"], "display.error_unknown_mode"),
             (["mode", "eDP-1", "1024x768@60Hz"], "display.error_unknown_mode"),
             (["scale", "eDP-1", "4.5"], "display.error_invalid_scale"),
-            (["scale", "eDP-1", "1.25"], "display.error_invalid_scale"),
+            (["scale", "eDP-1", "1.255"], "display.error_invalid_scale"),
             (["scale", "eDP-1"], "display.error_usage"),
             (["status", "extra"], "display.error_usage"),
             (["layout-next", "x"], "display.error_usage"),
@@ -787,6 +832,174 @@ class CommandTests(unittest.TestCase):
             code, result = run_main(["status"], FakeSway())
         self.assertEqual(code, 0)
         self.assertTrue(result["ok"])
+
+def layout(*entries):
+    return ["apply", json.dumps(list(entries))]
+
+
+class WriteTests(unittest.TestCase):
+    def words(self, sway):
+        return [call[3:] for call in sway.commands]
+
+    def test_single_output_commands_are_applied_and_verified(self):
+        for argv, expected, field, value in (
+            (["position", "eDP-1", "-1920", "0"], ["position", "-1920", "0"], "x", -1920),
+            (["transform", "eDP-1", "flipped-90"], ["transform", "flipped-90"], "transform", "flipped-90"),
+            (["scale", "eDP-1", "1.25"], ["scale", "1.25"], "scale", 1.25),
+            (["scale", "eDP-1", "1.33"], ["scale", "1.33"], "scale", 1.33),
+            (["enable", "DP-9"], ["enable"], "active", True),
+            (["disable", "eDP-1"], ["disable"], "active", False),
+        ):
+            with self.subTest(argv=argv):
+                sway = FakeSway()
+                self.assertEqual(run_main(argv, sway), (0, {"ok": True}))
+                self.assertEqual(self.words(sway), [["output", argv[1], *expected]])
+                self.assertEqual(sway.state()[argv[1]][field], value)
+                self.assertEqual(sway.calls[-1], [CLI.SWAYMSG, "-r", "-t", "get_outputs"])
+
+    def test_enabling_an_active_output_or_disabling_a_disabled_one_does_nothing(self):
+        for argv in (["enable", "eDP-1"], ["disable", "DP-9"]):
+            with self.subTest(argv=argv):
+                sway = FakeSway()
+                self.assertEqual(run_main(argv, sway), (0, {"ok": True}))
+                self.assertEqual(sway.commands, [])
+
+    def test_the_last_active_output_is_never_disabled(self):
+        for argv, outputs in ((["disable", "eDP-1"], [OUTPUTS[0], OUTPUTS[2]]),
+                              (layout({"name": "eDP-1", "active": False},
+                                      {"name": "HDMI-A-1", "active": False}), OUTPUTS)):
+            with self.subTest(argv=argv):
+                sway = FakeSway(outputs=outputs)
+                self.assertEqual(run_main(argv, sway), (1, {"ok": False, "error": "display.error_last_output"}))
+                self.assertEqual(sway.commands, [])
+
+    def test_swapping_the_only_active_output_enables_before_disabling(self):
+        sway = FakeSway(outputs=[OUTPUTS[0], OUTPUTS[2]])
+        argv = layout({"name": "eDP-1", "active": False}, {"name": "DP-9", "active": True})
+        self.assertEqual(run_main(argv, sway), (0, {"ok": True}))
+        self.assertEqual(self.words(sway), [["output", "DP-9", "enable"], ["output", "eDP-1", "disable"]])
+
+    def test_the_only_output_stays_on_when_the_replacement_does_not_light_up(self):
+        sway = FakeSway(outputs=[OUTPUTS[0], OUTPUTS[2]], ignore={"enable"})
+        argv = layout({"name": "eDP-1", "active": False}, {"name": "DP-9", "active": True})
+        code, result = run_main(argv, sway)
+        self.assertEqual((code, result["error"]), (1, "display.error_last_output"))
+        self.assertNotIn(["output", "eDP-1", "disable"], self.words(sway))
+        self.assertTrue(sway.state()["eDP-1"]["active"])
+
+    def test_apply_sets_the_whole_layout(self):
+        sway = FakeSway()
+        argv = layout(
+            {"name": "eDP-1", "mode": "1280x720@60Hz", "scale": 1.25, "transform": "180", "x": 0, "y": 0},
+            {"name": "DP-9", "active": True, "x": 1024, "y": 0},
+            {"name": "HDMI-A-1", "active": False},
+        )
+        self.assertEqual(run_main(argv, sway), (0, {"ok": True}))
+        self.assertEqual(self.words(sway), [
+            ["output", "HDMI-A-1", "disable"],
+            ["output", "eDP-1", "mode", "1280x720@60Hz", "scale", "1.25", "transform", "180",
+             "position", "0", "0"],
+            ["output", "DP-9", "enable", "position", "1024", "0"],
+        ])
+        self.assertEqual([name for name, item in sway.state().items() if item["active"]], ["eDP-1", "DP-9"])
+
+    def test_a_partial_failure_restores_the_previous_layout(self):
+        argv = layout(
+            {"name": "DP-9", "active": True, "x": 3000, "y": 0},
+            {"name": "eDP-1", "mode": "1280x720@60Hz", "scale": 2, "transform": "90", "x": 100, "y": 50},
+            {"name": "HDMI-A-1", "active": False},
+        )
+        for options, key in (({"fail": {"1280x720@60Hz"}}, "display.error_swaymsg"),
+                             ({"ignore": {"1280x720@60Hz"}}, "display.error_not_applied")):
+            with self.subTest(key=key):
+                sway = FakeSway(**{name: set(words) for name, words in options.items()})
+                before = sway.state()
+                self.assertEqual(run_main(argv, sway), (1, {"ok": False, "error": key}))
+                self.assertEqual(sway.state(), before)
+
+    def test_restoring_keeps_the_exact_scale(self):
+        sway = FakeSway(outputs=[dict(OUTPUTS[0], scale=4 / 3), OUTPUTS[1]], ignore={"90"})
+        code, result = run_main(["transform", "eDP-1", "90"], sway)
+        self.assertEqual((code, result["error"]), (1, "display.error_not_applied"))
+        self.assertIn("1.33333", [words for words in self.words(sway) if words[1] == "eDP-1"][-1])
+
+    def test_a_failed_restore_is_reported(self):
+        sway = FakeSway()
+        # Sway deja la pantalla en otro sitio, tanto al aplicar como al restaurar.
+        sway.apply = lambda name, words: FakeSway.apply(sway, name, ["position", "7", "7"])
+        code, result = run_main(["position", "eDP-1", "5", "5"], sway)
+        self.assertEqual((code, result), (1, {"ok": False, "error": "display.error_restore"}))
+
+    def test_verification_rereads_a_bounded_number_of_times(self):
+        sway = FakeSway(ignore={"90"})
+        with patch.object(CLI, "restore", return_value=True):
+            code, result = run_main(["transform", "eDP-1", "90"], sway)
+        self.assertEqual((code, result["error"]), (1, "display.error_not_applied"))
+        self.assertEqual(len(sway.calls) - len(sway.commands), 1 + CLI.VERIFY_ATTEMPTS)
+
+    def test_verification_waits_for_a_delayed_change(self):
+        sway = FakeSway()
+        real, pending = sway.apply, []
+        sway.apply = lambda name, words: pending.append((name, words))
+
+        def delayed(argv):
+            reply = sway(argv)
+            # La primera lectura tras el comando aún muestra el estado anterior.
+            if "-t" in argv and pending and len(sway.calls) > 3:
+                real(*pending.pop())
+            return reply
+
+        self.assertEqual(run_main(["transform", "eDP-1", "270"], delayed), (0, {"ok": True}))
+        self.assertEqual(len(sway.commands), 1)
+        self.assertEqual(sway.state()["eDP-1"]["transform"], "270")
+
+    def test_invalid_write_arguments_never_reach_sway_commands(self):
+        entry = {"name": "eDP-1", "scale": 1}
+        cases = [
+            (["position", "eDP-1", "1.5", "0"], "display.error_invalid_position"),
+            (["position", "eDP-1", "0", "1 reload"], "display.error_invalid_position"),
+            (["position", "eDP-1", "9999999", "0"], "display.error_invalid_position"),
+            (["position", "DP-9", "0", "0"], "display.error_unknown_output"),
+            (["position", "eDP-1", "0"], "display.error_usage"),
+            (["transform", "eDP-1", "45"], "display.error_invalid_transform"),
+            (["transform", "eDP-1", "90 anticlockwise"], "display.error_invalid_transform"),
+            (["transform", "DP-9", "90"], "display.error_unknown_output"),
+            (["enable", "DP-7"], "display.error_unknown_output"),
+            (["enable", "*"], "display.error_invalid_name"),
+            (["disable", "DP-7"], "display.error_unknown_output"),
+            (["disable", "eDP-1;exit"], "display.error_invalid_name"),
+            (["apply"], "display.error_usage"),
+            (["apply", "no"], "display.error_invalid_layout"),
+            (["apply", "[" * 5000], "display.error_invalid_layout"),
+            (["apply", " " * 9000], "display.error_invalid_layout"),
+            (["apply", "{}"], "display.error_invalid_layout"),
+            (layout(), "display.error_invalid_layout"),
+            (layout(entry, entry), "display.error_invalid_layout"),
+            (layout({"name": "eDP-1"}), "display.error_invalid_layout"),
+            (layout({"scale": 1, "x": 0}), "display.error_invalid_layout"),
+            (layout({**entry, "exec": "x"}), "display.error_invalid_layout"),
+            (layout({"name": "eDP-1", "active": 1}), "display.error_invalid_layout"),
+            (layout({"name": "eDP-1", "active": False, "scale": 1}), "display.error_invalid_layout"),
+            (["apply", '[{"name": "eDP-1", "scale": 1, "scale": 2}]'], "display.error_invalid_layout"),
+            (layout({"name": "eDP-1", "scale": "1"}), "display.error_invalid_scale"),
+            (layout({"name": "eDP-1", "scale": True}), "display.error_invalid_scale"),
+            (layout({"name": "eDP-1", "scale": 1.255}), "display.error_invalid_scale"),
+            (["apply", '[{"name": "eDP-1", "scale": NaN}]'], "display.error_invalid_scale"),
+            (layout({"name": "eDP-1", "x": 0}), "display.error_invalid_position"),
+            (layout({"name": "eDP-1", "x": 0, "y": 1.0}), "display.error_invalid_position"),
+            (layout({"name": "eDP-1", "transform": ["90"]}), "display.error_invalid_transform"),
+            (layout({"name": "eDP-1", "mode": 1}), "display.error_invalid_mode"),
+            (layout({"name": "eDP-1", "mode": "1024x768@60Hz"}), "display.error_unknown_mode"),
+            (layout({"name": "DP-9", "scale": 1}), "display.error_unknown_output"),
+            (layout({"name": "DP-7", "active": False}), "display.error_unknown_output"),
+            # Una entrada no válida detiene toda la disposición.
+            (layout(entry, {"name": "HDMI-A-1", "scale": 9}), "display.error_invalid_scale"),
+        ]
+        for argv, key in cases:
+            with self.subTest(argv=argv):
+                sway = FakeSway()
+                self.assertEqual(run_main(argv, sway), (1, {"ok": False, "error": key}))
+                self.assertEqual(sway.commands, [])
 
 
 if __name__ == "__main__":
