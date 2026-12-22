@@ -14,6 +14,26 @@ QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT))
 from tests.unit.probe_process import run_in_group
 UUID = "aabbccdd-1111-2222-3333-444444444444"
+# "nmcli --terse --escape yes ... device show" prints in multiline mode, where values are
+# never escaped ("--escape" only applies to terse tabular output).
+DEVICE_SHOW = "\n".join([
+    "GENERAL.DEVICE:wlan0",
+    "IP4.ADDRESS[1]:192.168.1.20/24",
+    "IP4.GATEWAY:192.168.1.1",
+    "IP4.ROUTE[1]:dst = 192.168.1.0/24, nh = 0.0.0.0, mt = 600",
+    "IP4.DNS[1]:192.168.1.1",
+    "IP6.ADDRESS[1]:2001:db8::20/64",
+    "IP6.ADDRESS[2]:fe80::a8bb:ccff:fedd:eeff/64",
+    "IP6.GATEWAY:fe80::1",
+    "IP6.ROUTE[1]:dst = fe80::/64, nh = ::, mt = 1024",
+    "IP6.DNS[1]:2001:db8::53",
+    "IP6.DNS[2]:fe80::1",
+    "",
+    "GENERAL.DEVICE:eth0",
+    "IP4.GATEWAY:",
+    "IP6.ADDRESS[1]:fe80::2/64",
+    "IP6.GATEWAY:",
+]) + "\n"
 
 
 @unittest.skipUnless(NODE, "node requerido para probar NetworkModel.js")
@@ -81,6 +101,48 @@ class NetworkPanelModelTests(unittest.TestCase):
                 fields = f"ipv4.method:auto\nipv4.dns:{addresses}\nipv4.ignore-auto-dns:"
                 self.assertEqual(self.call("profileIpv4", fields + "yes")["dnsMode"], mode)
                 self.assertEqual(self.call("profileIpv4", fields + "no")["dnsMode"], "custom")
+
+    def test_connection_details_keep_ipv4_and_unescaped_ipv6_values(self):
+        devices = [{"name": name, "type": kind, "state": "connected", "connection": "c:" + name}
+                   for name, kind in (("wlan0", "wifi"), ("eth0", "ethernet"))]
+        self.assertEqual(self.call("connectionDetails", DEVICE_SHOW, devices), [
+            {"name": "wlan0", "connection": "c:wlan0", "type": "wifi",
+             "address": ["192.168.1.20/24", "2001:db8::20/64", "fe80::a8bb:ccff:fedd:eeff/64"],
+             "gateway": ["192.168.1.1", "fe80::1"],
+             "dns": ["192.168.1.1", "2001:db8::53", "fe80::1"]},
+            {"name": "eth0", "connection": "c:eth0", "type": "ethernet",
+             "address": ["fe80::2/64"], "gateway": [], "dns": []},
+        ])
+
+    def test_multiline_properties_split_only_at_the_first_colon(self):
+        text = ("GENERAL.HWADDR:AA:BB:CC:DD:EE:FF\nGENERAL.CONNECTION:cafe: floor\\west\\:\n"
+                "IP6.GATEWAY:\n\nno separator\n:no key\nIP4.GATEWAY:bad\x00value\n")
+        self.assertEqual(self.call("properties", text), [
+            ["GENERAL.HWADDR", "AA:BB:CC:DD:EE:FF"],
+            ["GENERAL.CONNECTION", "cafe: floor\\west\\:"],
+            ["IP6.GATEWAY", ""],
+        ])
+
+    def test_saved_profile_with_an_uneditable_dns_server_offers_no_partial_list(self):
+        for servers in ("1.1.1.1,1.0.0.1,dns+tls://9.9.9.9:853", "8.8.8.8,dns+tls://1.1.1.1:853",
+                        "9.9.9.9#dns.example", "dns+tls://9.9.9.9"):
+            for ignore in ("yes", "no"):
+                with self.subTest(servers=servers, ignore=ignore):
+                    profile = self.call("profileIpv4", f"ipv4.method:auto\nipv4.dns:{servers}\n"
+                                        f"ipv4.ignore-auto-dns:{ignore}\n")
+                    self.assertEqual((profile["method"], profile["dns"], profile["dnsMode"]), ("auto", "", ""))
+
+    def test_shown_address_and_gateway_prefer_ipv4_then_routable_ipv6(self):
+        link_local, routable = "fe80::2/64", "2001:db8::20/64"
+        for addresses, shown in (([routable, "192.168.1.20/24"], "192.168.1.20"),
+                                 ([link_local, routable], "2001:db8::20"),
+                                 ([link_local], "fe80::2"), ([], "")):
+            with self.subTest(addresses=addresses):
+                self.assertEqual(self.call("shownAddress", addresses), shown)
+        for gateways, shown in ((["fe80::1", "192.168.1.1"], "192.168.1.1"), (["fe80::1"], "fe80::1"),
+                                (["0.0.0.0"], ""), ([], "")):  # noqa: S104 - dato de prueba
+            with self.subTest(gateways=gateways):
+                self.assertEqual(self.call("shownGateway", gateways), shown)
 
     def test_traffic_rates_use_elapsed_time_and_reset_when_counters_wrap(self):
         line = "  enp1s0: 4200 10 0 0 0 0 0 0 2200 12 0 0 0 0 0 0\n"
@@ -831,6 +893,34 @@ class NetworkServiceTests(unittest.TestCase):
             for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
                 self.assertNotIn(error, output)
 
+    def test_network_stats_show_full_ipv6_values_without_an_ipv6_ping(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("core", "ui", "modules"):
+                (root / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
+            ping = root / "ping"
+            ping.write_text("#!/usr/bin/python3\nfrom pathlib import Path\nimport sys\n"
+                            "(Path(sys.argv[0]).parent / 'pinged').touch()\n")
+            ping.chmod(0o700)
+            model = (ROOT / "shell/core/NetworkModel.js").read_text()
+            (root / "NetworkModel.js").write_text(model.replace('"/usr/bin/ping"', json.dumps(str(ping))))
+            (root / "TestMeasurements.qml").write_text((ROOT / "shell/core/NetworkMeasurements.qml").read_text())
+            stats = (ROOT / "shell/modules/network/NetworkStats.qml").read_text()
+            (root / "TestStats.qml").write_text(stats.replace("NetworkMeasurements", "TestMeasurements"))
+            (root / "shell.qml").write_text(IPV6_STATS_PROBE)
+            environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                           "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
+            environment.pop("WAYLAND_DISPLAY", None)
+            result = run_in_group(
+                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
+                timeout=10,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                self.assertNotIn(error, output)
+            self.assertFalse((root / "pinged").exists(), "ping ran without an IPv4 gateway")
+
     def test_panel_header_icon_follows_network_service_icon(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -928,7 +1018,8 @@ else:
         print("wlan0:wifi:" + ("disconnected:" if connection == "--" else "connected:") + connection)
     elif args == ["--fields", "GENERAL.DEVICE,IP4,IP6", "device", "show"]:
         print("GENERAL.DEVICE:wlan0\nIP4.ADDRESS[1]:192.168.1.20/24\nIP4.GATEWAY:192.168.1.1"
-              "\nIP4.DNS[1]:192.168.1.1\nIP6.ADDRESS[1]:fe80\\:01\\:\\:20/64")
+              "\nIP4.DNS[1]:192.168.1.1\nIP6.ADDRESS[1]:fe80::20/64\nIP6.GATEWAY:fe80::1"
+              "\nIP6.DNS[1]:2001:db8::53")
     elif args == ["--fields", "NAME,UUID,TYPE", "connection", "show"]:
         print(f"client:{client_id}:802-11-wireless")
     elif args[:2] == ["--fields", "connection.uuid,802-11-wireless.ssid"]:
@@ -2258,6 +2349,44 @@ ShellRoot {
             for (let i = 0; i < 8; ++i) {
                 if (m[i].opacity !== 1 || m[i].children[1].text !== m[i].value) {
                     console.error("Metric visual state mismatch", i, m[i].opacity, m[i].children[1].text, m[i].value);
+                    Qt.exit(1);
+                    return;
+                }
+            }
+            Qt.quit();
+        }
+    }
+}
+"""
+
+IPV6_STATS_PROBE = """
+import QtQuick
+import Quickshell
+
+ShellRoot {
+    FloatingWindow {
+        implicitWidth: 320
+        implicitHeight: 300
+        TestStats {
+            id: stats
+            width: 320
+            visible: true
+            connection: ({name: "wlan0", address: ["fe80::a8bb:ccff:fedd:eeff/64",
+                "2001:db8:1234:5678:9abc:def0:1234:5678/64"], gateway: ["fe80::a8bb:ccff:fedd:1"]})
+        }
+    }
+    Timer {
+        running: true
+        interval: 400
+        onTriggered: {
+            const expected = {6: "2001:db8:1234:5678:9abc:def0:1234:5678", 7: "fe80::a8bb:ccff:fedd:1"};
+            for (const index in expected) {
+                const metric = stats.children[index];
+                const reading = metric.children[1];
+                if (reading.text !== expected[index] || reading.truncated || reading.lineCount < 2
+                        || reading.contentWidth > reading.width + 1 || metric.height < reading.contentHeight) {
+                    console.error("IPv6 value not shown in full", reading.text, reading.truncated,
+                                  reading.lineCount, reading.contentWidth, reading.width, metric.height);
                     Qt.exit(1);
                     return;
                 }

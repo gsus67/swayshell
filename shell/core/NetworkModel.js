@@ -1,4 +1,4 @@
-// nmcli --terse --escape yes escapes both ':' and '\\'. Reject malformed rows.
+// In terse tabular mode, nmcli --escape yes escapes both ':' and '\\'. Reject malformed rows.
 function fields(line) {
     const result = [];
     let field = "";
@@ -23,6 +23,14 @@ function rows(text, count) {
     return text.split("\n").filter(line => line.length > 0).map(fields)
         .filter(row => row !== null && row.length === count
                 && row.every(value => !/[\x00-\x1f\x7f]/.test(value)));
+}
+
+// Multiline mode (the default of "device show" and "connection show <profile>") prints one
+// "property:value" per line and never escapes the value: only the first ':' separates.
+function properties(text) {
+    return text.split("\n").filter(line => line.indexOf(":") > 0)
+        .map(line => [line.slice(0, line.indexOf(":")), line.slice(line.indexOf(":") + 1)])
+        .filter(row => row.every(value => !/[\x00-\x1f\x7f]/.test(value)));
 }
 
 function networks(text) {
@@ -75,7 +83,7 @@ function devices(text) {
 function connectionDetails(text, devices) {
     const details = [];
     let current = null;
-    for (const [key, value] of rows(text, 2)) {
+    for (const [key, value] of properties(text)) {
         if (key === "GENERAL.DEVICE") {
             const device = devices.find(item => item.name === value
                 && ["wifi", "ethernet"].includes(item.type) && item.state.startsWith("connected"));
@@ -89,6 +97,20 @@ function connectionDetails(text, devices) {
         }
     }
     return details.filter(item => item.address.length || item.gateway.length || item.dns.length);
+}
+
+// Values for the details grid: IPv4 first, otherwise IPv6 (a routable address before a
+// link-local one). Ping and link tracking stay IPv4-only.
+function shownAddress(addresses) {
+    const found = addresses.find(validAddress)
+        || addresses.find(value => value.includes(":") && !/^fe[89ab]/i.test(value))
+        || addresses.find(value => value.includes(":"));
+    return found ? found.split("/")[0] : "";
+}
+
+function shownGateway(gateways) {
+    return gateways.find(value => value && validGateway(value))
+        || gateways.find(value => value.includes(":")) || "";
 }
 
 function connectionArgs(uuid) {
@@ -209,9 +231,13 @@ function sameActiveLink(before, after) {
 
 function profileIpv4(text) {
     const fields = Object.create(null);
-    for (const [name, value] of rows(text, 2))
+    for (const [name, value] of properties(text))
         fields[name] = value;
-    const dns = (fields["ipv4.dns"] || "").split(/[\s,;]+/).filter(validIpv4);
+    const saved = (fields["ipv4.dns"] || "").split(/[\s,;]+/).filter(item => item !== "" && item !== "--");
+    // With any server this panel cannot edit (a "dns+tls://" URI, "address#name"), showing
+    // only the IPv4 part would mark a preset or drop servers on apply: represent none.
+    const editable = saved.every(validIpv4);
+    const dns = editable ? saved : [];
     const address = (fields["ipv4.addresses"] || "").split(",")[0].trim();
     const ignoreAutoDns = fields["ipv4.ignore-auto-dns"];
     // Saved profiles contain server addresses. Derive the preset when reading them.
@@ -222,7 +248,7 @@ function profileIpv4(text) {
         address: validAddress(address) ? address : "",
         gateway: validGateway(fields["ipv4.gateway"]) ? fields["ipv4.gateway"] : "",
         dns: dns.join(", "),
-        dnsMode: dns.length ? preset || "custom" : ignoreAutoDns === "no" ? "dhcp" : ""
+        dnsMode: !editable ? "" : dns.length ? preset || "custom" : ignoreAutoDns === "no" ? "dhcp" : ""
     };
 }
 

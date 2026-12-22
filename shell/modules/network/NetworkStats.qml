@@ -27,6 +27,7 @@ Grid {
 
         required property string labelKey
         property string value: ""
+        property bool wrapValue: false
         width: (stats.width - stats.columnSpacing) / 2
         implicitHeight: Math.max(label.implicitHeight, reading.implicitHeight)
         opacity: metric.value !== "" ? 1 : Theme.disabledControlOpacity
@@ -51,7 +52,8 @@ Grid {
             width: Math.min(implicitWidth, parent.width * 0.62)
             text: metric.value !== "" ? metric.value : "—"
             textFormat: Text.PlainText
-            elide: Text.ElideRight
+            wrapMode: metric.wrapValue ? Text.WrapAnywhere : Text.NoWrap
+            elide: metric.wrapValue ? Text.ElideNone : Text.ElideRight
             horizontalAlignment: Text.AlignRight
             color: Theme.text
             font.family: Theme.fontFamily
@@ -65,6 +67,6 @@ Grid {
     Metric { labelKey: "network.stat_sending"; value: measurements.sendingText }
     Metric { labelKey: "network.stat_downloaded"; value: measurements.downloadedText }
     Metric { labelKey: "network.stat_uploaded"; value: measurements.uploadedText }
-    Metric { labelKey: "network.stat_address"; value: measurements.address }
-    Metric { labelKey: "network.active_gateway"; value: measurements.gateway }
+    Metric { labelKey: "network.stat_address"; value: measurements.shownAddress; wrapValue: true }
+    Metric { labelKey: "network.active_gateway"; value: measurements.shownGateway; wrapValue: true }
 }
