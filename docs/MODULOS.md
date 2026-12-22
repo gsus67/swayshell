@@ -1002,8 +1002,39 @@ archivo principal de Sway, dentro del bloque gestionado, y crea el archivo
 vacío si falta. Conserva los bindings del usuario antes de ese bloque, incluidos
 los de otros archivos. Vuelve a ejecutar el instalador si has colocado bindings
 después del bloque. Al desinstalar se retira la inclusión y se conserva el
-archivo con las reasignaciones. El editor escribe las reglas en ese archivo y
-ejecuta `swaymsg reload`. Si Sway rechaza la recarga, restaura el archivo anterior.
+archivo con las reasignaciones. El editor comprueba primero las reglas nuevas en
+copias temporales con `sway --validate`, así que un texto rechazado no llega a
+escribirse. Después escribe el archivo, vuelve a comprobar la configuración y
+solo entonces ejecuta `swaymsg reload`, que responde éxito aunque el archivo
+tenga errores. Si la comprobación encuentra errores (también en archivos
+incluidos), falta `sway`, no termina a tiempo o falla la recarga, restaura el
+archivo anterior y muestra el motivo. La comprobación usa el backend `headless`
+y el renderizador `pixman`, sin acceder a la GPU ni a la sesión. Si aun así Sway
+no puede arrancar, no culpa a la configuración: la aplica sin validar y avisa.
+Guardar, comprobar, restaurar y recargar lo hace un proceso aparte
+(`shell/core/save_keybindings.py`), que recibe el texto por su entrada estándar:
+cerrar el panel no lo detiene, y en ese caso los avisos y los fallos llegan como
+notificación del escritorio (si está instalado `notify-send`); un guardado
+correcto no notifica nada. Si la sesión termina durante la comprobación restaura
+el archivo anterior. Si el archivo cambió desde que se leyó o durante la
+comprobación, no lo pisa y lo avisa.
+
+Un solo proceso escribe y recarga la configuración de Sway cada vez: el editor de
+atajos y el de fondos esperan hasta 10 segundos a que termine el anterior y, si
+no, no guardan nada. Se comprueban los archivos que leería la recarga: con
+`sway -c`, el archivo indicado; si no, el primero de las rutas habituales.
+Además, el editor de fondos, el apagado de pantalla y el instalador comprueban el
+archivo de Sway que escriben, aunque la recarga no lo lea: con `sway -c otro`, un
+error en ese archivo también la detiene.
+
+Ante `SIGTERM`, `SIGHUP` o `SIGINT` entre una escritura y su comprobación se
+restauran los archivos anteriores; si llega cuando ya están comprobados, se
+atiende al terminar la operación. `SIGKILL` o un corte de luz no se pueden
+atender: en ese intervalo puede quedar el archivo nuevo sin comprobar y algún
+temporal `.swayshell-*` junto a él, que se puede borrar. Si ocurre, ejecuta
+`sway --validate`. La configuración principal de Sway y la de bloqueo tienen
+copias (`*.swayshell.bak` y `*.swayshell-wallpaper.bak`); `keybindings.conf` no
+tiene copia, así que hay que corregir o borrar en él las líneas que se señalen.
 
 ### Audio y red (opcionales)
 

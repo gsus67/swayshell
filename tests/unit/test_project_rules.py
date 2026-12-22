@@ -950,7 +950,7 @@ APPROVED_PATH_TEMPLATES = {(MAINTENANCE, "/usr/bin/{}")}  # the web apps of Fedo
 # A path under bin, sbin or libexec inside any string; `~/.local/bin/…` is not one (a word comes before it).
 PROGRAM_PATH = re.compile(r"(?<![\w.~-])/(?:(?:usr/)?(?:local/)?s?bin|usr/libexec)/[\w.+{}-]*")
 # The programs `which()` may look up anywhere, and the reviewed places where it receives something else.
-APPROVED_WHICH = ("btop", "git", "magick", "mise", "npm", "qs", "quickshell", "rsvg-convert", "swaymsg",
+APPROVED_WHICH = ("btop", "git", "magick", "mise", "npm", "qs", "quickshell", "rsvg-convert", "sway", "swaymsg",
                   "systemctl", "systemd-run")
 APPROVED_DYNAMIC_WHICH = {
     (MAINTENANCE, "ai_status"): ("shutil.which(binary)",),  # the approved AI tools
