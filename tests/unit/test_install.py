@@ -717,6 +717,127 @@ class InstallTests(unittest.TestCase):
         copies = sorted(path.read_bytes() for path in self.unit_dir.glob("*.bak*"))
         self.assertEqual(copies, sorted((first, second)))
 
+    def fake_disable(self, script):
+        """Put a behaviour of `systemctl --user disable --now UNIT` ahead of the fake systemctl."""
+        fake = (self.tools / "systemctl").read_text(encoding="utf-8").removeprefix("#!/bin/sh\n")
+        self.executable(
+            "systemctl",
+            f'if [ "$2" = disable ]; then printf "%s\\n" "$*" >> "$HOME/systemctl.log"; {script}; fi\n' + fake,
+        )
+
+    def test_uninstall_saves_disables_and_reports_unrecognised_units(self):
+        self.write_sway_config(b"# Sway config\n")
+        mine = b"[Service]\nExecStart=/usr/bin/sleep infinity\n"
+        for name in ("swayshell-polkit.service", "swayshell.service"):
+            with self.subTest(unit=name):
+                unit = self.unit_dir / name
+                backup = unit.with_name(name + ".swayshell.bak")
+                result = self.install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                unit.write_bytes(mine)
+                self.log.unlink()
+                result = self.install("--uninstall")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(unit.exists())
+                self.assertEqual(backup.read_bytes(), mine)
+                self.assertIn(str(backup), result.stderr)
+                self.assertIn(f"--user disable --now {name}", self.log.read_text().splitlines())
+                self.assertFalse((self.config_dir / "app").is_symlink())
+                result = self.install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(unit.read_bytes(), (ROOT / "systemd" / name).read_bytes())
+                backup.unlink()
+
+    def test_uninstall_removes_linked_units_and_keeps_a_copy_of_the_link(self):
+        self.write_sway_config(b"# Sway config\n")
+        fake = (self.tools / "systemctl").read_text(encoding="utf-8").removeprefix("#!/bin/sh\n")
+        # systemd also removes a linked unit when disabling it: the copy has to be made before.
+        for removes_link in (False, True):
+            self.executable("systemctl", fake)
+            if removes_link:
+                self.fake_disable('[ ! -L "$XDG_CONFIG_HOME/systemd/user/$4" ] || '
+                                  'rm -- "$XDG_CONFIG_HOME/systemd/user/$4"')
+            for name in ("swayshell-polkit.service", "swayshell.service"):
+                with self.subTest(unit=name, removes_link=removes_link):
+                    unit = self.unit_dir / name
+                    backup = unit.with_name(name + ".swayshell.bak")
+                    # Same content as the shipped unit: the link itself is what the user did.
+                    target = self.home / f"mine-{name}"
+                    target.write_bytes((ROOT / "systemd" / name).read_bytes())
+                    result = self.install()
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    unit.unlink()
+                    unit.symlink_to(target)
+                    self.log.unlink()
+                    result = self.install("--uninstall")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertFalse(unit.is_symlink())
+                    self.assertTrue(backup.is_symlink())
+                    self.assertEqual(os.readlink(backup), str(target))
+                    self.assertEqual(target.read_bytes(), (ROOT / "systemd" / name).read_bytes())
+                    self.assertIn(str(backup), result.stderr)
+                    self.assertIn(f"--user disable --now {name}", self.log.read_text().splitlines())
+                    result = self.install()
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertFalse(unit.is_symlink())
+                    backup.unlink()
+
+    def test_uninstall_removes_broken_or_masked_units_that_cannot_be_disabled(self):
+        self.write_sway_config(b"# Sway config\n")
+        fake = (self.tools / "systemctl").read_text(encoding="utf-8").removeprefix("#!/bin/sh\n")
+        wants = self.unit_dir / "sway-session.target.wants"
+        for target in ("missing", "/dev/null"):
+            for name in ("swayshell-polkit.service", "swayshell.service"):
+                with self.subTest(unit=name, target=target):
+                    self.executable("systemctl", fake)
+                    unit = self.unit_dir / name
+                    backup = unit.with_name(name + ".swayshell.bak")
+                    result = self.install()
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    unit.unlink()
+                    unit.symlink_to(target)
+                    wants.mkdir(exist_ok=True)
+                    (wants / name).symlink_to(f"../{name}" if target == "missing" else "../gone")
+                    self.fake_disable(f'[ "$4" != {name} ] || exit 1')
+                    result = self.install("--uninstall")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertFalse(unit.is_symlink())
+                    self.assertFalse((wants / name).is_symlink())
+                    self.assertEqual(os.readlink(backup), target)
+                    backup.unlink()
+
+    def test_uninstall_stops_when_an_edited_unit_cannot_be_disabled(self):
+        self.write_sway_config(b"# Sway config\n")
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        agent = self.unit_dir / "swayshell-polkit.service"
+        agent.write_bytes(self.previous_agent_unit() + b"Environment=MINE=1\n")
+        self.fake_disable("exit 1")
+        result = self.install("--uninstall")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(agent.name, result.stderr)
+        self.assertTrue(agent.is_file())
+        self.assertTrue((self.config_dir / "app").is_symlink())
+
+    def test_uninstall_dry_run_announces_both_units_and_the_copies(self):
+        self.write_sway_config(b"# Sway config\n")
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        agent = self.unit_dir / "swayshell-polkit.service"
+        unit = self.unit_dir / "swayshell.service"
+        edited = self.previous_agent_unit() + b"Environment=MINE=1\n"
+        agent.write_bytes(edited)
+        self.log.unlink()
+        result = self.install("--uninstall", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        # One line for the files to remove, and another for the copy of the edited unit only.
+        self.assertEqual(sum(str(agent) in line for line in lines), 2, result.stdout)
+        self.assertEqual(sum(str(unit) in line for line in lines), 1, result.stdout)
+        self.assertEqual(agent.read_bytes(), edited)
+        self.assertEqual(list(self.unit_dir.glob("*.bak*")), [])
+        self.assertFalse(self.log.exists())
+
     def test_cli_restart_refreshes_the_installed_units(self):
         self.write_sway_config(b"# Sway config\n")
         result = self.install()

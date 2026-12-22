@@ -993,13 +993,47 @@ sys.exit(not shipped(sys.argv[2], Path(sys.argv[3])))
 ' "$root" "$1" "$2"
 }
 
+edited_unit() {
+    # True when what is at $2 is the user's doing: a link (even to the shipped content) or a
+    # file that is not a version of the unit $1 that the project shipped.
+    [[ -L $2 ]] ||
+        { [[ -f $2 ]] && ! cmp -s -- "$root/systemd/$1" "$2" && ! known_unit "$1" "$2"; }
+}
+
 backup_edited_unit() {
     # The unit $1 at $2 is about to be replaced or removed: keep a copy of the user's edits.
+    # A link is copied as a link, so its target is neither read nor touched.
     local backup=$2.swayshell.bak
-    if ! exists "$2" || cmp -s -- "$root/systemd/$1" "$2" || known_unit "$1" "$2"; then return 0; fi
+    edited_unit "$1" "$2" || return 0
     if exists "$backup"; then backup=$(mktemp -- "$backup.XXXXXXXX"); fi
-    cp -p -- "$2" "$backup"
+    cp --remove-destination -pP -- "$2" "$backup"
     message install.unit_backup "unit=$2" "path=$backup" >&2
+}
+
+installed_unit() {
+    [[ -f $1 || -L $1 ]]
+}
+
+disable_unit() {
+    # Uninstalling the unit $1 at $2: the copy goes first, because disabling a linked unit
+    # also removes its link.
+    local broken=false
+    if [[ -L $2 && ! -f $2 ]]; then broken=true; fi # dangling or masked
+    backup_edited_unit "$1" "$2"
+    if ! systemctl --user disable --now "$1"; then
+        if ! $broken; then fail install.disable_failed "unit=$1"; fi
+        if systemctl --user is-active --quiet "$1"; then systemctl --user stop "$1"; fi
+    fi
+}
+
+remove_unit() {
+    local link
+    rm -f -- "$2"
+    # What a failed disable leaves behind.
+    for link in "$unit_dir"/*.wants/"$1" "$unit_dir"/*.requires/"$1"; do
+        if [[ -L $link && ! -e $link ]]; then rm -f -- "$link"; fi
+    done
+    systemctl --user daemon-reload
 }
 
 ensure_directory() {
@@ -1070,21 +1104,28 @@ if $uninstall; then
         for path in "${sway_configs[@]}"; do
             message install.dry_uninstall_sway "path=$path"
         done
-        message install.dry_uninstall_files "unit=$unit_path" "app=$app" "cli=$cli"
+        message install.dry_uninstall_files "polkit=$polkit_unit_path" "unit=$unit_path" \
+            "app=$app" "cli=$cli"
+        if edited_unit "$polkit_unit" "$polkit_unit_path"; then
+            message install.dry_unit_backup "unit=$polkit_unit_path"
+        fi
+        if edited_unit "$unit" "$unit_path"; then
+            message install.dry_unit_backup "unit=$unit_path"
+        fi
         if owns_foot_theme || owns_foot_stub || foot_include_present; then
             message install.dry_uninstall_foot "path=$config_home/foot"
         fi
         exit 0
     fi
-    if [[ -f $polkit_unit_path && ! -L $polkit_unit_path ]] &&
-        { cmp -s -- "$root/systemd/$polkit_unit" "$polkit_unit_path" ||
-            known_unit "$polkit_unit" "$polkit_unit_path"; }; then
-        systemctl --user disable --now "$polkit_unit"
-        rm -- "$polkit_unit_path"
-        systemctl --user daemon-reload
+    # Both units depend on the app link removed below: edited or linked ones are retired too.
+    if installed_unit "$polkit_unit_path"; then
+        disable_unit "$polkit_unit" "$polkit_unit_path"
+        remove_unit "$polkit_unit" "$polkit_unit_path"
     fi
-    if owns_unit; then
-        systemctl --user disable --now "$unit"
+    main_installed=false
+    if installed_unit "$unit_path"; then
+        main_installed=true
+        disable_unit "$unit" "$unit_path"
     fi
     for path in "${sway_configs[@]}"; do
         edit_sway "$path" --uninstall
@@ -1092,11 +1133,7 @@ if $uninstall; then
     for path in "${login_profiles[@]}"; do
         if exists "$path"; then edit_login "$path" --uninstall; fi
     done
-    if owns_unit; then
-        backup_edited_unit "$unit" "$unit_path"
-        rm -- "$unit_path"
-        systemctl --user daemon-reload
-    fi
+    if $main_installed; then remove_unit "$unit" "$unit_path"; fi
     if owns_link "$cli" "$root/bin/swayshellctl"; then rm -- "$cli"; fi
     if owns_link "$keys" "$root/scripts/sway-keys.sh"; then rm -- "$keys"; fi
     if owns_link "$app" "$root"; then rm -- "$app"; fi

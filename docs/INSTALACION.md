@@ -411,17 +411,23 @@ scripts/install.sh --uninstall
 ```
 
 La desinstalación retira los bloques de autoarranque y de login en `tty1`,
-restaura las directivas comentadas y deshabilita, detiene y elimina la unidad.
+restaura las directivas comentadas y deshabilita, detiene y elimina las unidades
+`swayshell.service` y `swayshell-polkit.service`, también si las modificaste o las
+sustituiste por un enlace, porque dependen del enlace a este repositorio que se
+quita. En esos casos guarda antes una copia y avisa de su ruta; de un enlace se
+copia el enlace y su destino no se toca. Si no puede deshabilitar una unidad, se
+detiene con un error, salvo que sea un enlace roto o una unidad enmascarada con
+un enlace. La previsualización indica las unidades de las que se guardaría copia.
 Las directivas se restauran incluso si ya retiraste el bloque de autoarranque.
 Si el archivo de Sway sigue tal como quedó tras instalar,
 recupera los bytes originales. Para aplicar la restauración en una sesión
 abierta, ejecuta `swaymsg reload`. La desinstalación también quita los enlaces
 a este repositorio y conserva `config.json`, los módulos del usuario, el
 estado y las copias de seguridad. Entre ellas pueden quedar
-`swayshell.service.swayshell.bak` y, si migraste desde `sway-bar`,
-`sway-bar.service.swayshell.bak` (con un sufijo añadido si ya existía una) en
-`~/.config/systemd/user`, con los cambios que hubieras hecho a cada unidad;
-bórralas si no las necesitas.
+`swayshell.service.swayshell.bak`, `swayshell-polkit.service.swayshell.bak` y,
+si migraste desde `sway-bar`, `sway-bar.service.swayshell.bak` (con un sufijo
+añadido si ya existía una) en `~/.config/systemd/user`, con los cambios que
+hubieras hecho a cada unidad; bórralas si no las necesitas.
 
 La máquina virtual de Windows no se toca: el instalador no ejecuta Podman, así
 que su contenedor, sus datos y su contraseña siguen ahí. Si hay algo que quitar,
