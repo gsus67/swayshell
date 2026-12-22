@@ -9,7 +9,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **Red: una lectura fallida ya no dice que falta nmcli o NetworkManager (#272).** Si falla
+- **Red: una lectura fallida ya no dice que falta nmcli o NetworkManager (#272, #301).** Si falla
   una consulta del estado de la red, o la respuesta de estado o de radio no se entiende, el
   panel avisa, conserva lo que ya sabía y lo vuelve a intentar en el siguiente refresco
   periódico; las consultas de las redes guardadas y de los detalles, si fallan, no detienen
@@ -17,7 +17,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   servicio no está en marcha, también si eso se descubre en esas consultas, al cambiar Wi-Fi
   o al guardar un perfil. Si el IPv4 ya se había guardado, el aviso es que no se pudo
   reaplicar. Al empezar una acción se retira el aviso anterior, para que se vea lo que
-  pasa con ella.
+  pasa con ella. Un aviso previo de tiempo límite o de tamaño tampoco oculta ya que falta
+  nmcli o NetworkManager ni que no se pudo leer el IPv4.
 
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés

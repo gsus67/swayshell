@@ -1828,6 +1828,88 @@ class NetworkRunnerTests(unittest.TestCase):
                         result = {{errorKey, available}};
                     """), {"errorKey": error_key, "available": False})
 
+    def test_absence_replaces_an_earlier_deadline_or_size_warning(self):
+        # The SSID read runs out, the refresh goes on and a later read finds nothing to talk to.
+        replies = json.dumps(self.READ_STEPS["ssids"])
+        for key in ("network.timeout", "network.output_limit"):
+            for step, before in (("active", ""), ("networks", "reply(0, '');")):
+                for code in (8, 127):
+                    with self.subTest(key=key, step=step, code=code):
+                        self.assertEqual(self.scenario(f"""
+                            refresh(false);
+                            for (const data of {replies}) reply(0, data);
+                            abort('{key}'); reply(-1, '');
+                            const before = errorKey;
+                            {before}
+                            const step = task;
+                            reply({code}, '');
+                            result = {{before, step, errorKey, available, statusKey}};
+                        """), {"before": key, "step": step, "errorKey": "network.nmcli_unavailable",
+                               "available": False, "statusKey": "network.unavailable"})
+
+    def test_absence_after_a_failed_action_replaces_its_warning(self):
+        for code in (8, 127):
+            with self.subTest(code=code):
+                self.assertEqual(self.scenario(f"""
+                    available = true;
+                    profiles = [{{name: 'cafe', uuid: 'aabbccdd-1111-2222-3333-444444444444'}}];
+                    applyGlobalDns('dhcp', '');
+                    reply(0, ''); reply(1, '');
+                    const before = errorKey, step = task;
+                    reply({code}, '');
+                    result = {{before, step, errorKey, available}};
+                """), {"before": "network.action_failed", "step": "status",
+                       "errorKey": "network.nmcli_unavailable", "available": False})
+
+    def test_the_refresh_after_a_failed_reapply_keeps_that_warning(self):
+        uuid = "aabbccdd-1111-2222-3333-444444444444"
+        active = f"{uuid}:wlan0:/org/freedesktop/NetworkManager/ActiveConnection/3"
+        for end in ("abort('network.timeout'); reply(-1, '');",
+                    "abort('network.output_limit'); reply(-1, '');",
+                    "reply(8, '');", "reply(127, '');", "reply(1, '');"):
+            with self.subTest(end):
+                self.assertEqual(self.scenario(f"""
+                    available = true; profiles = [{{name: 'cafe', uuid: '{uuid}'}}];
+                    applyIpv4('{uuid}', {{addressEdited: true, method: 'auto'}});
+                    reply(0, '{active}\\n'); reply(0, ''); reply(0, '{active}\\n');
+                    reply(1, ''); reply(0, '{active}\\n'); reply(1, '');
+                    const step = task;
+                    {end}
+                    result = {{step, errorKey, busy}};
+                """), {"step": "status", "errorKey": "network.ipv4_reapply_failed", "busy": False})
+
+    def test_a_failed_ipv4_read_is_not_hidden_by_an_earlier_read_warning(self):
+        # A whole refresh whose SSID read ran out leaves that warning on screen.
+        replies = json.dumps(self.READ_STEPS["ssids"])
+        uuid = "aabbccdd-1111-2222-3333-444444444444"
+        for key in ("network.timeout", "network.output_limit"):
+            for failure in ("reply(1, ''); reply(1, '');", "profiles = []; reply(1, '');"):
+                with self.subTest(key=key, failure=failure):
+                    self.assertEqual(self.scenario(f"""
+                        refresh(false);
+                        for (const data of {replies}) reply(0, data);
+                        abort('{key}'); reply(-1, '');
+                        reply(0, ''); reply(0, ''); reply(0, '');
+                        const before = errorKey, idle = !busy;
+                        readIpv4('{uuid}');
+                        {failure}
+                        result = {{before, idle, errorKey, busy}};
+                    """), {"before": key, "idle": True, "errorKey": "network.ipv4_read_failed",
+                           "busy": False})
+
+    def test_a_failed_ipv4_read_keeps_the_warning_of_a_failed_action(self):
+        for key in ("network.action_failed", "network.ipv4_save_failed", "network.ipv4_reapply_failed"):
+            with self.subTest(key):
+                self.assertEqual(self.scenario(f"""
+                    available = true;
+                    const uuid = 'aabbccdd-1111-2222-3333-444444444444';
+                    profiles = [{{name: 'cafe', uuid}}];
+                    errorKey = '{key}';
+                    readIpv4(uuid);
+                    reply(1, ''); reply(1, '');
+                    result = {{errorKey, busy}};
+                """), {"errorKey": key, "busy": False})
+
     def test_busy_process_rejects_parallel_actions(self):
         self.assertEqual(self.scenario("""
             available = true;

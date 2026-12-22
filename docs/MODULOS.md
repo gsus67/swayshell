@@ -1353,12 +1353,13 @@ los controles para abrir el QR, medir la conexión, buscar redes y conmutar la
 radio Wi-Fi. En equipos solo con Ethernet, la primera vista es Cableado.
 NetworkManager se consulta cada 60 segundos sin forzar escaneos.
 
-Si falla puntualmente una consulta del refresco periódico (un código distinto de
-8 y 127, una respuesta de estado o de radio que no se entiende, el tiempo límite
-o una respuesta demasiado grande), el panel conserva los datos que ya tenía,
-avisa y lo vuelve a intentar en el siguiente refresco periódico. Si falla así la
-consulta del estado general sin que NetworkManager conste como disponible (en la
-primera consulta o después de una ausencia), el estado queda como desconocido.
+Si falla puntualmente una consulta del estado de la red, en el refresco periódico
+o al pulsar «Buscar redes» (un código de error distinto de 8 y 127, una respuesta
+de estado o de radio que no se entiende, el tiempo límite o una respuesta
+demasiado grande), el panel conserva los datos que ya tenía, avisa y lo vuelve a
+intentar en el siguiente refresco periódico. Si falla así la consulta del estado
+general sin que NetworkManager conste como disponible (en la primera consulta o
+después de una ausencia), el estado queda como desconocido.
 Las excepciones son las consultas de los SSID de los perfiles guardados y de los
 detalles de la conexión: si fallan, el refresco sigue con los SSID ya conocidos o
 deja los detalles vacíos, y solo avisa si fue por tiempo límite o por tamaño. La
@@ -1370,8 +1371,13 @@ por tiempo límite o por tamaño. Solo dos códigos significan ausencia: 8
 los datos y el estado pasa a «NetworkManager no disponible».
 
 Una acción que llega a empezar retira el aviso anterior, para mostrar su propio
-resultado. La ausencia detectada al leer el IPv4 sustituye al aviso que hubiera,
-salvo al de que no se pudo reaplicar el IPv4.
+resultado. La ausencia, la descubra la consulta que la descubra, sustituye al
+aviso que hubiera, salvo al de que no se pudo reaplicar el IPv4; este tampoco se
+cambia si después una consulta agota el tiempo límite o el tamaño. El aviso de
+que no se pudo leer el IPv4 sustituye a los anteriores de lectura fallida, de
+tiempo límite y de respuesta demasiado grande (también si estos dos los dejó una
+acción), pero conserva los demás, como `network.action_failed` o el IPv4 sin
+guardar o sin reaplicar, para que no se pierda el resultado de la acción.
 
 La rejilla muestra la dirección y la puerta de enlace de la interfaz activa de
 la pestaña, con la otra conexión activa como respaldo: las IPv4 o, si faltan,

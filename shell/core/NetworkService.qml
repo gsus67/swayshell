@@ -408,7 +408,9 @@ Scope {
     function abort(key: string): void {
         failed = true;
         output = "";
-        errorKey = key;
+        // A later step running out does not undo that the saved IPv4 was not applied.
+        if (errorKey !== "network.ipv4_reapply_failed")
+            errorKey = key;
         if (process.running && Number(process.processId) > 0)
             process.signal(9);
         else {
@@ -493,7 +495,9 @@ Scope {
                     return;
             }
             ipv4Reads = Object.assign({}, ipv4Reads, {[uuid]: "done"});
-            if (!errorKey || errorKey === "network.read_failed")
+            // It replaces the warnings of earlier reads, not those of an action. When this read
+            // itself ran out of time or space, its own warning stays.
+            if (!failed && ["", "network.read_failed", "network.timeout", "network.output_limit"].includes(errorKey))
                 errorKey = "network.ipv4_read_failed";
             return;
         }
@@ -532,12 +536,15 @@ Scope {
                 statusKey = "common.unknown";
             if (["ipv4After", "ipv4Reapply", "ipv4FallbackCheck", "ipv4Up"].includes(kind))
                 errorKey = "network.ipv4_reapply_failed";
-            else if (!errorKey && !absent && kind.startsWith("ipv4"))
-                errorKey = "network.ipv4_save_failed";
-            if (!errorKey)
-                errorKey = absent ? "network.nmcli_unavailable"
+            else if (absent) {
+                // Absence replaces any earlier warning, except that a saved IPv4 was not applied.
+                if (errorKey !== "network.ipv4_reapply_failed")
+                    errorKey = "network.nmcli_unavailable";
+            } else if (!errorKey) {
+                errorKey = kind.startsWith("ipv4") ? "network.ipv4_save_failed"
                     : ["status", "radio", "devices", "profiles", "active", "networks"].includes(kind)
                     ? "network.read_failed" : "network.action_failed";
+            }
             if (kind === "hotspotActivate" && failedHotspot?.uuid && available)
                 start("hotspotCleanup", Model.hotspotStopArgs(failedHotspot.uuid));
             else if (["globalDnsStep", "ipv4After", "ipv4Reapply", "ipv4FallbackCheck", "ipv4Up"].includes(kind) && available) {
