@@ -9,8 +9,11 @@ import zlib
 
 
 MAX_EDGE = 512
-# Also bounds what validating one file can cost: every image of an ICO is decompressed.
 MAX_ICO_IMAGES = 32
+# What bounds the cost of validating and classifying an ICO: several entries may name the same few bytes,
+# so the pixels of every entry add up. Room for each size up to 256 px in three color depths, or for two
+# images of 512 px.
+MAX_ICO_PIXELS = 2 * MAX_EDGE * MAX_EDGE
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
 PNG_DEPTHS = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
@@ -86,16 +89,19 @@ def _png_row_pixels(row, width, depth, kind, palette, transparent):
         yield tuple(value * 255 // scale for value in rgb)
 
 
-def _png_image(data):
+def _png_image(data, check_indices=True):
     """What a PNG needs to be drawn; raises unless it is whole, from IHDR to IEND, and undamaged."""
     width, height, depth, kind, compression, filtering, interlace = struct.unpack_from(">IIBBBBB", data, 16)
     if (data[8:16] != b"\0\0\0\x0dIHDR" or not 0 < width <= MAX_EDGE or not 0 < height <= MAX_EDGE
             or depth not in PNG_DEPTHS.get(kind, ()) or compression or filtering or interlace not in (0, 1)):
         raise ValueError("unsupported PNG header")
-    palette = ()
+    palette = None
     transparent = ()
     compressed = bytearray()
+    previous = b""
+    has_data = False
     offset = 8
+    # The first chunk has been checked above to be the header.
     while True:
         if offset + 12 > len(data):
             raise ValueError("PNG without IEND")
@@ -104,17 +110,31 @@ def _png_image(data):
         if end + 4 > len(data) or zlib.crc32(data[offset + 4:end]) != struct.unpack_from(">I", data, end)[0]:
             raise ValueError("damaged PNG chunk")
         chunk = data[offset + 8:end]
+        # Image readers refuse what follows, so none of it is an icon.
         if tag == b"PLTE":
+            if palette is not None or has_data or not 0 < len(chunk) <= 3 * 256:
+                raise ValueError("invalid PNG palette")
             palette = tuple(struct.iter_unpack("BBB", chunk))
         elif tag == b"tRNS":
             transparent = chunk if kind == 3 else tuple(value for value, in struct.iter_unpack(">H", chunk))
         elif tag == b"IDAT":
+            if has_data and previous != b"IDAT":
+                raise ValueError("split PNG image data")
+            has_data = True
             compressed.extend(chunk)
         elif tag == b"IEND":
             break
+        # A lowercase first letter marks the chunks a reader may skip; the header comes only once.
+        elif offset != 8 and not (tag.isalpha() and tag[:1].islower()):
+            raise ValueError("unknown critical PNG chunk")
+        previous = tag
         offset = end + 4
-    if kind == 3 and not 0 < len(palette) <= 1 << depth:
-        raise ValueError("invalid PNG palette")
+    palette = palette or ()
+    if kind == 3:
+        if not 0 < len(palette) <= 1 << depth:
+            raise ValueError("invalid PNG palette")
+        # Alpha values beyond the palette must not hide an index that is outside it.
+        transparent = transparent[:len(palette)]
 
     bits = PNG_CHANNELS[kind] * depth
     step = (bits + 7) // 8
@@ -136,7 +156,7 @@ def _png_image(data):
             raise ValueError("invalid PNG filter")
         offset = end
     # Only a palette shorter than its depth allows can be overrun, and the indices are behind the filters.
-    if kind == 3 and len(palette) < 1 << depth:
+    if check_indices and kind == 3 and len(palette) < 1 << depth:
         for columns, row in _png_rows(step, passes, inflated):
             _check_indices(row, depth, columns, len(palette))
     return depth, kind, step, palette, transparent, passes, inflated
@@ -168,7 +188,7 @@ def whole_png(data):
     return True
 
 
-def _dib_layout(data, width, height, compressions=(0,)):
+def _dib_layout(data, width, height, compressions=(0,), check_indices=True):
     """Offsets inside the bitmap of an ICO image; raises unless its header is sound and its pixels are there."""
     header, dib_width, dib_height, planes, depth, compression = struct.unpack_from("<IiiHHI", data)
     if (not 40 <= header <= len(data) or dib_width != width or abs(dib_height) not in (height, 2 * height)
@@ -186,7 +206,7 @@ def _dib_layout(data, width, height, compressions=(0,)):
     pixel_end = palette_end + stride * height
     if pixel_end > len(data):
         raise ValueError("incomplete ICO bitmap")
-    if depth <= 8 and colors < 1 << depth:
+    if check_indices and depth <= 8 and colors < 1 << depth:
         for start in range(palette_end, pixel_end, stride):
             _check_indices(data[start:start + stride], depth, width, colors)
     return header, depth, palette_end, stride, pixel_end
@@ -198,28 +218,37 @@ def whole_ico(data):
     end = 6 + 16 * count
     if not 0 < count <= MAX_ICO_IMAGES or end > len(data):
         return False
+    pixels = 0
     try:
         for width, height, size, offset in struct.iter_unpack("<BB6xII", data[6:end]):
             if offset < end or offset + size > len(data):
                 return False
             frame = data[offset:offset + size]
-            if frame.startswith(PNG_SIGNATURE):
+            png = frame.startswith(PNG_SIGNATURE)
+            # A PNG is as large as its own header says, whatever the directory says.
+            width, height = struct.unpack_from(">II", frame, 16) if png else (width or 256, height or 256)
+            pixels += width * height
+            if pixels > MAX_ICO_PIXELS:
+                return False
+            if png:
                 _png_image(frame)
             else:
-                _dib_layout(frame, width or 256, height or 256, compressions=(0, 3))
+                _dib_layout(frame, width, height, compressions=(0, 3))
     except (ValueError, struct.error, zlib.error):
         return False
     return True
 
 
 def _png_pixels(data):
-    depth, kind, step, palette, transparent, passes, inflated = _png_image(data)
+    # Only accepted images are classified: their indices are not checked a second time, and one outside
+    # the palette would still raise while the pixels are read.
+    depth, kind, step, palette, transparent, passes, inflated = _png_image(data, check_indices=False)
     for columns, row in _png_rows(step, passes, inflated):
         yield from _png_row_pixels(row, columns, depth, kind, palette, transparent)
 
 
 def _dib_pixels(data, width, height):
-    header, depth, palette_end, stride, pixel_end = _dib_layout(data, width, height)
+    header, depth, palette_end, stride, pixel_end = _dib_layout(data, width, height, check_indices=False)
     mask_stride = ((width + 31) // 32) * 4
     palette = tuple((r, g, b) for b, g, r, _ in struct.iter_unpack("BBBB", data[header:palette_end]))
     alpha = depth == 32 and any(data[palette_end + 3:pixel_end:4])

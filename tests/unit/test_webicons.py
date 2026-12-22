@@ -177,6 +177,69 @@ class WebIconsTests(unittest.TestCase):
         self.assertTrue(valid(".png", png(0, b"\x04\0")))
         self.assertFalse(valid(".png", png(0, b"\x09\0")))
 
+    def test_png_chunks_an_image_reader_refuses_are_not_icons(self):
+        valid = self.webicons["valid_icon"]
+        data = zlib.compress(b"\0\0")
+        idat, plte = png_chunk(b"IDAT", data), png_chunk(b"PLTE", b"abc")
+
+        def png(kind, *chunks):
+            header = struct.pack(">IIBBBBB", 1, 1, 8, kind, 0, 0, 0)
+            return (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header) + b"".join(chunks)
+                    + png_chunk(b"IEND", b""))
+
+        halves = png_chunk(b"IDAT", data[:4]), png_chunk(b"IDAT", data[4:])
+        note = png_chunk(b"tEXt", b"a\0b")
+        self.assertTrue(valid(".png", png(3, plte, *halves)))
+        self.assertTrue(valid(".png", png(3, plte, idat, note)))
+        self.assertTrue(valid(".png", png(3, png_chunk(b"PLTE", bytes(3 * 256)), idat)))
+        cases = {
+            "palette after the data": png(3, idat, plte),
+            "two palettes": png(3, plte, plte, idat),
+            "empty palette before a good one": png(3, png_chunk(b"PLTE", b""), plte, idat),
+            "more than 256 colors": png(0, png_chunk(b"PLTE", bytes(3 * 257)), idat),
+            "chunk name with a digit": png(0, png_chunk(b"te1t", b""), idat),
+            "half a color": png(3, png_chunk(b"PLTE", b"abcd"), idat),
+            "greyscale with an empty palette": png(0, png_chunk(b"PLTE", b""), idat),
+            "greyscale with a late palette": png(0, idat, plte),
+            "data split by another chunk": png(0, halves[0], note, halves[1]),
+            "unknown critical chunk": png(0, png_chunk(b"ABCD", b""), idat),
+            "second header": png(0, png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0)), idat),
+        }
+        for name, image in cases.items():
+            with self.subTest(case=name):
+                self.assertFalse(valid(".png", image))
+                self.assertFalse(valid(".ico", ico_of(image)))
+
+    def test_an_ico_cannot_multiply_the_cost_of_its_images(self):
+        valid = self.webicons["valid_icon"]
+
+        def repeated(times, frame, size):
+            """An ICO whose entries all name the same bytes."""
+            entry = struct.pack("<BBBBHHII", size, size, 0, 0, 1, 32, len(frame), 6 + 16 * times)
+            return b"\0\0\x01\0" + struct.pack("<H", times) + entry * times + frame
+
+        # The directory says 1x1: the size that counts is the one in the PNG header.
+        large = make_png(512, 512)
+        self.assertTrue(valid(".ico", repeated(2, large, 1)))
+        self.assertFalse(valid(".ico", repeated(3, large, 1)))
+        self.assertFalse(valid(".ico", repeated(32, large, 1)))
+        bitmap = (struct.pack("<IiiHHIIiiII", 40, 256, 512, 1, 1, 0, 0, 0, 0, 0, 0)
+                  + bytes(8) + bytes(32 * 256 * 2))
+        self.assertTrue(valid(".ico", repeated(8, bitmap, 0)))
+        self.assertFalse(valid(".ico", repeated(9, bitmap, 0)))
+        usual = [make_png(edge, edge) for edge in (16, 24, 32, 48, 64, 128, 256)] * 3
+        self.assertTrue(valid(".ico", ico_of(*usual, size=(0, 0))))
+
+    def test_classification_does_not_check_the_palette_indices_again(self):
+        classify = self.webicons["classify_icon"]
+        image = (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 3, 0, 0, 0))
+                 + png_chunk(b"PLTE", bytes(3)) + png_chunk(b"IDAT", zlib.compress(b"\0\0"))
+                 + png_chunk(b"IEND", b""))
+        bitmap = (struct.pack("<IiiHHIIiiII", 40, 1, 2, 1, 8, 0, 0, 0, 0, 1, 0) + bytes(4) + bytes(8))
+        with patch.dict(classify.__globals__, {"_check_indices": Mock(side_effect=AssertionError("checked again"))}):
+            self.assertEqual(classify(".png", image), "dark")
+            self.assertEqual(classify(".ico", ico_of(image, bitmap)), "dark")
+
     def test_palette_images_stay_inside_their_palette(self):
         valid, classify = self.webicons["valid_icon"], self.webicons["classify_icon"]
 

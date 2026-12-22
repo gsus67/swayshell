@@ -28,7 +28,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   guarda ninguno convertido que incumpla esas comprobaciones; elige el que el shell carga
   y deja un solo archivo por entrada al guardar. Un PNG o un ICO cortado o dañado (imagen
   del ICO, paleta, índices de color o filtros incluidos) ya no se da por icono válido, ni un
-  ICO con más de 32 imágenes.
+  ICO con más de 32 imágenes o cuyas entradas sumen más de 524 288 píxeles, para que un
+  archivo pequeño no multiplique el trabajo repitiendo una imagen. Tampoco un PNG con la
+  paleta repetida, vacía, de más de 256 colores o detrás de los datos, con los datos
+  partidos por otro bloque o con un bloque obligatorio desconocido o repetido. Al
+  clasificar el color no se vuelven a comprobar los índices de la paleta.
 
 - **Ajustes: recargar la configuración de Sway (parte 7, refs #214).** La pestaña nueva
   **Sway** tiene el botón «Recargar configuración de Sway»: la comprueba antes y, si hay
