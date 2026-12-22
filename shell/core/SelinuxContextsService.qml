@@ -101,6 +101,11 @@ Scope {
     // The request that was started, and the way back the helper typed for it (the interface asks for
     // the preview of that request again before it runs anything).
     property var lastRequest: null
+    // Counts the changes started here (not the lists that are only read), so that who follows one of
+    // them can tell it from a later one. A list overwrites the result: the last change is kept here
+    // meanwhile, with its way back.
+    property int runs: 0
+    property var keptChange: null
     // How many commands the previewed plan had (a relabel after the rule makes it two).
     property int lastSteps: 1
     property var applyRevert: null
@@ -398,6 +403,15 @@ Scope {
         const rules = previewResult.rules;
         const revert = previewResult.revert;
         lastSteps = steps;
+        if (!Contexts.isListing(request)) {
+            runs += 1;
+            keptChange = null;
+        } else if (lastRequest !== null && !Contexts.isListing(lastRequest)) {
+            keptChange = {applying: false, terminalRunning: false, canRetryInTerminal: false, applyOk: applyOk,
+                applyPartial: applyPartial, terminalDone: terminalDone, applyMessageKey: applyMessageKey,
+                revertRequest: revertRequest, applyRetry: applyRetry, applyRelabelRetry: applyRelabelRetry,
+                lastRequest: lastRequest};
+        }
         resetResult();
         applying = true;
         applyStarting = true;
@@ -440,6 +454,22 @@ Scope {
     function failUnknown(): void {
         failApply("selinux.timeout");
         markUncertain(lastRequest);
+    }
+
+    // Someone else changes the local port rules: the cached list goes, and so does a list still being
+    // read (it may be older than the change) or the message that says the rules are loaded.
+    function dropPorts(): void {
+        localPorts = null;
+        if (lastRequest === null || lastRequest.action !== "list-local-ports")
+            return;
+        if (applying) {
+            applyTimedOut = true;
+            stopApply();
+            failApply(failureKey(lastRequest));
+        } else if (applyMessageKey === loadedKey) {
+            applyOk = false;
+            applyMessageKey = "";
+        }
     }
 
     // A relabel the helper (or the interface) offers, only if it belongs to the rule of `request`.
@@ -551,6 +581,8 @@ Scope {
             .filter(pair => pair[1])
             .map(pair => "--setenv=" + pair.join("="));
         lastSteps = steps;
+        runs += 1;
+        keptChange = null;
         applyMessageKey = "";
         applyRevert = null;
         terminalDone = false;

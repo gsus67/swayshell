@@ -184,11 +184,10 @@ prueba por separado.
   visibilidad).
 - Teclado: Tab recorre la barra lateral y la página; las flechas arriba y abajo cambian
   de sección y se detienen en los extremos, Intro o Espacio la eligen y Esc cierra (o
-  cancela la confirmación abierta, solo en las páginas del cortafuegos y de booleanos).
-  Un clic fuera la cierra. Si `openOn` o `selectPage` cambian la página con la ventana
-  abierta, el foco pasa a la entrada de la página mostrada, y al salir de la página del
-  cortafuegos o de la de booleanos se cancela su confirmación pendiente. Mientras se
-  aplica un cambio de booleano o su terminal pide la clave, la página de booleanos tampoco
+  cancela la confirmación abierta en la página). Un clic fuera la cierra. Si `openOn` o
+  `selectPage` cambian la página con la ventana abierta, el foco pasa a la entrada de la
+  página mostrada, y al salir de una página se cancela su confirmación pendiente. Mientras
+  se aplica un cambio de booleano o su terminal pide la clave, la página de booleanos tampoco
   cede la selección (como la del cortafuegos).
 - `shell/core/SelinuxService.qml` ejecuta `python3 core/selinux_cli.py summary` solo
   cuando se abre o se cambia a la página de SELinux (o con «Volver a leer»); nunca al
@@ -775,13 +774,13 @@ las claves en `i18n/es.json` y `i18n/en.json`.
 ## Avisos de denegaciones: acciones (PR 6b)
 
 Backend de los avisos en `selinux.py`, `selinux_cli.py` y `SelinuxService.qml`. La página
-de la interfaz no forma parte de esta entrega.
+de la interfaz se describe en «Página de avisos (PR 6c)».
 
 ### Acciones del puente
 
 | Acción | Qué hace | Polkit |
 | --- | --- | --- |
-| `alerts` | `sealert -l '*'` como el usuario; clasifica cada sugerencia | No |
+| `alerts` | `sealert -l '*'` como el usuario (y `getsebool -a` si hay avisos); clasifica cada sugerencia | No |
 | `preview-apply-alert-fix <true\|false> <sugerencia>` | Comandos exactos de una sugerencia `safe` | No |
 | `apply-alert-fix <true\|false> <sugerencia>` | Aplica esa sugerencia | Sí |
 | `preview-set-enforcing` | Comando para volver a `enforcing` | No |
@@ -795,6 +794,10 @@ El primer argumento de las dos acciones de corrección es el `labelRule` del avi
   una confirmación explícita.
 - `sealert` se ejecuta sin shell ni pty, con 60 s de límite y 1 MiB de salida. La salida
   no traduce los finales de línea: una orden con CR queda como `advanced`, solo texto.
+- Solo si hay avisos se ejecuta después `getsebool -a`, también sin privilegios, para saber
+  qué booleanos existen.
+- `sealert` muere con el puente que lo lanzó (señal de muerte del padre del núcleo): cancelar
+  la lectura no deja un proceso huérfano sin límite de tiempo.
 - Sin `sealert` no se ejecuta nada y la respuesta `selinux.alerts_missing` lleva el
   paquete `setroubleshoot-server`. La interfaz muestra su propia orden de instalación.
 - La sugerencia se vuelve a adaptar y validar al previsualizar y al aplicar. El `argv`
@@ -817,3 +820,40 @@ El primer argumento de las dos acciones de corrección es el `labelRule` del avi
 
 Pruebas: `tests/unit/test_selinux.py` (backend y puente) y
 `tests/unit/test_security_window.py` (servicio QML).
+
+## Página de avisos (PR 6c)
+
+Página «Avisos» de la ventana de Seguridad (`SelinuxAlertsView.qml`), que se abre con
+`openOn(pantalla, "alerts")` o desde la barra lateral. Una vez leídos, la entrada muestra
+cuántos hay.
+
+- Abrir la página no lee nada. «Leer los avisos…» muestra los comandos exactos
+  (`sealert -l '*'` y, si hay avisos, `getsebool -a`) y solo al confirmar se ejecutan, como
+  el usuario. Se puede cancelar. Cerrar la ventana (también con Esc) termina las lecturas en
+  curso; un cambio en marcha no se interrumpe.
+- Si una lectura cancelada aún no ha terminado, la confirmación sigue abierta y lo dice.
+- Si falta `setroubleshoot-server`, una tarjeta muestra la orden de `dnf` y puede abrir
+  una terminal con ella escrita; no se ejecuta hasta que el usuario pulsa Intro. Si la
+  terminal no llega a abrirse o la orden falla, la tarjeta se queda y lo indica.
+- Filtros «Todos» y «Con solución aplicable», y búsqueda por programa o ruta. Sin
+  coincidencias se muestra el término buscado y «Limpiar filtro».
+- Un aviso sin proceso o sin destino conocidos lleva un título alternativo.
+- Una sugerencia segura se aplica con «Revisar y aplicar…», tras ver los comandos exactos.
+  Una avanzada es de solo lectura, con «Copiar comando». Una descartada no se muestra.
+- El texto de `sealert` se pinta siempre como texto plano.
+- Tras aplicar, la tarjeta de resultado ofrece deshacer o reintentar cuando el servicio lo
+  permite, cada uno con su propia confirmación. Deshacer una regla de puerto pide leer
+  antes las reglas locales en la página de contextos.
+- La tarjeta solo sigue la petición lanzada desde Avisos, también tras cerrar y reabrir la
+  ventana; un cambio hecho después en otra página no aparece en ella. También informa de que
+  se cerró la terminal de reintento, como aviso y no como error. Volver a Enforcing conserva
+  el deshacer del arreglo anterior.
+- Al terminar o cancelar, el foco pasa al resultado o a un control visible.
+- Una solución de puerto descarta la lista de reglas locales ya cargada al empezar y al
+  terminar (también una lectura en curso): hay que volver a leerla.
+- Mientras se aplica un cambio, la página no cede la selección ni retiene el teclado, para
+  que Polkit pueda pedir la autorización.
+- El resumen ofrece «Volver a Enforcing» solo en modo permisivo, con confirmación.
+
+Pruebas: `tests/unit/test_security_window.py` (vista, ventana y teclado) y
+`tests/unit/test_startmenu_maintenance.py` (orden de instalación).

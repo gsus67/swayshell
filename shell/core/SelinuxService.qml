@@ -88,6 +88,10 @@ Scope {
     property var applied: null
     // {name, value, scope} of the last change that was started (for a retry in a terminal).
     property var lastRequest: null
+    // Counts the changes started here, so that who follows one of them can tell it from a later one.
+    property int booleanRuns: 0
+    // The terminal of the last change ran and was closed: what it did is not known here.
+    property bool booleanTerminalDone: false
     readonly property bool terminalRunning: terminal.running
     property bool terminalStarting: false
     // The change failed (authorization denied or the command failed): it can be retried in a terminal.
@@ -134,8 +138,17 @@ Scope {
     property var actionRevert: null
     property string actionMessageKey: ""
     property var lastAction: null
+    // What the alerts page shows of its last fix. It lives here because the page is destroyed when the
+    // window closes. `followVia` ("boolean", "contexts" or "") and `followRun` say which later change,
+    // an undo or a retry, replaced the fix; `keptFix` is the outcome of the fix while a return to
+    // enforcing owns the properties above.
+    property string followVia: ""
+    property int followRun: 0
+    property var keptFix: null
     // Added to the time the helper may take for the steps of a fix.
     property int actionMarginMs: 15000
+    // A fix of a port started or ended: the local port rules read before are not trusted any more.
+    signal portRulesTouched()
 
     Component.onDestruction: {
         stopProcess();
@@ -446,6 +459,8 @@ Scope {
         applyMessageKey = "";
         applied = null;
         lastRequest = {name: name, value: value, scope: scope};
+        booleanRuns += 1;
+        booleanTerminalDone = false;
         applyDeadline.interval = scope === "permanent" ? applyPermanentTimeoutMs : applySessionTimeoutMs;
         applyDeadline.restart();
         applyProcess.command = [interpreter, "-B", helper, "set-boolean", name, value, scope];
@@ -511,6 +526,8 @@ Scope {
             .filter(pair => pair[1])
             .map(pair => "--setenv=" + pair.join("="));
         applyMessageKey = "";
+        booleanRuns += 1;
+        booleanTerminalDone = false;
         terminalStarting = true;
         terminal.command = ["/usr/bin/systemd-run", "--user", "--wait", "--collect", "--expand-environment=no",
             "-p", "Type=exec", ...session, "--",
@@ -749,6 +766,13 @@ Scope {
         if (actionApplying || actionProcess.running || applying || applyProcess.running || terminal.running
                 || !actionPreviewReady || !sameAction(request, actionRequest))
             return false;
+        if (request.action === "apply-alert-fix") {
+            keptFix = null;
+            followVia = "";
+        } else if (lastAction !== null && lastAction.action === "apply-alert-fix") {
+            keptFix = {applying: false, ok: actionOk, partial: actionPartial, key: actionMessageKey,
+                revert: actionRevert, retry: actionRetry, relabel: actionRelabelRetry, terminal: null};
+        }
         actionApplying = true;
         actionApplyStarting = true;
         actionApplyTimedOut = false;
@@ -763,6 +787,8 @@ Scope {
         actionDeadline.restart();
         actionProcess.command = [interpreter, "-B", helper, request.action, ...request.arguments];
         actionProcess.running = true;
+        if (request.fields.operation === "port")
+            portRulesTouched();
         return true;
     }
 
@@ -813,6 +839,8 @@ Scope {
             refresh();
         else if (lastAction.fields.operation === "boolean")
             loadBooleans();
+        else if (lastAction.fields.operation === "port")
+            portRulesTouched();
     }
 
     function completeAction(code: int, exitStatus: int, response: string): void {
@@ -1058,6 +1086,11 @@ Scope {
                 service.failApply("selinux.apply_failed");
             }
         }
-        onExited: service.loadBooleans()
+        // The terminal was closed. What it did is not known here: that is said, and the list is read.
+        onExited: {
+            service.booleanTerminalDone = true;
+            service.applyMessageKey = "selinux.boolean_terminal_done";
+            service.loadBooleans();
+        }
     }
 }

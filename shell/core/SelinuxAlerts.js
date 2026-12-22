@@ -10,6 +10,8 @@ const maxAlerts = 200;
 const maxSuggestions = 20;
 const responseLimit = 16777216;
 const installHint = "sudo dnf install setroubleshoot-server";
+// What the helper runs to read the alerts (as the user), shown before it runs.
+const readCommand = "/usr/bin/sealert -l '*'";
 const kinds = ["safe", "advanced", "discarded"];
 const listKeys = ["", "selinux.alert.more_alerts", "selinux.alert.more_suggestions"];
 const normalizationRule = /^selinux\.alert\.norm_[a-z_]{1,64}$/;

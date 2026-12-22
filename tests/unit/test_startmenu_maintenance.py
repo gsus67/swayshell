@@ -1894,10 +1894,28 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     ["/usr/bin/sudo", "--", "/usr/bin/systemctl", "enable", "--now", "firewalld"],
                 ] if line == suggestion else [])
 
-    def test_terminal_prompt_only_admits_the_fedora_firewall_command(self):
+    def test_terminal_prompt_prefills_the_alerts_package_install(self):
+        launch = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")["main"]
+        suggestion = "sudo dnf install setroubleshoot-server"
+        with (
+            patch("os.geteuid", return_value=1000),
+            patch("os.path.samefile", return_value=True),
+            patch("sys.stdin.isatty", return_value=True),
+            patch("readline.insert_text"),
+            patch("readline.set_startup_hook"),
+            patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run,
+            patch("builtins.input", return_value=suggestion),
+            patch("sys.stdout", new_callable=io.StringIO),
+        ):
+            self.assertEqual(launch(["en", suggestion]), 0)
+        self.assertEqual([call.args[0] for call in run.call_args_list],
+                         [["/usr/bin/sudo", "--", "/usr/bin/dnf", "install", "setroubleshoot-server"]])
+
+    def test_terminal_prompt_only_admits_the_fedora_commands(self):
         helper = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
         self.assertEqual(list(helper["INSTALL_COMMANDS"]),
-                         ["sudo dnf install firewalld && sudo systemctl enable --now firewalld"])
+                         ["sudo dnf install firewalld && sudo systemctl enable --now firewalld",
+                          "sudo dnf install setroubleshoot-server"])
         for suggestion in ("sudo pacman -S ufw && sudo systemctl enable --now ufw",
                            "sudo apt install ufw && sudo ufw enable"):
             with (

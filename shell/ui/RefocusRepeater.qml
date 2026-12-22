@@ -20,7 +20,8 @@ Repeater {
         // A network port also goes by its protocol: 22/tcp and 22/udp are two rows.
         if (entry.port !== undefined)
             return JSON.stringify([entry.card ?? "", entry.node ?? "", entry.port, entry.protocol ?? ""]);
-        return JSON.stringify([entry.isStream ? entry.id ?? entry.name : entry.name]);
+        // Entries without a name (the denial alerts) go by their id.
+        return JSON.stringify([entry.isStream ? entry.id ?? entry.name : entry.name ?? entry.id]);
     }
 
     // The controls of a row that can take the keyboard: itself, or the ones inside it. A plain item

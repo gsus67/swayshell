@@ -16,6 +16,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   porcentaje de batería, si está activado, se escribe en ese botón en una barra horizontal,
   salvo que la batería esté guardada en la flecha de la bandeja.
 
+- **SELinux: página «Avisos» en la ventana de Seguridad (PR 6c, refs #150).** Los avisos de
+  denegaciones se leen solo tras confirmar los comandos exactos, y cancelar o cerrar la
+  ventana detiene la lectura. Las sugerencias seguras se revisan y aplican, las avanzadas
+  solo se pueden copiar, y el resultado permite deshacer o reintentar. Si falta `setroubleshoot-server`, la página ayuda a instalarlo, y el resumen
+  ofrece volver a Enforcing desde el modo permisivo.
 - **SELinux: backend de los avisos de denegaciones (PR 6b, refs #209).** El puente y el
   servicio leen los avisos con `sealert` (solo cuando se pide), aplican únicamente las
   sugerencias seguras, reconstruidas con los validadores propios, y permiten volver del

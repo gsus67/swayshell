@@ -339,6 +339,7 @@ class RunArgvTests(unittest.TestCase):
         self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
         self.assertEqual(kwargs["stdout"], subprocess.PIPE)
         self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+        self.assertTrue(callable(kwargs["preexec_fn"]))
 
     def test_an_explicit_environment_replaces_the_minimal_one_as_a_copy(self):
         given = {"LC_ALL": "C", "LANG": "C", "XDG_RUNTIME_DIR": "/run/user/1000"}
@@ -346,6 +347,41 @@ class RunArgvTests(unittest.TestCase):
             se.run_argv(["/usr/bin/systemd-run", "--user"], env=given)
         self.assertEqual(popen.call_args.kwargs["env"], given)
         self.assertIsNot(popen.call_args.kwargs["env"], given)
+        # The wrapped privileged command has its own unit and limits.
+        self.assertIsNone(popen.call_args.kwargs["preexec_fn"])
+
+    def test_the_command_dies_with_a_helper_that_is_killed(self):
+        # The interface cancels a read with SIGKILL: sealert must not go on alone.
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from swayshell import selinux; "
+                "selinux.run_argv(['/usr/bin/sleep', '30'])")
+        helper = subprocess.Popen([sys.executable, "-I", "-c", code, str(ROOT / "lib")])
+        self.addCleanup(helper.wait)
+        self.addCleanup(helper.kill)
+
+        def state(pid):
+            try:
+                return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+            except FileNotFoundError:
+                return "gone"
+
+        def command_of(pid):
+            try:
+                return Path(f"/proc/{pid}/cmdline").read_bytes()
+            except FileNotFoundError:
+                return b""
+
+        child, deadline = 0, time.monotonic() + 10
+        while not child and time.monotonic() < deadline:
+            found = Path(f"/proc/{helper.pid}/task/{helper.pid}/children").read_text().split()
+            child = next((int(pid) for pid in found if command_of(pid).startswith(b"/usr/bin/sleep\0")), 0)
+            time.sleep(0.02)
+        self.assertTrue(child, "the command never started")
+        helper.kill()
+        helper.wait()
+        deadline = time.monotonic() + 10
+        while state(child) not in ("gone", "Z", "X") and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertIn(state(child), ("gone", "Z", "X"))
 
     def test_a_missing_executable_is_a_result_not_an_exception(self):
         result = se.run_argv(["/nonexistent/swayshell-selinux-test"])

@@ -10,11 +10,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
 from swayshell.i18n import t, using_language
 
 
+DNF_INSTALL = ("/usr/bin/dnf", "install")
+
 INSTALL_COMMANDS = {
     "sudo dnf install firewalld && sudo systemctl enable --now firewalld": (
-        ("/usr/bin/dnf", "install", "firewalld"),
+        (*DNF_INSTALL, "firewalld"),
         ("/usr/bin/systemctl", "enable", "--now", "firewalld"),
     ),
+    "sudo dnf install setroubleshoot-server": ((*DNF_INSTALL, "setroubleshoot-server"),),
 }
 
 

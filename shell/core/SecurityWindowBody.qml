@@ -29,6 +29,7 @@ FocusScope {
     readonly property Item selinuxPage: selinuxView
     readonly property Item booleansPage: booleansView
     readonly property Item contextsPage: contextsView
+    readonly property Item alertsPage: alertsView
     readonly property Item firewallPage: firewallView
     readonly property Item scrollerItem: scroller
 
@@ -107,10 +108,19 @@ FocusScope {
         scroller.contentY = 0;
     }
 
-    // Esc cancels the confirmation open on the Firewall, booleans or contexts page; otherwise it
-    // closes the window.
+    // The alerts entry says how many there are once they have been read.
+    function entryCount(pageId: string): string {
+        const selinux = controller.selinux;
+        return pageId === "alerts" && selinux && selinux.alertsStatus === "ok" ? " (" + selinux.alertsTotal + ")" : "";
+    }
+
+    // Esc cancels the confirmation open on the page; otherwise it closes the window.
     function handleEscape(): void {
-        if (controller.page === "firewall" && firewallView.confirming)
+        if (controller.page === "selinux" && selinuxView.confirming)
+            selinuxView.cancelConfirmation();
+        else if (controller.page === "alerts" && alertsView.confirming)
+            alertsView.cancelConfirmation();
+        else if (controller.page === "firewall" && firewallView.confirming)
             firewallView.cancelConfirmation();
         else if (controller.page === "booleans" && booleansView.confirming)
             booleansView.cancelConfirmation();
@@ -134,9 +144,13 @@ FocusScope {
             rootItem.focusCurrentPage();
         }
 
-        // A confirmation of the Firewall or booleans page must not survive out of sight: it could
-        // run a command on a state that has changed since it was armed.
+        // A confirmation of any page must not survive out of sight: it could run a command on a
+        // state that has changed since it was armed.
         function onPageChanged(): void {
+            if (rootItem.controller.page !== "selinux")
+                selinuxView.cancelConfirmation();
+            if (rootItem.controller.page !== "alerts")
+                alertsView.cancelConfirmation();
             if (rootItem.controller.page !== "firewall")
                 firewallView.cancelConfirmation();
             if (rootItem.controller.page !== "booleans")
@@ -162,6 +176,8 @@ FocusScope {
             if (rootItem.controller.selinux && rootItem.controller.selinux.terminalRunning)
                 return;
             if (rootItem.controller.contexts && rootItem.controller.contexts.terminalRunning)
+                return;
+            if (rootItem.controller.packageTerminal && rootItem.controller.packageTerminal.running)
                 return;
             rootItem.controller.close();
         }
@@ -264,7 +280,7 @@ FocusScope {
                             border.color: Theme.accent
                             activeFocusOnTab: true
                             Accessible.role: Accessible.PageTab
-                            Accessible.name: I18n.t(entry.modelData.labelKey)
+                            Accessible.name: I18n.t(entry.modelData.labelKey) + rootItem.entryCount(entry.modelData.id)
                             Accessible.selected: entry.current
                             // A row that waits for the Firewall page keeps its place for a screen
                             // reader (focusable, activatable) and says that it is unavailable.
@@ -308,7 +324,7 @@ FocusScope {
                                 anchors.leftMargin: Theme.spacing
                                 anchors.rightMargin: Theme.spacing
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: I18n.t(entry.modelData.labelKey)
+                                text: I18n.t(entry.modelData.labelKey) + rootItem.entryCount(entry.modelData.id)
                                 textFormat: Text.PlainText
                                 elide: Text.ElideRight
                                 color: Theme.text
@@ -357,7 +373,7 @@ FocusScope {
                     readonly property Item target: tab
 
                     objectName: "securityTab_" + modelData.id
-                    label: I18n.t(modelData.tabKey)
+                    label: I18n.t(modelData.tabKey) + rootItem.entryCount(modelData.id)
                     highlighted: current
                     // While the Firewall page is working the other sections wait.
                     interactive: current || !rootItem.controller.pageLocked
@@ -404,10 +420,12 @@ FocusScope {
                 height: rootItem.controller.page === "selinux" ? selinuxView.implicitHeight
                     : rootItem.controller.page === "booleans" ? booleansView.implicitHeight
                     : rootItem.controller.page === "contexts" ? contextsView.implicitHeight
+                    : rootItem.controller.page === "alerts" ? alertsView.implicitHeight
                     : firewallView.implicitHeight
 
                 // The card grows when its preview arrives: its buttons must stay in view.
-                onHeightChanged: if (booleansView.confirming || contextsView.confirming) rootItem.revealFocused()
+                onHeightChanged: if (booleansView.confirming || contextsView.confirming || alertsView.confirming
+                        || selinuxView.confirming) rootItem.revealFocused()
 
                 SelinuxSummaryView {
                     id: selinuxView
@@ -416,6 +434,41 @@ FocusScope {
                     visible: rootItem.controller.page === "selinux"
                     selinux: rootItem.controller.selinux
                     onBooleansRequested: rootItem.chooseEntry("booleans")
+                    // Same scroll contract as the booleans page.
+                    onConfirmingChanged: {
+                        if (confirming) {
+                            rootItem.scrollBeforeConfirmation = scroller.contentY;
+                            scroller.contentY = 0;
+                        }
+                    }
+                    onConfirmationClosed: {
+                        if (rootItem.scrollBeforeConfirmation >= 0 && rootItem.controller.page === "selinux")
+                            scroller.contentY = Math.min(rootItem.scrollBeforeConfirmation, rootItem.maxScroll());
+                        rootItem.scrollBeforeConfirmation = -1;
+                    }
+                }
+
+                SelinuxAlertsView {
+                    id: alertsView
+                    objectName: "securityAlertsView"
+                    width: parent.width
+                    visible: rootItem.controller.page === "alerts"
+                    selinux: rootItem.controller.selinux
+                    contexts: rootItem.controller.contexts
+                    installTerminal: rootItem.controller.packageTerminal
+                    // Same scroll contract as the booleans page, except after a confirmation that started
+                    // something: what shows it is at the top.
+                    onConfirmingChanged: {
+                        if (confirming) {
+                            rootItem.scrollBeforeConfirmation = scroller.contentY;
+                            scroller.contentY = 0;
+                        }
+                    }
+                    onConfirmationClosed: started => {
+                        if (!started && rootItem.scrollBeforeConfirmation >= 0 && rootItem.controller.page === "alerts")
+                            scroller.contentY = Math.min(rootItem.scrollBeforeConfirmation, rootItem.maxScroll());
+                        rootItem.scrollBeforeConfirmation = -1;
+                    }
                 }
 
                 SelinuxBooleansView {
