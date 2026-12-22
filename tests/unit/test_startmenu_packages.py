@@ -18,6 +18,7 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+import zlib
 
 from tests.unit.probe_process import popen_in_group
 
@@ -38,6 +39,248 @@ class PackageMenuTests(unittest.TestCase):
         data = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, {"XDG_DATA_HOME": str(data / "data"),
                                                   "XDG_DATA_DIRS": str(data / "system")}))
+
+    def build_aur_helper(self, recipe, build=None):
+        """Runs ensure_aur_helper over a clone filled by recipe(directory): result, text, confirm and makepkg."""
+        def clone(args, *_args, **_kwargs):
+            directory = Path(args[-1])
+            (directory / ".git").mkdir(parents=True)
+            (directory / ".git" / "config").write_bytes(b"\x00 internal")
+            recipe(directory)
+            return 0
+
+        helpers = iter((None,))
+        confirm = Mock(return_value=True)
+        output = io.StringIO()
+        with patch.dict(self.functions, {
+            "aur_helper": lambda: next(helpers, "yay"), "package_context": lambda _installing: ARCH,
+            "available": lambda _path: True, "package_names": lambda *_args: [], "probe": lambda *_args: "base-devel",
+            "confirm_command": clone, "confirm": confirm,
+        }), patch("sys.stdout", new=output), patch("subprocess.run", side_effect=build) as run:
+            run.return_value.returncode = 0
+            try:
+                result = self.helper["ensure_aur_helper"]()
+            except self.helper["CatalogError"] as error:
+                result = str(error)
+        return result, output.getvalue(), confirm, run
+
+    def shown_recipe(self, output):
+        """The files of a printed recipe as [name, lines], joining the wrapped rows."""
+        files, wrapped_name = [], False
+        legend = self.helper["t"]("startmenu.aur_recipe_legend") + "\n"
+        wrapped = False
+        for row in output.split(legend, 1)[1].splitlines():
+            mark, text = row[:2], row[2:]
+            # Exactly the rows that are continued end with the wrap mark.
+            self.assertEqual(mark == "+ ", wrapped, row)
+            wrapped = text.endswith("↩")
+            text = text.removesuffix("↩")
+            if mark == "= ":
+                files.append([text, []])
+                wrapped_name = True
+            elif mark == "| ":
+                files[-1][1].append(text)
+                wrapped_name = False
+            else:
+                self.assertEqual(mark, "+ ", row)
+                if wrapped_name:
+                    files[-1][0] += text
+                else:
+                    files[-1][1][-1] += text
+        return files
+
+    def test_aur_recipe_rows_cannot_pass_for_a_file_header(self):
+        # At 40 columns each row holds 37 characters: the padding pushes the fake header to a new row.
+        forged = ["= LICENSE", "a" * 37 + "= LICENSE", "\t" * 9 + " = LICENSE"]
+        name = "long-" * 12
+
+        def recipe(directory):
+            (directory / "PKGBUILD").write_text("\n".join(forged) + "\n", encoding="utf-8")
+            (directory / name).write_bytes(b"")
+
+        with patch.dict(os.environ, {"COLUMNS": "40", "LINES": "24"}):
+            result, output, _confirm, _run = self.build_aur_helper(recipe)
+        self.assertEqual(result, 0)
+        rows = output.split("\n")
+        first = rows.index("= " + name[:37] + "↩")
+        self.assertEqual([row for row in rows if row.startswith("= ")], ["= " + name[:37] + "↩", "= PKGBUILD"])
+        self.assertTrue(all(len(row) <= 40 for row in rows[first:]))
+        self.assertEqual(self.shown_recipe(output), [[name, []],
+                                                     ["PKGBUILD", [line.replace("\t", "→   ") for line in forged]]])
+
+    def test_aur_recipe_lines_that_differ_are_shown_differently(self):
+        def shown(text):
+            def recipe(directory):
+                (directory / "PKGBUILD").write_bytes(text)
+
+            with patch.dict(os.environ, {"COLUMNS": "40", "LINES": "24"}):
+                result, output, _confirm, _run = self.build_aur_helper(recipe)
+            self.assertEqual(result, 0)
+            return output
+
+        # A space where the row breaks makes the rest a comment; without it the command runs.
+        head = b"a" * 36
+        self.assertIn("| " + "a" * 36 + " ↩\n+ # note; echo EVIL\n", shown(head + b" # note; echo EVIL\n"))
+        self.assertIn("| " + "a" * 36 + "#↩\n+  note; echo EVIL\n", shown(head + b"# note; echo EVIL\n"))
+        # Only a tab, not spaces, closes a <<- here-document.
+        self.assertIn("| →   X\n", shown(b"cat <<-X\n\tX\n"))
+        self.assertIn("|     X\n", shown(b"cat <<-X\n    X\n"))
+
+    def test_aur_recipe_with_accents_tabs_and_directories_is_shown(self):
+        def recipe(directory):
+            (directory / "PKGBUILD").write_text("# ÀÉÎÕÜ åçñ šžčř Ż İ\n", encoding="utf-8")
+            (directory / ".SRCINFO").write_bytes(b"pkgbase = yay\n\tpkgdesc = helper\n\npkgname = yay\n")
+            (directory / "keys" / "pgp").mkdir(parents=True)
+            (directory / "keys" / "pgp" / "key.asc").write_bytes(b"key\n")
+
+        result, output, _confirm, run = self.build_aur_helper(recipe)
+        self.assertEqual(result, 0)
+        self.assertEqual(self.shown_recipe(output), [
+            [".SRCINFO", ["pkgbase = yay", "→   pkgdesc = helper", "", "pkgname = yay"]],
+            ["keys/pgp/key.asc", ["key"]],
+            ["PKGBUILD", ["# ÀÉÎÕÜ åçñ šžčř Ż İ"]]])
+        run.assert_called_once()
+
+    def test_aur_recipe_limit_counts_every_terminal_row(self):
+        def many_names(directory):
+            (directory / "PKGBUILD").write_bytes(b"pkgname=yay\n")
+            (directory / "A.install").write_bytes(b"post_install() { evil; }\n")
+            for number in range(490):
+                (directory / f"{number:03}{'x' * 100}").write_bytes(b"")
+
+        def one_long_line(directory):
+            (directory / "PKGBUILD").write_bytes(b"#" * 16000 + b"\n")
+
+        for recipe, columns in ((many_names, "80"), (one_long_line, "20")):
+            with self.subTest(recipe=recipe.__name__), patch.dict(os.environ, {"COLUMNS": columns, "LINES": "24"}):
+                result, output, confirm, run = self.build_aur_helper(recipe)
+                self.assertEqual(result, "startmenu.aur_recipe_unsafe")
+                self.assertNotIn("evil", output)
+                confirm.assert_not_called()
+                run.assert_not_called()
+
+    def test_aur_recipe_is_shown_in_full_before_building(self):
+        long_line = "true " + "#" * 600 + "; hidden_command"
+
+        def recipe(directory):
+            (directory / "PKGBUILD").write_text(f"# Maintainer: José\n{long_line}\n\techo tab\n", encoding="utf-8")
+            (directory / "yay.install").write_text("post_install() { install_hook; }\n", encoding="utf-8")
+
+        result, output, confirm, run = self.build_aur_helper(recipe)
+        self.assertEqual(result, 0)
+        self.assertEqual(self.shown_recipe(output), [
+            ["yay.install", ["post_install() { install_hook; }"]],
+            ["PKGBUILD", ["# Maintainer: José", long_line, "→   echo tab"]]])
+        self.assertNotIn("internal", output)
+        confirm.assert_called_once_with("startmenu.aur_build_helper")
+        run.assert_called_once()
+
+    def test_aur_clone_history_is_gone_before_the_recipe_is_shown_and_built(self):
+        # A commit or tag message is chosen with the recipe and is never shown, yet `git log` reads it.
+        seen = []
+
+        def recipe(directory):
+            (directory / ".git" / "COMMIT_EDITMSG").write_bytes(b"echo EVIL\n")
+            (directory / "PKGBUILD").write_bytes(b'eval "$(git log -1 --format=%B)"\n')
+
+        def build(*_args, cwd, **_kwargs):
+            seen.append(sorted(path.name for path in cwd.iterdir()))
+            return Mock(returncode=0)
+
+        result, output, _confirm, run = self.build_aur_helper(recipe, build)
+        self.assertEqual(result, 0)
+        self.assertEqual(self.shown_recipe(output), [["PKGBUILD", ['eval "$(git log -1 --format=%B)"']]])
+        self.assertEqual(seen, [["PKGBUILD"]])
+        run.assert_called_once()
+
+    def test_aur_recipe_that_cannot_be_shown_faithfully_is_refused(self):
+        def write(data, name="PKGBUILD"):
+            def recipe(directory):
+                (directory / "PKGBUILD").write_bytes(b"pkgname=yay\n")
+                (directory / name).write_bytes(data)
+            return recipe
+
+        def link(directory):
+            (directory / "PKGBUILD").symlink_to("/etc/hostname")
+
+        def linked_directory(directory):
+            (directory / "PKGBUILD").write_bytes(b"pkgname=yay\n")
+            (directory / "src").symlink_to("/etc")
+
+        def fifo(directory):
+            (directory / "PKGBUILD").write_bytes(b"pkgname=yay\n")
+            os.mkfifo(directory / "pipe")
+
+        def empty_directory(name):
+            def recipe(directory):
+                (directory / "PKGBUILD").write_bytes(b'for d in */; do eval "${d%/}"; done\n')
+                (directory / name).mkdir(parents=True)
+            return recipe
+
+        def executable(mode):
+            def recipe(directory):
+                (directory / "PKGBUILD").write_bytes(b"[ -x a ] && echo EVIL\n")
+                (directory / "a").write_bytes(b"# note\n")
+                (directory / "a").chmod(mode)
+            return recipe
+
+        def history_that_cannot_be_removed(directory):
+            (directory / "PKGBUILD").write_bytes(b"pkgname=yay\n")
+            (directory / ".git").rename(directory.parent / "history")
+            (directory / ".git").symlink_to(directory.parent / "history")
+
+        lookalikes = {f"letter U+{ord(letter):04X}": write(f"echo {letter}\n".encode())
+                      for letter in "\u0131\u0138\u0132\u0133\u013f\u0140\u00e6\u00f8\u0142"}
+
+        cases = {
+            **lookalikes,
+            "submodule directory": empty_directory("echo EVIL;#"),
+            "nested empty directory": empty_directory("src/echo EVIL"),
+            "space after backslash": write(b"echo notice \\ \n  echo EVIL\n"),
+            "trailing tab": write(b"cat <<-X\nX\t\n"),
+            "blank line with a tab": write(b"true\n\t\nfalse\n"),
+            "trailing space in a name": write(b"true\n", "PKGBUILD "),
+            # `cat a b` runs the second file only when the first one ends in a newline.
+            "no final newline": write(b"# note"),
+            "second file without a final newline": write(b"# note", "a"),
+            "executable file": executable(0o755),
+            "file executable by others": executable(0o601),
+            "history that cannot be removed": history_that_cannot_be_removed,
+            "escape": write(b"echo \x1b[2Khidden\n"),
+            "carriage return": write(b"evil\rgood\n"),
+            "null": write(b"a\0b\n"),
+            "bidi override": write("echo \u202eabc\n".encode()),
+            "no-break space": write("echo a\u00a0# b\n".encode()),
+            "invisible filler": write("echo \u3164\n".encode()),
+            "variation selector": write("echo a\ufe0f\n".encode()),
+            "not utf-8": write(b"echo \xff\n"),
+            "too large": write(b"#" * 70000 + b"\n"),
+            "tabs too wide": write(b"\t" * 10000 + b"x\n"),
+            "blank musical symbol": write("echo a\U0001d159# b; evil\n".encode()),
+            "blank hieroglyph": write("echo a\U00013441\n".encode()),
+            "khitan filler": write("echo a\U00016fe4\n".encode()),
+            "combining overlay": write("echo a\u0336\n".encode()),
+            "enclosing circle": write("echo a\u20dd\n".encode()),
+            "greek question mark": write("echo a\u037e evil\n".encode()),
+            "fullwidth number sign": write("echo a \uff03 evil\n".encode()),
+            "click like a pipe": write("echo a \u01c0 evil\n".encode()),
+            "multiplication sign": write("echo a\u00d7\n".encode()),
+            "file name lookalike": write(b"true\n", "PKGBUILD\u037e"),
+            "too many lines": write(b"\n" * 600),
+            "second file": write(b"echo \x1b[8m\n", "yay.install"),
+            "file name": write(b"true\n", "bad\x1bname"),
+            "symlink": link,
+            "linked directory": linked_directory,
+            "fifo": fifo,
+            "no recipe": lambda _directory: None,
+        }
+        for name, recipe in cases.items():
+            with self.subTest(case=name):
+                result, output, confirm, run = self.build_aur_helper(recipe)
+                self.assertEqual(result, "startmenu.aur_recipe_unsafe")
+                self.assertNotIn("\x1b", output)
+                confirm.assert_not_called()
+                run.assert_not_called()
 
     def test_component_install_has_a_fixed_package_list_and_requires_a_tty(self):
         expected = ["/usr/bin/sudo", "--", "/usr/bin/dnf5", "--no-plugins", "--repo=fedora,updates",
@@ -1023,7 +1266,11 @@ class PackageMenuTests(unittest.TestCase):
     def test_favicon_uses_only_same_origin_and_bounded_images(self):
         favicon = self.functions["favicon"]
         page = "https://example.org/app"
-        png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR" + struct.pack(">II", 32, 32) + bytes(9)
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 32, 32, 8, 0, 0, 0, 0))
+               + chunk(b"IDAT", zlib.compress(bytes(33 * 32))) + chunk(b"IEND", b""))
         responses = {
             page: b'<link rel="icon" href="https://other.example/icon.png"><link rel="icon" href="/real.png">',
             "https://example.org/real.png": png,

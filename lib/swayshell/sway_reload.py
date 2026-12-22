@@ -217,6 +217,36 @@ def reload_sources(replaced=None):
     return (preferred or current,)
 
 
+def check_copies(path, content):
+    """Check `content` as the future included file `path`, so that a rejected text is never put in place.
+
+    It is checked inside the configuration, whose variables it may use: a copy of each file
+    a reload reads includes a copy of `content`. Where the inclusion is not written there as
+    such, the check after writing has to do.
+    """
+    # The whole path only: `keybindings.conf.local` or `keybindings.conf.d/*` are other files.
+    included = re.compile(rb"""(?<![^\s"'])""" + re.escape(os.fsencode(path)) + rb"""(?![^\s"'])""")
+    sources = reload_sources()
+    deadline = time.monotonic() + VALIDATE_TIMEOUT  # one for every copy: the caller waits for the total
+    for source in sources:
+        try:
+            text = source.read_bytes()
+        except OSError:
+            continue
+        if not included.search(text):
+            continue
+        with candidate_file(path, content) as new_file:
+            if new_file is None:
+                continue
+            with candidate_file(source, included.sub(lambda _: os.fsencode(new_file), text)) as candidate:
+                if candidate is None:
+                    continue
+                result = check_reload(candidate, replaced=source, deadline=deadline)
+        if blocks(result):
+            return result
+    return ""
+
+
 def check_reload(written=None, *, replaced=None, deadline=None, errors=None):
     """Validate the files a reload would read and the one just `written`.
 

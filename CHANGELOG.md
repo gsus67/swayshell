@@ -20,6 +20,51 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   y, al cerrar una confirmación, el foco vuelve a quien la pidió o, si ese control
   desaparece, a **Recargar**. Los títulos y textos que se recortaban en estas ventanas se
   parten en líneas. No cambian los comandos ni los permisos.
+- **La receta del asistente de AUR se muestra entera antes de compilar (#237).** Las líneas
+  largas ya no se cortan y se enseñan todos los archivos de la receta, con `PKGBUILD` al
+  final y una marca al principio de cada fila, para que su contenido no pueda pasar por el
+  nombre de otro archivo. Las filas partidas terminan en `↩`, los tabuladores se ven como
+  `→` y la terminal guarda historial de sobra para revisarla. El historial de Git del clon,
+  que no se muestra, se borra antes de compilar. No se compila nada si la receta tiene
+  caracteres distintos del ASCII visible y las letras latinas acentuadas, espacios o
+  tabuladores al final de una línea, un archivo sin salto de línea final o con permiso de
+  ejecución, un espacio al final de un nombre, directorios vacíos, enlaces, contenido que no
+  es texto UTF-8 o más de 500 filas de terminal o 64 KiB.
+- **Un Intro adelantado ya no acepta (#237).** Las preguntas de sí o no descartan lo
+  tecleado antes de mostrarse, así que un Intro pulsado durante una descarga no confirma.
+- **Iconos: `DOCTYPE` en cualquier codificación y validación al empaquetar (#237).** La
+  clasificación de color rechaza también un `DOCTYPE` escrito en UTF-16 y ya no falla con
+  una codificación desconocida. `scripts/bundle-icons.py` lee los iconos existentes con las
+  comprobaciones y el límite de tamaño del shell, sustituye los que este no cargaría y no
+  guarda ninguno convertido que incumpla esas comprobaciones; elige el que el shell carga
+  y deja un solo archivo por entrada al guardar. Un PNG o un ICO cortado o dañado (imagen
+  del ICO, paleta, índices de color o filtros incluidos) ya no se da por icono válido, ni un
+  ICO con más de 32 imágenes o cuyas entradas sumen más de 524 288 píxeles, para que un
+  archivo pequeño no multiplique el trabajo repitiendo una imagen. Además se rechaza,
+  estrictamente según la especificación aunque Qt tolere algunos de estos casos, un PNG con
+  la paleta repetida, vacía, de más de 256 colores, con más colores de los que permite su
+  profundidad de bits o detrás de los datos, con filas de imagen sobrantes, con los datos
+  partidos por otro bloque, con un bloque obligatorio desconocido o repetido o con un nombre
+  de bloque no válido. También se rechaza, aunque es válido, un PNG RGB de 16 bits con
+  transparencia (`tRNS`) utilizable, porque Qt 6.12 lo dibuja corrupto. Una transparencia
+  que Qt ignora tampoco cambia el tono, y en un PNG de 16 bits el color y el alfa se
+  clasifican redondeados a 8 bits como los reduce Qt: un alfa de 128 o menos no se ve. Al
+  clasificar el color no se vuelven a comprobar los índices de la paleta.
+
+- **Pantallas: guardar la disposición (parte 4, refs #214).** `display_cli.py save` escribe las
+  pantallas conectadas en `outputs.conf`, que el instalador incluye en su bloque de la
+  configuración de Sway (vuelve a ejecutarlo en una instalación anterior). Identifica cada una
+  por «marca modelo serie», conserva las desconectadas, comprueba el contenido con
+  `sway --validate` antes de escribirlo y avisa si tu configuración tiene líneas `output`
+  propias. Si una guardada como apagada deja el equipo sin ninguna encendida al cargar la
+  configuración, `swayshellctl display-rescue` las enciende. El panel todavía no ofrece
+  guardar.
+- **Red: los datos IPv6 ya no se cortan en los detalles de conexión (#223).** `nmcli` solo
+  escapa los `:` en la salida tabular; `device show` y `connection show` de un perfil usan el
+  modo multilínea, y ahí cada línea se separa únicamente por el primer `:`. Sin IPv4, la
+  rejilla del panel muestra completas la dirección y la puerta de enlace IPv6; el `ping`
+  local sigue siendo solo IPv4. Si un perfil guarda algún servidor DNS que el panel no puede
+  editar (por ejemplo, `dns+tls://…`), no marca ninguna opción ni ofrece una lista parcial.
 - **Pruebas: ya no esperan Enter ni leen del terminal (refs #211, #234).** La ejecución de
   las pruebas pone su entrada en `/dev/null`, suelta el terminal de control y hace fallar un
   `input()` sin sustituir, así que tampoco `scripts/install.sh` lanzado por ellas puede
@@ -47,8 +92,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   admite dos decimales. Cada cambio de pantalla se comprueba releyendo las salidas y, si
   falla, se restaura el estado anterior; nunca se apaga la última pantalla con imagen.
   También falla si otra pantalla pierde la imagen o cambia de modo sin haberlo pedido. Los
-  cambios son en vivo: no se guardan ni tienen todavía controles en el panel. El panel no
-  ofrece cambiar de modo si la pantalla usa uno que no anuncia.
+  cambios son en vivo y no tienen todavía controles en el panel. El panel no ofrece cambiar
+  de modo si la pantalla usa uno que no anuncia.
 - **Un solo botón para red, volumen y batería en Eleven y CrystalShell (#222).** La barra
   ya no repite los módulos sueltos cuyo icono muestra Ajustes rápidos, y vuelven al cambiar
   de tema. Sus paneles siguen disponibles desde sus atajos y órdenes, y Ajustes rápidos
