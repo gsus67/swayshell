@@ -42,7 +42,8 @@ def text_chunks(data):
     while data[offset + 4:offset + 8] == b"tEXt":
         length = struct.unpack(">I", data[offset:offset + 4])[0]
         body = data[offset + 4:offset + 8 + length]
-        assert struct.unpack(">I", data[offset + 8 + length:offset + 12 + length])[0] == zlib.crc32(body)
+        if struct.unpack(">I", data[offset + 8 + length:offset + 12 + length])[0] != zlib.crc32(body):
+            raise AssertionError("tEXt chunk checksum mismatch")
         key, value = body[4:].split(b"\0")
         found[key.decode()] = value.decode("latin-1")
         offset += 12 + length

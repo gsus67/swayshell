@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Análisis de seguridad de las pruebas (#232).** Se atienden los avisos de
+  `ruff check --select S` en `tests/`: una comprobación con `assert` pasa a lanzar el error
+  de forma explícita y los falsos positivos se marcan línea a línea con su motivo. No cambia
+  lo que comprueban las pruebas ni se desactiva ninguna regla.
+
 - **Un solo botón para red, volumen y batería en Eleven y CrystalShell (#222).** La barra
   ya no repite los módulos sueltos cuyo icono muestra Ajustes rápidos, y vuelven al cambiar
   de tema. Sus paneles siguen disponibles desde sus atajos y órdenes, y Ajustes rápidos
