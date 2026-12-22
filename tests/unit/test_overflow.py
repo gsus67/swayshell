@@ -222,7 +222,7 @@ ShellRoot {
         function iconSource(item) { return ""; }
         function toggleKind(entry) { return ""; }
         function activate(item) { return false; }
-        function closeMenu() {}
+        function closeMenu() { depth = 0; }
     }
 
     property var services: ({tray: fake, overflow: [entry("alpha"), entry("beta")],
@@ -291,6 +291,21 @@ ShellRoot {
             checks.fromIcons = focused("trayModule-alpha");
             input.keyClick(Qt.Key_Up);
             checks.backToIcons = focused("trayItem-0");
+        },
+        () => {
+            // Closed with modules inside and both deferred focus calls pending: restoreFocus (new icons,
+            // and the menu the panel closes on its way out) and focusFirstModule (a module that hides).
+            const module = get("trayModule-beta");
+            fake.depth = 1;
+            fake.items = [];
+            module.widget.available = false;
+            checks.moduleHides = !module.wanted;
+            loader.active = false;
+        },
+        // One more turn: a call that outlived the panel would have failed by now.
+        () => {
+            checks.panelClosed = loader.item === null;
+            checks.menuClosed = fake.depth === 0;
         }
     ]
 
