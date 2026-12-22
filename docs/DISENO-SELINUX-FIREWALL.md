@@ -835,6 +835,8 @@ los métodos retirados.
   remotas y vista previa de la llamada D-Bus real
   `org.fedoraproject.FirewallD1.setDefaultZone` con el parámetro `('<zona>')`
   (`lib/swayshell/firewalld_dbus.py:25,304-306`), sin `argv` ni botón **Copiar**.
+  Debajo se asigna la zona de cada interfaz de red (ver
+  `docs/FIREWALL.md`, «Zona de cada interfaz de red»).
 - **Conexiones:** instantánea de solo lectura (`ss`, hasta 100 filas).
 - **Registros:** instantánea de solo lectura del diario de `firewalld` (`journalctl`).
 
