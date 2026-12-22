@@ -12,9 +12,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 - **La desinstalación ya no deja atrás unidades editadas o enlazadas (#249).**
   `scripts/install.sh --uninstall` guarda una copia, deshabilita, quita y avisa también
   cuando `swayshell-polkit.service` o `swayshell.service` están modificadas o son un
-  enlace. Antes las dejaba sin decir nada tras retirar el repositorio del que dependen, y
-  la reinstalación se detenía por una unidad sin gestionar. La previsualización nombra las
-  dos unidades y las copias que haría.
+  enlace y el enlace `app` apunta a este repositorio. Antes las dejaba sin decir nada tras
+  retirar el repositorio del que dependen, y la reinstalación se detenía por una unidad sin
+  gestionar. Si el enlace `app` no es el de este repositorio, las que no reconoce se
+  conservan con un aviso, y reintentar no repite copias idénticas. La previsualización
+  indica las unidades que quitaría, las que conservaría y las copias que haría.
 - **Seguridad: accesibilidad y pulido de las ventanas de SELinux y cortafuegos (refs #150).**
   Las opciones elegidas, los botones repetidos, los campos no válidos (que ahora explican el
   motivo) y los grupos de opciones tienen nombre o estado accesible, y los títulos son

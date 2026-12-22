@@ -1000,11 +1000,27 @@ edited_unit() {
         { [[ -f $2 ]] && ! cmp -s -- "$root/systemd/$1" "$2" && ! known_unit "$1" "$2"; }
 }
 
+same_copy() {
+    # True when $1 already holds what is at $2: the same link target or the same bytes.
+    if [[ -L $2 ]]; then
+        [[ -L $1 && $(readlink -- "$1") == "$(readlink -- "$2")" ]]
+    else
+        [[ -f $1 && ! -L $1 ]] && cmp -s -- "$1" "$2"
+    fi
+}
+
 backup_edited_unit() {
     # The unit $1 at $2 is about to be replaced or removed: keep a copy of the user's edits.
     # A link is copied as a link, so its target is neither read nor touched.
-    local backup=$2.swayshell.bak
+    local backup=$2.swayshell.bak copy
     edited_unit "$1" "$2" || return 0
+    # A retry after a failed disable finds the copy it made before.
+    for copy in "$backup" "$backup".*; do
+        if same_copy "$copy" "$2"; then
+            message install.unit_backup "unit=$2" "path=$copy" >&2
+            return 0
+        fi
+    done
     if exists "$backup"; then backup=$(mktemp -- "$backup.XXXXXXXX"); fi
     cp --remove-destination -pP -- "$2" "$backup"
     message install.unit_backup "unit=$2" "path=$backup" >&2
@@ -1012,6 +1028,23 @@ backup_edited_unit() {
 
 installed_unit() {
     [[ -f $1 || -L $1 ]]
+}
+
+removable_unit() {
+    # Uninstalling always takes an unedited shipped unit. An edited or linked one only when the
+    # app link it depends on is ours: otherwise it belongs to another checkout or to the user.
+    { [[ -f $2 ]] && ! edited_unit "$1" "$2"; } || owns_link "$app" "$root"
+}
+
+preview_unit() {
+    # What uninstalling would do with the unit $1 at $2.
+    installed_unit "$2" || return 0
+    if ! removable_unit "$1" "$2"; then
+        message install.dry_unit_kept "unit=$2" "app=$app"
+        return
+    fi
+    message install.dry_uninstall_unit "unit=$2"
+    if edited_unit "$1" "$2"; then message install.dry_unit_backup "unit=$2"; fi
 }
 
 disable_unit() {
@@ -1104,28 +1137,32 @@ if $uninstall; then
         for path in "${sway_configs[@]}"; do
             message install.dry_uninstall_sway "path=$path"
         done
-        message install.dry_uninstall_files "polkit=$polkit_unit_path" "unit=$unit_path" \
-            "app=$app" "cli=$cli"
-        if edited_unit "$polkit_unit" "$polkit_unit_path"; then
-            message install.dry_unit_backup "unit=$polkit_unit_path"
-        fi
-        if edited_unit "$unit" "$unit_path"; then
-            message install.dry_unit_backup "unit=$unit_path"
-        fi
+        preview_unit "$polkit_unit" "$polkit_unit_path"
+        preview_unit "$unit" "$unit_path"
+        message install.dry_uninstall_links "app=$app" "cli=$cli"
         if owns_foot_theme || owns_foot_stub || foot_include_present; then
             message install.dry_uninstall_foot "path=$config_home/foot"
         fi
         exit 0
     fi
-    # Both units depend on the app link removed below: edited or linked ones are retired too.
+    # Both units depend on the app link removed below: when it is ours, edited or linked ones are
+    # retired too.
     if installed_unit "$polkit_unit_path"; then
-        disable_unit "$polkit_unit" "$polkit_unit_path"
-        remove_unit "$polkit_unit" "$polkit_unit_path"
+        if removable_unit "$polkit_unit" "$polkit_unit_path"; then
+            disable_unit "$polkit_unit" "$polkit_unit_path"
+            remove_unit "$polkit_unit" "$polkit_unit_path"
+        else
+            message install.unit_kept "unit=$polkit_unit_path" "app=$app" >&2
+        fi
     fi
-    main_installed=false
+    main_retired=false
     if installed_unit "$unit_path"; then
-        main_installed=true
-        disable_unit "$unit" "$unit_path"
+        if removable_unit "$unit" "$unit_path"; then
+            main_retired=true
+            disable_unit "$unit" "$unit_path"
+        else
+            message install.unit_kept "unit=$unit_path" "app=$app" >&2
+        fi
     fi
     for path in "${sway_configs[@]}"; do
         edit_sway "$path" --uninstall
@@ -1133,7 +1170,7 @@ if $uninstall; then
     for path in "${login_profiles[@]}"; do
         if exists "$path"; then edit_login "$path" --uninstall; fi
     done
-    if $main_installed; then remove_unit "$unit" "$unit_path"; fi
+    if $main_retired; then remove_unit "$unit" "$unit_path"; fi
     if owns_link "$cli" "$root/bin/swayshellctl"; then rm -- "$cli"; fi
     if owns_link "$keys" "$root/scripts/sway-keys.sh"; then rm -- "$keys"; fi
     if owns_link "$app" "$root"; then rm -- "$app"; fi
