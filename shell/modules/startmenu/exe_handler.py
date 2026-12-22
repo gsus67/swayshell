@@ -38,16 +38,26 @@ def desktop_path():
 
 
 def remove_legacy_script():
-    """Remove the run-exe.sh copy that the desktop file ran up to v0.1.26.
+    """Remove the run-exe.sh copies left by earlier versions.
 
-    Call it only once that desktop file has been rewritten or removed.
+    Call it only once the current desktop file has been rewritten or removed.
+    Up to v0.1.26 the copy and the desktop file that ran it were always under
+    ~/.local/share; later versions copied it under XDG_DATA_HOME without using it.
     """
-    script = user_path("XDG_DATA_HOME", ".local/share") / "swayshell/swayshell-run-exe.sh"
-    try:
-        if managed_file(script, SCRIPT_MARKER):
+    data = user_path("XDG_DATA_HOME", ".local/share")
+    for share in dict.fromkeys((data, Path.home() / ".local/share")):
+        script = share / "swayshell/swayshell-run-exe.sh"
+        desktop = share / "applications" / DESKTOP_ID
+        try:
+            if not managed_file(script, SCRIPT_MARKER):
+                continue
+            # With another data home the old desktop file is left over too; never leave it without its script.
+            if share != data and os.fsencode(script.name) in existing_config(desktop) \
+                    and managed_file(desktop, DESKTOP_MARKER):
+                desktop.unlink()
             script.unlink(missing_ok=True)
-    except OSError:
-        pass  # Keep a foreign file, a link or a copy that cannot be deleted; none of them blocks the change.
+        except OSError:
+            pass  # Keep foreign files, links and files that cannot be deleted; none of them blocks the change.
 
 
 def exec_argument(script):
@@ -201,6 +211,8 @@ def configure(enable, env, *, expected=None, preserve_other=False):
             try:
                 write_file(desktop, entry, 0o644, replace=has_desktop)
                 created = not has_desktop
+                # Before the refresh: its failure must not leave the unused copy behind.
+                remove_legacy_script()
                 xdg(refresh, env, required=True)
                 if existing_config(associations) != previous:
                     raise OSError("Application settings changed during registration")
@@ -219,9 +231,10 @@ def configure(enable, env, *, expected=None, preserve_other=False):
                 write_file(associations, updated, 0o600, replace=True)
             if has_desktop:
                 desktop.unlink()
+            # Before the refresh: its failure must not leave the unused copy behind.
+            remove_legacy_script()
+            if has_desktop:
                 xdg(refresh, env, required=True)
-        # Last, so a failed change never leaves an old desktop file without its script.
-        remove_legacy_script()
     finally:
         os.close(fd)
 

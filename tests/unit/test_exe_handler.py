@@ -263,6 +263,85 @@ class ExeHandlerTests(unittest.TestCase):
         self.assertNotIn(exe_handler.DESKTOP_ID, (self.root / "config/mimeapps.list").read_text())
         self.assertTrue(copy.is_file())
 
+    def test_failed_database_update_after_the_desktop_change_still_removes_the_copy(self):
+        copy = self.root / "data/swayshell/swayshell-run-exe.sh"
+        copy.parent.mkdir(parents=True)
+        desktop = exe_handler.desktop_path()
+        desktop.parent.mkdir(parents=True)
+        defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
+
+        def xdg(args, env, *, required=False):
+            if args[0] == exe_handler.XDG_MIME:
+                (Path(env["XDG_CONFIG_HOME"]) / "mimeapps.list").write_text(
+                    "[Default Applications]\n" + "".join(
+                        f"{mime}={exe_handler.DESKTOP_ID};\n" for mime in args[3:]))
+            elif required:
+                raise subprocess.CalledProcessError(1, args[0])
+            return ""
+
+        for name, enable, present in (("remove", False, True), ("remove without a desktop file", False, False),
+                                      ("rewrite", True, True)):
+            with self.subTest(change=name), patch.object(exe_handler, "xdg", side_effect=xdg), \
+                    patch.object(exe_handler, "current_defaults", return_value=defaults):
+                copy.write_bytes(b"#!/usr/bin/bash\n# swayshell run-exe launcher\nexit 0\n")
+                desktop.unlink(missing_ok=True)
+                if present:
+                    desktop.write_bytes(exe_handler.DESKTOP_MARKER + f'Exec="{copy}" %f\n'.encode())
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        exe_handler.configure(enable, self.env, expected=defaults)
+                else:
+                    exe_handler.configure(enable, self.env, expected=defaults)
+                self.assertFalse(os.path.lexists(copy))
+                self.assertEqual(desktop.exists(), enable)
+
+    def test_copy_in_the_old_fixed_location_is_removed_with_a_custom_data_home(self):
+        # Up to v0.1.26 the copy was in ~/.local/share even with XDG_DATA_HOME set.
+        old = self.root / ".local/share/swayshell/swayshell-run-exe.sh"
+        current = self.root / "data/swayshell/swayshell-run-exe.sh"
+        script = b"#!/usr/bin/bash\n# swayshell run-exe launcher\nexit 0\n"
+        foreign = self.root / "foreign"
+        foreign.write_bytes(script)
+        for path in (old, current):
+            path.parent.mkdir(parents=True)
+            path.write_bytes(script)
+        with patch.object(exe_handler, "xdg", return_value=""):
+            exe_handler.configure(False, self.env)
+            self.assertFalse(os.path.lexists(old))
+            self.assertFalse(os.path.lexists(current))
+            for symlink in (False, True):
+                with self.subTest(symlink=symlink):
+                    if symlink:
+                        old.symlink_to(foreign)
+                    else:
+                        old.write_text("user contents\n")
+                    try:
+                        exe_handler.configure(False, self.env)
+                        self.assertEqual(old.is_symlink(), symlink)
+                        self.assertTrue(old.exists())
+                    finally:
+                        old.unlink()
+
+    def test_old_desktop_file_that_runs_the_old_copy_is_removed_with_it_only_if_own(self):
+        old = self.root / ".local/share/swayshell/swayshell-run-exe.sh"
+        old.parent.mkdir(parents=True)
+        desktop = self.root / ".local/share/applications" / exe_handler.DESKTOP_ID
+        desktop.parent.mkdir(parents=True)
+        script = b"#!/usr/bin/bash\n# swayshell run-exe launcher\nexit 0\n"
+        run = f'Exec="{old}" %f\n'.encode()
+        foreign = self.root / "foreign desktop"
+        foreign.write_bytes(exe_handler.DESKTOP_MARKER + run)
+        for kind in ("own", "foreign", "link"):
+            with self.subTest(desktop=kind), patch.object(exe_handler, "xdg", return_value=""):
+                old.write_bytes(script)
+                desktop.unlink(missing_ok=True)
+                if kind == "link":
+                    desktop.symlink_to(foreign)
+                else:
+                    desktop.write_bytes((exe_handler.DESKTOP_MARKER if kind == "own" else b"") + run)
+                exe_handler.configure(False, self.env)
+                self.assertEqual(os.path.lexists(desktop), kind != "own")
+                self.assertEqual(os.path.lexists(old), kind != "own")
+
     def test_opt_out_survives_install_until_explicitly_enabled(self):
         defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
 
