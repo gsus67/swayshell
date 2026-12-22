@@ -866,6 +866,7 @@ ShellRoot {
     property int refreshed: 0
     property int listStep: 0
     property string placed: ""
+    property int placedTicks: 0
     property var listBackup: []
     property bool hasPorts: false
     property var focusedPort: null
@@ -1738,13 +1739,16 @@ ShellRoot {
             if (!bar.item.quickSettings.brightness.available)
                 return false;
             // The column may not have placed the card that just appeared: wait until no position changes
-            // between two ticks (the timer's tick limit still applies). The requires below judge them.
+            // for four consecutive ticks (the timer's tick limit still applies). The requires below judge them.
             const positions = JSON.stringify(["volume", "brightness", "output", "inputVolume", "stream",
                 "battery"].map(name => top(find(panel.item, name))));
             if (positions !== placed) {
                 placed = positions;
+                placedTicks = 0;
                 return false;
             }
+            if (++placedTicks < 4)
+                return false;
             const grid = find(panel.item, "elevenTiles");
             require(grid.visible && shownTiles().length === 5, "mosaicos: " + shownTiles());
             // The switch lives in the notification centre of the clock panel, so the service being there
