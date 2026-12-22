@@ -5764,29 +5764,35 @@ ShellRoot {
         }
         return null;
     }
-    function read(state) {
-        svc.applyResponse({ok: true, backend: "firewalld", available: true, active: false,
+    function read(state, backend, key) {
+        svc.applyResponse({ok: true, backend: backend, available: true, active: false,
             canMutate: true, canSetEnabled: true, rules: [], bootState: state});
         const line = find(view, item => item.objectName === "firewallBootState");
-        const expected = I18n.t("firewall.boot_" + state, {unit: "firewalld"});
+        const expected = I18n.t("firewall.boot_" + key, {unit: backend});
         view.pendingConfirmation = {kind: "activate"};
         const asked = view.confirmationText;
         view.pendingConfirmation = null;
-        return state + "=" + (line.visible && line.text === expected) + ","
-            + (asked === I18n.t("firewall.confirm_activate") + (state === "enabled" ? "" : " " + expected));
+        // Activating writes ENABLED=yes, so that warning is not part of its confirmation.
+        const quiet = state === "enabled" || state === "conf_disabled";
+        return key + "=" + (line.visible && line.text === expected) + ","
+            + (asked === I18n.t("firewall.confirm_activate") + (quiet ? "" : " " + expected));
     }
 
     Timer {
         interval: 60
         running: true
         onTriggered: {
-            const seen = ["enabled", "disabled", "masked", "unknown"].map(state => root.read(state));
+            const seen = [["enabled", "firewalld", "enabled"], ["disabled", "firewalld", "disabled"],
+                ["masked", "firewalld", "masked_firewalld"], ["masked", "ufw", "masked"],
+                ["conf_disabled", "ufw", "conf_disabled"], ["unknown", "firewalld", "unknown"]]
+                .map(item => root.read(item[0], item[1], item[2]));
             console.log("BOOT " + seen.join(" | "));
             Qt.quit();
         }
     }
 }
-""", "BOOT enabled=true,true | disabled=true,true | masked=true,true | unknown=true,true")
+""", "BOOT enabled=true,true | disabled=true,true | masked_firewalld=true,true | masked=true,true | "
+     "conf_disabled=true,true | unknown=true,true")
 
 
 class SecurityWindowSourceTests(unittest.TestCase):

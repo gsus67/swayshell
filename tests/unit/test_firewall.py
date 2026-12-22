@@ -17,9 +17,11 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell import firewall as fw
 from tests.unit.probe_process import run_in_group
+from tests.unit.ufw_guard import forbid_host_ufw_reads
 
 
 def setUpModule():
+    forbid_host_ufw_reads(fw)
     # These legacy tests exercise CLI fallback, even on hosts with PyGObject.
     # D-Bus transports and preference are simulated in test_firewalld_dbus.py.
     fallback = patch.object(fw, "FirewalldClient")
@@ -839,10 +841,27 @@ class FirewallBootStateTests(unittest.TestCase):
             return fw.CommandResult(1, "", "unexpected")
         return run
 
-    def status(self, backend, answer, returncode=0, calls=None):
+    def status(self, backend, answer, returncode=0, calls=None, ufw_conf="ENABLED=yes\n"):
+        """read_status with a private ufw.conf; ufw_conf=None leaves it unreadable."""
         binary = "firewall_cmd" if backend == "firewalld" else "ufw"
-        return fw.read_status(binaries={binary: "/usr/bin/x", "systemctl": self.SYSTEMCTL},
-                              runner=self.runner(answer, returncode, calls))
+        with tempfile.TemporaryDirectory() as directory:
+            conf = Path(directory) / "ufw.conf"
+            if ufw_conf is not None:
+                conf.write_text(ufw_conf, encoding="utf-8")
+            return fw.read_status(binaries={binary: "/usr/bin/x", "systemctl": self.SYSTEMCTL},
+                                  runner=self.runner(answer, returncode, calls),
+                                  ufw_conf_path=conf, ufw_default_path=os.devnull)
+
+    def test_an_enabled_ufw_unit_is_not_enough_without_enabled_yes(self):
+        cases = (("ENABLED=yes\n", "enabled"), ("ENABLED=no\n", "conf_disabled"),
+                 ("# ENABLED=yes\n", "conf_disabled"), ("", "unknown"), (None, "unknown"))
+        for conf, expected in cases:
+            with self.subTest(conf=conf):
+                self.assertEqual(self.status("ufw", "enabled\n", ufw_conf=conf)["bootState"], expected)
+        # The unit comes first: with it disabled, the advice is still to enable it.
+        self.assertEqual(self.status("ufw", "disabled\n", 1, ufw_conf="ENABLED=no\n")["bootState"], "disabled")
+        # ufw's file says nothing about firewalld.
+        self.assertEqual(self.status("firewalld", "enabled\n", ufw_conf="ENABLED=no\n")["bootState"], "enabled")
 
     def test_status_reports_whether_the_engine_starts_at_boot(self):
         cases = (("enabled\n", 0, "enabled"), ("disabled\n", 1, "disabled"),
@@ -858,7 +877,8 @@ class FirewallBootStateTests(unittest.TestCase):
                     self.assertIn([self.SYSTEMCTL, "is-enabled", backend + ".service"], calls)
 
     def test_without_systemctl_the_boot_state_is_unknown(self):
-        result = fw.read_status(binaries={"ufw": "/usr/bin/ufw"}, runner=self.runner("enabled"))
+        result = fw.read_status(binaries={"ufw": "/usr/bin/ufw"}, runner=self.runner("enabled"),
+                                ufw_conf_path=os.devnull, ufw_default_path=os.devnull)
         self.assertEqual(result["bootState"], "unknown")
 
     def test_without_an_engine_nothing_is_queried(self):
@@ -891,9 +911,9 @@ class FirewallBootStateTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("firewall_cli", ROOT / "shell/core/firewall_cli.py")
         cli = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cli)
-        for state, unit in (("disabled", "firewalld"), ("masked", "ufw"), ("unknown", "firewalld"),
-                            ("enabled", "firewalld")):
-            with self.subTest(state=state):
+        for state, unit in (("disabled", "firewalld"), ("masked", "ufw"), ("masked", "firewalld"),
+                            ("conf_disabled", "ufw"), ("unknown", "firewalld"), ("enabled", "firewalld")):
+            with self.subTest(state=state, unit=unit):
                 answer = {"ok": True, "messageKey": "firewall.enabled_saved",
                           "bootState": state, "backend": unit}
                 with patch.object(cli.sys.stdin, "isatty", return_value=True), \
@@ -909,8 +929,13 @@ class FirewallBootStateTests(unittest.TestCase):
                 self.assertEqual(len(lines), 2)
                 self.assertIn("reiniciar", lines[1])
                 self.assertNotIn("{unit}", lines[1])
-                if state != "unknown":
+                if state in {"disabled", "masked"}:
                     self.assertIn("systemctl enable " + unit, lines[1])
+                if state == "conf_disabled":
+                    self.assertIn("ENABLED=yes", lines[1])
+                    self.assertNotIn("systemctl", lines[1])
+                # A masked firewalld cannot be started; ufw --force enable does not go through its unit.
+                self.assertEqual("no se puede activar" in lines[1], (state, unit) == ("masked", "firewalld"))
 
 
 class FirewallWorkflowTests(unittest.TestCase):
@@ -974,7 +999,8 @@ class FirewallWorkflowTests(unittest.TestCase):
                 return fw.CommandResult(0, UFW_VERBOSE_SAMPLE)
             return fw.CommandResult(1, "", "unexpected")
 
-        status = fw.read_status(binaries={"ufw": "/usr/bin/ufw"}, runner=runner)
+        status = fw.read_status(binaries={"ufw": "/usr/bin/ufw"}, runner=runner,
+                                ufw_conf_path=os.devnull, ufw_default_path=os.devnull)
         policies = {rule["direction"]: rule for rule in status["rules"] if rule["kind"] == "policy"}
         self.assertEqual({direction: rule["action"] for direction, rule in policies.items()},
                          {"in": "deny", "out": "allow", "fwd": "disabled"})
@@ -1247,7 +1273,8 @@ class FirewallWorkflowTests(unittest.TestCase):
             status_calls.append(argv)
             return fw.CommandResult(127, "", "Error opening current controlling terminal for the process: No such device\n")
 
-        status = fw.read_status(privileged=True, binaries=ufw_bins, runner=ufw_no_agent)
+        status = fw.read_status(privileged=True, binaries=ufw_bins, runner=ufw_no_agent,
+                                ufw_conf_path=os.devnull, ufw_default_path=os.devnull)
         self.assertFalse(status["ok"])
         self.assertEqual(status["messageKey"], "firewall.polkit_agent_missing")
         boot_query = ["/usr/bin/systemctl", "is-enabled", "ufw.service"]

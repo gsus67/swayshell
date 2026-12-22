@@ -1794,6 +1794,8 @@
   "firewall.boot_enabled": "Starts when the computer boots.",
   "firewall.boot_disabled": "Not set to start at boot: it may be off after a restart. To change that: sudo systemctl enable {unit}",
   "firewall.boot_masked": "The service is masked: it may be off after a restart. To change that: sudo systemctl unmask {unit} && sudo systemctl enable {unit}",
+  "firewall.boot_masked_firewalld": "The service is masked: it cannot be activated, and it will not start after a restart. To change that: sudo systemctl unmask {unit} && sudo systemctl enable {unit}",
+  "firewall.boot_conf_disabled": "UFW does not have ENABLED=yes in /etc/ufw/ufw.conf: even if the service starts, it will load no rules after a restart. Activating the firewall fixes this.",
   "firewall.boot_unknown": "Could not check whether it starts at boot: it may be off after a restart.",
   "firewall.summary_incoming": "Unauthorized incoming",
   "firewall.summary_outgoing": "Outgoing",

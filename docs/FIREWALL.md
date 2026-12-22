@@ -83,11 +83,19 @@ Como el encendido no habilita el servicio, cada lectura de estado consulta sin
 privilegios `systemctl is-enabled firewalld.service` (o `ufw.service`), solo al
 usar la ventana, nunca al arrancar el escritorio, y la devuelve en `bootState`:
 `enabled`; `disabled` (incluye `enabled-runtime`, `linked` y `linked-runtime`,
-que el siguiente arranque no inicia); `masked`; o `unknown` si no hay
-`systemctl` o la respuesta es otra. La tarjeta de estado lo muestra y, salvo con
-`enabled`, la confirmación de activar y la salida de la terminal advierten de que
-el cortafuegos puede quedar apagado tras reiniciar. Con `disabled` y `masked` se
-indica la orden que puede ejecutar el usuario; SwayShell no la ejecuta.
+que el siguiente arranque no inicia); `masked`; `conf_disabled`; o `unknown` si
+no hay `systemctl` o la respuesta es otra. Con UFW no basta con la unidad:
+`ufw.service` no carga reglas si `/etc/ufw/ufw.conf` no tiene `ENABLED=yes`, así
+que con la unidad habilitada se lee ese archivo (`conf_disabled`, o `unknown` si
+no se puede leer).
+
+La tarjeta de estado muestra el resultado y, salvo con `enabled`, la salida de
+la terminal advierte de que el cortafuegos puede quedar apagado tras reiniciar.
+La confirmación de activar advierte lo mismo, excepto con `conf_disabled`,
+porque activar UFW escribe `ENABLED=yes`. Con `disabled` y `masked` se indica la
+orden que puede ejecutar el usuario; SwayShell no la ejecuta. Con `firewalld`
+enmascarado el aviso dice además que no se puede activar, porque systemd rechaza
+arrancar una unidad enmascarada.
 
 Después de cada intento de cambio de zona o encendido se relee el estado básico
 sin privilegios, sin cargar reglas ni exigirlas para verificar el cambio. Para el

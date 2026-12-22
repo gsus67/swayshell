@@ -68,8 +68,10 @@ def terminal_main(arguments):
         if action[:1] == ["set-enabled"] and result.get("bootState") not in (None, "", "enabled"):
             # Literal keys: the catalog coverage test reads them.
             unit = result["backend"]
-            print({"disabled": t("firewall.boot_disabled", unit=unit),
-                   "masked": t("firewall.boot_masked", unit=unit)}.get(
+            masked = (t("firewall.boot_masked_firewalld", unit=unit) if unit == "firewalld"
+                      else t("firewall.boot_masked", unit=unit))
+            print({"disabled": t("firewall.boot_disabled", unit=unit), "masked": masked,
+                   "conf_disabled": t("firewall.boot_conf_disabled")}.get(
                        result["bootState"], t("firewall.boot_unknown")))
         if action == ["status-auth"] and result.get("rulesLoaded"):
             for rule in result.get("rules", []):

@@ -70,8 +70,13 @@ Item {
         const state = firewall ? firewall.bootState : "";
         if (state === "disabled")
             return I18n.t("firewall.boot_disabled", {unit: firewall.backend});
+        // systemd refuses to start a masked unit; ufw is activated without going through its own.
         if (state === "masked")
-            return I18n.t("firewall.boot_masked", {unit: firewall.backend});
+            return firewall.backend === "firewalld"
+                ? I18n.t("firewall.boot_masked_firewalld", {unit: firewall.backend})
+                : I18n.t("firewall.boot_masked", {unit: firewall.backend});
+        if (state === "conf_disabled")
+            return I18n.t("firewall.boot_conf_disabled");
         return state === "unknown" ? I18n.t("firewall.boot_unknown") : "";
     }
     readonly property string confirmationText: {
@@ -79,8 +84,11 @@ Item {
             return "";
         if (pendingConfirmation.kind === "save-permanent")
             return I18n.t("firewall.confirm_save_permanent");
-        if (pendingConfirmation.kind === "activate")
-            return I18n.t("firewall.confirm_activate") + (bootWarning ? " " + bootWarning : "");
+        if (pendingConfirmation.kind === "activate") {
+            // Activating writes ENABLED=yes in ufw.conf, which clears that warning by itself.
+            const warning = firewall && firewall.bootState === "conf_disabled" ? "" : bootWarning;
+            return I18n.t("firewall.confirm_activate") + (warning ? " " + warning : "");
+        }
         if (pendingConfirmation.kind === "zone")
             return I18n.t("firewall.confirm_zone", {zone: pendingConfirmation.zone});
         if (pendingConfirmation.kind === "interface") {

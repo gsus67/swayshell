@@ -35,7 +35,8 @@ Scope {
     property bool needsAuth: false
     property bool canMutate: false
     property bool canSetEnabled: false
-    // Whether the engine starts at boot: enabled, disabled, masked, unknown or "" (not read yet).
+    // Whether the engine comes up at boot: enabled, disabled, masked, conf_disabled, unknown or ""
+    // (not read yet).
     property string bootState: ""
     property bool canSetZone: false
     property bool canSavePermanent: false
