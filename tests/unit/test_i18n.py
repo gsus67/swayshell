@@ -20,6 +20,8 @@ from swayshell.i18n import LANGUAGES, confirm, t, using_language
 from swayshell.manifest import discover
 from swayshell.resolve import resolve
 from swayshell.system_information import fastfetch_config
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import run_in_group
 
 
 class I18nTests(unittest.TestCase):
@@ -366,9 +368,9 @@ ShellRoot {
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
-            result = subprocess.run(  # noqa: S603 - resolved quickshell, local QML fixture
+            result = run_in_group(
                 [QS, "-p", str(shell / "shell.qml"), "--no-color"], env=env,
-                text=True, capture_output=True, timeout=10,
+                timeout=10,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)

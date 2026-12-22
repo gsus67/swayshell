@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import pwd
 import shutil
-import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -15,6 +14,8 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
 import security  # noqa: E402
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import run_in_group  # noqa: E402
 
 
 class SecurityTests(unittest.TestCase):
@@ -303,9 +304,8 @@ ShellRoot {
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
                    "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
-                [shutil.which("quickshell"), "-p", str(root / "shell.qml"), "--no-color"],
-                env=env, capture_output=True, text=True, timeout=10)
+            result = run_in_group([shutil.which("quickshell"), "-p", str(root / "shell.qml"), "--no-color"],
+                                  env=env, timeout=10)
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
             self.assertIn("SECURITY_CONFIRMATION_OK", output)

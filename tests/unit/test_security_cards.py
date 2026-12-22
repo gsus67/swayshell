@@ -4,12 +4,14 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import run_in_group
 
 SHELL_QML = """
 import QtQuick
@@ -317,9 +319,9 @@ class SecurityCardQmlTests(unittest.TestCase):
                 "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory,
             }
             env.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved quickshell and local test fixture
+            result = run_in_group(
                 [QS, "-p", str(shell / "shell.qml"), "--no-color"],
-                env=env, text=True, capture_output=True, timeout=10,
+                env=env, timeout=10,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)

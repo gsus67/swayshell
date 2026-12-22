@@ -19,6 +19,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 ORIGIN = "https://github.com/gsus67/swayshell.git"
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import end_group, reap  # noqa: E402
 
 
 class InstallerPackagesTests(unittest.TestCase):
@@ -492,7 +494,7 @@ class InstallerPackagesTests(unittest.TestCase):
         self.addCleanup(os.close, terminal)
         output = bytearray()
         asked = 0
-        finished = 0
+        finished = False
         deadline = time.monotonic() + 15
         try:
             with os.fdopen(writer, "wb") as pipe:
@@ -519,11 +521,13 @@ class InstallerPackagesTests(unittest.TestCase):
                     asked += 1
             else:
                 self.fail("Bootstrap did not exit")
-            finished, status = os.waitpid(pid, 0)
+            status = reap(pid, timeout=15)
+            finished = True
         finally:
             if not finished:
-                os.kill(pid, signal.SIGKILL)
-                os.waitpid(pid, 0)
+                os.kill(pid, signal.SIGKILL)  # even if it has not made its session yet
+                end_group(pid)  # pty.fork made it the leader: what it started goes with it
+                reap(pid, timeout=15)
         return os.waitstatus_to_exitcode(status), output.decode()
 
     def test_missing_git_accepts_enter_from_tty_while_script_is_piped(self):

@@ -480,7 +480,7 @@ class WebIconsTests(unittest.TestCase):
                 select(color, false), select(color, true), select(dark, false)]));
         """
         result = subprocess.run(  # noqa: S603 - resolved node, fixed local evaluator
-            [shutil.which("node"), "-e", script], text=True, capture_output=True, check=True,
+            [shutil.which("node"), "-e", script], text=True, capture_output=True, check=True, timeout=60,
         )
         self.assertEqual([icon["source"] for icon in json.loads(result.stdout)], [
             "file:///white.png", "file:///black.png", "file:///color.png", "file:///color.png", "file:///black.png",
@@ -1057,7 +1057,7 @@ class WebIconsTests(unittest.TestCase):
             console.log(JSON.stringify(out));
         """
         result = subprocess.run(  # noqa: S603 - resolved node, fixed local evaluator
-            [shutil.which("node"), "-e", script], text=True, capture_output=True, check=True,
+            [shutil.which("node"), "-e", script], text=True, capture_output=True, check=True, timeout=60,
         )
         self.assertEqual(json.loads(result.stdout), {
             "installedBeatsFavicon": "file:///installed/xbox.png",
