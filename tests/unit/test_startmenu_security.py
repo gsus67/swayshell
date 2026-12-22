@@ -316,9 +316,11 @@ Item {
     property string text: ""
     property string reply: __REPLY__
     property int replyCode: __CODE__
+    // Deja la lectura en curso, sin respuesta, hasta que el guion la suelte.
+    property bool held: false
     signal exited(int code)
     onRunningChanged: {
-        if (running && stub.arguments[0] === "probe") {
+        if (running && !held && stub.arguments[0] === "probe") {
             text = reply;
             running = false;
             exited(replyCode);
@@ -418,6 +420,48 @@ __SCENARIO__
                     throw new Error("disable arguments");
                 writer.running = false;
             }''')
+
+    @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
+    def test_nothing_can_be_started_while_a_read_is_in_progress(self):
+        self.run_page('''
+            toggle.clicked();
+            if (!page.confirming || !toggle.interactive || !confirm.interactive) throw new Error("must confirm");
+            probe.held = true;
+            probe.running = true;
+            if (confirm.interactive) throw new Error("no confirmation while reading");
+            confirm.clicked();
+            if (writer.running) throw new Error("writer started by confirmation");
+            page.confirming = false;
+            if (toggle.interactive) throw new Error("no change while reading");
+            toggle.clicked();
+            if (page.confirming || writer.running) throw new Error("toggle while reading");
+            probe.running = false;
+            probe.held = false;
+            probe.reply = "";
+            probe.replyCode = 1;
+            probe.running = true;
+            if (!retry.visible || !retry.interactive) throw new Error("retry offered");
+            probe.held = true;
+            retry.clicked();
+            if (!probe.running) throw new Error("retry must read again");
+            if (!retry.visible || retry.interactive) throw new Error("no second retry while reading");
+            if (toggle.interactive) throw new Error("no disabling while reading");
+            toggle.clicked();
+            if (writer.running) throw new Error("writer started while reading");''')
+
+    @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
+    def test_reason_is_shown_only_for_a_known_state_that_has_one(self):
+        self.run_page('''
+            if (reasonText.visible) throw new Error("no reason, no line");
+            probe.reply = JSON.stringify({user: "alice", sessions: ["sway.desktop"], enabled: false,
+                                          canEnable: false, reason: "security.invalid_shell"});
+            probe.running = true;
+            if (!reasonText.visible || reasonText.text !== "security.invalid_shell")
+                throw new Error("reason must be shown");
+            probe.reply = "";
+            probe.replyCode = 1;
+            probe.running = true;
+            if (reasonText.visible) throw new Error("stale reason after a failed read");''')
 
     @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
     def test_failed_first_read_hides_unknown_state_and_can_be_retried(self):
