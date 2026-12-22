@@ -5,11 +5,12 @@ import json
 import os
 import re
 import runpy
+import signal
 import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -159,6 +160,62 @@ class CliReportTests(unittest.TestCase):
         self.assertIn("tardó demasiado", self.err.getvalue())
         code, _ = self.run_cli("restart", which=lambda _name: "/usr/bin/systemctl")
         self.assertEqual(code, 0, self.err.getvalue())
+
+    def test_a_failed_agent_restart_still_restarts_the_bar_and_is_reported(self):
+        unit = self.root / "config/systemd/user/swayshell-polkit.service"
+        unit.parent.mkdir(parents=True)
+        unit.write_text("[Service]\n# mine\n")
+        (self.root / "config/swayshell").mkdir()
+        (self.root / "config/swayshell/app").symlink_to(Path(__file__).resolve().parents[2])
+
+        def systemctl(args, **options):
+            return subprocess.CompletedProcess(args, int("try-restart" in args), stdout="", stderr="")
+
+        code, _ = self.run_cli("restart", which=lambda _name: "/usr/bin/systemctl", run=systemctl)
+        self.assertEqual(code, 1)
+        self.assertIn("try-restart swayshell-polkit.service", self.err.getvalue())
+        self.assertEqual(self.calls[-1].args[0][1:], ["--user", "restart", "swayshell.service"])
+
+    def test_restart_as_root_is_refused_before_touching_anything(self):
+        with patch("os.geteuid", return_value=0):
+            code, _ = self.run_cli("restart", which=lambda _name: "/usr/bin/systemctl")
+        self.assertEqual(code, 1)
+        self.assertIn("como root", self.err.getvalue())
+        self.assertEqual(self.calls, [])
+        self.assertFalse((self.root / "config").exists())
+
+    def test_update_and_rollback_as_root_are_refused_before_touching_anything(self):
+        for args in (("update",), ("update", "--yes"), ("update", "--rollback", "--yes")):
+            with self.subTest(args=args), patch("os.geteuid", return_value=0):
+                code, output = self.run_cli(*args)
+                self.assertEqual(code, 1)
+                self.assertIn("como root", output)
+                self.assertEqual(self.calls, [])
+                # Nothing is created: neither the state lock nor the configuration.
+                self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_a_second_signal_during_a_restart_does_not_cut_the_undo_short(self):
+        steps = []
+
+        @contextmanager
+        def refreshed(_root):
+            try:
+                yield
+            except BaseException:
+                # What the user or the service manager may send while the units are being put back.
+                for signum in (signal.SIGINT, signal.SIGTERM):
+                    os.kill(os.getpid(), signum)
+                steps.append("undone")
+                raise
+
+        def interrupted(*args, **kwargs):
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        handlers = [signal.getsignal(signum) for signum in CLI["TRANSACTION_SIGNALS"]]
+        with patch("swayshell.units.refreshed", refreshed):
+            code, _ = self.run_cli("restart", which=lambda _name: "/usr/bin/systemctl", run=interrupted)
+        self.assertEqual((code, steps), (1, ["undone"]), self.err.getvalue())
+        self.assertEqual([signal.getsignal(signum) for signum in CLI["TRANSACTION_SIGNALS"]], handlers)
 
     # B3
     def test_installer_preview_without_a_display_does_not_start_qt(self):

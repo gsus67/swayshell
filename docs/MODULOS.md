@@ -814,16 +814,66 @@ escala (1, 1.2, 1.5 y 2) y ciclar los modos que anuncia cada pantalla.
 Todo pasa por `display_cli.py` (solo biblioteca estándar), que ejecuta
 `/usr/bin/swaymsg` con listas de argumentos, sin shell, con plazo de 5 s y
 nunca como administrador. `status` devuelve cada salida, también las apagadas,
-con `name`, `make`, `model`, `serial`, `active`, `mode`, `scale`, `x`, `y`,
-`transform` (rotación) y `modes`; de una apagada Sway no describe modo, escala,
-posición ni rotación (`""` o `null`). Las salidas que no son de escritorio
-(visores) se omiten. El CLI valida cada argumento antes de usarlo: el nombre
-debe cumplir `^[A-Za-z0-9._:-]{1,40}$` y existir entre las pantallas activas;
-el modo debe cumplir `WxH@Hz` y figurar en los modos de esa pantalla; la escala
-va de 0,5 a 4 con un decimal como máximo. Si `swaymsg` falta, falla o devuelve
-algo que no es JSON, el CLI imprime `{"ok": false, "error": "display.error_*"}`
-y sale con código distinto de cero; el panel muestra el texto traducido de esa
-clave. No usa red, no registra nada y no escribe archivos.
+con `name`, `make`, `model`, `serial`, `active`, `power`, `mode`, `scale`, `x`,
+`y`, `transform` (rotación) y `modes`; `active` indica que la pantalla está
+encendida en Sway y `power`, que además da imagen (una activa puede no darla:
+apagada con `output … power off`, o porque la gráfica no admite su
+configuración). De una apagada Sway no describe modo, escala, posición ni
+rotación (`""` o `null`). Las salidas que no son de escritorio (visores) se
+omiten.
+
+Además de `status` y `layout-next`, el CLI cambia las pantallas en vivo (el
+panel usa por ahora solo `scale` y `mode`):
+
+| Orden | Efecto |
+|---|---|
+| `mode NOMBRE WxH@Hz` | Modo, entre los que anuncia la pantalla. |
+| `scale NOMBRE N` | Escala de 0,5 a 4 con dos decimales como máximo; Sway la ajusta a múltiplos de 1/120. |
+| `position NOMBRE X Y` | Posición absoluta en el escritorio, con números enteros. |
+| `transform NOMBRE VALOR` | `normal`, `90`, `180`, `270`, `flipped`, `flipped-90`, `flipped-180` o `flipped-270`. |
+| `enable NOMBRE` / `disable NOMBRE` | Enciende o apaga la pantalla. |
+| `apply JSON` | Aplica una disposición completa. |
+
+`apply` recibe una lista JSON de objetos con `name` y al menos otro campo entre
+`active`, `mode`, `scale` (número), `transform`, `x` e `y` (estos dos, juntos);
+con `"active": false` no admite más campos. Las pantallas que no figuran no
+reciben ninguna orden y deben conservar el encendido, la imagen y el modo. Su
+posición puede cambiar: Sway recoloca las que no tienen una fija al encender,
+apagar o escalar otra. Por ejemplo:
+`[{"name":"eDP-1","active":false},{"name":"DP-1","active":true,"scale":1.25,"x":0,"y":0}]`.
+
+El CLI valida cada argumento antes de usarlo: el nombre debe cumplir
+`^[A-Za-z0-9._:-]{1,40}$` y existir en Sway; salvo `enable`, `disable` o una
+entrada con `active`, la pantalla debe estar encendida. No se admiten campos
+desconocidos ni repetidos, y una sola entrada no válida impide todo el cambio.
+
+Nunca se apaga la última pantalla con imagen: se rechaza antes de tocar nada y,
+justo antes de cada apagado, se comprueba que dé imagen otra que no se vaya a
+apagar. Una activa apagada con `output … power off` no cuenta. Si hay que
+encender la sustituta, ninguna se apaga hasta que las pedidas estén encendidas.
+Los cambios de pantallas se hacen de uno en uno. Sway responde antes de
+aplicarlos, así que el CLI espera 0,1 s y relee `get_outputs` (hasta cinco
+veces, separadas 0,2 s) para comprobar que los ha aplicado y que dan imagen las
+pantallas que se encienden y las que ya la daban y no se apagan, aunque no
+figuren en la petición. Estas últimas deben además conservar su modo, salvo que
+se pida otro: si la gráfica no admite la combinación, Sway responde bien pero
+puede dejar una sin imagen o cambiarle el modo. Cualquier cambio de modo no
+pedido cuenta, también si Sway lo sube al liberarse recursos gráficos. `enable`
+(o `"active": true`) sobre una activa sin imagen vuelve a enviar `enable`; si
+sigue sin ella, por ejemplo tras un `power off`, es un fallo. Si un comando
+falla o el resultado no coincide, restaura los ajustes de las pantallas tocadas
+(un modo personalizado, con `--custom`) y la posición de las que estaban
+encendidas. Si tampoco puede comprobar la restauración, incluidos la imagen y el
+modo de las que daban imagen, devuelve `display.error_restore`.
+
+El panel no ofrece cambiar de modo si la pantalla usa uno que no anuncia, porque
+no podría restaurarlo.
+
+Los cambios no se guardan: se pierden al recargar la configuración de Sway o al
+cerrar la sesión. Si `swaymsg` falta, falla o devuelve algo que no es JSON, el
+CLI imprime `{"ok": false, "error": "display.error_*"}` y sale con código
+distinto de cero; el panel muestra el texto traducido de esa clave. No usa red,
+no registra nada y no escribe archivos.
 
 ### VPN WireGuard (opcional)
 
