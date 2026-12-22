@@ -67,5 +67,9 @@ del panel describe el archivo propio, no la configuración efectiva completa.
 No se modifican las políticas de autenticación ni los controles de seguridad.
 El programa del panel se niega a consultar o cambiar el ajuste si se ejecuta como
 root (UID 0): la elevación ocurre solo en el proceso privilegiado, mediante
-Polkit. Ante un error inesperado responde con `security.failed` y el panel no
-presenta como conocido un estado que no pudo leer.
+Polkit. Ante un error inesperado responde con `security.failed`.
+
+Si el panel no puede leer el estado, lo indica con un mensaje propio, aparte del
+resultado del último cambio, y oculta el estado, el motivo y las sesiones. No
+ofrece activar; permite volver a leer el estado y, salvo que el programa rechace
+la cuenta, desactivar, que solo reduce el riesgo y sigue pidiendo autorización.

@@ -244,8 +244,11 @@ class SecurityMainTests(unittest.TestCase):
 
 
 class SecurityUiTests(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
-    def test_enabling_requires_a_separate_explicit_confirmation(self):
+    def run_page(self, scenario, *, first_reply=None, first_code=0):
+        """Ejecuta la página con procesos simulados y el guion QML indicado."""
+        if first_reply is None:
+            first_reply = json.dumps({"user": "alice", "sessions": ["sway.desktop"], "enabled": False,
+                                      "canEnable": True, "reason": ""})
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             core = root / "core"
@@ -260,15 +263,17 @@ Item {
     property var arguments: []
     property bool running: false
     property string text: ""
+    property string reply: __REPLY__
+    property int replyCode: __CODE__
     signal exited(int code)
     onRunningChanged: {
         if (running && stub.arguments[0] === "probe") {
-            text = JSON.stringify({user: "alice", sessions: ["sway.desktop"], enabled: false, canEnable: true, reason: ""});
+            text = reply;
             running = false;
-            exited(0);
+            exited(replyCode);
         }
     }
-}''')
+}'''.replace("__REPLY__", json.dumps(first_reply)).replace("__CODE__", str(first_code)))
             (root / "IconButton.qml").write_text('''import QtQuick
 Item {
     property string label: ""
@@ -290,6 +295,11 @@ ShellRoot {
         }
         return null;
     }
+    function sessionButtons(item) {
+        let count = item.label === "sway.desktop" && item.visible ? 1 : 0;
+        for (const entry of item.children) count += sessionButtons(entry);
+        return count;
+    }
     Timer {
         interval: 10; running: true
         onTriggered: {
@@ -300,7 +310,31 @@ ShellRoot {
             const cancel = child(page, "securityCancel");
             const probe = child(page, "securityProbe");
             const status = child(page, "securityStatus");
+            const reasonText = child(page, "securityReason");
+            const retry = child(page, "securityRetry");
+            const readError = child(page, "securityProbeError");
+__SCENARIO__
+            console.log("SECURITY_PAGE_OK");
+            } catch (error) { console.log("SECURITY_TEST_FAILED", error); }
+            Qt.quit();
+        }
+    }
+}'''.replace("__SCENARIO__", scenario))
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
+                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
+            result = run_in_group([shutil.which("quickshell"), "-p", str(root / "shell.qml"), "--no-color"],
+                                  env=env, timeout=10)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn("SECURITY_PAGE_OK", output)
+            self.assertNotIn("ReferenceError", output)
+
+    @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
+    def test_enabling_requires_a_separate_explicit_confirmation(self):
+        self.run_page('''
             if (page.securityState.enabled || writer.running || page.confirming) throw new Error("default");
+            if (retry.visible || readError.visible) throw new Error("no read error expected");
             toggle.clicked();
             if (!page.confirming || writer.running) throw new Error("must confirm");
             cancel.clicked();
@@ -316,8 +350,7 @@ ShellRoot {
             for (const reason of ["security.invalid_account", "security.invalid_shell"]) {
                 page.securityState = {user: "alice", sessions: ["sway.desktop"], enabled: false,
                                       canEnable: false, reason: reason};
-                const explanation = child(page, "securityReason");
-                if (toggle.interactive || !explanation.visible || explanation.text !== reason)
+                if (toggle.interactive || !reasonText.visible || reasonText.text !== reason)
                     throw new Error("ineligible account must see reason");
                 toggle.clicked();
                 if (page.confirming || writer.running) throw new Error("ineligible toggle");
@@ -333,34 +366,95 @@ ShellRoot {
                 if (!writer.running || JSON.stringify(writer.arguments) !== '["disable","",""]')
                     throw new Error("disable arguments");
                 writer.running = false;
-            }
+            }''')
+
+    @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
+    def test_failed_first_read_hides_unknown_state_and_can_be_retried(self):
+        self.run_page('''
+            if (status.visible || reasonText.visible || sessionButtons(page) !== 0)
+                throw new Error("unknown state must not be shown");
+            if (!readError.visible || readError.text !== "security.probe_failed")
+                throw new Error("read error: " + readError.text);
+            if (page.message !== "") throw new Error("a read failure is not a change failure");
+            if (!toggle.visible || toggle.label !== "security.disable" || !toggle.interactive)
+                throw new Error("only disabling may be offered: " + toggle.label);
+            toggle.clicked();
+            if (page.confirming || !writer.running || JSON.stringify(writer.arguments) !== '["disable","",""]')
+                throw new Error("disable arguments");
+            if (retry.interactive) throw new Error("no retry while writing");
+            writer.running = false;
+            if (!retry.visible || !retry.interactive) throw new Error("retry offered");
+            probe.reply = JSON.stringify({user: "alice", sessions: ["sway.desktop"], enabled: true,
+                                          canEnable: true, reason: ""});
+            probe.replyCode = 0;
+            retry.clicked();
+            if (!status.visible || status.text !== "security.enabled" || readError.visible || retry.visible)
+                throw new Error("retry must show the state");
+            if (toggle.label !== "security.disable" || sessionButtons(page) !== 1)
+                throw new Error("known controls");''',
+                      first_reply='{"error":"security.failed"}', first_code=1)
+
+    @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
+    def test_failed_read_after_a_change_keeps_its_result_and_never_offers_enabling(self):
+        self.run_page('''
+            for (const [result, code, message] of [['{"error":""}', 0, "security.saved"],
+                                                   ['{"error":"security.invalid"}', 1, "security.invalid"]]) {
+                probe.reply = JSON.stringify({user: "alice", sessions: ["sway.desktop"], enabled: false,
+                                              canEnable: true, reason: ""});
+                probe.replyCode = 0;
+                probe.running = true;
+                toggle.clicked();
+                confirm.clicked();
+                if (!writer.running) throw new Error("writer");
+                writer.running = false;
+                probe.reply = "";
+                probe.replyCode = 1;
+                writer.text = result;
+                writer.exited(code);
+                if (page.message !== message) throw new Error("change result replaced: " + page.message);
+                if (!readError.visible || readError.text !== "security.probe_failed")
+                    throw new Error("read error");
+                if (status.visible || reasonText.visible || sessionButtons(page) !== 0)
+                    throw new Error("stale state must not be shown");
+                if (toggle.label !== "security.disable" || !toggle.interactive)
+                    throw new Error("must not offer enabling: " + toggle.label);
+                toggle.clicked();
+                if (page.confirming || JSON.stringify(writer.arguments) !== '["disable","",""]')
+                    throw new Error("disable after failed read");
+                writer.running = false;
+            }''')
+
+    @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
+    def test_probe_failures_withdraw_the_confirmation_and_explain_the_cause(self):
+        self.run_page('''
             for (const [text, expected] of [['{"error":"security.invalid_account"}', "security.invalid_account"],
-                                            ['{"error":"security.failed"}', "security.failed"],
-                                            ["", "security.failed"]]) {
-                page.message = "";
-                probe.text = text;
-                probe.exited(1);
-                if (page.message !== expected) throw new Error("probe error");
+                                            ['{"error":"security.failed"}', "security.probe_failed"],
+                                            ["null", "security.probe_failed"],
+                                            ["", "security.probe_failed"]]) {
+                probe.reply = JSON.stringify({user: "alice", sessions: ["sway.desktop"], enabled: false,
+                                              canEnable: true, reason: ""});
+                probe.replyCode = 0;
+                probe.running = true;
+                if (!status.visible || readError.visible) throw new Error("known state must be shown");
+                toggle.clicked();
+                if (!page.confirming) throw new Error("must confirm");
+                probe.reply = text;
+                probe.replyCode = 1;
+                probe.running = true;
+                if (page.confirming || confirm.interactive) throw new Error("confirmation must be withdrawn");
+                if (readError.text !== expected) throw new Error("probe error: " + readError.text);
                 if (status.visible) throw new Error("unknown state must not be shown");
-            }
-            probe.text = JSON.stringify({user: "alice", sessions: [], enabled: false, canEnable: true, reason: ""});
-            probe.exited(0);
-            if (!status.visible) throw new Error("known state must be shown");
-            console.log("SECURITY_CONFIRMATION_OK");
-            } catch (error) { console.log("SECURITY_TEST_FAILED", error); }
-            Qt.quit();
-        }
-    }
-}''')
-            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
-                   "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory,
-                   "XDG_CACHE_HOME": directory, "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory}
-            result = run_in_group([shutil.which("quickshell"), "-p", str(root / "shell.qml"), "--no-color"],
-                                  env=env, timeout=10)
-            output = result.stdout + result.stderr
-            self.assertEqual(result.returncode, 0, output)
-            self.assertIn("SECURITY_CONFIRMATION_OK", output)
-            self.assertNotIn("ReferenceError", output)
+                // Si el programa rechaza la cuenta tampoco puede desactivar: no se ofrece.
+                if (toggle.visible !== (expected === "security.probe_failed")) throw new Error("toggle");
+            }''')
+
+    def test_read_failure_has_its_own_translated_texts(self):
+        catalogs = {lang: json.loads((ROOT / "i18n" / f"{lang}.json").read_text()) for lang in ("es", "en")}
+        for lang, catalog in catalogs.items():
+            for key in ("security.probe_failed", "security.retry"):
+                with self.subTest(lang=lang, key=key):
+                    self.assertTrue(catalog.get(key))
+            self.assertNotEqual(catalog.get("security.probe_failed"), catalog["security.failed"])
 
 
 if __name__ == "__main__":
