@@ -1,6 +1,7 @@
 """Run a probe in its own process group and end the group before its temporary directory is removed."""
 
 import contextlib
+import fcntl
 import os
 import signal
 import subprocess
@@ -35,6 +36,31 @@ def end_group(pgid, timeout=5):
         if time.monotonic() > deadline:
             raise AssertionError(f"Process group {pgid} survived SIGKILL")
         time.sleep(0.01)
+
+
+def reap(pid, timeout):
+    """Status of the child, as os.waitpid gives it; TimeoutError if it is still running after the time limit."""
+    deadline = time.monotonic() + timeout
+    while True:
+        finished, status = os.waitpid(pid, os.WNOHANG)
+        if finished:
+            return status
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"Process {pid} did not exit within {timeout} s")
+        time.sleep(0.01)
+
+
+def lock_within(file, timeout):
+    """Take the exclusive flock of the open file; TimeoutError if another holder keeps it past the time limit."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"The lock was not released within {timeout} s") from None
+            time.sleep(0.01)
 
 
 def read_until_closed(connection, timeout):

@@ -115,7 +115,7 @@ class InstallerProtocolTests(unittest.TestCase):
         self.assertIn("action=install\n", result.stdout)
         self.assertIn("optional=\n", result.stdout)
         finished = subprocess.Popen([sys.executable, "-c", ""])  # noqa: S603
-        finished.wait()
+        finished.wait(timeout=30)
         self.assertEqual(self.helper("wait", str(self.directory), str(finished.pid)).returncode, 3)
 
     def test_relay_keeps_a_private_log_and_refuses_links(self):

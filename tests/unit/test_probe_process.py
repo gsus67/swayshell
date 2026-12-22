@@ -1,4 +1,6 @@
+import fcntl
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -7,7 +9,8 @@ import threading
 import unittest
 from pathlib import Path
 
-from tests.unit.probe_process import end_group, group_running, popen_in_group, read_until_closed, run_in_group
+from tests.unit.probe_process import (end_group, group_running, lock_within, popen_in_group, read_until_closed,
+                                      reap, run_in_group)
 
 # Keeps creating files in the given directory, for longer than any leader below stays;
 # bounded so a failing test cannot leave it forever.
@@ -117,7 +120,31 @@ class ProbeProcessTests(unittest.TestCase):
 
     def test_an_unreaped_member_does_not_block_the_group_wait(self):
         # CI containers may run an init that never reaps orphans.
-        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],  # noqa: S603 - argv fijo
-                              start_new_session=True) as process:
+        with popen_in_group([sys.executable, "-c", "import time; time.sleep(60)"]) as process:
             end_group(process.pid)
             self.assertFalse(group_running(process.pid))
+
+    def spawn(self, source):
+        return os.posix_spawn(sys.executable, [sys.executable, "-c", source], os.environ)  # noqa: S606 - fixed argv
+
+    def test_reaping_returns_the_status_of_a_child_that_exits(self):
+        pid = self.spawn("raise SystemExit(7)")
+        self.assertEqual(os.waitstatus_to_exitcode(reap(pid, timeout=15)), 7)
+
+    def test_reaping_gives_up_on_a_child_that_keeps_running(self):
+        pid = self.spawn("import time; time.sleep(60)")
+        try:
+            with self.assertRaisesRegex(TimeoutError, str(pid)):
+                reap(pid, timeout=0.2)
+        finally:
+            os.kill(pid, signal.SIGKILL)
+            self.assertEqual(os.waitstatus_to_exitcode(reap(pid, timeout=15)), -signal.SIGKILL)
+
+    def test_locking_gives_up_while_another_holder_keeps_the_lock(self):
+        # Two open files of the same path hold separate locks, as two processes would.
+        with tempfile.NamedTemporaryFile() as holder, open(holder.name, "a") as other:
+            lock_within(holder, timeout=5)
+            with self.assertRaises(TimeoutError):
+                lock_within(other, timeout=0.2)
+            fcntl.flock(holder, fcntl.LOCK_UN)
+            lock_within(other, timeout=5)

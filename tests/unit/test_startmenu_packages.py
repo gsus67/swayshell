@@ -2465,7 +2465,7 @@ class PackageReaderTerminationTests(unittest.TestCase):
             finally:
                 if reader.poll() is None:
                     reader.kill()
-                    reader.wait()
+                    reader.wait(timeout=10)
                 if child is not None:
                     try:
                         os.kill(child, signal.SIGKILL)

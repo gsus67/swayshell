@@ -33,7 +33,7 @@ class SecurityTests(unittest.TestCase):
         self.target = self.directory / security.DROPIN.name
         self.user = pwd.getpwuid(os.getuid()).pw_name
         self.namespace = {"__name__": "test_helper"}
-        exec(compile(security.ROOT_HELPER, "<privileged-helper>", "exec"), self.namespace)
+        exec(compile(security.ROOT_HELPER, "<privileged-helper>", "exec"), self.namespace)  # noqa: S102 - repo constant
 
     def configure(self, action="enable", user="alice", session="sway.desktop"):
         with patch.object(pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=1000, pw_shell="/bin/bash")):

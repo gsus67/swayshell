@@ -329,7 +329,7 @@ def tracked_files():
     if GIT is None:
         raise FileNotFoundError("git is not installed; cannot list tracked files")
     listing = subprocess.run(  # noqa: S603 - absolute binary from shutil.which, constant argv
-        [GIT, "-C", str(ROOT), "ls-files", "-z"], capture_output=True, check=True).stdout
+        [GIT, "-C", str(ROOT), "ls-files", "-z"], capture_output=True, check=True, timeout=60).stdout
     for name in filter(None, listing.decode("utf-8", "replace").split("\0")):
         if (ROOT / name).is_file():
             yield name
@@ -1608,8 +1608,121 @@ def python_sources():
             yield name, text
 
 
+# Test hygiene (#211): a wait without a limit hangs the suite, and a probe that outlives its test keeps
+# writing into the temporary directory while it is removed.
+SUBPROCESS_WAITS = tuple(f"subprocess.{name}" for name in
+                         ("run", "call", "check_call", "check_output", "getoutput", "getstatusoutput"))
+PROBE_PROGRAM = re.compile(r"\bQS\b|\bQML_TEST\b|quickshell|qmltestrunner|\bwhich\(.qs.\)")
+# The one place that may leave a Popen block without a timeout: it kills the group before leaving.
+GROUP_HELPER = "tests/unit/probe_process.py"
+
+
+def unbounded_wait(node):
+    """Whether this call can wait for ever."""
+    called = ast.unparse(node.func)
+    method = node.func.attr if isinstance(node.func, ast.Attribute) else ""
+    limit = next((keyword.value for keyword in node.keywords if keyword.arg == "timeout"), None)
+    if limit is not None:
+        return isinstance(limit, ast.Constant) and limit.value is None
+    # real_run is the name the fakes give the unpatched subprocess.run.
+    if called in (*SUBPROCESS_WAITS, "real_run"):
+        return True
+    if called in ("os.wait", "os.wait3", "os.wait4", "os.waitpid", "os.waitid"):
+        return "WNOHANG" not in ast.unparse(node)
+    if called in ("fcntl.flock", "fcntl.lockf"):
+        return not re.search(r"LOCK_NB|LOCK_UN", ast.unparse(node))
+    if called == "select.select":
+        return len(node.args) < 4
+    if method in ("wait", "join"):  # str.join and os.path.join always take an argument
+        return not node.args
+    if method in ("communicate", "wait_for"):
+        return len(node.args) < 2
+    return False
+
+
+def wait_findings(name, source):
+    """Line numbers of the waits without a limit in a test file."""
+    tree = ast.parse(source)
+    found = [node.lineno for node in ast.walk(tree) if isinstance(node, ast.Call) and unbounded_wait(node)]
+    if name != GROUP_HELPER:
+        # Leaving a Popen block waits for the child, even after a timed wait inside it has failed.
+        found += [item.context_expr.lineno for node in ast.walk(tree) if isinstance(node, ast.With)
+                  for item in node.items if isinstance(item.context_expr, ast.Call)
+                  and ast.unparse(item.context_expr.func) == "subprocess.Popen"]
+    return sorted(found)
+
+
+def ungrouped_probe_findings(source):
+    """Line numbers of the Quickshell or QML runner launches that do not end their process group."""
+    tree = ast.parse(source)
+    assigned = {target.id: ast.unparse(node.value) for node in ast.walk(tree) if isinstance(node, ast.Assign)
+                for target in node.targets if isinstance(target, ast.Name)}
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        if ast.unparse(node.func) not in (*SUBPROCESS_WAITS, "subprocess.Popen"):
+            continue
+        command = node.args[0]
+        text = assigned.get(command.id, "") if isinstance(command, ast.Name) else ast.unparse(command)
+        if PROBE_PROGRAM.search(text):
+            found.append(node.lineno)
+    return sorted(found)
+
+
+def unexplained_exec_findings(source):
+    """Line numbers of exec or eval calls whose line gives no reason to silence the security lint."""
+    lines = source.splitlines()
+    return sorted(node.lineno for node in ast.walk(ast.parse(source))
+                  if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                  and node.func.id in ("exec", "eval")
+                  and not re.search(r"# noqa: S(?:102|307) - \S", lines[node.lineno - 1]))
+
+
+def test_sources():
+    for path in sorted((ROOT / "tests").rglob("*.py")):
+        yield path.relative_to(ROOT).as_posix(), path.read_text(encoding="utf-8")
+
+
 class ProjectRulesTests(unittest.TestCase):
     MAINTENANCE = MAINTENANCE
+
+    def test_no_test_waits_without_a_limit(self):
+        found = [f"{name}:{line}" for name, source in test_sources() for line in wait_findings(name, source)]
+        self.assertEqual([], found)
+
+    def test_waits_without_a_limit_are_found(self):
+        for source in ("subprocess.run(argv)", "subprocess.check_output(argv, timeout=None)", "process.wait()",
+                       "process.communicate()", "process.communicate(data)", "thread.join()", "event.wait()",
+                       "os.waitpid(pid, 0)", "fcntl.flock(file, fcntl.LOCK_EX)", "select.select([a], [], [])",
+                       "with subprocess.Popen(argv) as process:\n    process.wait(timeout=1)",
+                       "real_run(args, **options)"):
+            with self.subTest(source=source):
+                self.assertEqual([1], wait_findings("tests/unit/x.py", source))
+        for source in ("subprocess.run(argv, timeout=5)", "process.wait(5)", "process.wait(timeout=5)",
+                       "process.communicate(data, 5)", "', '.join(names)", "os.waitpid(pid, os.WNOHANG)",
+                       "fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)", "select.select([a], [], [], 1)"):
+            with self.subTest(source=source):
+                self.assertEqual([], wait_findings("tests/unit/x.py", source))
+
+    def test_probes_end_their_process_group(self):
+        found = [f"{name}:{line}" for name, source in test_sources() for line in ungrouped_probe_findings(source)]
+        self.assertEqual([], found)
+
+    def test_ungrouped_probes_are_found(self):
+        for source in ('subprocess.run([QS, "-p", path], timeout=5)', "subprocess.Popen([QML_TEST])",
+                       'subprocess.run([shutil.which("quickshell")], timeout=5)',
+                       'subprocess.run(command, timeout=5)\ncommand = [QS, "-p", path]'):
+            with self.subTest(source=source):
+                self.assertEqual([1], ungrouped_probe_findings(source))
+        self.assertEqual([], ungrouped_probe_findings('run_in_group([QS], timeout=5)\nsubprocess.run([NODE])'))
+
+    def test_exec_in_tests_is_explained(self):
+        found = [f"{name}:{line}" for name, source in test_sources() for line in unexplained_exec_findings(source)]
+        self.assertEqual([], found)
+        self.assertEqual([1], unexplained_exec_findings("exec(code, namespace)"))
+        self.assertEqual([1], unexplained_exec_findings("eval(code)  # noqa: S307"))
+        self.assertEqual([], unexplained_exec_findings("exec(code)  # noqa: S102 - constant of this repository"))
 
     def test_ai_tools_are_exactly_the_approved_list_of_agents_md(self):
         source = (ROOT / MAINTENANCE).read_text(encoding="utf-8")
@@ -2067,7 +2180,7 @@ class ProjectRulesTests(unittest.TestCase):
         folders = (".github/", "bin/", "config/", "docs/", "examples/", "i18n/", "lib/", "scripts/", "shell/",
                    "systemd/", "themes/")
         listing = subprocess.run(  # noqa: S603 - absolute binary from shutil.which, constant argv
-            [GIT, "-C", str(ROOT), "ls-files", "-z"], capture_output=True, check=True).stdout
+            [GIT, "-C", str(ROOT), "ls-files", "-z"], capture_output=True, check=True, timeout=60).stdout
         covered = {name for name in listing.decode("utf-8", "replace").split("\0")
                    if (ROOT / name).is_file() and ("/" not in name or name.startswith(folders))}
         texts = {name for name in covered if not name.endswith((".png", ".jpeg"))} - {"AGENTS.md", "CHANGELOG.md"}

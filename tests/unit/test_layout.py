@@ -441,7 +441,7 @@ class LayoutTests(unittest.TestCase):
     def test_node_layout_contract(self):
         subprocess.run(  # noqa: S603 - fixed local test, executable resolved on PATH
             [shutil.which("node"), str(ROOT / "tests/unit/layout.test.js")], check=True,
-            capture_output=True, text=True,
+            capture_output=True, text=True, timeout=60,
         )
 
     @unittest.skipUnless(shutil.which("quickshell") or shutil.which("qs"), "quickshell requerido")

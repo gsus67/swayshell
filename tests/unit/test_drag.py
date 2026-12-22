@@ -279,6 +279,7 @@ class DragModelTests(unittest.TestCase):
     def test_node_drag_model_contract(self):
         subprocess.run(  # noqa: S603 - fixed local test, executable resolved on PATH
             [NODE, str(ROOT / "tests/unit/drag.test.js")], check=True, capture_output=True, text=True,
+            timeout=60,
         )
 
 
@@ -294,9 +295,7 @@ class BarDragTests(unittest.TestCase):
             fixture.write_text(POINTER_QML, encoding="utf-8")
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "QT_QUICK_BACKEND": "software", "XDG_RUNTIME_DIR": directory}
-            result = subprocess.run(  # noqa: S603 - resolved Qt runner and local fixture
-                [QML_TEST, "-input", str(fixture)], env=env, text=True, capture_output=True, timeout=20,
-            )
+            result = run_in_group([QML_TEST, "-input", str(fixture)], env=env, timeout=20)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_press_drag_cancel_and_persist_through_argument_list(self):

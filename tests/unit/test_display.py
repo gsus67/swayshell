@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(ROOT))
 
 from swayshell.manifest import validate_manifest
-from tests.unit.probe_process import run_in_group
+from tests.unit.probe_process import lock_within, run_in_group
 
 _SPEC = spec_from_file_location("display_cli", MODULE_DIR / "display_cli.py")
 CLI = module_from_spec(_SPEC)
@@ -531,7 +531,7 @@ class PanelRestoreTests(unittest.TestCase):
                 time.sleep(0.02)
             earlier.append(len((root / "reads.log").read_text().splitlines()))
             with (root / "lock").open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+                lock_within(lock, timeout=10)
                 state = json.loads((root / "state.json").read_text())
                 update(state)
                 (root / "state.json").write_text(json.dumps(state))

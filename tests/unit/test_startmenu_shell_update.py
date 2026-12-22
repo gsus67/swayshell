@@ -17,8 +17,10 @@ from unittest.mock import Mock, patch
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from swayshell import shell_update
 from swayshell.i18n import using_language
+from tests.unit.probe_process import run_in_group
 
 
 @unittest.skipUnless(Path("/usr/bin/git").is_file(), "Git is required")
@@ -65,14 +67,14 @@ class ShellUpdateTests(unittest.TestCase):
                 self.assertIn("core.hooksPath=/dev/null", args)
                 args = [str(self.upstream) if arg == shell_update.ORIGIN else arg for arg in args]
                 options["env"] = {**options["env"], "GIT_ALLOW_PROTOCOL": "file"}
-            return real_run(args, **options)
+            return real_run(args, timeout=options.pop("timeout", 60), **options)
 
         self.enterContext(patch("swayshell.shell_update.subprocess.run", side_effect=local_transport))
 
     def git(self, checkout, *args):
         return subprocess.check_output(  # noqa: S603 - absolute Git with arguments from the test fixture
             ["/usr/bin/git", "-C", str(checkout), *args], text=True,
-            env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"},
+            env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}, timeout=60,
         ).strip()
 
     def add_commit(self, checkout, name, message):
@@ -590,7 +592,7 @@ class ShellUpdateTests(unittest.TestCase):
                 script = ("import os, signal\n"
                           "for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):\n"
                           "    os.kill(os.getpid(), s)\n")
-                result = subprocess.run([sys.executable, "-I", "-c", script], check=False)
+                result = subprocess.run([sys.executable, "-I", "-c", script], check=False, timeout=60)
                 self.assertEqual(result.returncode, 0)
                 for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
                     os.kill(os.getpid(), signum)
@@ -690,7 +692,7 @@ class ShellUpdateTests(unittest.TestCase):
         self.assertEqual(self.git(destination, "rev-parse", "--is-shallow-repository"), "true")
         self.assertEqual(subprocess.run(  # noqa: S603 - absolute Git on the fixture clone
             ["/usr/bin/git", "-C", str(destination), "symbolic-ref", "-q", "HEAD"],
-            capture_output=True, check=False).returncode, 1, "a clone at a tag starts detached")
+            capture_output=True, check=False, timeout=60).returncode, 1, "a clone at a tag starts detached")
         text = (Path(__file__).resolve().parents[2] / "scripts/install.sh").read_text(encoding="utf-8")
         functions = [re.search(rf"^{name}\(\) \{{.*?^\}}", text, re.MULTILINE | re.DOTALL)
                      for name in ("release_git", "adopt_release_clone")]
@@ -700,7 +702,7 @@ class ShellUpdateTests(unittest.TestCase):
                              f"root={shlex.quote(str(destination))}", "adopt_release_clone"))
         result = subprocess.run(  # noqa: S603 - fixed bash running the extracted installer functions
             ["bash", "-c", harness], capture_output=True, text=True, check=False,  # noqa: S607 - fixed bash
-            env={"PATH": os.environ["PATH"], "HOME": str(home)})
+            env={"PATH": os.environ["PATH"], "HOME": str(home)}, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, "")
         return destination
@@ -728,18 +730,17 @@ class ShellUpdateTests(unittest.TestCase):
         latest = self.newer_version()
         # The test origin is the local upstream; the commands are the ones of bootstrap.sh.
         self.git(clone, "remote", "set-url", "origin", f"file://{self.upstream}")
-        # Popen bypasses the patched subprocess.run, which only serves the update under test.
-        with subprocess.Popen(  # noqa: S603 - absolute Git with the isolated environment of the fixture
-                ["/usr/bin/git", "-C", str(clone), "fetch", "--no-tags", "--no-recurse-submodules",
-                 "origin", "refs/heads/main"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
-                     "GIT_ALLOW_PROTOCOL": "file"}) as fetch:
-            _, error = fetch.communicate()
-        self.assertEqual(fetch.returncode, 0, error)
+        # run_in_group uses Popen, so it bypasses the patched subprocess.run of the update under test.
+        fetch = run_in_group(
+            ["/usr/bin/git", "-C", str(clone), "fetch", "--no-tags", "--no-recurse-submodules",
+             "origin", "refs/heads/main"], timeout=60,
+            env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+                 "GIT_ALLOW_PROTOCOL": "file"})
+        self.assertEqual(fetch.returncode, 0, fetch.stderr)
         self.assertEqual(self.git(clone, "rev-parse", "FETCH_HEAD"), latest)
         ancestor = subprocess.run(  # noqa: S603 - absolute Git on the fixture clone
             ["/usr/bin/git", "-C", str(clone), "merge-base", "--is-ancestor", "HEAD", "FETCH_HEAD"],
-            capture_output=True, check=False)
+            capture_output=True, check=False, timeout=60)
         self.assertEqual(ancestor.returncode, 0, ancestor.stderr)
         self.git(clone, "merge", "--ff-only", "--no-overwrite-ignore", "FETCH_HEAD")
         self.assertEqual(self.git(clone, "rev-parse", "refs/heads/main"), latest)

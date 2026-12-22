@@ -429,19 +429,19 @@ class InstallTests(unittest.TestCase):
     def test_deprecated_cli_alias_forwards_arguments_stdout_and_status(self):
         current = subprocess.run(  # noqa: S603 - fixed path to the CLI under test
             [str(ROOT / "bin/swayshellctl"), "list", "--json"],
-            env=self.env, capture_output=True, text=True, check=True,
+            env=self.env, capture_output=True, text=True, check=True, timeout=60,
         )
         alias = ROOT / "bin/sway-barctl"
         original = subprocess.run(  # noqa: S603 - fixed path to the alias under test
             [str(alias), "list", "--json"],
-            env=self.env, capture_output=True, text=True, check=True,
+            env=self.env, capture_output=True, text=True, check=True, timeout=60,
         )
         self.assertEqual(json.loads(original.stdout), json.loads(current.stdout))
         self.assertIn("obsoleto", original.stderr)
         self.assertIn("swayshellctl", original.stderr)
         invalid = subprocess.run(  # noqa: S603 - fixed path to the alias under test
             [str(alias), "list", "--invalid"],
-            env=self.env, capture_output=True, text=True, check=False,
+            env=self.env, capture_output=True, text=True, check=False, timeout=60,
         )
         self.assertEqual(invalid.returncode, 2)
         self.config_dir.mkdir(parents=True)
@@ -790,7 +790,8 @@ class InstallTests(unittest.TestCase):
     def test_autostart_defaults_to_xdg_and_rejects_sway_command_separators(self):
         sway_config = self.config_home / "sway" / "config"
         helper = ["/usr/bin/python3", str(ROOT / "scripts/sway-autostart.py"), str(sway_config)]
-        result = subprocess.run(helper, env=self.env, capture_output=True, text=True, check=False)  # noqa: S603
+        result = subprocess.run(helper, env=self.env, capture_output=True, text=True, check=False,  # noqa: S603
+                                timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         keybindings = self.config_home / "swayshell" / "keybindings.conf"
         self.assertTrue(keybindings.is_file())
@@ -801,6 +802,7 @@ class InstallTests(unittest.TestCase):
                 invalid = keybindings.with_name(f"first{delimiter}second.conf")
                 result = subprocess.run(  # noqa: S603 - fixed helper and private test paths
                     [*helper, "--keybindings", str(invalid)], env=self.env, capture_output=True, text=True, check=False,
+                    timeout=60,
                 )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(sway_config.read_bytes(), initial)
@@ -1009,7 +1011,7 @@ class InstallTests(unittest.TestCase):
                              "foot_theme=$1", "stub_body"))
         result = subprocess.run(  # noqa: S603 - fixed bash running the extracted stub_body()
             ["bash", "-c", harness, "stub_body", fragment],  # noqa: S607 - fixed bash above
-            capture_output=True, check=False)
+            capture_output=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, stub_ini(fragment).encode())
 
@@ -1038,7 +1040,7 @@ class InstallTests(unittest.TestCase):
             ))
             result = subprocess.run(  # noqa: S603 - fixed bash running the extracted is_arch()
                 ["bash", "-c", harness, "is_arch", str(stand_in), str(refusing)],  # noqa: S607 - fixed bash
-                capture_output=True, check=False, text=True)
+                capture_output=True, check=False, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         # Without Python nothing is decided; once it exists the answer is asked and then kept.
         self.assertEqual(result.stdout.split(), ["before=no", "after=yes", "cached=yes"])
@@ -1064,7 +1066,7 @@ class InstallTests(unittest.TestCase):
             ))
             result = subprocess.run(  # noqa: S603 - fixed bash running the extracted is_arch()
                 ["bash", "-c", harness, "is_arch", str(refusing), str(accepting)],  # noqa: S607 - fixed bash
-                capture_output=True, check=False, text=True)
+                capture_output=True, check=False, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.split(), ["first=no", "second=no"])
 

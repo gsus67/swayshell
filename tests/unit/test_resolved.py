@@ -22,7 +22,7 @@ class ResolvedTests(unittest.TestCase):
                 const accents = JSON.parse(fs.readFileSync(process.argv[3], 'utf8')).namedAccents;
                 console.log(JSON.stringify(context[process.argv[2]](value, () => {}, accents)));
             """, str(ROOT / "shell/core/Resolved.js"), validator, str(ROOT / "themes/retro-terminal.json")],
-            input=json.dumps(value), text=True, capture_output=True, check=True,
+            input=json.dumps(value), text=True, capture_output=True, check=True, timeout=60,
         )
         return json.loads(result.stdout)
 
@@ -289,7 +289,7 @@ class ResolvedTests(unittest.TestCase):
                 }
                 console.log(JSON.stringify(results));
             """, str(ROOT / "shell/core/Resolved.js")],
-            input=json.dumps(self.candidate()), text=True, capture_output=True, check=True,
+            input=json.dumps(self.candidate()), text=True, capture_output=True, check=True, timeout=60,
         )
         self.assertEqual(json.loads(result.stdout), [1] * 6)
 
@@ -307,7 +307,7 @@ class ResolvedTests(unittest.TestCase):
                     {style: 'flat', opacity: 0.25, panelOpacity: 0.5});
                 console.log(JSON.stringify(context.sanitize(candidate).bar));
             """, str(ROOT / "shell/core/Resolved.js")],
-            input=json.dumps(self.candidate()), text=True, capture_output=True, check=True,
+            input=json.dumps(self.candidate()), text=True, capture_output=True, check=True, timeout=60,
         )
         bar = json.loads(result.stdout)
         self.assertEqual((bar["style"], bar["opacity"], bar["panelOpacity"]), ("islands", 1, 1))

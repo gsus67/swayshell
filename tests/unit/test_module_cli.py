@@ -214,7 +214,7 @@ class ModuleCliTests(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, "-I", "-B", "-c", HEALTH_CHECK +
              '\nassert modules["demo"]["defaultEnabled"]\nassert not modules["demo"].get("external")',
-             str(checkout)], capture_output=True, text=True, check=False,
+             str(checkout)], capture_output=True, text=True, check=False, timeout=60,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 

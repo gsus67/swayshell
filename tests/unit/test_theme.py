@@ -458,7 +458,7 @@ ShellRoot {
             """],
             input=json.dumps({"functions": f"function transparencyLimit(mode, panel) {limit[1]}\n{percent[1]}",
                               "expressions": expressions, "alpha": alpha[1], "colors": colors, "cases": cases}),
-            text=True, capture_output=True, check=True,
+            text=True, capture_output=True, check=True, timeout=60,
         )
         for case, fills in zip(cases, json.loads(result.stdout)):
             with self.subTest(case=case):
@@ -1427,7 +1427,7 @@ console.log(JSON.stringify(['sans-serif', 'DejaVu Sans Mono'].map(fontFamily =>
                     others: [percent(false, 'glass', 'auto'), percent(false, 'glass', 'auto', 1, true)],
                 }));
             """],
-            input=functions, text=True, capture_output=True, check=True,
+            input=functions, text=True, capture_output=True, check=True, timeout=60,
         )
         levels = json.loads(result.stdout)
         # Crystal lowers only the automatic value; an explicit one is kept.

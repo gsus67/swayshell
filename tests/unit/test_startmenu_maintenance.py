@@ -1956,7 +1956,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                     commands.append(args[1])
                     return SimpleNamespace(returncode=7 if args[1] == "self-update" else 0)
                 self.assertNotEqual(args[0], "/usr/bin/curl")
-                return real_run(args, **kwargs)
+                return real_run(args, timeout=kwargs.pop("timeout", 60), **kwargs)
 
             with patch("subprocess.run", side_effect=run), patch("builtins.input") as prompt:
                 self.assertEqual(main(["run-floating", "en", "install-mise", ""]), 0)
