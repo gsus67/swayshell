@@ -508,7 +508,9 @@ Item {
     // Al cerrar el panel se restaura todo cambio sin confirmar (cuenta atrás, restauración en
     // curso o fallida) y se termina de guardar lo confirmado: el escritor muere con el panel,
     // así que se lanza por separado. Si hay que hacer ambas cosas, en un solo proceso, que
-    // guarda solo si la reposición sale bien.
+    // guarda solo si la reposición sale bien. Puede que se cierre sin haber releído que falta
+    // una pantalla: por eso repone con `restore`, que omite la que ya no está, y no con `apply`,
+    // que rechazaría la orden entera.
     Component.onDestruction: {
         defer();
         recall();
@@ -519,7 +521,7 @@ Item {
         if (restore === null)
             reverter.arguments = ["save"];
         else
-            reverter.arguments = keeping ? ["apply-save", restore[1]] : restore;
+            reverter.arguments = [keeping ? "apply-save" : "restore", restore[1]];
         reverter.startDetached();
     }
 

@@ -453,6 +453,13 @@ class SaveTests(unittest.TestCase):
         # Lo guardado es lo ya repuesto, no lo que había antes.
         self.assertEqual(self.entries()[1], PANEL.replace("transform normal", "transform 90"))
 
+    def test_apply_save_restores_and_saves_the_rest_when_a_screen_is_gone(self):
+        # El panel se cierra sin haber releído que HDMI-A-1 ya no está: su línea se conserva.
+        self.put(EXTERNAL)
+        entries = json.dumps([{"name": "eDP-1", "transform": "90"}, {"name": "HDMI-A-1", "transform": "normal"}])
+        self.assertEqual(run_main(["apply-save", entries], self.sway([OUTPUTS[0]])), (0, {"ok": True}))
+        self.assertEqual(self.entries(), [EXTERNAL, PANEL.replace("transform normal", "transform 90")])
+
     def test_apply_save_saves_no_gap_left_by_a_screen_without_a_place(self):
         # HDMI-A-1 quedó 320 px antes del borde de eDP-1 y solo se le repone el giro.
         external = dict(OUTPUTS[1], scale=1.0, transform="normal",

@@ -1,5 +1,6 @@
 """Módulo display: manifiesto, parsers puros, validación de argumentos y CLI con ejecutor inyectado."""
 
+from contextlib import nullcontext
 from importlib.util import module_from_spec, spec_from_file_location
 from io import StringIO
 import itertools
@@ -335,7 +336,7 @@ with (fixture / "lock").open("w") as lock:
             entries = [{"name": args[1], "transform": args[2]}]
         elif args[0] == "place":
             entries = [{"name": args[1], "x": 3840}]
-        elif args[0] == "apply":
+        elif args[0] in ("apply", "restore"):
             entries = [dict(entry, exact_scale=entry["scale"]) if "scale" in entry else entry
                        for entry in json.loads(args[1])]
         # «unrestored»: queda aplicado y el CLI no puede reponerlo.
@@ -1485,12 +1486,39 @@ class PanelRestoreTests(unittest.TestCase):
                 [["rotate", "HDMI-A-1", "90"], self.LAYOUT_BACK], [], driver)
             self.assertIn("DISPLAY_FOCUS eDP-1 displayScale true", output)
 
+    def closing_order(self, plan, steps, writes, react=None):
+        """La orden que deja el panel al cerrarse sin haber leído que HDMI-A-1 ya no está."""
+        got, _ = self.run_panel(plan, steps + ["close"], writes + 1, react=react)
+        self.assertEqual(len(got), writes + 1, got)
+        return got[-1]
+
+    def test_closing_before_reading_a_disconnection_restores_the_other_screens(self):
+        order = self.closing_order([], ["idle", "rotate:0", "confirm"], 1)
+        self.assertIn("HDMI-A-1", order[1])
+        # El CLI real la ejecuta cuando HDMI-A-1 ya no está.
+        sway = FakeSway(outputs=[screen("eDP-1", width=1080, height=1920, transform="90")])
+        self.assertEqual(run_main(order, sway), (0, {"ok": True}))
+        self.assertEqual(sway.state()["eDP-1"]["transform"], "normal")
+
+    def test_closing_before_reading_a_disconnection_still_saves(self):
+        order = self.closing_order(["ok", "ok", "ok", "hang"], self.RETURNED, len(self.returned_writes()),
+                                   react=self.unplug_and_plug_again(3))
+        self.assertEqual(order[0], "apply-save")
+        self.assertIn("HDMI-A-1", order[1])
+        sway = FakeSway(outputs=[screen("eDP-1")])
+        with patch.object(CLI, "save_layout", return_value=[]) as save_layout, \
+                patch.object(CLI, "config_lock", return_value=nullcontext()):
+            self.assertEqual(run_main(order, sway), (0, {"ok": True}))
+        save_layout.assert_called_once()
+
     def check_writes(self, plan, steps, writes, restored, driver=DRIVER, react=None):
         got, output = self.run_panel(plan, steps + ["close"], len(writes) + len(restored), driver=driver,
                                      react=react)
         self.assertEqual(got[:len(writes)], writes, got)
-        # Las restauraciones van separadas y su orden no está garantizado.
-        self.assertEqual(sorted(got[len(writes):]), sorted(restored), got)
+        # Las restauraciones van separadas y su orden no está garantizado. Al cerrar, lo que con el
+        # panel abierto se repone con `apply` va como `restore`, que omite lo que ya no está.
+        closing = [["restore", *args[1:]] if args[0] == "apply" else args for args in restored]
+        self.assertEqual(sorted(got[len(writes):]), sorted(closing), got)
         return output
 
     def test_returning_to_the_confirmed_mode_retries_without_asking(self):
@@ -1925,6 +1953,55 @@ class ArrangeTests(unittest.TestCase):
                    screen("DP-3", 1280, 720, 1280, 720))
         self.assertEqual(self.arrange(["rotate", "DP-1", "0"], *outputs)[0],
                          {"DP-1": (0, 0), "DP-2": (640, 0), "DP-3": (1920, 720)})
+
+    def test_rotating_half_a_turn_joins_outputs_that_only_share_a_corner(self):
+        # El tamaño no cambia, pero no puede quedar una disposición unida solo por una esquina.
+        for corner in ((1920, 1080), (-1920, 1080), (1920, -1080), (-1920, -1080)):
+            with self.subTest(corner=corner):
+                sway = FakeSway(outputs=[screen("DP-1"), screen("DP-2", *corner)])
+                self.assertEqual(run_main(["rotate", "DP-1", "180"], sway), (0, {"ok": True}))
+                self.assert_tiled(sway)
+
+    def test_restore_leaves_out_the_outputs_that_are_gone_or_off(self):
+        entries = [{"name": "DP-1", "x": 0, "y": 0, "transform": "normal"},
+                   {"name": "DP-2", "x": 1920, "y": 0, "transform": "normal"},
+                   {"name": "DP-3", "x": 3840, "y": 0, "transform": "normal"}]
+        outputs = [screen("DP-1", 0, 0, 1080, 1920, "90"), screen("DP-3", 0, 0, 0, 0, active=False)]
+        sway = FakeSway(outputs=outputs)
+        self.assertEqual(run_main(["restore", json.dumps(entries)], sway), (0, {"ok": True}))
+        state = sway.state()
+        self.assertEqual((state["DP-1"]["transform"], state["DP-3"]["active"]), ("normal", False))
+        self.assertEqual({call[4] for call in sway.commands}, {"DP-1"})
+        # El `apply` normal sigue siendo estricto: rechaza la orden entera.
+        for missing in (entries[1], entries[2]):
+            with self.subTest(missing=missing["name"]):
+                strict = FakeSway(outputs=outputs)
+                self.assertEqual(run_main(["apply", json.dumps([entries[0], missing])], strict),
+                                 (1, {"ok": False, "error": "display.error_unknown_output"}))
+                self.assertEqual(strict.commands, [])
+
+    def test_restore_with_nothing_left_orders_nothing(self):
+        sway = FakeSway(outputs=[screen("DP-1")])
+        entries = json.dumps([{"name": "DP-2", "transform": "normal"}])
+        self.assertEqual(run_main(["restore", entries], sway), (0, {"ok": True}))
+        self.assertEqual(sway.commands, [])
+
+    def test_restore_leaves_out_a_mode_that_is_not_announced(self):
+        # En el conector puede haber ya otra pantalla: lo demás se repone igualmente.
+        sway = FakeSway(outputs=[screen("DP-1", transform="180"), screen("DP-2", 1920)])
+        entries = json.dumps([{"name": "DP-1", "transform": "normal"}, {"name": "DP-2", "mode": "800x600@60Hz"}])
+        self.assertEqual(run_main(["restore", entries], sway), (0, {"ok": True}))
+        self.assertEqual(sway.state()["DP-1"]["transform"], "normal")
+        self.assertFalse([call for call in sway.commands if "mode" in call])
+
+    def test_restore_is_validated_like_apply(self):
+        for argv, error in ((["restore"], "display.error_usage"),
+                            (["restore", "{}"], "display.error_invalid_layout"),
+                            (["restore", "[]"], "display.error_invalid_layout")):
+            with self.subTest(argv=argv):
+                sway = FakeSway(outputs=[screen("DP-1")])
+                self.assertEqual(run_main(argv, sway), (1, {"ok": False, "error": error}))
+                self.assertEqual(sway.commands, [])
 
     def test_rotation_keeps_the_flip(self):
         for current, angle, expected in (

@@ -878,8 +878,8 @@ ni rotación (`""` o `null`). Las salidas que no son de escritorio (visores) se
 omiten.
 
 Además de `status` y `layout-next`, el CLI cambia las pantallas en vivo (el
-panel usa `scale`, `mode`, `place`, `rotate`, `apply` para deshacer y `apply-save`
-para deshacer y guardar si se cierra entretanto):
+panel usa `scale`, `mode`, `place`, `rotate`, `apply` para deshacer y, si se cierra
+entretanto, `restore` para deshacer o `apply-save` para deshacer y guardar):
 
 | Orden | Efecto |
 |---|---|
@@ -891,7 +891,8 @@ para deshacer y guardar si se cierra entretanto):
 | `place NOMBRE LADO` | `left`, `right`, `above` o `below`: la lleva a ese extremo del escritorio. |
 | `rotate NOMBRE GRADOS` | `0`, `90`, `180` o `270`, conservando el volteo que tenga. |
 | `apply JSON` | Aplica una disposición completa. |
-| `apply-save JSON` | Aplica esa disposición y, solo si se cumple, guarda como `save`. |
+| `restore JSON` | Como `apply`, pero omite las pantallas ausentes o apagadas y aplica el resto. |
+| `apply-save JSON` | Aplica como `restore` y, solo si se cumple, guarda como `save`. |
 
 Sway solo admite posiciones `X Y` absolutas, así que `place` y `rotate` las
 calculan con el tamaño lógico de las pantallas encendidas y fijan la posición de
@@ -902,13 +903,13 @@ allá de todas por ese lado y pegada a una, no ordena nada y responde
 `{"ok": true, "unchanged": true}`. Antes de colocarla, las demás que queden
 sueltas sin ella se vuelven a unir entre sí.
 
-Cuando `scale`, `mode` o un cuarto de vuelta de `rotate` cambian el tamaño lógico
-de una pantalla y hay otra encendida, se fija también la posición de todas: cada
-vecina se vuelve a pegar por el mismo lado a la que tocaba, las que se pisarían o
-quedarían sueltas van al hueco libre más cercano y las superpuestas a propósito
-(las espejadas, por ejemplo) siguen así. `scale` y `mode` usan para ello el
-tamaño que Sway informa tras el cambio; si no se cumple la recolocación, se
-restaura todo.
+Cuando `scale`, `mode` o `rotate` cambian el tamaño lógico de una pantalla y hay
+otra encendida, se fija también la posición de todas: cada vecina se vuelve a pegar
+por el mismo lado a la que tocaba, las que se pisarían o quedarían sueltas van al
+hueco libre más cercano y las superpuestas a propósito (las espejadas, por ejemplo)
+siguen así. `rotate` lo hace aunque el tamaño no cambie, como a media vuelta, para
+que ninguna quede unida solo por una esquina. `scale` y `mode` usan el tamaño que
+Sway informa tras el cambio; si no se cumple la recolocación, se restaura todo.
 
 Al recolocar, las pantallas que ya estaban superpuestas se mueven juntas y
 conservan su desfase, aunque para ello el grupo no quede pegado por el mismo lado
@@ -925,7 +926,7 @@ Sway recoloca las que no tienen una fija al encender, apagar o escalar otra. Por
 ejemplo:
 `[{"name":"eDP-1","active":false},{"name":"DP-1","active":true,"scale":1.25,"x":0,"y":0}]`.
 
-En `apply` y `apply-save`, una entrada sin `x` e `y` (y sin `"active": false`) es
+En `apply`, `restore` y `apply-save`, una entrada sin `x` e `y` (y sin `"active": false`) es
 de una pantalla cuyo sitio se desconoce: si pisa a otra o no comparte borde con
 ninguna, se lleva al hueco libre más cercano. Una entrada sin `transform` puede
 seguir duplicando exactamente a otra, pero no empezar a hacerlo. Con varias
@@ -942,6 +943,11 @@ El CLI valida cada argumento antes de usarlo: el nombre debe cumplir
 `^[A-Za-z0-9._:-]{1,40}$` y existir en Sway; salvo `enable`, `disable` o una
 entrada con `active`, la pantalla debe estar encendida. No se admiten campos
 desconocidos ni repetidos, y una sola entrada no válida impide todo el cambio.
+
+`restore` y `apply-save` validan igual la lista, pero no la rechazan porque las
+pantallas hayan cambiado desde que se calculó: con los cambios ya en cola, leen las
+que hay y omiten la que no está, la apagada cuya entrada no lleva `active` y, de la
+que ya no anuncia el modo pedido, solo el modo.
 
 Nunca se apaga la última pantalla con imagen: se rechaza antes de tocar nada y,
 justo antes de cada apagado, se comprueba que dé imagen otra que no se vaya a
@@ -969,7 +975,9 @@ Un cambio de escala, modo, posición o giro pide confirmación durante 15 s. Si 
 cancela, se agota el plazo o se cierra el panel antes, vuelve lo anterior: las
 posiciones y giros de todas las pantallas encendidas y la escala o el modo
 cambiados. Al confirmarlo, el panel guarda la disposición con `save` y muestra
-sus avisos.
+sus avisos. Al cerrarse, repone con `restore` o `apply-save`: aunque no haya
+llegado a releer que una pantalla se ha desconectado o apagado, el resto vuelve a
+lo anterior.
 
 Mientras un cambio siga sin deshacerse porque la restauración ha fallado, el panel
 no ofrece cambios nuevos: avisa y solo ofrece «Reintentar deshacer el cambio».
@@ -987,8 +995,9 @@ repone antes de guardar, aunque ya coincida, para que la CLI le busque sitio com
 se ha descrito arriba, y si eso falla no guarda (`display.error_unreverted`):
 el guardado queda esperando y se hace cuando la reposición sale bien o ya no
 queda nada sin deshacer. Si el panel se cierra entretanto, repone y guarda con
-`apply-save`, que no guarda si la reposición falla. Lo pendiente se pierde si el
-panel se cierra con la pantalla todavía desconectada.
+`apply-save`, que no guarda si la reposición falla; una pantalla que ya no está no
+cuenta como fallo: se guarda el resto y `outputs.conf` conserva su línea anterior.
+Lo pendiente se pierde si el panel se cierra con la pantalla todavía desconectada.
 
 Lo pendiente es de un monitor (marca, modelo y número de serie) en un conector:
 solo se repone si ese monitor está en ese mismo conector. Si aparece en otro no se

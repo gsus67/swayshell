@@ -3,8 +3,10 @@
 
 Subcomandos: status, layout-next, mode NAME WxH@Hz, scale NAME N, position NAME X Y,
 transform NAME VALOR, enable NAME, disable NAME, place NAME left|right|above|below,
-rotate NAME 0|90|180|270, apply JSON, apply-save JSON, save, rescue.
+rotate NAME 0|90|180|270, apply JSON, apply-save JSON, restore JSON, save, rescue.
 `place` y `rotate` calculan la posición de todas las pantallas encendidas.
+`apply` rechaza la orden entera si algo no cuadra; `restore` y `apply-save`, con los que el
+panel repone al cerrarse, omiten las pantallas ausentes o apagadas y reponen el resto.
 Todo valor recibido se valida antes de llegar a swaymsg; nunca se usa una shell.
 Cada cambio de pantalla se verifica releyendo get_outputs; si falla, se restaura el
 estado anterior. Nunca se apaga la última pantalla con imagen. Los cambios son en vivo;
@@ -756,9 +758,11 @@ def arrangement(action, name, value):
         else:
             current = next(output["transform"] for output in outputs if output["name"] == name) or "normal"
             transform = rotated(current, value)
+            width, height = rects[name][2:]
             if (current in SIDEWAYS) != (transform in SIDEWAYS):
-                width, height = rects[name][2:]
-                resize(rects, name, height, width)
+                width, height = height, width
+            # También a media vuelta, sin cambiar de tamaño: une lo que solo tocaba por una esquina.
+            resize(rects, name, width, height)
         compact(rects)
         result = [{"name": other, "x": rect[0], "y": rect[1]} for other, rect in rects.items()]
         if transform:
@@ -1063,6 +1067,27 @@ def save_layout(executor):
     return warnings
 
 
+def still_present(entries):
+    """Lo que aún se puede reponer de `entries`, según las pantallas leídas bajo el cerrojo.
+
+    El panel calcula la reposición al cerrarse, quizá sin haber releído que una pantalla ya no
+    está: se omite la ausente o apagada y, de la que ya no anuncia su modo, solo el modo.
+    """
+    def kept(outputs):
+        known = {output["name"]: output for output in outputs}
+        result = []
+        for entry in entries:
+            output = known.get(entry["name"])
+            if output is None or (not output["active"] and "active" not in entry):
+                continue
+            if "mode" in entry and entry["mode"] not in output["modes"]:
+                entry = {key: value for key, value in entry.items() if key != "mode"}
+            if len(entry) > 1:
+                result.append(entry)
+        return result
+    return kept
+
+
 def save(executor, entries=None):
     """Guarda la disposición. Con `entries`, antes las aplica y solo guarda si se cumplen."""
     with output_lock():
@@ -1126,10 +1151,13 @@ def run(argv, executor=default_executor):
     if action == "apply" and len(args) == 1:
         apply_layout(executor, parse_layout(args[0]), unplaced=True)
         return {"ok": True}
+    if action == "restore" and len(args) == 1:
+        apply_layout(executor, still_present(parse_layout(args[0])), unplaced=True)
+        return {"ok": True}
     if action == "save" and not args:
         return save(executor)
     if action == "apply-save" and len(args) == 1:
-        return save(executor, parse_layout(args[0]))
+        return save(executor, still_present(parse_layout(args[0])))
     if action == "rescue" and not args:
         return rescue(executor)
     raise DisplayError(ERROR_USAGE)

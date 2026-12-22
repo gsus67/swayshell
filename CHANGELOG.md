@@ -13,9 +13,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   pantalla y, con dos o más encendidas, la coloca a la izquierda, derecha, encima o debajo de
   las demás (`display_cli.py place` y `rotate`, que calculan las posiciones con el tamaño
   lógico). Los cambios de escala, modo, posición y giro piden confirmación: a los 15 s, o al
-  cancelar o cerrar el panel, vuelve lo anterior; al confirmar, se guarda la disposición (antes,
-  la escala se aplicaba sin preguntar ni guardar). Si cambia el tamaño de una pantalla, las
-  vecinas se recolocan sin huecos ni solapes, y las superpuestas o espejadas se mueven juntas.
+  cancelar o cerrar el panel, vuelve lo anterior (si al cerrarlo una pantalla ya no está o está
+  apagada, vuelve en las demás); al confirmar, se guarda la disposición (antes, la escala se
+  aplicaba sin preguntar ni guardar). Si cambia el tamaño de una pantalla, las vecinas se
+  recolocan sin huecos ni solapes, y las superpuestas o espejadas se mueven juntas.
   Si un cambio no se puede deshacer, solo se ofrece reintentarlo, y el de una pantalla
   desconectada se repone cuando vuelve a su conector; si vuelve sin anunciar su modo anterior,
   se avisa y no se guarda hasta cambiar algo en ella y conservarlo. Lo pendiente solo se repone
