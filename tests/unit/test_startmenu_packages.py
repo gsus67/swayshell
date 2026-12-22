@@ -1821,7 +1821,7 @@ class PackageMenuTests(unittest.TestCase):
         }), patch("shutil.which") as which, patch("subprocess.run", return_value=Mock(stdout="", returncode=0)) as run:
             self.assertEqual(self.helper["execute"]("task-manager", ""), 0)
             self.assertEqual(self.helper["execute"]("task-manager", "arbitrary"), 2)
-        preferred.assert_called_once_with("/usr/bin/btop")
+        preferred.assert_called_once_with("/usr/bin/btop", display=False)
         which.assert_not_called()
         self.assertEqual([call.args[0] for call in run.call_args_list], [["/usr/bin/btop", "--help"], ["/usr/bin/btop"]])
 

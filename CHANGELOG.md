@@ -21,8 +21,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   «Montar al iniciar» explica con avisos propios que el problema es el enlace de `/mnt` o una
   carpeta que no está vacía, permite corregir una línea ya escrita aunque el disco esté montado
   tras un enlace no admitido y compara los puntos de `/etc/fstab` sin tener en cuenta barras
-  repetidas o finales. Comprobado con pruebas unitarias; todavía no en una Fedora con `/mnt`
-  enlazado.
+  repetidas o finales. Desde dentro del servicio aislado, los archivos de `root` se ven con
+  el UID de desbordamiento: se admite solo para mostrar el menú (incluida la disponibilidad
+  de `btop`) y para abrir y desmontar; lo que escribe como `root` sigue exigiendo que el
+  dueño sea `root`. Si falta la carpeta `/var/mnt`, «montar al iniciar» lo dice. Comprobado
+  con pruebas unitarias; todavía no en una Fedora con `/mnt` enlazado.
 
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés

@@ -21,6 +21,7 @@ MODULE = ROOT / "shell/modules/startmenu"
 sys.path.insert(0, str(MODULE))
 import disks  # noqa: E402
 import disk_actions  # noqa: E402
+from swayshell import ownership  # noqa: E402
 
 REQUIRED_KEYS = (
     "startmenu.disks", "startmenu.disks_enable", "startmenu.disks_disable", "startmenu.disks_at_boot",
@@ -30,7 +31,7 @@ REQUIRED_KEYS = (
     "startmenu.disks_not_enabled", "startmenu.disks_rejected", "startmenu.disks_failed",
     "startmenu.disks_rolled_back", "startmenu.source_fstab", "startmenu.disks_repair",
     "startmenu.disks_repaired", "startmenu.disks_hidden_in_files", "startmenu.disks_in_fstab",
-    "startmenu.disks_mnt_link", "startmenu.disks_point_busy",
+    "startmenu.disks_mnt_link", "startmenu.disks_mnt_missing", "startmenu.disks_point_busy",
 )
 
 
@@ -911,6 +912,9 @@ class IconRepairTests(DisksLayout):
                 patch.object(disks, "ROOT_UID", os.getuid() + 1):
             self.assertIsNone(disks.icon_point(str(alias / "datos"), alias))
             self.assertIsNone(disks.icon_point(str(self.point), alias))
+            # Solo para mostrar se suma el UID con el que se ve a root, no cualquier dueño.
+            with patch.object(ownership, "hidden_root_uids", return_value=frozenset({os.getuid() + 2})):
+                self.assertIsNone(disks.linked_root(alias, display=True))
 
     def link_mount_root(self):
         """Deja mount_root como enlace (como /mnt -> var/mnt) con el disco en la ruta real."""
@@ -1138,9 +1142,73 @@ class IconRepairTests(DisksLayout):
             code, plan = disks.build_enable("1234-ABCD", 1000, 1000, rows=[row], **self.paths())
             self.assertIsNone(code)
             self.assertTrue(plan["repair"])
-            # Sin línea propia sigue siendo una partición del sistema.
+            # Sin línea propia tampoco se escribe nada y el aviso nombra el enlace.
             self.fstab.write_text("")
-            self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[row], **self.paths()), (2, None))
+            self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[row], **self.paths()),
+                             (disks.MNT_LINK, None))
+            # Igual con lo montado bajo /var/mnt cuando /mnt apunta a otra carpeta.
+            with patch.object(disks, "LINKED_ROOTS", frozenset({str(self.directory / "otra")})):
+                behind = self.row(mountpoint=str(self.directory / "otra/DATOS"))
+                self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[behind], **self.paths()),
+                                 (disks.MNT_LINK, None))
+
+    def hide_root(self):
+        """Como dentro del servicio: el dueño del enlace y las carpetas ya no se ve como UID 0."""
+        self.enterContext(patch.object(disks, "ROOT_UID", os.getuid() + 1))
+        self.enterContext(patch.object(ownership, "hidden_root_uids", return_value=frozenset({os.getuid()})))
+
+    def test_the_menu_accepts_the_link_when_root_shows_with_the_overflow_uid(self):
+        real = self.link_mount_root()
+        self.hide_root()
+        row = self.row(mountpoint=str(self.real_point))
+        options = {key: value for key, value in self.selinux().items() if key not in ("restorecon", "device")}
+        with patch.dict(disks.icons_state.__kwdefaults__, options), \
+                patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)):
+            entry, = disks.entries(rows=[row], fstab=self.fstab, mount_root=self.mount_root)
+        self.assertEqual((entry["system"], entry["actionable"], entry["icons"]), (False, True, ""))
+        self.assertEqual(disks.linked_root(self.mount_root, display=True), real)
+
+    def test_open_and_unmount_work_when_root_shows_with_the_overflow_uid(self):
+        self.link_mount_root()
+        self.hide_root()
+        row = self.row(mountpoint=str(self.real_point))
+        with patch.object(disks.is_system, "__defaults__", (self.mount_root,)), \
+                patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)):
+            for action in ("open", "unmount"):
+                with self.subTest(action=action):
+                    done = SimpleNamespace(returncode=0)
+                    self.assertEqual(disk_actions.act(action, "sda1", runner=lambda *a, **k: done,
+                                                      listing=lambda: [row]), "")
+
+    def test_nothing_is_written_on_the_word_of_the_overflow_uid(self):
+        self.link_mount_root()
+        self.hide_root()
+        self.fstab.write_text("")
+        self.assertIsNone(disks.linked_root(self.mount_root))
+        self.assertIsNone(disks.icon_point(str(self.real_point), self.mount_root))
+        self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[self.row()], **self.paths()),
+                         (disks.MNT_LINK, None))
+        self.assertEqual(self.linked_repair(self.real_point)[0], 2)
+        self.assertEqual(self.calls, [])
+
+    def test_a_missing_linked_folder_is_named(self):
+        real = self.link_mount_root()
+        shutil.rmtree(real)
+        self.fstab.write_text("")
+        runner = FakeRunner()
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(disks.run(disks.MOUNT_AT_BOOT, "1234-ABCD", 1000, 1000, rows=[self.row()],
+                                       runner=runner, **self.paths()), disks.MNT_MISSING)
+        self.assertIn(disks.t("startmenu.disks_mnt_missing", name=str(real)), out.getvalue())
+        self.assertEqual(runner.calls, [])
+        # Un enlace colgante en su lugar, u otro destino ausente, siguen siendo un enlace no admitido.
+        real.symlink_to("ausente")
+        self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[self.row()], **self.paths()),
+                         (disks.MNT_LINK, None))
+        real.unlink()
+        with patch.object(disks, "LINKED_ROOTS", frozenset({"/var/mnt"})):
+            self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[self.row()], **self.paths()),
+                             (disks.MNT_LINK, None))
 
     def test_mount_at_boot_writes_nothing_through_a_link_that_is_not_accepted(self):
         self.link_mount_root()
@@ -1412,6 +1480,98 @@ class IconRepairTests(DisksLayout):
         for language in ("es", "en"):
             strings = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
             self.assertEqual([key for key in keys if not strings.get(key)], [], language)
+
+
+class HiddenRootTests(unittest.TestCase):
+    """UID con el que se ve a root en un espacio de usuarios que no incluye el 0."""
+
+    def setUp(self):
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.uid = os.getuid()
+
+    def hidden(self, uid_map, overflow="65534\n"):
+        (self.directory / "map").write_text(uid_map)
+        (self.directory / "overflow").write_text(overflow)
+        return ownership.hidden_root_uids(self.directory / "map", self.directory / "overflow")
+
+    def test_only_a_namespace_without_root_yields_the_overflow_uid(self):
+        own = f"{self.uid:>10} {self.uid or 1000:>10}          1\n"
+        other = str(self.uid + 7)
+        self.assertEqual(self.hidden(own, other), {self.uid + 7})
+        # Fuera de un espacio de usuarios, o con el root de fuera dentro de él, no hay excepción.
+        self.assertEqual(self.hidden("         0          0 4294967295\n"), frozenset())
+        self.assertEqual(self.hidden(f"{self.uid} 0 1\n", other), frozenset())
+        # Ni si ese UID es el propio o uno con nombre dentro del espacio.
+        self.assertEqual(self.hidden(own, str(self.uid)), frozenset())
+        self.assertEqual(self.hidden(f"{own}{other} 100000 1\n", other), frozenset())
+
+    def test_unreadable_or_malformed_data_yields_nothing(self):
+        self.assertEqual(self.hidden(""), frozenset())
+        self.assertEqual(self.hidden("uno dos tres\n"), frozenset())
+        self.assertEqual(self.hidden("1000 1000\n"), frozenset())
+        self.assertEqual(self.hidden(f"{self.uid} {self.uid} 1\n", "nadie"), frozenset())
+        self.assertEqual(ownership.hidden_root_uids(self.directory / "ausente", self.directory / "ausente"),
+                         frozenset())
+
+    def test_btop_owned_by_hidden_root_is_offered_only_to_the_menu(self):
+        helper = runpy.run_path(str(MODULE / "maintenance.py"))
+        real_stat, hidden = os.stat, self.uid + 1
+
+        def shown(path, *args, **kwargs):
+            return SimpleNamespace(st_mode=real_stat(path, *args, **kwargs).st_mode, st_uid=hidden)
+
+        # Un ejecutable real del sistema, con su dueño tal como se ve desde dentro del servicio.
+        tool = os.path.realpath("/usr/bin/true")
+        with patch.object(ownership, "hidden_root_uids", return_value=frozenset({hidden})), \
+                patch.object(os, "stat", side_effect=shown):
+            self.assertIsNone(helper["trusted_btop"](tool))
+            self.assertEqual(helper["trusted_btop"](tool, display=True), tool)
+
+
+# En un proceso aparte: un espacio de usuarios como el del servicio, donde root se ve como 65534.
+USER_NAMESPACE_SCRIPT = """
+import os, runpy, sys
+from pathlib import Path
+from types import SimpleNamespace
+uid, gid = os.getuid(), os.getgid()
+try:
+    os.unshare(os.CLONE_NEWUSER)
+    Path("/proc/self/setgroups").write_text("deny")
+    Path("/proc/self/uid_map").write_text(f"{uid} {uid} 1")
+    Path("/proc/self/gid_map").write_text(f"{gid} {gid} 1")
+except (AttributeError, OSError):
+    sys.exit(77)
+sys.path.insert(0, sys.argv[1])
+import disks, disk_actions
+assert os.lstat("/bin").st_uid != 0
+disks.LINKED_ROOTS = frozenset({"/usr/bin"})
+base = Path("/bin")
+assert disks.linked_root(base) is None
+assert disks.linked_root(base, display=True) == Path("/usr/bin")
+row = {"name": "sda1", "uuid": "1234-ABCD", "fstype": "exfat", "label": "DATOS",
+       "mountpoint": "/usr/bin/DATOS", "size": "8G", "type": "part", "rm": True}
+assert disks.is_system(row, base)
+assert not disks.is_system(row, base, display=True)
+assert not disks.entries(rows=[row], fstab=Path("/dev/null"), mount_root=base)[0]["system"]
+disks.is_system.__defaults__ = (base,)
+done = SimpleNamespace(returncode=0)
+for action in ("open", "unmount"):
+    assert disk_actions.act(action, "sda1", runner=lambda *a, **k: done, listing=lambda: [row]) == ""
+helper = runpy.run_path(str(Path(sys.argv[1]) / "maintenance.py"))
+assert helper["trusted_btop"]("/usr/bin/true") is None
+assert helper["trusted_btop"]("/usr/bin/true", display=True)
+"""
+
+
+class UserNamespaceTests(unittest.TestCase):
+    @unittest.skipUnless(os.path.islink("/bin") and os.getuid(), "hace falta /bin enlazado y un usuario sin privilegios")
+    def test_root_owned_links_are_recognised_inside_a_user_namespace(self):
+        result = subprocess.run(  # noqa: S603 - current interpreter running a fixed script on this checkout
+            [sys.executable, "-c", USER_NAMESPACE_SCRIPT, str(MODULE)],
+            capture_output=True, text=True, timeout=60)
+        if result.returncode == 77:
+            self.skipTest("no se permiten espacios de usuarios")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":
