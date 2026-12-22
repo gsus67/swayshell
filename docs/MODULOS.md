@@ -734,12 +734,12 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   reintento). Si falla una escritura por otra causa (permisos), recupera el valor
   de sysfs y respeta la espera antes de reintentar.
   Sin retroiluminación disponible, el widget queda oculto.
-- `bluetooth` usa `/usr/bin/bluetoothctl` y consultas fijas `show`, `devices`,
-  `devices Paired` y `devices Connected`. Solo ofrece conectar/desconectar MAC
-  mayúsculas validadas y presentes en la lista de emparejados. El interruptor
-  ejecuta `power on` o `power off`. «Olvidar» ejecuta `remove` sobre un equipo
-  emparejado, solo tras confirmarlo. Los nombres externos se sanean y se muestran
-  como texto plano.
+- `bluetooth` usa `/usr/bin/bluetoothctl` (paquete opcional `bluez`) y consultas
+  fijas `show`, `devices`, `devices Paired` y `devices Connected`. Solo ofrece
+  conectar/desconectar MAC mayúsculas validadas y presentes en la lista de
+  emparejados. El interruptor ejecuta `power on` o `power off`. «Olvidar»
+  ejecuta `remove` sobre un equipo emparejado, solo tras confirmarlo. Los nombres
+  externos se sanean y se muestran como texto plano.
   «Buscar equipos» y «Emparejar» usan `shell/core/bluetooth_helper.py`, que habla
   con BlueZ por D-Bus (`python3-gobject-base`, paquete opcional: sin él no se
   puede buscar ni emparejar, y el panel dice que no se ha podido completar; lo
@@ -759,11 +759,13 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   el adaptador vuelve a leerse encendido, tras estar apagado u oculto o tras una
   lectura fallida (también durante una búsqueda o un emparejamiento), se retiran
   los avisos de que no hay adaptador, de que el servicio no responde y de que el
-  Bluetooth está apagado. El ayudante registra un agente de emparejamiento propio
-  que solo responde por el equipo elegido y no confirma ninguna pregunta por su
-  cuenta: el código se confirma o se rechaza en el panel, o se escribe el PIN o el
-  código que muestre el equipo. Un equipo sin pantalla ni teclado (auriculares,
-  altavoces, muchos ratones) puede emparejarse sin ninguna pregunta al pulsar
+  Bluetooth está apagado. Excepción: si la lectura fallida no ocultó el
+  adaptador, un aviso de esos que llegue mientras la siguiente lectura está en
+  curso es más reciente que ella y se conserva. El ayudante registra un agente de
+  emparejamiento propio que solo responde por el equipo elegido y no confirma
+  ninguna pregunta por su cuenta: el código se confirma o se rechaza en el panel,
+  o se escribe el PIN o el código que muestre el equipo. Un equipo sin pantalla
+  ni teclado (auriculares, altavoces, muchos ratones) puede emparejarse sin ninguna pregunta al pulsar
   «Emparejar» (modo «Just Works»), sin protección frente a un intermediario.
   Rechaza las autorizaciones de servicio. En cuanto BlueZ empareja, el panel lo
   da por emparejado; después marca el equipo como de confianza e intenta

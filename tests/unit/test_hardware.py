@@ -48,13 +48,20 @@ class HardwareTests(unittest.TestCase):
                     self.assertIn([name], runtime["layout"][expected_section])
                     self.assertTrue(runtime["modules"][name]["panel"].endswith("/Panel.qml"))
 
-    def test_pygobject_is_optional_for_the_modules_that_pair(self):
+    def test_bluetooth_packages_are_optional_for_the_modules_that_pair(self):
         manifests, errors = discover(ROOT / "shell/modules", official_roots=(ROOT / "shell/modules",))
         self.assertEqual(errors, {})
         for name in ("bluetooth", "quicksettings"):
             packages = manifests[name]["packages"]
-            self.assertIn("python3-gobject-base", packages["optional"], name)
-            self.assertNotIn("python3-gobject-base", packages.get("required", []), name)
+            for package in ("bluez", "python3-gobject-base"):
+                self.assertIn(package, packages["optional"], name)
+                self.assertNotIn(package, packages.get("required", []), name)
+        # Without bluez (bluetoothctl) the module stays active and the package is only reported.
+        defaults = json.loads((ROOT / "config/config.default.json").read_text())
+        config = validate_config({"modules": {"bluetooth": {"enabled": True}}}, defaults)
+        _, report = resolve(config, manifests, errors, {}, installed=lambda package: package != "bluez")
+        entry = next(row for row in report if row["id"] == "bluetooth")
+        self.assertEqual((entry["status"], entry["missing"], entry["optional"]), ("active", [], ["bluez"]))
 
     def test_services_do_not_shadow_item_properties(self):
         forbidden = re.compile(r"\bproperty\s+\S+\s+(enabled|state|visible|opacity|focus)\s*:")

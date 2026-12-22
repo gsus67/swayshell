@@ -120,7 +120,8 @@ class BlueZ:
 
     def reply(self, method, error=None):
         name, _timeout, callback = self.pending.pop(0)
-        assert name == method, (name, method)
+        if name != method:
+            raise AssertionError((name, method))
         callback(self, error, None)
 
     def ask(self, method, *arguments, path=PATH, sender=OWNER):

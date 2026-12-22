@@ -6,7 +6,7 @@
   "widget": "Widget.qml",
   "panel": "Panel.qml",
   "packages": {
-    "optional": ["python3-gobject-base"]
+    "optional": ["bluez", "python3-gobject-base"]
   },
   "network": false,
   "defaultEnabled": false,
