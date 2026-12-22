@@ -905,6 +905,8 @@
   "startmenu.messaging_whatsapp": "WhatsApp (unofficial web app)",
   "startmenu.aur_warning": "The AUR helper builds a third-party PKGBUILD and invokes sudo internally to install packages. Review the PKGBUILD before proceeding.",
   "startmenu.aur_build_helper": "Build and install the AUR helper from the recipe shown above? [Y/n]",
+  "startmenu.aur_recipe_unsafe": "The recipe cannot be shown whole and unambiguously: it has characters other than visible ASCII and accented Latin letters, spaces or tabs at the end of a line or a name, files without a final newline or with execute permission, empty directories, something that is not a text file, or more than 500 terminal rows or 64 KiB. Nothing was built.",
+  "startmenu.aur_recipe_legend": "Whole recipe: “=” starts each file, “|” each of its lines and “+” the rest of a wrapped row; “↩” ends every row that goes on in the next one and “→” is a tab.",
   "startmenu.flatpak_missing": "Install Flatpak from your system’s package repositories.",
   "startmenu.add_flathub": "Add Flathub",
   "startmenu.flathub_missing": "Flatpak has no Flathub remote. Add Flathub to your user or system installation.",

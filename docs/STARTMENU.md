@@ -609,6 +609,20 @@ antes de ejecutarlo.
 - **AUR** aparece como opción adicional de Instalar en Arch. El terminal ofrece
   preparar `yay` si falta un asistente. Antes de confirmar, avisa de que el
   helper compila un PKGBUILD de terceros e invoca `sudo` internamente.
+  Antes de compilar `yay` muestra enteros todos los archivos de la receta, con
+  `PKGBUILD` al final: cada nombre tras `= `, cada línea tras `| ` y la
+  continuación de una fila partida (a 80 columnas como máximo) tras `+ `. La
+  fila partida termina en `↩` y cada tabulador se muestra como `→` seguido de
+  tres espacios. La terminal flotante guarda 10000 filas de historial para
+  revisarla, sea cual sea el de `foot.ini`. El directorio `.git` del clon, que no
+  se muestra, se borra antes de enseñar y compilar la receta. Solo admite ASCII
+  visible, tabuladores, saltos de línea y las letras latinas acentuadas que son
+  una letra ASCII con su acento. Con cualquier otro carácter, espacios o
+  tabuladores al final de una línea, un archivo no vacío sin salto de línea
+  final, un archivo con permiso de ejecución, un espacio al final de un nombre,
+  un directorio vacío (como el de un submódulo), un enlace, contenido que no es
+  texto UTF-8 o más de 500 filas de terminal o 64 KiB en total, no compila nada.
+  Todas las preguntas de sí o no descartan lo tecleado antes de mostrarse.
   El terminal distingue una consulta no válida, un fallo del helper y una
   búsqueda sin resultados. **Eliminar → AUR** lista los paquetes instalados
   ajenos a los repositorios sincronizados, incluidos los de AUR, y aplica
@@ -895,7 +909,18 @@ icono local (`.desktop`, tema de iconos o caché local de Flatpak). Para obtener
 iconos web al abrir un grupo, swayshell usa el `curl` del sistema y consulta los
 enlaces de icono y el manifiesto de la página por HTTPS y en el mismo origen.
 El límite es de 512 KiB por página o manifiesto y 256 KiB por imagen PNG, ICO o
-SVG; los PNG admiten hasta 512 × 512 píxeles.
+SVG; los PNG admiten hasta 512 × 512 píxeles. Un ICO admite hasta 32 imágenes y
+524 288 píxeles entre todas sus entradas, contando cada vez las que repiten la
+misma imagen. Un PNG o un ICO cortado o dañado se rechaza, y también, estrictamente
+según la especificación aunque Qt tolere algunos de estos casos, un PNG con un
+nombre de bloque no válido, con un bloque obligatorio desconocido o una segunda
+cabecera, con una paleta vacía, de más de 256 colores o con más colores de los que
+permite su profundidad de bits, con índices fuera de la paleta, con filas de imagen
+sobrantes, o con la paleta o los datos repetidos, partidos o fuera de orden.
+Tampoco es un icono un PNG RGB de 16 bits con transparencia (`tRNS`) utilizable,
+porque Qt 6.12 lo dibuja corrupto. Para saber el tono de un PNG de 16 bits, el
+color y el alfa se redondean a 8 bits como los reduce Qt: un alfa de 128 o menos
+no se ve.
 
 Los SVG, también los empaquetados, se validan con una lista blanca: lo que no
 figura en ella se rechaza. Además deben ser XML bien formado para un lector con
