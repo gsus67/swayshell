@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell import selinux as se
 from swayshell import selinux_preflight as preflight
+from tests.unit.probe_process import popen_in_group  # noqa: E402
 
 BINARIES = {"sestatus": "/usr/sbin/sestatus", "getenforce": "/usr/sbin/getenforce",
             "getsebool": "/usr/sbin/getsebool"}
@@ -354,9 +355,6 @@ class RunArgvTests(unittest.TestCase):
         # The interface cancels a read with SIGKILL: sealert must not go on alone.
         code = ("import sys; sys.path.insert(0, sys.argv[1]); from swayshell import selinux; "
                 "selinux.run_argv(['/usr/bin/sleep', '30'])")
-        helper = subprocess.Popen([sys.executable, "-I", "-c", code, str(ROOT / "lib")])  # noqa: S603 - no shell, literal code above
-        self.addCleanup(helper.wait)
-        self.addCleanup(helper.kill)
 
         def state(pid):
             try:
@@ -370,18 +368,20 @@ class RunArgvTests(unittest.TestCase):
             except (FileNotFoundError, ProcessLookupError):
                 return b""
 
-        child, deadline = 0, time.monotonic() + 10
-        while not child and time.monotonic() < deadline:
-            found = Path(f"/proc/{helper.pid}/task/{helper.pid}/children").read_text().split()
-            child = next((int(pid) for pid in found if command_of(pid).startswith(b"/usr/bin/sleep\0")), 0)
-            time.sleep(0.02)
-        self.assertTrue(child, "the command never started")
-        helper.kill()
-        helper.wait()
-        deadline = time.monotonic() + 10
-        while state(child) not in ("gone", "Z", "X") and time.monotonic() < deadline:
-            time.sleep(0.02)
-        self.assertIn(state(child), ("gone", "Z", "X"))
+        # The group is ended only when the block does: the command has to die on its own before that.
+        with popen_in_group([sys.executable, "-I", "-c", code, str(ROOT / "lib")]) as helper:
+            child, deadline = 0, time.monotonic() + 10
+            while not child and time.monotonic() < deadline:
+                found = Path(f"/proc/{helper.pid}/task/{helper.pid}/children").read_text().split()
+                child = next((int(pid) for pid in found if command_of(pid).startswith(b"/usr/bin/sleep\0")), 0)
+                time.sleep(0.02)
+            self.assertTrue(child, "the command never started")
+            helper.kill()
+            helper.wait(timeout=10)
+            deadline = time.monotonic() + 10
+            while state(child) not in ("gone", "Z", "X") and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertIn(state(child), ("gone", "Z", "X"))
 
     def test_a_missing_executable_is_a_result_not_an_exception(self):
         result = se.run_argv(["/nonexistent/swayshell-selinux-test"])
