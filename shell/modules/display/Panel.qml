@@ -101,12 +101,9 @@ Item {
         }
     }
 
-    // Detecta pantallas conectadas o retiradas mientras el panel está abierto.
-    Timer {
-        interval: 3000
-        repeat: true
-        running: !panel.busy
-        onTriggered: panel.refresh()
+    // Vuelve a leer cuando Sway anuncia un cambio de pantallas o de teclado.
+    DisplayEvents {
+        onChanged: panel.refresh()
     }
 
     Timer {
@@ -129,7 +126,9 @@ Item {
                 const result = JSON.parse(probe.text);
                 if (code !== 0 || result.ok !== true)
                     throw new Error(result.error ?? "");
-                panel.outputs = result.outputs;
+                // Sin cambios no se recrean las filas: un evento no debe quitar el foco.
+                if (JSON.stringify(result.outputs) !== JSON.stringify(panel.outputs))
+                    panel.outputs = result.outputs;
                 panel.keyboard = result.keyboard;
                 panel.readError = "";
             } catch (failure) {
@@ -311,8 +310,22 @@ Item {
                     Accessible.name: text
                 }
 
+                Text {
+                    width: parent.width
+                    visible: !entry.modelData.active
+                    text: I18n.t("display.output_off")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodyFontSize
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+
                 IconButton {
                     width: parent.width
+                    visible: entry.modelData.active
                     elideLabel: true
                     label: I18n.t("display.scale_value", {scale: entry.modelData.scale})
                     description: I18n.t("display.scale_change", {scale: entry.modelData.scale})
@@ -322,6 +335,7 @@ Item {
 
                 IconButton {
                     width: parent.width
+                    visible: entry.modelData.active
                     elideLabel: true
                     label: I18n.t("display.mode_value", {mode: entry.modelData.mode})
                     description: I18n.t("display.mode_change", {mode: entry.modelData.mode})
