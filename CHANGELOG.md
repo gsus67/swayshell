@@ -9,6 +9,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Las pruebas de discos no dependen de la ruta temporal (#277).** Dan el mismo resultado
+  aunque `TMPDIR` lleve puntos o espacios o pase por un enlace simbólico. No cambia el
+  programa.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

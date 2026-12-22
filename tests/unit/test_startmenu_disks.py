@@ -846,7 +846,11 @@ class IconRepairTests(DisksLayout):
 
     @staticmethod
     def pattern(path):
-        """La ruta como texto literal en una expresión de semanage: sin escapar, un «.» casa con todo."""
+        """La ruta como texto literal en una expresión de semanage.
+
+        Sin escapar, literal_prefix corta el texto fijo en el primer metacarácter (un «.», por
+        ejemplo) y rule_covers, ante la duda, da la regla por conflictiva.
+        """
         return re.escape(str(path))
 
     def unmount(self):
@@ -953,13 +957,14 @@ class IconRepairTests(DisksLayout):
 
     def test_a_previous_local_rule_or_subrule_stops_before_any_change(self):
         point = str(self.point)
-        # Las tres primeras repiten la expresión del producto; en las demás la ruta temporal va escapada,
-        # o un «.» en ella haría que chocaran por eso y no por lo que se prueba.
+        # Las dos primeras repiten la expresión del producto; en las demás expresiones la ruta temporal va
+        # escapada, o un «.» en ella haría que chocaran por la duda y no por lo que se prueba. Las
+        # equivalencias («=») son rutas, no expresiones.
         root, literal = self.pattern(self.mount_root), self.pattern(point)
         for line in (
                 self.local_rule(f"{point}(/.*)?", label="httpd_sys_content_t"),
                 self.local_rule(f"{point}(/.*)?", kind="regular file"),
-                self.local_rule(point, label="samba_share_t"),
+                self.local_rule(literal, label="samba_share_t"),
                 self.local_rule(f"{literal}/web(/.*)?", label="httpd_sys_content_t"),
                 self.local_rule(f"{literal}/a.txt"),
                 self.local_rule(f"{root}(/.*)?"),
