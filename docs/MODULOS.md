@@ -741,8 +741,10 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   emparejado, solo tras confirmarlo. Los nombres externos se sanean y se muestran
   como texto plano.
   «Buscar equipos» y «Emparejar» usan `shell/core/bluetooth_helper.py`, que habla
-  con BlueZ por D-Bus (`python3-gobject-base`) y solo se ejecuta cuando el usuario
-  lo pide. La búsqueda termina a los 30 segundos, al pulsar «Detener la búsqueda»
+  con BlueZ por D-Bus (`python3-gobject-base`, paquete opcional: sin él no se
+  puede buscar ni emparejar, y el panel dice que no se ha podido completar; lo
+  demás sigue funcionando) y solo se ejecuta cuando el usuario lo pide.
+  La búsqueda termina a los 30 segundos, al pulsar «Detener la búsqueda»
   o al cerrar el panel. El emparejamiento tiene un límite de 60 segundos (más
   hasta 20 para volver a encontrar el equipo) y se cancela al cerrar. Una vez
   emparejado, el intento de conexión dura hasta 15 segundos más y termina solo,
@@ -923,6 +925,8 @@ de audio (volumen y silencio de salida y entrada, dispositivos de salida y
 micrófonos con sus puertos físicos, **Otras salidas** y **Otras entradas** para
 las que requieren cambiar el perfil de la tarjeta, y fuentes de audio por
 aplicación hasta 150 %), brillo y batería.
+`python3-gobject-base` es opcional: solo lo usan la búsqueda y el emparejamiento
+Bluetooth, y sin él el resto del panel funciona igual.
 Los controles aparecen según las herramientas y el hardware disponibles. El
 icono se oculta si faltan todos los controles. La luz nocturna requiere una
 salida con control gamma Wayland. El panel funciona aunque los módulos

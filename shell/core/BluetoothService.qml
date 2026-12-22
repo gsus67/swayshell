@@ -36,6 +36,8 @@ Item {
     property bool stale: false
     // A read failed and none has worked since, whether or not the failure hid the adapter.
     property bool readFailed: false
+    // The notice on screen when the reading in course started: only that one can be over because of it.
+    property string noticeAtRead: ""
     property double nextAttempt: 0
     property int retryDelay: 30000
     property string messageKey: ""
@@ -67,6 +69,7 @@ Item {
         if (!known || !powered || stale || scanner.running || (pairer.running && !connecting)) return;
         found = [];
         messageKey = "";
+        noticeAtRead = "";
         scanWanted = true;
         scanner.command = ["/usr/bin/python3", "-B", helper, "scan", snapshot.adapter];
         scanner.running = true;
@@ -84,6 +87,7 @@ Item {
         targetName = device.name;
         prompt = null;
         messageKey = "";
+        noticeAtRead = "";
         pairWanted = true;
         pairer.command = ["/usr/bin/python3", "-B", helper, "pair", address, snapshot.adapter];
         pairer.running = true;
@@ -203,6 +207,7 @@ Item {
     function refresh(): void {
         if (runner.missing || busy || (!devicesUrgent && Date.now() < nextAttempt)) return;
         devicesUrgent = false;
+        noticeAtRead = messageKey;
         start("show", ["show"]);
     }
     function refreshDevices(): void {
@@ -245,9 +250,10 @@ Item {
         const switchedOff = !stale && listsPowered && !next.powered;
         const interrupted = switchedOff && (scanWanted || pairWanted || messageKey.startsWith("bluetooth.error_"));
         // Off, hidden or unreadable until now and read on: a notice about that state is over. Why an attempt
-        // ended stays.
-        if (next.powered && (!powered || readFailed) && ["bluetooth.error_no_adapter",
-            "bluetooth.error_unavailable", "bluetooth.error_powered_off"].includes(messageKey)) messageKey = "";
+        // ended stays. After a failed read, one that arrived while this reading ran is newer than it.
+        if (next.powered && (!powered || (readFailed && messageKey === noticeAtRead))
+            && ["bluetooth.error_no_adapter", "bluetooth.error_unavailable",
+                "bluetooth.error_powered_off"].includes(messageKey)) messageKey = "";
         readFailed = false;
         listsAdapter = next.adapter;
         listsPowered = next.powered;

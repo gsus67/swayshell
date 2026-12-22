@@ -35,7 +35,8 @@ class QuickSettingsTests(unittest.TestCase):
         runtime, report = resolve(config, manifests, errors, {}, installed=lambda _package: False)
         quicksettings = next(entry for entry in report if entry["id"] == "quicksettings")
         self.assertEqual(quicksettings["status"], "active")
-        self.assertTrue(quicksettings["optional"])
+        # Only searching and pairing need PyGObject: without it the rest of the panel still loads.
+        self.assertIn("python3-gobject-base", quicksettings["optional"])
         self.assertIn("gammastep", manifests["quicksettings"]["packages"]["optional"])
         self.assertIn(["quicksettings"], runtime["layout"]["right"])
         entry = runtime["modules"]["quicksettings"]

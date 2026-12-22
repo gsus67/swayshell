@@ -52,7 +52,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   no confirma ninguna pregunta por su cuenta; un equipo sin pantalla ni teclado puede
   emparejarse sin preguntar nada («Just Works»). Las direcciones se validan y los nombres se
   tratan como texto plano. Con varios adaptadores se usa el mismo que lee `bluetoothctl`.
-  No se ejecuta nada al arrancar.
+  No se ejecuta nada al arrancar. Buscar y emparejar necesitan `python3-gobject-base`,
+  paquete opcional de los módulos `bluetooth` y `quicksettings`: sin él siguen cargando.
 - **SELinux: adaptador de avisos de denegaciones (PR 6a, refs #207).** Módulo puro
   `lib/swayshell/selinux_alerts.py` que interpreta la salida de `sealert` y clasifica sus
   sugerencias en seguras, avanzadas o descartadas con un tokenizador cerrado (sin shell),

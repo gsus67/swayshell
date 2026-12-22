@@ -48,6 +48,14 @@ class HardwareTests(unittest.TestCase):
                     self.assertIn([name], runtime["layout"][expected_section])
                     self.assertTrue(runtime["modules"][name]["panel"].endswith("/Panel.qml"))
 
+    def test_pygobject_is_optional_for_the_modules_that_pair(self):
+        manifests, errors = discover(ROOT / "shell/modules", official_roots=(ROOT / "shell/modules",))
+        self.assertEqual(errors, {})
+        for name in ("bluetooth", "quicksettings"):
+            packages = manifests[name]["packages"]
+            self.assertIn("python3-gobject-base", packages["optional"], name)
+            self.assertNotIn("python3-gobject-base", packages.get("required", []), name)
+
     def test_services_do_not_shadow_item_properties(self):
         forbidden = re.compile(r"\bproperty\s+\S+\s+(enabled|state|visible|opacity|focus)\s*:")
         for path in (ROOT / "shell").rglob("*Service.qml"):

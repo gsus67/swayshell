@@ -94,7 +94,7 @@ function bluetoothService() {
     const calls = [];
     const ctx = vm.createContext({Model: model, snapshot: null, stage: '', nextAttempt: 0,
         retryDelay: 30000, messageKey: '', devicesPending: false, devicesUrgent: false, connecting: false,
-        listsAdapter: '', listsPowered: false, stale: false, readFailed: false,
+        listsAdapter: '', listsPowered: false, stale: false, readFailed: false, noticeAtRead: '',
         Core: {I18n: {t: key => key}}, showOutput: '', knownOutput: '',
         pairedOutput: '', connectedOutput: '', watching: false, viewers: 0, failed: false,
         helper: 'helper', found: [], prompt: null, target: '', targetName: '', scanWanted: false,
@@ -700,6 +700,37 @@ test('A state notice ends with the next reading after one that failed during a s
             s.refresh();
             lists(s, f.show);
             assert.equal(s.messageKey, 'bluetooth.error_' + code, finish + ' ' + code);
+        }
+    }
+});
+
+test('A state notice that arrives while a reading runs outlives that reading', () => {
+    for (const [start, line, helper, finish] of [[search, 'scanLine', 'scanner', 'scanEnded'],
+        [pairFound, 'pairLine', 'pairer', 'pairEnded']]) {
+        for (const code of ['no_adapter', 'unavailable', 'powered_off']) {
+            // Nothing on screen when the reading starts, or the same notice, which a new attempt replaces.
+            for (const shown of [false, true]) {
+                const s = readService();
+                const end = () => {
+                    s[line]('{"event":"error","code":"' + code + '"}');
+                    s[helper].running = false;
+                    s[finish]();
+                };
+                // A pairing that ends asks for a reading at once; else it is the one after the wait.
+                const read = () => { if (!s.busy) { s.nextAttempt = 0; s.refresh(); } };
+                start(s);
+                s.refresh();
+                s.reply(1);
+                if (shown) {
+                    end();
+                    read();
+                    start(s);
+                } else read();
+                assert.equal(s.stage, 'show');
+                end();
+                lists(s, f.show);
+                assert.equal(s.messageKey, 'bluetooth.error_' + code, [finish, code, shown].join(' '));
+            }
         }
     }
 });
