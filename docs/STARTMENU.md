@@ -348,7 +348,11 @@ de Sway y **Sistema → Predeterminadas** elige el navegador,
 el gestor de archivos, el terminal, el editor, el visor de imágenes y el
 reproductor de vídeo. **Sistema → Seguridad** agrupa SELinux, Firewall, Discos e Inicio
 automático (SELinux y Firewall abren la misma ventana de Seguridad, cada uno en su
-página; SELinux es de solo lectura). Discos es una única entrada que también responde a la búsqueda de
+página; cada cambio pide confirmación y muestra antes el comando exacto). En esa ventana
+las páginas **Resumen**, **Booleanos**, **Contextos** y **Avisos** son de SELinux y
+**Cortafuegos** es la del cortafuegos: Tab recorre los controles, las flechas arriba y
+abajo cambian de sección, Intro o Espacio activan y Esc cancela la confirmación abierta
+o cierra la ventana. Discos es una única entrada que también responde a la búsqueda de
 «montaje automático». Dentro hay una fila por disco (identificado por su UUID)
 que abre sus cuatro acciones: **Abrir**, **Desmontar**, **Montar al iniciar**
 (o quitarlo) y **Mostrar en el gestor de archivos**. Las que no se pueden usar
@@ -394,7 +398,7 @@ simbólicos. En exFAT, FAT y otros montajes que no guardan etiquetas (sin
 
 Las preferencias se guardan en `${XDG_CONFIG_HOME:-$HOME/.config}`.
 Si el archivo está enlazado con Stow, se actualiza su destino y se conserva el enlace.
-**Sistema → Seguridad → Firewall** abre una ventana propia con el tema de los paneles para
+**Sistema → Seguridad → Firewall** abre la ventana de Seguridad, con el tema de los paneles, para
 gestionar `firewalld` (`firewall-cmd`) o `ufw`. Puedes activarlo desde la
 ventana y abrir puertos, rangos TCP/UDP o servicios comunes. En `firewalld` la
 lista reúne la zona predeterminada y las activas con sus servicios, puertos,

@@ -678,6 +678,11 @@ ShellRoot {
             check(tag + "_tab_labels", selinuxTab.label === I18n.t("security.nav_selinux")
                 && firewallTab.label === I18n.t("security.nav_firewall"));
             check(tag + "_no_sidebar_rows", !body.sidebarItem.visible);
+            for (const id of ["selinux", "booleans", "contexts", "alerts", "firewall"]) {
+                const tab = named(body, "securityTab_" + id);
+                check(tag + "_tab_a11y_" + id, tab.Accessible.role === Accessible.PageTab
+                    && tab.Accessible.checkable && tab.Accessible.checked === (win.page === id));
+            }
         }
     }
 
@@ -846,9 +851,23 @@ ShellRoot {
             && !body.contextsPage.visible && body.firewallPage.currentTab === 0 && body.firewallPage.editorOpen
             && body.firewallPage.addMode === 0 && body.firewallPage.portText === "2222"
             && body.firewallPage.protocol === "tcp");
+        const fwTabs = named(body, "firewallTabs");
+        check("firewall_tabs_named", fwTabs && fwTabs.Accessible.role === Accessible.PageTabList
+            && fwTabs.Accessible.name === I18n.t("firewall.tabs"));
         check("ctx_link_changes_nothing", !body.firewallPage.confirming && body.firewallPage.pendingConfirmation === null
             && fw.runCalls === 0 && !fw.busy && !ctx.applying && ctx.previewRequest === null
             && !body.contextsPage.confirming);
+        // Each tab of the firewall says it is one, and which one is selected. The first two read
+        // nothing when chosen.
+        const fwTabsAnnounced = selected => ["rules", "zones", "connections", "logs"].every((id, index) => {
+            const tab = named(body, "firewallTab_" + id);
+            return tab !== null && tab.Accessible.role === Accessible.PageTab && tab.Accessible.checkable
+                && tab.Accessible.checked === (index === selected);
+        });
+        check("firewall_tab_roles", fwTabsAnnounced(0));
+        named(body, "firewallTab_zones").clicked();
+        check("firewall_tab_roles_follow", body.firewallPage.currentTab === 1 && fwTabsAnnounced(1));
+        named(body, "firewallTab_rules").clicked();
         body.firewallPage.portText = "";
         body.firewallPage.editorOpen = false;
         ctx.localPorts = null;
@@ -869,6 +888,8 @@ ShellRoot {
         check("tabs_stop", win.page === "firewall");
         named(body, "securityTab_selinux").clicked();
         check("tabs_click", win.page === "selinux");
+        check("tabs_click_announced", named(body, "securityTab_selinux").Accessible.checked
+            && !named(body, "securityTab_firewall").Accessible.checked);
 
         // 1 (view of the lock). A working firewall dims the other entries and keeps the page.
         win.page = "firewall";
@@ -1743,7 +1764,17 @@ ShellRoot {
             && shown(idleView, "selinuxCtxFileRemoveCard") && shown(idleView, "selinuxCtxRelabelCard")
             && !shown(idleView, "selinuxCtxPortsCard") && !shown(idleView, "selinuxCtxPortAddCard")
             && named(idleView, "selinuxCtxTab_files").checked);
+        const ctxTabs = named(idleView, "selinuxCtxTabs");
+        const ctxTabAnnounced = (id, selected) => {
+            const tab = named(idleView, "selinuxCtxTab_" + id);
+            return tab.Accessible.role === Accessible.PageTab && tab.Accessible.checkable
+                && tab.Accessible.checked === selected;
+        };
+        check("tab_roles", ctxTabs.Accessible.role === Accessible.PageTabList
+            && ctxTabs.Accessible.name === I18n.t("selinux.ctx_tabs")
+            && ctxTabAnnounced("files", true) && ctxTabAnnounced("ports", false));
         named(idleView, "selinuxCtxTab_ports").clicked();
+        check("tab_roles_follow", ctxTabAnnounced("files", false) && ctxTabAnnounced("ports", true));
         check("tab_ports", idleView.tab === "ports" && shown(idleView, "selinuxCtxPortsCard")
             && shown(idleView, "selinuxCtxPortAddCard") && !shown(idleView, "selinuxCtxFileAddCard")
             && !shown(idleView, "selinuxCtxRelabelCard") && !idle.applying && idle.previewRequest === null
@@ -5422,6 +5453,145 @@ class SelinuxQmlTests(QuickshellCase):
         self.run_qml(build, "SERVICE_QML_OK", after=started_once)
 
 
+class FirewallConfirmationFocusTests(QuickshellCase):
+    """The keyboard after a confirmation of the real FirewallView, with the helper simulated."""
+
+    @unittest.skipUnless(QS, "quickshell requerido para probar el foco de Cortafuegos")
+    def test_the_keyboard_comes_back_after_a_confirmation_and_after_the_refresh(self):
+        self.run_qml("""
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    FirewallService {
+        id: svc
+        property var calls: []
+        function run(args, privileged) { calls = calls.concat([args]); busy = true; return true; }
+        function previewStart() {
+            previewStarting = false;
+            previewLoading = false;
+            previewResult = {ok: true, steps: [{type: "argv", command: "pkexec " + previewArgs.join(" "),
+                details: "", copyable: true}]};
+        }
+        function answer(list) {
+            busy = false;
+            applyResponse({ok: true, rules: list.map(rule => Object.assign({}, rule))});
+        }
+        // After a removal the list is shorter, so the rows are built again.
+        function finish() { answer(rules.slice(1)); }
+        // With the same contents the view keeps its rows.
+        function finishUnchanged() { answer(rules); }
+    }
+
+    Window {
+        id: window
+        visible: true
+        width: 760
+        height: 900
+        FocusScope {
+            anchors.fill: parent
+            focus: true
+            FirewallView {
+                id: view
+                width: 720
+                firewall: svc
+            }
+            Item { id: elsewhere; objectName: "elsewhere"; activeFocusOnTab: true }
+        }
+    }
+
+    function find(item, predicate) {
+        if (!item) return null;
+        if (predicate(item)) return item;
+        for (const child of item.children || []) {
+            const found = find(child, predicate);
+            if (found) return found;
+        }
+        return null;
+    }
+    function named(name) { return find(view, item => item.objectName === name); }
+    function button(label) {
+        return find(named("firewallConfirmationButtons"), item => item.label === label);
+    }
+    function focused() { return window.activeFocusItem ? window.activeFocusItem.objectName : "none"; }
+    function remove() { named("firewallRemoveRule").forceActiveFocus(Qt.TabFocusReason); }
+    function ask() { named("firewallRemoveRule").clicked(); }
+    // As a real user: the pressed button has the keyboard, and closing the confirmation hides it.
+    function press(key) {
+        const target = button(I18n.t(key));
+        target.forceActiveFocus(Qt.TabFocusReason);
+        target.clicked();
+    }
+    function cancel() { press("common.cancel"); }
+    function confirm() { press("common.confirm"); }
+    // As the Repeater does when it builds the list again: the whole card leaves the view.
+    function detachRow() {
+        let item = named("firewallRemoveRule");
+        while (item.modelData === undefined)
+            item = item.parent;
+        item.parent = null;
+    }
+
+    property var seen: []
+    property var steps: [
+        () => {
+            svc.applyResponse({ok: true, backend: "ufw", available: true, active: true, incoming: "deny",
+                outgoing: "allow", canMutate: true, rulesLoaded: true, rules: [22, 80, 443, 8080].map(port => (
+                    {id: "ufw:" + port, kind: "port", target: port + "/tcp", protocol: "tcp", action: "allow",
+                        direction: "in", from: "Anywhere", families: "IPv4", removable: true}))});
+            view.advancedOpen = true;
+        },
+        () => remove(), () => ask(), () => cancel(),
+        () => { seen.push("canceled=" + focused()); ask(); },
+        () => confirm(),
+        () => { seen.push("confirmed=" + focused() + " calls=" + svc.calls.length); svc.finish(); },
+        () => {},
+        () => { seen.push("refreshed=" + focused()); },
+        // The same after the helper answers at once, before the keyboard was given back.
+        () => remove(), () => ask(), () => { confirm(); svc.finish(); },
+        () => {},
+        () => { seen.push("atonce=" + focused()); },
+        // The user went somewhere else before the refresh: nothing takes the keyboard back.
+        () => remove(), () => ask(), () => confirm(),
+        () => elsewhere.forceActiveFocus(Qt.TabFocusReason),
+        () => svc.finish(),
+        () => {},
+        () => { seen.push("moved=" + focused()); },
+        // Nothing was removed: the row that asked is still there and keeps the keyboard.
+        () => remove(), () => ask(), () => confirm(),
+        () => svc.finishUnchanged(),
+        () => {},
+        () => { seen.push("unchanged=" + focused()); },
+        // The row that asked is out of the view but not destroyed yet, as during a refresh: it is not
+        // given the keyboard. This stays last, the row does not come back.
+        () => remove(), () => ask(), () => { detachRow(); cancel(); },
+        () => {},
+        () => { seen.push("detached=" + focused()); }
+    ]
+    property int step: 0
+
+    Timer {
+        interval: 60
+        running: true
+        repeat: true
+        onTriggered: {
+            if (root.step < root.steps.length) {
+                root.steps[root.step++]();
+                return;
+            }
+            console.log("FOCUS " + root.seen.join(" | "));
+            Qt.quit();
+        }
+    }
+}
+""", "FOCUS canceled=firewallRemoveRule | confirmed=firewallRemoveRule calls=1 | "
+     "refreshed=firewallReload | atonce=firewallReload | moved=elsewhere | unchanged=firewallRemoveRule | "
+     "detached=firewallReload")
+
+
 class SecurityWindowSourceTests(unittest.TestCase):
     def read(self, relative):
         return (ROOT / relative).read_text(encoding="utf-8")
@@ -5888,6 +6058,115 @@ class SecurityWindowSourceTests(unittest.TestCase):
                 for lang, table in tables.items():
                     self.assertIn(key, table, (name, lang, key))
 
+    def qml_block(self, source, marker, size=900):
+        start = source.index(marker)
+        return source[start:start + size]
+
+    def test_firewall_choices_announce_the_selected_one(self):
+        source = self.read("shell/core/FirewallView.qml")
+        # A highlight is only a look: a screen reader needs `checkable` and `checked`.
+        for marker in ('label: I18n.t("firewall.tab_" + modelData)', "label: I18n.t(modelData)",
+                       "label: Theme.plainText(modelData, 32)", "label: Theme.plainText(modelData, 64)",
+                       'label: I18n.t("firewall.mode_port")', 'label: I18n.t("firewall.mode_service")',
+                       "label: modelData.toUpperCase()",
+                       'label: Theme.plainText(modelData.label + " (" + modelData.port + ")"',
+                       'label: I18n.t("firewall.new_rule")', 'label: I18n.t("firewall.advanced_rules")'):
+            # Up to this button's own handler, however long its lines are.
+            start = source.index(marker)
+            block = source[start:source.index("onClicked", start)]
+            self.assertNotIn("}", block, marker)  # no other object's properties can count
+            self.assertIn("checkable: true", block, marker)
+            self.assertIn("checked: ", block, marker)
+
+    def test_repeated_firewall_buttons_say_what_they_act_on(self):
+        source = self.read("shell/core/FirewallView.qml")
+        self.assertIn('description: Theme.plainText(policyRow.heading, 48) + ": " + label', source)
+        self.assertIn('I18n.t("firewall.remove_named"', self.qml_block(source, 'objectName: "firewallRemoveRule"'))
+        contexts = self.read("shell/core/SelinuxContextsView.qml")
+        self.assertIn('I18n.t("selinux.ctx_port_remove_named"',
+                      self.qml_block(contexts, 'objectName: "selinuxCtxPortRemove_"'))
+        for lang in ("es", "en"):
+            table = json.loads(self.read(f"i18n/{lang}.json"))
+            self.assertIn("{rule}", table["firewall.remove_named"], lang)
+            self.assertIn("{rule}", table["selinux.ctx_port_remove_named"], lang)
+
+    def test_invalid_fields_explain_themselves(self):
+        contexts = self.read("shell/core/SelinuxContextsView.qml")
+        fields = contexts.count("ThemedField {")
+        invalid = contexts.count("invalid: view.")
+        self.assertLessEqual(invalid, fields)
+        self.assertEqual(contexts.count("description: invalid ? I18n.t("), invalid)
+        self.assertEqual(contexts.count("FieldError { field: "), invalid)
+        firewall = self.read("shell/core/FirewallView.qml")
+        self.assertIn('description: invalid ? I18n.t("firewall.port_invalid") : ""', firewall)
+
+    def test_groups_of_choices_have_a_name(self):
+        contexts = self.read("shell/core/SelinuxContextsView.qml")
+        uses = re.findall(r"^ +Choices \{\n(.*?)\n +\}", contexts, re.MULTILINE | re.DOTALL)
+        self.assertEqual(len(uses), contexts.count("Choices {"))
+        for body in uses:
+            self.assertIn("Accessible.name: ", body)
+        firewall = self.read("shell/core/FirewallView.qml")
+        names = re.findall(r"Accessible\.role: Accessible\.Grouping\n +Accessible\.name: (.+)", firewall)
+        self.assertEqual(len(names), firewall.count("Accessible.role: Accessible.Grouping"))
+        for key in ("zone", "duration", "rule_mode", "protocol", "mode_service", "rule_zone"):
+            self.assertIn(f'I18n.t("firewall.{key}")', names)
+            for lang in ("es", "en"):
+                self.assertTrue(json.loads(self.read(f"i18n/{lang}.json"))[f"firewall.{key}"].strip(), (lang, key))
+        self.assertIn("Theme.plainText(policyRow.heading, 48)", names)  # incoming or outgoing
+        self.assertRegex(firewall, r'Accessible\.role: Accessible\.PageTabList\n'
+                                   r' +Accessible\.name: I18n\.t\("firewall\.tabs"\)')
+        for lang in ("es", "en"):
+            self.assertTrue(json.loads(self.read(f"i18n/{lang}.json"))["firewall.tabs"].strip(), lang)
+
+    def test_the_titles_of_the_window_are_headings_and_are_not_cut(self):
+        for name, marker in (("CommandConfirmationCard.qml", "component Heading: Text"),
+                             ("MissingPackageCard.qml", "text: card.title"),
+                             ("SecurityWindowBody.qml", 'text: I18n.t("security.title")'),
+                             ("SecurityWindowBody.qml", 'objectName: "securityGroup_"'),
+                             ("SelinuxAlertsView.qml", "component Title: Note")):
+            source = self.read("shell/core/" + name)
+            start = source.index(marker)
+            block = source[start:source.index("}", start)]
+            self.assertIn("Accessible.role: Accessible.Heading", block, (name, marker))
+            self.assertNotIn("elide", block, (name, marker))
+        self.assertNotIn("elide", self.read("shell/core/SecurityWindowBody.qml"))
+
+    def test_long_names_keep_what_tells_two_buttons_apart(self):
+        self.assertIn("Theme.plainText(description || label, accessibleNameLimit)",
+                      self.read("shell/ui/IconButton.qml"))
+        self.assertIn("accessibleNameLimit: 8192", self.qml_block(
+            self.read("shell/core/FirewallView.qml"), 'objectName: "firewallRemoveRule"'))
+        self.assertIn("accessibleNameLimit: 8192", self.qml_block(
+            self.read("shell/core/SelinuxAlertsView.qml"), "component ActionButton: IconButton"))
+
+    def test_the_relabel_path_says_why_it_is_not_accepted(self):
+        contexts = self.read("shell/core/SelinuxContextsView.qml")
+        self.assertIn("description: invalid ? I18n.t(view.fileRelabelReason)", contexts)
+        for key in ("ctx_invalid_path", "ctx_invalid_rule_first", "ctx_invalid_inside"):
+            self.assertIn(f'"selinux.{key}"', contexts)
+            for lang in ("es", "en"):
+                self.assertTrue(json.loads(self.read(f"i18n/{lang}.json"))[f"selinux.{key}"].strip(), (lang, key))
+
+    def test_headings_and_keyboard_scrolling_of_the_firewall(self):
+        source = self.read("shell/core/FirewallView.qml")
+        heading = self.qml_block(source, "component SectionHeading: Text", 500)
+        self.assertIn("Accessible.role: Accessible.Heading", heading)
+        self.assertNotIn("elide", heading)
+        activity = self.qml_block(source, 'objectName: "firewallActivityList"', 1200)
+        for part in ("activeFocusOnTab: ", "Keys.onUpPressed", "Keys.onDownPressed", "Accessible.name: "):
+            self.assertIn(part, activity, part)
+        # Disabling the firewall is not offered, and no comment says it is.
+        self.assertNotIn("disabling the firewall", source)
+        # The names of the fields of a confirmation are never cut.
+        card = self.read("shell/core/CommandConfirmationCard.qml")
+        self.assertNotIn("elide", self.qml_block(card, "component Field: Row", 500))
+
+    def test_rows_describe_what_their_name_does_not_say(self):
+        self.assertIn("Accessible.description: accessibleDescription", self.read("shell/ui/ListRow.qml"))
+        self.assertIn("accessibleDescription: ", self.read("shell/core/FirewallView.qml"))
+        self.assertIn("accessibleDescription: ", self.read("shell/core/SelinuxBooleansView.qml"))
+
     def test_documentation_mentions_the_window(self):
         self.assertIn("SecurityWindow", self.read("docs/SELINUX.md"))
         self.assertIn("SecurityWindow", self.read("CHANGELOG.md"))
@@ -5904,7 +6183,8 @@ class SecurityWindowSourceTests(unittest.TestCase):
         section = re.search(r"^## Sin publicar\n(.*?)(?=^## |\Z)", changelog, re.MULTILINE | re.DOTALL)
         self.assertIsNotNone(section)
         # The same title under two issue numbers is still the same entry.
-        titles = [" ".join(re.sub(r"\s*\((?:refs\s+)?#\d+\)|,\s*(?:refs\s+)?#\d+", "", title).split())
+        titles = [" ".join(re.sub(r"\s*\((?:refs\s+)?#\d+(?:,\s*(?:refs\s+)?#\d+)*\)|,\s*(?:refs\s+)?#\d+", "",
+                                  title).split())
                   for title in re.findall(r"^- \*\*(.+?)\*\*", section[1], re.MULTILINE | re.DOTALL)]
         return sorted({title for title in titles if titles.count(title) > 1})
 
@@ -5914,7 +6194,8 @@ class SecurityWindowSourceTests(unittest.TestCase):
     def test_a_repeated_entry_is_found_whatever_its_issue_number_looks_like(self):
         forms = (("A (PR 1, refs #1).", "A (PR 1, refs #2)."), ("A (refs #1).", "A (refs #2)."),
                  ("A (#1).", "A (#2)."), ("A (refs #1).", "A."), ("A\n  (#1).", "A (refs #2)."),
-                 ("A (auditoría M2b, #1).", "A (auditoría M2b, #2)."))
+                 ("A (auditoría M2b, #1).", "A (auditoría M2b, #2)."),
+                 ("A (refs #1, #3).", "A (refs #2, #3)."), ("A (#1, refs #3, #4).", "A."))
         for first, second in forms:
             text = f"## Sin publicar\n\n- **{first}** x\n- **{second}** y\n"
             self.assertEqual(len(self.repeated_unreleased_titles(text)), 1, (first, second))

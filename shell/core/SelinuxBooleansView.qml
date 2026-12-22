@@ -270,7 +270,9 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 text: I18n.t("selinux.booleans_title")
                 textFormat: Text.PlainText
-                elide: Text.ElideRight
+                wrapMode: Text.Wrap
+                Accessible.role: Accessible.Heading
+                Accessible.name: text
                 color: Theme.text
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.bodyFontSize + 5
@@ -500,6 +502,7 @@ Item {
                         icon: Icons.glyph("shield")
                         label: modelData.name
                         detail: view.categoryLabel(Booleans.categoryOf(modelData.name))
+                        accessibleDescription: detail
                         plainDetail: true
                         switchVisible: true
                         switchChecked: view.checkedFor(modelData.name)

@@ -20,6 +20,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   desconectada se repone cuando vuelve; si vuelve sin anunciar su modo anterior, se avisa y no
   se guarda hasta cambiar algo en ella y conservarlo. Pedir el lado que ya ocupa no pregunta
   nada y el panel se desplaza cuando no cabe.
+- **Seguridad: accesibilidad y pulido de las ventanas de SELinux y cortafuegos (refs #150).**
+  Las opciones elegidas, los botones repetidos, los campos no válidos (que ahora explican el
+  motivo) y los grupos de opciones tienen nombre o estado accesible, y los títulos son
+  encabezados. En Cortafuegos, la lista de conexiones y registros se desplaza con el teclado
+  y, al cerrar una confirmación, el foco vuelve a quien la pidió o, si ese control
+  desaparece, a **Recargar**. Los títulos y textos que se recortaban en estas ventanas se
+  parten en líneas. No cambian los comandos ni los permisos.
 - **La receta del asistente de AUR se muestra entera antes de compilar (#237).** Las líneas
   largas ya no se cortan y se enseñan todos los archivos de la receta, con `PKGBUILD` al
   final y una marca al principio de cada fila, para que su contenido no pueda pasar por el

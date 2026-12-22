@@ -444,6 +444,7 @@ Item {
         color: Theme.text
         font.pixelSize: Theme.bodyFontSize
         font.bold: true
+        Accessible.role: Accessible.Heading
     }
 
     // Selectable text of sealert, never rich text.
@@ -482,6 +483,8 @@ Item {
     }
 
     component ActionButton: IconButton {
+        // Their names end with the alert's title, which carries a whole path.
+        accessibleNameLimit: 8192
         labelFontSize: Theme.labelFontSize
         color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
     }
@@ -782,6 +785,9 @@ Item {
                             // Copying a cleaned or cut text would give a command that is not the one sealert wrote.
                             readonly property bool copyable: entry.copyable && original === entry.original
                             readonly property bool detailsOpen: view.openDetails[key] === true
+                            // Every suggestion has buttons with the same words; their name says which one.
+                            readonly property string about: view.headingText(alertCard.modelData, entry) + ". "
+                                + view.titleText(alertCard.modelData)
 
                             objectName: "selinuxSuggestion_" + key
                             width: alertColumn.width
@@ -826,6 +832,7 @@ Item {
                                     objectName: "selinuxSuggestionDetails_" + suggestion.key
                                     label: I18n.t(suggestion.detailsOpen ? "security.details_hide"
                                         : "security.details_show")
+                                    description: label + ". " + suggestion.about
                                     onClicked: view.toggleDetails(suggestion.key)
                                 }
                                 // Not hidden but never created: an advanced suggestion has no way to run.
@@ -835,6 +842,7 @@ Item {
                                     ActionButton {
                                         objectName: "selinuxSuggestionApply_" + suggestion.key
                                         label: I18n.t("selinux.alerts_review")
+                                        description: label + ". " + suggestion.about
                                         highlighted: true
                                         interactive: !view.busy && !view.confirming
                                         onClicked: if (interactive)
@@ -845,6 +853,7 @@ Item {
                                     objectName: "selinuxSuggestionCopy_" + suggestion.key
                                     visible: !suggestion.safe && suggestion.original !== "" && suggestion.copyable
                                     label: I18n.t("selinux.alerts_copy")
+                                    description: label + ". " + suggestion.about
                                     // Without sealert's prompt mark: pasted with "# " it would do nothing.
                                     onClicked: Clipboard.copy(suggestion.original.replace(/^[#$] /, ""))
                                 }
