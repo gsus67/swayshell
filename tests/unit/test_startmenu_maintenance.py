@@ -712,34 +712,50 @@ class MaintenanceTests(unittest.TestCase):
                 translations = json.loads((ROOT / f"i18n/{lang}.json").read_text(encoding="utf-8"))
                 self.assertEqual(translations["common.close_window"], label)
 
-        # Run the button's own key handler: what each key does, not just that a handler exists.
+        # Run the button's own key handler and the function it calls: what each key does, also
+        # when it auto-repeats, not just that a handler exists.
         node = shutil.which("node")
         if node is None:
             self.skipTest("node requerido")
         handler = re.search(r"\n    Keys\.onPressed: event => \{\n(.*?)\n    \}\n", ui, re.DOTALL)
         self.assertIsNotNone(handler)
+        press = re.search(r"\n    function pressKey\(event: var\): void \{\n(.*?)\n    \}\n",
+                          ui, re.DOTALL)
+        self.assertIsNotNone(press)
         script = r"""
 const Qt = {Key_Space: 0x20, Key_Return: 0x01000004, Key_Enter: 0x01000005, Key_A: 0x41};
-const handler = new Function('event', 'Qt', 'interactive', 'clicked', process.argv[1]);
+const handler = new Function('event', 'Qt', 'interactive', 'ignoreAutoRepeat', 'clicked',
+    'function pressKey(event) {\n' + process.argv[2] + '\n}\n' + process.argv[1]);
 const result = {};
 for (const name of Object.keys(Qt)) {
     for (const interactive of [true, false]) {
-        const event = {key: Qt[name], accepted: false};
-        let clicks = 0;
-        handler(event, Qt, interactive, () => clicks++);
-        result[`${name} ${interactive}`] = [clicks, event.accepted];
+        for (const ignore of [true, false]) {
+            for (const repeat of [true, false]) {
+                const event = {key: Qt[name], accepted: false, isAutoRepeat: repeat};
+                let clicks = 0;
+                handler(event, Qt, interactive, ignore, () => clicks++);
+                result[`${name} ${interactive} ${ignore} ${repeat}`] = [clicks, event.accepted];
+            }
+        }
     }
 }
 console.log(JSON.stringify(result));
 """
-        run = subprocess.run(  # noqa: S603 - resolved node, fixed script, handler from this repository
-            [node, "-e", script, handler.group(1)], capture_output=True, text=True, timeout=10,
+        run = subprocess.run(  # noqa: S603 - resolved node, fixed script, code from this repository
+            [node, "-e", script, handler.group(1), press.group(1)],
+            capture_output=True, text=True, timeout=10,
         )
         self.assertEqual(run.returncode, 0, run.stderr)
         expected = {}
-        for key in ("Key_Space", "Key_Return", "Key_Enter"):
-            expected |= {f"{key} true": [1, True], f"{key} false": [0, True]}
-        expected |= {"Key_A true": [0, False], "Key_A false": [0, False]}
+        for key in ("Key_Space", "Key_Return", "Key_Enter", "Key_A"):
+            for interactive in (True, False):
+                for ignore in (True, False):
+                    for repeat in (True, False):
+                        activates = key != "Key_A"
+                        clicks = int(activates and interactive and not (ignore and repeat))
+                        case = " ".join([key, *(str(flag).lower()
+                                                for flag in (interactive, ignore, repeat))])
+                        expected[case] = [clicks, activates]
         self.assertEqual(json.loads(run.stdout), expected)
 
     def test_terminal_titles_cover_maintenance_actions_in_both_languages(self):
