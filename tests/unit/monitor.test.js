@@ -91,13 +91,16 @@ function gpuRunner() {
     // lifecycle and discovery are covered separately in test_monitor.py.
     const matches = [...source.matchAll(/^    function (\w+)\((.*?)\): \w+ \{([\s\S]*?)^    \}/gm)];
     assert.deepEqual(matches.map(match => match[1]),
-        ['refresh', 'query', 'nvidiaChecked', 'collect', 'complete', 'abort']);
+        ['refresh', 'nvidiaChecked', 'collect', 'complete', 'abort']);
     const methods = matches.map(match => 'function ' + match[1] + '(' + match[2].replace(/:\s*\w+/g, '') + ') {' + match[3] + '}').join('\n');
     const state = {Model: model, generation: 0, nvidiaEnabled: false, pending: false, failed: false, output: '', remaining: 0,
         settings: {interval: 1}, retryDelay: 30000,
         nvidiaCards: [], signals: [], process: {running: false, processId: 123},
-        deadline: {running: false, restart() {this.running = true;}, stop() {this.running = false;}}};
-    state.queryWait = fakeTimer(0, () => state.query());
+        deadline: {running: false, restart() {this.running = true;}, stop() {this.running = false;}},
+        sampling: {restarts: 0, restart() {this.restarts++;}}};
+    // The wait has no handler: nothing but a refresh() launches a query.
+    assert.match(source, /^    Timer \{ id: queryWait \}$/m);
+    state.queryWait = fakeTimer();
     state.advance = ms => { state.queryWait.pass(ms); };
     state.process.signal = signal => state.signals.push(signal);
     vm.createContext(state);
@@ -115,6 +118,7 @@ test('NVIDIA is not launched before the probe or when the executable is absent',
     state.nvidiaChecked(1);
     for (let i = 0; i < 5; i++) state.refresh();
     assert.equal(state.generation, 6); // sysfs sampling continues
+    assert.equal(state.sampling.restarts, 0);
     assert.equal(state.process.running, false);
     assert.equal(state.deadline.running, false);
     assert.equal(state.pending, false);
@@ -183,13 +187,40 @@ test('NVIDIA timeout, stderr budget, and start failure defer retries without ove
 });
 
 
+test('NVIDIA queries start with a sampling tick, at the separation each interval gives', () => {
+    // Seconds between queries with the interval as the key: the first tick at or after 5 s.
+    const apart = {1: 5, 2: 6, 3: 6, 4: 8, 5: 5, 6: 6, 7: 7, 8: 8, 9: 9, 10: 10};
+    for (const [interval, seconds] of Object.entries(apart)) {
+        // A tick may come a little early: here the one that is due after each launch, by 250 ms.
+        for (const early of [0, 250]) {
+            const state = gpuRunner();
+            state.settings.interval = Number(interval);
+            state.nvidiaChecked(0);
+            assert.equal(state.sampling.restarts, 1, 'the first query starts on a sampling beat');
+            state.reply(0, '10, 1, 2, 50');
+            const launched = [0];
+            for (let tick = 1; launched.length < 4; tick++) {
+                const due = tick * interval - launched.at(-1) * interval === seconds;
+                state.advance(interval * 1000 - (due ? early : 0));
+                state.refresh();
+                if (!state.process.running) continue;
+                launched.push(tick);
+                state.reply(0, '10, 1, 2, 50');
+            }
+            assert.deepEqual(launched.map(tick => tick * interval),
+                [0, seconds, 2 * seconds, 3 * seconds], `${interval} s, ${early} ms early`);
+        }
+    }
+});
+
 test('NVIDIA respects longer configured intervals and retries malformed success output', () => {
     for (const interval of [1, 2, 5, 10]) {
         const state = gpuRunner();
         state.settings.interval = interval;
         state.nvidiaChecked(0); state.reply(0, '10, 1, 2, 50');
-        const minimum = Math.max(5, interval) * 1000;
-        state.advance(minimum - 1); state.refresh();
+        // Half a second short of the minimum time between launches.
+        const wait = Math.max(5, interval) * 1000 - 500;
+        state.advance(wait - 1); state.refresh();
         assert.equal(state.process.running, false);
         state.advance(1); state.refresh();
         assert.equal(state.process.running, true);

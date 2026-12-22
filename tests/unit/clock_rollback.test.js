@@ -21,13 +21,16 @@ function load(file, state) {
     ctx.service = ctx;
     ctx.clock = NOW;
     ctx.Date = {now: () => ctx.clock};
-    // Every Timer of the file with an id, with its interval and its one-line or call handler.
+    // Every Timer of the file with an id, unless the state gives it. It must be written in one line, with
+    // at most an interval and a handler; anything else is an error, never left out.
     const timers = [];
-    for (const match of source.matchAll(
-        /^    Timer \{\s*id: (\w+)(?:; interval: (\d+))?(?:; onTriggered: (service\.\w+\(\)))? \}$/gm)) {
-        const [, id, interval, triggered] = match;
+    for (const [line, id, rest] of source.matchAll(/^    Timer \{\s*id: (\w+)(.*)$/gm)) {
         if (id in state) continue;
-        ctx[id] = fakeTimer(Number(interval || 0), () => triggered && vm.runInContext(triggered, ctx));
+        const parts = rest.match(/^(?:; interval: (\d+))?(?:; onTriggered: (.+?))? \}$/);
+        assert.ok(parts, 'unsupported Timer, give it in the state: ' + line);
+        const [, interval, handler = ''] = parts;
+        const triggered = new vm.Script('(function() {' + handler + '})()');
+        ctx[id] = fakeTimer(Number(interval || 0), () => triggered.runInContext(ctx));
         timers.push(ctx[id]);
     }
     // Time goes by: both clocks move, and the Timers that end run their handler.
@@ -88,14 +91,11 @@ function gpu() {
         get running() { return this.value === true; }};
     const s = load('GpuService.qml', {settings: {interval: 5}, nvidiaEnabled: true, pending: false, failed: false,
         output: '', nvidiaCards: [], Model: {interval: () => 1, nvidia: () => []},
-        process, deadline: {restart() {}, stop() {}}});
-    // Whether refresh(), or the end of the wait since the last call, launched a query.
-    let seen = 0;
+        process, deadline: {restart() {}, stop() {}}, sampling: {restart() {}}});
     s.attempt = () => {
+        const before = launches.length;
         s.refresh();
-        const launched = launches.length > seen;
-        seen = launches.length;
-        return launched;
+        return launches.length > before;
     };
     s.launches = launches;
     s.end = code => { s.process.running = false; s.complete(code); };
@@ -113,11 +113,12 @@ test('NVIDIA queries keep the minimum time between good samples when the clock i
     s.refresh();
     s.end(0);
     s.clock -= HOUR;
-    s.pass(4999);
+    s.pass(4499);
     s.refresh();
     assert.equal(s.launches.length, 1);
     s.pass(1);
-    assert.equal(s.launches.length, 2, 'the end of the wait launches the query itself');
+    s.refresh();
+    assert.equal(s.launches.length, 2);
 });
 
 test('a NVIDIA query that fails after the clock is set back still starts its retry wait', () => {
@@ -126,11 +127,12 @@ test('a NVIDIA query that fails after the clock is set back still starts its ret
     s.pass(10);
     s.clock -= HOUR;
     s.end(1);
-    // Past the 5 s counted from the start of the query: only the wait of the failure holds now.
+    // Past the wait counted from the start of the query: only the wait of the failure holds now.
     s.pass(29999);
     s.refresh();
     assert.equal(s.launches.length, 1);
     s.pass(1);
+    s.refresh();
     assert.equal(s.launches.length, 2);
 });
 
@@ -146,17 +148,50 @@ test('power profiles wait their delay whatever the clock does', () => {
     }, () => s.failPoll(), s, 30000);
 });
 
-test('a refused brightness write waits its delay whatever the clock does', () => {
+test('a good power profiles reading ends the wait of a failed one', () => {
     let calls = 0;
+    const s = load('PowerProfilesService.qml', {snapshot: null, requested: '', stage: '', busy: false,
+        wanted: false, stale: false, answered: false, commandMissing: false, messageKey: '',
+        announced: false, lastActive: null, watchers: 0,
+        Model: {parsePowerProfiles: () => ({active: 'balanced'})},
+        cliLoader: {item: {exists: true, run() { calls++; return true; }}}});
+    s.read(false);
+    s.finished(1, '');
+    s.read(false);
+    assert.equal(calls, 1, 'the failed reading starts a wait');
+    // The panel opening reads without waiting.
+    s.read(true);
+    s.finished(0, '');
+    s.read(false);
+    assert.equal(calls, 3);
+});
+
+function brightness() {
     const s = load('SysfsService.qml', {available: true, writable: true, writing: false, messageKey: '',
         entries: [{name: 'intel_backlight'}], Model: {brightnessArgs: () => ['set']},
         sources: {count: 0}, missing: false,
-        writerLoader: {item: {run() { calls++; return true; }}}});
-    checkRollback(() => {
-        const before = calls;
+        writerLoader: {item: {run() { s.calls++; return true; }}}});
+    s.calls = 0;
+    s.attempt = () => {
+        const before = s.calls;
         s.writeBrightness(1, false);
-        return calls > before;
-    }, () => s.handler(/onFinished: \(code, data\) => \{([\s\S]*?)^            \}/m, {code: 1}), s, 30000);
+        return s.calls > before;
+    };
+    s.end = code => s.handler(/onFinished: \(code, data\) => \{([\s\S]*?)^            \}/m, {code});
+    return s;
+}
+
+test('a refused brightness write waits its delay whatever the clock does', () => {
+    const s = brightness();
+    checkRollback(s.attempt, () => s.end(1), s, 30000);
+});
+
+test('a good brightness write ends the wait of a refused one', () => {
+    const s = brightness();
+    s.end(1);
+    assert.equal(s.attempt(), false);
+    s.end(0);
+    assert.equal(s.attempt(), true);
 });
 
 function nightlight() {

@@ -33,12 +33,10 @@ Item {
 
     function refresh(): void {
         generation++;
-        query();
-    }
-    function query(): void {
         if (!nvidiaEnabled || pending || process.running || queryWait.running) return;
         // NVIDIA queries can wake a suspended dGPU, even when sysfs is available.
-        queryWait.interval = Math.max(5, Model.interval(settings.interval)) * 1000;
+        // Half a second short of the minimum, so the sampling tick due then finds the wait over.
+        queryWait.interval = Math.max(5, Model.interval(settings.interval)) * 1000 - 500;
         queryWait.restart();
         pending = true;
         failed = false;
@@ -49,7 +47,10 @@ Item {
     }
     function nvidiaChecked(code: int): void {
         nvidiaEnabled = code === 0;
-        if (nvidiaEnabled) refresh();
+        if (!nvidiaEnabled) return;
+        // The first query starts on a sampling beat, like the others.
+        sampling.restart();
+        refresh();
     }
     function collect(data: string, stdout: bool): void {
         if (!pending || failed) return;
@@ -83,15 +84,16 @@ Item {
         if (process.running && Number(process.processId) > 0) process.signal(9);
     }
     Timer {
+        id: sampling
         interval: Model.interval(service.settings.interval) * 1000
         running: true
         repeat: true
         onTriggered: service.refresh()
     }
     Timer { id: deadline; interval: 1500; onTriggered: service.abort() }
-    // The wait between queries counts elapsed time, so a clock set back cannot stretch it. It asks
-    // again as it ends: the sampling Timer above may tick an instant too early for it.
-    Timer { id: queryWait; onTriggered: service.query() }
+    // Counts elapsed time, so a clock set back cannot stretch the wait. It launches nothing: queries
+    // only start with a sampling tick, which keeps them 6 s apart at 2 or 3 s and 8 s apart at 4 s.
+    Timer { id: queryWait }
     // Probe once per service lifetime; absent NVIDIA tools must never be launched.
     Process {
         command: ["/usr/bin/test", "-x", "/usr/bin/nvidia-smi"]

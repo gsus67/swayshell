@@ -177,6 +177,18 @@ test('Bluetooth retries after a failed read once the wait has passed and shows t
     s.tick();
     assert.equal(s.calls.length, 2);
 });
+test('A good Bluetooth reading ends the wait of a failed one', () => {
+    const s = bluetoothService();
+    s.refresh(); s.reply(1);
+    s.refresh();
+    assert.deepEqual(s.calls, [['show']], 'the failed reading starts a wait');
+    // The reading that follows a pairing does not wait.
+    s.rereadAfterPairing();
+    for (const output of [f.show, f.devices, f.paired, f.connected]) s.reply(0, output);
+    const before = s.calls.length;
+    s.refresh();
+    assert.equal(s.calls.length, before + 1);
+});
 test('Bluetooth backs off after repeated failed retries and never retries without the tool', () => {
     const s = bluetoothService();
     s.watching = true; s.tick(); s.reply(1);
