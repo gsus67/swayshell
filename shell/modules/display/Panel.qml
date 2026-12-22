@@ -36,6 +36,8 @@ Item {
     property bool retrying: false
     // Guardado en marcha: si el panel se cierra, hay que relanzarlo.
     property bool saving: false
+    // Guardado aceptado que espera a que se pueda reponer lo confirmado.
+    property bool unsaved: false
     // Avisos del último guardado.
     property var notices: []
     readonly property bool arrangeable: outputs.filter(output => output.active).length > 1
@@ -172,21 +174,29 @@ Item {
         return true;
     }
 
-    // Tras leer sin ningún cambio en curso: se aparta lo de las ausentes y se repone lo de las
-    // que vuelven.
+    function saveNow(): void {
+        unsaved = false;
+        saving = true;
+        apply(["save"]);
+    }
+
+    // Tras leer sin ningún cambio en curso: se aparta lo de las ausentes, se repone lo de las
+    // que vuelven y, si ya no queda nada sin deshacer, se hace el guardado que esperaba.
     function settleDebts(): void {
         if (pending !== null || writer.running)
             return;
         defer();
-        if (!recall())
-            return;
-        if (!unreverted()) {
+        if (recall()) {
+            if (unreverted()) {
+                const args = restoreArgs();
+                if (args !== null)
+                    apply(args);
+                return;
+            }
             confirmed = null;
-            return;
         }
-        const args = restoreArgs();
-        if (args !== null)
-            apply(args);
+        if (unsaved && !unreverted())
+            saveNow();
     }
 
     function retry(): void {
@@ -198,9 +208,14 @@ Item {
             apply(args);
             return;
         }
-        // No queda nada que se pueda reponer.
+        // No queda nada que se pueda reponer. Lo que no se ha podido deshacer no se guarda.
+        if (unreverted())
+            unsaved = false;
         confirmed = null;
-        refresh();
+        if (unsaved)
+            saveNow();
+        else
+            refresh();
     }
 
     // Solo se cambia el modo si el anterior se puede reponer: el CLI no acepta uno no anunciado.
@@ -352,19 +367,19 @@ Item {
     Component.onCompleted: refresh()
     // Al cerrar el panel se restaura todo cambio sin confirmar (cuenta atrás, restauración en
     // curso o fallida) y se termina de guardar lo confirmado: el escritor muere con el panel,
-    // así que se lanza por separado.
+    // así que se lanza por separado. Si hay que hacer ambas cosas, en un solo proceso, que
+    // guarda solo si la reposición sale bien.
     Component.onDestruction: {
-        const commands = [];
         recall();
         const restore = restoreArgs();
-        if (restore !== null)
-            commands.push(restore);
-        if (saving)
-            commands.push(["save"]);
-        for (const args of commands) {
-            reverter.arguments = args;
-            reverter.startDetached();
-        }
+        const keeping = saving || unsaved;
+        if (restore === null && !keeping)
+            return;
+        if (restore === null)
+            reverter.arguments = ["save"];
+        else
+            reverter.arguments = keeping ? ["apply-save", restore[1]] : restore;
+        reverter.startDetached();
     }
 
     // Vuelve a leer cuando Sway anuncia un cambio de pantallas o de teclado.
@@ -438,11 +453,19 @@ Item {
             // Una reposición previa a guardar: si sale bien, se guarda.
             const first = panel.saving && writer.arguments[0] === "apply";
             panel.saving = first && ok;
-            if (first && !ok)
+            if (first && !ok) {
+                panel.unsaved = true;
                 panel.writeError = "display.error_unreverted";
-            // Reversión o reintento logrado: la pantalla ya está en lo confirmado.
-            if (ok && writer.arguments[0] === "apply")
+            }
+            // Reversión o reintento logrado: la pantalla ya está en lo confirmado y puede
+            // hacerse el guardado que esperaba.
+            if (ok && writer.arguments[0] === "apply") {
                 panel.confirmed = null;
+                if (panel.unsaved) {
+                    panel.unsaved = false;
+                    panel.saving = true;
+                }
+            }
             if (panel.pending !== null && !revertCountdown.running) {
                 if (ok && !unchanged) {
                     panel.revertLeft = panel.revertSeconds;

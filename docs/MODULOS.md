@@ -890,6 +890,7 @@ panel usa `scale`, `mode`, `place`, `rotate` y, para deshacer, `apply`):
 | `place NOMBRE LADO` | `left`, `right`, `above` o `below`: la lleva a ese extremo del escritorio. |
 | `rotate NOMBRE GRADOS` | `0`, `90`, `180` o `270`, conservando el volteo que tenga. |
 | `apply JSON` | Aplica una disposición completa. |
+| `apply-save JSON` | Aplica esa disposición y, solo si se cumple, guarda como `save`. |
 
 Sway solo admite posiciones `X Y` absolutas, así que `place` y `rotate` las
 calculan con el tamaño lógico de las pantallas encendidas y fijan la posición de
@@ -910,7 +911,8 @@ restaura todo.
 
 Al recolocar, las pantallas que ya estaban superpuestas se mueven juntas y
 conservan su desfase, aunque para ello el grupo no quede pegado por el mismo lado
-que antes.
+que antes. Si con ese desfase una acabaría pisando a otra del grupo a la que no
+pisaba, se coloca aparte.
 
 `apply` recibe una lista JSON de objetos con `name` y al menos otro campo entre
 `active`, `mode`, `scale` (número), `transform`, `x` e `y` (estos dos, juntos);
@@ -961,8 +963,11 @@ repuesto no se vuelve a deshacer.
 Si una pantalla se desconecta antes de deshacer su cambio, el panel recuerda lo
 que tenía y lo repone cuando vuelve. Si entretanto se confirma otro cambio, ya no
 repone su posición, porque manda la disposición nueva; lo demás lo repone antes de
-guardar, y si eso falla no guarda (`display.error_unreverted`). Lo pendiente se
-pierde si el panel se cierra con la pantalla todavía desconectada.
+guardar, y si eso falla no guarda (`display.error_unreverted`): el guardado queda
+esperando y se hace cuando la reposición sale bien o ya no queda nada sin
+deshacer. Si el panel se cierra entretanto, repone y guarda con `apply-save`, que
+no guarda si la reposición falla. Lo pendiente se pierde si el panel se cierra con
+la pantalla todavía desconectada.
 
 Al cerrarse la pregunta, el teclado vuelve al control que la abrió, y si la
 pantalla que tenía el teclado se desconecta, pasa a la primera que quede. Pedir

@@ -643,19 +643,31 @@ def snug(rect, others):
                 yield spot
 
 
-def stacks(rects, before):
-    """{nombre: las que se mueven con ella}: superpuestas que, con su desfase, siguen pisándose."""
+def stacks(rects, before, root):
+    """{nombre: las que se mueven con ella}: superpuestas que, con su desfase, siguen pisándose.
+
+    No entra en un grupo la que, con ese desfase, pisaría a otra de él a la que no pisaba.
+    El grupo de `root` se forma primero.
+    """
+    def kept(name):
+        return [*before[name][:2], *rects[name][2:]]
+
     def stacked(first, second):
-        kept = [[*before[name][:2], *rects[name][2:]] for name in (first, second)]
-        return overlapping(before[first], before[second]) and overlapping(*kept)
+        return overlapping(before[first], before[second]) and overlapping(kept(first), kept(second))
+
+    def fits(name, group):
+        return all(overlapping(before[name], before[member]) or not overlapping(kept(name), kept(member))
+                   for member in group)
 
     groups = {}
-    for name in rects:
+    for name in sorted(rects, key=lambda other: other != root):
         if name in groups:
             continue
         group = [name]
         for member in group:
-            group += [other for other in rects if other not in group and stacked(member, other)]
+            for other in rects:
+                if other not in groups and other not in group and stacked(member, other) and fits(other, group):
+                    group.append(other)
         groups.update(dict.fromkeys(group, group))
     return groups
 
@@ -697,7 +709,7 @@ def rejoin(rects, before, root):
     Cada vecina se vuelve a pegar por el mismo lado a la que tocaba en `before`; las superpuestas
     conservan su desfase, que manda sobre el simple contacto.
     """
-    groups = stacks(rects, before)
+    groups = stacks(rects, before, root)
     placed = list(groups[root])
     pending = sorted((other for other in rects if other not in placed), key=lambda other: rects[other][:2])
     while pending:
@@ -775,6 +787,12 @@ def reflow(tracked, executor, before, name, wanted):
 
 
 def apply_layout(executor, entries, resized=None):
+    """`change_outputs` sin ningún otro cambio de pantallas a la vez."""
+    with output_lock():
+        return change_outputs(executor, entries, resized)
+
+
+def change_outputs(executor, entries, resized=None):
     """Aplica entradas ya validadas por validate_entry; verifica y restaura si algo falla.
 
     `entries` puede ser también una función que las calcula a partir de las pantallas actuales.
@@ -782,44 +800,43 @@ def apply_layout(executor, entries, resized=None):
     y el modo; Sway puede recolocar las que no tienen posición fija. Con `resized`, si esa
     pantalla cambia de tamaño se fija además la posición de todas. Indica si ha ordenado algo.
     """
-    with output_lock():
-        before, scales, custom = read_outputs(executor)
-        if callable(entries):
-            entries = entries(before)
-        configure, disable, wanted, others_on = plan_layout(entries, before)
-        if not configure and not disable:
-            return False
-        sent = False
+    before, scales, custom = read_outputs(executor)
+    if callable(entries):
+        entries = entries(before)
+    configure, disable, wanted, others_on = plan_layout(entries, before)
+    if not configure and not disable:
+        return False
+    sent = False
 
-        def tracked(argv):
-            nonlocal sent
-            sent = sent or "--" in argv  # Solo los comandos lo llevan; las lecturas, no.
-            return executor(argv)
+    def tracked(argv):
+        nonlocal sent
+        sent = sent or "--" in argv  # Solo los comandos lo llevan; las lecturas, no.
+        return executor(argv)
 
-        try:
-            # Apagar antes libera recursos gráficos, pero solo si otra sigue encendida.
-            if others_on:
-                for name in disable:
-                    disable_output(tracked, name, disable)
-            for name, words in configure.items():
-                command(tracked, "output", name, *words)
-            if not others_on and disable:
-                # Antes de apagar ninguna, las pedidas en su lugar tienen que estar encendidas.
-                started = {name: {"active": True} for name in configure}
-                if not wait_for(executor, lambda outputs: matches(outputs, started)):
-                    raise DisplayError(ERROR_NOT_APPLIED)
-                for name in disable:
-                    disable_output(tracked, name, disable)
-            if not wait_for(executor, lambda outputs: matches(outputs, wanted)):
+    try:
+        # Apagar antes libera recursos gráficos, pero solo si otra sigue encendida.
+        if others_on:
+            for name in disable:
+                disable_output(tracked, name, disable)
+        for name, words in configure.items():
+            command(tracked, "output", name, *words)
+        if not others_on and disable:
+            # Antes de apagar ninguna, las pedidas en su lugar tienen que estar encendidas.
+            started = {name: {"active": True} for name in configure}
+            if not wait_for(executor, lambda outputs: matches(outputs, started)):
                 raise DisplayError(ERROR_NOT_APPLIED)
-            if resized is not None:
-                reflow(tracked, executor, before, resized, wanted)
-        except DisplayError as error:
-            # Sin ningún comando enviado no hay nada que restaurar.
-            if sent and not restore(executor, before, scales, custom, set(configure) | set(disable)):
-                raise DisplayError(ERROR_RESTORE) from None
-            raise error
-        return True
+            for name in disable:
+                disable_output(tracked, name, disable)
+        if not wait_for(executor, lambda outputs: matches(outputs, wanted)):
+            raise DisplayError(ERROR_NOT_APPLIED)
+        if resized is not None:
+            reflow(tracked, executor, before, resized, wanted)
+    except DisplayError as error:
+        # Sin ningún comando enviado no hay nada que restaurar.
+        if sent and not restore(executor, before, scales, custom, set(configure) | set(disable)):
+            raise DisplayError(ERROR_RESTORE) from None
+        raise error
+    return True
 
 
 def single_entry(action, args):
@@ -968,8 +985,11 @@ def save_layout(executor):
     return warnings
 
 
-def save(executor):
+def save(executor, entries=None):
+    """Guarda la disposición. Con `entries`, antes las aplica y solo guarda si se cumplen."""
     with output_lock():
+        if entries is not None:
+            change_outputs(executor, entries)
         try:
             with config_lock(sway_reload.LOCK_TIMEOUT):
                 warnings = save_layout(executor)
@@ -1030,6 +1050,8 @@ def run(argv, executor=default_executor):
         return {"ok": True}
     if action == "save" and not args:
         return save(executor)
+    if action == "apply-save" and len(args) == 1:
+        return save(executor, parse_layout(args[0]))
     if action == "rescue" and not args:
         return rescue(executor)
     raise DisplayError(ERROR_USAGE)

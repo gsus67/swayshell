@@ -906,8 +906,11 @@ class PanelRestoreTests(unittest.TestCase):
         self.assertEqual([line.split("DISPLAY_OFFERED ", 1)[1] for line in output.splitlines()
                           if "DISPLAY_OFFERED " in line], ["true false", "false true"])
 
-    def unplug_and_plug_again(self, writes_before_plugging):
-        """Desconecta HDMI-A-1 tras «ready» y lo devuelve, como estaba, tras esas escrituras."""
+    def unplug_and_plug_again(self, writes_before_plugging, again=False):
+        """Desconecta HDMI-A-1 tras «ready» y lo devuelve, como estaba, tras esas escrituras.
+
+        Con `again`, tras un segundo «ready» lo vuelve a desconectar.
+        """
         def react(root, emit):
             def wait(condition):
                 deadline = time.monotonic() + 10
@@ -924,10 +927,14 @@ class PanelRestoreTests(unittest.TestCase):
 
             removed = []
             wait((root / "ready").exists)
+            (root / "ready").unlink(missing_ok=True)
             edit(lambda outputs: removed.append(outputs.pop()))
             if writes_before_plugging is not None:
                 wait(lambda: len((root / "writes.log").read_text().splitlines()) >= writes_before_plugging)
                 edit(lambda outputs: outputs.extend(removed))
+            if again:
+                wait((root / "ready").exists)
+                edit(lambda outputs: outputs.pop())
         return react
 
     def test_a_change_on_a_disconnected_output_is_undone_when_it_returns(self):
@@ -948,6 +955,37 @@ class PanelRestoreTests(unittest.TestCase):
         for name, (before, steps, writes) in cases.items():
             with self.subTest(case=name):
                 self.check_writes([], unplugged + steps, writes, [], react=self.unplug_and_plug_again(before))
+
+    # HDMI-A-1 vuelve durante la cuenta atrás de otro cambio: al conservarlo hay que reponerlo
+    # antes de guardar. Los pasos llegan hasta esa reposición, incluida.
+    RETURNED = ["idle", "rotate:1", "confirm", "ready", "gone:1", "expire", "writes:2", "idle", "scale",
+                "writes:3", "outputs:2", "confirm", "keep", "writes:4"]
+    TURN_HDMI_BACK = applied({"name": "HDMI-A-1", "transform": "normal"})
+
+    def returned_writes(self):
+        return [["rotate", "HDMI-A-1", "90"], applied({"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"}),
+                self.SCALE, self.TURN_HDMI_BACK]
+
+    def test_closing_while_restoring_before_a_save_restores_and_saves_in_one_process(self):
+        # Separadas, `save` podía adelantarse a la reposición o guardar aunque fallase.
+        self.check_writes(["ok", "ok", "ok", "hang"], self.RETURNED, self.returned_writes(),
+                          [["apply-save", self.TURN_HDMI_BACK[1]]], react=self.unplug_and_plug_again(3))
+
+    def test_a_save_blocked_by_a_failed_restore_is_done_once_it_can_be(self):
+        # nombre: (pasos tras el fallo, escrituras tras él, al cerrar, se desconecta otra vez)
+        cases = {
+            "retried": (["retry", "writes:6", "idle", "state"], [self.TURN_HDMI_BACK, self.SAVE], [], False),
+            "unplugged": (["ready", "gone:1", "writes:5", "idle", "state"], [self.SAVE], [], True),
+            "closed": ([], [], [["apply-save", self.TURN_HDMI_BACK[1]]], False),
+        }
+        for name, (steps, writes, restored, again) in cases.items():
+            with self.subTest(case=name):
+                output = self.check_writes(
+                    ["ok", "ok", "ok", "fail"], self.RETURNED + ["idle", "state"] + steps,
+                    self.returned_writes() + writes, restored, react=self.unplug_and_plug_again(3, again))
+                states = [line.split("DISPLAY_STATE ", 1)[1] for line in output.splitlines()
+                          if "DISPLAY_STATE " in line]
+                self.assertEqual(states, ["display.error_unreverted []"] + ([" []"] if steps else []))
 
     def test_disconnecting_the_focused_output_keeps_the_keyboard_in_the_panel(self):
         scale = ["scale", "HDMI-A-1", "1.2"]
@@ -1472,6 +1510,13 @@ class ArrangeTests(unittest.TestCase):
         outputs = screen("DP-1"), screen("DP-3", 1920), screen("DP-4", 2240, 180, 1280, 720)
         self.assertEqual(self.arrange(["rotate", "DP-1", "90"], *outputs)[0],
                          {"DP-1": (0, 0), "DP-3": (1080, 0), "DP-4": (1400, 180)})
+
+    def test_an_output_between_two_others_does_not_drag_them_into_each_other(self):
+        # DP-2 pisa a las otras dos, que no se pisan: con su desfase, DP-3 acabaría bajo DP-1.
+        outputs = (screen("DP-1", 0, 0, 1080, 1920, transform="90"), screen("DP-2", 640, 0, 1600, 900),
+                   screen("DP-3", 1280, 720, 1280, 720))
+        self.assertEqual(self.arrange(["rotate", "DP-1", "0"], *outputs)[0],
+                         {"DP-1": (0, 0), "DP-2": (640, 0), "DP-3": (1920, 720)})
 
     def test_rotation_keeps_the_flip(self):
         for current, angle, expected in (

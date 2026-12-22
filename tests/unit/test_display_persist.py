@@ -444,6 +444,15 @@ class SaveTests(unittest.TestCase):
             self.assertEqual(self.save(), (1, {"ok": False, "error": "display.error_busy"}))
         self.assertFalse(self.path.exists())
 
+    def test_apply_save_restores_before_saving_and_saves_nothing_if_that_fails(self):
+        entries = json.dumps([{"name": "eDP-1", "transform": "90"}])
+        self.assertEqual(run_main(["apply-save", entries], self.sway(fail=("transform",))),
+                         (1, {"ok": False, "error": "display.error_swaymsg"}))
+        self.assertFalse(self.path.exists())
+        self.assertEqual(run_main(["apply-save", entries], self.sway()), (0, {"ok": True}))
+        # Lo guardado es lo ya repuesto, no lo que había antes.
+        self.assertEqual(self.entries()[1], PANEL.replace("transform normal", "transform 90"))
+
     def test_save_takes_no_arguments_and_never_runs_as_root(self):
         self.assertEqual(run_main(["save", "x"], self.sway())[1]["error"], "display.error_usage")
         with patch.object(CLI.os, "geteuid", return_value=0):
