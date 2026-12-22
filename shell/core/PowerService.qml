@@ -39,7 +39,8 @@ Item {
     function arm(action): void {
         if (!needsConfirmation(action) || !can(action) || busy) return;
         const now = Date.now();
-        if (armedAction === action && now < expiresAt) return;
+        // A clock set back no longer measures the armed confirmation: it is armed again.
+        if (armedAction === action && now >= armedAt && now < expiresAt) return;
         armedAction = action; armedAt = now;
         expiry.restart();
     }
@@ -48,6 +49,9 @@ Item {
         if (needsConfirmation(action)) {
             const now = Date.now();
             if (armedAction !== action || now >= expiresAt) { cancel(); return; }
+            // Set back, the clock restarts the 400 ms guard instead of holding it until the old time.
+            if (now < armedAt)
+                armedAt = now;
             if (now - armedAt < 400) return;
         }
         cancel();

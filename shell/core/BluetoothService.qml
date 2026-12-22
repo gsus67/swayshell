@@ -39,6 +39,8 @@ Item {
     // The notice on screen when the reading in course started: only that one can be over because of it.
     property string noticeAtRead: ""
     property double nextAttempt: 0
+    // When nextAttempt was set: a clock that reads earlier than this was set back.
+    property double attemptMarkedAt: 0
     property int retryDelay: 30000
     property string messageKey: ""
     readonly property string message: Core.I18n.t(messageKey)
@@ -182,7 +184,8 @@ Item {
         if (["devices", "paired", "connected"].includes(stage)) devicesPending = true;
         stage = "";
         readFailed = true;
-        nextAttempt = Date.now() + retryDelay;
+        attemptMarkedAt = Date.now();
+        nextAttempt = attemptMarkedAt + retryDelay;
         retryDelay = Math.min(300000, retryDelay * 2);
         // A search or a pairing talks to BlueZ by itself and reports its own errors: one failed
         // `bluetoothctl` read must not hide the adapter and silently cancel it. Nor while the reading that
@@ -205,6 +208,8 @@ Item {
         return false;
     }
     function refresh(): void {
+        // Set back, the clock would stretch the wait up to the old time: drop it.
+        if (Date.now() < attemptMarkedAt) nextAttempt = 0;
         if (runner.missing || busy || (!devicesUrgent && Date.now() < nextAttempt)) return;
         devicesUrgent = false;
         noticeAtRead = messageKey;

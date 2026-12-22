@@ -10,6 +10,8 @@ Item {
     property string drmDirectory: "/sys/class/drm"
     property int generation: 0
     property double nextAttempt: 0
+    // When nextAttempt was set: a clock that reads earlier than this was set back.
+    property double attemptMarkedAt: 0
     property int retryDelay: 30000
     property var nvidiaCards: []
     property bool nvidiaEnabled: false
@@ -34,9 +36,12 @@ Item {
 
     function refresh(): void {
         generation++;
+        // Set back, the clock would stretch the wait up to the old time: drop it.
+        if (Date.now() < attemptMarkedAt) nextAttempt = 0;
         if (!nvidiaEnabled || pending || process.running || Date.now() < nextAttempt) return;
         // NVIDIA queries can wake a suspended dGPU, even when sysfs is available.
-        nextAttempt = Date.now() + Math.max(5, Model.interval(settings.interval)) * 1000;
+        attemptMarkedAt = Date.now();
+        nextAttempt = attemptMarkedAt + Math.max(5, Model.interval(settings.interval)) * 1000;
         pending = true;
         failed = false;
         output = "";
@@ -59,7 +64,8 @@ Item {
         deadline.stop();
         nvidiaCards = !failed && code === 0 ? Model.nvidia(output) : [];
         if (!nvidiaCards.length) {
-            nextAttempt = Date.now() + retryDelay;
+            attemptMarkedAt = Date.now();
+            nextAttempt = attemptMarkedAt + retryDelay;
             retryDelay = Math.min(300000, retryDelay * 2);
         } else {
             retryDelay = 30000;

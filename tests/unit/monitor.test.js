@@ -93,7 +93,7 @@ function gpuRunner() {
         ['refresh', 'nvidiaChecked', 'collect', 'complete', 'abort']);
     const methods = matches.map(match => 'function ' + match[1] + '(' + match[2].replace(/:\s*\w+/g, '') + ') {' + match[3] + '}').join('\n');
     const state = {Model: model, generation: 0, nvidiaEnabled: false, pending: false, failed: false, output: '', remaining: 0,
-        settings: {interval: 1}, nextAttempt: 0, retryDelay: 30000, now: 1000000,
+        settings: {interval: 1}, nextAttempt: 0, attemptMarkedAt: 0, retryDelay: 30000, now: 1000000,
         nvidiaCards: [], signals: [], process: {running: false, processId: 123},
         deadline: {running: false, restart() {this.running = true;}, stop() {this.running = false;}}};
     state.Date = {now: () => state.now};

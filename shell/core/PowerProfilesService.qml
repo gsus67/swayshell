@@ -19,6 +19,8 @@ Item {
     property string requested: ""   // the mode asked for, until a reading answers
     property bool wanted: false
     property double nextAttempt: 0
+    // When nextAttempt was set: a clock that reads earlier than this was set back.
+    property double attemptMarkedAt: 0
     property int retryDelay: 30000
     property string messageKey: ""
     readonly property string message: Core.I18n.t(messageKey)
@@ -46,7 +48,8 @@ Item {
             messageKey = "battery.profile_failed";
         stage = "";
         answered = true;
-        nextAttempt = Date.now() + retryDelay;
+        attemptMarkedAt = Date.now();
+        nextAttempt = attemptMarkedAt + retryDelay;
         retryDelay = Math.min(300000, retryDelay * 2);
     }
 
@@ -66,6 +69,9 @@ Item {
         const command = source();
         if (command === null || !command.exists || busy)
             return;
+        // Set back, the clock would stretch the wait up to the old time: drop it.
+        if (Date.now() < attemptMarkedAt)
+            nextAttempt = 0;
         if (!force && Date.now() < nextAttempt)
             return;
         stage = confirming ? "confirm" : "list";

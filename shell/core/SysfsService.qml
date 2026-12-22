@@ -10,6 +10,8 @@ Item {
     required property var settings
     property bool batteryMode: true
     property double nextWrite: 0
+    // When nextWrite was set: a clock that reads earlier than this was set back.
+    property double writeMarkedAt: 0
     property int writeRetry: 30000
     property string directory: batteryMode ? "/sys/class/power_supply" : "/sys/class/backlight"
     property string messageKey: ""
@@ -45,6 +47,9 @@ Item {
         const args = absolute ? Model.brightnessSetArgs(name, value) : Model.brightnessArgs(name, value);
         if (args === null)
             return false;
+        // Set back, the clock would stretch the wait up to the old time: drop it.
+        if (Date.now() < writeMarkedAt)
+            nextWrite = 0;
         if (Date.now() < nextWrite) {
             messageKey = "brightness.retry";
             return false;
@@ -65,7 +70,8 @@ Item {
                     service.messageKey = "brightness.missing";
                 } else if (code !== 0) {
                     service.messageKey = "brightness.permission";
-                    service.nextWrite = Date.now() + service.writeRetry;
+                    service.writeMarkedAt = Date.now();
+                    service.nextWrite = service.writeMarkedAt + service.writeRetry;
                     service.writeRetry = Math.min(300000, service.writeRetry * 2);
                 } else {
                     service.messageKey = ""; service.nextWrite = 0; service.writeRetry = 30000;

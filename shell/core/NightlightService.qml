@@ -13,6 +13,8 @@ Item {
     readonly property bool checked: wlsunset.checked && gammastep.checked
     readonly property bool active: child.running
     property double nextAttempt: 0
+    // When nextAttempt was set: a clock that reads earlier than this was set back.
+    property double attemptMarkedAt: 0
     property int retryDelay: 30000
     property bool requested: false
     property bool restartPending: false
@@ -52,6 +54,8 @@ Item {
     }
     function toggle(): void {
         if (child.running) { stop(); return; }
+        // Set back, the clock would stretch the wait up to the old time: drop it.
+        if (Date.now() < attemptMarkedAt) nextAttempt = 0;
         if (!moduleEnabled || stopDeadline.running || !available || Date.now() < nextAttempt) return;
         // The tools are looked for just before the first start; probed() calls toggle() again.
         if (!wlsunset.checked || !gammastep.checked) { startPending = true; check(); return; }
@@ -80,7 +84,8 @@ Item {
         onTriggered: {
             if (child.running && Number(child.processId) <= 0) {
                 child.running = false;
-                service.nextAttempt = Date.now() + service.retryDelay;
+                service.attemptMarkedAt = Date.now();
+                service.nextAttempt = service.attemptMarkedAt + service.retryDelay;
                 service.retryDelay = Math.min(300000, service.retryDelay * 2);
                 service.requested = false;
             }
@@ -100,7 +105,8 @@ Item {
             startDeadline.stop();
             stopDeadline.stop();
             if (service.requested) {
-                service.nextAttempt = Date.now() + service.retryDelay;
+                service.attemptMarkedAt = Date.now();
+                service.nextAttempt = service.attemptMarkedAt + service.retryDelay;
                 service.retryDelay = Math.min(300000, service.retryDelay * 2);
             } else service.retryDelay = 30000;
             service.requested = false;

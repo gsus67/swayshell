@@ -92,7 +92,7 @@ test('labels retain literal markup and strip invisible controls with MAC fallbac
 function bluetoothService() {
     const source = fs.readFileSync(path.join(__dirname, '../../shell/core/BluetoothService.qml'), 'utf8');
     const calls = [];
-    const ctx = vm.createContext({Model: model, snapshot: null, stage: '', nextAttempt: 0,
+    const ctx = vm.createContext({Model: model, snapshot: null, stage: '', nextAttempt: 0, attemptMarkedAt: 0,
         retryDelay: 30000, messageKey: '', devicesPending: false, devicesUrgent: false, connecting: false,
         listsAdapter: '', listsPowered: false, stale: false, readFailed: false, noticeAtRead: '',
         Core: {I18n: {t: key => key}}, showOutput: '', knownOutput: '',
