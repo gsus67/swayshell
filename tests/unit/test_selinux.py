@@ -354,20 +354,20 @@ class RunArgvTests(unittest.TestCase):
         # The interface cancels a read with SIGKILL: sealert must not go on alone.
         code = ("import sys; sys.path.insert(0, sys.argv[1]); from swayshell import selinux; "
                 "selinux.run_argv(['/usr/bin/sleep', '30'])")
-        helper = subprocess.Popen([sys.executable, "-I", "-c", code, str(ROOT / "lib")])
+        helper = subprocess.Popen([sys.executable, "-I", "-c", code, str(ROOT / "lib")])  # noqa: S603 - no shell, literal code above
         self.addCleanup(helper.wait)
         self.addCleanup(helper.kill)
 
         def state(pid):
             try:
                 return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
                 return "gone"
 
         def command_of(pid):
             try:
                 return Path(f"/proc/{pid}/cmdline").read_bytes()
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
                 return b""
 
         child, deadline = 0, time.monotonic() + 10

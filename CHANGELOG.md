@@ -191,7 +191,7 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   de duración y de filtro informan `Accessible.checked` (`IconButton` tiene
   `checkable`/`checked`). Claves nuevas `selinux.*` y `security.nav_selinux_booleans`.
   La lista se lee solo al abrir la página (sin sondeos al arrancar). `errorKeys` del
-  servicio cubre ahora las 11 claves `selinux.*` del backend (antes 6; una prueba las
+  servicio cubre ahora todas las claves de error `selinux.*` del backend (una prueba las
   compara con `ERROR_KEYS`). Textos es/en con las mismas claves y pruebas de ejecución
   (interruptor al cancelar, vista previa que no coincide, resultado, búsqueda y corte).
   Límites: no hay filtro «Modificados» ni `semanage` y las etiquetas son los nombres
@@ -237,11 +237,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   contenido pasa a `SecurityWindowBody.qml` con marco de hasta 920 px, barra
   lateral de 196 px, grupos SELINUX y CORTAFUEGOS y, por debajo de 820 px,
   pestañas en un `Flow`. Las claves de error del puente se limitan a una lista
-  blanca de seis (`selinux.read_failed`, `timeout`, `output_too_large`,
-  `root_unsupported`, `action_invalid`, `unavailable`) en QML y en
-  `selinux_cli.py` (`error_key()`); cualquier otra se muestra como
-  `selinux.read_failed`. Tras un tiempo agotado «Volver a leer» espera a que el
-  proceso termine (antes se habilitaba sin poder leer); el intérprete que no
+  blanca en QML y en `selinux_cli.py` (`error_key()`); cualquier otra se muestra
+  como `selinux.read_failed`. Tras un tiempo agotado «Volver a leer» espera a que
+  el proceso termine (antes se habilitaba sin poder leer); el intérprete que no
   arranca da `selinux.read_failed`. Al releer sobre un estado ya mostrado la
   tarjeta se atenúa y muestra «Leyendo el estado de SELinux…». `openOn` con la
   ventana abierta mueve el foco a la página nueva y salir del cortafuegos cancela
@@ -270,11 +268,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `permissive` o `disabled`, política cargada, modo configurado y qué binarios
   existen) y `read_booleans()` (`getsebool -a` como lista ordenada de nombre y
   valor `on`/`off`, sin inferir persistencia), y el puente
-  `shell/core/selinux_cli.py` (`summary` y `booleans`, salida JSON). Solo usa
-  `sestatus`, `getenforce` y `getsebool`, buscados por ruta absoluta (nunca por
-  `PATH`), sin shell, con argv fijo, tiempo límite, entorno mínimo `LC_ALL=C` y
-  salida acotada (lo que la supera se rechaza, no se trunca). El análisis es
-  estricto: nombres que no cumplen `^[A-Za-z][A-Za-z0-9_]{0,127}$`, líneas
+  `shell/core/selinux_cli.py` (`summary` y `booleans`, salida JSON). Estas
+  lecturas solo usan `sestatus`, `getenforce` y `getsebool`, buscados por ruta
+  absoluta (nunca por `PATH`), sin shell, con argv fijo, tiempo límite, entorno
+  mínimo `LC_ALL=C` y salida acotada (lo que la supera se rechaza, no se trunca).
+  El análisis es estricto: nombres que no cumplen `^[A-Za-z][A-Za-z0-9_]{0,127}$`, líneas
   malformadas o con caracteres de control se descartan enteras; sin binarios el
   estado es `unavailable` sin excepción; con UID 0 se rechaza. No ejecuta nada
   al importar ni al arrancar y nunca desactiva SELinux. Rutas nuevas en
