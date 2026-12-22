@@ -223,6 +223,13 @@ def missing_target(mount_root):
     return target if target in LINKED_ROOTS and not os.path.lexists(target) else None
 
 
+def rejected_bases(mount_root, real_root):
+    """Carpetas tras mount_root cuando es un enlace que no se admite (sin real_root); None si no."""
+    if real_root or not mount_root.is_symlink():
+        return None
+    return (os.path.realpath(mount_root), *LINKED_ROOTS)
+
+
 def is_system(row, mount_root=MOUNT_ROOT, *, display=False, bases=None):
     """bases: carpetas cuyo contenido no es del sistema; si faltan, la real de un mount_root enlazado."""
     point = str(row.get("mountpoint") or "")
@@ -284,15 +291,19 @@ def entries(*, rows=None, fstab=FSTAB, runner=None, mount_root=MOUNT_ROOT):
     listing = partitions(runner) if rows is None else rows
     text = read_fstab(fstab) or ""
     marked, referenced, repair = marked_uuids(text), referenced_uuids(text), repair_uuids(text)
+    behind = rejected_bases(mount_root, linked_root(mount_root, display=True))
     menu = []
     for row in listing:
         uuid = row.get("uuid") or ""
         enabled = valid_uuid(uuid) and uuid in marked
-        system = is_system(row, mount_root, display=True)
-        entry = {**row, "system": system, "enabled": enabled, "repair": enabled and uuid in repair,
+        system = is_system(row, mount_root, display=True, bases=behind)
+        # Solo parece del sistema por estar tras un enlace no admitido: el motivo es el enlace.
+        mnt_link = behind is not None and not system and is_system(row, mount_root, display=True)
+        entry = {**row, "system": system, "mnt_link": mnt_link, "enabled": enabled,
+                 "repair": enabled and uuid in repair,
                  "actionable": bool(
-            enabled or (valid_uuid(uuid) and not system and valid_fstype(row.get("fstype"))
-                        and uuid not in referenced))}
+            enabled or (valid_uuid(uuid) and not system and not mnt_link
+                        and valid_fstype(row.get("fstype")) and uuid not in referenced))}
         entry["status"] = status_key(entry)
         icons = icons_state(row.get("mountpoint"), mount_root=mount_root, display=True)
         if icons is not None:
@@ -312,6 +323,8 @@ def status_key(row):
         return "startmenu.disks_no_uuid"
     if not valid_fstype(row.get("fstype")):
         return "startmenu.disks_unsupported"
+    if row.get("mnt_link"):
+        return "startmenu.disks_mnt_link"
     # Nothing else rules it out, so /etc/fstab already has a line that is not ours.
     if not row.get("actionable", True):
         return "startmenu.disks_in_fstab"
@@ -357,16 +370,15 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
     if text is None:
         return 1, None
     real_root = linked_root(mount_root)
-    rejected_link = real_root is None and mount_root.is_symlink()
     # Tras un enlace que no se admite, lo montado detrás parece del sistema: el motivo es el enlace.
-    behind = (os.path.realpath(mount_root), *LINKED_ROOTS) if rejected_link else None
+    behind = rejected_bases(mount_root, real_root)
     if is_system(row, mount_root, bases=behind):
         return 2, None
     # La línea propia se puede corregir aunque el enlace no se admita.
     if uuid in marked_uuids(text):
         return build_repair(uuid, text, fstab=fstab, backup=backup, staged=staged)
     # A través de un enlace que no se admite no se crea ni se escribe nada.
-    if rejected_link:
+    if behind is not None:
         missing = missing_target(mount_root)
         return (MNT_MISSING, {"name": missing}) if missing else (MNT_LINK, None)
     if uuid in referenced_uuids(text):

@@ -1152,6 +1152,43 @@ class IconRepairTests(DisksLayout):
                 self.assertEqual(disks.build_enable("1234-ABCD", 1000, 1000, rows=[behind], **self.paths()),
                                  (disks.MNT_LINK, None))
 
+    def test_the_menu_and_mount_at_boot_agree_on_a_link_that_is_not_accepted(self):
+        real = self.link_mount_root()
+        mounted = str(real / "otra")
+        own = f"UUID=1234-ABCD {self.mount_root}/DATOS exfat nofail,x-gvfs-show 0 0 # swayshell:1234-ABCD\n"
+        foreign = f"UUID=1234-ABCD {self.mount_root}/DATOS exfat nofail 0 0\n"
+        link, system = "startmenu.disks_mnt_link", "startmenu.disks_system_partition"
+        cases = [
+            # fstab, fila, (estado, actionable, mnt_link, system), código de «montar al iniciar»
+            ("", {}, (link, False, True, False), disks.MNT_LINK),
+            (foreign, {}, (link, False, True, False), disks.MNT_LINK),
+            # La línea propia se sigue pudiendo quitar; Abrir y Desmontar no.
+            (own, {}, ("startmenu.disks_at_boot", True, True, False), 3),
+            (own.replace(",x-gvfs-show", ""), {}, ("startmenu.disks_hidden_in_files", True, True, False), None),
+            ("", {"uuid": ""}, ("startmenu.disks_no_uuid", False, True, False), 2),
+            ("", {"fstype": "fuseblk"}, ("startmenu.disks_unsupported", False, True, False), 2),
+            # Una partición del sistema de verdad no cambia de motivo.
+            ("", {"mountpoint": "/"}, (system, False, False, True), 2),
+        ]
+        with patch.object(disks, "LINKED_ROOTS", frozenset({"/var/mnt"})), \
+                patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)):
+            for text, changes, expected, code in cases:
+                with self.subTest(fstab=text, **changes):
+                    self.fstab.write_text(text)
+                    row = self.row(**{"mountpoint": mounted, **changes})
+                    entry, = disks.entries(rows=[row], fstab=self.fstab, mount_root=self.mount_root)
+                    self.assertEqual((entry["status"], entry["actionable"], entry["mnt_link"], entry["system"]),
+                                     expected)
+                    uuid = row["uuid"] or "1234-ABCD"
+                    self.assertEqual(disks.build_enable(uuid, 1000, 1000, rows=[row], **self.paths())[0], code)
+        # Con el enlace admitido no hay aviso: el mismo disco se ofrece con normalidad.
+        self.fstab.write_text("")
+        with patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)):
+            entry, = disks.entries(rows=[self.row(mountpoint=mounted)], fstab=self.fstab,
+                                   mount_root=self.mount_root)
+        self.assertEqual((entry["status"], entry["actionable"], entry["mnt_link"], entry["system"]),
+                         ("startmenu.disks_available", True, False, False))
+
     def hide_root(self):
         """Como dentro del servicio: el dueño del enlace y las carpetas ya no se ve como UID 0."""
         self.enterContext(patch.object(disks, "ROOT_UID", os.getuid() + 1))

@@ -1305,6 +1305,7 @@ FocusScope {
                 return maintenanceData.terminal ? "" : "startmenu.terminal_missing";
             }
             if (entry.diskAction !== "boot" && entry.diskAction !== "repair") {
+                if (entry.disk.mnt_link) return "startmenu.disks_mnt_link";
                 if (entry.disk.system) return "startmenu.disks_system_partition";
                 return entry.diskAction === "unmount" && !entry.disk.mountpoint ? "startmenu.disks_not_mounted" : "";
             }

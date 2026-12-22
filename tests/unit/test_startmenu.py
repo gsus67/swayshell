@@ -1432,6 +1432,21 @@ ShellRoot {
                 root.require(reasons() === Array(4).fill("startmenu.disks_system_partition").join(","),
                     "A system partition must disable every action: " + reasons());
                 panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {disks: [{
+                    name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "/var/mnt/DATA",
+                    status: "startmenu.disks_mnt_link", enabled: false, actionable: false, system: false,
+                    mnt_link: true
+                }]});
+                root.require(reasons() === Array(4).fill("startmenu.disks_mnt_link").join(","),
+                    "A disk behind a rejected /mnt link must name the link: " + reasons());
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {disks: [{
+                    name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "/var/mnt/DATA",
+                    status: "startmenu.disks_at_boot", enabled: true, actionable: true, system: false,
+                    mnt_link: true
+                }]}, {foot: true, terminal: true});
+                root.require(reasons() === "startmenu.disks_mnt_link,startmenu.disks_mnt_link,,"
+                    + "startmenu.disks_already_shown",
+                    "Its own line must stay removable while open and unmount are blocked: " + reasons());
+                panel.testMaintenance.data = Object.assign({}, panel.maintenanceData, {disks: [{
                     name: "sda1", uuid: "1234-ABCD", label: "DATA", mountpoint: "",
                     status: "startmenu.disks_in_fstab", enabled: false, actionable: false, system: false
                 }]});

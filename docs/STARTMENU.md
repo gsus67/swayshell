@@ -390,9 +390,13 @@ Solo se admite ese enlace con ese destino. Si `/mnt` es un enlace a otro
 destino, pasa por otro enlace o lleva a una carpeta que otros usuarios puedan
 modificar, **Montar al iniciar** y la reparación no cambian nada; el aviso de
 **Montar al iniciar** nombra el enlace de `/mnt` (quitar o corregir una línea ya
-escrita sigue siendo posible). Tampoco se admiten enlaces dentro de `/mnt`. Si
-el enlace es el admitido pero falta la carpeta `/var/mnt`, el aviso lo dice: se
-crea con `sudo mkdir -m 0755 /var/mnt` y se repite.
+escrita sigue siendo posible). Un disco que ya está montado detrás de ese enlace
+en una ruta propia del sistema (por ejemplo, `/var/mnt/<nombre>`) no figura como
+partición del sistema: el menú muestra ese mismo aviso del enlace y no deja
+**Abrir**, **Desmontar** ni activar **Montar al iniciar**. Tampoco se admiten
+enlaces dentro de `/mnt`. Si el enlace es el admitido pero falta la carpeta
+`/var/mnt`, el aviso lo dice: se crea con `sudo mkdir -m 0755 /var/mnt` y se
+repite.
 
 El servicio de Swayshell corre aislado y desde dentro los archivos de `root` se
 ven con el UID de desbordamiento del sistema (normalmente 65534). Ese UID se
