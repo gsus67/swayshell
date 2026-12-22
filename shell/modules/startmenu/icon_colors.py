@@ -96,7 +96,7 @@ def _png_image(data, check_indices=True):
             or depth not in PNG_DEPTHS.get(kind, ()) or compression or filtering or interlace not in (0, 1)):
         raise ValueError("unsupported PNG header")
     palette = None
-    transparent = ()
+    transparent = None
     compressed = bytearray()
     previous = b""
     has_data = False
@@ -110,13 +110,22 @@ def _png_image(data, check_indices=True):
         if end + 4 > len(data) or zlib.crc32(data[offset + 4:end]) != struct.unpack_from(">I", data, end)[0]:
             raise ValueError("damaged PNG chunk")
         chunk = data[offset + 8:end]
-        # Image readers refuse what follows, so none of it is an icon.
+        # What is refused below breaks the PNG specification, so it is not an icon, although Qt draws some of it.
         if tag == b"PLTE":
             if palette is not None or has_data or not 0 < len(chunk) <= 3 * 256:
                 raise ValueError("invalid PNG palette")
             palette = tuple(struct.iter_unpack("BBB", chunk))
+            # A color image loses the transparency given before its palette, and takes no other one.
+            if kind == 2 and transparent is not None:
+                transparent = ()
         elif tag == b"tRNS":
-            transparent = chunk if kind == 3 else tuple(value for value, in struct.iter_unpack(">H", chunk))
+            # As in Qt, only the first usable one before the image data counts; any other is ignored, as is
+            # one in an image with an alpha channel.
+            if transparent is None and not has_data:
+                if kind == 3 and palette is not None and 0 < len(chunk) <= len(palette):
+                    transparent = chunk
+                elif kind in (0, 2) and len(chunk) == 2 * PNG_CHANNELS[kind]:
+                    transparent = struct.unpack(f">{PNG_CHANNELS[kind]}H", chunk)
         elif tag == b"IDAT":
             if has_data and previous != b"IDAT":
                 raise ValueError("split PNG image data")
@@ -124,17 +133,16 @@ def _png_image(data, check_indices=True):
             compressed.extend(chunk)
         elif tag == b"IEND":
             break
-        # A lowercase first letter marks the chunks a reader may skip; the header comes only once.
-        elif offset != 8 and not (tag.isalpha() and tag[:1].islower()):
-            raise ValueError("unknown critical PNG chunk")
+        # A lowercase first letter marks the chunks a reader may skip, and the third one is reserved as
+        # uppercase; the header comes only once.
+        elif offset != 8 and not (tag.isalpha() and tag[:1].islower() and tag[2:3].isupper()):
+            raise ValueError("unknown critical or misnamed PNG chunk")
         previous = tag
         offset = end + 4
     palette = palette or ()
-    if kind == 3:
-        if not 0 < len(palette) <= 1 << depth:
-            raise ValueError("invalid PNG palette")
-        # Alpha values beyond the palette must not hide an index that is outside it.
-        transparent = transparent[:len(palette)]
+    transparent = transparent or ()
+    if kind == 3 and not 0 < len(palette) <= 1 << depth:
+        raise ValueError("invalid PNG palette")
 
     bits = PNG_CHANNELS[kind] * depth
     step = (bits + 7) // 8
@@ -146,6 +154,8 @@ def _png_image(data, check_indices=True):
     expected = sum(rows * (stride + 1) for _, rows, stride in passes)
     inflater = zlib.decompressobj()
     inflated = inflater.decompress(compressed, expected + 1)
+    # Stricter than Qt on purpose: rows to spare, like the indices outside the palette refused below, make
+    # an image that is not an icon.
     if len(inflated) != expected or not inflater.eof:
         raise ValueError("invalid PNG image data")
     offset = 0

@@ -177,7 +177,7 @@ class WebIconsTests(unittest.TestCase):
         self.assertTrue(valid(".png", png(0, b"\x04\0")))
         self.assertFalse(valid(".png", png(0, b"\x09\0")))
 
-    def test_png_chunks_an_image_reader_refuses_are_not_icons(self):
+    def test_png_chunks_against_the_specification_are_not_icons(self):
         valid = self.webicons["valid_icon"]
         data = zlib.compress(b"\0\0")
         idat, plte = png_chunk(b"IDAT", data), png_chunk(b"PLTE", b"abc")
@@ -198,6 +198,8 @@ class WebIconsTests(unittest.TestCase):
             "empty palette before a good one": png(3, png_chunk(b"PLTE", b""), plte, idat),
             "more than 256 colors": png(0, png_chunk(b"PLTE", bytes(3 * 257)), idat),
             "chunk name with a digit": png(0, png_chunk(b"te1t", b""), idat),
+            "lowercase third letter": png(0, png_chunk(b"abcd", b""), idat),
+            "lowercase third letter after a capital": png(0, idat, png_chunk(b"aBcd", b"")),
             "half a color": png(3, png_chunk(b"PLTE", b"abcd"), idat),
             "greyscale with an empty palette": png(0, png_chunk(b"PLTE", b""), idat),
             "greyscale with a late palette": png(0, idat, plte),
@@ -209,6 +211,49 @@ class WebIconsTests(unittest.TestCase):
             with self.subTest(case=name):
                 self.assertFalse(valid(".png", image))
                 self.assertFalse(valid(".ico", ico_of(image)))
+
+    def test_png_transparency_an_image_reader_ignores_does_not_change_the_tone(self):
+        valid, classify = self.webicons["valid_icon"], self.webicons["classify_icon"]
+
+        def png(kind, scanline, *chunks):
+            """A row of two pixels: a black one, which is seen, and a white one."""
+            header = struct.pack(">IIBBBBB", 2, 1, 8, kind, 0, 0, 0)
+            idat = png_chunk(b"IDAT", zlib.compress(scanline))
+            return (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header)
+                    + b"".join(idat if chunk is None else chunk for chunk in chunks) + png_chunk(b"IEND", b""))
+
+        def trns(data):
+            return png_chunk(b"tRNS", data)
+
+        plte = png_chunk(b"PLTE", b"\0\0\0\xff\xff\xff")
+        indexed, grey, rgb = b"\0\0\x01", b"\0\0\xff", b"\0" + bytes(3) + b"\xff" * 3
+        hidden, opaque = trns(b"\xff\0"), trns(b"\xff\xff")
+        grey_white, rgb_white = trns(b"\0\xff"), trns(b"\0\xff" * 3)
+        # None stands for the image data; a "dark" tone means the white pixel was taken as transparent.
+        cases = {
+            "palette": (3, indexed, (plte, hidden, None), "dark"),
+            "longer than the palette": (3, indexed, (plte, trns(b"\xff\0\xff"), None), "color"),
+            "before the palette": (3, indexed, (hidden, plte, None), "color"),
+            "before and after the palette": (3, indexed, (opaque, plte, hidden, None), "dark"),
+            "after the data": (3, indexed, (plte, None, hidden), "color"),
+            "repeated": (3, indexed, (plte, opaque, hidden, None), "color"),
+            "repeated, the first one kept": (3, indexed, (plte, hidden, opaque, None), "dark"),
+            "after an unusable one": (3, indexed, (plte, trns(b"\xff\0\xff"), hidden, None), "dark"),
+            "greyscale": (0, grey, (grey_white, None), "dark"),
+            "greyscale, odd length": (0, grey, (trns(b"\0\xff\0"), None), "color"),
+            "greyscale, after the data": (0, grey, (None, grey_white), "color"),
+            "greyscale, repeated": (0, grey, (trns(b"\0\x07"), grey_white, None), "color"),
+            "RGB": (2, rgb, (plte, rgb_white, None), "dark"),
+            "RGB, odd length": (2, rgb, (trns(b"\0\xff" * 2 + b"\0"), None), "color"),
+            "RGB, before the palette": (2, rgb, (rgb_white, plte, None), "color"),
+            "greyscale with alpha": (4, b"\0\0\xff\xff\xff", (trns(b"\0\xff" * 2), None), "color"),
+            "RGB with alpha": (6, b"\0" + bytes(3) + b"\xff" * 5, (trns(b"\0\xff" * 4), None), "color"),
+        }
+        for name, (kind, scanline, chunks, tone) in cases.items():
+            with self.subTest(case=name):
+                image = png(kind, scanline, *chunks)
+                self.assertTrue(valid(".png", image))
+                self.assertEqual(classify(".png", image), tone)
 
     def test_an_ico_cannot_multiply_the_cost_of_its_images(self):
         valid = self.webicons["valid_icon"]

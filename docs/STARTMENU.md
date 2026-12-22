@@ -911,8 +911,10 @@ enlaces de icono y el manifiesto de la página por HTTPS y en el mismo origen.
 El límite es de 512 KiB por página o manifiesto y 256 KiB por imagen PNG, ICO o
 SVG; los PNG admiten hasta 512 × 512 píxeles. Un ICO admite hasta 32 imágenes y
 524 288 píxeles entre todas sus entradas, contando cada vez las que repiten la
-misma imagen. Un PNG o un ICO cortado, dañado o con los bloques del PNG
-repetidos o fuera de orden se rechaza.
+misma imagen. Un PNG o un ICO cortado o dañado se rechaza, y también, estrictamente
+según la especificación aunque Qt tolere algunos de estos casos, un PNG con un
+nombre de bloque no válido o con la paleta o los datos repetidos, partidos o fuera
+de orden.
 
 Los SVG, también los empaquetados, se validan con una lista blanca: lo que no
 figura en ella se rechaza. Además deben ser XML bien formado para un lector con
