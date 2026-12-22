@@ -1724,6 +1724,17 @@ class NetworkRunnerTests(unittest.TestCase):
                 """), {"errorKey": "network.read_failed", "available": False,
                        "statusKey": "common.unknown"})
 
+    def test_a_failed_read_after_an_absence_leaves_the_status_unknown(self):
+        for code in (8, 127):
+            with self.subTest(code=code):
+                self.assertEqual(self.scenario(f"""
+                    refresh(false); reply({code}, '');
+                    const absent = statusKey;
+                    refresh(false); reply(1, '');
+                    result = {{absent, errorKey, available, statusKey}};
+                """), {"absent": "network.unavailable", "errorKey": "network.read_failed",
+                       "available": False, "statusKey": "common.unknown"})
+
     def test_an_unreadable_radio_reply_does_not_switch_wifi_off(self):
         for data in ("", "\\n", "garbage\\n"):
             with self.subTest(data=data):

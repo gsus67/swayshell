@@ -1353,16 +1353,21 @@ los controles para abrir el QR, medir la conexión, buscar redes y conmutar la
 radio Wi-Fi. En equipos solo con Ethernet, la primera vista es Cableado.
 NetworkManager se consulta cada 60 segundos sin forzar escaneos.
 
-Si falla una consulta puntual (un código distinto de 8 y 127, una respuesta de
-estado o de radio que no se entiende, el tiempo límite o una respuesta
-demasiado grande), el panel conserva los datos que ya tenía, avisa y lo vuelve
-a intentar en el siguiente refresco periódico; si falla la primera consulta del
-estado general, este queda como desconocido. Las excepciones son las consultas de
-los SSID de los perfiles guardados y de los detalles de la conexión: si fallan,
-el refresco sigue con los SSID ya conocidos o deja los detalles vacíos, y solo
-avisa si fue por tiempo límite o por tamaño. Solo dos códigos significan
-ausencia: 8 (NetworkManager no está en marcha) y 127 (no hay `nmcli`). Con ellos
-se borran los datos y el estado pasa a «NetworkManager no disponible».
+Si falla puntualmente una consulta del refresco periódico (un código distinto de
+8 y 127, una respuesta de estado o de radio que no se entiende, el tiempo límite
+o una respuesta demasiado grande), el panel conserva los datos que ya tenía,
+avisa y lo vuelve a intentar en el siguiente refresco periódico. Si falla así la
+consulta del estado general sin que NetworkManager conste como disponible (en la
+primera consulta o después de una ausencia), el estado queda como desconocido.
+Las excepciones son las consultas de los SSID de los perfiles guardados y de los
+detalles de la conexión: si fallan, el refresco sigue con los SSID ya conocidos o
+deja los detalles vacíos, y solo avisa si fue por tiempo límite o por tamaño. La
+lectura IPv4 de un perfil va aparte: tras un código de error puntual se reintenta
+una vez al momento, si el perfil sigue existiendo, y solo avisa si también falla
+el reintento; por tiempo límite o por tamaño no se reintenta y avisa. Solo dos
+códigos significan ausencia: 8 (NetworkManager no está en marcha) y 127 (no hay
+`nmcli`). Con ellos se borran los datos y el estado pasa a «NetworkManager no
+disponible».
 
 La rejilla muestra la dirección y la puerta de enlace de la interfaz activa de
 la pestaña, con la otra conexión activa como respaldo: las IPv4 o, si faltan,
