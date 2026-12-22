@@ -1,6 +1,5 @@
 """Exercise installer ownership guards with isolated files and a fake manager."""
 import hashlib
-import os
 from pathlib import Path
 import re
 import runpy
@@ -14,6 +13,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
 from swayshell import units
 from swayshell.foot_theme import theme_ini
+
+sys.path.insert(0, str(ROOT))
+from tests.unit.profile_env import isolated_environment  # noqa: E402
 
 
 # The unit as published in c7dad4c: it loads the app like the legacy one and nobody edited it.
@@ -88,7 +90,7 @@ systemctl() { printf '%s\\n' "$*" >> "$config_home/manager.log"; }
         return subprocess.run(  # noqa: S603 - fixed Bash running repository functions
             ["/bin/bash", "--noprofile", "--norc", "-c", self.prefix + body,
              "ownership", str(ROOT), str(self.directory), sys.executable],
-            env={**os.environ, "HOME": str(self.directory)},
+            env=isolated_environment(self.directory),
             capture_output=True, text=True, check=False, timeout=15,
         )
 

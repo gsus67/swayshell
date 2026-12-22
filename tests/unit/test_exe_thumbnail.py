@@ -16,7 +16,9 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "shell/modules/startmenu"))
+sys.path.insert(0, str(ROOT))
 import exe_thumbnail
+from tests.unit.profile_env import isolate_profile  # noqa: E402
 
 CLI = runpy.run_path(str(ROOT / "bin/swayshellctl"))
 
@@ -63,6 +65,7 @@ class ExeThumbnailTests(unittest.TestCase):
     def setUp(self):
         self.addCleanup(os.umask, os.umask(0o077))
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        isolate_profile(self)
         self.enterContext(patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root / "user data")}))
         self.enterContext(patch.object(exe_thumbnail, "resource", autospec=True))
 

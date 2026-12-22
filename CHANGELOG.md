@@ -9,6 +9,19 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Pruebas: ejecutarlas ya no escribe en el perfil de quien las lanza (refs #258).**
+  Con `XDG_DATA_HOME` definida en la sesión, las pruebas del instalador reescribían el
+  lanzador de programas de Windows y su generador de miniaturas, que quedaban apuntando a la
+  copia de trabajo temporal. Ahora toda la ejecución usa un perfil desechable, con `HOME`
+  propia y sin las variables `XDG_*` heredadas, y hay pruebas que fallan si ese aislamiento
+  deja de aplicarse. Tampoco heredan el tema ni la plataforma gráfica de la sesión, que sin
+  pantalla impedían abrir la ventana de prueba del instalador. La comprobación automática
+  instala ahora `xdg-utils` y `desktop-file-utils`, así que verifica también el lanzador y el
+  generador de miniaturas.
+  Quien tenga esos archivos alterados debe borrar
+  `~/.local/share/thumbnailers/swayshell-exe.thumbnailer` (o el equivalente en
+  `XDG_DATA_HOME`) y volver a ejecutar el instalador desde su copia instalada.
+
 - **Seguridad: accesibilidad y pulido de las ventanas de SELinux y cortafuegos (refs #150).**
   Las opciones elegidas, los botones repetidos, los campos no válidos (que ahora explican el
   motivo) y los grupos de opciones tienen nombre o estado accesible, y los títulos son

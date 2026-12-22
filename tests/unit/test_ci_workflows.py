@@ -74,6 +74,16 @@ class CiPolicyTest(unittest.TestCase):
             self.assertNotIn(forbidden, text.lower())
         self.assertLess(text.index("dnf install"), text.index("python3 -m unittest"))
 
+    def test_unit_installs_the_tools_that_register_the_windows_program_launcher(self):
+        # Sin ellas el instalador no escribe el lanzador ni el generador de miniaturas y no se comprueban.
+        text = (WORKFLOWS / "unit.yml").read_text(encoding="utf-8")
+        commands = [line.strip() for line in text.replace("\\\n", " ").splitlines()]
+        install, = [line for line in commands if line.startswith("dnf install ")]
+        for package in ("xdg-utils", "desktop-file-utils"):
+            self.assertIn(package, install.split())
+        for tool in ("xdg-mime", "update-desktop-database"):
+            self.assertIn(f"command -v {tool}", commands)
+
     def test_unit_runs_without_root(self):
         # El instalador y las operaciones del proyecto rechazan root.
         text = (WORKFLOWS / "unit.yml").read_text(encoding="utf-8")

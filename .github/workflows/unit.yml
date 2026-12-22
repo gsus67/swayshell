@@ -26,9 +26,12 @@ jobs:
           set -euo pipefail
           dnf install -y --setopt=install_weak_deps=False \
             git python3 python3-gobject-base nodejs quickshell qt6-qtdeclarative-devel \
-            bash coreutils diffutils findutils tar gzip procps-ng util-linux shadow-utils which
+            bash coreutils diffutils findutils tar gzip procps-ng util-linux shadow-utils which \
+            xdg-utils desktop-file-utils
           command -v quickshell
           command -v node
+          command -v xdg-mime
+          command -v update-desktop-database
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # El proyecto se niega a ejecutarse como root: las pruebas van con un usuario sin privilegios.
       - name: Exercise Python and QML state validation regressions
