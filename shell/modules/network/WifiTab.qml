@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.core
 import qs.ui
+import "../../core/NetworkModel.js" as Model
 
 Column {
     id: wifi
@@ -9,8 +10,15 @@ Column {
     required property var network
     property string selectedUuid: ""
     readonly property var known: network.hasWifi ? network.wifiProfiles : []
-    readonly property string uuid: known.some(profile => profile.uuid === selectedUuid)
-        ? selectedUuid : known[0]?.uuid || ""
+    // Only the rows are bounded. Connected networks, the ones in range and the chosen one go in
+    // first. As text, so that a scan which changes only signals does not rebuild the rows.
+    readonly property string shownUuids: Model.boundedProfiles(known, profile => network.wifiProfileActive(profile.uuid)
+        || profile.uuid === selectedUuid || network.networks.some(ap => ap.ssid === profile.ssid))
+        .map(profile => profile.uuid).join(" ")
+    readonly property var shown: known.length <= Model.PROFILE_ROWS
+        ? known : known.filter(profile => shownUuids.split(" ").includes(profile.uuid))
+    readonly property string uuid: shown.some(profile => profile.uuid === selectedUuid)
+        ? selectedUuid : shown[0]?.uuid || ""
     readonly property bool canConnect: network.available && network.wifiEnabled && !network.busy
     // Networks in range without a saved profile. `name` is what RefocusRepeater keys its rows by.
     readonly property var unsaved: network.hasWifi && network.wifiEnabled
@@ -30,8 +38,12 @@ Column {
         font.capitalization: Font.AllUppercase
     }
 
-    Repeater {
-        model: wifi.known
+    RefocusRepeater {
+        model: wifi.shown
+        onRebuilt: (lost, reason) => {
+            if (lost && !joinForm.focusInside())
+                wifi.forceActiveFocus(reason);
+        }
         Row {
             id: saved
 

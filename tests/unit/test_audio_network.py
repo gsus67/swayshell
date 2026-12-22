@@ -252,6 +252,27 @@ class ModelTests(unittest.TestCase):
         result = self.network("networks", "\n".join(f"no:ssid{i}:50:WPA2" for i in range(100)))
         self.assertEqual(len(result), 64)
 
+    def test_the_saved_list_is_complete_and_only_what_is_shown_is_bounded(self):
+        lines = "".join(f"n{i}:{i:08d}-1111-2222-3333-444444444444:802-11-wireless\n" for i in range(100))
+        self.assertEqual(len(self.network("profiles", lines)), 100)
+        script = """
+            const vm = require('vm');
+            const model = vm.createContext({});
+            vm.runInContext(require('fs').readFileSync(process.argv[1], 'utf8'), model);
+            const list = Array.from({length: 100}, (_, i) => i);
+            const short = list.slice(0, 64);
+            const never = () => { throw new Error('nothing to choose from a short list'); };
+            console.log(JSON.stringify({
+                short: model.boundedProfiles(short, never) === short,
+                long: model.boundedProfiles(list, i => i === 3 || i >= 98),
+                preferred: model.boundedProfiles(list, i => i > 0).length,
+            }));
+        """
+        output = subprocess.run(  # noqa: S603 - resolved node and the fixed local model
+            [NODE, "-e", script, str(ROOT / "shell/core/NetworkModel.js")],
+            capture_output=True, text=True, check=True, timeout=5).stdout
+        self.assertEqual(json.loads(output), {"short": True, "long": list(range(62)) + [98, 99], "preferred": 64})
+
     def test_saved_profiles_validate_uuid_and_type(self):
         uuid = "aabbccdd-1111-2222-3333-444444444444"
         self.assertEqual(self.network("profiles", f"cafe\\:west:{uuid}:802-11-wireless\n"
@@ -1576,7 +1597,7 @@ class NetworkRunnerTests(unittest.TestCase):
                     deadline: {running: false, restart() {this.running = true}, stop() {this.running = false}},
                     signals, result: null,
                     joining: null, wifiProfiles: [], joinEvents: [], detached: [], profileSsids: {},
-                    joinLeftover: '', I18n: {t: key => key},
+                    joinLeftover: '', I18n: {t: key => key}, wiredUuid: '',
                 };
                 state.joinFinished = (ssid, ok, key) => state.joinEvents.push([ssid, ok, key]);
                 state.Quickshell = {execDetached: command => state.detached.push(command)};
@@ -1929,9 +1950,10 @@ class NetworkRunnerTests(unittest.TestCase):
             ("open network refused", "", "reply(4, '');", "network.join_failed"),
             ("nmcli timeout", "WPA2", "reply(3, '');", "network.join_timeout"),
             ("deadline", "WPA2", "abort('network.timeout'); reply(-1, '');", "network.join_timeout"),
-            ("output limit", "WPA2", "abort('network.output_limit'); reply(-1, '');", "network.join_failed"),
+            ("output limit", "WPA2", "abort('network.output_limit'); reply(-1, '');", "network.output_limit"),
             ("other failure", "WPA2", "reply(10, '');", "network.join_failed"),
-            ("NetworkManager gone", "WPA2", "reply(8, '');", "network.join_failed"),
+            ("NetworkManager gone", "WPA2", "reply(8, '');", "network.nmcli_unavailable"),
+            ("nmcli gone", "WPA2", "reply(127, '');", "network.nmcli_unavailable"),
         ]
         for name, security, failure, key in cases:
             with self.subTest(name):
@@ -1954,7 +1976,17 @@ class NetworkRunnerTests(unittest.TestCase):
                 ("add without uuid", "reply(0, 'done'); reply(0, '');", False, "network.join_save_failed", "delete"),
                 ("add times out", "abort('network.timeout'); reply(-1, ''); reply(0, '');", False,
                  "network.join_save_timeout", "delete"),
-                ("NetworkManager gone while adding", "reply(8, '');", False, "network.join_save_failed", "add"),
+                ("NetworkManager gone while adding", "reply(8, '');", False, "network.nmcli_unavailable", "add"),
+                ("nmcli gone while adding", "reply(127, '');", False, "network.nmcli_unavailable", "add"),
+                ("output limit while adding", "abort('network.output_limit'); reply(-1, ''); reply(0, '');", False,
+                 "network.output_limit", "delete"),
+                ("NetworkManager gone for good", "reply(0, added); reply(8, ''); reply(8, '');", False,
+                 "network.nmcli_unavailable", "delete"),
+                ("nmcli gone for good", "reply(0, added); reply(127, ''); reply(127, '');", False,
+                 "network.nmcli_unavailable", "delete"),
+                # The later read fails too and keeps the reason.
+                ("read after NetworkManager left", "reply(8, ''); reply(8, '');", False,
+                 "network.nmcli_unavailable", "add"),
                 ("cleanup fails", "reply(0, added); reply(4, ''); reply(1, '');", False,
                  "network.join_cleanup_failed", "delete"),
                 ("autoconnect fails", "reply(0, added); reply(0, ''); reply(1, '');", True,
@@ -2090,6 +2122,41 @@ class NetworkRunnerTests(unittest.TestCase):
                 """)
                 delete = [["/usr/bin/nmcli", "connection", "delete", "uuid", other]]
                 self.assertEqual(result, {"detached": delete if swept else [], "left": 0 if swept else 1})
+
+    def test_every_saved_profile_is_read_compared_and_swept(self):
+        result = self.scenario("""
+            const id = i => String(i).padStart(8, '0') + '-1111-2222-3333-444444444444';
+            const list = [];
+            for (let i = 0; i < 400; i++)
+                list.push(`saved ${i}:${id(i)}:802-11-wireless`);
+            list.push(`swayshell-join-0000000100000000:${id(400)}:802-11-wireless`);
+            refresh(false); reply(0, 'connected\\n'); reply(0, 'enabled\\n'); reply(0, '');
+            reply(0, list.join('\\n') + '\\n');
+            const asked = process.command.filter(arg => arg === 'uuid').length;
+            // The SSIDs of a long list are a long answer: it is not cut off.
+            const answer = list.map((line, i) =>
+                `connection.uuid:${id(i)}\\n802-11-wireless.ssid:${'s'.repeat(32)}\\n`).join('');
+            collect(answer, true);
+            const cut = failed;
+            reply(0, answer);
+            reply(0, '');
+            result = {asked, cut, errorKey, left: profiles.length,
+                      deleted: detached.map(command => command.slice(-2))};
+        """)
+        self.assertEqual(result, {"asked": 401, "cut": False, "errorKey": "", "left": 400,
+                                  "deleted": [["uuid", "00000400-1111-2222-3333-444444444444"]]})
+
+    def test_dns_keeps_its_bound_without_losing_the_connected_profiles(self):
+        result = self.scenario("""
+            const list = kind => Array.from({length: 70}, (_, i) => ({name: kind + i, uuid: kind + i}));
+            profiles = list('wifi');
+            wiredProfiles = list('wired');
+            activeWifiProfiles = [{name: 'wifi69', uuid: 'wifi69'}];
+            wiredUuid = 'wired68';
+            const found = clientProfiles().map(profile => profile.uuid);
+            result = {length: found.length, wifi: found.includes('wifi69'), wired: found.includes('wired68')};
+        """)
+        self.assertEqual(result, {"length": 128, "wifi": True, "wired": True})
 
     def test_a_cleanup_failure_names_the_profile_left_behind(self):
         self.assertEqual(self.scenario(self.JOIN_SETUP + """

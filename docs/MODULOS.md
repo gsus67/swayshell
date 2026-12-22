@@ -1240,7 +1240,10 @@ que están en uso. Las dos opciones públicas muestran solo su etiqueta.
   candado cuando dispone de los datos de la red. Selecciona una fila para
   configurar el perfil y usa «Conectar» para activarlo. Si hay un dispositivo
   Wi-Fi sin perfil activo ni guardado, el formulario IPv4 se muestra
-  deshabilitado e indica que primero hay que conectarse.
+  deshabilitado e indica que primero hay que conectarse. La lista muestra como
+  mucho 64 redes guardadas, sin dejar nunca fuera las conectadas; las que están
+  al alcance entran antes que las demás. El DNS global actúa sobre un máximo de
+  64 perfiles de Wi-Fi y 64 de Cableado, con los conectados incluidos.
 - **Redes disponibles** lista las redes al alcance que aún no tienen perfil. Se
   puede conectar a las abiertas y a las WPA/WPA2/WPA3 Personal con Intro o
   Espacio, sin ratón; Esc cierra el formulario. Las de empresa (802.1X), WEP,
@@ -1254,7 +1257,10 @@ que están en uso. Las dos opciones públicas muestran solo su etiqueta.
   aviso indica el motivo; uno temporal que haya quedado sin usar (cierre forzado
   durante el alta) se borra en una lectura posterior, pasados tres minutos. Para
   no duplicar redes guardadas, la barra compara el SSID de cada perfil, no su
-  nombre. Si el perfil temporal no se puede borrar, o tras conectar no se puede
+  nombre, y los compara todos aunque la lista muestre menos. Si NetworkManager o
+  `nmcli` dejan de estar disponibles, o `nmcli` supera el límite de salida, el
+  aviso lo dice así y no culpa a la contraseña, la señal ni los permisos. Si el
+  perfil temporal no se puede borrar, o tras conectar no se puede
   guardar, el formulario mantiene el aviso hasta que se cierra; un perfil temporal
   que no está conectado no cuenta como red guardada. Los ajustes rápidos ofrecen lo
   mismo en su lista de redes.

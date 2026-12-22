@@ -35,7 +35,10 @@ Column {
 
     onVisibleChanged: if (!visible) dismiss(false)
     onUsableChanged: if (!usable) dismiss(true)
-    onBusyChanged: if (!busy) deferred = false
+    // busy drops for an instant between the reads of a chain, so it is checked again once
+    // the service has had the chance to start the next one.
+    onBusyChanged: if (!busy) Qt.callLater(settle)
+    function settle(): void { if (!busy) deferred = false; }
     // A profile made elsewhere replaces this form; the one being made here does not, and neither does
     // a leftover that connected after all while the form still names it.
     onSavedChanged: {
@@ -175,7 +178,10 @@ Column {
         Accessible.role: Accessible.AlertMessage
         Accessible.name: text
         // Screen readers are told about it: the focus stays in the field.
-        onTextChanged: if (text !== "" && Accessible.announce) Accessible.announce(text)
+        onTextChanged: () => {
+            if (status.text !== "" && status.Accessible.announce)
+                status.Accessible.announce(status.text);
+        }
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         color: form.connecting ? Theme.muted : Theme.warning

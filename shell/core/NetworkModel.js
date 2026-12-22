@@ -42,11 +42,24 @@ function validUuid(value) {
 // Fixed name of the shared-mode hotspot profile; it is created and stopped only by this module.
 var HOTSPOT_NAME = "swayshell-hotspot";
 
-// Saved profiles of one nmcli type. The hotspot profile is never a client profile.
+// Saved profiles of one nmcli type, all of them: they decide which networks are new. The hotspot
+// profile is never a client profile.
 function profiles(text, type) {
     const wanted = type || "802-11-wireless";
     return rows(text, 3).filter(row => validUuid(row[1]) && row[2] === wanted && row[0] !== HOTSPOT_NAME)
-        .map(row => ({name: row[0], uuid: row[1]})).slice(0, 64);
+        .map(row => ({name: row[0], uuid: row[1]}));
+}
+
+// Most profiles that are listed or changed at once.
+var PROFILE_ROWS = 64;
+
+// The list cut to that many, in its order; the ones `keep` chooses go in first.
+function boundedProfiles(list, keep) {
+    if (list.length <= PROFILE_ROWS)
+        return list;
+    const kept = new Set(list.filter(item => keep(item)).concat(list.filter(item => !keep(item)))
+        .slice(0, PROFILE_ROWS));
+    return list.filter(item => kept.has(item));
 }
 
 function activeWifiProfiles(text) {

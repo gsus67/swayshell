@@ -511,7 +511,29 @@ class NetworkServiceTests(unittest.TestCase):
                     self.assertNotIn(error, output)
                 self.assertEqual((root / "calls").read_text().splitlines(), calls)
 
-    def run_form_probe(self, directory, probe, flags=()):
+    def test_the_busy_notice_stays_until_the_whole_chain_of_reads_ends(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, result = self.run_form_probe(directory, JOIN_BUSY_PROBE, ["slow"])
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                self.assertNotIn(error, output)
+            self.assertFalse((root / "calls").exists(), "nothing was sent")
+
+    def test_saved_networks_past_the_row_limit_are_still_saved(self):
+        uuid = "{:08d}-1111-2222-3333-444444444444"
+        profiles = {uuid.format(100 + i): (f"saved {i}", f"saved {i}") for i in range(70)}
+        profiles[uuid.format(200)] = ("Home", "Casa ñ")
+        profiles[uuid.format(201)] = ("swayshell-join-0000000100000000", "Libre")
+        with tempfile.TemporaryDirectory() as directory:
+            root, result = self.run_form_probe(directory, JOIN_MANY_PROBE, profiles=profiles)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                self.assertNotIn(error, output)
+            self.assertEqual((root / "calls").read_text().splitlines(), ["delete"])
+
+    def run_form_probe(self, directory, probe, flags=(), profiles=None):
         base = Path(directory)
         (base / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
         (base / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
@@ -536,9 +558,10 @@ class NetworkServiceTests(unittest.TestCase):
                                 "    property var joining: null\n    property bool repeating: false\n")
         (root / "NetworkModel.js").write_text((ROOT / "shell/core/NetworkModel.js").read_text())
         (root / "TestNetwork.qml").write_text("import qs.core\n" + source)
-        saved = "99999999-1111-2222-3333-444444444444"
-        (root / "profiles.json").write_text(json.dumps({saved: "Office"}))
-        (root / "ssids.json").write_text(json.dumps({saved: "Guest"}))
+        # uuid -> (profile name, SSID)
+        profiles = profiles or {"99999999-1111-2222-3333-444444444444": ("Office", "Guest")}
+        (root / "profiles.json").write_text(json.dumps({uuid: name for uuid, (name, _) in profiles.items()}))
+        (root / "ssids.json").write_text(json.dumps({uuid: ssid for uuid, (_, ssid) in profiles.items()}))
         (root / "shell.qml").write_text(probe)
         for flag in flags:
             (root / flag).touch()
@@ -556,7 +579,8 @@ class NetworkServiceTests(unittest.TestCase):
             root, result = self.run_form_probe(directory, JOIN_PROBE)
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
-            for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign",
+                          "Injection of parameters"):
                 self.assertNotIn(error, output)
             argv = (root / "argv").read_text()
             for password in ("bad pass1", "good pass1"):
@@ -1040,6 +1064,8 @@ if args[:1] == ["--terse"]:
     # The plain C locale would mangle network names that are not ASCII.
     assert os.environ.get("LC_ALL") == "C.UTF-8", os.environ.get("LC_ALL")
     args = args[7:]
+if (root / "slow").exists():
+    time.sleep(0.15)
 
 def called(action):
     with (root / "calls").open("a") as log:
@@ -1209,7 +1235,13 @@ ShellRoot {
                 require(!service.joining && one("wifiJoinStatus").text === notice && input.text === "bad pass1",
                         "Enter while the service is busy says so");
                 service.task = "";
+                break;
+            }
+            case 1: {
+                const input = one("wifiJoinPassword").textInput;
+                const notice = I18n.t("network.join_busy");
                 require(one("wifiJoinStatus").text === "", "the notice goes away with the work");
+                input.forceActiveFocus();
                 service.task = "action";
                 // The button that shows the password is the stop between the field and Connect.
                 press(Qt.Key_Tab);
@@ -1228,7 +1260,7 @@ ShellRoot {
                         "a screen reader hears that it is connecting");
                 break;
             }
-            case 1: {
+            case 2: {
                 const input = one("wifiJoinPassword").textInput;
                 require(service.errorKey === "network.join_wrong_password" && tab.showsJoinError, "wrong password");
                 require(service.wifiProfiles.length === 1, "no broken profile is left");
@@ -1242,7 +1274,7 @@ ShellRoot {
                 require(service.joiningSsid === "Casa ñ", "second attempt");
                 break;
             }
-            case 2:
+            case 3:
                 // The IPv4 form reads the saved profile: judge errorKey once that read is done.
                 if (row("Casa ñ") || service.needsIpv4(tab.uuid)) return;
                 require(service.wifiProfiles.length === 2 && service.errorKey === "", "saved after connecting");
@@ -1266,7 +1298,7 @@ ShellRoot {
                 press(Qt.Key_Return);
                 require(service.joiningSsid === "Libre", "open network joins");
                 break;
-            case 3:
+            case 4:
                 if (row("Libre") || service.needsIpv4(tab.uuid)) return;
                 require(service.wifiProfiles.length === 3 && service.errorKey === "", "open network saved");
                 const saved = findAll(tab, "savedNetwork", []);
@@ -1309,6 +1341,66 @@ STEPS
     }
 }
 """
+
+# Enter arrives while a chain of real, slow reads is running.
+JOIN_BUSY_PROBE = JOIN_PROBE.split("    Timer {\n")[0] + """    Timer {
+        running: true
+        repeat: true
+        interval: 40
+        property bool sent: false
+        property int waitTicks: 0
+        property int busyTicks: 0
+
+        onTriggered: {
+            if (++waitTicks > 250) {
+                console.error("Join probe timed out", sent, service.task, service.errorKey);
+                Qt.exit(1);
+                return;
+            }
+            const notice = I18n.t("network.join_busy");
+            if (!sent) {
+                if (service.busy || !service.available || !row("Casa ñ")) return;
+                row("Casa ñ").forceActiveFocus();
+                press(Qt.Key_Return);
+                type("good pass1");
+                service.refresh(false);
+                press(Qt.Key_Return);
+                require(!service.joining && one("wifiJoinStatus").text === notice, "it says the service is busy");
+                sent = true;
+            } else if (service.busy && one("wifiJoinStatus").text === notice) {
+                busyTicks++;
+            } else {
+                // One nmcli lasts about five ticks and the whole chain several times that. The
+                // IPv4 form may start a read of its own right after it, so busy is not judged here.
+                require(busyTicks > 12, "the notice left with the first step: " + busyTicks);
+                require(one("wifiJoinStatus").text === "" && !service.joining, "it goes once free");
+                Qt.quit();
+            }
+        }
+    }
+}
+"""
+
+# 72 saved profiles: more than the rows the tab draws. The network in range is the last real one.
+JOIN_MANY_PROBE = JOIN_NOTICE_PROBE.replace("STEPS", """
+            case 0: {
+                if (service.wifiProfiles.length !== 71 || !row("Libre")) return;
+                const saved = () => findAll(tab, "savedNetwork", []);
+                const home = () => saved().find(item => item.parent.modelData.ssid === "Casa ñ");
+                require(saved().length === 64, "rows drawn: " + saved().length);
+                require(home(), "a saved network in range has its row");
+                require(!row("Casa ñ"), "and is not offered as new");
+                require(!service.joinNetwork("Casa ñ", "WPA2", "good pass1") && !service.joining,
+                        "no second profile for it");
+                saved()[1].forceActiveFocus();
+                const chosen = saved()[1].parent.modelData.uuid;
+                // Out of range: the rows are chosen again and the focused one keeps the keyboard.
+                service.networks = service.networks.filter(ap => ap.ssid !== "Casa ñ");
+                require(!home() && saved().length === 64, "rows chosen again");
+                require(tab.Window.activeFocusItem?.parent.modelData?.uuid === chosen, "the focus stays on its row");
+                Qt.quit();
+                break;
+            }""")
 
 # The temporary profile cannot be deleted. LEFTOVER_ACTIVE says whether it connected after all.
 JOIN_LEFTOVER_STEPS = """

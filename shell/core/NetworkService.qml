@@ -103,7 +103,8 @@ Scope {
     function launch(kind: string, args: var, input: string): void {
         task = kind;
         output = "";
-        remaining = 131072;
+        // The SSIDs of every saved profile take about twice as much as the list of profiles.
+        remaining = kind === "ssids" ? 524288 : 131072;
         failed = false;
         // Authentication and DHCP on a new network can take longer than any other call.
         const slow = kind === "joinActivate";
@@ -168,6 +169,11 @@ Scope {
 
     // Only fixed messages: nmcli's stderr is never shown. Exit status 3 is a timeout, 4 a failed activation.
     function joinErrorKey(kind: string, code: int): string {
+        // 8: NetworkManager is not running. 127: there is no nmcli. Neither is about this network.
+        if (code === 8 || code === 127)
+            return "network.nmcli_unavailable";
+        if (errorKey === "network.output_limit")
+            return errorKey;
         if (kind === "joinAdd")
             return code === 3 || errorKey === "network.timeout" ? "network.join_save_timeout"
                 : "network.join_save_failed";
@@ -210,6 +216,9 @@ Scope {
             // Exit status 10 means there was no such profile: nothing was left behind.
             if (ok || code === 10) {
                 finishJoin(false, errorKey);
+            } else if (code === 8 || code === 127) {
+                // The profile only lived in memory; if it survives, a later read sweeps it.
+                finishJoin(false, "network.nmcli_unavailable");
             } else {
                 joinLeftover = joining.name;
                 finishJoin(false, "network.join_cleanup_failed");
@@ -293,8 +302,11 @@ Scope {
     function clientProfiles(): var {
         const hotspotUuid = activeHotspot ? activeHotspot.uuid : "";
         // Modifying a leftover of a join would write it to disk.
-        return profiles.concat(wiredProfiles).filter(profile => profile.uuid !== hotspotUuid
-            && (!Model.validJoinName(profile.name) || wifiProfileActive(profile.uuid)));
+        const wanted = profile => profile.uuid !== hotspotUuid
+            && (!Model.validJoinName(profile.name) || wifiProfileActive(profile.uuid));
+        // The global DNS plan is bounded; the connected profiles are never the ones left out.
+        return Model.boundedProfiles(profiles.filter(wanted), profile => wifiProfileActive(profile.uuid))
+            .concat(Model.boundedProfiles(wiredProfiles.filter(wanted), profile => profile.uuid === wiredUuid));
     }
 
     function dnsValid(mode: string, custom: string): bool {

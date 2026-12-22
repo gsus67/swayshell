@@ -49,7 +49,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   contraseña va a `nmcli` por stdin, nunca en los argumentos, y la guarda NetworkManager; un
   intento fallido borra el perfil creado, también si vence el plazo o se cierra el servicio
   antes de conocer su UUID (se crea con un nombre temporal único). El perfil solo llega al
-  disco tras conectar. Las redes guardadas se reconocen por el SSID del perfil. `nmcli` se
+  disco tras conectar. Las redes guardadas se reconocen por el SSID del perfil, comparando
+  todos los perfiles; la lista de guardadas muestra como mucho 64, sin dejar fuera las
+  conectadas. `nmcli` se
   ejecuta con `C.UTF-8` para no alterar los nombres de red con caracteres no ASCII. Ni las
   redes nuevas ni el hotspot aceptan nombres que empiecen por `-`, que `nmcli` podría leer
   como una opción. Los avisos sobre un perfil temporal que no se pudo borrar o guardar
