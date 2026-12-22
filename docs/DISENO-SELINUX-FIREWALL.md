@@ -18,9 +18,9 @@ proyecto (`AGENTS.md`) y los requisitos del issue #150:
 | Restricción | Aplicación concreta en el diseño |
 | --- | --- |
 | **Nunca desactivar SELinux** | El modo (`Enforcing`, `Permissive`, `Disabled`) es de **solo lectura**. La interfaz nunca ofrece desactivar SELinux, nunca edita `/etc/selinux/config` para bajar protección ni ofrece pasar a `Permissive`. Si el equipo ya se encuentra en `Permissive`, la única acción disponible sobre el modo es **Volver a Enforcing** (`pkexec /usr/sbin/setenforce 1`, gramática y comprobaciones en 2.4.1), previa confirmación y Polkit. |
-| **Nunca desactivar el cortafuegos (`firewalld` ni `ufw`)** | La interfaz **no ofrece desactivar ni detener** ninguno de los dos motores: ni interruptor, ni botón, ni atajo, ni entrada de menú. Si el motor está activo se muestra como estado protegido de solo lectura; solo si está detenido se ofrece el botón seguro **Activar cortafuegos**. Cualquier acción existente de apagado (`ufw disable` en `argv_set_enabled`, `lib/swayshell/firewall.py:291-300`; el interruptor y la confirmación `kind: "disable"` en `shell/core/FirewallView.qml:53-54,76-77,202-203,427-435` (el interruptor `switchVisible`/`onSwitchRequested` pasa a indicador de solo lectura; el botón de activación de la línea 886 se conserva); `StopUnit` en `lib/swayshell/firewalld_dbus.py:26,39,250` (entrada de `METHODS`, pertenencia a `WRITE_METHODS` y rama `StopUnit` de `set_enabled`) y su mención en la comprobación `systemd` de `_call` (línea 163, que queda solo con `StartUnit`); la cadena `firewall.confirm_disable` de `i18n/es.json` y su par en `i18n/en.json`) se **retira o se oculta** y el PR de implementación debe **eliminarla del código** con prueba (véase 5.1 y PR 1). |
+| **Nunca desactivar el cortafuegos (`firewalld` ni `ufw`)** | La interfaz **no ofrece desactivar ni detener** ninguno de los dos motores: ni interruptor, ni botón, ni atajo, ni entrada de menú. Si el motor está activo se muestra como estado protegido de solo lectura; solo si está detenido se ofrece el botón seguro **Activar cortafuegos**. Las acciones de apagado que existían ya están **retiradas del código**: `argv_set_enabled` (`lib/swayshell/firewall.py:304-312`) y `set_enabled` (`lib/swayshell/firewalld_dbus.py:308-313`) solo admiten `True`, y la vista solo ofrece la activación (`shell/core/FirewallView.qml:1015-1022`). No deben volver a introducirse (véase 2.5 y 5.1). |
 | **Nunca desactivar Polkit ni ejecutar como `root`** | Toda escritura se solicita mediante Polkit (`pkexec` dentro de `systemd-run --user` o D-Bus con autorización interactiva), conservando `NoNewPrivileges=yes` en `systemd/swayshell.service`. Los helpers rechazan ejecutarse con `UID 0`. **La interfaz (ventana, tema, lecturas y vistas previas) corre siempre como el usuario de la sesión, sin privilegios.** Abrir la ventana y las lecturas normales no piden contraseña. Una consulta que necesite privilegios (la acción **Autorizar consulta**) y toda escritura (orden con `pkexec` o llamada D-Bus de `firewalld` con autorización interactiva) solicitan Polkit solo para esa orden o llamada, por separado y tras confirmar; es Polkit quien eleva únicamente esa orden o llamada y la interfaz nunca se eleva. |
-| **Solo herramientas oficiales de Fedora** | Únicamente binarios en rutas absolutas de los paquetes oficiales de Fedora: `sestatus`, `getenforce`, `getsebool`, `setsebool`, `semanage`, `restorecon`, `matchpathcon`, `setenforce`, `sealert` (`setroubleshoot-server`), `firewall-cmd`, `ufw`, `pkexec`, `systemd-run`, `ss`, `journalctl` y `foot`, más `gdbus` (paquete `glib2`, solo como transporte alternativo de las llamadas D-Bus de `firewalld` cuando `Gio` no está disponible: `lib/swayshell/firewalld_dbus.py:17,207-213`), más `systemctl` **solo para lectura** (`is-active`, como ya hace `lib/swayshell/firewall.py:946-951`). Toda herramienta que la interfaz ejecute o muestre como comando exacto debe estar en esta lista y en `APPROVED_PROGRAM_PATHS`. Sin repositorios externos ni descargas. |
+| **Solo herramientas oficiales de Fedora** | Únicamente binarios en rutas absolutas de los paquetes oficiales de Fedora: `sestatus`, `getenforce`, `getsebool`, `setsebool`, `semanage`, `restorecon`, `matchpathcon`, `setenforce`, `sealert` (`setroubleshoot-server`), `firewall-cmd`, `ufw`, `pkexec`, `systemd-run`, `ss`, `journalctl` y `foot`, más `gdbus` (paquete `glib2`, solo como transporte alternativo de las llamadas D-Bus de `firewalld` cuando `Gio` no está disponible: `lib/swayshell/firewalld_dbus.py:18,273-288`), más `systemctl` **solo para lectura** (`is-active`, como ya hace `lib/swayshell/firewall.py:981-986`). Toda herramienta que la interfaz ejecute o muestre como comando exacto debe estar en esta lista y en `APPROVED_PROGRAM_PATHS`. Sin repositorios externos ni descargas. |
 | **Sin sondeos al arrancar** | No se ejecuta ningún comando, lector ni consulta D-Bus de SELinux o cortafuegos al iniciar sesión o arrancar swayshell. Toda lectura se dispara bajo demanda al abrir la ventana, cambiar de sección o pulsar **Actualizar**. |
 | **Sin telemetría ni conexiones externas** | Todo el flujo es estrictamente local. Ningún dato de alertas, políticas o reglas sale del equipo. |
 | **Solo Fedora y Sway** | Sin texto, rutas ni dependencias de otras distribuciones ni de otros escritorios. |
@@ -735,10 +735,10 @@ lista) queda como avanzada de solo lectura y nunca produce `argv`.
 
 Reutiliza la arquitectura actual de `FirewallView.qml`, `FirewallService.qml`,
 `lib/swayshell/firewall.py` y `lib/swayshell/firewalld_dbus.py`, adaptada a la
-ventana unificada y alineada con la regla 3 (`AGENTS.md`): **se elimina
-cualquier acción que permita desactivar `firewalld` o `ufw`**. La vista cubre
+ventana unificada y alineada con la regla 3 (`AGENTS.md`): **no hay ninguna
+acción que permita desactivar `firewalld` o `ufw`**. La vista cubre
 los dos motores con las mismas garantías (`BACKENDS = ("firewalld", "ufw")` en
-`lib/swayshell/firewall.py:38`); el wireframe siguiente muestra `firewalld` y las
+`lib/swayshell/firewall.py:41`); el wireframe siguiente muestra `firewalld` y las
 diferencias de `ufw` se describen justo después. En ninguno de los dos hay
 interruptor, botón, atajo ni entrada de menú para apagar: el control de estado
 queda como indicador de solo lectura.
@@ -784,7 +784,7 @@ queda como indicador de solo lectura.
 La tarjeta de estado cambia el borde a `Theme.statusWarn`, muestra
 `[!] Inactivo · El cortafuegos no esta protegiendo el equipo` y ofrece un único
 botón `[Activar cortafuegos]`. La activación de `firewalld` se hace con la
-llamada D-Bus de systemd `StartUnit` (`lib/swayshell/firewalld_dbus.py:25,250`),
+llamada D-Bus de systemd `StartUnit` (`lib/swayshell/firewalld_dbus.py:26,313`),
 que **no es un `argv`** (la interfaz no ejecuta `systemctl` para mutar y esa
 herramienta solo figura como lectura en la lista permitida). Su confirmación
 muestra, por tanto, la **llamada D-Bus real** con el formato de 3.1
@@ -805,7 +805,7 @@ opción de desactivación.
 - **Si `ufw` está detenido:** la tarjeta pasa a `Theme.statusWarn` y ofrece un único
   botón `[Activar cortafuegos]`. Su confirmación muestra el comando exacto,
   generado del mismo `argv` que se ejecuta (`argv_set_enabled` con `True`,
-  `lib/swayshell/firewall.py:291-298`) y con `ufw` y `pkexec` en la lista de
+  `lib/swayshell/firewall.py:304-312`) y con `ufw` y `pkexec` en la lista de
   herramientas permitidas: `pkexec /usr/sbin/ufw --force enable` (ruta absoluta
   tal como la resuelve el detector de binarios). El envoltorio
   `systemd-run --user …` que añade `wrap_privileged_argv` es común a todas las
@@ -816,30 +816,25 @@ opción de desactivación.
   es el `argv` con `pkexec` en primer lugar (por ejemplo
   `pkexec /usr/sbin/ufw allow 2222/tcp`).
 
-**Retirada obligatoria de la acción de apagado (PR 1):** el PR que implemente la
-sección elimina del código —no basta con ocultar el control—:
-`argv_set_enabled` con `enabled=False` (`lib/swayshell/firewall.py:291-300`) y
-su rama `ufw disable`; el `StopUnit` de `lib/swayshell/firewalld_dbus.py`
-(entrada de `METHODS` en la línea 26, pertenencia a `WRITE_METHODS` en la 39,
-rama de `set_enabled` en la 250 y su mención en la comprobación `systemd` de
-`_call`, línea 163, que queda solo con `StartUnit`); la variante `kind:
-"disable"` de la confirmación, su despacho `firewall.setEnabled(false)` y el
-interruptor de estado (`shell/core/FirewallView.qml:53-54,76-77,202-203,427-435`;
-el botón de activación de la línea 886 se conserva); el valor `off` de la acción `set-enabled`
-(`shell/core/FirewallService.qml:142-144`; ramas de
-`lib/swayshell/firewall.py:1438-1439,1463,1468,1501-1503`; puente `shell/core/firewall_cli.py`), que
-pasa a aceptar solo `on`; y las cadenas
-`firewall.confirm_disable` y `firewall.disabled_saved` en `i18n/es.json` y
-`i18n/en.json` (paridad). La prueba de aceptación comprueba que ningún `argv`
-construido contiene `disable` ni `stop` para ninguno de los dos motores y que
-llamar a la API de apagado con `False` lanza `FirewallError`.
+**Acción de apagado retirada:** el código ya no permite apagar ninguno de los
+dos motores y la sección debe conservarlo así. `argv_set_enabled` solo construye
+la activación de `ufw` (`lib/swayshell/firewall.py:304-312`); `set_enabled` solo
+llama a `StartUnit` (`lib/swayshell/firewalld_dbus.py:308-313`), y ni `METHODS`
+ni `WRITE_METHODS` (`lib/swayshell/firewalld_dbus.py:22-40`) incluyen métodos de
+parada. La vista solo arma la confirmación `activate`
+(`shell/core/FirewallView.qml:1015-1022`) y el servicio solo envía
+`set-enabled on` (`shell/core/FirewallService.qml:157-161`), el único valor que
+acepta el backend (`lib/swayshell/firewall.py:1678-1679,1728-1729`). Las pruebas
+de `tests/unit/test_firewall.py` y `tests/unit/test_firewalld_dbus.py` comprueban
+que la API de apagado lanza `FirewallError` y que no reaparecen las cadenas ni
+los métodos retirados.
 
 **Sub-pestañas heredadas con el mismo estilo visual:**
 - **Zonas:** píldoras `IconButton` para cambiar la zona predeterminada (`public`,
   `home`, `work`, `drop`, etc.) con advertencia de que puede cortar conexiones
   remotas y vista previa de la llamada D-Bus real
   `org.fedoraproject.FirewallD1.setDefaultZone` con el parámetro `('<zona>')`
-  (`lib/swayshell/firewalld_dbus.py:24,242-244`), sin `argv` ni botón **Copiar**.
+  (`lib/swayshell/firewalld_dbus.py:25,304-306`), sin `argv` ni botón **Copiar**.
 - **Conexiones:** instantánea de solo lectura (`ss`, hasta 100 filas).
 - **Registros:** instantánea de solo lectura del diario de `firewalld` (`journalctl`).
 
@@ -888,7 +883,7 @@ compartido (`CommandConfirmationCard.qml`), anclado en la parte superior del
      `pkexec /usr/bin/firewall-cmd --permanent …`). El envoltorio común
      `systemd-run --user --pipe --quiet --collect --wait
      --expand-environment=no -p Type=exec --setenv=… -- …` que añade
-     `wrap_privileged_argv` (`lib/swayshell/firewall.py:409-438`) no ensucia la
+     `wrap_privileged_argv` (`lib/swayshell/firewall.py:442-471`) no ensucia la
      caja: se muestra completo en «Ver detalles técnicos», con los valores de las
      variables `--setenv=` de la sesión sustituidos por `…`. Lleva botón
      **Copiar** (copia la caja, es decir, `pkexec …`). Si la confirmación
@@ -899,7 +894,7 @@ compartido (`CommandConfirmationCard.qml`), anclado en la parte superior del
    - **Llamada D-Bus** (todas las acciones de `firewalld` sobre el estado en
      ejecución y su activación): la caja muestra el bus (`system`), destino, ruta
      de objeto, `interfaz.método` y los parámetros con su firma, tal como los
-     envía `FirewalldClient._call` (`lib/swayshell/firewalld_dbus.py:160-237`),
+     envía `FirewalldClient._call` (`lib/swayshell/firewalld_dbus.py:236-299`),
      generados por `preview_call(method, args)` desde la misma tabla `METHODS` y
      los mismos argumentos ya validados. Sola no lleva **Copiar** (la llamada no es un
      comando de terminal; solo se copia su equivalente `gdbus` junto a un paso
@@ -1075,7 +1070,7 @@ textual `\uFE0E`.
 | `folder` | Contextos de archivos y comprobador de ruta. |
 | `module-toggle` | Sección Booleanos. |
 | `notifications` | Sección Avisos de denegación. |
-| `terminal` / glifo de terminal ya usado en `shell/core/FirewallView.qml:625` | Botón **Abrir terminal** y **Autenticar en terminal**. |
+| `terminal` / glifo de terminal ya definido en `shell/core/Icons.qml:51,89` | Botón **Abrir terminal** y **Autenticar en terminal**. |
 | `about` | Sección Resumen y detalles técnicos desplegables. |
 
 **Glifos nuevos recomendados en `Icons.qml` (solo 3 incorporaciones mínimas):**
@@ -1202,16 +1197,13 @@ textual `\uFE0E`.
     el estado en ejecución, el cambio de zona y la activación (`StartUnit`). Las
     dos salen de los mismos datos validados que se ejecutan; nunca se compone un
     `firewall-cmd` equivalente a una llamada D-Bus.
-  - Retirar y **eliminar del código** toda acción de desactivar el cortafuegos:
-    `firewalld` (`StopUnit`: `lib/swayshell/firewalld_dbus.py:26,39,163,250`) y
-    `ufw` (`ufw disable` en `argv_set_enabled`, `lib/swayshell/firewall.py:299`),
-    junto con `kind: "disable"` y `setEnabled(false)` en
-    `shell/core/FirewallView.qml:53-54,76-77,202-203,427-435`, conservando
-    únicamente la activación (`StartUnit` en `firewalld`;
-    `pkexec /usr/sbin/ufw --force enable` en `ufw`) cuando el servicio esté
-    detenido. Pruebas en `tests/unit/` que demuestran que no existe ningún `argv`
-    de apagado, que `StopUnit` ya no figura en `METHODS` ni en `WRITE_METHODS` y
-    que `set-enabled off` se rechaza.
+  - Mantener retirada toda acción de desactivar el cortafuegos: solo existe la
+    activación (`StartUnit` en `firewalld`,
+    `lib/swayshell/firewalld_dbus.py:308-313`; `pkexec /usr/sbin/ufw --force
+    enable` en `ufw`, `lib/swayshell/firewall.py:304-312`) cuando el servicio
+    está detenido. Las pruebas de `tests/unit/` deben seguir demostrando que no
+    existe ningún `argv` de apagado, que `METHODS` y `WRITE_METHODS` no incluyen
+    métodos de parada y que `set-enabled off` se rechaza.
 
 #### Capa QML (`shell/ui/` y `shell/core/`)
 - **Nuevos componentes reutilizables en `shell/ui/`** (registrados en `shell/ui/qmldir`):
@@ -1226,7 +1218,7 @@ textual `\uFE0E`.
   - `SelinuxContextsView.qml`: sub-pestañas Archivos y Puertos + comprobador de ruta.
   - `SelinuxAlertsView.qml`: lista de avisos de `setroubleshoot`, detalles desplegables y soluciones sugeridas.
 - **Modificaciones en archivos existentes**:
-  - `shell/core/FirewallView.qml`: adoptar `SecurityCard`, `CommandConfirmationCard` y `MissingPackageCard`; retirar el interruptor y la confirmación `kind: "disable"` de apagado (`firewalld` y `ufw`); aceptar `prefillPort(port, protocol)` desde SELinux.
+  - `shell/core/FirewallView.qml`: adoptar `SecurityCard`, `CommandConfirmationCard` y `MissingPackageCard`; mantener la vista sin interruptor ni confirmación de apagado (`firewalld` y `ufw`); aceptar `prefillPort(port, protocol)` desde SELinux.
   - `shell/core/FirewallWindow.qml`: delegar en `SecurityWindow.qml` (o sustituirse manteniendo la propiedad `services.firewall` y el IPC `swayshell open firewall`).
   - `shell/core/Icons.qml`: añadir `shield`, `port` y `copy`.
   - `shell/shell.qml`: instanciar `SecurityWindow`, añadir IPC `open("selinux")` y `open("security")`, cerrar la ventana en `sessionLockScreen.onLockRequested`.
@@ -1242,7 +1234,7 @@ independiente comprobando las reglas 1, 2, 3 y 9 de `AGENTS.md`:
 | Orden | PR | Alcance concreto | Pruebas y criterios de aceptación |
 | --- | --- | --- | --- |
 | **PR 0** | **Tokens de estado fijos** | Añadir a `shell/core/Theme.qml` `statusGood`, `statusWarn` y `statusBad` como constantes (verde, amarillo y rojo clásicos, con valor oscuro y claro) que no leen `themes/*.json` ni `livePalette`. | Prueba de que los tres tokens son idénticos en los cuatro temas, de que ninguna paleta de usuario los sobrescribe y de que la relación de contraste frente a la superficie es de al menos 4.5 (como el umbral de `shell/core/Theme.qml:71`) en oscuro y claro; sin otros colores fijos en los QML de Seguridad. |
-| **PR 1** | **Componentes compartidos y endurecimiento de Cortafuegos** | Crear `SecurityCard.qml`, `CommandConfirmationCard.qml` y `MissingPackageCard.qml`. Adaptar `FirewallView.qml` y `lib/swayshell/firewall.py` para mostrar antes de confirmar la vista previa exacta de 3.1 (el `argv` con `pkexec` o, en `firewalld`, la llamada D-Bus real con método y parámetros) y `lib/swayshell/firewalld_dbus.py` para `preview_call`, y **eliminar la opción de desactivar `firewalld` y `ufw`** (incluido `ufw disable`, `StopUnit` y el despacho de `FirewallView.qml:202-203`). Añadir `shield`, `port` y `copy` en `Icons.qml`. | Pruebas unitarias de `preview_command` y `preview_call` (la vista previa coincide carácter a carácter con el `argv` o con los argumentos de la llamada D-Bus que recibe el ejecutor de prueba); prueba de que no existe `argv` de apagado (`disable`/`stop`) ni acción `set-enabled off` en ninguno de los dos motores, de que `StopUnit` no figura en `METHODS` ni en `WRITE_METHODS` y de que la activación de `firewalld` muestra la llamada D-Bus `StartUnit` sin caja de comando ni **Copiar**; prueba de las cadenas `firewall.confirm_disable`/`firewall.disabled_saved` retiradas con paridad es/en; pruebas QML de `CommandConfirmationCard` y `FirewallView`; `test_project_rules.py` en verde. |
+| **PR 1** | **Componentes compartidos y endurecimiento de Cortafuegos** | Crear `SecurityCard.qml`, `CommandConfirmationCard.qml` y `MissingPackageCard.qml`. Adaptar `FirewallView.qml` y `lib/swayshell/firewall.py` para mostrar antes de confirmar la vista previa exacta de 3.1 (el `argv` con `pkexec` o, en `firewalld`, la llamada D-Bus real con método y parámetros) y `lib/swayshell/firewalld_dbus.py` para `preview_call`, y **mantener retirada la opción de desactivar `firewalld` y `ufw`**. Añadir `shield`, `port` y `copy` en `Icons.qml`. | Pruebas unitarias de `preview_command` y `preview_call` (la vista previa coincide carácter a carácter con el `argv` o con los argumentos de la llamada D-Bus que recibe el ejecutor de prueba); prueba de que no existe `argv` de apagado (`disable`/`stop`) ni acción `set-enabled off` en ninguno de los dos motores, de que `StopUnit` no figura en `METHODS` ni en `WRITE_METHODS` y de que la activación de `firewalld` muestra la llamada D-Bus `StartUnit` sin caja de comando ni **Copiar**; prueba de que las cadenas de apagado siguen ausentes, con paridad es/en; pruebas QML de `CommandConfirmationCard` y `FirewallView`; `test_project_rules.py` en verde. |
 | **PR 2** | **Backend Python SELinux (solo lectura: resumen y booleanos)** | Crear `lib/swayshell/selinux.py` (lecturas `sestatus`, `getenforce`, `getsebool -a` y catálogo curado) y `shell/core/selinux_cli.py`. Registrar las rutas absolutas oficiales de SELinux en `tests/unit/test_project_rules.py`. | `tests/unit/test_selinux.py` con fixtures de `Enforcing`, `Permissive`, `Disabled`, `getsebool -a`, `UID 0`, caracteres de control y binarios ausentes; sin sondeos al importar. |
 | **PR 3** | **Ventana unificada `SecurityWindow.qml` y Resumen SELinux** | Crear `SelinuxService.qml`, `SecurityWindow.qml` y `SelinuxSummaryView.qml`. Integrar en `shell/shell.qml` (IPC `selinux`, `firewall`, `security` y cierre al bloquear pantalla) y añadir `SELinux` en `Inicio -> Sistema -> Seguridad`. | Pruebas de navegación lateral/adaptable, compatibilidad hacia atrás de `swayshell open firewall`, ausencia de sondeos al arrancar y modo solo lectura (con `setenforce 1` solo desde `Permissive`: constante `1` en el validador y comprobación previa de `getenforce`, sin reversión ofrecida). |
 | **PR 4** | **SELinux · Booleanos (búsqueda, filtros y escritura)** | Añadir validadores y `argv` de `setsebool [-P]` en `lib/swayshell/selinux.py`, soporte `needsAuth` para `semanage boolean -l -C` y la vista `SelinuxBooleansView.qml` con confirmación de comando exacto y Polkit (más respaldo en `foot`). | Pruebas unitarias de la gramática 2.4.1 para booleanos (pertenencia a `getsebool -a`, solo `on`/`off`, casos negativos) y `argv` (`-P` vs temporal), pruebas QML de búsqueda/filtros/cancelación y reversión del interruptor si Polkit se cancela. |
