@@ -211,7 +211,7 @@ class ModuleCliTests(unittest.TestCase):
         (checkout / "lib").symlink_to(ROOT / "lib", target_is_directory=True)
         (checkout / "config").symlink_to(ROOT / "config", target_is_directory=True)
         make_module(checkout / "shell/modules/demo", self.base_manifest(defaultEnabled=True))
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: S603 - current interpreter and repository script
             [sys.executable, "-I", "-B", "-c", HEALTH_CHECK +
              '\nassert modules["demo"]["defaultEnabled"]\nassert not modules["demo"].get("external")',
              str(checkout)], capture_output=True, text=True, check=False, timeout=60,

@@ -36,7 +36,8 @@ class QuickSettingsTests(unittest.TestCase):
         runtime, report = resolve(config, manifests, errors, {}, installed=lambda _package: False)
         quicksettings = next(entry for entry in report if entry["id"] == "quicksettings")
         self.assertEqual(quicksettings["status"], "active")
-        self.assertTrue(quicksettings["optional"])
+        # Only searching and pairing need PyGObject: without it the rest of the panel still loads.
+        self.assertIn("python3-gobject-base", quicksettings["optional"])
         self.assertIn("gammastep", manifests["quicksettings"]["packages"]["optional"])
         self.assertIn(["quicksettings"], runtime["layout"]["right"])
         entry = runtime["modules"]["quicksettings"]
@@ -953,9 +954,17 @@ ShellRoot {
         property string message: ""
         property var devices: []
         property int refreshes: 0
+        // What the manager view reads. Off by default: only the step that opens the manager needs it.
+        property bool canPair: false
+        property var found: []
+        property var prompt: null
+        property bool pairing: false
+        property bool searching: false
+        property int releases: 0
         function setPower() { powered = !powered; root.record("bluetooth"); }
         function refreshDevices() { refreshes++; }
         function toggleDevice(address) { root.record("device:" + address); }
+        function release() { releases++; }
     }
     QtObject {
         id: nightlight
@@ -1984,12 +1993,38 @@ ShellRoot {
             checkListFocusScroll("en el tema clásico");
             checkFocusBorderOnlyOnActionableRows();
             checkRowsAnswerTheKeyboard();
+            // Forgetting and pairing: only where the service can pair, built only when asked for.
+            const manage = find(panel.item, "bluetoothManage");
+            require(!manage.visible, "gestión de Bluetooth ofrecida sin poder emparejar");
+            bluetooth.canPair = true;
+            require(manage.visible && manage.label === I18n.t("bluetooth.manage")
+                && find(panel.item, "bluetoothSearch") === null, "botón de gestión de Bluetooth");
+            manage.clicked();
+            require(find(panel.item, "bluetoothSearch") !== null && !find(panel.item, "bluetoothList").visible
+                && manage.label === I18n.t("bluetooth.manage_close"), "la gestión no sustituye a la lista");
+            manage.clicked();
+            require(find(panel.item, "bluetoothSearch") === null && find(panel.item, "bluetoothList").visible,
+                "cerrar la gestión no devuelve la lista");
+            // The adapter going off closes it for good: turning it on again does not reopen it.
+            manage.clicked();
+            bluetooth.powered = false;
+            require(!manage.visible && find(panel.item, "bluetoothSearch") === null,
+                "gestión de Bluetooth abierta con el adaptador apagado");
+            bluetooth.powered = true;
+            require(manage.visible && find(panel.item, "bluetoothSearch") === null
+                && manage.label === I18n.t("bluetooth.manage"), "encender el adaptador reabre la gestión");
+            // Left open: turning the loose module on has to close it.
+            manage.clicked();
             // The loose modules are active again: no duplicate lists, whatever the theme.
             refreshed = bluetooth.refreshes;
             panel.item.services = panelServices(true);
             phase++;
         } else if (phase === 10) {
             requireClassic();
+            require(!find(panel.item, "bluetoothManage").visible && find(panel.item, "bluetoothSearch") === null,
+                "gestión de Bluetooth con el módulo suelto activo");
+            require(bluetooth.releases === 3,"cerrar la gestión no suelta la búsqueda: " + bluetooth.releases);
+            bluetooth.canPair = false;
             require(!find(panel.item, "wifiList").visible && !find(panel.item, "bluetoothList").visible,
                 "listas duplicadas con el módulo suelto activo en el tema clásico");
             require(find(panel.item, "wifiNetwork") === null && find(panel.item, "bluetoothDevice") === null,

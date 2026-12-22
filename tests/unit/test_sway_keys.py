@@ -37,8 +37,9 @@ class SwayKeysTests(unittest.TestCase):
     def run_helper(self, action):
         # cwd is the fake home so a relative `touch x` from an evaluated value lands
         # on the marker the tests watch.
-        return subprocess.run([str(HELPER), action], env=self.env, cwd=str(self.home),
-                              capture_output=True, text=True, check=False, timeout=60)
+        return subprocess.run(  # noqa: S603 - repository helper with a test action
+            [str(HELPER), action], env=self.env, cwd=str(self.home),
+            capture_output=True, text=True, check=False, timeout=60)
 
     def captures(self):
         return list((self.home / "Pictures/Screenshots").glob("swayshell-*.png"))

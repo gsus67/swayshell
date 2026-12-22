@@ -594,7 +594,8 @@ class ShellUpdateTests(unittest.TestCase):
                 script = ("import os, signal\n"
                           "for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):\n"
                           "    os.kill(os.getpid(), s)\n")
-                result = subprocess.run([sys.executable, "-I", "-c", script], check=False, timeout=60)
+                result = subprocess.run(  # noqa: S603 - current interpreter and a fixed script
+                    [sys.executable, "-I", "-c", script], check=False, timeout=60)
                 self.assertEqual(result.returncode, 0)
                 for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
                     os.kill(os.getpid(), signum)

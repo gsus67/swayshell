@@ -30,7 +30,7 @@ class InstallRootTests(unittest.TestCase):
                 source = re.sub(r"\bEUID\b", "0", source)
                 for arguments in ((), ("--help",), ("--invalid",)):
                     with self.subTest(arguments=arguments):
-                        result = subprocess.run(
+                        result = subprocess.run(  # noqa: S603 - fixed Bash and repository script
                             ["/bin/bash", "--noprofile", "--norc", "-c", source, name, *arguments],
                             env={"PATH": temporary, "HOME": temporary, "MARKER": str(marker)},
                             cwd=directory, capture_output=True, text=True, check=False, timeout=5,

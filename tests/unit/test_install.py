@@ -19,6 +19,9 @@ sys.path.insert(0, str(ROOT / "lib"))
 from swayshell import shell_update
 from swayshell.foot_theme import stub_ini, theme_ini
 
+sys.path.insert(0, str(ROOT))
+from tests.unit.probe_process import popen_in_group, run_in_group  # noqa: E402
+
 # Executables of the base system the installer already requires (systemd, coreutils, util-linux,
 # PAM, bash), so they need no package of their own.
 BASE_SYSTEM = {
@@ -107,10 +110,7 @@ class InstallTests(unittest.TestCase):
 
     def run_command(self, path, *args, cwd=None):
         # No stdin and no controlling terminal: the installer also asks through /dev/tty.
-        return subprocess.run(  # noqa: S603 - fixed path to an installer or CLI under test
-            [str(path), *args], cwd=cwd, env=self.env, capture_output=True, text=True,
-            check=False, timeout=15, stdin=subprocess.DEVNULL, start_new_session=True,
-        )
+        return run_in_group([str(path), *args], cwd=cwd, env=self.env, timeout=15)
 
     def install(self, *args, cwd=None):
         return self.run_command(ROOT / "scripts/install.sh", *args, cwd=cwd)
@@ -133,11 +133,13 @@ class InstallTests(unittest.TestCase):
     def git(self, directory, *args):
         environment = {"PATH": os.defpath, "HOME": str(self.home), "LC_ALL": "C",
                        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
-        return subprocess.run(  # noqa: S603 - absolute Git, minimal environment, fixed arguments
+        result = run_in_group(
             [shell_update.GIT, "-C", str(directory), "-c", "user.name=test", "-c", "user.email=test@example.invalid",
              "-c", "commit.gpgsign=false", *args],
-            env=environment, capture_output=True, check=True, text=True, timeout=60,
-        ).stdout
+            env=environment, timeout=60,
+        )
+        result.check_returncode()
+        return result.stdout
 
     def release_source(self):
         """A repository with the project's files at a commit tagged v0.1.119, and a later untagged commit."""
@@ -361,18 +363,12 @@ class InstallTests(unittest.TestCase):
         (self.tools / "quickshell").unlink()
         environment = {**self.env, "PATH": str(self.tools)}
         self.executable("fuzzel", 'printf launched > "$HOME/fuzzel.log"\n')
-        result = subprocess.run(
-            ["/bin/sh", "-c", command], env=environment, capture_output=True,
-            text=True, check=False, timeout=5,
-        )
+        result = run_in_group(["/bin/sh", "-c", command], env=environment, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.home / "fuzzel.log").read_text(), "launched")
         (self.tools / "fuzzel").unlink()
         (self.home / "fuzzel.log").unlink()
-        result = subprocess.run(
-            ["/bin/sh", "-c", command], env=environment, capture_output=True,
-            text=True, check=False, timeout=5,
-        )
+        result = run_in_group(["/bin/sh", "-c", command], env=environment, timeout=5)
         self.assertEqual(result.stderr, "")
         self.assertFalse((self.home / "fuzzel.log").exists())
 
@@ -860,8 +856,7 @@ class InstallTests(unittest.TestCase):
     def test_autostart_defaults_to_xdg_and_rejects_sway_command_separators(self):
         sway_config = self.config_home / "sway" / "config"
         helper = ["/usr/bin/python3", str(ROOT / "scripts/sway-autostart.py"), str(sway_config)]
-        result = subprocess.run(helper, env=self.env, capture_output=True, text=True, check=False,  # noqa: S603
-                                timeout=60)
+        result = run_in_group(helper, env=self.env, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         keybindings = self.config_home / "swayshell" / "keybindings.conf"
         self.assertTrue(keybindings.is_file())
@@ -870,10 +865,7 @@ class InstallTests(unittest.TestCase):
         for delimiter in (";", ","):
             with self.subTest(delimiter=delimiter):
                 invalid = keybindings.with_name(f"first{delimiter}second.conf")
-                result = subprocess.run(  # noqa: S603 - fixed helper and private test paths
-                    [*helper, "--keybindings", str(invalid)], env=self.env, capture_output=True, text=True, check=False,
-                    timeout=60,
-                )
+                result = run_in_group([*helper, "--keybindings", str(invalid)], env=self.env, timeout=60)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(sway_config.read_bytes(), initial)
                 self.assertFalse(invalid.exists())
@@ -1079,11 +1071,12 @@ class InstallTests(unittest.TestCase):
         fragment = str(self.config_home / "foot/swayshell-theme.ini")
         harness = "\n".join((literals.group(0), function.group(0),
                              "foot_theme=$1", "stub_body"))
-        result = subprocess.run(  # noqa: S603 - fixed bash running the extracted stub_body()
-            ["bash", "-c", harness, "stub_body", fragment],  # noqa: S607 - fixed bash above
-            capture_output=True, check=False, timeout=60)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, stub_ini(fragment).encode())
+        # Pipes in binary mode: run_in_group gives text, and translating line ends would not be byte for byte.
+        with popen_in_group(["bash", "-c", harness, "stub_body", fragment],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+            output, errors = process.communicate(timeout=60)
+        self.assertEqual(process.returncode, 0, errors)
+        self.assertEqual(output, stub_ini(fragment).encode())
 
     def test_is_arch_does_not_cache_a_no_while_python_is_missing(self):
         # Python can be installed later by the installer itself: asking before that must not
@@ -1108,9 +1101,7 @@ class InstallTests(unittest.TestCase):
                 'translator=$2',
                 'if is_arch; then echo cached=yes; else echo cached=no; fi',
             ))
-            result = subprocess.run(  # noqa: S603 - fixed bash running the extracted is_arch()
-                ["bash", "-c", harness, "is_arch", str(stand_in), str(refusing)],  # noqa: S607 - fixed bash
-                capture_output=True, check=False, text=True, timeout=60)
+            result = run_in_group(["bash", "-c", harness, "is_arch", str(stand_in), str(refusing)], timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         # Without Python nothing is decided; once it exists the answer is asked and then kept.
         self.assertEqual(result.stdout.split(), ["before=no", "after=yes", "cached=yes"])
@@ -1134,9 +1125,7 @@ class InstallTests(unittest.TestCase):
                 'translator=$2',
                 'if is_arch; then echo second=yes; else echo second=no; fi',
             ))
-            result = subprocess.run(  # noqa: S603 - fixed bash running the extracted is_arch()
-                ["bash", "-c", harness, "is_arch", str(refusing), str(accepting)],  # noqa: S607 - fixed bash
-                capture_output=True, check=False, text=True, timeout=60)
+            result = run_in_group(["bash", "-c", harness, "is_arch", str(refusing), str(accepting)], timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.split(), ["first=no", "second=no"])
 
@@ -1253,12 +1242,13 @@ class InstallTests(unittest.TestCase):
         self.executable("sway", 'printf "started as %s\\n" "$XDG_CURRENT_DESKTOP"\n')
         for tty, display, expected in ((1, "", "started as sway"), (2, "", "continued"),
                                         (1, "wayland-1", "continued")):
-            result = subprocess.run(  # noqa: S603 - fixed shell to source the test profile
+            result = run_in_group(
                 ["/bin/sh", "-c", '. "$1"; printf "continued\\n"', "sh", str(profile)],
                 env={**self.env, "TEST_TTY": f"/dev/tty{tty}", "WAYLAND_DISPLAY": display,
                      "XDG_CURRENT_DESKTOP": "test-desktop"},
-                capture_output=True, text=True, check=True, timeout=15,
+                timeout=15,
             )
+            result.check_returncode()
             self.assertEqual(result.stdout.strip(), expected)
         self.assertEqual(self.install("--uninstall").returncode, 0)
         self.assertEqual(profile.read_bytes(), original)

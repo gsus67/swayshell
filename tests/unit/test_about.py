@@ -32,7 +32,7 @@ class AboutModuleTests(unittest.TestCase):
         for name in ("keybindings.test.js", "about.test.js"):
             with self.subTest(suite=name):
                 # Binario node de shutil.which, lista fija, sin shell ni entrada externa.
-                result = subprocess.run(  # noqa: S603
+                result = subprocess.run(  # noqa: S603 - resolved node, fixed local tests, no shell
                     [node, str(ROOT / "tests" / "unit" / name)],
                     capture_output=True,
                     text=True,
