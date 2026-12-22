@@ -22,7 +22,8 @@ from swayshell.sway_config import ConfigBusy, config_lock  # noqa: E402
 KEYS = (
     "sway.config_invalid", "sway.validate_unavailable", "sway.validate_timeout", "sway.reload_failed",
     "sway.validate_start_failed", "sway.config_invalid_unrestored", "sway.validate_unavailable_unrestored",
-    "sway.validate_timeout_unrestored", "sway.interrupted", "sway.interrupted_unrestored",
+    "sway.validate_timeout_unrestored", "sway.interrupted", "sway.interrupted_unrestored", "sway.listener_failed",
+    "wallpaper.restore_failed",
     "install.reload_rejected", "install.reload_unchecked", "install.sway_partial",
 )
 # Fails on every file but the empty control one: Sway starts, and that file is wrong.
@@ -180,7 +181,7 @@ class SwayReloadTests(unittest.TestCase):
 
     def test_callers_wait_longer_than_the_helper_can_take(self):
         # The lock, the check of the copies, the check after writing and the reload.
-        longest = (sway_reload.LOCK_TIMEOUT + 3 * sway_reload.QUERY_TIMEOUT
+        longest = (sway_reload.LOCK_TIMEOUT + 4 * sway_reload.QUERY_TIMEOUT
                    + 2 * sway_reload.VALIDATE_TIMEOUT + sway_reload.RELOAD_TIMEOUT)
         interface = (ROOT / "shell/core/KeybindingsService.qml").read_text(encoding="utf-8")
         milliseconds = re.search(r"id: reloader\b.*?timeoutMs: (\d+)", interface, re.DOTALL)

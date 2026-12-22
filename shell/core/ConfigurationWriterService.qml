@@ -84,7 +84,7 @@ Scope {
                 : ["sway.config_invalid", "sway.validate_unavailable", "sway.validate_timeout",
                     "sway.config_invalid_unrestored", "sway.validate_unavailable_unrestored",
                     "sway.validate_timeout_unrestored", "sway.validate_start_failed", "sway.interrupted",
-                    "sway.interrupted_unrestored"];
+                    "sway.interrupted_unrestored", "sway.listener_failed", "sway.reload_failed"];
             const lines = diagnostics.text.split("\n");
             const warningKey = warningKeys.find(key => lines.includes(I18n.t(key)));
             if (!success)

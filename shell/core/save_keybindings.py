@@ -13,16 +13,19 @@ import codecs
 from hashlib import md5
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
 from swayshell.config import configured_language  # noqa: E402
 from swayshell.i18n import t, using_language  # noqa: E402
 from swayshell.sway_config import ConfigBusy, config_lock, write_file  # noqa: E402
 from swayshell.sway_reload import (  # noqa: E402
-    LOCK_TIMEOUT, START_FAILED, blocks, candidate_file, check_reload, reload_session, reload_sources,
+    LOCK_TIMEOUT, START_FAILED, STOP_SIGNALS, VALIDATE_TIMEOUT, blocks, candidate_file, check_reload, reload_session,
+    reload_sources,
 )
 
 CHANGED = "sway.keys_changed"
@@ -68,9 +71,14 @@ def replace(path, expected, content, mode):
     return True
 
 
+def ignore_stops():
+    for signum in STOP_SIGNALS:
+        signal.signal(signum, signal.SIG_IGN)
+
+
 def restore(path, expected, content, mode):
-    """`replace` that a SIGTERM does not cut short."""
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    """`replace` that a request to stop does not cut short."""
+    ignore_stops()
     return replace(path, expected, content, mode)
 
 
@@ -80,21 +88,24 @@ def prevalidate(keys, content):
     A copy of the file a reload reads includes a copy of the new shortcuts. Where the
     inclusion is not written there as such, the check after writing has to do.
     """
-    included = os.fsencode(keys)
-    for source in reload_sources():
+    # The whole path only: `keybindings.conf.local` or `keybindings.conf.d/*` are other files.
+    included = re.compile(rb"""(?<![^\s"'])""" + re.escape(os.fsencode(keys)) + rb"""(?![^\s"'])""")
+    sources = reload_sources()
+    deadline = time.monotonic() + VALIDATE_TIMEOUT  # one for every copy: the editor waits for the total
+    for source in sources:
         try:
             text = source.read_bytes()
         except OSError:
             continue
-        if included not in text:
+        if not included.search(text):
             continue
         with candidate_file(keys, content) as new_keys:
             if new_keys is None:
                 continue
-            with candidate_file(source, text.replace(included, os.fsencode(new_keys))) as candidate:
+            with candidate_file(source, included.sub(lambda _: os.fsencode(new_keys), text)) as candidate:
                 if candidate is None:
                     continue
-                result = check_reload(candidate, replaced=source)
+                result = check_reload(candidate, replaced=source, deadline=deadline)
         if blocks(result):
             return result
     return ""
@@ -136,6 +147,7 @@ def apply(keys, before, content):
         # Stopped before the answer, as at logout: nothing unchecked stays behind.
         restore(target, content, original, mode)
         raise
+    ignore_stops()  # checked: a request to stop waits for the reload, after which this process ends
     if not holds(target, content):
         return CHANGED  # edited while it was being checked: not ours to reload
     if reload_session():
@@ -158,7 +170,7 @@ def notify(result):
 
 
 def stop(_signal, _frame):
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a second one must not cut the restore short
+    ignore_stops()  # a second one must not cut the restore short
     sys.exit(1)
 
 
@@ -175,7 +187,8 @@ def detached(work):
             null = os.open(os.devnull, os.O_RDWR)
             for stream in range(3):
                 os.dup2(null, stream)
-            signal.signal(signal.SIGTERM, stop)
+            for signum in STOP_SIGNALS:
+                signal.signal(signum, stop)
             result = work()
             status = 0 if result in ("", START_FAILED) else 1
             try:

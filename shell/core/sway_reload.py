@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Validate the Sway configuration and reload it, for the installer.
 
-Takes the edited file as an optional argument, used when no session reports the
-one it loaded. Anything to report goes to stdout as an i18n key, and each caller
-words it for what it did. The exit status is 1 when Sway was not reloaded.
+Takes the edited file as an optional argument: it is validated besides the files a
+reload reads, even when the session would not read it (`sway -c other`). Anything
+to report goes to stdout as an i18n key, and each caller words it for what it did.
+The exit status is 1 when Sway was not reloaded.
 """
 
 from pathlib import Path

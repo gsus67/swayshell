@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / "shell/core/save_keybindings.py"
 sys.path.insert(0, str(ROOT / "lib"))
 
+from swayshell import sway_reload  # noqa: E402
 from swayshell.sway_config import config_lock  # noqa: E402
 
 # Fails on every file but the empty control one: Sway starts, and that file is wrong.
@@ -176,22 +177,79 @@ class SaveKeybindingsTests(unittest.TestCase):
                     for language in ("es", "en")}
         self.assertIn(notice.removeprefix("notify-send -- swayshell "), messages)
 
-    def test_a_check_stopped_by_the_end_of_the_session_restores_the_file(self):
-        pid = self.base / "helper"
-        self.fake("sway", f"echo $PPID > '{pid}'; exec /usr/bin/sleep 30")
-        caller = self.start_helper()
-        self.wait_for(lambda: pid.exists() and pid.read_text().strip())
-        os.kill(int(pid.read_text()), signal.SIGTERM)
-        output, _ = caller.communicate(timeout=10)
-        self.assertEqual((caller.returncode, output), (1, b""))
-        self.assertEqual(self.keys.read_text(), BEFORE)
-
-    def test_a_stop_between_a_rejection_and_the_restore_still_restores(self):
-        self.fake("sway", REJECTS)
+    def load_helper(self):
+        """The helper in this process, where saving leaves the stop signals ignored."""
         spec = importlib.util.spec_from_file_location("save_keybindings_under_test", HELPER)
         helper = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(helper)
-        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
+        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            self.addCleanup(signal.signal, signum, signal.getsignal(signum))
+        return helper
+
+    def test_a_check_stopped_by_the_end_of_the_session_restores_the_file(self):
+        pid = self.base / "helper"
+        self.fake("sway", f"echo $PPID > '{pid}'; exec /usr/bin/sleep 30")
+        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            with self.subTest(signal=signum.name):
+                pid.unlink(missing_ok=True)
+                caller = self.start_helper()
+                self.wait_for(lambda: pid.exists() and pid.read_text().strip())
+                os.kill(int(pid.read_text()), signum)
+                output, errors = caller.communicate(timeout=10)
+                self.assertEqual((caller.returncode, output, errors), (1, b"", b""))
+                self.assertEqual(self.keys.read_text(), BEFORE)
+
+    def test_a_stop_once_checked_waits_for_the_reload(self):
+        pid, release, reloaded = self.base / "helper", self.base / "release", self.base / "reloaded"
+        self.swaymsg(f"echo $PPID > '{pid}'; while [ ! -e '{release}' ]; do /usr/bin/sleep 0.02; done; "
+                     f": > '{reloaded}'; exit 0")
+        caller = self.start_helper()
+        self.wait_for(lambda: pid.exists() and pid.read_text().strip())
+        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            os.kill(int(pid.read_text()), signum)
+        release.touch()
+        output, errors = caller.communicate(timeout=10)
+        self.assertEqual((caller.returncode, output, errors), (0, b"", b""))
+        self.assertTrue(reloaded.exists())
+        self.assertEqual(self.keys.read_text(), AFTER)
+
+    def test_only_the_whole_path_of_the_shortcuts_is_replaced_in_the_copy(self):
+        others = f"include {self.keys}.local\ninclude {self.keys}.d/*\ninclude /other{self.keys}\n"
+        self.config.write_text(f'include "{self.keys}"\n{others}')
+        seen = self.base / "seen"
+        self.fake("sway", f"case \"$3\" in */.swayshell-check-*) /usr/bin/cat \"$3\" > '{seen}';; esac")
+        self.assertEqual(self.run_helper(), (0, ""))
+        first, rest = seen.read_text().split("\n", 1)
+        self.assertRegex(first, r'^include "[^"]*/\.swayshell-check-[^/"]*\.conf"$')
+        self.assertEqual(rest, others)
+
+    def test_every_copy_shares_one_time_budget(self):
+        # Not known whether `-c` was used and the preferred file is another one: both have copies.
+        self.config = self.base / "xdg/sway/config"
+        for path in (self.config, self.base / "home/.sway/config"):
+            path.parent.mkdir(parents=True)
+            path.write_text(f"include {self.keys}\n")
+        self.swaymsg()
+        helper = self.load_helper()
+        deadlines = []
+
+        def record(_config, deadline):
+            deadlines.append(deadline)
+            return ""
+
+        with patch.dict(os.environ, {"HOME": str(self.base / "home")}), \
+                patch.object(sway_reload, "validate_config", side_effect=record):
+            self.assertEqual(helper.save(self.keys, digest(BEFORE), AFTER.encode()), "")
+        # Two files per copy, then both files once written.
+        self.assertEqual(len(deadlines), 6)
+        self.assertEqual(len(set(deadlines[:4])), 1)
+        self.assertEqual(len(set(deadlines)), 2)
+        # The queries the editor's time limit counts.
+        self.assertEqual(sum("get_version" in call for call in self.calls()), 4)
+
+    def test_a_stop_between_a_rejection_and_the_restore_still_restores(self):
+        self.fake("sway", REJECTS)
+        helper = self.load_helper()
         # `blocks` is the first thing run once the answer is in.
         with patch.object(helper, "blocks", side_effect=SystemExit(1)), self.assertRaises(SystemExit):
             helper.save(self.keys, digest(BEFORE), AFTER.encode())
@@ -258,9 +316,7 @@ class SaveKeybindingsTests(unittest.TestCase):
         self.assertEqual(list(self.base.glob(".swayshell-*")), [])
 
     def test_a_busy_configuration_is_left_alone(self):
-        spec = importlib.util.spec_from_file_location("save_keybindings_under_test", HELPER)
-        helper = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(helper)
+        helper = self.load_helper()
         with patch.object(helper, "LOCK_TIMEOUT", 0.1), config_lock():
             self.assertEqual(helper.save(self.keys, digest(BEFORE), AFTER.encode()), "sway.busy")
         self.assertEqual(self.keys.read_text(), BEFORE)

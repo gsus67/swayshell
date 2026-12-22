@@ -1013,15 +1013,19 @@ y el renderizador `pixman`, sin acceder a la GPU ni a la sesión. Si aun así Sw
 no puede arrancar, no culpa a la configuración: la aplica sin validar y avisa.
 Guardar, comprobar, restaurar y recargar lo hace un proceso aparte
 (`shell/core/save_keybindings.py`), que recibe el texto por su entrada estándar:
-cerrar el panel no lo detiene, y en ese caso el resultado llega como notificación
-del escritorio (si está instalado `notify-send`). Si la sesión termina durante
-la comprobación restaura el archivo anterior. Si el archivo cambió desde que se
-leyó o durante la comprobación, no lo pisa y lo avisa.
+cerrar el panel no lo detiene, y en ese caso los avisos y los fallos llegan como
+notificación del escritorio (si está instalado `notify-send`); un guardado
+correcto no notifica nada. Si la sesión termina durante la comprobación restaura
+el archivo anterior. Si el archivo cambió desde que se leyó o durante la
+comprobación, no lo pisa y lo avisa.
 
 Un solo proceso escribe y recarga la configuración de Sway cada vez: el editor de
 atajos y el de fondos esperan hasta 10 segundos a que termine el anterior y, si
 no, no guardan nada. Se comprueban los archivos que leería la recarga: con
 `sway -c`, el archivo indicado; si no, el primero de las rutas habituales.
+Además, el editor de fondos, el apagado de pantalla y el instalador comprueban el
+archivo de Sway que escriben, aunque la recarga no lo lea: con `sway -c otro`, un
+error en ese archivo también la detiene.
 
 Ante `SIGTERM`, `SIGHUP` o `SIGINT` entre una escritura y su comprobación se
 restauran los archivos anteriores; si llega cuando ya están comprobados, se

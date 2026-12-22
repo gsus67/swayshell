@@ -197,16 +197,18 @@ def reload_sources(replaced=None):
     return (preferred or current,)
 
 
-def check_reload(written=None, *, replaced=None):
+def check_reload(written=None, *, replaced=None, deadline=None):
     """Validate the files a reload would read and the one just `written`.
 
-    `replaced` is a file that `written` is about to take the place of.
+    `replaced` is a file that `written` is about to take the place of. A `deadline` is
+    shared between several calls; without one, this call gets VALIDATE_TIMEOUT.
     """
     sources = (*reload_sources(replaced), written)
     configs = dict.fromkeys(path for path in sources if path and path != replaced and path.exists())
     if not configs:
         return "sway.validate_unavailable"
-    deadline = time.monotonic() + VALIDATE_TIMEOUT
+    if deadline is None:
+        deadline = time.monotonic() + VALIDATE_TIMEOUT
     return next(filter(None, (validate_config(config, deadline) for config in configs)), "")
 
 

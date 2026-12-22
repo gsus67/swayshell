@@ -755,7 +755,12 @@ def refresh_listener(screen_off, *, home=None):
             print(t(notice), file=sys.stderr)
         stop_managed_listener(variants)
         reloaded = apply_live(["reload"])
-        return bool(apply_live(["exec", shlex.join(managed)]) and reloaded)
+        # Also after a failed reload: the previous listener is already stopped.
+        if not apply_live(["exec", shlex.join(managed)]):
+            raise WallpaperError("sway.listener_failed")
+        if not reloaded:
+            raise WallpaperError("sway.reload_failed")
+        return True
 
 
 def turn_screen_off():
@@ -914,9 +919,10 @@ def apply_edits(edits):
             edit.commit()
             if edit.written_version is not None:
                 completed.append(edit)
-    except (OSError, WallpaperError):
-        rollback_edits(completed)
-        raise
+    except (OSError, WallpaperError) as error:
+        if rollback_edits(completed):
+            raise
+        raise WallpaperError("wallpaper.restore_failed") from error
 
 
 def rollback_edits(edits):

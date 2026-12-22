@@ -224,7 +224,8 @@ Item {
         id: reloader
 
         executable: "/usr/bin/python3"
-        // Por encima de la suma de plazos del helper: candado, consultar, validar dos veces y recargar.
+        // Por encima de la suma de plazos del helper: candado, consultar, validar (las copias, con un
+        // plazo común, y lo ya escrito) y recargar.
         timeoutMs: 60000
         onFinished: (code, data) => {
             const result = data.trim();

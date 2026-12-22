@@ -621,6 +621,41 @@ class WallpaperTests(unittest.TestCase):
         self.assertEqual(self.lock_config.read_bytes(), b"# edited meanwhile\n")
 
     @patch("swayshell.wallpapers.apply_live", return_value=True)
+    def test_a_failed_write_that_cannot_be_undone_says_so(self, live):
+        commit = bg.ConfigEdit.commit
+
+        def fail_on_lock(edit):
+            if edit.path == self.lock_config:
+                self.sway_config.write_bytes(b"# edited meanwhile\n")
+                raise bg.WallpaperError("wallpaper.config_changed")
+            commit(edit)
+
+        with patch.object(bg.ConfigEdit, "commit", autospec=True, side_effect=fail_on_lock), \
+                self.assertRaisesRegex(bg.WallpaperError, "^wallpaper.restore_failed$"):
+            self.change("apply", "both", "solid", "#AABBCC")
+        self.assertEqual(self.sway_config.read_bytes(), b"# edited meanwhile\n")
+        live.assert_not_called()
+
+    def test_refresh_listener_reports_what_sway_did_not_do(self):
+        interface = (ROOT / "shell/core/ConfigurationWriterService.qml").read_text(encoding="utf-8")
+        for failing, key in (("reload", "sway.reload_failed"), ("exec", "sway.listener_failed")):
+            with self.subTest(failing=failing):
+                self.seed_listener(10)
+                with patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}"), \
+                        patch("swayshell.wallpapers.stop_managed_listener"), \
+                        patch("swayshell.wallpapers.apply_live",
+                              side_effect=lambda arguments, failing=failing: arguments[0] != failing) as live, \
+                        patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.home / ".config"),
+                                                "XDG_STATE_HOME": str(self.base / "state")}), \
+                        self.assertRaisesRegex(bg.WallpaperError, f"^{key}$"):
+                    bg.refresh_listener("5", home=self.home)
+                # The listener is started again even when the reload failed.
+                self.assertEqual([call.args[0][0] for call in live.call_args_list], ["reload", "exec"])
+                self.assertEqual(self.sway_config.read_bytes().count(self.expected_listener(5)), 1)
+                # The settings interface only shows the warnings it lists.
+                self.assertIn(f'"{key}"', interface)
+
+    @patch("swayshell.wallpapers.apply_live", return_value=True)
     def test_a_sway_that_cannot_start_is_reported_without_holding_anything_back(self, live):
         self.check_reload.return_value = "sway.validate_start_failed"
         self.change("apply", "both", "solid", "#AABBCC")
