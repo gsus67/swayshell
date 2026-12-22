@@ -88,7 +88,11 @@ marca «No reconocida»:
 En los listados de `firewall-cmd`, una línea sin sangría solo abre una zona si es
 un nombre de zona válido, solo o seguido de `(default)` o `(active)`, y va
 seguida de la primera clave de la zona (`target`; en `--get-active-zones`,
-`interfaces` o `sources`). Cualquier otra se muestra como no reconocida. Las
+`interfaces` o `sources`). Cualquier otra se muestra como no reconocida. En
+`--list-all-zones` y `--list-all`, una cabecera con `(default)` o `(active)` sigue
+abriendo su zona aunque otra línea sin sangría la separe de `target`. En
+`--get-active-zones` no: una zona predeterminada sin interfaces ni orígenes puede
+aparecer sola, y la zona es la de la línea inmediatamente anterior a la clave. Las
 líneas que no pertenecen a ninguna zona, como las de una cabecera no válida, se
 muestran sin zona. Al compararlas con la configuración permanente, una cabecera
 no válida es la misma con `(default)` o `(active)` que sin ellos.

@@ -681,11 +681,14 @@ def parse_firewalld_list_all(text):
     }
 
 
-def _firewalld_zone_sections(text, stray=None, first_keys=("target",)):
+def _firewalld_zone_sections(text, stray=None, first_keys=("target",), annotated_wins=True):
     """Lines per zone. What belongs to no zone is added to ``stray`` instead of being dropped.
 
     A header is an unindented zone name followed by one of the ``first_keys`` of a zone, so that
-    another line printed in the middle of a zone never starts one.
+    another line printed in the middle of a zone never starts one. With ``annotated_wins``, an
+    annotated header stays the header when other unindented lines separate it from that key. It is
+    for listings where every zone has keys: the listing of active zones can name the default zone
+    alone, right before the next one.
     """
     stray = [] if stray is None else stray
     lines = text.split("\n")
@@ -697,8 +700,9 @@ def _firewalld_zone_sections(text, stray=None, first_keys=("target",)):
             run.append(index)
             continue
         if run and line.strip().partition(":")[0] in first_keys:
-            # An annotated header wins over a line printed between it and its first key.
-            chosen = next((i for i in run if "(" in lines[i] and _firewalld_header(lines[i])), run[-1])
+            chosen = run[-1]
+            if annotated_wins:
+                chosen = next((i for i in run if "(" in lines[i] and _firewalld_header(lines[i])), chosen)
             name = _firewalld_header(lines[chosen])
             if name:
                 headers[chosen] = name
@@ -1370,7 +1374,7 @@ def _cli_bindings(sections, stray=()):
 
 def _cli_active_zones(text):
     stray = []
-    sections = _firewalld_zone_sections(text, stray, FIREWALLD_BINDING_KEYS)
+    sections = _firewalld_zone_sections(text, stray, FIREWALLD_BINDING_KEYS, annotated_wins=False)
     return list(sections), _cli_bindings(sections, stray)
 
 

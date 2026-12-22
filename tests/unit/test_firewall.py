@@ -926,6 +926,24 @@ class FirewallParsingTests(unittest.TestCase):
         self.assertEqual(sorted(sections), ["public", "work"])
         self.assertEqual(fw._cli_bindings(sections, stray), {"eth0": "public", "eth1": "", "eth2": ""})
 
+    def test_a_default_zone_without_bindings_never_takes_those_of_the_next_one(self):
+        default = "public (default)\n"
+        other = "libvirt\n  interfaces: virbr0\n"
+        for listing in (default + other, other + default):
+            replies = {"--state": "running", "--get-default-zone": "public", "--get-zones": "libvirt public",
+                       "--get-active-zones": listing}
+            client = Mock()
+            client.has_owner.side_effect = fw.FirewalldDBusError("unavailable")
+            with self.subTest(listing=listing), tempfile.TemporaryDirectory() as directory, \
+                    patch.object(fw, "SYS_CLASS_NET_DIR", Path(directory)):
+                result = fw.read_status(
+                    binaries={"firewall_cmd": "/usr/bin/firewall-cmd"}, dbus_client=client,
+                    firewalld_vendor_dir="/nonexistent", firewalld_permanent=False,
+                    runner=lambda argv, **_: fw.CommandResult(0, replies.get(argv[-1], "")))
+                self.assertEqual(result["interfaces"],
+                                 [{"name": "virbr0", "zone": "libvirt", "assigned": True}])
+                self.assertEqual(result["ruleZones"], ["public", "libvirt"])
+
     def test_every_stray_firewalld_line_reaches_the_rules(self):
         listing = ("Warning:\nblock\n  target: default\n\n"
                    "public (default, active)\n  target: default\nwarning\n  services: ssh\n\n"
