@@ -414,10 +414,13 @@ reglas avanzadas, interfaces y orígenes. Cuando hay varias zonas, puedes elegir
 la zona de la nueva regla. En `ufw` la lista incluye las políticas entrante,
 saliente y de reenvío, y las reglas de la salida detallada. Las entradas
 identificadas como **Sistema/Por defecto** están protegidas en la lista. Las
-reglas que la ventana puede quitar con seguridad requieren confirmación.
-Las lecturas se
-realizan sin privilegios cuando el sistema lo permite y los cambios solicitan
-autorización mediante `pkexec` dentro de una unidad transitoria de systemd de
+reglas que la ventana puede quitar con seguridad requieren confirmación. En
+`firewalld` también puedes asignar cada interfaz de red a una zona.
+
+Las lecturas se realizan sin privilegios cuando el sistema lo permite. En
+`firewalld`, el encendido, la zona predeterminada y el cambio en ejecución de
+puertos, servicios e interfaces se piden por D-Bus y los autoriza Polkit. El
+paso permanente y los demás cambios solicitan autorización mediante `pkexec` dentro de una unidad transitoria de systemd de
 usuario (`systemd-run`) con listas de argumentos validadas y sin intérprete de
 shell, conservando `NoNewPrivileges=yes` en el shell. Si falta un agente de polkit
 en la sesión, puedes reintentar con autenticación en una terminal flotante. Si no se
