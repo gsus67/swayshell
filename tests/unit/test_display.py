@@ -339,11 +339,15 @@ with (fixture / "lock").open("w") as lock:
         elif args[0] in ("apply", "restore"):
             entries = [dict(entry, exact_scale=entry["scale"]) if "scale" in entry else entry
                        for entry in json.loads(args[1])]
+        # Las órdenes de una pantalla llevan al final qué monitor se mostraba.
+        if args[0] in ("mode", "scale", "rotate", "place"):
+            entries[0].update(json.loads(args[3]))
         # «unrestored»: queda aplicado y el CLI no puede reponerlo.
         if behaviour in ("ok", "warn", "unrestored", "slow"):
             for output in state["outputs"]:
                 for entry in entries:
-                    if output["name"] == entry["name"]:
+                    if output["name"] == entry["name"] and all(
+                            entry.get(key, output[key]) == output[key] for key in ("make", "model", "serial")):
                         output.update(entry)
         (fixture / "state.json").write_text(json.dumps(state))
     elif state.pop("blind", False):
@@ -723,14 +727,24 @@ class FakeSwayIpcTests(unittest.TestCase):
 
 
 def applied(*entries):
-    """La orden `apply` tal como la escribe el panel."""
-    return ["apply", json.dumps(list(entries), separators=(",", ":"))]
+    """La orden `apply` tal como la escribe el panel: cada pantalla lleva su marca, modelo y serie."""
+    named = [{"name": entry["name"], "make": "", "model": "", "serial": "",
+              **{key: value for key, value in entry.items() if key != "name"}} for entry in entries]
+    return ["apply", json.dumps(named, separators=(",", ":"))]
 
 
 def back(first, second):
     """La orden del panel que repone lo confirmado de sus dos pantallas."""
     return applied({"name": "eDP-1", "x": 0, "y": 0, "transform": "normal", **first},
                    {"name": "HDMI-A-1", "x": 1920, "y": 0, "transform": "normal", **second})
+
+
+def ordered(order):
+    """La orden tal como la escribe el panel: las de una pantalla dicen además qué monitor mostraba."""
+    if order[0] not in ("mode", "scale", "rotate", "place"):
+        return order
+    # Las pantallas del panel de pruebas no tienen marca, modelo ni serie.
+    return [*order, '{"make":"","model":"","serial":""}']
 
 
 @unittest.skipUnless(QS, "quickshell requerido para probar el comportamiento del panel")
@@ -1511,10 +1525,51 @@ class PanelRestoreTests(unittest.TestCase):
             self.assertEqual(run_main(order, sway), (0, {"ok": True}))
         save_layout.assert_called_once()
 
+    def test_closing_before_reading_a_replaced_monitor_leaves_the_new_one_alone(self):
+        order = self.closing_order([], ["idle", "rotate:0", "confirm"], 1)
+        self.assertEqual(order[0], "restore")
+        # El CLI real la ejecuta cuando en HDMI-A-1 ya hay otro monitor.
+        sway = FakeSway(outputs=[screen("eDP-1", width=1080, height=1920, transform="90"),
+                                 dict(screen("HDMI-A-1", 1080, transform="180"), serial="otro")])
+        self.assertEqual(run_main(order, sway), (0, {"ok": True}))
+        self.assertEqual([sway.state()[name]["transform"] for name in ("eDP-1", "HDMI-A-1")], ["normal", "180"])
+        self.assertNotIn("HDMI-A-1", [call[4] for call in sway.commands if "transform" in call])
+
+    def test_closing_before_reading_a_replaced_monitor_saves_without_restoring_it(self):
+        order = self.closing_order(["ok", "ok", "ok", "hang"], self.RETURNED, len(self.returned_writes()),
+                                   react=self.unplug_and_plug_again(3))
+        self.assertEqual(order[0], "apply-save")
+        sway = FakeSway(outputs=[screen("eDP-1"), dict(screen("HDMI-A-1", 1920, transform="180"), serial="otro")])
+        with patch.object(CLI, "save_layout", return_value=[]) as save_layout, \
+                patch.object(CLI, "config_lock", return_value=nullcontext()):
+            self.assertEqual(run_main(order, sway), (0, {"ok": True}))
+        save_layout.assert_called_once()
+        self.assertEqual(sway.state()["HDMI-A-1"]["transform"], "180")
+        self.assertEqual(sway.commands, [])
+
+    def test_direct_orders_name_the_monitor_that_was_shown(self):
+        identity = {"make": "Dell", "model": "U2720Q", "serial": "AB12"}
+        steps = {"mode": "change:1", "scale": "scale:1", "rotate": "rotate:1", "place": "place:1"}
+        for action, step in steps.items():
+            with self.subTest(action=action):
+                writes, _ = self.run_panel(
+                    [], ["idle", "ready", "serial:AB12", "idle", step, "confirm", "close"], 2,
+                    react=self.unplug_and_plug_again(0, returns=identity))
+                order = writes[0]
+                self.assertEqual((order[:2], json.loads(order[3])), ([action, "HDMI-A-1"], identity))
+                if action == "mode":
+                    order[2] = "1280x720@60Hz"  # los modos del panel de pruebas no son de Sway
+                # Para cuando la CLI la ejecuta, en el conector hay otro monitor.
+                sway = FakeSway(outputs=[screen("eDP-1"),
+                                         dict(screen("HDMI-A-1", 1920), **{**identity, "serial": "otro"})])
+                self.assertEqual(run_main(order, sway),
+                                 (1, {"ok": False, "error": "display.error_unknown_output"}))
+                self.assertEqual(sway.commands, [])
+
     def check_writes(self, plan, steps, writes, restored, driver=DRIVER, react=None):
         got, output = self.run_panel(plan, steps + ["close"], len(writes) + len(restored), driver=driver,
                                      react=react)
-        self.assertEqual(got[:len(writes)], writes, got)
+        self.assertEqual(got[:len(writes)], [ordered(order) for order in writes], got)
         # Las restauraciones van separadas y su orden no está garantizado. Al cerrar, lo que con el
         # panel abierto se repone con `apply` va como `restore`, que omite lo que ya no está.
         closing = [["restore", *args[1:]] if args[0] == "apply" else args for args in restored]
@@ -1993,6 +2048,99 @@ class ArrangeTests(unittest.TestCase):
         self.assertEqual(run_main(["restore", entries], sway), (0, {"ok": True}))
         self.assertEqual(sway.state()["DP-1"]["transform"], "normal")
         self.assertFalse([call for call in sway.commands if "mode" in call])
+
+    IDENTITY = {"make": "Dell", "model": "U2720Q", "serial": "AB12"}
+
+    def test_restore_leaves_out_a_different_monitor_on_the_same_connector(self):
+        for field in ("make", "model", "serial"):
+            with self.subTest(differs=field):
+                outputs = [screen("DP-1", transform="180"),
+                           dict(screen("DP-2", 1920, transform="180"), **{**self.IDENTITY, field: "otro"})]
+                entries = [{"name": "DP-1", "transform": "normal"},
+                           {"name": "DP-2", **self.IDENTITY, "x": 0, "y": 1080, "transform": "normal",
+                            "scale": 2, "mode": "1280x720@60Hz"}]
+                sway = FakeSway(outputs=outputs)
+                self.assertEqual(run_main(["restore", json.dumps(entries)], sway), (0, {"ok": True}))
+                self.assertEqual(sway.state()["DP-1"]["transform"], "normal")
+                self.assertEqual({call[4] for call in sway.commands}, {"DP-1"})
+                # `apply`, que es estricto, rechaza la orden entera.
+                strict = FakeSway(outputs=outputs)
+                self.assertEqual(run_main(["apply", json.dumps(entries)], strict),
+                                 (1, {"ok": False, "error": "display.error_unknown_output"}))
+                self.assertEqual(strict.commands, [])
+
+    def test_the_same_monitor_is_restored_by_what_status_says_of_it(self):
+        # Lo que el panel manda es lo leído: sin caracteres de control y acotado.
+        raw = {"make": "Dell\u202e\n", "model": "U" * 200, "serial": "AB\n12"}
+        outputs = [dict(screen("DP-1", transform="180"), **raw)]
+        read = run_main(["status"], FakeSway(outputs=outputs))[1]["outputs"][0]
+        entry = {key: read[key] for key in ("name", "make", "model", "serial")}
+        for action in ("restore", "apply"):
+            with self.subTest(action=action):
+                sway = FakeSway(outputs=outputs)
+                argv = [action, json.dumps([{**entry, "transform": "normal"}])]
+                self.assertEqual(run_main(argv, sway), (0, {"ok": True}))
+                self.assertEqual(sway.state()["DP-1"]["transform"], "normal")
+
+    def test_the_identity_alone_orders_nothing_and_is_validated(self):
+        for entry in ({"name": "DP-1", **self.IDENTITY}, {"name": "DP-1", "serial": 1, "transform": "90"},
+                      {"name": "DP-1", "make": "x" * (CLI.MAX_TEXT + 1), "transform": "90"},
+                      {"name": "DP-1", **self.IDENTITY, "active": False, "transform": "90"}):
+            with self.subTest(entry=entry):
+                sway = FakeSway(outputs=[screen("DP-1")])
+                self.assertEqual(run_main(["restore", json.dumps([entry])], sway),
+                                 (1, {"ok": False, "error": "display.error_invalid_layout"}))
+                self.assertEqual(sway.commands, [])
+        CLI.validate_entry({"name": "DP-1", **self.IDENTITY, "active": False})
+
+    def test_the_longest_identities_of_every_screen_fit_in_a_layout(self):
+        longest = "\U0001f5b5" * CLI.MAX_TEXT
+        entries = [{"name": f"DP-{index}", "make": longest, "model": longest, "serial": longest,
+                    "mode": "1920x1080@60.001Hz", "scale": 1.25, "transform": "flipped-270", "x": -100000,
+                    "y": -100000} for index in range(CLI.MAX_OUTPUTS)]
+        self.assertEqual(CLI.parse_layout(json.dumps(entries, ensure_ascii=False)), entries)
+
+    # orden y pantallas en las que tiene algo que ordenar o, la última, nada que cambiar.
+    DIRECT = (
+        (["mode", "DP-2", "1280x720@60Hz"], [screen("DP-1"), screen("DP-2", 1920)]),
+        (["scale", "DP-2", "2"], [screen("DP-1"), screen("DP-2", 1920)]),
+        (["rotate", "DP-2", "90"], [screen("DP-1"), screen("DP-2", 1920)]),
+        (["place", "DP-2", "left"], [screen("DP-1"), screen("DP-2", 1920)]),
+        # Ya está en ese lado: con otro monitor tampoco se responde que no hay nada que cambiar.
+        (["place", "DP-2", "right"], [screen("DP-1"), screen("DP-2", 1920)]),
+    )
+
+    def test_a_direct_order_is_not_applied_to_a_different_monitor_on_the_connector(self):
+        for order, outputs in self.DIRECT:
+            for field in ("make", "model", "serial"):
+                with self.subTest(order=order, differs=field):
+                    sway = FakeSway(outputs=[outputs[0], dict(outputs[1], **{**self.IDENTITY, field: "otro"})])
+                    self.assertEqual(run_main([*order, json.dumps(self.IDENTITY)], sway),
+                                     (1, {"ok": False, "error": "display.error_unknown_output"}))
+                    self.assertEqual(sway.commands, [])
+
+    def test_a_direct_order_is_applied_to_the_monitor_it_names(self):
+        for order, outputs in self.DIRECT:
+            with self.subTest(order=order):
+                connected = [outputs[0], dict(outputs[1], **self.IDENTITY)]
+                named, unnamed = FakeSway(outputs=connected), FakeSway(outputs=connected)
+                result = run_main(order, unnamed)
+                self.assertEqual(result[0], 0, result)
+                self.assertEqual(run_main([*order, json.dumps(self.IDENTITY)], named), result)
+                self.assertEqual(named.commands, unnamed.commands)
+
+    def test_the_identity_of_a_direct_order_is_validated(self):
+        bad = ("no", "[" * 5000, "[]", "{}", json.dumps({"make": "Dell", "model": "U2720Q"}),
+               json.dumps({**self.IDENTITY, "name": "DP-2"}), json.dumps({**self.IDENTITY, "serial": 1}),
+               json.dumps({**self.IDENTITY, "make": "x" * (CLI.MAX_TEXT + 1)}),
+               json.dumps(self.IDENTITY) + " " * CLI.MAX_LAYOUT_BYTES)
+        for order, outputs in self.DIRECT:
+            for text in bad:
+                with self.subTest(order=order, identity=text[:60]):
+                    sway = FakeSway(outputs=outputs)
+                    self.assertEqual(run_main([*order, text], sway),
+                                     (1, {"ok": False, "error": "display.error_invalid_layout"}))
+                    self.assertEqual(sway.commands, [])
 
     def test_restore_is_validated_like_apply(self):
         for argv, error in ((["restore"], "display.error_usage"),
@@ -2476,7 +2624,7 @@ class WriteTests(unittest.TestCase):
             (["apply"], "display.error_usage"),
             (["apply", "no"], "display.error_invalid_layout"),
             (["apply", "[" * 5000], "display.error_invalid_layout"),
-            (["apply", " " * 9000], "display.error_invalid_layout"),
+            (["apply", layout(entry)[1] + " " * CLI.MAX_LAYOUT_BYTES], "display.error_invalid_layout"),
             (["apply", "{}"], "display.error_invalid_layout"),
             (layout(), "display.error_invalid_layout"),
             (layout(entry, entry), "display.error_invalid_layout"),

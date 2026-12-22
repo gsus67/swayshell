@@ -460,6 +460,27 @@ class SaveTests(unittest.TestCase):
         self.assertEqual(run_main(["apply-save", entries], self.sway([OUTPUTS[0]])), (0, {"ok": True}))
         self.assertEqual(self.entries(), [EXTERNAL, PANEL.replace("transform normal", "transform 90")])
 
+    def test_apply_save_leaves_a_replaced_monitor_alone_and_keeps_the_previous_line(self):
+        # En HDMI-A-1 hay ya otro monitor: no recibe el giro del anterior. La línea guardada por marca,
+        # modelo y serie se conserva; la guardada por conector pasa a describir al que lo ocupa.
+        previous = 'output "Dell U2720Q AB12" enable mode 3840x2160 scale 1.5 transform 90 position -1440 120'
+        other = dict(OUTPUTS[1], make="LG", model="27UK", serial="ZZ99", transform="180")
+        entries = json.dumps([{"name": "eDP-1", "transform": "90"},
+                              {"name": "HDMI-A-1", "make": "Dell", "model": "U2720Q", "serial": "AB12",
+                               "transform": "normal"}])
+        for saved_by, line, kept in (("identifier", previous, True), ("connector", EXTERNAL, False)):
+            with self.subTest(saved_by=saved_by):
+                self.put(line)
+                sway = self.sway([OUTPUTS[0], other])
+                self.assertEqual(run_main(["apply-save", entries], sway), (0, {"ok": True}))
+                self.assertEqual({call[4] for call in sway.commands}, {"eDP-1"})
+                saved = self.entries()
+                self.assertEqual(line in saved, kept, saved)
+                self.assertFalse([item for item in saved if '"HDMI-A-1"' in item])
+                self.assertIn(PANEL.replace("transform normal", "transform 90"), saved)
+                other_line = next(item for item in saved if '"LG 27UK ZZ99"' in item)
+                self.assertIn("transform 180", other_line)
+
     def test_apply_save_saves_no_gap_left_by_a_screen_without_a_place(self):
         # HDMI-A-1 quedó 320 px antes del borde de eDP-1 y solo se le repone el giro.
         external = dict(OUTPUTS[1], scale=1.0, transform="normal",

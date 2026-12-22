@@ -7,6 +7,10 @@ rotate NAME 0|90|180|270, apply JSON, apply-save JSON, restore JSON, save, rescu
 `place` y `rotate` calculan la posición de todas las pantallas encendidas.
 `apply` rechaza la orden entera si algo no cuadra; `restore` y `apply-save`, con los que el
 panel repone al cerrarse, omiten las pantallas ausentes o apagadas y reponen el resto.
+Una entrada de JSON puede llevar `make`, `model` y `serial` tal como los da `status`: si en el
+conector hay otro monitor, `apply` la trata como ausente y `restore` y `apply-save` la omiten.
+`mode`, `scale`, `rotate` y `place` admiten al final esos tres datos como objeto JSON y, con
+otro monitor en el conector, no ordenan nada.
 Todo valor recibido se valida antes de llegar a swaymsg; nunca se usa una shell.
 Cada cambio de pantalla se verifica releyendo get_outputs; si falla, se restaura el
 estado anterior. Nunca se apaga la última pantalla con imagen. Los cambios son en vivo;
@@ -45,7 +49,8 @@ MAX_OUTPUTS = 16
 MAX_MODES = 64
 MAX_TEXT = 80
 MAX_LAYOUTS = 32
-MAX_LAYOUT_BYTES = 8192
+# Caben todas las pantallas con la identidad más larga (tres textos de MAX_TEXT en UTF-8).
+MAX_LAYOUT_BYTES = 32768
 # Sway responde antes de aplicar la configuración (la aplaza unos 10 ms): se espera antes
 # de la primera lectura y se relee unas pocas veces.
 SETTLE_SECONDS = 0.1
@@ -62,7 +67,10 @@ SCALE_MAX = 4.0
 SCALE_TOLERANCE = 0.011
 MAX_COORDINATE = 1 << 20
 TRANSFORMS = ("normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270")
-ENTRY_KEYS = frozenset(("name", "active", "mode", "scale", "transform", "x", "y"))
+# Qué monitor es, además de en qué conector está; no se ordena nada con ello.
+IDENTITY_KEYS = ("make", "model", "serial")
+SETTING_KEYS = frozenset(("active", "mode", "scale", "transform", "x", "y"))
+ENTRY_KEYS = SETTING_KEYS.union(("name",), IDENTITY_KEYS)
 SIDES = ("left", "right", "above", "below")
 ANGLES = ("0", "90", "180", "270")
 # Los giros de un cuarto de vuelta intercambian el ancho y el alto.
@@ -270,15 +278,22 @@ def unique_keys(pairs):
     return result
 
 
+def valid_identity(value):
+    return isinstance(value, str) and len(value) <= MAX_TEXT
+
+
 def validate_entry(entry):
     """Comprueba tipos y rangos de una pantalla de la disposición, sin consultar a Sway."""
-    if not isinstance(entry, dict) or "name" not in entry or len(entry) < 2 or not ENTRY_KEYS.issuperset(entry):
+    if (not isinstance(entry, dict) or "name" not in entry or not SETTING_KEYS.intersection(entry)
+            or not ENTRY_KEYS.issuperset(entry)):
         raise DisplayError(ERROR_LAYOUT)
     validate_name(entry["name"])
+    if not all(valid_identity(entry[key]) for key in IDENTITY_KEYS if key in entry):
+        raise DisplayError(ERROR_LAYOUT)
     if "active" in entry and type(entry["active"]) is not bool:
         raise DisplayError(ERROR_LAYOUT)
     # De una pantalla que se apaga no se describe nada más.
-    if entry.get("active") is False and len(entry) != 2:
+    if entry.get("active") is False and len(SETTING_KEYS.intersection(entry)) != 1:
         raise DisplayError(ERROR_LAYOUT)
     if "mode" in entry and (not isinstance(entry["mode"], str) or not MODE_PATTERN.fullmatch(entry["mode"])):
         raise DisplayError(ERROR_MODE)
@@ -313,6 +328,19 @@ def parse_layout(text):
     if len({entry["name"] for entry in entries}) != len(entries):
         raise DisplayError(ERROR_LAYOUT)
     return entries
+
+
+def parse_identity(text):
+    """El monitor que nombra una orden de una pantalla: {make, model, serial}, estricto y acotado."""
+    if len(text.encode("utf-8", "replace")) > MAX_LAYOUT_BYTES:
+        raise DisplayError(ERROR_LAYOUT)
+    try:
+        data = json.loads(text, object_pairs_hook=unique_keys)
+    except (ValueError, RecursionError):
+        raise DisplayError(ERROR_LAYOUT) from None
+    if not isinstance(data, dict) or set(data) != set(IDENTITY_KEYS) or not all(map(valid_identity, data.values())):
+        raise DisplayError(ERROR_LAYOUT)
+    return data
 
 
 def default_executor(argv):
@@ -499,6 +527,11 @@ def output_lock():
         raise DisplayError(ERROR_SWAYMSG) from None
 
 
+def same_monitor(entry, output):
+    """Indica si `output` es el monitor de `entry`; lo que esta no diga de él no se compara."""
+    return all(entry.get(key, output[key]) == output[key] for key in IDENTITY_KEYS)
+
+
 def plan_layout(entries, before):
     """Contrasta las entradas con las pantallas actuales, sin cambiar nada.
 
@@ -510,7 +543,7 @@ def plan_layout(entries, before):
     for entry in entries:
         name = entry["name"]
         output = known.get(name)
-        if output is None:
+        if output is None or not same_monitor(entry, output):
             raise DisplayError(ERROR_UNKNOWN_OUTPUT)
         if entry.get("active") is False:
             wanted[name] = {"active": False}
@@ -522,7 +555,7 @@ def plan_layout(entries, before):
             raise DisplayError(ERROR_UNKNOWN_OUTPUT)
         if "mode" in entry:
             validate_mode(entry["mode"], output)
-        values = {key: value for key, value in entry.items() if key not in ("name", "active")}
+        values = {key: value for key, value in entry.items() if key in SETTING_KEYS and key != "active"}
         wanted[name] = {"active": True, **values}
         words = settings_words(values)
         # Una activa sin imagen también se enciende: Sway reintenta su configuración.
@@ -743,11 +776,12 @@ def rotated(current, angle):
     return "normal" if angle == "0" else angle
 
 
-def arrangement(action, name, value):
+def arrangement(action, name, value, identity):
     """Entradas de `place` o `rotate`, calculadas con las pantallas leídas bajo el cerrojo."""
     def entries(outputs):
         rects = geometry(outputs)
-        if name not in rects:
+        shown = next((output for output in outputs if output["name"] == name), None)
+        if name not in rects or not same_monitor(identity, shown):
             raise DisplayError(ERROR_UNKNOWN_OUTPUT)
         transform = None
         if action == "place":
@@ -756,7 +790,7 @@ def arrangement(action, name, value):
                 return []
             place(rects, name, value)
         else:
-            current = next(output["transform"] for output in outputs if output["name"] == name) or "normal"
+            current = shown["transform"] or "normal"
             transform = rotated(current, value)
             width, height = rects[name][2:]
             if (current in SIDEWAYS) != (transform in SIDEWAYS):
@@ -1071,18 +1105,20 @@ def still_present(entries):
     """Lo que aún se puede reponer de `entries`, según las pantallas leídas bajo el cerrojo.
 
     El panel calcula la reposición al cerrarse, quizá sin haber releído que una pantalla ya no
-    está: se omite la ausente o apagada y, de la que ya no anuncia su modo, solo el modo.
+    está: se omite la ausente, la apagada o aquella en cuyo conector hay ya otro monitor y, de
+    la que ya no anuncia su modo, solo el modo.
     """
     def kept(outputs):
         known = {output["name"]: output for output in outputs}
         result = []
         for entry in entries:
             output = known.get(entry["name"])
-            if output is None or (not output["active"] and "active" not in entry):
+            if (output is None or not same_monitor(entry, output)
+                    or (not output["active"] and "active" not in entry)):
                 continue
             if "mode" in entry and entry["mode"] not in output["modes"]:
                 entry = {key: value for key, value in entry.items() if key != "mode"}
-            if len(entry) > 1:
+            if SETTING_KEYS.intersection(entry):
                 result.append(entry)
         return result
     return kept
@@ -1124,6 +1160,8 @@ def rescue(executor):
 
 # Subcomandos de una sola pantalla y su número de argumentos.
 ARGUMENTS = {"mode": 2, "scale": 2, "position": 3, "transform": 2, "enable": 1, "disable": 1}
+# Las del panel: admiten además, al final, el monitor que se mostraba.
+IDENTIFIED = frozenset(("mode", "scale", "place", "rotate"))
 
 
 def run(argv, executor=default_executor):
@@ -1136,8 +1174,11 @@ def run(argv, executor=default_executor):
     if action == "layout-next" and not args:
         command(executor, "input", "type:keyboard", "xkb_switch_layout", "next")
         return {"ok": True}
+    identity = {}
+    if action in IDENTIFIED and len(args) == 3:
+        identity, args = parse_identity(args[2]), args[:2]
     if ARGUMENTS.get(action) == len(args):
-        entry = single_entry(action, args)
+        entry = {**single_entry(action, args), **identity}
         apply_layout(executor, [entry], resized=entry["name"] if action in ("mode", "scale") else None)
         return {"ok": True}
     if action in ("place", "rotate") and len(args) == 2:
@@ -1146,7 +1187,7 @@ def run(argv, executor=default_executor):
             raise DisplayError(ERROR_USAGE)
         if action == "rotate" and value not in ANGLES:
             raise DisplayError(ERROR_TRANSFORM)
-        changed = apply_layout(executor, arrangement(action, name, value))
+        changed = apply_layout(executor, arrangement(action, name, value, identity))
         return {"ok": True} if changed else {"ok": True, "unchanged": True}
     if action == "apply" and len(args) == 1:
         apply_layout(executor, parse_layout(args[0]), unplaced=True)

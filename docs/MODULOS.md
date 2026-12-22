@@ -894,6 +894,12 @@ entretanto, `restore` para deshacer o `apply-save` para deshacer y guardar):
 | `restore JSON` | Como `apply`, pero omite las pantallas ausentes o apagadas y aplica el resto. |
 | `apply-save JSON` | Aplica como `restore` y, solo si se cumple, guarda como `save`. |
 
+`mode`, `scale`, `place` y `rotate` admiten un último argumento opcional con el
+monitor que se mostraba, tal como lo da `status`
+(`{"make":"…","model":"…","serial":"…"}`, con los tres campos). El panel lo manda
+siempre: si en el conector hay ya otro monitor, la orden responde
+`display.error_unknown_output` y no cambia nada.
+
 Sway solo admite posiciones `X Y` absolutas, así que `place` y `rotate` las
 calculan con el tamaño lógico de las pantallas encendidas y fijan la posición de
 todas: sin huecos y empezando en `0 0`. `place` alinea la pantalla por arriba (a
@@ -1005,6 +1011,14 @@ le repone nada, y lo pendiente sigue esperando en el anterior. Si en ese conecto
 aparece otro monitor, al nuevo no se le repone nada y lo pendiente espera a que
 vuelva el suyo. Dos monitores que anuncien esos tres datos iguales no se
 distinguen.
+
+Esos tres datos viajan con cada cambio y con la orden de reponer, y la CLI los
+compara con lo que hay en el conector, por si el panel no llegó a releerlo:
+`mode`, `scale`, `place` y `rotate` no cambian nada, `restore` y `apply-save`
+omiten esa pantalla y reponen el resto, y `apply` rechaza la orden entera. Al
+guardar, la línea del monitor anterior se conserva si estaba guardada por marca,
+modelo y número de serie; la guardada por conector pasa a describir el monitor que
+lo ocupa.
 
 Si durante la confirmación aparece otro monitor en el conector de la pantalla por
 la que se pregunta, la pregunta se cierra sin guardar: al monitor nuevo no se le

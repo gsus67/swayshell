@@ -178,6 +178,11 @@ Item {
         return {name: item.name, make: item.make, model: item.model, serial: item.serial};
     }
 
+    // Último argumento de una orden de una pantalla: qué monitor se mostraba.
+    function shown(output: var): string {
+        return JSON.stringify({make: output.make, model: output.model, serial: output.serial});
+    }
+
     // `saved` es de este monitor y no de otro que ocupe ahora su conector.
     function sameMonitor(output: var, saved: var): bool {
         return output.name === saved.name
@@ -355,7 +360,7 @@ Item {
         const previous = field === "scale" ? Math.round(entry.scale * 100) / 100 : entry.mode;
         pending = Object.assign(identity(output), {control: field === "scale" ? "displayScale" : "displayMode",
             field: field, value: value, previous: previous});
-        apply(args);
+        apply(args.concat(shown(output)));
     }
 
     function changeMode(output: var): void {
@@ -385,7 +390,7 @@ Item {
         confirmed = snapshot();
         pending = Object.assign(identity(output), {
             control: (action === "rotate" ? "displayAngle" : "displaySide") + value, layout: true});
-        apply([action, output.name, value]);
+        apply([action, output.name, value, shown(output)]);
     }
 
     // Orden que repone lo confirmado en las pantallas que sigan encendidas, o null.
@@ -395,13 +400,14 @@ Item {
             const output = outputs.find(item => item.active && panel.sameMonitor(item, saved));
             if (output === undefined)
                 continue;
-            const entry = {name: saved.name};
+            // La identidad viaja con la orden: el conector puede tener ya otro monitor sin leer.
+            const entry = identity(saved);
             for (const key of settingKeys) {
                 // Un modo que la pantalla ya no anuncia haría rechazar la orden entera.
                 if (saved[key] !== undefined && (key !== "mode" || (output.modes ?? []).includes(saved.mode)))
                     entry[key] = saved[key];
             }
-            if (Object.keys(entry).length > 1)
+            if (settingKeys.some(key => entry[key] !== undefined))
                 entries.push(entry);
         }
         return entries.length > 0 ? ["apply", JSON.stringify(entries)] : null;
@@ -509,8 +515,8 @@ Item {
     // curso o fallida) y se termina de guardar lo confirmado: el escritor muere con el panel,
     // así que se lanza por separado. Si hay que hacer ambas cosas, en un solo proceso, que
     // guarda solo si la reposición sale bien. Puede que se cierre sin haber releído que falta
-    // una pantalla: por eso repone con `restore`, que omite la que ya no está, y no con `apply`,
-    // que rechazaría la orden entera.
+    // una pantalla o que en su conector hay otro monitor: por eso repone con `restore`, que la
+    // omite, y no con `apply`, que rechazaría la orden entera.
     Component.onDestruction: {
         defer();
         recall();
