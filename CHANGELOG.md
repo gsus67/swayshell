@@ -9,6 +9,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Ajustes: recargar la configuración de Sway (parte 7, refs #214).** La pestaña nueva
+  **Sway** tiene el botón «Recargar configuración de Sway»: la comprueba antes y, si hay
+  errores, muestra las líneas rechazadas sin recargar. Nada se recarga solo al cambiar un
+  archivo. Cerrar el panel no interrumpe la recarga pedida; si la pestaña ya no está a la
+  vista al terminar, el resultado se notifica en el escritorio (si está instalado
+  `notify-send` y las notificaciones están activas). Reiniciar el shell sí la corta.
 - **Excepciones de seguridad de ruff explicadas (#235).** Cada `noqa` de las reglas `S`
   fuera de las pruebas que se conserva indica su motivo en la misma línea, y se quitan cinco
   que no suprimían nada. No cambia el comportamiento.
