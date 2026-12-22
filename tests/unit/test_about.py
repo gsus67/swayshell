@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import runpy
 import shutil
 import subprocess
@@ -146,14 +147,15 @@ class AboutUiTests(unittest.TestCase):
             self.assertIn("kernel", json.loads(generated)["modules"])
 
     def fake_sway(self, root, validator):
-        """Put a `sway` running `validator` and a `swaymsg` in front of the real ones."""
+        """Put a `sway` running `validator`, a `swaymsg` and a `notify-send` in front of the real ones."""
         fakes = root / "bin"
         fakes.mkdir()
         loaded = root / "config"
         loaded.touch()
         version = json.dumps({"loaded_config_file_name": str(loaded)})
         for name, body in (("sway", validator),
-                           ("swaymsg", f"[ \"$1\" = reload ] || printf '%s' '{version}'")):
+                           ("swaymsg", f"[ \"$1\" = reload ] || printf '%s' '{version}'"),
+                           ("notify-send", "exit 0")):
             path = fakes / name
             path.write_text(f"#!/usr/bin/sh\nprintf '%s\\n' \"{name} $*\" >> '{root / 'calls'}'\n{body}\n")
             path.chmod(0o700)
@@ -163,6 +165,31 @@ class AboutUiTests(unittest.TestCase):
         })
         environment.start()
         self.addCleanup(environment.stop)
+
+    def test_the_save_helper_digests_invalid_utf8_like_the_editor(self):
+        helper = runpy.run_path(str(ROOT / "shell/core/save_keybindings.py"), run_name="helper")
+        cases = [
+            b"a\x80b", b"a\xc3b", b"a\xe2\x82b", b"a\xf0\x9f\x98b", b"a\xc0\xafb", b"a\xe0\x80\xafb",
+            b"a\xed\xa0\x80b", b"a\xff\xfeb", b"a\xf4\x90\x80\x80b", b"a\xf5\x80\x80\x80b", b"ab\xe2\x82",
+            b"caf\xe9\n", b"a\0b", b"a\xef\xbf\xbeb", b"\xef\xbb\xbfa", b"\xef\xbb\xbf\xef\xbb\xbfa",
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            views = []
+            for index, content in enumerate(cases):
+                path = root / f"case{index}"
+                path.write_bytes(content)
+                views.append(f"FileView {{ path: {json.dumps(str(path))}; blockLoading: true; "
+                             f"Component.onCompleted: console.info('DIGEST', {index}, Qt.md5(text())) }}\n")
+            output = self.run_probe(root, root, (
+                "import QtQuick\nimport Quickshell\nimport Quickshell.Io\nShellRoot {\n" + "".join(views)
+                + "Timer { running: true; interval: 200; onTriggered: Qt.quit() }\n}\n"
+            ))
+        editor = {int(index): value for index, value in re.findall(r"DIGEST (\d+) ([0-9a-f]{32})", output)}
+        self.assertEqual(len(editor), len(cases), output)
+        for index, content in enumerate(cases):
+            with self.subTest(content=content):
+                self.assertEqual(helper["digest"](content), editor[index])
 
     def shortcut_fixture(self, root, validator="exit 0"):
         """A copy of the shortcut editor with the real save helper and a fake Sway."""
@@ -176,8 +203,12 @@ class AboutUiTests(unittest.TestCase):
             "'bindsym Mod4+x exec selected\\nbindsym Mod4+Shift+t focus left'}))\n"
         )
         helper = str(ROOT / "shell/core/save_keybindings.py")
+        # The helper names its notifier by full path: hand it the fake one of `fake_sway`.
         (root / "core/save_keybindings.py").write_text(
-            f"import runpy\nrunpy.run_path({helper!r}, run_name='__main__')\n"
+            "import runpy, sys\n"
+            f"helper = runpy.run_path({helper!r}, run_name='helper')\n"
+            f"helper['main'].__globals__['NOTIFY'] = {str(root / 'bin/notify-send')!r}\n"
+            "sys.exit(helper['main'](sys.argv[1:]))\n"
         )
         self.fake_sway(root, validator)
         keys = root / "swayshell" / "keybindings.conf"
@@ -220,6 +251,9 @@ class AboutUiTests(unittest.TestCase):
                 time.sleep(0.02)
             self.assertEqual(keys.read_text(), "")
             self.assertNotIn("swaymsg reload", (root / "calls").read_text())
+            while "notify-send -- swayshell" not in (root / "calls").read_text() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertIn("notify-send -- swayshell", (root / "calls").read_text())
 
     def test_shortcut_saved_without_a_check_says_so_and_is_kept(self):
         with tempfile.TemporaryDirectory() as directory:

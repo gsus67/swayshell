@@ -9,12 +9,16 @@ words it for what it did. The exit status is 1 when Sway was not reloaded.
 from pathlib import Path
 import sys
 
+sys.dont_write_bytecode = True  # the installer runs this from the installed tree
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from swayshell.sway_config import config_lock  # noqa: E402
 from swayshell.sway_reload import blocks, reload_config  # noqa: E402
 
 
 def main(arguments):
-    result = reload_config(Path(arguments[0]) if arguments else None)
+    # Nothing else writes the configuration between the check and the reload.
+    with config_lock():
+        result = reload_config(Path(arguments[0]) if arguments else None)
     if result:
         print(result)
     return 1 if blocks(result) else 0

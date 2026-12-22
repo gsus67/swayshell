@@ -8,14 +8,19 @@ start to check anything, so the configuration is not to blame and nothing is
 held back.
 """
 
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import signal
 import subprocess
+from tempfile import NamedTemporaryFile
 import time
 
 # The callers wait longer than the sum of these; VALIDATE_TIMEOUT covers every file together.
+LOCK_TIMEOUT = 10  # for the callers that give up on the configuration lock
 QUERY_TIMEOUT = 3
 VALIDATE_TIMEOUT = 10
 RELOAD_TIMEOUT = 12
@@ -25,6 +30,50 @@ CONFIG_ERRORS = (b"Error on line", b"Error(s) loading config!")
 # Sway starts a backend and a renderer even to validate: these need no seat and no GPU.
 VALIDATE_ENVIRONMENT = {"WLR_BACKENDS": "headless", "WLR_RENDERER": "pixman"}
 START_FAILED = "sway.validate_start_failed"
+INTERRUPTED = "sway.interrupted"
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+PROC = Path("/proc")
+
+
+@contextmanager
+def deferred_stop():
+    """Hold back the signals that would end the process between a write and its check.
+
+    Yields the list of those received, so that the caller puts the previous files back
+    and empties it. One left unanswered is delivered when the block ends.
+    Ignored signals stay ignored.
+    """
+    received = []
+    previous = {}
+    try:
+        for signum in STOP_SIGNALS:
+            if signal.getsignal(signum) != signal.SIG_IGN:
+                previous[signum] = signal.signal(signum, lambda number, _frame: received.append(number))
+        yield received
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+        if received:
+            signal.raise_signal(received[0])
+
+
+@contextmanager
+def candidate_file(path, content):
+    """`content` in a temporary file beside `path`, where Sway resolves relative includes from.
+
+    Checked before `path` is written, a rejected text is never put in place, not even if the
+    process is killed. Yields None when no file can be written there: the check after
+    writing still applies.
+    """
+    try:
+        candidate = NamedTemporaryFile(dir=path.parent, prefix=".swayshell-check-", suffix=".conf")
+    except OSError:
+        yield None
+        return
+    with candidate:
+        candidate.write(content)
+        candidate.flush()
+        yield Path(candidate.name)
 
 
 def blocks(result):
@@ -103,15 +152,58 @@ def preferred_config(current, replaced=None):
     return next((path for path in paths if path == replaced or path.is_file()), None)
 
 
+def names_config(argument):
+    """Whether this command line argument of Sway is its `-c`/`--config` option."""
+    if argument.startswith(b"--"):
+        name = argument.split(b"=", 1)[0]
+        return len(name) > 2 and b"--config".startswith(name)
+    if argument.startswith(b"-"):
+        for flag in argument[1:]:
+            if flag == ord("D"):
+                break  # the rest is the name of a debug flag
+            if flag == ord("c"):
+                return True
+    return False
+
+
+def started_with_config():
+    """Whether the running Sway was started with `-c`; None when its command line cannot be read."""
+    socket = re.fullmatch(r"sway-ipc\.\d+\.(\d+)\.sock", Path(os.environ.get("SWAYSOCK", "")).name)
+    if not socket:
+        return None
+    try:
+        command = (PROC / socket[1] / "cmdline").read_bytes()
+    except OSError:
+        return None
+    return any(map(names_config, command.split(b"\0")[1:])) if command else None
+
+
+def reload_sources(replaced=None):
+    """The files a reload of the running session may read; none when it reports no file.
+
+    The loaded file only matters while a reload still reads it: without `-c` it may
+    have moved or lost its turn.
+    """
+    current = loaded_config()
+    if current is None:
+        return ()
+    given = started_with_config()
+    if given:
+        return (current,)
+    preferred = preferred_config(current, replaced)
+    if given is None:
+        # Not known whether `-c` was used: both have to pass.
+        return tuple(filter(None, (current, preferred)))
+    return (preferred or current,)
+
+
 def check_reload(written=None, *, replaced=None):
-    """Validate the file a reload would read and the one just `written`.
+    """Validate the files a reload would read and the one just `written`.
 
     `replaced` is a file that `written` is about to take the place of.
     """
-    current = loaded_config()
-    # The loaded file only matters while a reload still reads it: it may have moved or lost its turn.
-    source = (preferred_config(current, replaced) or current) if current else None
-    configs = dict.fromkeys(path for path in (source, written) if path and path != replaced and path.exists())
+    sources = (*reload_sources(replaced), written)
+    configs = dict.fromkeys(path for path in sources if path and path != replaced and path.exists())
     if not configs:
         return "sway.validate_unavailable"
     deadline = time.monotonic() + VALIDATE_TIMEOUT

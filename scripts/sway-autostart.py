@@ -22,7 +22,7 @@ from swayshell.config import (
 )
 from swayshell.foot_theme import apply_foot_theme
 from swayshell.i18n import LANGUAGES, argparse_messages, t, using_language
-from swayshell.sway_reload import blocks, check_reload
+from swayshell.sway_reload import INTERRUPTED, blocks, check_reload, deferred_stop
 from swayshell.sway_config import (
     BEGIN, DEFAULT_WALLPAPER, END, WALLPAPER, append_block, block_bounds, config_lock, expand_config,
     file_version, logical_lines, preserved_wallpaper_lines, split_block, write_file,
@@ -537,9 +537,15 @@ def apply_window_rules(path):
         update_client_colors(path)
 
 
-def require_valid_reload(target, restore=None, *, replaced=None, notify=False):
-    """Stop when Sway rejects the configuration, after `restore` puts the previous one back."""
+def require_valid_reload(target, restore=None, *, replaced=None, notify=False, stopped=()):
+    """Stop when Sway rejects the configuration, after `restore` puts the previous one back.
+
+    A signal in `stopped` asks the process to end: what was not confirmed is undone too.
+    """
     result = check_reload(target, replaced=replaced)
+    if stopped:
+        result = INTERRUPTED
+        stopped.clear()  # answered: the files go back and the message says why
     if not blocks(result):
         if result and notify:
             print(t(result), file=sys.stderr)
@@ -553,10 +559,11 @@ def validate_candidate(path, content):
     """Validate `content` as the future `path`, from a temporary file that leaves no trace."""
     # Beside `path` when possible: Sway resolves relative includes from there.
     directory = path.parent if path.parent.is_dir() and os.access(path.parent, os.W_OK) else None
-    with NamedTemporaryFile(dir=directory, prefix=".swayshell-check-", suffix=".conf") as candidate:
-        candidate.write(content)
-        candidate.flush()
-        require_valid_reload(Path(candidate.name), replaced=path, notify=True)
+    with deferred_stop() as stopped:  # the temporary file is removed even then
+        with NamedTemporaryFile(dir=directory, prefix=".swayshell-check-", suffix=".conf") as candidate:
+            candidate.write(content)
+            candidate.flush()
+            require_valid_reload(Path(candidate.name), replaced=path, notify=True, stopped=stopped)
 
 
 def restore_written(path, target, original, mode, written):
@@ -670,11 +677,13 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
         if needs_backup:
             # Keep a single private backup of the original user config.
             write_file(backup, original, 0o600, backup=True)
-        metadata = write_file(target, updated, mode)
-        if validate and not uninstall:
-            written = file_version(metadata)
-            # `path`, not the resolved link: Sway resolves relative includes from where it reads.
-            require_valid_reload(path, lambda: restore_written(path, target, original, mode, written))
+        with deferred_stop() if validate and not uninstall else nullcontext(()) as stopped:
+            metadata = write_file(target, updated, mode)
+            if validate and not uninstall:
+                written = file_version(metadata)
+                # `path`, not the resolved link: Sway resolves relative includes from where it reads.
+                require_valid_reload(path, lambda: restore_written(path, target, original, mode, written),
+                                     stopped=stopped)
         if not uninstall and bar_count:
             print(t("autostart.disabled_bars", count=bar_count, path=path))
 

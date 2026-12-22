@@ -17,10 +17,21 @@ ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / "shell/core/save_keybindings.py"
 sys.path.insert(0, str(ROOT / "lib"))
 
+from swayshell.sway_config import config_lock  # noqa: E402
+
 # Fails on every file but the empty control one: Sway starts, and that file is wrong.
 REJECTS = '[ "$3" = /dev/null ]'
 BEFORE = "# before\n"
 AFTER = "# after\n"
+# The helper as a program, with its notification sent to the program in argv[1].
+NOTIFYING = """
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("save_keybindings_under_test", sys.argv[2])
+helper = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helper)
+helper.NOTIFY = sys.argv[1]
+sys.exit(helper.main(sys.argv[3:]))
+"""
 
 
 def digest(text):
@@ -44,6 +55,7 @@ class SaveKeybindingsTests(unittest.TestCase):
         self.keys.chmod(0o640)
         environment = patch.dict(os.environ, {
             "PATH": str(self.bin), "CALLS": str(self.log), "XDG_STATE_HOME": str(self.base / "state"),
+            "XDG_CONFIG_HOME": str(self.base / "xdg"), "SWAYSOCK": "",
         })
         environment.start()
         self.addCleanup(environment.stop)
@@ -62,15 +74,32 @@ class SaveKeybindingsTests(unittest.TestCase):
     def calls(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
 
-    def command(self, before=BEFORE):
-        return [sys.executable, "-B", str(HELPER), str(self.keys), digest(before), AFTER]
+    def command(self, before=BEFORE, after=AFTER):
+        return [sys.executable, "-B", str(HELPER), str(self.keys), digest(before), digest(after)]
 
-    def run_helper(self, before=BEFORE):
+    def run_helper(self, before=BEFORE, after=AFTER, sent=None):
         result = subprocess.run(  # noqa: S603 - this interpreter and the helper under test
-            self.command(before), capture_output=True, text=True, timeout=30, check=False,
+            self.command(before, after), input=after if sent is None else sent,
+            capture_output=True, text=True, timeout=30, check=False,
         )
         self.assertEqual(result.stderr, "")
         return result.returncode, result.stdout.strip()
+
+    def start_helper(self, command=None):
+        """The helper running, with the new text already sent."""
+        caller = subprocess.Popen(  # noqa: S603 - this interpreter and the helper under test
+            command or self.command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        caller.stdin.write(AFTER.encode())
+        caller.stdin.close()
+        caller.stdin = None
+        return caller
+
+    def include_keys(self):
+        self.config.write_text(f"include {self.keys}\n")
+
+    def checked(self):
+        return [call.split()[-1] for call in self.calls() if call.startswith("sway --validate")]
 
     def wait_for(self, condition):
         deadline = time.monotonic() + 10
@@ -130,9 +159,9 @@ class SaveKeybindingsTests(unittest.TestCase):
         # What LocalRunner does when the panel is closed.
         release = self.base / "release"
         self.fake("sway", f"while [ ! -e '{release}' ]; do /usr/bin/sleep 0.02; done\n{REJECTS}")
-        caller = subprocess.Popen(  # noqa: S603 - this interpreter and the helper under test
-            self.command(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        )
+        self.fake("notify-send", "exit 0")
+        interpreter, flag, *arguments = self.command()
+        caller = self.start_helper([interpreter, flag, "-c", NOTIFYING, str(self.bin / "notify-send"), *arguments])
         self.wait_for(lambda: any(call.startswith("sway ") for call in self.calls()))
         caller.kill()
         # End of file right away: the detached process holds none of the caller's pipes.
@@ -140,13 +169,17 @@ class SaveKeybindingsTests(unittest.TestCase):
         self.assertEqual(self.keys.read_text(), AFTER)
         release.touch()
         self.wait_for(lambda: self.keys.read_text() == BEFORE)
+        # Nobody reads the answer any more: the desktop says it instead.
+        self.wait_for(lambda: any(call.startswith("notify-send ") for call in self.calls()))
+        notice = next(call for call in self.calls() if call.startswith("notify-send "))
+        messages = {json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))["sway.config_invalid"]
+                    for language in ("es", "en")}
+        self.assertIn(notice.removeprefix("notify-send -- swayshell "), messages)
 
     def test_a_check_stopped_by_the_end_of_the_session_restores_the_file(self):
         pid = self.base / "helper"
         self.fake("sway", f"echo $PPID > '{pid}'; exec /usr/bin/sleep 30")
-        caller = subprocess.Popen(  # noqa: S603 - this interpreter and the helper under test
-            self.command(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        )
+        caller = self.start_helper()
         self.wait_for(lambda: pid.exists() and pid.read_text().strip())
         os.kill(int(pid.read_text()), signal.SIGTERM)
         output, _ = caller.communicate(timeout=10)
@@ -167,7 +200,7 @@ class SaveKeybindingsTests(unittest.TestCase):
     def test_every_message_of_the_helper_and_the_editor_is_translated(self):
         keys = {
             "sway.keys_changed", "sway.reload_failed", "sway.reload_failed_unrestored", "about.keys.unconfirmed",
-            "about.keys.write_failed", "about.keys.reload_failed", "sway.validate_start_failed",
+            "about.keys.write_failed", "about.keys.reload_failed", "sway.validate_start_failed", "sway.busy",
         }
         for reason in ("config_invalid", "validate_unavailable", "validate_timeout"):
             keys |= {f"sway.{reason}", f"sway.{reason}_unrestored"}
@@ -179,6 +212,59 @@ class SaveKeybindingsTests(unittest.TestCase):
     def test_the_digest_is_the_one_of_the_decoded_text(self):
         helper = runpy.run_path(str(HELPER), run_name="helper")
         self.assertEqual(helper["digest"]("\ufeffñ\n".encode()), digest("ñ\n"))
+
+    def test_the_digest_replaces_one_byte_at_a_time_like_the_editor(self):
+        # test_about compares it with Qt itself; this also runs where Quickshell is missing.
+        helper = runpy.run_path(str(HELPER), run_name="helper")
+        for content, text in ((b"a\xe2\x82b", "a\ufffd\ufffdb"), (b"\xf0\x9f\x92", "\ufffd" * 3),
+                              (b"a\xffb", "a\ufffdb")):
+            with self.subTest(content=content):
+                self.assertEqual(helper["digest"](content), digest(text))
+
+    def test_a_large_text_goes_in_through_stdin(self):
+        after = "# " + "x" * 200_000 + "\n"  # more than one argument may hold
+        self.assertEqual(self.run_helper(after=after), (0, ""))
+        self.assertEqual(self.keys.read_text(), after)
+
+    def test_a_text_cut_on_its_way_is_not_written(self):
+        self.assertEqual(self.run_helper(sent=AFTER[:3]), (1, "about.keys.write_failed"))
+        self.assertEqual(self.keys.read_text(), BEFORE)
+        self.assertEqual(self.calls(), [])
+
+    def test_the_editor_sends_the_text_through_stdin(self):
+        service = (ROOT / "shell/core/KeybindingsService.qml").read_text(encoding="utf-8")
+        self.assertIn("keysPath, Qt.md5(fileText), Qt.md5(pendingText)], pendingText)", service)
+
+    def test_a_rejected_text_is_checked_from_copies_and_never_written(self):
+        self.include_keys()
+        seen = self.base / "seen"
+        # Keeps what the copy of the configuration includes, then rejects it.
+        self.fake("sway", "[ \"$3\" = /dev/null ] && exit 0\n"
+                  f"/usr/bin/cat \"$(/usr/bin/sed -n 's/^include //p' \"$3\")\" > '{seen}'\nexit 1")
+        before = self.keys.stat().st_ino
+        self.assertEqual(self.run_helper(), (1, "sway.config_invalid"))
+        self.assertEqual(seen.read_text(), AFTER)
+        self.assertEqual(self.keys.stat().st_ino, before)
+        self.assertNotIn("swaymsg reload", self.calls())
+        self.assertEqual(list(self.base.glob(".swayshell-*")), [])
+
+    def test_an_accepted_text_is_checked_from_copies_and_again_in_place(self):
+        self.include_keys()
+        self.assertEqual(self.run_helper(), (0, ""))
+        copy, *_, last = self.checked()
+        self.assertIn("/.swayshell-check-", copy)
+        self.assertEqual(last, str(self.config))
+        self.assertEqual(self.keys.read_text(), AFTER)
+        self.assertEqual(list(self.base.glob(".swayshell-*")), [])
+
+    def test_a_busy_configuration_is_left_alone(self):
+        spec = importlib.util.spec_from_file_location("save_keybindings_under_test", HELPER)
+        helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helper)
+        with patch.object(helper, "LOCK_TIMEOUT", 0.1), config_lock():
+            self.assertEqual(helper.save(self.keys, digest(BEFORE), AFTER.encode()), "sway.busy")
+        self.assertEqual(self.keys.read_text(), BEFORE)
+        self.assertEqual(self.calls(), [])
 
 
 if __name__ == "__main__":

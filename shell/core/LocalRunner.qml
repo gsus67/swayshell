@@ -20,21 +20,22 @@ Item {
     property int remaining: 0
     property int timeoutMs: 15000
     property var pendingArgs: null
+    property var input: null // text for the child's stdin; without it stdin stays closed
     signal finished(int code, string data)
     function check(): void {
         if (checked || probe.running) return;
         probeDeadline.restart(); probe.running = true;
     }
-    function run(args): bool {
+    function run(args, stdinText): bool {
         if (missing || busy || child.running) return false;
-        output = ""; remaining = outputLimit; failed = false; busy = true;
+        output = ""; remaining = outputLimit; failed = false; busy = true; input = stdinText ?? null;
         if (checked || declared) { launch(args); return true; }
         // The first run waits for the existence probe; a missing executable ends it with finished(-1).
         pendingArgs = args; deadline.restart(); check();
         return true;
     }
     function launch(args): void {
-        child.command = [executable].concat(args);
+        child.command = [executable].concat(args); child.stdinEnabled = input !== null;
         deadline.restart(); child.running = true;
     }
     function probed(): void {
@@ -58,7 +59,7 @@ Item {
     }
     function complete(code): void {
         if (!busy) return;
-        deadline.stop(); busy = false;
+        deadline.stop(); busy = false; input = null;
         const data = failed ? "" : output;
         output = "";
         finished(failed ? -1 : code, data);
@@ -86,6 +87,7 @@ Item {
     Process {
         id: child
         stdinEnabled: false
+        onStarted: if (runner.input !== null) { write(runner.input); stdinEnabled = false; }
         environment: ({LC_ALL: "C", LANG: "C"})
         stdout: SplitParser { splitMarker: ""; onRead: data => runner.collect(data, true) }
         stderr: SplitParser { splitMarker: ""; onRead: data => runner.collect(data, false) }

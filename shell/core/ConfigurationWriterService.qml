@@ -83,7 +83,8 @@ Scope {
             const warningKeys = appearance ? ["cli.sway_colors_failed"]
                 : ["sway.config_invalid", "sway.validate_unavailable", "sway.validate_timeout",
                     "sway.config_invalid_unrestored", "sway.validate_unavailable_unrestored",
-                    "sway.validate_timeout_unrestored", "sway.validate_start_failed"];
+                    "sway.validate_timeout_unrestored", "sway.validate_start_failed", "sway.interrupted",
+                    "sway.interrupted_unrestored"];
             const lines = diagnostics.text.split("\n");
             const warningKey = warningKeys.find(key => lines.includes(I18n.t(key)));
             if (!success)

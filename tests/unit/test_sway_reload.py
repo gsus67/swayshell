@@ -5,6 +5,9 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shutil
+import signal
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -14,11 +17,13 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell import sway_reload  # noqa: E402
+from swayshell.sway_config import ConfigBusy, config_lock  # noqa: E402
 
 KEYS = (
     "sway.config_invalid", "sway.validate_unavailable", "sway.validate_timeout", "sway.reload_failed",
     "sway.validate_start_failed", "sway.config_invalid_unrestored", "sway.validate_unavailable_unrestored",
-    "sway.validate_timeout_unrestored", "install.reload_rejected", "install.reload_unchecked", "install.sway_partial",
+    "sway.validate_timeout_unrestored", "sway.interrupted", "sway.interrupted_unrestored",
+    "install.reload_rejected", "install.reload_unchecked", "install.sway_partial",
 )
 # Fails on every file but the empty control one: Sway starts, and that file is wrong.
 REJECTS = '[ "$3" = /dev/null ]'
@@ -36,11 +41,30 @@ class SwayReloadTests(unittest.TestCase):
         self.log = self.base / "calls"
         self.config = self.base / "config with spaces; $(false)"
         self.config.touch()
-        environment = patch.dict(os.environ, {"PATH": str(self.bin), "CALLS": str(self.log)})
+        environment = patch.dict(os.environ, {
+            "PATH": str(self.bin), "CALLS": str(self.log), "XDG_STATE_HOME": str(self.base / "state"),
+            "SWAYSOCK": str(self.base / "sway-ipc.1000.4242.sock"),
+        })
         environment.start()
         self.addCleanup(environment.stop)
+        proc = patch.object(sway_reload, "PROC", self.base / "proc")
+        proc.start()
+        self.addCleanup(proc.stop)
+        self.command_line(b"sway")
         self.swaymsg(loaded=self.config)
         self.fake("sway", "exit 0")
+
+    def command_line(self, *arguments):
+        """How the fake session's Sway was started."""
+        path = self.base / "proc/4242/cmdline"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"".join(argument + b"\0" for argument in arguments))
+
+    def helper(self):
+        bytecode = patch.object(sys, "dont_write_bytecode", sys.dont_write_bytecode)
+        bytecode.start()
+        self.addCleanup(bytecode.stop)
+        return runpy.run_path(str(ROOT / "shell/core/sway_reload.py"), run_name="helper")
 
     def fake(self, name, body):
         path = self.bin / name
@@ -118,7 +142,7 @@ class SwayReloadTests(unittest.TestCase):
         self.assertEqual(sway_reload.reload_config(), "sway.reload_failed")
 
     def test_the_helper_prints_the_key_and_fails_only_when_nothing_was_reloaded(self):
-        helper = runpy.run_path(str(ROOT / "shell/core/sway_reload.py"), run_name="helper")
+        helper = self.helper()
         for body, expected in ((REJECTS, (1, "sway.config_invalid\n")), ("exit 0", (0, "")),
                                ("exit 1", (0, "sway.validate_start_failed\n"))):
             with self.subTest(body=body):
@@ -155,7 +179,9 @@ class SwayReloadTests(unittest.TestCase):
         self.assert_not_reloaded()
 
     def test_callers_wait_longer_than_the_helper_can_take(self):
-        longest = sway_reload.QUERY_TIMEOUT + sway_reload.VALIDATE_TIMEOUT + sway_reload.RELOAD_TIMEOUT
+        # The lock, the check of the copies, the check after writing and the reload.
+        longest = (sway_reload.LOCK_TIMEOUT + 3 * sway_reload.QUERY_TIMEOUT
+                   + 2 * sway_reload.VALIDATE_TIMEOUT + sway_reload.RELOAD_TIMEOUT)
         interface = (ROOT / "shell/core/KeybindingsService.qml").read_text(encoding="utf-8")
         milliseconds = re.search(r"id: reloader\b.*?timeoutMs: (\d+)", interface, re.DOTALL)
         self.assertGreaterEqual(int(milliseconds[1]), (longest + 5) * 1000)
@@ -200,6 +226,80 @@ class SwayReloadTests(unittest.TestCase):
         self.assertEqual(sway_reload.check_reload(), "")
         self.assertEqual(self.calls()[1:], [f"sway --validate -c {self.config}"])
 
+    def test_a_searched_file_given_with_c_is_still_the_one_read(self):
+        loaded = self.touch("xdg/sway/config")
+        self.session(loaded)
+        newer = self.touch("home/.sway/config")
+        self.command_line(b"sway", b"-c", os.fsencode(loaded))
+        self.fake("sway", f"[ \"$3\" != '{newer}' ]")
+        self.assertEqual(sway_reload.reload_config(), "")
+        self.assertEqual(self.calls()[1:], [f"sway --validate -c {loaded}", "swaymsg reload"])
+
+    def test_the_c_option_is_recognised_in_every_form(self):
+        for argument in (b"-c", b"-c/path", b"-dc", b"--config", b"--config=/path", b"--conf"):
+            with self.subTest(argument=argument):
+                self.assertTrue(sway_reload.names_config(argument))
+        for argument in (b"sway", b"-d", b"-C", b"--", b"--debug", b"-Dnoscanout", b"/path/c"):
+            with self.subTest(argument=argument):
+                self.assertFalse(sway_reload.names_config(argument))
+
+    def test_without_a_readable_command_line_both_files_have_to_pass(self):
+        loaded = self.touch("xdg/sway/config")
+        self.session(loaded)
+        newer = self.touch("home/.sway/config")
+        (self.base / "proc/4242/cmdline").unlink()
+        for broken in (loaded, newer):
+            with self.subTest(broken=broken):
+                self.fake("sway", f"[ \"$3\" != '{broken}' ]")
+                self.assertEqual(sway_reload.check_reload(), "sway.config_invalid")
+
+    def test_a_stop_signal_waits_for_the_block_to_end(self):
+        delivered = []
+        self.addCleanup(signal.signal, signal.SIGTERM,
+                        signal.signal(signal.SIGTERM, lambda number, _frame: delivered.append(number)))
+        handler = signal.getsignal(signal.SIGTERM)
+        with sway_reload.deferred_stop() as received:
+            os.kill(os.getpid(), signal.SIGTERM)
+            self.assertEqual(received, [signal.SIGTERM])
+            self.assertEqual(delivered, [])
+        self.assertEqual(delivered, [signal.SIGTERM])  # nobody answered it: it still arrives
+        self.assertEqual(signal.getsignal(signal.SIGTERM), handler)
+        with sway_reload.deferred_stop() as received:
+            os.kill(os.getpid(), signal.SIGTERM)
+            received.clear()
+        self.assertEqual(delivered, [signal.SIGTERM])
+        self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_IGN))
+        with sway_reload.deferred_stop():
+            self.assertEqual(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
+
+    def test_the_installer_helper_reloads_while_holding_the_lock(self):
+        helper = self.helper()
+        held = []
+
+        def reload_session():
+            try:
+                with config_lock(0):
+                    held.append(False)
+            except ConfigBusy:
+                held.append(True)
+            return True
+
+        with patch.object(sway_reload, "reload_session", reload_session):
+            self.assertEqual(helper["main"]([]), 0)
+        self.assertEqual(held, [True])
+
+    def test_the_installer_helper_leaves_no_bytecode_in_the_tree_it_runs_from(self):
+        tree = self.base / "tree"
+        shutil.copytree(ROOT / "lib", tree / "lib", ignore=shutil.ignore_patterns("__pycache__"))
+        (tree / "shell/core").mkdir(parents=True)
+        shutil.copy(ROOT / "shell/core/sway_reload.py", tree / "shell/core/sway_reload.py")
+        # -I, as the installer does, also ignores PYTHONDONTWRITEBYTECODE.
+        subprocess.run(  # noqa: S603 - this interpreter and a copy of the helper under test
+            [sys.executable, "-I", str(tree / "shell/core/sway_reload.py")],
+            env={**os.environ, "SWAYSOCK": ""}, capture_output=True, timeout=30, check=True,
+        )
+        self.assertEqual(list(tree.rglob("__pycache__")), [])
+
     def test_a_replaced_file_is_not_validated_in_its_old_form(self):
         candidate = self.touch("candidate")
         self.assertEqual(sway_reload.check_reload(candidate, replaced=self.config), "")
@@ -241,7 +341,7 @@ class SwayReloadTests(unittest.TestCase):
         for language in ("es", "en"):
             messages = json.loads((ROOT / f"i18n/{language}.json").read_text(encoding="utf-8"))
             with self.subTest(language=language):
-                self.assertFalse(set(KEYS) - messages.keys())
+                self.assertFalse({*KEYS, "sway.busy"} - messages.keys())
 
 
 if __name__ == "__main__":

@@ -13,7 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
 
-from swayshell.sway_config import BEGIN, END, preserved_wallpaper_lines
+from swayshell.sway_config import BEGIN, END, ConfigBusy, config_lock, preserved_wallpaper_lines
 from swayshell import wallpapers as bg
 from shell.modules.startmenu import wallpapers as wallpaper_cli
 
@@ -494,12 +494,76 @@ class WallpaperTests(unittest.TestCase):
         live.reset_mock()
         for reason in ("sway.config_invalid", "sway.validate_unavailable", "sway.validate_timeout"):
             with self.subTest(reason=reason):
-                self.check_reload.return_value = reason
-                with self.assertRaisesRegex(bg.WallpaperError, reason):
-                    self.change("restore")
-                self.assertEqual(self.sway_config.read_bytes(), sway)
-                self.assertEqual(self.lock_config.read_bytes(), lock)
-                live.assert_not_called()
+                # Rejected from the copy (nothing written) and only once in place (put back).
+                for check in (lambda *_, **__: reason, lambda _, **copy: "" if copy else reason):
+                    self.check_reload.side_effect = check
+                    with self.assertRaisesRegex(bg.WallpaperError, reason):
+                        self.change("restore")
+                    self.assertEqual(self.sway_config.read_bytes(), sway)
+                    self.assertEqual(self.lock_config.read_bytes(), lock)
+                    live.assert_not_called()
+
+    @patch("swayshell.wallpapers.apply_live", return_value=True)
+    def test_a_rejected_configuration_is_never_put_in_place(self, _):
+        self.change("apply", "both", "solid", "#AABBCC")
+        before = self.sway_config.stat().st_ino
+        checked = []
+
+        def reject(written, **_):
+            checked.append(written)
+            return "sway.config_invalid"
+
+        self.check_reload.side_effect = reject
+        with self.assertRaisesRegex(bg.WallpaperError, "^sway.config_invalid$"):
+            self.change("restore")
+        self.assertEqual(self.sway_config.stat().st_ino, before)
+        self.assertEqual([path.name.startswith(".swayshell-check-") for path in checked], [True])
+        self.assertFalse(checked[0].exists())
+
+    @patch("swayshell.wallpapers.apply_live", return_value=True)
+    def test_a_stop_while_checking_puts_the_previous_files_back(self, live):
+        self.change("apply", "both", "solid", "#AABBCC")
+        sway, lock = self.sway_config.read_bytes(), self.lock_config.read_bytes()
+        live.reset_mock()
+
+        def stop(_, **copy):
+            if not copy:
+                os.kill(os.getpid(), signal.SIGTERM)
+            return ""
+
+        self.check_reload.side_effect = stop
+        handler = signal.getsignal(signal.SIGTERM)
+        with self.assertRaisesRegex(bg.WallpaperError, "^sway.interrupted$"):
+            self.change("restore")
+        self.assertEqual(self.sway_config.read_bytes(), sway)
+        self.assertEqual(self.lock_config.read_bytes(), lock)
+        self.assertEqual(signal.getsignal(signal.SIGTERM), handler)
+        live.assert_not_called()
+        self.seed_listener(10)
+        previous = self.sway_config.read_bytes()
+        with self.assertRaisesRegex(bg.WallpaperError, "^sway.interrupted$"):
+            self.refresh("5")
+        self.assertEqual(self.sway_config.read_bytes(), previous)
+
+    def test_refresh_listener_reloads_while_holding_the_lock(self):
+        self.seed_listener(10)
+        held = []
+
+        def probe(_):
+            try:
+                with config_lock(0):
+                    held.append(False)
+            except ConfigBusy:
+                held.append(True)
+            return True
+
+        with patch("swayshell.wallpapers.executable", side_effect=lambda name: f"/usr/bin/{name}"), \
+                patch("swayshell.wallpapers.stop_managed_listener"), \
+                patch("swayshell.wallpapers.apply_live", side_effect=probe), \
+                patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.home / ".config"),
+                                        "XDG_STATE_HOME": str(self.base / "state")}):
+            self.assertTrue(bg.refresh_listener("5", home=self.home))
+        self.assertEqual(held, [True, True])
 
     def test_refresh_listener_restores_the_file_when_sway_rejects_the_configuration(self):
         self.seed_listener(10)
@@ -544,7 +608,9 @@ class WallpaperTests(unittest.TestCase):
         self.change("apply", "both", "solid", "#AABBCC")
         sway = self.sway_config.read_bytes()
 
-        def reject(_):
+        def reject(_, **copy):
+            if copy:
+                return ""  # the copy checked before anything is written
             self.lock_config.write_bytes(b"# edited meanwhile\n")
             return "sway.config_invalid"
 

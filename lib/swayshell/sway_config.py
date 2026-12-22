@@ -10,6 +10,7 @@ import re
 import shlex
 import stat
 from tempfile import NamedTemporaryFile
+import time
 
 from swayshell.config import xdg_dir
 from swayshell.i18n import t
@@ -169,13 +170,29 @@ def preserved_wallpaper_lines(content):
             for line in interior[first:last]]
 
 
+class ConfigBusy(OSError):
+    """Another change to the Sway configuration held the lock for too long."""
+
+
 @contextmanager
-def config_lock():
+def config_lock(timeout=None):
+    """Serialise writers and reloads; with `timeout`, give up with `ConfigBusy` after those seconds."""
     directory = xdg_dir("XDG_STATE_HOME", ".local/state")
     directory.mkdir(parents=True, mode=0o700, exist_ok=True)
     descriptor = os.open(directory / "sway-config.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     with os.fdopen(descriptor, "rb") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        if timeout is None:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        else:
+            deadline = time.monotonic() + timeout
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise ConfigBusy from None
+                    time.sleep(0.05)
         yield
 
 

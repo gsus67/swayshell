@@ -10,7 +10,8 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "lib"))
 
 from swayshell.config import xdg_dir
-from swayshell.sway_config import config_lock
+from swayshell.sway_config import ConfigBusy, config_lock
+from swayshell.sway_reload import LOCK_TIMEOUT
 from swayshell.wallpapers import (
     WallpaperError, catalog, change, current_wallpapers, has_active_lock_state, lock_dependencies,
     lock_session, lock_session_fallback, session_command, write_lock_state,
@@ -47,7 +48,7 @@ def execute(action, arguments):
             "current": current_wallpapers(sway_config, lock_config, home=home),
         }
 
-    with config_lock():
+    with config_lock(LOCK_TIMEOUT):
         if action in ("apply", "restore") and len(arguments) == 3:
             message = change(action, *arguments, home=home, assets=assets, library=library,
                              sway_config=sway_config, lock_config=lock_config)
@@ -70,7 +71,7 @@ def main(args):
             )
             result = subprocess.run(  # noqa: S603 - resolved binary and fixed entry point, no shell
                 command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                timeout=35, check=False, text=True,
+                timeout=60, check=False, text=True,  # lock, two checks and a reload
             )
             if result.returncode != 0:
                 raise WallpaperError("wallpaper.session_failed")
@@ -78,6 +79,8 @@ def main(args):
         return execute(action, arguments)
     except WallpaperError as error:
         return {"message": str(error)}
+    except ConfigBusy:
+        return {"message": "sway.busy"}
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
         return {"message": "wallpaper.operation_failed"}
 

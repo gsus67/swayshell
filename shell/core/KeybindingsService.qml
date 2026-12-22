@@ -172,8 +172,9 @@ Item {
         message("about.keys.saving");
         // Escribir, validar, restaurar y recargar lo hace el helper en un proceso aparte, que sigue
         // aunque se cierre el panel. Con el MD5 del texto leído detecta que el archivo haya cambiado.
+        // El texto nuevo va por stdin: como argumento se vería en /proc y tendría un tamaño máximo.
         if (!reloader.run(["-B", Quickshell.shellPath("core/save_keybindings.py"),
-                           keysPath, Qt.md5(fileText), pendingText]))
+                           keysPath, Qt.md5(fileText), Qt.md5(pendingText)], pendingText))
             message("about.keys.write_failed");
     }
 
@@ -223,8 +224,8 @@ Item {
         id: reloader
 
         executable: "/usr/bin/python3"
-        // Por encima de la suma de plazos del helper: consultar, validar y recargar.
-        timeoutMs: 30000
+        // Por encima de la suma de plazos del helper: candado, consultar, validar dos veces y recargar.
+        timeoutMs: 60000
         onFinished: (code, data) => {
             const result = data.trim();
             if (code === 0) {
