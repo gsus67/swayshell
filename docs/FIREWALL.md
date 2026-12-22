@@ -79,7 +79,8 @@ marca «No reconocida»:
 - un servicio o un puerto que la validación de escritura no acepta;
 - una clave de `getZoneSettings2` que el panel no conoce, como `clave: valor`
   (con guiones en lugar de guiones bajos; si viene vacía no se lista);
-- un valor de `getZoneSettings2` con espacios, o vacío, dentro de una lista;
+- un valor de `getZoneSettings2` con espacios, o vacío, dentro de una lista, y
+  un `target` vacío;
 - una línea de `firewall-cmd --list-all-zones` que no se entiende;
 - una línea de `ufw status verbose` que no se entiende, incluidos un estado o
   una política predeterminada desconocidos.
@@ -89,7 +90,8 @@ un nombre de zona válido, solo o seguido de `(default)` o `(active)`, y va
 seguida de la primera clave de la zona (`target`; en `--get-active-zones`,
 `interfaces` o `sources`). Cualquier otra se muestra como no reconocida. Las
 líneas que no pertenecen a ninguna zona, como las de una cabecera no válida, se
-muestran sin zona.
+muestran sin zona. Al compararlas con la configuración permanente, una cabecera
+no válida es la misma con `(default)` o `(active)` que sin ellos.
 
 Con un estado de UFW desconocido se conserva el de sus archivos de
 configuración. Las líneas `Logging` y `New profiles` de UFW son conocidas y no

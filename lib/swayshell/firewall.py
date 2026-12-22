@@ -58,6 +58,7 @@ FIREWALLD_PORT_RE = re.compile(r"([1-9][0-9]{0,4})(?:-([1-9][0-9]{0,4}))?/(tcp|u
 UFW_TARGET_RE = re.compile(r"([1-9][0-9]{0,4})(?::([1-9][0-9]{0,4}))?(?:/(tcp|udp))?", re.ASCII)
 SERVICE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}", re.ASCII)
 ZONE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", re.ASCII)
+HEADER_ANNOTATION_RE = re.compile(r"(\S*[^\s:])\s+\((?:default|active)(?:, (?:default|active))*\)")
 CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 # Kernel names have at most 15 bytes. "+" (a firewalld wildcard), "/", ":" and spaces are refused.
 INTERFACE_NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.@-]{0,14}", re.ASCII)
@@ -802,10 +803,18 @@ def _digest(text):
 
 def _unrecognized_entry(line, entry_id):
     shown, cut = _read_text(line)
+    # A header that names no zone is the same header with or without its annotation.
+    header = HEADER_ANNOTATION_RE.fullmatch(line)
+    compared = header[1] if header else line
     # "key: a b" and one line per item are the same configuration.
-    key, separator, rest = line.partition(": ")
+    key, separator, rest = compared.partition(": ")
     listed = separator and not any(char.isspace() for char in key)
-    match = [_digest(key + "\0" + token) for token in rest.split()] if listed else []
+    # Under a refused header a line reads "zone: key: a b": each key is compared on its own.
+    name, nested, values = rest.partition(": ")
+    if nested and not any(char.isspace() for char in name):
+        key, rest = key + ": " + name, values
+    # A rich rule is one value: its words never stand for those of another rule.
+    match = [_digest(key + "\0" + token) for token in rest.split()] if listed and not rest.startswith("rule ") else []
     return {
         "id": entry_id,
         "kind": "rule",
@@ -817,7 +826,7 @@ def _unrecognized_entry(line, entry_id):
         "families": "",
         "removable": False,
         "unrecognized": True,
-        "match": match or [_digest(line)],
+        "match": match or [_digest(compared)],
         **_cut_mark(cut),
     }
 
@@ -1235,9 +1244,11 @@ def _dbus_zone_lines(zone, settings):
     # firewalld always sends the target and the booleans, and leaves empty lists out.
     if not {"target", "masquerade", "forward", "icmp_block_inversion"} <= settings.keys():
         raise FirewalldDBusError("failed")
-    lines = [zone, "  target: " + text(settings["target"])]
+    target = text(settings["target"])
+    lines = [zone, "  target: " + target]
     # A list is joined with spaces, so an item that is not one word is shown on its own.
-    unknown = []
+    # An empty target or rich rule would leave no entry, so it is shown on its own too.
+    unknown = [] if target.strip() else ["target:"]
 
     def words(name, items):
         kept = []
@@ -1270,7 +1281,11 @@ def _dbus_zone_lines(zone, settings):
         lines.append("    " + ":".join(key + "=" + text(item) for key, item in
                                       zip(("port", "proto", "toport", "toaddr"), forward)))
     lines.append("  rich rules:")
-    lines.extend("    " + text(rule) for rule in sequence(settings.get("rules_str", [])))
+    for rule in map(text, sequence(settings.get("rules_str", []))):
+        if rule.strip():
+            lines.append("    " + rule)
+        else:
+            unknown.append("rich rules:")
     for name in FIREWALLD_PRIORITY_KINDS:
         priority = settings.get(name.replace("-", "_"), 0)
         if type(priority) is not int:  # A boolean is not a priority.

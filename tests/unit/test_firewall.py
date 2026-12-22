@@ -991,6 +991,47 @@ class FirewallParsingTests(unittest.TestCase):
         self.assertEqual(len(set(ids)), len(ids))
         self.assertEqual({len(r["target"]) for r in compared}, {2048})
 
+    def compared_listings(self, runtime, permanent):
+        """Unrecognized entries of both configurations after comparing two privileged listings."""
+        stray = []
+        rules = fw._firewalld_zone_rules(
+            "public", fw._firewalld_zone_sections(runtime, stray)["public"], "/nonexistent")
+        rules += [fw._unrecognized_entry(line, "unrecognized:" + str(index))
+                  for index, line in enumerate(stray)]
+        payload = {"active": True, "rulesLoaded": True, "ruleZones": ["public"], "rules": rules}
+        fw._read_permanent(payload, {"firewall_cmd": "/usr/bin/firewall-cmd"},
+                           lambda argv, **_: fw.CommandResult(0, permanent), "/nonexistent")
+        return [[r for r in payload[key] if r.get("unrecognized")] for key in ("rules", "permanentRules")]
+
+    def test_a_refused_zone_header_is_the_same_with_or_without_its_annotation(self):
+        listing = "public\n  target: default\n\na/b{}\n  target: default\n  services: ftp\n"
+        for annotation in (" (active)", " (default)", " (default, active)"):
+            for runtime, permanent in ((annotation, ""), ("", annotation), (annotation, annotation)):
+                with self.subTest(runtime=runtime, permanent=permanent):
+                    current, saved = self.compared_listings(listing.format(runtime), listing.format(permanent))
+                    self.assertEqual(current[0]["target"], "a/b" + runtime)
+                    self.assertEqual([r["permanent"] for r in current], [True] * 3)
+                    self.assertEqual([r["runtime"] for r in saved], [True] * 3)
+
+    def test_a_refused_zone_compares_each_of_its_keys_on_its_own(self):
+        public = "public\n  target: default\n\n"
+        current, saved = self.compared_listings(
+            public + "a/b\n  target: default\n  services: http ftp\n",
+            public + "a/b\n  target: default\n  services: http\n  protocols: ftp\n")
+        self.assertEqual([(r["target"], r["permanent"]) for r in current],
+                         [("a/b", True), ("a/b: target: default", True), ("a/b: services: http ftp", False)])
+        self.assertEqual([(r["target"], r["runtime"]) for r in saved],
+                         [("a/b", True), ("a/b: target: default", True), ("a/b: services: http", True),
+                          ("a/b: protocols: ftp", False)])
+
+    def test_a_refused_zone_never_builds_a_rich_rule_from_the_words_of_others(self):
+        listing = "public\n  target: default\n\na/b\n  target: default\n  rich rules: \n\t{}\n"
+        current, saved = self.compared_listings(
+            listing.format('rule port port="80" drop'),
+            listing.format('rule port port="80" accept\n\trule port port="22" drop'))
+        self.assertEqual([r["permanent"] for r in current if "rule port" in r["target"]], [False])
+        self.assertEqual([r["runtime"] for r in saved if "rule port" in r["target"]], [False, False])
+
     def test_a_unicode_line_separator_never_starts_a_new_listing_line(self):
         sections = fw._firewalld_zone_sections(
             'public\n  target: default\n  rich rules: \n\trule log prefix="a\u2028  services: evil" accept\n')

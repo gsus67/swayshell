@@ -786,6 +786,16 @@ class StatusTests(unittest.TestCase):
                          ["ports: 80 81/tcp", "protocols: a b", "services: http https", "sources:"])
         self.assertFalse(any(r["removable"] for r in unknown))
 
+    def test_an_empty_rich_rule_or_target_is_shown_as_unrecognized(self):
+        for empty in ("", "   "):
+            with self.subTest(empty=empty):
+                self.client.get_zone_settings.return_value = zone_settings(target=empty, rules_str=[empty])
+                public = [r for r in self.status(privileged=True)["rules"] if r["zone"] == "public"]
+                self.assertFalse({"target", "rich"} & {r["kind"] for r in public})
+                unknown = [r for r in public if r.get("unrecognized")]
+                self.assertEqual(sorted(r["target"] for r in unknown), ["rich rules:", "target:"])
+                self.assertFalse(any(r["removable"] for r in unknown))
+
     def test_malformed_dbus_settings_and_zone_names_fall_back(self):
         self.runner.side_effect = lambda argv, **_: fw.CommandResult(252, "not running")
         for settings in (None, zone_settings(services="ssh"), zone_settings(ports=[["80"]]),
@@ -1078,7 +1088,7 @@ class PermanentActionTests(unittest.TestCase):
                 # firewall-cmd prints the target right after the zone name.
                 text += zone + "\n  target: " + settings["target"]
                 text += "\n  services: " + " ".join(settings["services"])
-                text += "\n  ports: "+ " ".join("/".join(port) for port in settings["ports"]) + "\n"
+                text += "\n  ports: " + " ".join("/".join(port) for port in settings["ports"]) + "\n"
             return fw.CommandResult(0, text)
         self.assertEqual(argv[:3], ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--permanent"])
         self.assertEqual(len(argv), 5)
