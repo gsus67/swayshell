@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import Qt.labs.folderlistmodel
+import Quickshell
 import Quickshell.Io
 import "MonitorModel.js" as Model
 
@@ -9,10 +10,8 @@ Item {
     required property var settings
     property string drmDirectory: "/sys/class/drm"
     property int generation: 0
-    property double lastLaunch: 0
-    // Failure backoff only; the minimum between launches is measured from lastLaunch.
-    property double nextAttempt: 0
-    property int backoff: 0 // The wait that produced nextAttempt.
+    property bool launched: false // The first query has no previous launch to wait for.
+    property int backoff: 0 // Failure wait, counted by sinceFailure.
     property int retryDelay: 30000
     property var nvidiaCards: []
     // Declared in the module settings: nothing is executed to find out what is installed.
@@ -40,13 +39,11 @@ Item {
 
     function refresh(): void {
         generation++;
-        // A clock change must not stretch either wait: each one counts at most from now.
-        if (Date.now() < lastLaunch) lastLaunch = Date.now();
-        nextAttempt = Math.min(nextAttempt, Date.now() + backoff);
-        if (!nvidiaEnabled || startFailed || pending || process.running || Date.now() < nextAttempt) return;
+        if (!nvidiaEnabled || startFailed || pending || process.running || sinceFailure.elapsedMs() < backoff) return;
         // NVIDIA queries can wake a suspended dGPU, even when sysfs is available.
-        if (Date.now() - lastLaunch < Math.max(5, Model.interval(settings.interval)) * 1000) return;
-        lastLaunch = Date.now();
+        if (launched && sinceLaunch.elapsedMs() < Math.max(5, Model.interval(settings.interval)) * 1000) return;
+        launched = true;
+        sinceLaunch.restartMs();
         pending = true;
         starting = true;
         failed = false;
@@ -60,7 +57,7 @@ Item {
             nvidiaCards = [];
             return;
         }
-        nextAttempt = 0;
+        backoff = 0;
         retryDelay = 30000;
         startFailed = false;
         refresh();
@@ -78,11 +75,11 @@ Item {
         nvidiaCards = nvidiaEnabled && !failed && code === 0 ? Model.nvidia(output) : [];
         if (nvidiaEnabled && !nvidiaCards.length) {
             backoff = retryDelay;
-            nextAttempt = Date.now() + backoff;
+            sinceFailure.restartMs();
             retryDelay = Math.min(300000, retryDelay * 2);
         } else {
             retryDelay = 30000;
-            nextAttempt = 0;
+            backoff = 0;
         }
         pending = false;
         output = "";
@@ -105,6 +102,9 @@ Item {
     Component.onDestruction: {
         if (process.running && Number(process.processId) > 0) process.signal(9);
     }
+    // Monotonic: setting the system clock neither skips nor stretches a wait.
+    ElapsedTimer { id: sinceLaunch }
+    ElapsedTimer { id: sinceFailure }
     Timer {
         interval: Model.interval(service.settings.interval) * 1000
         running: true

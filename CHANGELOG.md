@@ -13,10 +13,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   ya no ejecuta `test -x` ni `nvidia-smi` para averiguar qué hay instalado, algo que podía
   despertar la GPU dedicada. **Si usas las lecturas de NVIDIA, actívalas** con
   `bin/swayshellctl apply --setting gpu nvidia true`; el ajuste `nvidia` viene desactivado.
-  Las lecturas de `gpu_busy_percent` de `/sys/class/drm` no cambian. Volver a declarar
-  `nvidia` respeta el mínimo de 5 segundos entre consultas y, si `nvidia-smi` no puede
-  arrancar, no se reintenta en bucle: queda un solo aviso en el registro. Si el reloj del
-  sistema retrocede, las consultas ya no se detienen hasta alcanzar la hora anterior.
+  Las lecturas de `gpu_busy_percent` de `/sys/class/drm` no cambian. Si `nvidia-smi` no
+  puede arrancar, no se reintenta en bucle: queda un solo aviso en el registro. Para
+  reintentar, o para reiniciar la espera tras un fallo, hay que desactivar y volver a
+  activar `nvidia`: `bin/swayshellctl apply --setting gpu nvidia false` y después
+  `bin/swayshellctl apply --setting gpu nvidia true`; se respeta el mínimo de 5 segundos
+  entre consultas. Las esperas se miden con un reloj monótono: cambiar la hora del sistema
+  ya no detiene las consultas ni adelanta ninguna.
 - **Cortafuegos: zona de cada interfaz de red (refs #150).** La pestaña Zonas permite ver a
   qué zona de firewalld pertenece cada interfaz y asignarle otra, solo en ejecución o
   también de forma permanente, con vista previa exacta y confirmación. La lectura y la

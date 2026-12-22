@@ -93,12 +93,19 @@ function gpuRunner() {
         ['refresh', 'configure', 'collect', 'complete', 'abort', 'launchFailed']);
     const methods = matches.map(match => 'function ' + match[1] + '(' + match[2].replace(/:\s*\w+/g, '') + ') {' + match[3] + '}').join('\n');
     const state = {Model: model, generation: 0, nvidiaEnabled: false, pending: false, failed: false, output: '', remaining: 0,
-        settings: {interval: 1}, lastLaunch: 0, nextAttempt: 0, backoff: 0, retryDelay: 30000, now: 1000000,
+        settings: {interval: 1}, launched: false, backoff: 0, retryDelay: 30000, now: 1000000, wall: Date.UTC(2026, 0, 1),
         starting: false, startFailed: false,
         nvidiaCards: [], signals: [], process: {running: false, processId: 123},
         deadline: {running: false, restart() {this.running = true;}, stop() {this.running = false;}}};
-    state.Date = {now: () => state.now};
-    state.advance = ms => { state.now += ms; };
+    // `now` is monotonic time, read through ElapsedTimer; `wall` is the system clock, which can jump.
+    const elapsedTimer = () => {
+        let start = state.now;
+        return {elapsedMs: () => state.now - start, restartMs() { start = state.now; }};
+    };
+    state.sinceLaunch = elapsedTimer();
+    state.sinceFailure = elapsedTimer();
+    state.Date = {now: () => state.wall};
+    state.advance = ms => { state.now += ms; state.wall += ms; };
     state.process.signal = signal => state.signals.push(signal);
     vm.createContext(state);
     vm.runInContext(methods, state);
@@ -162,7 +169,7 @@ test('declaring NVIDIA again resets the failure backoff but keeps the launch min
     assert.equal(state.process.running, true);
 });
 
-test('an executable that cannot start is not retried until NVIDIA is declared again', () => {
+test('an executable that cannot start is not retried until NVIDIA is turned off and on', () => {
     const state = gpuRunner();
     state.declare(true);
     state.process.running = false; state.launchFailed();
@@ -209,47 +216,20 @@ test('shared NVIDIA runner serializes, samples at >=5 seconds and retries failur
     assert.equal(state.process.running, true);
 });
 
-test('a clock set back does not stop NVIDIA queries until the old time returns', () => {
+test('jumps of the system clock neither skip nor stretch the NVIDIA waits', () => {
     // [exit code, wait]: minimum between launches, failure backoff.
     for (const [code, wait] of [[0, 5000], [1, 30000]]) {
-        const state = gpuRunner();
-        state.now = Date.UTC(2026, 0, 1); // a real clock stays positive after being set back
-        state.declare(true); state.reply(code, '10, 1, 2, 50');
-        state.advance(1000); // real time since the launch
-        state.advance(-3600000); state.refresh();
-        // The wait counts again from the new time: it is neither skipped nor an hour long.
-        assert.equal(state.process.running, false);
-        state.advance(wait - 1); state.refresh();
-        assert.equal(state.process.running, false);
-        state.advance(1); state.refresh();
-        assert.equal(state.process.running, true);
-        state.reply(0, '20, 1, 2, 50');
-        assert.equal(state.nvidiaCards[0].percent, 20);
+        for (const jump of [3600000, -3600000]) {
+            const state = gpuRunner();
+            state.declare(true); state.reply(code, '10, 1, 2, 50');
+            state.wall += jump; state.refresh();
+            assert.equal(state.process.running, false);
+            state.advance(wait - 1); state.refresh();
+            assert.equal(state.process.running, false);
+            state.advance(1); state.refresh();
+            assert.equal(state.process.running, true);
+        }
     }
-});
-
-test('a clock that jumps forward during a failed query and returns does not stretch the backoff', () => {
-    const state = gpuRunner();
-    state.now = Date.UTC(2026, 0, 1);
-    state.declare(true);
-    state.advance(3601000); state.reply(1, ''); // fails while the clock is an hour ahead
-    state.advance(-3599000); state.refresh(); // back again, still later than the launch
-    assert.equal(state.process.running, false);
-    state.advance(29999); state.refresh();
-    assert.equal(state.process.running, false);
-    state.advance(1); state.refresh();
-    assert.equal(state.process.running, true);
-});
-
-test('a success after a clock set back leaves no failure backoff behind', () => {
-    const state = gpuRunner();
-    state.now = Date.UTC(2026, 0, 1);
-    state.declare(true); state.reply(1, '');
-    state.advance(30000); state.refresh();
-    state.advance(-3600000); state.refresh(); // tick while the retry is in flight
-    state.reply(0, '10, 1, 2, 50');
-    state.advance(5000); state.refresh();
-    assert.equal(state.process.running, true);
 });
 
 test('NVIDIA timeout, stderr budget, and start timeout defer retries without overlapping processes', () => {
@@ -297,7 +277,7 @@ test('NVIDIA respects longer configured intervals and retries malformed success 
         state.advance(1); state.refresh();
         assert.equal(state.process.running, true);
         state.reply(0, 'malformed');
-        assert.equal(state.nextAttempt, state.now + 30000);
+        assert.equal(state.backoff, 30000);
         state.advance(30000); state.refresh();
         assert.equal(state.process.running, true);
     }

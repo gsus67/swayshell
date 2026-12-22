@@ -374,8 +374,8 @@ ShellRoot {
         onTriggered: {
             ticks++;
             // Stand in for the launch minimum and the failure backoff having elapsed.
-            gpu.lastLaunch = 0;
-            gpu.nextAttempt = 0;
+            gpu.launched = false;
+            gpu.backoff = 0;
             if (ticks === 6) root.settings = {interval: 1, nvidia: false};
             else if (ticks === 7) root.settings = {interval: 1, nvidia: true};
             else if (ticks === 12) { console.log("RESULT " + JSON.stringify(gpu.cards)); Qt.quit(); }

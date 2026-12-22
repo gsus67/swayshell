@@ -668,20 +668,30 @@ ejecuta `bin/swayshellctl apply`.
   stderr, cierra stdin y cancela a los 1,5 segundos. No solapa consultas.
   No comprueba antes que el ejecutable exista. Si `nvidia-smi` no puede
   arrancar (no está o no es ejecutable), Quickshell escribe un solo WARN
-  (`Process failed to start`) y no hay más intentos hasta volver a declarar
-  `nvidia` o reiniciar el shell. Un código de salida distinto de cero, un tiempo
-  de espera agotado o una salida inválida retrasa el siguiente intento 30, 60,
-  120, 240 y como máximo 300 segundos; un éxito, o volver a declarar `nvidia`,
-  reinicia ese backoff. No registra un WARN por muestra.
+  (`Process failed to start`) y no hay más intentos hasta desactivar y volver a
+  activar `nvidia` o reiniciar el shell. Un código de salida distinto de cero, un
+  tiempo de espera agotado o una salida inválida retrasa el siguiente intento 30,
+  60, 120, 240 y como máximo 300 segundos; un éxito, o desactivar y volver a
+  activar `nvidia`, reinicia ese backoff. No registra un WARN por muestra.
+  Desactivar y volver a activar `nvidia` son estos dos comandos (repetir solo el
+  segundo con el ajuste ya activo no reintenta nada):
+
+  ```sh
+  bin/swayshellctl apply --setting gpu nvidia false
+  bin/swayshellctl apply --setting gpu nvidia true
+  ```
+
   Sin `nvidia: true` nunca se ejecuta `nvidia-smi`, tampoco al arrancar, y un
   equipo cuya única GPU sea NVIDIA oculta el módulo si el controlador no expone
   `gpu_busy_percent`.
   Consultar NVIDIA puede despertar una dGPU, y muestrearla puede impedir que se
   suspenda. Se aplica un mínimo global de
   5 segundos entre lanzamientos, incluso con sysfs disponible y ajustes de
-  1–4 segundos; sysfs conserva el intervalo configurado. Volver a declarar
-  `nvidia` no salta ese mínimo. Esta es la política mínima de consumo,
+  1–4 segundos; sysfs conserva el intervalo configurado. Desactivar y volver a
+  activar `nvidia` no salta ese mínimo. Esta es la política mínima de consumo,
   independiente de la visibilidad del widget o panel.
+  El mínimo y el backoff se miden con un reloj monótono: cambiar la hora del
+  sistema no los acorta ni los alarga, y el tiempo en suspensión no cuenta.
   El servicio solo existe mientras el módulo GPU está habilitado; al
   deshabilitarlo y habilitarlo de nuevo se crea otro, que empieza de cero.
   Si NVIDIA no está declarada o no da lecturas válidas, busca `gpu_busy_percent` bajo
