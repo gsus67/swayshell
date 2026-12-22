@@ -58,7 +58,9 @@ Row {
         KeyNavigation.backtab: other
         Keys.onReturnPressed: event => row.activate(event)
         Keys.onEnterPressed: event => row.activate(event)
-        Keys.onSpacePressed: event => { event.accepted = false; }
+        // Taken here: left unaccepted it would click in IconButton and again in a panel that
+        // forwards its keys to this button.
+        Keys.onSpacePressed: event => row.activate(event)
         Keys.onPressed: event => { event.accepted = event.isAutoRepeat; }
     }
 }

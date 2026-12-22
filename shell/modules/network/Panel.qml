@@ -59,6 +59,20 @@ Item {
         qrPending = false;
     }
 
+    // Tab reaches rows and fields below the fold: the body follows the keyboard focus.
+    readonly property Item focusedItem: Window.activeFocusItem
+    onFocusedItemChanged: reveal(focusedItem)
+
+    function reveal(item: var): void {
+        for (let ancestor = item?.parent; ancestor; ancestor = ancestor.parent) {
+            if (ancestor === contents) {
+                const top = item.mapToItem(contents, 0, 0).y;
+                body.contentY = Math.max(0, Math.min(top, Math.max(body.contentY, top + item.height - body.height)));
+                return;
+            }
+        }
+    }
+
     // The QR opens by itself when the hotspot becomes shareable and closes with it.
     function requestQr() {
         qrOpen = true;
@@ -427,7 +441,7 @@ Item {
             Text {
                 width: parent.width
                 text: Theme.plainText(panel.network.error, 256)
-                visible: text !== ""
+                visible: text !== "" && !wifiTab.showsJoinError
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 color: Theme.warning
@@ -497,7 +511,12 @@ Item {
                     }
                 }
             }
-            WifiTab { visible: panel.tab === 0 && !panel.showingQr; width: contents.width; network: panel.network }
+            WifiTab {
+                id: wifiTab
+                visible: panel.tab === 0 && !panel.showingQr
+                width: contents.width
+                network: panel.network
+            }
             HotspotTab { visible: panel.tab === 1; width: contents.width; network: panel.network }
             WiredTab {
                 visible: panel.tab === 2 && !panel.showingQr

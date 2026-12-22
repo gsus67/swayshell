@@ -58,7 +58,7 @@ Item {
             panel.moveFocus(event);
         }
     }
-    // The bar button handles Return and Space only.
+    // For a module stop that does not handle the keypad Enter itself.
     Keys.onEnterPressed: {
         const stop = panel.moduleStops().find(item => item.activeFocus);
         if (stop && typeof stop.clicked === "function")

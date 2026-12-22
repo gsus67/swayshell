@@ -897,8 +897,8 @@ icono se oculta si faltan todos los controles. La luz nocturna requiere una
 salida con control gamma Wayland. El panel funciona aunque los módulos
 individuales estén desactivados. Debajo de los interruptores lista las redes Wi-Fi
 y los dispositivos Bluetooth emparejados (tres filas con desplazamiento; Intro o un
-clic conecta un perfil guardado o (des)conecta el dispositivo, y la fila enfocada se
-resalta). Cada lista aparece mientras el módulo suelto (`network` o `bluetooth`)
+clic conecta un perfil guardado, abre el formulario de una red nueva compatible o
+(des)conecta el dispositivo, y la fila enfocada se resalta). Cada lista aparece mientras el módulo suelto (`network` o `bluetooth`)
 está apagado, con cualquier tema incluido el clásico, y no se muestra con ese
 módulo visible en la barra para no duplicarlo. Con Eleven y CrystalShell, la barra
 oculta los botones sueltos de red, audio y batería que este ya muestra. Con
@@ -1240,8 +1240,30 @@ que están en uso. Las dos opciones públicas muestran solo su etiqueta.
   candado cuando dispone de los datos de la red. Selecciona una fila para
   configurar el perfil y usa «Conectar» para activarlo. Si hay un dispositivo
   Wi-Fi sin perfil activo ni guardado, el formulario IPv4 se muestra
-  deshabilitado e indica que primero hay que conectarse. Las redes nuevas y las
-  contraseñas de clientes Wi-Fi se configuran fuera de la barra.
+  deshabilitado e indica que primero hay que conectarse. La lista muestra como
+  mucho 64 redes guardadas, sin dejar nunca fuera las conectadas; las que están
+  al alcance entran antes que las demás. El DNS global actúa sobre un máximo de
+  64 perfiles de Wi-Fi y 64 de Cableado, con los conectados incluidos.
+- **Redes disponibles** lista las redes al alcance que aún no tienen perfil. Se
+  puede conectar a las abiertas y a las WPA/WPA2/WPA3 Personal con Intro o
+  Espacio, sin ratón; Esc cierra el formulario. Las de empresa (802.1X), WEP,
+  OWE, las ocultas y las que tienen un nombre que empieza por `-` no se pueden
+  añadir desde la barra. La contraseña se pasa a `nmcli` por stdin
+  (`passwd-file /dev/stdin`), nunca como argumento, y la guarda NetworkManager
+  en el perfil. El perfil se crea solo en memoria (`save no`) con un nombre
+  temporal `swayshell-join-…`; únicamente tras la primera conexión correcta toma
+  el nombre de la red, activa la autoconexión y se guarda en disco. Si algo falla
+  (por ejemplo, contraseña errónea o plazo superado), el perfil se borra y el
+  aviso indica el motivo; uno temporal que haya quedado sin usar (cierre forzado
+  durante el alta) se borra en una lectura posterior, pasados tres minutos. Para
+  no duplicar redes guardadas, la barra compara el SSID de cada perfil, no su
+  nombre, y los compara todos aunque la lista muestre menos. Si NetworkManager o
+  `nmcli` dejan de estar disponibles, o `nmcli` supera el límite de salida, el
+  aviso lo dice así y no culpa a la contraseña, la señal ni los permisos. Si el
+  perfil temporal no se puede borrar, o tras conectar no se puede
+  guardar, el formulario mantiene el aviso hasta que se cierra; un perfil temporal
+  que no está conectado no cuenta como red guardada. Los ajustes rápidos ofrecen lo
+  mismo en su lista de redes.
 - **Hotspot** muestra su estado, un interruptor y «Editar ajustes». Si la radio
   ya se usa para conectarse a una red Wi-Fi, avisa de que iniciar el hotspot
   desconectará esa red. Crea el perfil en memoria `swayshell-hotspot`, con IPv4

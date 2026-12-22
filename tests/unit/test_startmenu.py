@@ -1641,7 +1641,9 @@ ShellRoot {
                 actions.forceLayout();
                 const join = root.findButton(actions.contentItem, "Unir a Centro · Reloj");
                 root.require(join?.visible, "the chip menu must offer the existing center group");
-                host.click(join);
+                // With the keypad Enter; the next action of this menu is taken with the pointer.
+                join.forceActiveFocus(Qt.TabFocusReason);
+                host.press(Qt.Key_Enter);
                 phase = 72;
             } else if (phase === 72 && root.findButton(panel, "restoreBarLayout", "objectName")?.interactive) {
                 const chip = root.findButton(panel, "barChip-workspaces", "objectName");
