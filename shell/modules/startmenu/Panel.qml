@@ -1303,19 +1303,16 @@ FocusScope {
         if (level === "first-steps") {
             if (entry.id === "step-dismiss")
                 return services?.settingsWriter && !services.settingsWriter.running ? "" : "settings.working";
-            if (entry.id === "step-files") {
-                if (maintenance.launching) return "settings.working";
-                // Until the probe answers, the list of applications tells whether Thunar is there.
-                const thunar = maintenance.loading
-                    ? !apps.entries.length || catalogLauncher({launchIds: ["thunar.desktop"]})
-                    : maintenanceData.thunar;
-                return thunar ? "" : "startmenu.thunar_missing";
-            }
+            if (entry.id !== "step-files" && entry.id !== "step-windows")
+                return "";
+            if (maintenance.launching) return "settings.working";
             // Before the probe nothing is known against the step: choosing it asks first.
-            if (entry.id !== "step-windows" || probePending)
+            // The application list cannot tell, as it omits hidden launchers.
+            if (probePending)
                 return "";
             if (maintenance.loading) return "startmenu.maintenance_loading";
-            if (maintenance.launching) return "settings.working";
+            if (entry.id === "step-files")
+                return maintenanceData.thunar ? "" : "startmenu.thunar_missing";
             return maintenanceData.windows_vm_reason || Requirements.actionReason("windows-vm",
                 {loading: false, launching: false, foot: maintenanceData.foot,
                     terminal: maintenanceData.terminal}) || "";
@@ -1480,6 +1477,8 @@ FocusScope {
             setPage(target);
             stepOrigin = {page: target, id: entry.id};
         };
+        // Choosing any step replaces the one that was waiting for the probe.
+        pendingStep = "";
         if (entry.id === "step-theme") {
             show("themes");
         } else if (entry.id === "step-apps") {
@@ -1495,13 +1494,13 @@ FocusScope {
             }
         } else if (entry.id === "step-dismiss") {
             services.settingsWriter.saveSetting("first-steps", "dismissed");
-        } else if (entry.id === "step-files") {
-            maintenance.openComputer();
         } else if (entry.launcher) {
             apps.launch(entry.launcher, panel);
         } else if (probePending) {
             pendingStep = entry.id;
             probeSystem();
+        } else if (entry.id === "step-files") {
+            maintenance.openComputer();
         } else {
             maintenance.run("windows-vm", "");
         }

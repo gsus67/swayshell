@@ -248,6 +248,18 @@ class LoginQueryTests(unittest.TestCase):
         self.assertEqual([line.split()[0] for line in queries[:2]], ["probe", "launch"], queries)
         self.assertIn("windows-vm", queries[1])
 
+    def test_the_files_step_asks_first_and_then_opens(self):
+        # No Thunar launcher in the catalog, as when the user hid it: the probe decides.
+        queries = self.run_guide("files")
+        self.assertEqual([line.split()[0] for line in queries], ["probe", "launch"], queries)
+        self.assertIn("/usr/bin/thunar computer:///", queries[1])
+
+    def test_a_missing_thunar_is_reported_only_after_asking(self):
+        self.assertEqual(self.run_guide("no-thunar"), ["probe"])
+
+    def test_choosing_another_step_drops_the_one_that_was_waiting(self):
+        self.assertEqual(self.run_guide("replaced"), ["probe"])
+
     def test_the_menu_reaches_quickshell_only_through_the_core(self):
         for path in (ROOT / "shell/modules/startmenu").glob("*.qml"):
             with self.subTest(path=path.name):
@@ -271,7 +283,8 @@ import sys
 with open(os.environ["GUIDE_LOG"], "a", encoding="utf-8") as log:
     log.write(sys.argv[1] + "\n")
 found = os.environ["GUIDE_SCENARIO"] != "gone"
-print(json.dumps({"foot": True, "terminal": True, "windows_vm": found, "removals": {"windows_vm": found}}))
+print(json.dumps({"foot": True, "terminal": True, "windows_vm": found, "removals": {"windows_vm": found},
+                  "thunar": os.environ["GUIDE_SCENARIO"] != "no-thunar"}))
 '''
 
 
@@ -338,7 +351,8 @@ ShellRoot {
                     // As shell.qml does: the panel is created and its page named right after.
                     loader.setSource(Quickshell.env("GUIDE_PANEL"), {settings: ({}),
                         screen: ({name: "OUT-1", width: 800, height: 700}),
-                        services: ({power: power, taskbar: ({applications: apps})})});
+                        services: ({power: power, taskbar: ({applications: apps}),
+                            openModule: () => true})});
                     if (root.scenario === "closed")
                         loader.active = false;
                     else if (root.scenario !== "start")
@@ -356,11 +370,15 @@ ShellRoot {
                     } else {
                         root.check(root.hibernateChecks === 0, "The guide asks nothing");
                         root.check(!!root.row("step-windows"), "An unfinished install keeps its row");
-                        root.check(panel.unavailableReason(root.row("step-files")) === "startmenu.thunar_missing",
-                            "Without Thunar the files step is dimmed");
-                        apps.entries = [root.app("thunar.desktop")];
-                        root.check(panel.interactive(root.row("step-files")), "With Thunar it opens");
-                        if (root.scenario === "search") {
+                        // The catalog omits a hidden launcher: it cannot tell that Thunar is missing.
+                        root.check(panel.unavailableReason(root.row("step-files")) === "",
+                            "No launcher listed is not a reason to dim the files step");
+                        if (["files", "no-thunar", "replaced"].includes(root.scenario)) {
+                            panel.activate(root.row("step-files"));
+                            root.check(panel.pendingStep === "step-files", "The files step waits for the probe");
+                            if (root.scenario === "replaced")
+                                panel.activate(root.row("step-wifi"));
+                        } else if (root.scenario === "search") {
                             panel.searchField.text = "firefox";
                         } else if (root.scenario !== "guide") {
                             root.check(panel.interactive(root.row("step-windows")), "The row can be chosen");
@@ -376,12 +394,15 @@ ShellRoot {
                     settled = 0;
                 // Waits for the probe, or for the launch that closes the menu, not just for a delay.
                 } else if (phase === 2 && (root.scenario === "guide"
-                        || (root.scenario === "windows" ? loader.item.closing
+                        || (["windows", "files"].includes(root.scenario) ? loader.item.closing
                             : loader.item.maintenanceData.foot === true)) && ++settled === 20) {
                     root.check(root.hibernateChecks === (root.scenario === "guide" ? 0 : 1), "One hibernation check");
                     root.check(loader.item.pendingStep === "", "Nothing is left waiting");
-                    if (["typed", "erased", "gone"].includes(root.scenario))
+                    if (["typed", "erased", "gone", "no-thunar", "replaced"].includes(root.scenario))
                         root.check(!loader.item.closing, "The dropped step does not open anything");
+                    if (root.scenario === "no-thunar")
+                        root.check(loader.item.unavailableReason(root.row("step-files")) === "startmenu.thunar_missing",
+                            "Once asked, a missing Thunar dims the files step");
                     console.log("LOGIN_OK"); Qt.quit();
                 }
             } catch (error) {

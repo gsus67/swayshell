@@ -151,9 +151,11 @@ sigue las reglas de siempre: terminal flotante y confirmación.
 Abrir la guía solo lee lo que Inicio necesita para mostrarse: la configuración de
 swayshell, las aplicaciones instaladas (con las fijadas y recientes) y si quedó
 a medias una instalación de la máquina de Windows. Las comprobaciones de
-hibernación y mantenimiento se hacen al pasar a otra sección, al buscar o al
-elegir la fila de Windows de esa instalación. Si empiezas a buscar antes de que
-terminen, la máquina no se abre: vuelve a elegir su fila.
+hibernación y mantenimiento se hacen al pasar a otra sección, al buscar, al
+elegir **Ver tus archivos** o al elegir la fila de Windows de esa instalación.
+Esas dos filas preguntan primero y abren con la respuesta; si falta lo que
+necesitan, quedan atenuadas con el motivo. Si empiezas a buscar o eliges otro
+paso antes de que llegue la respuesta, no se abren: vuelve a elegir la fila.
 
 En cada inicio de sesión, `swayshellctl first-steps` espera al shell y abre
 Inicio en esta página. **No mostrar al iniciar sesión** lo desactiva; la elección
@@ -435,7 +437,8 @@ barra: se eliminan de la lista de módulos y de las configuraciones existentes.
 Energía ofrece Bloquear, Suspender, Hibernar, Cerrar sesión, Reiniciar y
 Apagar. El menú consulta `CanHibernate` de logind cada vez que se abre, salvo en
 [Primeros pasos](#primeros-pasos): allí espera a que pases a otra sección,
-busques o elijas la fila de Windows de una instalación que quedó a medias.
+busques o elijas **Ver tus archivos** o la fila de Windows de una instalación que
+quedó a medias.
 Hibernar permanece visible. Si logind no lo permite, selecciona la fila
 atenuada para ver qué revisar. Cada control queda deshabilitado si falta su herramienta.
 **Bloquear** usa `swaylock -f` como backend primario y predeterminado, en una
