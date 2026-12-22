@@ -155,10 +155,12 @@ Item {
         if (writer.running)
             return;
         // Si lo leído coincide con lo confirmado, no queda nada que reponer. Antes se aparta lo
-        // de los monitores que ya no están: la lectura puede no haberse repasado aún.
+        // de los monitores que ya no están: la lectura puede no haberse repasado aún. Salvo que la
+        // orden sea una reposición con un guardado esperando: recoloca aunque todo coincida, así
+        // que hasta que salga bien no se olvida, por si falla o se cierra el panel entretanto.
         if (pending === null && !stale) {
             defer();
-            if (!unreverted())
+            if (!unreverted() && !(args[0] === "apply" && (saving || unsaved)))
                 confirmed = null;
         }
         writeError = "";

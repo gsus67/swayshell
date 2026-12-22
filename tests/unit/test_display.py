@@ -1057,26 +1057,40 @@ class PanelRestoreTests(unittest.TestCase):
         return [["rotate", "HDMI-A-1", "90"], applied({"name": "eDP-1", "x": 0, "y": 0, "transform": "normal"}),
                 self.SCALE, self.TURN_HDMI_BACK]
 
+    # La pantalla vuelve girada, o ya como se confirmó y sin más que hacer que recolocarla.
+    RETURNS = {"turned": None, "already as confirmed": {"transform": "normal"}}
+
     def test_closing_while_restoring_before_a_save_restores_and_saves_in_one_process(self):
         # Separadas, `save` podía adelantarse a la reposición o guardar aunque fallase.
-        self.check_writes(["ok", "ok", "ok", "hang"], self.RETURNED, self.returned_writes(),
-                          [["apply-save", self.TURN_HDMI_BACK[1]]], react=self.unplug_and_plug_again(3))
+        for name, returns in self.RETURNS.items():
+            with self.subTest(returns=name):
+                self.check_writes(["ok", "ok", "ok", "hang"], self.RETURNED, self.returned_writes(),
+                                  [["apply-save", self.TURN_HDMI_BACK[1]]],
+                                  react=self.unplug_and_plug_again(3, returns=returns))
 
     def test_a_save_blocked_by_a_failed_restore_is_done_once_it_can_be(self):
-        # nombre: (pasos tras el fallo, escrituras tras él, al cerrar, se desconecta otra vez)
+        # nombre: (resultados tras el fallo, pasos, escrituras, al cerrar, se desconecta otra vez, estado)
+        restore = [["apply-save", self.TURN_HDMI_BACK[1]]]
         cases = {
-            "retried": (["retry", "writes:6", "idle", "state"], [self.TURN_HDMI_BACK, self.SAVE], [], False),
-            "unplugged": (["ready", "gone:1", "writes:5", "idle", "state"], [self.SAVE], [], True),
-            "closed": ([], [], [["apply-save", self.TURN_HDMI_BACK[1]]], False),
+            "retried": ([], ["retry", "writes:6", "idle", "state"], [self.TURN_HDMI_BACK, self.SAVE], [], False,
+                        " []"),
+            "retry failed": (["fail"], ["retry", "writes:5", "idle", "state", "offered"], [self.TURN_HDMI_BACK],
+                             restore, False, "display.error_timeout []"),
+            "unplugged": ([], ["ready", "gone:1", "writes:5", "idle", "state"], [self.SAVE], [], True, " []"),
+            "closed": ([], [], [], restore, False, None),
         }
-        for name, (steps, writes, restored, again) in cases.items():
-            with self.subTest(case=name):
-                output = self.check_writes(
-                    ["ok", "ok", "ok", "fail"], self.RETURNED + ["idle", "state"] + steps,
-                    self.returned_writes() + writes, restored, react=self.unplug_and_plug_again(3, again))
-                states = [line.split("DISPLAY_STATE ", 1)[1] for line in output.splitlines()
-                          if "DISPLAY_STATE " in line]
-                self.assertEqual(states, ["display.error_unreverted []"] + ([" []"] if steps else []))
+        for returned, returns in self.RETURNS.items():
+            for name, (plan, steps, writes, restored, again, state) in cases.items():
+                with self.subTest(case=name, returns=returned):
+                    output = self.check_writes(
+                        ["ok", "ok", "ok", "fail", *plan], self.RETURNED + ["idle", "state"] + steps,
+                        self.returned_writes() + writes, restored,
+                        react=self.unplug_and_plug_again(3, again, returns=returns))
+                    states = [line.split("DISPLAY_STATE ", 1)[1] for line in output.splitlines()
+                              if "DISPLAY_STATE " in line]
+                    self.assertEqual(states, ["display.error_unreverted []"] + ([state] if state else []))
+                    if name == "retry failed":
+                        self.assertIn("DISPLAY_OFFERED true false", output)
 
     # HDMI-A-1 pasa a b2, se desconecta hasta que expira y vuelve durante la cuenta atrás de otro
     # cambio. Los pasos llegan hasta conservar ese otro cambio.
@@ -1590,6 +1604,18 @@ class ValidationTests(unittest.TestCase):
                       "inf", "1,5", "", "1 ", "01", "x", "\u0661", None):
             with self.subTest(value=value), self.assertRaises(CLI.DisplayError):
                 CLI.validate_scale(value)
+
+    def test_the_documented_scale_steps_are_those_each_order_accepts(self):
+        # Los pasos de 1/120 de `exact_scale` solo valen en la disposición de `apply`.
+        step = round(136 / 120, 6)
+        with self.assertRaises(CLI.DisplayError):
+            CLI.validate_scale(str(step))
+        CLI.validate_entry({"name": "eDP-1", "scale": step})
+        document = (ROOT / "docs/MODULOS.md").read_text(encoding="utf-8")
+        [row] = [line for line in document.splitlines() if line.startswith("| `scale NOMBRE N`")]
+        self.assertNotIn("1/120", row)
+        [paragraph] = [text for text in document.split("\n\n") if text.startswith("`apply` recibe")]
+        self.assertIn("1/120", paragraph)
 
 
 class CommandTests(unittest.TestCase):

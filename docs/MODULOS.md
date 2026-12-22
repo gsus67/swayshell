@@ -884,7 +884,7 @@ para deshacer y guardar si se cierra entretanto):
 | Orden | Efecto |
 |---|---|
 | `mode NOMBRE WxH@Hz` | Modo, entre los que anuncia la pantalla. |
-| `scale NOMBRE N` | Escala de 0,5 a 4 con dos decimales como máximo o múltiplo de 1/120, que es a lo que la ajusta Sway. |
+| `scale NOMBRE N` | Escala de 0,5 a 4 con dos decimales como máximo. |
 | `position NOMBRE X Y` | Posición absoluta en el escritorio, con números enteros. |
 | `transform NOMBRE VALOR` | `normal`, `90`, `180`, `270`, `flipped`, `flipped-90`, `flipped-180` o `flipped-270`. |
 | `enable NOMBRE` / `disable NOMBRE` | Enciende o apaga la pantalla. |
@@ -917,10 +917,12 @@ pisaba, se coloca aparte.
 
 `apply` recibe una lista JSON de objetos con `name` y al menos otro campo entre
 `active`, `mode`, `scale` (número), `transform`, `x` e `y` (estos dos, juntos);
-con `"active": false` no admite más campos. Las pantallas que no figuran no
-reciben ninguna orden y deben conservar el encendido, la imagen y el modo. Su
-posición puede cambiar: Sway recoloca las que no tienen una fija al encender,
-apagar o escalar otra. Por ejemplo:
+con `"active": false` no admite más campos. `scale` va de 0,5 a 4, con dos
+decimales como máximo o como múltiplo de 1/120, que es a lo que la ajusta Sway y
+lo que da `exact_scale`. Las pantallas que no figuran no reciben ninguna orden y
+deben conservar el encendido, la imagen y el modo. Su posición puede cambiar:
+Sway recoloca las que no tienen una fija al encender, apagar o escalar otra. Por
+ejemplo:
 `[{"name":"eDP-1","active":false},{"name":"DP-1","active":true,"scale":1.25,"x":0,"y":0}]`.
 
 En `apply` y `apply-save`, una entrada sin `x` e `y` (y sin `"active": false`) es
