@@ -26,16 +26,23 @@ Item {
     property string pairedOutput: ""
     property string connectedOutput: ""
     property bool devicesPending: false
+    // The reading that follows a pairing does not wait out an earlier failed one.
+    property bool devicesUrgent: false
     property double nextAttempt: 0
     property int retryDelay: 30000
     property string messageKey: ""
     readonly property string message: Core.I18n.t(messageKey)
     // Searching and pairing run in bluetooth_helper.py (BlueZ over D-Bus, with our own pairing agent), only
     // on the user's action: a search ends by itself after its time limit, and both end when nobody looks.
+    // Only the connection that follows a pairing (up to 15 s) is left to finish by itself.
     readonly property bool canPair: true
     property string helper: Quickshell.shellPath("core/bluetooth_helper.py")
     readonly property bool searching: scanner.running
-    readonly property bool pairing: pairer.running
+    readonly property bool pairing: pairer.running && !connecting
+    // Paired already, and the helper is still trying to connect it.
+    property bool connecting: false
+    readonly property string status: pairWanted ? Core.I18n.t("bluetooth.pairing")
+        : connecting ? Core.I18n.t("bluetooth.connecting", {name: targetName}) : ""
     property bool scanWanted: false
     property bool pairWanted: false
     property var found: []
@@ -49,11 +56,11 @@ Item {
         if (viewers === 0 && !watching) release();
     }
     function search(): void {
-        if (!known || !powered || scanner.running || pairer.running) return;
+        if (!known || !powered || scanner.running || (pairer.running && !connecting)) return;
         found = [];
         messageKey = "";
         scanWanted = true;
-        scanner.command = ["/usr/bin/python3", "-B", helper, "scan"];
+        scanner.command = ["/usr/bin/python3", "-B", helper, "scan", snapshot.adapter];
         scanner.running = true;
     }
     function stopSearch(): void {
@@ -68,9 +75,9 @@ Item {
         target = address;
         targetName = device.name;
         prompt = null;
-        messageKey = "bluetooth.pairing";
+        messageKey = "";
         pairWanted = true;
-        pairer.command = ["/usr/bin/python3", "-B", helper, "pair", address];
+        pairer.command = ["/usr/bin/python3", "-B", helper, "pair", address, snapshot.adapter];
         pairer.running = true;
     }
     function cancelPairing(): void {
@@ -132,9 +139,10 @@ Item {
         else if (event.event === "paired") {
             pairWanted = false;
             prompt = null;
+            connecting = true;
             found = found.filter(row => row.address !== target);
             messageKey = "bluetooth.paired_ok";
-            refreshDevices();
+            rereadAfterPairing();
         } else if (event.event === "error") {
             pairWanted = false;
             prompt = null;
@@ -148,18 +156,25 @@ Item {
         messageKey = "bluetooth.error_failed";
     }
     function pairEnded(): void {
-        if (!pairWanted) return;
-        pairWanted = false;
-        prompt = null;
-        messageKey = "bluetooth.error_failed";
+        connecting = false;
+        if (pairWanted) {
+            pairWanted = false;
+            prompt = null;
+            messageKey = "bluetooth.error_failed";
+        }
+        // However it ended (cancelled or failed too), BlueZ may have the device paired by now.
+        rereadAfterPairing();
     }
     function failure(): void {
+        // A chain that breaks off has not published the device lists: they are still pending.
+        if (["devices", "paired", "connected"].includes(stage)) devicesPending = true;
         stage = "";
         nextAttempt = Date.now() + retryDelay;
         retryDelay = Math.min(300000, retryDelay * 2);
         // A search or a pairing talks to BlueZ by itself and reports its own errors: one failed
-        // `bluetoothctl` read must not hide the adapter and silently cancel it.
-        if (scanWanted || pairWanted) return;
+        // `bluetoothctl` read must not hide the adapter and silently cancel it. Nor while the reading that
+        // follows a pairing is still to come.
+        if (scanWanted || pairWanted || connecting || devicesUrgent) return;
         failed = true;
         if (snapshot !== null) snapshot = null;
         release();
@@ -167,18 +182,24 @@ Item {
     function start(kind, args): bool {
         stage = kind;
         if (runner.run(args)) return true;
-        stage = "";
-        if (kind === "action") messageKey = "common.start_failed";
-        else failure();
+        if (kind === "action") {
+            stage = "";
+            messageKey = "common.start_failed";
+        } else failure();
         return false;
     }
     function refresh(): void {
-        if (runner.missing || busy || Date.now() < nextAttempt) return;
+        if (runner.missing || busy || (!devicesUrgent && Date.now() < nextAttempt)) return;
+        devicesUrgent = false;
         start("show", ["show"]);
     }
     function refreshDevices(): void {
         devicesPending = true;
         refresh();
+    }
+    function rereadAfterPairing(): void {
+        devicesUrgent = true;
+        refreshDevices();
     }
     function setPower(): void {
         if (!known || busy) return;
@@ -200,6 +221,9 @@ Item {
         const interrupted = switchedOff && (scanWanted || pairWanted);
         if (JSON.stringify(snapshot) !== JSON.stringify(next)) snapshot = next;
         retryDelay = 30000; nextAttempt = 0;
+        // A device paired behind a cancelled or dead helper leaves the found ones.
+        const isPaired = row => next.devices.some(device => device.address === row.address);
+        if (found.some(isPaired)) found = found.filter(row => !isPaired(row));
         if (switchedOff) release();
         if (interrupted) messageKey = "bluetooth.error_powered_off";
     }
@@ -223,12 +247,10 @@ Item {
             if (service.stage === "action") {
                 service.messageKey = code === 0 ? "" : "common.operation_failed";
                 service.stage = "";
-                if (code === 0) service.refreshDevices();
-                return;
-            }
-            if (code !== 0) { service.failure(); return; }
-            if (service.stage === "show") {
-                if (!Model.bluetooth(data, "", "", "")) { service.failure(); return; }
+                if (code === 0) service.devicesPending = true;
+            } else if (code !== 0 || (service.stage === "show" && !Model.bluetooth(data, "", "", ""))) {
+                service.failure();
+            } else if (service.stage === "show") {
                 service.showOutput = data;
                 if (service.devicesPending) {
                     service.devicesPending = false;

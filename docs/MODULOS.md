@@ -743,16 +743,22 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   «Buscar equipos» y «Emparejar» usan `shell/core/bluetooth_helper.py`, que habla
   con BlueZ por D-Bus (`python3-gobject-base`) y solo se ejecuta cuando el usuario
   lo pide. La búsqueda termina a los 30 segundos, al pulsar «Detener la búsqueda»
-  o al cerrar el panel; el emparejamiento tiene un límite de 60 segundos (más
-  hasta 20 para volver a encontrar el equipo) y se cancela al cerrar. El ayudante
+  o al cerrar el panel. El emparejamiento tiene un límite de 60 segundos (más
+  hasta 20 para volver a encontrar el equipo) y se cancela al cerrar. Una vez
+  emparejado, el intento de conexión dura hasta 15 segundos más y termina solo,
+  aunque se cierre el panel. Con varios adaptadores, la búsqueda y el
+  emparejamiento usan el mismo controlador que lee `bluetoothctl show`. El ayudante
   registra un agente de emparejamiento propio que solo responde por el equipo
   elegido y no confirma ninguna pregunta por su cuenta: el código se confirma o se
   rechaza en el panel, o se escribe el PIN o el código que muestre el equipo. Un
   equipo sin pantalla ni teclado (auriculares, altavoces, muchos ratones) puede
   emparejarse sin ninguna pregunta al pulsar «Emparejar» (modo «Just Works»), sin
   protección frente a un intermediario. Rechaza las autorizaciones de
-  servicio. Tras emparejar marca el equipo como de confianza e intenta
-  conectarlo. Todo se maneja con el teclado. En ajustes rápidos, «Gestionar
+  servicio. En cuanto BlueZ empareja, el panel lo da por emparejado; después
+  marca el equipo como de confianza e intenta conectarlo, y un fallo en esos dos
+  pasos no anula el emparejamiento. Cuando el ayudante de emparejamiento termina,
+  por cualquier causa, se releen los equipos sin esperar el reintento de una
+  lectura fallida. Todo se maneja con el teclado. En ajustes rápidos, «Gestionar
   dispositivos Bluetooth» abre los mismos controles cuando el módulo `bluetooth`
   está apagado y el adaptador encendido.
   No ejecuta nada al arrancar: el widget se muestra mientras el módulo esté

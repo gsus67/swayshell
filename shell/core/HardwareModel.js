@@ -82,11 +82,13 @@ function devices(text) {
     return result;
 }
 function bluetooth(show, known, paired, connected) {
-    if (!/^Controller (?:[0-9A-F]{2}:){5}[0-9A-F]{2}(?:\s|$)/m.test(show)) return null;
+    const controller = /^Controller ((?:[0-9A-F]{2}:){5}[0-9A-F]{2})(?:\s|$)/m.exec(show);
+    if (!controller) return null;
     const power = /^\s*Powered: (yes|no)\s*$/m.exec(show);
     if (!power) return null;
     const all = devices(known), active = devices(connected);
-    return {powered: power[1] === "yes", devices: devices(paired).map(row => ({
+    // `adapter` is the controller these lists belong to: searching and pairing use that one.
+    return {adapter: controller[1], powered: power[1] === "yes", devices: devices(paired).map(row => ({
         address: row.address, name: (all.find(entry => entry.address === row.address) || row).name,
         connected: active.some(entry => entry.address === row.address)
     }))};

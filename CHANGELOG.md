@@ -51,7 +51,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   (`shell/core/bluetooth_helper.py`, BlueZ por D-Bus) pide confirmar o escribir el código y
   no confirma ninguna pregunta por su cuenta; un equipo sin pantalla ni teclado puede
   emparejarse sin preguntar nada («Just Works»). Las direcciones se validan y los nombres se
-  tratan como texto plano. No se ejecuta nada al arrancar.
+  tratan como texto plano. Con varios adaptadores se usa el mismo que lee `bluetoothctl`.
+  No se ejecuta nada al arrancar.
 - **SELinux: adaptador de avisos de denegaciones (PR 6a, refs #207).** Módulo puro
   `lib/swayshell/selinux_alerts.py` que interpreta la salida de `sealert` y clasifica sus
   sugerencias en seguras, avanzadas o descartadas con un tokenizador cerrado (sin shell),

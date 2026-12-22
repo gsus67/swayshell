@@ -1,7 +1,9 @@
 """Bluetooth search and pairing over the BlueZ D-Bus API, run only when the user asks.
 
-`scan` searches for SCAN_SECONDS; `pair <ADDRESS>` pairs one device. Every event is one JSON line on
-standard output. Standard input answers the pairing prompts: `yes <id>`, `no <id>` or `code <id> <value>`;
+`scan <ADAPTER>` searches for SCAN_SECONDS; `pair <ADDRESS> <ADAPTER>` pairs one device. ADAPTER is the
+address of the controller `bluetoothctl show` reads, so the panel lists what is done here even with
+several adapters. `paired` is sent as soon as BlueZ has paired; trusting and connecting come after it
+and cannot turn it into a failure. Every event is one JSON line on standard output. Standard input answers the pairing prompts: `yes <id>`, `no <id>` or `code <id> <value>`;
 the agent never confirms a prompt without one of them. BlueZ may still pair a device that has neither
 screen nor keyboard ("Just Works") without asking anything. BlueZ ties the search, the agent and a
 pairing to this bus connection, so ending the process stops all of them.
@@ -52,11 +54,13 @@ ERROR_CODES = ("auth_failed", "failed", "no_adapter", "not_found", "powered_off"
 
 
 def parse_arguments(arguments):
-    """(mode, address) of a valid command line, or None."""
-    if arguments == ["scan"]:
-        return "scan", None
-    if len(arguments) == 2 and arguments[0] == "pair" and ADDRESS.fullmatch(arguments[1]):
-        return "pair", arguments[1]
+    """(mode, address, adapter) of a valid command line, or None."""
+    if not all(ADDRESS.fullmatch(argument) for argument in arguments[1:]):
+        return None
+    if len(arguments) == 2 and arguments[0] == "scan":
+        return "scan", None, arguments[1]
+    if len(arguments) == 3 and arguments[0] == "pair":
+        return "pair", arguments[1], arguments[2]
     return None
 
 
@@ -70,17 +74,26 @@ def clean(value):
     return HIDDEN.sub("", value).strip()[:80] if isinstance(value, str) else ""
 
 
-def reachable_devices(objects):
-    """(path, properties) of the devices of a powered adapter; BlueZ keeps those of the other ones too."""
-    powered = {path for path, interfaces in objects.items() if interfaces.get(ADAPTER, {}).get("Powered")}
+def find_adapter(objects, address):
+    """(path, properties) of the adapter with that address, or None."""
+    for path, interfaces in sorted(objects.items()):
+        if ADAPTER in interfaces and interfaces[ADAPTER].get("Address") == address:
+            return path, interfaces[ADAPTER]
+    return None
+
+
+def reachable_devices(objects, adapter):
+    """(path, properties) of the devices of that adapter while powered; BlueZ keeps the other ones too."""
+    if not objects.get(adapter, {}).get(ADAPTER, {}).get("Powered"):
+        return []
     return [(path, interfaces[DEVICE]) for path, interfaces in sorted(objects.items())
-            if interfaces.get(DEVICE, {}).get("Adapter") in powered]
+            if interfaces.get(DEVICE, {}).get("Adapter") == adapter]
 
 
-def found_devices(objects):
-    """The unpaired devices a powered adapter knows, named ones first, at most MAX_DEVICES."""
+def found_devices(objects, adapter):
+    """The unpaired devices the adapter knows, named ones first, at most MAX_DEVICES."""
     rows = {}
-    for _path, properties in reachable_devices(objects):
+    for _path, properties in reachable_devices(objects, adapter):
         if properties.get("Paired"):
             continue
         address = properties.get("Address")
@@ -94,6 +107,7 @@ class Session:
 
     def __init__(self, emit):
         self.emit = emit
+        self.adapter_path = None
         self.target_path = None
         self.pending = None
         self.prompts = 0
@@ -101,7 +115,7 @@ class Session:
         self.listed = None
 
     def update(self, objects):
-        devices = found_devices(objects)
+        devices = found_devices(objects, self.adapter_path)
         if devices != self.listed:
             self.listed = devices
             self.emit({"event": "devices", "devices": devices})
@@ -181,13 +195,13 @@ def emit(event):
     print(json.dumps(event), flush=True)
 
 
-def run(mode, address):
+def run(mode, address, adapter):
     """The D-Bus side: everything decided above is only wired to the system bus here."""
     from gi.repository import Gio, GLib
 
     loop = GLib.MainLoop()
     session = Session(emit)
-    state = {"code": 0, "adapter": None, "searching": False, "pairing": False, "ticks": 0}
+    state = {"code": 0, "searching": False, "pairing": False, "ticks": 0}
     bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
 
     def call(path, interface, method, parameters=None, reply=None, timeout=10000):
@@ -206,15 +220,20 @@ def run(mode, address):
         if event:
             emit(event)
 
+    def timed_out(error):
+        return error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.TIMED_OUT)
+
+    def failure_code(error):
+        return "timeout" if timed_out(error) else error_code(Gio.DBusError.get_remote_error(error))
+
     def fail(error):
-        timed_out = error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.TIMED_OUT)
-        finish(code="timeout" if timed_out else error_code(Gio.DBusError.get_remote_error(error)))
+        finish(code=failure_code(error))
 
     def stop_search():
         if state["searching"]:
             state["searching"] = False
             try:
-                call(state["adapter"], ADAPTER, "StopDiscovery")
+                call(session.adapter_path, ADAPTER, "StopDiscovery")
             except GLib.Error:
                 pass  # BlueZ already stopped it; leaving the bus stops it anyway.
 
@@ -235,7 +254,7 @@ def run(mode, address):
             connection.call_finish(result)
         except GLib.Error:
             pass  # Connecting is a courtesy: the device is paired either way.
-        finish({"event": "paired"})
+        finish()
 
     def paired(connection, result, *_data):
         try:
@@ -245,9 +264,14 @@ def run(mode, address):
                 fail(error)
                 return
         session.close_prompt()  # the code on screen is no use once Pair has answered
-        call(session.target_path, "org.freedesktop.DBus.Properties", "Set",
-             GLib.Variant("(ssv)", (DEVICE, "Trusted", GLib.Variant("b", True))))
-        bus.call(BLUEZ, session.target_path, DEVICE, "Connect", None, None,
+        path, session.target_path = session.target_path, None  # nothing else is answered from now on
+        emit({"event": "paired"})  # before the rest: cancelling or failing later does not unpair
+        try:
+            call(path, "org.freedesktop.DBus.Properties", "Set",
+                 GLib.Variant("(ssv)", (DEVICE, "Trusted", GLib.Variant("b", True))))
+        except GLib.Error:
+            pass  # Paired all the same; BlueZ has to ask before its services connect.
+        bus.call(BLUEZ, path, DEVICE, "Connect", None, None,
                  Gio.DBusCallFlags.NONE, 15000, None, guarded(done), None)
 
     class Request:
@@ -283,10 +307,10 @@ def run(mode, address):
         if mode == "scan":
             session.update(known)
             return
-        matches = [(bool(properties.get("Paired")), path)
-                   for path, properties in reachable_devices(known) if properties.get("Address") == address]
-        if matches:
-            start_pairing(min(matches)[1])  # an adapter that has not paired it yet goes first
+        for path, properties in reachable_devices(known, session.adapter_path):
+            if properties.get("Address") == address:
+                start_pairing(path)
+                return
 
     def tick():
         state["ticks"] += 1
@@ -319,25 +343,23 @@ def run(mode, address):
             "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner",
             GLib.Variant("(s)", (BLUEZ,)), GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, 10000,
             None).unpack()[0]
-    except GLib.Error:
-        emit({"event": "error", "code": "unavailable"})
+    except GLib.Error as error:
+        emit({"event": "error", "code": "timeout" if timed_out(error) else "unavailable"})
         return 1
     try:
-        adapters = sorted((path, interfaces[ADAPTER]) for path, interfaces in objects().items()
-                          if ADAPTER in interfaces)
-        powered = [path for path, properties in adapters if properties.get("Powered")]
-        if not powered:
-            emit({"event": "error", "code": "powered_off" if adapters else "no_adapter"})
+        chosen = find_adapter(objects(), adapter)
+        if not chosen or not chosen[1].get("Powered"):
+            emit({"event": "error", "code": "powered_off" if chosen else "no_adapter"})
             return 1
-        state["adapter"] = powered[0]
+        session.adapter_path = chosen[0]
         if mode == "pair":
             look()
         if not state["pairing"]:
-            call(state["adapter"], ADAPTER, "StartDiscovery")
+            call(session.adapter_path, ADAPTER, "StartDiscovery")
             state["searching"] = True
             emit({"event": "searching"})
     except GLib.Error as error:
-        emit({"event": "error", "code": error_code(Gio.DBusError.get_remote_error(error))})
+        emit({"event": "error", "code": failure_code(error)})
         return 1
     GLib.timeout_add_seconds(1, guarded(tick))
     GLib.io_add_watch(sys.stdin.fileno(), GLib.PRIORITY_DEFAULT,

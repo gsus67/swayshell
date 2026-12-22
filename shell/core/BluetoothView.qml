@@ -19,6 +19,8 @@ Column {
     readonly property bool asking: prompt?.kind === "confirm" || prompt?.kind === "authorize"
     // The address whose removal waits for the user's confirmation.
     property string forgetting: ""
+    // The typed code is not one the device can take: said next to the field until it changes.
+    property bool codeRejected: false
     // The pairing block shows and hides by hand, so the focus is read before its controls disappear.
     property bool pairingShown: false
     // The keyboard was last in the pairing block: only then does it go back to «Buscar» when that ends.
@@ -59,7 +61,12 @@ Column {
         if (!paired.some(row => row.address === forgetting)) forgetting = "";
     }
     function sendCode(): void {
-        if (!typing || !monitor.submitCode(prompt.id, codeField.textInput.text)) return;
+        if (!typing) return;
+        if (!monitor.submitCode(prompt.id, codeField.textInput.text)) {
+            codeRejected = true;
+            codeField.textInput.forceActiveFocus();
+            return;
+        }
         settle.restart();
         cancelButton.forceActiveFocus();
     }
@@ -90,6 +97,7 @@ Column {
     // Deferred: the controls of the new question are not on screen yet.
     onPromptChanged: {
         codeField.textInput.text = "";
+        codeRejected = false;
         Qt.callLater(view.placeKeyboard);
     }
     Component.onCompleted: { pairingShown = pairing; syncPaired(); sync(foundList, foundRows, found); }
@@ -200,7 +208,7 @@ Column {
                 label: I18n.t("bluetooth.pair")
                 description: I18n.t("bluetooth.pair_named", {name: candidate.name})
                 ignoreAutoRepeat: true
-                interactive: view.powered && !view.pairing
+                interactive: view.powered && !view.pairing && !view.monitor?.connecting
                 onClicked: view.monitor.pair(candidate.address)
             }
         }
@@ -232,7 +240,23 @@ Column {
             width: parent.width
             maximumLength: view.prompt?.kind === "passkey" ? 6 : 16
             placeholder: I18n.t("bluetooth.code")
+            invalid: view.codeRejected
+            onEdited: view.codeRejected = false
             onAccepted: view.sendCode()
+        }
+        Text {
+            objectName: "bluetoothCodeError"
+            width: parent.width
+            wrapMode: Text.Wrap
+            visible: view.typing && view.codeRejected
+            text: I18n.t(view.prompt?.kind === "passkey" ? "bluetooth.code_invalid_passkey"
+                : "bluetooth.code_invalid_pin")
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
+            textFormat: Text.PlainText
+            color: Theme.warning
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.bodyFontSize
         }
         ConfirmationButtons {
             id: answerButtons
@@ -275,6 +299,13 @@ Column {
                 }
             }
         }
+    }
+    // What is going on, apart from the outcome of the last action: acting on another device keeps it.
+    ListRow {
+        objectName: "bluetoothStatus"
+        width: parent.width
+        visible: label !== ""
+        label: view.monitor?.status ?? ""
     }
     ListRow {
         objectName: "bluetoothMessage"

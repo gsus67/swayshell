@@ -19,6 +19,7 @@ HCI0, HCI1 = "/org/bluez/hci0", "/org/bluez/hci1"
 PATH = HCI0 + "/dev_AA_BB_CC_11_22_33"
 OTHER_PATH = HCI1 + "/dev_AA_BB_CC_11_22_33"
 OWNER = ":1.5"
+FIRST, SECOND = "00:11:22:33:44:00", "00:11:22:33:44:01"
 
 
 class Request:
@@ -34,8 +35,8 @@ class Request:
         self.answers.append(("reject",))
 
 
-def adapter(powered=True):
-    return {"org.bluez.Adapter1": {"Powered": powered}}
+def adapter(powered=True, address=FIRST):
+    return {"org.bluez.Adapter1": {"Powered": powered, "Address": address}}
 
 
 def device(address, name=None, paired=False, on=HCI0):
@@ -90,8 +91,12 @@ class BlueZ:
         self.watch = None
         self.quit = False
         self.output = io.StringIO()
+        self.failing = {}
 
     def call_sync(self, _name, path, _interface, method, parameters, *_rest):
+        if method in self.failing:
+            self.calls.append((method, path, parameters))
+            raise self.failing[method]
         if method == "GetNameOwner":
             return Reply((OWNER,))
         if method == "GetManagedObjects":
@@ -165,7 +170,7 @@ class BlueZ:
 
 def two_adapters():
     """hci0 is off and still remembers the device; only hci1 can reach it."""
-    return {HCI0: adapter(False), HCI1: adapter(),
+    return {HCI0: adapter(False), HCI1: adapter(address=SECOND),
             PATH: device(TARGET, "Old", on=HCI0), OTHER_PATH: device(TARGET, "New", on=HCI1)}
 
 
@@ -174,7 +179,7 @@ class BluetoothHelperTest(unittest.TestCase):
         self.helper = SimpleNamespace(**runpy.run_path(str(HELPER)))
         self.events = []
         self.session = self.helper.Session(self.events.append)
-        self.session.target_path = PATH
+        self.session.adapter_path, self.session.target_path = HCI0, PATH
 
     def ask(self, method, *arguments, path=PATH):
         request = Request()
@@ -183,10 +188,11 @@ class BluetoothHelperTest(unittest.TestCase):
 
     def test_arguments_are_validated_before_anything_runs(self):
         parse = self.helper.parse_arguments
-        self.assertEqual(parse(["scan"]), ("scan", None))
-        self.assertEqual(parse(["pair", TARGET]), ("pair", TARGET))
-        for arguments in ([], ["scan", "x"], ["pair"], ["pair", TARGET.lower()], ["pair", TARGET + ";id"],
-                          ["pair", TARGET + "\n"], ["pair", "--help"], ["remove", TARGET]):
+        self.assertEqual(parse(["scan", FIRST]), ("scan", None, FIRST))
+        self.assertEqual(parse(["pair", TARGET, FIRST]), ("pair", TARGET, FIRST))
+        for arguments in ([], ["scan"], ["scan", "x"], ["pair"], ["pair", TARGET], ["scan", TARGET, FIRST],
+                          ["pair", TARGET.lower(), FIRST], ["pair", TARGET + ";id", FIRST],
+                          ["pair", TARGET + "\n", FIRST], ["pair", TARGET, "--help"], ["remove", TARGET, FIRST]):
             with self.subTest(arguments=arguments):
                 self.assertIsNone(parse(arguments))
 
@@ -302,9 +308,10 @@ class BluetoothHelperTest(unittest.TestCase):
 class BluetoothRunTest(unittest.TestCase):
     """`run` end to end against the simulated bus above."""
 
-    def run_helper(self, arguments, objects, script):
+    def run_helper(self, arguments, objects, script, failing=None):
         helper = SimpleNamespace(**runpy.run_path(str(HELPER)))
         bus = BlueZ(objects)
+        bus.failing = failing or {}
         reader, bus.writer = os.pipe()
         self.addCleanup(os.close, reader)
         self.addCleanup(lambda: bus.writer is not None and os.close(bus.writer))
@@ -330,12 +337,12 @@ class BluetoothRunTest(unittest.TestCase):
             unanswered = bus.ask("RequestConfirmation", 43, path=OTHER_PATH)
             bus.reply("Pair")
             self.assertEqual(unanswered.replies, [("error", "org.bluez.Error.Rejected")])
-            self.assertEqual(bus.events()[-1], {"event": "prompt_cancelled"})
+            self.assertEqual(bus.events()[-2:], [{"event": "prompt_cancelled"}, {"event": "paired"}])
             self.assertFalse(bus.quit)
             bus.reply("Connect", GLibError("org.bluez.Error.Failed"))
             self.assertTrue(bus.quit)
 
-        status, bus = self.run_helper(["pair", TARGET], two_adapters(), script)
+        status, bus = self.run_helper(["pair", TARGET, SECOND], two_adapters(), script)
         self.assertEqual(status, 0)
         self.assertEqual(bus.events()[-1], {"event": "paired"})
         self.assertEqual(bus.methods(), [("RegisterAgent", "/org/bluez"), ("Pair", OTHER_PATH),
@@ -348,7 +355,7 @@ class BluetoothRunTest(unittest.TestCase):
         for error, code in ((GLibError(timed_out=True), "timeout"),
                             (GLibError("org.bluez.Error.AuthenticationFailed"), "auth_failed")):
             with self.subTest(code=code):
-                status, bus = self.run_helper(["pair", TARGET], two_adapters(),
+                status, bus = self.run_helper(["pair", TARGET, SECOND], two_adapters(),
                                               lambda bus, error=error: bus.reply("Pair", error))
                 self.assertEqual(status, 1)
                 self.assertEqual(bus.events()[-1], {"event": "error", "code": code})
@@ -359,7 +366,7 @@ class BluetoothRunTest(unittest.TestCase):
             results = [bus.tick() for _ in range(30)]
             self.assertEqual(results, [True] * 29 + [False])
 
-        status, bus = self.run_helper(["scan"], two_adapters(), script)
+        status, bus = self.run_helper(["scan", SECOND], two_adapters(), script)
         self.assertEqual(status, 0)
         self.assertEqual(bus.methods(), [("StartDiscovery", HCI1), ("StopDiscovery", HCI1)])
         self.assertEqual([event["event"] for event in bus.events()], ["searching", "devices", "done"])
@@ -370,7 +377,7 @@ class BluetoothRunTest(unittest.TestCase):
             results = [bus.tick() for _ in range(20)]
             self.assertEqual(results, [True] * 19 + [False])
 
-        status, bus = self.run_helper(["pair", TARGET], {HCI0: adapter()}, script)
+        status, bus = self.run_helper(["pair", TARGET, FIRST], {HCI0: adapter()}, script)
         self.assertEqual(status, 1)
         self.assertEqual(bus.events()[-1], {"event": "error", "code": "not_found"})
         self.assertEqual(bus.methods(), [("StartDiscovery", HCI0), ("StopDiscovery", HCI0)])
@@ -387,7 +394,7 @@ class BluetoothRunTest(unittest.TestCase):
 
         for script in (closed, endless):
             with self.subTest(script=script.__name__):
-                status, bus = self.run_helper(["scan"], {HCI0: adapter()}, script)
+                status, bus = self.run_helper(["scan", FIRST], {HCI0: adapter()}, script)
                 self.assertEqual(status, 0)
                 self.assertTrue(bus.quit)
                 self.assertEqual(bus.methods()[-1], ("StopDiscovery", HCI0))
@@ -400,7 +407,7 @@ class BluetoothRunTest(unittest.TestCase):
                     bus.objects = error
                     self.assertFalse(bus.tick())
 
-                status, bus = self.run_helper(["scan"], {HCI0: adapter()}, script)
+                status, bus = self.run_helper(["scan", FIRST], {HCI0: adapter()}, script)
                 self.assertEqual(status, 1)
                 self.assertTrue(bus.quit)
                 self.assertEqual(bus.events()[-1], {"event": "error", "code": code})
@@ -410,9 +417,62 @@ class BluetoothRunTest(unittest.TestCase):
             bus.ask("RequestConfirmation", "not a number", path=OTHER_PATH)
             self.assertTrue(bus.quit)
 
-        status, bus = self.run_helper(["pair", TARGET], two_adapters(), broken_question)
+        status, bus = self.run_helper(["pair", TARGET, SECOND], two_adapters(), broken_question)
         self.assertEqual(status, 1)
         self.assertEqual(bus.events()[-1], {"event": "error", "code": "failed"})
+
+    def test_a_paired_device_is_reported_before_trusting_and_connecting(self):
+        def cancelled(bus):
+            bus.reply("Pair")
+            self.assertEqual(bus.events()[-1], {"event": "paired"})
+            late = bus.ask("RequestConfirmation", 1, path=OTHER_PATH)
+            self.assertEqual(late.replies, [("error", "org.bluez.Error.Rejected")])
+            os.close(bus.writer)  # the shell stops the helper while Connect has not answered
+            bus.writer = None
+            self.assertFalse(bus.feed(b""))
+
+        status, bus = self.run_helper(["pair", TARGET, SECOND], two_adapters(), cancelled)
+        self.assertEqual(status, 0)
+        self.assertEqual(bus.events()[-1], {"event": "paired"})
+
+    def test_a_failure_to_trust_does_not_fail_the_pairing(self):
+        def script(bus):
+            bus.reply("Pair")
+            self.assertEqual(bus.events()[-1], {"event": "paired"})
+            bus.reply("Connect")
+
+        for error in (GLibError("org.bluez.Error.Failed"), GLibError(timed_out=True)):
+            with self.subTest(timed_out=error.timed_out):
+                status, bus = self.run_helper(["pair", TARGET, SECOND], two_adapters(), script, {"Set": error})
+                self.assertEqual(status, 0)
+                self.assertEqual(bus.events()[-1], {"event": "paired"})
+                self.assertEqual(bus.methods()[-2:], [("Set", OTHER_PATH), ("Connect", OTHER_PATH)])
+
+    def test_a_timeout_while_starting_is_reported_as_a_timeout(self):
+        late = GLibError(timed_out=True)
+        for arguments, objects, failing in (
+                (["scan", FIRST], {HCI0: adapter()}, {"GetNameOwner": late}),
+                (["scan", FIRST], late, None),
+                (["scan", FIRST], {HCI0: adapter()}, {"StartDiscovery": late}),
+                (["pair", TARGET, SECOND], two_adapters(), {"RegisterAgent": late})):
+            with self.subTest(arguments=arguments, failing=failing and list(failing)):
+                status, bus = self.run_helper(arguments, objects, lambda bus: self.fail("main loop"), failing)
+                self.assertEqual(status, 1)
+                self.assertEqual(bus.events(), [{"event": "error", "code": "timeout"}])
+
+    def test_the_adapter_the_shell_reads_is_the_one_used(self):
+        both = two_adapters()
+        both[HCI0] = adapter()  # both on: the first one by path is not the one asked for
+        _status, bus = self.run_helper(["pair", TARGET, SECOND], both, lambda bus: bus.reply("Pair", GLibError()))
+        self.assertEqual(bus.methods()[-1], ("Pair", OTHER_PATH))
+        _status, bus = self.run_helper(["scan", SECOND], both, lambda bus: None)
+        self.assertEqual(bus.methods(), [("StartDiscovery", HCI1), ("StopDiscovery", HCI1)])
+        for address, code in ((FIRST, "powered_off"), ("00:11:22:33:44:99", "no_adapter")):
+            with self.subTest(code=code):
+                status, bus = self.run_helper(["scan", address], two_adapters(), lambda bus: self.fail("main loop"))
+                self.assertEqual(status, 1)
+                self.assertEqual(bus.events(), [{"event": "error", "code": code}])
+                self.assertEqual(bus.methods(), [])
 
 
 if __name__ == "__main__":

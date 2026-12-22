@@ -1891,6 +1891,14 @@ ShellRoot {
             manage.clicked();
             require(find(panel.item, "bluetoothSearch") === null && find(panel.item, "bluetoothList").visible,
                 "cerrar la gestión no devuelve la lista");
+            // The adapter going off closes it for good: turning it on again does not reopen it.
+            manage.clicked();
+            bluetooth.powered = false;
+            require(!manage.visible && find(panel.item, "bluetoothSearch") === null,
+                "gestión de Bluetooth abierta con el adaptador apagado");
+            bluetooth.powered = true;
+            require(manage.visible && find(panel.item, "bluetoothSearch") === null
+                && manage.label === I18n.t("bluetooth.manage"), "encender el adaptador reabre la gestión");
             // Left open: turning the loose module on has to close it.
             manage.clicked();
             // The loose modules are active again: no duplicate lists, whatever the theme.
@@ -1901,7 +1909,7 @@ ShellRoot {
             requireClassic();
             require(!find(panel.item, "bluetoothManage").visible && find(panel.item, "bluetoothSearch") === null,
                 "gestión de Bluetooth con el módulo suelto activo");
-            require(bluetooth.releases === 2, "cerrar la gestión no suelta la búsqueda: " + bluetooth.releases);
+            require(bluetooth.releases === 3,"cerrar la gestión no suelta la búsqueda: " + bluetooth.releases);
             bluetooth.canPair = false;
             require(!find(panel.item, "wifiList").visible && !find(panel.item, "bluetoothList").visible,
                 "listas duplicadas con el módulo suelto activo en el tema clásico");

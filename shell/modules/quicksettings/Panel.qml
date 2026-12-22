@@ -56,6 +56,8 @@ Item {
     readonly property bool bluetoothManageable: looseBluetoothOff && !!panel.bluetooth?.available
         && panel.bluetooth.powered && panel.bluetooth.canPair === true
     property bool bluetoothManaging: false
+    // Turning the adapter off closes it: turning it on again does not reopen it by itself.
+    onBluetoothManageableChanged: if (!bluetoothManageable) bluetoothManaging = false
     // The Wi-Fi and Bluetooth lists scroll past this height: three plain rows, plus what the taller row of
     // a connected network or device (its «Connected» line) takes over a plain one, plus the two gaps the
     // list leaves between its three rows.

@@ -33,6 +33,7 @@ test('sysfs accepts system batteries by type and excludes absent and peripheral 
 test('Bluetooth data stays data and operations only accept paired MACs', () => {
     const state = model.bluetooth(f.show, f.devices, f.paired, f.connected);
     assert.equal(state.powered, true);
+    assert.equal(state.adapter, 'AA:BB:CC:DD:EE:FF');
     assert.equal(state.devices.length, 2);
     assert.equal(state.devices[0].connected, true);
     assert.equal(state.devices[1].name.includes('<'), true);
@@ -92,7 +93,8 @@ function bluetoothService() {
     const source = fs.readFileSync(path.join(__dirname, '../../shell/core/BluetoothService.qml'), 'utf8');
     const calls = [];
     const ctx = vm.createContext({Model: model, snapshot: null, stage: '', nextAttempt: 0,
-        retryDelay: 30000, messageKey: '', devicesPending: false, showOutput: '', knownOutput: '',
+        retryDelay: 30000, messageKey: '', devicesPending: false, devicesUrgent: false, connecting: false,
+        Core: {I18n: {t: key => key}}, showOutput: '', knownOutput: '',
         pairedOutput: '', connectedOutput: '', watching: false, viewers: 0, failed: false,
         helper: 'helper', found: [], prompt: null, target: '', targetName: '', scanWanted: false,
         pairWanted: false, scanner: {running: false, command: []},
@@ -123,6 +125,8 @@ function bluetoothService() {
     const running = source.match(/Timer \{[\s\S]*?running: (.*?)\n\s+repeat/)[1];
     ctx.timerRunning = () => vm.runInContext('(' + running + ')', ctx);
     ctx.tick = () => { if (ctx.timerRunning()) ctx.refresh(); };
+    const status = source.match(/readonly property string status: ([\s\S]*?)\n\s+property bool scanWanted/)[1];
+    ctx.shownStatus = () => vm.runInContext('(' + status + ')', ctx);
     return ctx;
 }
 test('Bluetooth action failures preserve snapshot without poll backoff', () => {
@@ -327,13 +331,15 @@ test('Bluetooth searches and pairs only on request, with an address the search r
     const s = pairingService();
     assert.equal(s.scanner.running, false);
     search(s);
-    assert.deepEqual(Array.from(s.scanner.command), ['/usr/bin/python3', '-B', 'helper', 'scan']);
+    assert.deepEqual(Array.from(s.scanner.command),
+        ['/usr/bin/python3', '-B', 'helper', 'scan', 'AA:BB:CC:DD:EE:FF']);
     for (const address of [FOUND + ';reboot', 'FF:FF:FF:FF:FF:FF', '']) s.pair(address);
     assert.equal(s.pairer.running, false);
     s.pair(FOUND);
     assert.equal(s.scanner.running, false);
     assert.equal(s.targetName, 'Pad');
-    assert.deepEqual(Array.from(s.pairer.command), ['/usr/bin/python3', '-B', 'helper', 'pair', FOUND]);
+    assert.deepEqual(Array.from(s.pairer.command),
+        ['/usr/bin/python3', '-B', 'helper', 'pair', FOUND, 'AA:BB:CC:DD:EE:FF']);
 });
 
 test('Bluetooth confirms nothing without an answer to the question on screen', () => {
@@ -388,6 +394,82 @@ test('Bluetooth search and pairing stop when nobody looks, and a dead helper is 
 });
 
 const pairFound = s => { search(s); s.pair(FOUND); };
+const paired = s => s.pairLine('{"event":"paired"}');
+const ended = s => { s.pairer.running = false; s.pairEnded(); };
+
+test('The devices are read again however the pairing helper ends', () => {
+    for (const stop of [s => s.cancelPairing(), s => s.release(), () => {},
+        s => s.pairLine('{"event":"error","code":"failed"}')]) {
+        const s = pairingService();
+        pairFound(s);
+        stop(s);
+        ended(s);
+        assert.deepEqual(s.calls, [['show']]);
+    }
+});
+
+test('A paired device keeps its helper connecting: nothing to cancel, and another search is possible', () => {
+    const s = pairingService();
+    pairFound(s);
+    paired(s);
+    assert.equal(s.shownStatus(), 'bluetooth.connecting');
+    s.cancelPairing();
+    s.release();
+    assert.equal(s.pairer.running, true);
+    s.search();
+    assert.equal(s.scanner.running, true);
+    s.scanLine(JSON.stringify({event: 'devices', devices: [{address: FOUND, name: 'Pad'}]}));
+    s.pair(FOUND);
+    assert.equal(s.scanner.running, true);
+    ended(s);
+    assert.equal(s.connecting, false);
+    assert.equal(s.shownStatus(), '');
+});
+
+test('A failed read before the pairing answer does not delay the reading that follows it', () => {
+    const s = pairingService();
+    pairFound(s);
+    s.refresh();
+    s.reply(1);
+    paired(s);
+    assert.deepEqual(s.calls, [['show'], ['show']]);
+});
+
+test('A device list that fails after pairing stays pending and hides nothing', () => {
+    for (const answered of [1, 2, 3]) {
+        const s = pairingService();
+        pairFound(s);
+        paired(s);
+        for (const output of [f.show, f.devices, f.paired].slice(0, answered)) s.reply(0, output);
+        s.reply(1);
+        assert.equal(s.available, true, String(answered));
+        assert.notEqual(s.snapshot, null);
+        assert.equal(s.devicesPending, true);
+        s.nextAttempt = 0;
+        s.refresh();
+        s.reply(0, f.show);
+        assert.deepEqual(s.calls.at(-1), ['devices']);
+    }
+});
+
+test('Acting on another device leaves the pairing status on screen', () => {
+    const s = pairingService();
+    pairFound(s);
+    s.toggleDevice(s.devices[1].address);
+    s.reply(0);
+    assert.equal(s.pairWanted, true);
+    assert.equal(s.shownStatus(), 'bluetooth.pairing');
+    assert.equal(s.messageKey, '');
+});
+
+test('A device that turns out paired leaves the found ones', () => {
+    const s = pairingService();
+    search(s);
+    Object.assign(s, {showOutput: f.show, knownOutput: f.devices + '\nDevice ' + FOUND + ' Pad',
+        pairedOutput: f.paired + '\nDevice ' + FOUND + ' Pad', connectedOutput: f.connected});
+    s.publish();
+    assert.equal(s.found.length, 0);
+});
 
 test('A failed bluetoothctl read does not silently cancel a search or a pairing', () => {
     for (const [start, helper] of [[search, 'scanner'], [pairFound, 'pairer']]) {
