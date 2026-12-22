@@ -52,7 +52,7 @@ MEMINFO = Path("/proc/meminfo")
 
 NAME = "swayshell-windows"
 VOLUME = "swayshell-windows-data"
-SECRET = "swayshell-windows-password"  # noqa: S105 - nombre del secreto de Podman, no una contraseña
+SECRET = "swayshell-windows-password"  # noqa: S105 - name of the Podman secret, not a password
 LABEL_KEY = "swayshell.component"
 LABEL_VALUE = "windows-vm"
 LABEL = f"{LABEL_KEY}={LABEL_VALUE}"

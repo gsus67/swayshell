@@ -33,7 +33,7 @@ def act(action, name, *, runner=None, listing=None):
 
     def invoke(args, *, timeout=90):
         return runner(args, check=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                      stderr=subprocess.PIPE, text=True, timeout=timeout)  # noqa: S603
+                      stderr=subprocess.PIPE, text=True, timeout=timeout)
 
     try:
         if action == "unmount":
