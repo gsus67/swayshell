@@ -94,7 +94,7 @@ function bluetoothService() {
     const calls = [];
     const ctx = vm.createContext({Model: model, snapshot: null, stage: '', nextAttempt: 0,
         retryDelay: 30000, messageKey: '', devicesPending: false, devicesUrgent: false, connecting: false,
-        listsAdapter: '', listsPowered: false, stale: false,
+        listsAdapter: '', listsPowered: false, stale: false, readFailed: false,
         Core: {I18n: {t: key => key}}, showOutput: '', knownOutput: '',
         pairedOutput: '', connectedOutput: '', watching: false, viewers: 0, failed: false,
         helper: 'helper', found: [], prompt: null, target: '', targetName: '', scanWanted: false,
@@ -668,6 +668,40 @@ test('A helper error survives a failed read of an unchanged controller', () => {
     assert.equal(gone.messageKey, 'bluetooth.error_powered_off');
     read(gone, f.show);
     assert.equal(gone.messageKey, '');
+});
+
+test('A state notice ends with the next reading after one that failed during a search or a pairing', () => {
+    for (const [start, line, finish] of [[search, 'scanLine', 'scanEnded'], [pairFound, 'pairLine', 'pairEnded']]) {
+        for (const code of ['no_adapter', 'unavailable', 'powered_off']) {
+            const s = readService();
+            const end = () => {
+                s[line]('{"event":"error","code":"' + code + '"}');
+                (finish === 'scanEnded' ? s.scanner : s.pairer).running = false;
+            };
+            start(s);
+            s.refresh();
+            s.reply(1);
+            // The failed read hid nothing, and then the helper reports its own error.
+            assert.equal(s.powered, true);
+            end();
+            s[finish]();
+            // The reading a pairing asks for at once, or else the one after the wait.
+            if (!s.busy) {
+                assert.equal(s.messageKey, 'bluetooth.error_' + code);
+                s.nextAttempt = 0;
+                s.refresh();
+            }
+            lists(s, f.show);
+            assert.equal(s.messageKey, '', finish + ' ' + code);
+            // One failed read is spent on one good one: a later notice waits for its own.
+            start(s);
+            end();
+            s.nextAttempt = 0;
+            s.refresh();
+            lists(s, f.show);
+            assert.equal(s.messageKey, 'bluetooth.error_' + code, finish + ' ' + code);
+        }
+    }
 });
 
 test('Nothing acts on the lists of a controller that is gone', () => {

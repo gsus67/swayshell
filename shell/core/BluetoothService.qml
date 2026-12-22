@@ -34,6 +34,8 @@ Item {
     property bool listsPowered: false
     // `show` answered with another controller and its lists are not published yet.
     property bool stale: false
+    // A read failed and none has worked since, whether or not the failure hid the adapter.
+    property bool readFailed: false
     property double nextAttempt: 0
     property int retryDelay: 30000
     property string messageKey: ""
@@ -175,6 +177,7 @@ Item {
         // A chain that breaks off has not published the device lists: they are still pending.
         if (["devices", "paired", "connected"].includes(stage)) devicesPending = true;
         stage = "";
+        readFailed = true;
         nextAttempt = Date.now() + retryDelay;
         retryDelay = Math.min(300000, retryDelay * 2);
         // A search or a pairing talks to BlueZ by itself and reports its own errors: one failed
@@ -241,9 +244,11 @@ Item {
         // Another controller that is off was not switched off: its own warning stays.
         const switchedOff = !stale && listsPowered && !next.powered;
         const interrupted = switchedOff && (scanWanted || pairWanted || messageKey.startsWith("bluetooth.error_"));
-        // Hidden or off until now and read on: a notice about that state is over. Why an attempt ended stays.
-        if (next.powered && !powered && ["bluetooth.error_no_adapter", "bluetooth.error_unavailable",
-            "bluetooth.error_powered_off"].includes(messageKey)) messageKey = "";
+        // Off, hidden or unreadable until now and read on: a notice about that state is over. Why an attempt
+        // ended stays.
+        if (next.powered && (!powered || readFailed) && ["bluetooth.error_no_adapter",
+            "bluetooth.error_unavailable", "bluetooth.error_powered_off"].includes(messageKey)) messageKey = "";
+        readFailed = false;
         listsAdapter = next.adapter;
         listsPowered = next.powered;
         stale = false;

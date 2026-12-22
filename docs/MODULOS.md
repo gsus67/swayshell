@@ -754,7 +754,8 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   casos, si así se corta uno de ellos, o seguía en pantalla el aviso de su fallo,
   el panel dice que el adaptador ha cambiado o que el Bluetooth está apagado. El
   aviso de un fallo se mantiene aunque después no se pueda leer el estado. Cuando
-  el adaptador vuelve a leerse encendido, tras estar apagado u oculto, se retiran
+  el adaptador vuelve a leerse encendido, tras estar apagado u oculto o tras una
+  lectura fallida (también durante una búsqueda o un emparejamiento), se retiran
   los avisos de que no hay adaptador, de que el servicio no responde y de que el
   Bluetooth está apagado. El ayudante registra un agente de emparejamiento propio
   que solo responde por el equipo elegido y no confirma ninguna pregunta por su
