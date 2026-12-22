@@ -28,15 +28,26 @@ import qs.core
 
 BarModule {
     icon: "M"
-    minimumWidth: 100
+    minimumWidth: settings.width ?? 100
 }
+'''
+
+# The button in each centred section, with a wide module in a section that shrinks its room.
+CENTRED = {
+    "center": '{"left": [["network"], ["wide"]], "center": [["quicksettings"]]}',
+    "center-left": '{"left": [["network"], ["wide"]], "center-left": [["quicksettings"]]}',
+    "center-right": '{"center-right": [["quicksettings"]], "right": [["network"], ["wide"]]}',
+}
+# Counts the changes of the decision from the second step on: a layout loop never stops changing it.
+WATCH = '''
+        onReplacedModulesChanged: root.changes++
 '''
 
 
 class ReplacedModulesTests(unittest.TestCase):
     """Runs the real Section and ModuleHost of the bar, in an offscreen window."""
 
-    def probe(self, steps: str, width: int = 1000, layout: str = "") -> dict:
+    def probe(self, steps: str, width: int = 1000, layout: str = "", widths: str = "({})") -> dict:
         source = (ROOT / "shell/shell.qml").read_text(encoding="utf-8")
         visibility = source[source.index("            readonly property int wantedCount:"):
                             source.index("            anchors {\n                top: bar.vertical")]
@@ -58,6 +69,8 @@ ShellRoot {
     id: root
     property var runtime: ({layout: Resolved.emptyLayout(), modules: {}})
     property var services: ({replaced: ["network", "audio", "battery"]})
+    property var widths: ({})
+    property int changes: 0
     signal panelRequested(string moduleId, string output)
 
     QtObject {
@@ -79,7 +92,8 @@ ShellRoot {
         for (const side of Object.values(layout))
             for (const island of side)
                 for (const id of island)
-                    modules[id] = {id: id, name: id, settings: {}, panel: id === "clock" ? "" : "panel",
+                    modules[id] = {id: id, name: id, panel: id === "clock" ? "" : "panel",
+                        settings: root.widths[id] ? {width: root.widths[id]} : {},
                         widget: Qt.resolvedUrl(id === "quicksettings" ? "Button.qml" : "Plain.qml")};
         root.runtime = {layout: full, modules: modules};
     }
@@ -109,12 +123,13 @@ ShellRoot {
         readonly property real length: vertical ? height : width
         width: vertical ? 26 : %WIDTH%
         height: vertical ? %WIDTH% : 26
-''' + visibility + sections + '''
+''' + visibility + WATCH + sections + '''
     }
 
     Component.onCompleted: {
         // Separate islands, so that an emptied one can be told apart.
         Theme.barLook = "catppuccin";
+        root.widths = %WIDTHS%;
         root.setLayout(%LAYOUT%);
     }
 
@@ -136,7 +151,7 @@ ShellRoot {
     }
 ''' + section
         fixture = (fixture.replace("%WIDTH%", str(width)).replace("%LAYOUT%", layout)
-                   .replace("%STEPS%", steps))
+                   .replace("%WIDTHS%", widths).replace("%STEPS%", steps))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "shell"
             root.mkdir()
@@ -200,6 +215,47 @@ ShellRoot {
         results = self.probe("r => {}, r => { r.narrow = root.state(); }", width=600,
                              layout='{"right": [["audio", "battery"], ["network", "quicksettings"]]}')
         self.assertEqual(results["narrow"]["shown"], ["quicksettings"])
+
+    def centred(self, wide: int) -> dict:
+        """The settled state of each centred position, and the changes of the decision while settled."""
+        found = {}
+        for section, layout in CENTRED.items():
+            found[section] = self.probe('''
+                r => { root.changes = 0; },
+                r => { r.shown = root.state().shown; r.replaced = bar.replacedModules; r.changes = root.changes; }
+            ''', layout=layout, widths='({"wide": %d})' % wide)
+        return found
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_centred_button_that_would_lose_its_room_hides_nothing_and_settles(self):
+        # Hiding the network would let the wide module in, and that side would leave the button no room.
+        for section, result in self.centred(440).items():
+            with self.subTest(section=section):
+                self.assertEqual(result["changes"], 0)
+                self.assertEqual(result["replaced"], [])
+                self.assertEqual(result["shown"], ["network", "quicksettings"])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_centred_button_that_only_fits_once_they_are_hidden_hides_them(self):
+        for section, result in self.centred(360).items():
+            with self.subTest(section=section):
+                self.assertEqual(result["changes"], 0)
+                self.assertEqual(result["replaced"], ["network", "audio", "battery"])
+                self.assertEqual(result["shown"], ["quicksettings", "wide"])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_rebuilt_bar_keeps_the_answer_while_the_button_loads(self):
+        results = self.probe('''
+            r => { root.changes = 0;
+                   root.setLayout({left: [["clock"], ["network"]], right: [["quicksettings"], ["audio", "battery"]]}); },
+            r => { r.changes = root.changes; r.shown = root.state().shown;
+                   root.setLayout({left: [["clock"], ["network"]], right: [["audio", "battery"]]}); },
+            r => { r.without = bar.replacedModules; }
+        ''')
+        self.assertEqual(results["changes"], 0)
+        self.assertEqual(results["shown"], ["clock", "quicksettings"])
+        # Taken off the bar, the button holds nothing back.
+        self.assertEqual(results["without"], [])
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_a_replaced_module_still_opens_its_panel_from_the_button(self):

@@ -480,16 +480,59 @@ ShellRoot {
 
             // Modules that a button of this bar already shows (ModuleHost.replaces), so they are not repeated.
             property var replacedModules: []
-            // Run later: hiding them moves the sections that the answer was measured on.
-            function updateReplaced(): void {
+            // The buttons that answer came from.
+            property var replacingButtons: []
+            // Decided on the bar as it would be with them already hidden, never on what is hidden now:
+            // hiding them moves the limits of every section, and the answer must not undo itself.
+            // A button replaces its modules only if it is on that bar.
+            readonly property var replacement: {
+                const sections = {left: leftSection, "center-left": centerLeftSection, center: centerSection,
+                                  "center-right": centerRightSection, right: rightSection};
+                const overflow = Resolved.overflowIds(root.runtime);
+                const hosts = Object.values(sections).reduce((all, section) => all.concat(section.hosts(false)), []);
                 let ids = [];
-                for (const section of [leftSection, centerLeftSection, centerSection, centerRightSection, rightSection]) {
-                    for (const host of section.hosts(false))
-                        ids = ids.concat(host.replacing);
+                const buttons = [];
+                for (const host of hosts) {
+                    if (!host.eligible || host.replaces.length === 0)
+                        continue;
+                    // Modules kept in the tray are not on the bar.
+                    const candidate = ids.concat(host.replaces.filter(id => !overflow.includes(id)));
+                    const shown = Object.values(bar.fittedWithout(sections, candidate))
+                        .reduce((all, fitted) => all.concat(fitted.ids), []);
+                    if (buttons.concat(host.entry.id).every(id => shown.includes(id))) {
+                        ids = candidate;
+                        buttons.push(host.entry.id);
+                    }
                 }
-                if (JSON.stringify(ids) !== JSON.stringify(replacedModules))
-                    replacedModules = ids;
+                return {ids: ids, buttons: buttons,
+                        loading: hosts.filter(host => host.loading).map(host => host.entry.id)};
             }
+            // What would fit in each section with those modules hidden; a failed one never is.
+            function fittedWithout(sections: var, hidden: var): var {
+                const widths = {};
+                const groups = {};
+                for (const name of DragModel.sections()) {
+                    groups[name] = sections[name].islandItems.map(island => island.hosts(false).map(host => {
+                        if (host.eligible && (host.failed || !hidden.includes(host.entry.id)))
+                            widths[host.entry.id] = bar.vertical ? host.implicitHeight : host.implicitWidth;
+                        return host.entry.id;
+                    }));
+                }
+                return DragModel.fittedBar(groups, widths, {width: bar.length, spacing: Theme.spacing,
+                    padding: Theme.barPadding, controlSpacing: Theme.barControlSpacing,
+                    islandSpacing: Theme.flatBar ? 0 : Theme.barPadding});
+            }
+            function applyReplaced(): void {
+                const next = bar.replacement;
+                // A rebuilt bar keeps the last answer until its buttons are back.
+                if (next.loading.some(id => bar.replacingButtons.includes(id)))
+                    return;
+                bar.replacingButtons = next.buttons;
+                if (JSON.stringify(next.ids) !== JSON.stringify(bar.replacedModules))
+                    bar.replacedModules = next.ids;
+            }
+            // Run later: the sections are still being measured, or created, when it changes.
+            onReplacementChanged: Qt.callLater(bar.applyReplaced)
 
             screen: modelData
             visible: shown
@@ -653,20 +696,13 @@ ShellRoot {
             return found;
         }
 
-        // Deferred: the bar measures every section, and may still be creating them.
-        function refreshReplaced() {
-            barWindow.updateReplaced();
-        }
-        // Rebuilt islands may no longer hold the button that replaced some modules.
-        onEntriesChanged: Qt.callLater(section.refreshReplaced)
-
-        // Intent length of the preceding islands, including section spacing; `skip` as in lengthThrough.
-        function lengthBefore(islandIndex, skip) {
+        // Intent length of the preceding islands, including section spacing.
+        function lengthBefore(islandIndex) {
             let used = 0;
             for (const island of islandItems) {
                 if (island.index >= islandIndex)
                     break;
-                const length = skip ? island.lengthThrough(Infinity, skip) : island.intentLength;
+                const length = island.intentLength;
                 if (length <= 0)
                     continue;
                 used += (used > 0 ? spacing : 0) + length;
@@ -718,15 +754,12 @@ ShellRoot {
                 // cannot feed back into the calculation.
                 readonly property real intentLength: lengthThrough(Infinity)
 
-                // `skip` measures as if those modules were already hidden; a failed one never is.
-                function lengthThrough(last, skip) {
+                function lengthThrough(last) {
                     let used = 0;
                     let any = false;
                     for (const item of moduleItems) {
                         if (item.index > last)
                             break;
-                        if (skip?.includes(item.entry.id) && !item.failed)
-                            continue;
                         if (!item.wanted)
                             continue;
                         used += (any ? Theme.barControlSpacing : 0)
@@ -804,19 +837,6 @@ ShellRoot {
                             return before + (before > 0 ? section.spacing : 0) + own <= section.maxLength;
                         }
 
-                        // What this module stands in for: only if it is on the bar once those are gone.
-                        // Modules kept in the tray are not on the bar.
-                        readonly property var replacing: {
-                            if (!module.wanted || module.replaces.length === 0)
-                                return [];
-                            const overflow = Resolved.overflowIds(root.runtime);
-                            const ids = module.replaces.filter(id => !overflow.includes(id));
-                            const own = island.lengthThrough(module.index, ids);
-                            const before = section.lengthBefore(island.index, ids);
-                            const used = before + (before > 0 ? section.spacing : 0) + own;
-                            return used <= section.maxLength ? ids : [];
-                        }
-                        onReplacingChanged: Qt.callLater(section.refreshReplaced)
                         replaced: section.barWindow.replacedModules.includes(modelData.id)
 
                         visible: wanted && fits
@@ -862,7 +882,8 @@ ShellRoot {
                                     return;
                                 if (module.entry.id === moduleId) {
                                     module.openPanel();
-                                } else if (module.visible && (module.replacing.includes(moduleId)
+                                } else if (module.visible && ((module.replaces.includes(moduleId)
+                                            && section.barWindow.replacedModules.includes(moduleId))
                                         || (module.entry.id === "tray"
                                             && Resolved.overflowIds(root.runtime).includes(moduleId)))) {
                                     // A module without its own button: kept in the tray or replaced by this one.

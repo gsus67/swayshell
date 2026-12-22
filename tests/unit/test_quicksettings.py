@@ -1047,10 +1047,32 @@ ShellRoot {
         property bool available: root.hasBattery
         property int percent: 72
         property var entries: [{charging: true, status: "Charging"}]
+        // The setting of the loose battery module, off until checkBatteryPercent turns it on.
+        property var settings: ({"show-percent": false})
     }
     QtObject {
         id: power
         function can(action) { return true; }
+    }
+
+    // The percentage of the hidden battery button is written on this one, when its setting asks for it.
+    function checkBatteryPercent() {
+        const percent = find(bar.item, "statusPercent");
+        const strip = percent.parent;
+        require(!percent.visible, "porcentaje sin pedirlo");
+        const narrow = bar.item.implicitWidth;
+        battery.settings = {"show-percent": true};
+        strip.forceLayout();
+        require(percent.visible && percent.text === "72%", "porcentaje en el botón: " + percent.text);
+        require(bar.item.implicitWidth > narrow, "el botón no deja sitio al porcentaje");
+        const last = statusIcons()[2];
+        require(percent.x > last.x && percent.y === last.y, "porcentaje fuera de la fila");
+        bar.item.vertical = true;
+        require(!percent.visible, "porcentaje en una barra vertical");
+        bar.item.vertical = false;
+        battery.settings = {"show-percent": false};
+        strip.forceLayout();
+        require(!percent.visible && bar.item.implicitWidth === narrow, "porcentaje que no se retira");
     }
 
     Window {
@@ -1772,6 +1794,7 @@ ShellRoot {
             for (const part of ["Casa", "42%", I18n.t("quicksettings.battery", {value: "72%"})])
                 require(bar.item.tooltip.includes(part), "descripción: " + bar.item.tooltip);
             require(Qt.colorEqual(statusIcons()[2].color, Theme.barForeground), "batería normal");
+            checkBatteryPercent();
             checkKeyboard();
             checkScroll();
             checkLists();

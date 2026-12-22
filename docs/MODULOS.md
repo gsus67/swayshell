@@ -691,7 +691,7 @@ bin/swayshellctl enable battery brightness bluetooth nightlight power
 ```
 
 `battery` y `brightness` aceptan `interval`: segundos enteros de 1 a 300;
-`battery` acepta además `show-percent` (booleano, defecto `true`) para mostrar u ocultar el porcentaje junto al icono en la barra;
+`battery` acepta además `show-percent` (booleano, defecto `true`) para mostrar u ocultar el porcentaje junto al icono en la barra (con Eleven y CrystalShell, en el botón de [Ajustes rápidos](TEMAS.md#sin-iconos-repetidos));
 `bluetooth`, de 5 a 300. El defecto es 10. `nightlight` acepta `temperature`: kelvin enteros de
 2500 a 6500, defecto 4500. El esquema del manifiesto y la resolución habitual
 de `config.py` rechazan booleanos, cadenas numéricas y valores fuera de rango;

@@ -515,7 +515,6 @@ ShellRoot {
             property var modelData: ({name: "test"})
             property var barDrag: null
             property var replacedModules: []
-            function updateReplaced() {}
             property alias center: centerSection
             property var sections: [leftSection, centerLeftSection, centerSection, centerRightSection, rightSection]
             %SECTIONS%

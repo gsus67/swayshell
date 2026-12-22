@@ -523,15 +523,18 @@ su mosaico y en el centro de notificaciones.
 Con Eleven o CrystalShell, mientras este botón está en la barra, los módulos
 sueltos `network`, `audio` y `battery` cuyo icono ya muestra no aparecen, sin
 huecos. No se cambia la configuración: al elegir otro tema, o si quitas
-`quicksettings`, vuelven a la barra al momento. Se decide en cada pantalla: si el
-botón no cabe o está guardado en la flecha de la bandeja, no se oculta nada.
+`quicksettings`, vuelven a la barra al momento. Se decide en cada pantalla, según
+cómo quedaría la barra con esos módulos ya ocultos: si el botón no cabría en ella
+(por ejemplo, en una sección central porque otra ganaría sitio) o está guardado en
+la flecha de la bandeja, no se oculta nada.
 
 - Sus paneles siguen abriéndose con sus atajos y órdenes, anclados a este botón.
 - El panel de Ajustes rápidos tiene una fila **Red** (punto de acceso, cable y
   DNS) y la fila de la batería (perfiles de energía) abre su panel.
 - La rueda y el clic central sobre el botón cambian y silencian el volumen.
-- El porcentaje de batería no se escribe en la barra: está en la descripción del
-  botón y en el panel.
+- El porcentaje de batería se escribe en el botón, junto a su icono, mientras el
+  ajuste «Mostrar % en la barra» (`show-percent`) del módulo `battery` está
+  activado; en una barra vertical no se escribe, como en el módulo suelto.
 
 ### Iconos ocultos
 

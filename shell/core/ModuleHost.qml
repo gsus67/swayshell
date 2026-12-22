@@ -21,9 +21,12 @@ Item {
     readonly property var replaces: contractValid ? widget.replaces : []
     // Another module on this bar already shows this one's status; a failure still shows its warning.
     property bool replaced: false
+    // Still being created: what it shows or replaces is not known yet.
+    readonly property bool loading: loader.status === Loader.Loading
+    // Whether it would be on the bar with nothing standing in for it.
+    readonly property bool eligible: failed || (contractValid && widget.available && widget.implicitWidth > 0)
     // Intent must remain true even while an ancestor is hidden.
-    readonly property bool wanted: failed
-                                   || (!replaced && contractValid && widget.available && widget.implicitWidth > 0)
+    readonly property bool wanted: failed || (!replaced && eligible)
 
     readonly property bool showsText: ["clock", "cpu", "memory", "gpu"].includes(entry.id)
         || (entry.id === "battery" && entry.settings?.["show-percent"] !== false)

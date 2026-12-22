@@ -10,6 +10,9 @@ Grid {
 
     required property var controls
     property bool vertical: false
+    property bool showPercent: false
+    // As on the loose button, a vertical bar has no room for the number.
+    readonly property bool percentShown: showPercent && !vertical && statusBattery.text !== ""
 
     readonly property var battery: controls.battery
     readonly property var entries: battery?.available ? battery.entries ?? [] : []
@@ -39,7 +42,7 @@ Grid {
     }
 
     // A fixed column count would leave gaps for the hidden icons.
-    columns: vertical ? 1 : Math.max(1, count)
+    columns: vertical ? 1 : Math.max(1, count + Number(percentShown))
     spacing: Math.round(Theme.barPadding / 2)
 
     component StatusGlyph: IconGlyph {
@@ -69,5 +72,16 @@ Grid {
             ? Icons.batteryIcon(strip.battery.percent, strip.plugged, strip.batteryStatus) : ""
         color: Hardware.batteryCritical(strip.battery?.percent, strip.batteryStatus, strip.plugged)
             ? Theme.critical : Theme.barForeground
+    }
+    Text {
+        objectName: "statusPercent"
+        visible: strip.percentShown
+        height: strip.iconSize
+        verticalAlignment: Text.AlignVCenter
+        text: strip.percentShown ? strip.battery.percent + "%" : ""
+        textFormat: Text.PlainText
+        color: statusBattery.color
+        font.family: Theme.barFontFamily
+        font.pixelSize: Theme.labelFontSize
     }
 }
