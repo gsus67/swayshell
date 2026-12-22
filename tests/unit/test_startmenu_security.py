@@ -79,7 +79,10 @@ class SecurityTests(unittest.TestCase):
                                                  state=state, runner=runner), reason)
                 runner.assert_not_called()
                 self.assertEqual(security.change("disable", "", "", state=state, runner=runner), "")
-                self.assertEqual(runner.call_args.args[0][14:], ["disable", "", ""])
+                launched = runner.call_args.args[0]
+                self.assertEqual(launched[launched.index("--") + 1:],
+                                 ["/usr/bin/pkexec", "/usr/bin/python3", "-I", "-c", security.ROOT_HELPER,
+                                  "disable", "", ""])
                 self.configure("disable", "", "")
                 self.assertFalse(self.target.exists())
                 self.configure()
@@ -182,10 +185,15 @@ class SecurityTests(unittest.TestCase):
         state = {"user": "alice", "sessions": ["sway.desktop"], "canEnable": True}
         self.assertEqual(security.change("enable", "alice", "sway.desktop", runner=runner, state=state), "")
         args = runner.call_args.args[0]
-        self.assertEqual(args[:9], ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet",
-                                    "--collect", "--expand-environment=no", "--service-type=exec", "--"])
-        self.assertEqual(args[9:14], ["/usr/bin/pkexec", "/usr/bin/python3", "-I", "-c", security.ROOT_HELPER])
-        self.assertEqual(args[14:], ["enable", "alice", "sway.desktop"])
+        self.assertEqual(args[:8], ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet",
+                                    "--collect", "--expand-environment=no", "--service-type=exec"])
+        # A named, bounded unit: the deadline can stop it (#288).
+        separator = args.index("--")
+        self.assertRegex(args[8], r"\A--unit=swayshell-priv-[0-9a-f]{16}\.service\Z")
+        self.assertEqual(args[9:separator], ["-p", "RuntimeMaxSec=125", "-p", "TimeoutStopSec=5"])
+        self.assertEqual(args[separator + 1:separator + 6],
+                         ["/usr/bin/pkexec", "/usr/bin/python3", "-I", "-c", security.ROOT_HELPER])
+        self.assertEqual(args[separator + 6:], ["enable", "alice", "sway.desktop"])
         self.assertNotIn("shell", runner.call_args.kwargs)
         runner.return_value.returncode = 126
         self.assertEqual(security.change("disable", "", "", runner=runner, state=state), "security.failed")

@@ -123,7 +123,17 @@ Tres detalles de ejecución:
 - **Tiempo agotado.** Al vencer el límite se mata el proceso (si no se puede, por
   `PermissionError` o porque ya terminó, no se propaga ningún error y la espera tiene un
   tope). El resultado es `selinux.timeout` con `command` y `previousValue`, y su mensaje
-  avisa de que el cambio **pudo aplicarse**: hay que comprobar el valor actual antes de repetirlo.
+  dice **resultado incierto**: el cambio pudo aplicarse o aplicarse todavía, y hay que
+  comprobar el valor actual antes de repetirlo.
+- **Parada de la unidad (#288).** Matar al cliente `systemd-run` no termina la unidad: el
+  `pkexec` seguiría vivo y podría aplicar el cambio después. Por eso cada unidad tiene un
+  nombre único (`swayshell-priv-<16 hex>.service`), `RuntimeMaxSec` igual al plazo más 5 s
+  y `TimeoutStopSec=5`, y al vencer el plazo (o superar la salida su límite) se ejecuta
+  `/usr/bin/systemctl --user stop <unidad>`. El gestor de usuario no tiene privilegios:
+  la parada alcanza lo que corre como el usuario (la unidad que espera la autorización),
+  pero **no está comprobado que detenga una orden que ya corre como `root`**, y no se
+  relaja Polkit ni se ejecuta nada como `root` para conseguirlo. Tampoco está comprobado
+  que no la interrumpa a medias: tras un plazo agotado hay que revisar el estado real.
 - **Sin cambio.** Solo con ámbito `session`: si el valor pedido ya es el actual
   (`previousValue`), no se ejecuta nada y `preview-boolean` y `set-boolean` devuelven
   `selinux.boolean_unchanged` (con `previousValue` y sin `command`). `getsebool -a` informa
@@ -391,8 +401,9 @@ reetiquetado recursivo): si el primero sí se aplicó, repetir la acción se rec
 `restorecon -R` que no llegó a correr solo se reintenta con él. Los plazos son 160 s
 para una regla y 300 s para un
 reetiquetado; el servicio de la interfaz (PR 5b) debe esperar algo más que su plazo.
-Un tiempo agotado es `selinux.timeout` («pudo aplicarse»): el proceso hijo se mata y, si
-no se puede matar, no se espera sin límite.
+Un tiempo agotado es `selinux.timeout` («resultado incierto»): el proceso hijo se mata y, si
+no se puede matar, no se espera sin límite; además se pide parar la unidad transitoria
+(véase «Parada de la unidad»).
 
 La salida de los pasos de `restorecon` se vacía y se descarta (no se acumula, no tiene
 límite y nunca mata el proceso); la salida de `semanage` sí tiene límite de 256 KiB.

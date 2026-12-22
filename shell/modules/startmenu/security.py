@@ -8,10 +8,14 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+from swayshell import privileged_unit  # noqa: E402
+
 DROPIN = Path("/etc/sddm.conf.d/zz-swayshell-autologin.conf")
 SESSION_ROOTS = (Path("/usr/share/wayland-sessions"), Path("/usr/share/xsessions"))
 TOKEN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 MARKER = "# swayshell: managed autologin\n"
+CHANGE_TIMEOUT_SECONDS = 120
 
 # This literal is passed to the system interpreter, never a writable script as root.
 ROOT_HELPER = r'''
@@ -140,13 +144,25 @@ def change(action, user, session, *, runner=None, state=None):
         return "security.invalid"
     # The privileged program revalidates ownership, identity and session files.
     args = ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--quiet",
-            "--collect", "--expand-environment=no", "--service-type=exec", "--",
+            "--collect", "--expand-environment=no", "--service-type=exec",
+            *privileged_unit.unit_flags(CHANGE_TIMEOUT_SECONDS), "--",
             "/usr/bin/pkexec", "/usr/bin/python3", "-I", "-c", ROOT_HELPER,
             action, user if action == "enable" else "", session if action == "enable" else ""]
     try:
         result = runner(args, check=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE, text=True, timeout=120)
+                        stderr=subprocess.PIPE, text=True, timeout=CHANGE_TIMEOUT_SECONDS)
         return "" if result.returncode == 0 else "security.failed"
+    except subprocess.TimeoutExpired:
+        # Only the client was killed: stop the unit too. The page reads the state again.
+        stop = privileged_unit.stop_argv(args)
+        try:
+            runner(stop, check=False, stdin=subprocess.DEVNULL,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                   timeout=privileged_unit.STOP_CLIENT_SECONDS)
+        except (OSError, subprocess.SubprocessError) as error:
+            # The answer stays "uncertain"; the journal keeps which unit was left and why.
+            print("Could not stop " + stop[-1] + ": " + type(error).__name__, file=sys.stderr)
+        return "security.uncertain"
     except (OSError, subprocess.SubprocessError):
         return "security.failed"
 

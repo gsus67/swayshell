@@ -1174,6 +1174,20 @@ class FirewallWorkflowTests(unittest.TestCase):
         self.assertIn("privileged ? 75000 : 30000", service_qml)
         self.assertNotIn("15000", service_qml)
 
+    def test_watchdog_reports_an_uncertain_change_and_rereads_state(self):
+        service_qml = (ROOT / "shell/core/FirewallService.qml").read_text(encoding="utf-8")
+        self.assertIn(
+            'readonly property var readRequests: ["status", "status-auth", "connections", "logs"]',
+            service_qml,
+        )
+        watchdog = service_qml.split("id: deadline", 1)[1].split("Process {", 1)[0]
+        self.assertIn("!service.readRequests.includes(service.pendingRequest[0])", watchdog)
+        self.assertIn("service.keepUncertain();", watchdog)
+        completion = service_qml.split("function completeRequest", 1)[1].split("Timer {", 1)[0]
+        self.assertIn("Qt.callLater(rereadAfterTimeout)", completion)
+        self.assertIn('messageKey = "firewall.timeout_uncertain";', completion)
+        self.assertIn('if (run(["status"], false)) {', completion)
+
     def test_firewall_window_hides_while_sudo_terminal_runs(self):
         service_qml = (ROOT / "shell/core/FirewallService.qml").read_text(encoding="utf-8")
         self.assertIn("readonly property bool terminalRunning: terminal.running", service_qml)

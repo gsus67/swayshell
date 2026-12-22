@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Un plazo agotado ya no deja viva la orden privilegiada sin avisar (#288).** En el
+  cortafuegos, SELinux y el inicio automático, la unidad de usuario que lleva `pkexec`
+  tiene nombre propio y `RuntimeMaxSec`, se para al vencer el plazo y el resultado se
+  muestra como «resultado incierto»; el cortafuegos además relee el estado. La parada se
+  pide sin privilegios: no está comprobado que detenga lo que ya corre como `root`.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

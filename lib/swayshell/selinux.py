@@ -3,10 +3,12 @@ port labels, relabeling and the return to enforcing) and the denial alerts.
 
 Only the closed list of official binaries (`sestatus`, `getenforce`, `getsebool`, `setsebool`,
 `semanage`, `restorecon`, `matchpathcon`, `sealert`, `setenforce`, `pkexec` and `systemd-run`) is
-used, found by absolute path (never through PATH). `matchpathcon` (the label of a path against the
-policy) and `sealert` (the alerts, only when asked) only read. Every command runs without a shell,
-with a fixed argv, a timeout, a minimal `LC_ALL=C` environment and bounded output. Nothing runs on
-import. The only changes this module can build are `setsebool [-P] <name> <on|off>` for a boolean
+used, found by absolute path (never through PATH). The one addition is `systemctl --user stop`,
+whose absolute path `privileged_unit` holds: it only stops the transient unit of a command of this
+module that passed its deadline or overflowed its output limit. `matchpathcon` (the label of a path
+against the policy) and `sealert` (the alerts, only when asked) only read. Every command runs without
+a shell, with a fixed argv, a timeout, a minimal `LC_ALL=C` environment (the unit transport and its
+stop also get the user bus variables) and bounded output. Nothing runs on import. The only changes this module can build are `setsebool [-P] <name> <on|off>` for a boolean
 that `getsebool -a` lists, `semanage fcontext -a|-d`, `semanage port -a|-d`, `restorecon [-R]` and
 the change from permissive to enforcing mode, through pure validators and builders with no input
 or output; there is no way to switch to permissive or disabled mode, so it never disables SELinux.
@@ -31,6 +33,7 @@ import shlex
 import subprocess
 import time
 
+from swayshell import privileged_unit
 from swayshell.child_process import die_with_parent
 
 SESTATUS_PATHS = ("/usr/sbin/sestatus", "/usr/bin/sestatus")
@@ -711,7 +714,7 @@ def wrapped_environment(binaries, env=None):
     return {**COMMAND_ENV, **{key: source[key] for key in BUS_ENV_KEYS if source.get(key)}}
 
 
-def wrap_privileged(argv, binaries, env=None):
+def wrap_privileged(argv, binaries, env=None, *, timeout):
     """`argv` carried inside a transient user unit when `systemd-run` is known; otherwise unchanged.
 
     Transport only: everything after `--` is the validated argv, untouched. `--expand-environment=no`
@@ -723,7 +726,8 @@ def wrap_privileged(argv, binaries, env=None):
     source = _session_source(env)
     session = ["".join(("--setenv=", key, "=", source[key])) for key in SESSION_ENV_KEYS if source.get(key)]
     return [systemd_run, "--user", "--pipe", "--quiet", "--collect", "--wait", "--expand-environment=no",
-            "-p", "Type=exec", *session, "--setenv=LC_ALL=C", "--setenv=LANG=C", "--", *argv]
+            "-p", "Type=exec", *privileged_unit.unit_flags(timeout), *session, "--setenv=LC_ALL=C",
+            "--setenv=LANG=C", "--", *argv]
 
 
 def _launch(argv, timeout, binaries, env, run, discard=False):
@@ -731,12 +735,19 @@ def _launch(argv, timeout, binaries, env, run, discard=False):
 
     The deadline applies to an injected `run` too; `wrapped_environment` lets `systemd-run --user`
     reach the user bus. `discard` (a relabel) drains the output without keeping or limiting it.
+    When the client had to be killed (deadline or too much output) its transient unit is stopped too.
     """
     bus_env = wrapped_environment(binaries, env)
     options = {} if bus_env is None else {"env": bus_env}
     if discard:
         options["discard"] = True
-    return (run or run_argv)(wrap_privileged(argv, binaries, env), timeout=timeout, **options)
+    wrapped = wrap_privileged(argv, binaries, env, timeout=timeout)
+    result = (run or run_argv)(wrapped, timeout=timeout, **options)
+    stop = privileged_unit.stop_argv(wrapped)
+    if stop and (result.timed_out or result.truncated):
+        stop_options = {} if bus_env is None else {"env": bus_env}
+        (run or run_argv)(stop, timeout=privileged_unit.STOP_CLIENT_SECONDS, **stop_options)
+    return result
 
 
 def _step_failure(result, failed_key):

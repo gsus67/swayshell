@@ -1,0 +1,36 @@
+"""Named transient user units for privileged commands, so a deadline reaches the unit too.
+
+Killing the `systemd-run` client does not end the unit it started: `pkexec` stays in it and can still
+apply the change later. The unit therefore gets a name, a limit kept by the user manager (in case the
+caller itself is killed) and an explicit stop when the caller's deadline passes.
+
+The stop is only known to reach what still runs as the user (`pkexec` waiting for the password).
+Nothing here assumes it ends a process that already runs as root: after a deadline the result of a
+change is uncertain and the state has to be read again.
+"""
+
+import secrets
+
+SYSTEMCTL = "/usr/bin/systemctl"
+UNIT_PREFIX = "swayshell-priv-"
+# The manager's limit comes after the caller's, which is the one that reports the result.
+BACKSTOP_SECONDS = 5
+STOP_SECONDS = 5
+STOP_CLIENT_SECONDS = 10
+
+
+def unit_flags(timeout):
+    """`systemd-run` options that name a new unit and bound it, for a caller deadline of `timeout`."""
+    return ["".join(("--unit=", UNIT_PREFIX, secrets.token_hex(8), ".service")),
+            "-p", "".join(("RuntimeMaxSec=", str(timeout + BACKSTOP_SECONDS))),
+            "-p", "".join(("TimeoutStopSec=", str(STOP_SECONDS)))]
+
+
+def stop_argv(wrapped):
+    """The argv that stops the unit named in `wrapped`, or [] when it carries none of ours."""
+    for item in wrapped:
+        if item == "--":
+            break
+        if item.startswith("--unit=" + UNIT_PREFIX):
+            return [SYSTEMCTL, "--user", "stop", item[len("--unit="):]]
+    return []

@@ -564,10 +564,13 @@ class ImportAndSurfaceTests(unittest.TestCase):
                          ["set_boolean", "set_context", "set_enforcing", "set_port"])
 
     def test_only_the_official_binaries_are_named_with_a_path(self):
-        for path in ("lib/swayshell/selinux.py", "lib/swayshell/selinux_preflight.py", "shell/core/selinux_cli.py"):
+        for path in ("lib/swayshell/selinux.py", "lib/swayshell/selinux_preflight.py", "shell/core/selinux_cli.py",
+                     "lib/swayshell/privileged_unit.py"):
             source = (ROOT / path).read_text()
             paths = set(re.findall(r"(?<![\w.~-])/(?:usr/)?s?bin/[\w.+-]*", source))
-            if path.endswith("/selinux.py"):
+            if path.endswith("/privileged_unit.py"):  # only the stop of the transient unit
+                self.assertEqual(paths, {"/usr/bin/systemctl"})
+            elif path.endswith("/selinux.py"):
                 self.assertEqual(paths, {f"/usr/{directory}/{name}" for directory in ("sbin", "bin")
                                          for name in ("sestatus", "getenforce", "getsebool", "setsebool",
                                                       "semanage", "restorecon", "matchpathcon", "setenforce")}

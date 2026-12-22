@@ -65,3 +65,9 @@ directorios inseguros y archivos ajenos. No se modifican otros ajustes de SDDM,
 por lo que una configuración previa puede afectar al resultado. El indicador
 del panel describe el archivo propio, no la configuración efectiva completa.
 No se modifican las políticas de autenticación ni los controles de seguridad.
+
+El cambio tiene un plazo de 120 segundos (#288). Al vencer se ejecuta
+`systemctl --user stop` sobre su unidad transitoria con nombre único, que además
+lleva `RuntimeMaxSec`, y se muestra «resultado incierto»: la parada la pide el
+usuario sin privilegios y no está comprobado que detenga lo que ya corre como
+`root`, así que hay que mirar el estado actual antes de repetirlo.

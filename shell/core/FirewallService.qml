@@ -50,6 +50,10 @@ Scope {
     property var authRetry: []
     property bool starting: false
     property bool timedOut: false
+    // Requests that change nothing; any other one that times out has an unknown result.
+    readonly property var readRequests: ["status", "status-auth", "connections", "logs"]
+    property bool uncertain: false
+    property bool rereadPending: false
     readonly property bool terminalRunning: terminal.running
 
     // Exact preview of the pending confirmation (see requestPreview).
@@ -69,6 +73,7 @@ Scope {
     function stopProcess(): void {
         clearPreview();
         deadline.stop();
+        rereadPending = false;
         if (process.running) {
             if (Number(process.processId) > 0)
                 process.signal(9);
@@ -130,6 +135,8 @@ Scope {
         messageIsError = false;
         detail = "";
         timedOut = false;
+        uncertain = false;
+        rereadPending = false;
         pendingRequest = args;
         resetActivity("");
         authRetry = [];
@@ -466,6 +473,9 @@ Scope {
         loading = false;
         if (timedOut) {
             pendingRequest = [];
+            // The killed helper is gone: now the state can be read again.
+            if (rereadPending)
+                Qt.callLater(rereadAfterTimeout);
             return;
         }
         if (code === 0 && status === 0) {
@@ -473,13 +483,33 @@ Scope {
                 const parsed = JSON.parse(response);
                 if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.ok === "boolean") {
                     applyResponse(parsed);
+                    keepUncertain();
                     pendingRequest = [];
                     return;
                 }
             } catch (error) {}
         }
         failRequest("firewall.action_failed");
+        keepUncertain();
         pendingRequest = [];
+    }
+
+    // An unconfirmed change outranks whatever the re-read says about itself.
+    function keepUncertain(): void {
+        if (uncertain) {
+            messageKey = "firewall.timeout_uncertain";
+            messageIsError = true;
+        }
+    }
+
+    function rereadAfterTimeout(): void {
+        if (!rereadPending)
+            return;
+        rereadPending = false;
+        if (run(["status"], false)) {
+            uncertain = true;
+            keepUncertain();
+        }
     }
 
     Timer {
@@ -488,6 +518,10 @@ Scope {
         repeat: false
         onTriggered: {
             service.timedOut = true;
+            const change = !service.readRequests.includes(service.pendingRequest[0]);
+            if (change)
+                service.uncertain = true;
+            service.rereadPending = change;
             if (process.running) {
                 if (Number(process.processId) > 0)
                     process.signal(9);
@@ -498,6 +532,10 @@ Scope {
             service.loading = false;
             service.starting = false;
             service.failRequest("firewall.timeout");
+            service.keepUncertain();
+            // A helper that never ran sends no exit, so there is nothing to wait for.
+            if (!process.running)
+                Qt.callLater(service.rereadAfterTimeout);
         }
     }
 
@@ -513,6 +551,7 @@ Scope {
                 service.busy = false;
                 service.loading = false;
                 service.failRequest("firewall.action_failed");
+                service.keepUncertain();
                 service.pendingRequest = [];
             }
         }
