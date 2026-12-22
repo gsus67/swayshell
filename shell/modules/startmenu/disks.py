@@ -52,6 +52,8 @@ BACKUP = Path("/etc/fstab.swayshell.bak")
 STAGED = Path("/etc/fstab.swayshell.new")
 MOUNT_ROOT = Path("/mnt")
 ROOT_UID = 0
+# Únicas carpetas reales admitidas cuando MOUNT_ROOT es un enlace.
+LINKED_ROOTS = frozenset({"/var/mnt"})
 MARKER = "# swayshell:"
 # Sin esta opción gvfs oculta el montaje fstab y no aparece en el gestor de archivos.
 GVFS_SHOW = "x-gvfs-show"
@@ -177,15 +179,16 @@ def used_mountpoints(text):
 def linked_root(mount_root=MOUNT_ROOT):
     """Carpeta real de mount_root cuando esa base fija es un enlace de root (/mnt -> var/mnt).
 
-    None si no es un enlace o no es de fiar: solo se admite un salto hacia una carpeta que,
-    como las que la contienen, sea de root y nadie más pueda cambiar.
+    None si no es un enlace o no es de fiar: solo se admite un salto hacia una carpeta de
+    LINKED_ROOTS que, como las que la contienen, sea de root y nadie más pueda cambiar.
     """
     try:
         link = os.lstat(mount_root)
         if not stat.S_ISLNK(link.st_mode) or link.st_uid != ROOT_UID:
             return None
         real = Path(os.path.realpath(mount_root))
-        if os.path.normpath(mount_root.parent / os.readlink(mount_root)) != str(real):
+        target = os.path.normpath(mount_root.parent / os.readlink(mount_root))
+        if str(real) not in LINKED_ROOTS or target != str(real):
             return None
         chain = [os.lstat(folder) for folder in (real, *real.parents)]
     except OSError:
@@ -201,13 +204,13 @@ def linked_root(mount_root=MOUNT_ROOT):
 
 def is_system(row, mount_root=MOUNT_ROOT):
     point = str(row.get("mountpoint") or "")
-    if row.get("fstype") in SYSTEM_FSTYPES:
+    if row.get("fstype") in SYSTEM_FSTYPES or point in SYSTEM_MOUNTPOINTS:
         return True
     real_root = linked_root(mount_root)
     # Con /mnt enlazado, lsblk informa la ruta real (/var/mnt/<nombre>): no es del sistema.
     if real_root and point.startswith(f"{real_root}/"):
         return False
-    return point in SYSTEM_MOUNTPOINTS or point.startswith(SYSTEM_PREFIXES)
+    return point.startswith(SYSTEM_PREFIXES)
 
 
 def parse_lsblk(payload):
@@ -599,7 +602,7 @@ def rule_path(point, mount_root, reader=None):
     if point.parent == mount_root:
         return str(point)
     try:
-        equivalences = selinux_preflight.read_file_context_rules(reader)[1]
+        equivalences = selinux_preflight.read_equivalences(reader)
     except se.SelinuxError:
         # Sin poder leerlas se usa la real: si no vale, semanage la rechaza sin cambiar nada.
         return str(point)

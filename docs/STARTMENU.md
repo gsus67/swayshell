@@ -371,12 +371,12 @@ sudo semanage fcontext -a -t user_home_t "/mnt/<nombre>(/.*)?"
 sudo restorecon -R /mnt/<nombre>
 ```
 
-Si `/mnt` es un enlace de root a otra carpeta de root (por ejemplo `var/mnt`), se
-opera sobre la ruta real (`/var/mnt/<nombre>`), que es la que aparece en los
-comandos; la regla se escribe con `/mnt/<nombre>` cuando la política de SELinux
-declara ambas carpetas equivalentes. Solo se admite ese enlace: los que haya
-dentro de `/mnt`, las cadenas de enlaces y las carpetas que otros usuarios puedan
-modificar se rechazan.
+Si `/mnt` es un enlace de root a `/var/mnt` (por ejemplo `var/mnt`), se opera
+sobre la ruta real (`/var/mnt/<nombre>`), que es la que aparece en los comandos;
+la regla se escribe con `/mnt/<nombre>` cuando la política de SELinux declara
+ambas carpetas equivalentes. Solo se admite ese enlace con ese destino: se
+rechazan los demás destinos, los enlaces que haya dentro de `/mnt`, las cadenas
+de enlaces y las carpetas que otros usuarios puedan modificar.
 
 Se detiene sin cambiar nada si la consulta falla o si alguna regla o
 equivalencia local puede afectar a `/mnt/<nombre>` o a algo dentro: `semanage`

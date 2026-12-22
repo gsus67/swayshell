@@ -898,16 +898,22 @@ class IconRepairTests(DisksLayout):
     def test_a_symlinked_mount_root_not_owned_by_root_is_rejected(self):
         alias = self.directory / "alias"
         alias.symlink_to(self.mount_root, target_is_directory=True)
-        with patch.object(disks, "ROOT_UID", os.getuid() + 1):
-            self.assertIsNone(disks.icon_point(str(alias / "datos"), alias))
-            self.assertIsNone(disks.icon_point(str(self.point), alias))
+        # El destino se admite y sus permisos valen con cualquier umask: solo falla el dueño.
+        self.mount_root.chmod(0o755)
+        with patch.object(disks, "LINKED_ROOTS", frozenset({str(self.mount_root)})):
+            with patch.object(disks, "ROOT_UID", os.getuid() + 1):
+                self.assertIsNone(disks.icon_point(str(alias / "datos"), alias))
+                self.assertIsNone(disks.icon_point(str(self.point), alias))
 
     def link_mount_root(self):
         """Deja mount_root como enlace (como /mnt -> var/mnt) con el disco en la ruta real."""
         real = self.directory / "var_mnt"
         self.mount_root.rename(real)
+        # Con umask 002 nacería modificable por el grupo y la base no sería de fiar.
+        real.chmod(0o755)
         self.mount_root.symlink_to(real.name, target_is_directory=True)
         self.enterContext(patch.object(disks, "ROOT_UID", os.getuid()))
+        self.enterContext(patch.object(disks, "LINKED_ROOTS", frozenset({str(real)})))
         self.real_point = real / "datos"
         self.mounts.write_text(f"/dev/sda1 {self.real_point} ext4 rw,seclabel 0 0\n")
         self.equivalences = ""
@@ -988,11 +994,12 @@ class IconRepairTests(DisksLayout):
         with patch.object(disks, "ROOT_UID", os.getuid() + 1):
             self.assertIsNone(disks.icon_point(value, self.mount_root))
         for folder in (real, self.directory):
-            with self.subTest(writable=folder):
-                mode = folder.stat().st_mode
-                folder.chmod(0o777)
-                self.assertIsNone(disks.icon_point(value, self.mount_root))
-                folder.chmod(mode)
+            for writable in (0o775, 0o757):
+                with self.subTest(folder=folder, mode=oct(writable)):
+                    mode = folder.stat().st_mode
+                    folder.chmod(writable)
+                    self.assertIsNone(disks.icon_point(value, self.mount_root))
+                    folder.chmod(mode)
         # Un enlace intermedio podría reapuntarse: solo se admite un salto a una carpeta real.
         middle = self.directory / "medio"
         middle.symlink_to(real, target_is_directory=True)
@@ -1000,6 +1007,36 @@ class IconRepairTests(DisksLayout):
         self.mount_root.symlink_to(middle, target_is_directory=True)
         self.assertIsNone(disks.icon_point(value, self.mount_root))
         self.assertIsNone(disks.icon_point(str(self.point), self.mount_root))
+
+    def test_only_listed_folders_are_accepted_behind_a_linked_base(self):
+        self.link_mount_root()
+        row = self.row(mountpoint=str(self.real_point))
+        with patch.object(disks, "LINKED_ROOTS", frozenset({"/var/mnt"})), \
+                patch.object(disks, "SYSTEM_PREFIXES", (f"{self.directory}/",)):
+            self.assertIsNone(disks.linked_root(self.mount_root))
+            for value in (self.real_point, self.point):
+                with self.subTest(value=value):
+                    self.assertIsNone(disks.icon_point(str(value), self.mount_root))
+            self.assertTrue(disks.is_system(row, self.mount_root))
+
+    def test_the_only_accepted_linked_base_is_var_mnt(self):
+        self.assertEqual(disks.LINKED_ROOTS, frozenset({"/var/mnt"}))
+
+    def test_a_system_mountpoint_stays_system_under_a_linked_base(self):
+        self.link_mount_root()
+        with patch.object(disks, "SYSTEM_MOUNTPOINTS", frozenset({str(self.real_point)})):
+            self.assertTrue(disks.is_system(self.row(mountpoint=str(self.real_point)), self.mount_root))
+
+    def test_unreadable_local_rules_do_not_hide_the_equivalence(self):
+        real = self.link_mount_root()
+        self.equivalences = f"{real} {self.mount_root}\n"
+
+        def reader(path):
+            if path.endswith("file_contexts.local"):
+                raise PermissionError(path)
+            return self.policy_file(path)
+
+        self.assertEqual(disks.rule_path(self.real_point, self.mount_root, reader), str(self.point))
 
     def test_a_disk_under_a_linked_mount_root_is_not_a_system_partition(self):
         real = self.link_mount_root()
