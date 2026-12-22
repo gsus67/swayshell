@@ -10,8 +10,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 - **La guía del menú de inicio describe lo que muestra «Actualizar swayshell» (#261).**
-  Antes de confirmar se ven las versiones y los asuntos de los cambios, sin identificadores
-  de commit; los comandos que se van a ejecutar aparecen después de confirmar.
+  Antes de confirmar se ven el canal, el `git fetch` de la consulta previa (se ejecuta hacia
+  una copia temporal) y, si hay una actualización aplicable, las versiones y los asuntos de
+  los cambios, sin identificadores de commit. Los comandos principales que actúan sobre la
+  copia instalada aparecen después de confirmar.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con
