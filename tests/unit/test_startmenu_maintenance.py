@@ -7,6 +7,7 @@ import re
 import runpy
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -1879,7 +1880,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 patch("sys.stdin.isatty", return_value=True),
                 patch("readline.insert_text") as prefill,
                 patch("readline.set_startup_hook") as startup_hook,
-                patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run,
+                patch("subprocess.Popen", return_value=Mock(wait=Mock(return_value=0))) as run,
                 patch("sys.stdout", new_callable=io.StringIO),
             ):
                 def read_prompt(_prompt):
@@ -1908,7 +1909,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
             patch("sys.stdin.isatty", return_value=True),
             patch("readline.insert_text"),
             patch("readline.set_startup_hook"),
-            patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run,
+            patch("subprocess.Popen", return_value=Mock(wait=Mock(return_value=0))) as run,
             patch("builtins.input", return_value=suggestion),
             patch("sys.stdout", new_callable=io.StringIO),
         ):
@@ -1916,20 +1917,46 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
         self.assertEqual([call.args[0] for call in run.call_args_list],
                          [["/usr/bin/sudo", "--", "/usr/bin/dnf", "install", "setroubleshoot-server"]])
 
-    def test_terminal_prompt_interrupted_while_a_command_runs_is_a_cancellation(self):
+    def test_terminal_prompt_interrupted_while_a_command_runs_waits_for_it_and_says_so(self):
         module = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
-        suggestion = "sudo dnf install setroubleshoot-server"
-        with (
-            patch("os.geteuid", return_value=1000),
-            patch("os.path.samefile", return_value=True),
-            patch("sys.stdin.isatty", return_value=True),
-            patch("readline.insert_text"),
-            patch("readline.set_startup_hook"),
-            patch("subprocess.run", side_effect=KeyboardInterrupt),
-            patch("builtins.input", return_value=suggestion),
-            patch("sys.stdout", new_callable=io.StringIO),
+        interrupted, cancelled = module["INTERRUPTED"], module["CANCELLED"]
+        self.assertNotIn(interrupted, (0, 1, 2, cancelled))
+        install = "sudo dnf install setroubleshoot-server"
+        both = "sudo dnf install firewalld && sudo systemctl enable --now firewalld"
+        # (suggestion, what the waits of each started command do, exit code)
+        for suggestion, waits, code in (
+            # Ctrl+C reaches Python while sudo goes on: it is waited for, never killed.
+            (install, [[KeyboardInterrupt, KeyboardInterrupt, 1]], interrupted),
+            # It ended well all the same: the package is installed.
+            (install, [[KeyboardInterrupt, 0]], 0),
+            # With the pty of sudo only the status tells.
+            (install, [[-signal.SIGINT]], interrupted),
+            (install, [[interrupted]], interrupted),
+            # The second command does not start after a Ctrl+C on the first one.
+            (both, [[KeyboardInterrupt, 0]], interrupted),
+            (both, [[0], [KeyboardInterrupt, 1]], interrupted),
+            # A command that ran never reads as "cancelled, nothing ran".
+            (install, [[cancelled]], 1),
         ):
-            self.assertEqual(module["main"](["en", suggestion]), module["CANCELLED"])
+            processes = [Mock(wait=Mock(side_effect=steps), kill=Mock(side_effect=PermissionError))
+                         for steps in waits]
+            with (
+                self.subTest(suggestion=suggestion, waits=waits),
+                patch("os.geteuid", return_value=1000),
+                patch("os.path.samefile", return_value=True),
+                patch("sys.stdin.isatty", return_value=True),
+                patch("readline.insert_text"),
+                patch("readline.set_startup_hook"),
+                patch("subprocess.Popen", side_effect=processes) as popen,
+                patch("builtins.input", return_value=suggestion),
+                patch("sys.stdout", new_callable=io.StringIO) as output,
+            ):
+                self.assertEqual(module["main"](["en", suggestion]), code)
+                self.assertEqual(popen.call_count, len(waits))
+                for process, steps in zip(processes, waits):
+                    self.assertEqual(process.wait.call_count, len(steps))
+                    process.kill.assert_not_called()
+                self.assertEqual("Interrupted." in output.getvalue(), code == interrupted)
 
     def test_terminal_prompt_only_admits_the_fedora_commands(self):
         helper = runpy.run_path(ROOT / "shell/core/terminal_prompt.py")
@@ -1943,7 +1970,7 @@ console.log(JSON.stringify(actions.map(action => terminal.maintenance(action, th
                 patch("os.geteuid", return_value=1000),
                 patch("os.path.samefile", return_value=True),
                 patch("sys.stdin.isatty", return_value=True),
-                patch("subprocess.run") as run,
+                patch("subprocess.Popen") as run,
                 patch("builtins.input") as prompt,
                 patch("sys.stdout", new_callable=io.StringIO),
             ):

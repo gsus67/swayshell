@@ -3390,7 +3390,7 @@ PAGE_ALERTS = {
             "id": 1, "source": "nginx " + HOSTILE, "permission": "write", "class": "dir",
             "target": "/var/www/cache", "count": 1, "firstSeen": None, "lastSeen": "2026-12-20 10:00:00",
             "plugin": "catchall", "confidence": None, "advice": HOSTILE, "labelRule": False,
-            "suggestions": [alert_suggestion("advanced", "audit2allow -M " + HOSTILE,
+            "suggestions": [alert_suggestion("advanced", "# audit2allow -M " + HOSTILE,
                                              reason="selinux.alert.reason_program"),
                             # Two lines joined by the parser: not the command as written.
                             alert_suggestion("advanced", "# echo \\ restorecon /srv/web",
@@ -3567,6 +3567,11 @@ ShellRoot {
         named(view, "selinuxSuggestionCopy_0_1").clicked();
         check("copy", same(Clipboard.copied, ["ausearch -c qemu"]) && !sel.actionApplying
             && sel.actionRequest === null);
+        // The "# " of sealert stays on screen but is not copied: pasted, it would be a comment.
+        named(view, "selinuxSuggestionCopy_1_0").clicked();
+        check("copy_prefix", Clipboard.copied.length === 2 && Clipboard.copied[1] === "audit2allow -M %(hostile)s"
+            && named(named(view, "selinuxSuggestion_1_0"), "selinuxSuggestionOriginal").text
+                === "# audit2allow -M %(hostile)s");
         // A text that may differ from what sealert wrote is shown, but not offered to copy.
         check("not_copyable", !shown(view, "selinuxSuggestionCopy_1_1")
             && shown(named(view, "selinuxSuggestion_1_1"), "selinuxSuggestionNotCopyable")
@@ -3959,6 +3964,15 @@ ShellRoot {
         }, until: () => !term.running, then: () => {
             check("terminal_cancel_keeps", !term.failed && missing.alertsStatus === "missing"
                 && shown(missingView, "selinuxAlertsMissing")
+                && !shown(missingView, "selinuxAlertsTerminalFailed"));
+        }},
+        // Stopped while installing: not a cancellation, the page says it may be half done.
+        {act: () => {
+            term.launcher = %(interrupted)s;
+            check("terminal_interrupt_opens", term.open(missing.alertsInstallHint) && !term.interrupted);
+        }, until: () => !term.running && term.interrupted, then: () => {
+            check("terminal_interrupt_says", !term.failed && missing.alertsStatus === "missing"
+                && shown(missingView, "selinuxAlertsTerminalInterrupted")
                 && !shown(missingView, "selinuxAlertsTerminalFailed"));
         }},
         {act: () => {
@@ -4867,15 +4881,34 @@ ShellRoot {
         ticks++;
         if (ticks > 400) {
             check("timed_out_" + phase, false);
+        } else if (phase === 4) {
+            // Closed and opened again before the stopped processes have ended: both reads follow.
+            if (!real.testReadsStarted())
+                return;
+            win.close();
+            real.helper = %(answering)s;
+            win.openOn(null, "booleans");
+            win.selectPage("selinux");
+            check("reread_waits", real.loading && real.booleansLoading);
+            phase++;
+            return;
+        } else if (phase === 5) {
+            if (real.loading || real.booleansLoading || real.testReadsRunning())
+                return;
+            check("reread_answers", real.status === "ok" && real.mode === "enforcing"
+                && real.booleansStatus === "ok" && real.booleans.length === 0);
         } else if (phase %% 2 === 0) {
             // Both processes are running before the window closes.
             if (!real.testReadsStarted())
                 return;
             win.close();
-            // The second time it is opened again before the processes have ended.
+            // The second time it is opened and closed again before the processes have ended: the
+            // reads that were waiting for them never start.
             if (phase === 2) {
                 win.openOn(null, "booleans");
                 win.selectPage("selinux");
+                check("waiting", real.loading && real.booleansLoading);
+                win.close();
             }
             phase++;
             return;
@@ -4883,11 +4916,9 @@ ShellRoot {
             if (real.testReadsRunning())
                 return;
             check("kept_" + phase, kept());
-            if (phase === 1) {
-                phase++;
-                startReads();
-                return;
-            }
+            phase++;
+            startReads();
+            return;
         }
         ticker.stop();
         finish("CLOSE_READS_QML");
@@ -5005,12 +5036,17 @@ class SelinuxQmlTests(QuickshellCase):
             script.write_text("import time\ntime.sleep(20)\n", encoding="utf-8")
             # Ends as the prompt of the terminal does when the installation is cancelled.
             cancelled = base / "cancelled.sh"
-            code = runpy.run_path(str(CORE / "terminal_prompt.py"))["CANCELLED"]
-            cancelled.write_text("#!/bin/sh\nexit %d\n" % code, encoding="utf-8")
+            prompt = runpy.run_path(str(CORE / "terminal_prompt.py"))
+            cancelled.write_text("#!/bin/sh\nexit %d\n" % prompt["CANCELLED"], encoding="utf-8")
             cancelled.chmod(0o700)
+            # And as it does when the installation itself is stopped.
+            interrupted = base / "interrupted.sh"
+            interrupted.write_text("#!/bin/sh\nexit %d\n" % prompt["INTERRUPTED"], encoding="utf-8")
+            interrupted.chmod(0o700)
             return ALERTS_FOLLOW_QML % {
                 "python": json.dumps(sys.executable), "helper": json.dumps(str(script)),
                 "enforce": ENFORCE_COMMAND, "cancelled": json.dumps(str(cancelled)),
+                "interrupted": json.dumps(str(interrupted)),
             }
 
         # The terminal of the test never reaches systemd-run: its launcher is a property.
@@ -5025,7 +5061,18 @@ class SelinuxQmlTests(QuickshellCase):
         def build(base):
             script = base / "sleeping_helper.py"
             script.write_text("import time\ntime.sleep(20)\n", encoding="utf-8")
+            answering = base / "answering_helper.py"
+            answering.write_text(
+                "import json\nimport sys\n"
+                "answer = {'ok': True, 'status': 'ok', 'messageKey': ''}\n"
+                "if sys.argv[1] == 'summary':\n"
+                "    answer.update(mode='enforcing', policy='targeted', configMode='enforcing')\n"
+                "else:\n    answer['booleans'] = []\n"
+                "print(json.dumps(answer))\n",
+                encoding="utf-8",
+            )
             return CLOSE_READS_QML % {**self.gap_values(), "slow": json.dumps(str(script)),
+                                      "answering": json.dumps(str(answering)),
                                       "booleans": json.dumps(ONE_BOOLEAN)}
 
         hooks = ("    function stopAction(): void {", """    function testReadsStarted(): bool {
@@ -5258,8 +5305,8 @@ class SecurityWindowSourceTests(unittest.TestCase):
         self.assertNotRegex(source, r"Timer\s*\{[^}]*running:\s*true")
         # Each process starts in one place, and only the function that its action names starts it.
         for needle, function, argv in (
-            ("process.running = true", "function refresh()", '[interpreter, "-B", helper, "summary"]'),
-            ("booleansProcess.running = true", "function loadBooleans()",
+            ("process.running = true", "function summaryStart()", '[interpreter, "-B", helper, "summary"]'),
+            ("booleansProcess.running = true", "function booleansStart()",
              '[interpreter, "-B", helper, "booleans"]'),
             ("previewProcess.running = true", "function previewStart()", '"preview-boolean", previewName'),
             ("applyProcess.running = true", "function applyBoolean(", '"set-boolean", name, value, scope]'),

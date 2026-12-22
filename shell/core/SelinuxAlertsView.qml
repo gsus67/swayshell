@@ -639,6 +639,13 @@ Item {
         }
 
         Note {
+            objectName: "selinuxAlertsTerminalInterrupted"
+            visible: view.status === "missing" && Boolean(view.installTerminal && view.installTerminal.interrupted)
+            text: I18n.t("selinux.alerts_terminal_interrupted")
+            color: Theme.warning
+        }
+
+        Note {
             objectName: "selinuxAlertsMessage"
             visible: view.loading || view.status === "error"
             text: view.loading ? I18n.t("selinux.alerts_reading")
@@ -838,7 +845,8 @@ Item {
                                     objectName: "selinuxSuggestionCopy_" + suggestion.key
                                     visible: !suggestion.safe && suggestion.original !== "" && suggestion.copyable
                                     label: I18n.t("selinux.alerts_copy")
-                                    onClicked: Clipboard.copy(suggestion.original)
+                                    // Without sealert's prompt mark: pasted with "# " it would do nothing.
+                                    onClicked: Clipboard.copy(suggestion.original.replace(/^[#$] /, ""))
                                 }
                             }
                         }

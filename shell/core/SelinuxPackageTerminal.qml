@@ -16,6 +16,8 @@ Scope {
     readonly property var command: terminal.command
     // The terminal could not be opened, or ended with an error: the page says so and keeps its card.
     property bool failed: false
+    // The installation was stopped with Ctrl+C after it had started: it may be half done.
+    property bool interrupted: false
     property bool starting: false
 
     function open(suggestion: string): bool {
@@ -32,6 +34,7 @@ Scope {
             "--hold", "--", "/usr/bin/python3", "-B", Quickshell.shellPath("core/terminal_prompt.py"),
             I18n.selectedLanguage, suggestion];
         failed = false;
+        interrupted = false;
         starting = true;
         terminal.running = true;
         return true;
@@ -49,10 +52,13 @@ Scope {
             }
         }
         onExited: (exitCode, exitStatus) => {
-            // 125: cancelled at the prompt (CANCELLED in terminal_prompt.py). Nothing changed.
+            // The codes of terminal_prompt.py. 125 (CANCELLED): no at the prompt, nothing ran.
             if (exitCode === 125 && exitStatus === 0)
                 return;
-            if (exitCode !== 0 || exitStatus !== 0)
+            // 130 (INTERRUPTED): stopped while the command ran.
+            if (exitCode === 130 && exitStatus === 0)
+                root.interrupted = true;
+            else if (exitCode !== 0 || exitStatus !== 0)
                 root.failed = true;
             else if (root.selinux)
                 // The answer on screen is from before the installation: the next read is asked for again.
@@ -66,8 +72,10 @@ Scope {
         ignoreUnknownSignals: true
 
         function onAlertsLoadingChanged(): void {
-            if (root.selinux.alertsLoading)
+            if (root.selinux.alertsLoading) {
                 root.failed = false;
+                root.interrupted = false;
+            }
         }
     }
 

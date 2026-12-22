@@ -51,6 +51,8 @@ Scope {
     readonly property bool running: process.running
     property bool timedOut: false
     property bool starting: false
+    // The new read waits for the process of a stopped one to end.
+    property bool refreshRestart: false
 
     // The booleans (getsebool -a through the helper): "" until the first answer, then "ok",
     // "unavailable", "disabled" or "error". Only name and running value; nothing else is inferred.
@@ -62,6 +64,7 @@ Scope {
     property bool booleansLoading: false
     property bool booleansTimedOut: false
     property bool booleansStarting: false
+    property bool booleansRestart: false
 
     // Exact preview of the change on screen (the command the helper would run), requested only
     // when a confirmation opens or its duration changes.
@@ -173,6 +176,7 @@ Scope {
 
     function stopProcess(): void {
         deadline.stop();
+        refreshRestart = false;
         killProcess(process);
         starting = false;
         loading = false;
@@ -191,15 +195,25 @@ Scope {
     }
 
     function refresh(): bool {
-        if (loading || process.running)
+        // A read past its time limit is not replaced until it is gone; a stopped one (window
+        // closed) is followed by the new one as soon as it ends.
+        if (loading || (process.running && timedOut))
             return false;
         loading = true;
         timedOut = false;
+        if (process.running)
+            refreshRestart = true;
+        else
+            summaryStart();
+        return true;
+    }
+
+    function summaryStart(): void {
+        refreshRestart = false;
         starting = true;
         deadline.restart();
         process.command = [interpreter, "-B", helper, "summary"];
         process.running = true;
-        return true;
     }
 
     function failRead(key: string): void {
@@ -269,19 +283,28 @@ Scope {
     // ---- Booleans -------------------------------------------------------------------------
 
     function loadBooleans(): bool {
-        if (booleansLoading || booleansProcess.running)
+        if (booleansLoading || (booleansProcess.running && booleansTimedOut))
             return false;
         booleansLoading = true;
         booleansTimedOut = false;
+        if (booleansProcess.running)
+            booleansRestart = true;
+        else
+            booleansStart();
+        return true;
+    }
+
+    function booleansStart(): void {
+        booleansRestart = false;
         booleansStarting = true;
         booleansDeadline.restart();
         booleansProcess.command = [interpreter, "-B", helper, "booleans"];
         booleansProcess.running = true;
-        return true;
     }
 
     function stopBooleans(): void {
         booleansDeadline.stop();
+        booleansRestart = false;
         killProcess(booleansProcess);
         booleansStarting = false;
         booleansLoading = false;
@@ -1013,7 +1036,9 @@ Scope {
         stdout: StdioCollector { id: output }
         onStarted: service.starting = false
         onRunningChanged: {
-            if (!running && service.starting) {
+            if (!running && service.refreshRestart) {
+                service.summaryStart();
+            } else if (!running && service.starting) {
                 deadline.stop();
                 service.starting = false;
                 service.loading = false;
@@ -1022,7 +1047,9 @@ Scope {
         }
         // A read that was stopped (window closed, time limit) says nothing when its process ends.
         onExited: (code, exitStatus) => {
-            if (service.loading)
+            if (service.refreshRestart)
+                service.summaryStart();
+            else if (service.loading)
                 service.applyOutput(code, exitStatus, output.text);
         }
     }
@@ -1033,7 +1060,9 @@ Scope {
         stdout: StdioCollector { id: booleansOutput }
         onStarted: service.booleansStarting = false
         onRunningChanged: {
-            if (!running && service.booleansStarting) {
+            if (!running && service.booleansRestart) {
+                service.booleansStart();
+            } else if (!running && service.booleansStarting) {
                 booleansDeadline.stop();
                 service.booleansStarting = false;
                 service.booleansLoading = false;
@@ -1041,7 +1070,9 @@ Scope {
             }
         }
         onExited: (code, exitStatus) => {
-            if (service.booleansLoading)
+            if (service.booleansRestart)
+                service.booleansStart();
+            else if (service.booleansLoading)
                 service.applyBooleansOutput(code, exitStatus, booleansOutput.text);
         }
     }
