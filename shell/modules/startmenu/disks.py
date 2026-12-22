@@ -173,7 +173,9 @@ def referenced_uuids(text):
 
 
 def used_mountpoints(text):
-    return {fields[1] for fields in entry_fields(text) if len(fields) >= 2 and fields[1].startswith("/")}
+    # «/mnt/x/», «//mnt/x» y «/mnt/./x» nombran el mismo punto que «/mnt/x».
+    return {os.path.normpath("/" + fields[1].lstrip("/")) for fields in entry_fields(text)
+            if len(fields) >= 2 and fields[1].startswith("/")}
 
 
 def linked_root(mount_root=MOUNT_ROOT):
@@ -207,8 +209,8 @@ def is_system(row, mount_root=MOUNT_ROOT):
     if row.get("fstype") in SYSTEM_FSTYPES or point in SYSTEM_MOUNTPOINTS:
         return True
     real_root = linked_root(mount_root)
-    # Con /mnt enlazado, lsblk informa la ruta real (/var/mnt/<nombre>): no es del sistema.
-    if real_root and point.startswith(f"{real_root}/"):
+    # Con /mnt enlazado, lsblk informa la ruta real (/var/mnt o /var/mnt/<nombre>): no es del sistema.
+    if real_root and (point == str(real_root) or point.startswith(f"{real_root}/")):
         return False
     return point.startswith(SYSTEM_PREFIXES)
 
@@ -337,8 +339,12 @@ def build_enable(uuid, uid, gid, *, rows=None, fstab=FSTAB, backup=BACKUP, stage
     if not valid_name(name):
         return 2, None
     point = mount_root / name
+    real_root = linked_root(mount_root)
+    # A través de un enlace que no se admite no se crea ni se escribe nada.
+    if real_root is None and mount_root.is_symlink():
+        return 2, None
     # fstab puede nombrar el mismo punto por la ruta real de una base enlazada.
-    taken = {str(point), str((linked_root(mount_root) or mount_root) / name)}
+    taken = {str(point), str((real_root or mount_root) / name)}
     if point.parent != mount_root or taken & used_mountpoints(text):
         return 2, None
     created = not point.exists()
@@ -598,6 +604,8 @@ def rule_path(point, mount_root, reader=None):
 
     Si la política declara la carpeta real de una base enlazada equivalente a la fija,
     semanage solo admite la regla con la fija y restorecon la aplica a la real.
+    En la práctica decide la equivalencia de la distribución: una local detiene la
+    reparación en local_rules, se escriba la regla con una ruta o con la otra.
     """
     if point.parent == mount_root:
         return str(point)
@@ -670,7 +678,8 @@ def repair_icons(value, *, runner, mount_root=MOUNT_ROOT, enforce=SELINUX_ENFORC
     value = value if point is None else str(point)
 
     def usable():
-        return (icon_point(value, mount_root) is not None and selinux_active(enforce)
+        # point no cambia: una carpeta que no valía al empezar se rechaza aunque valga después.
+        return (point is not None and icon_point(value, mount_root) == point and selinux_active(enforce)
                 and os.access(semanage, os.X_OK) and os.access(restorecon, os.X_OK)
                 and stores_labels(value, mounts))
 

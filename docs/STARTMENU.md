@@ -371,12 +371,22 @@ sudo semanage fcontext -a -t user_home_t "/mnt/<nombre>(/.*)?"
 sudo restorecon -R /mnt/<nombre>
 ```
 
-Si `/mnt` es un enlace de root a `/var/mnt` (por ejemplo `var/mnt`), se opera
-sobre la ruta real (`/var/mnt/<nombre>`), que es la que aparece en los comandos;
-la regla se escribe con `/mnt/<nombre>` cuando la política de SELinux declara
-ambas carpetas equivalentes. Solo se admite ese enlace con ese destino: se
-rechazan los demás destinos, los enlaces que haya dentro de `/mnt`, las cadenas
-de enlaces y las carpetas que otros usuarios puedan modificar.
+Si `/mnt` es un enlace de root a `/var/mnt`, absoluto o relativo (`var/mnt`),
+se opera sobre la ruta real (`/var/mnt/<nombre>`), que es la que aparece en los
+comandos; la regla se escribe con `/mnt/<nombre>` cuando la política de SELinux
+declara ambas carpetas equivalentes y, si no, con `/var/mnt/<nombre>`. Se
+revisan las reglas y equivalencias locales escritas con cualquiera de las dos
+rutas. Una equivalencia local entre `/var/mnt` y `/mnt` detiene siempre la
+reparación.
+
+Ese mismo enlace cuenta para el resto de acciones: los discos montados en
+`/var/mnt` no figuran como partición del sistema, así que se pueden **Abrir**,
+**Desmontar** y **Montar al iniciar**, y esta última reconoce como ocupado un
+punto escrito en `/etc/fstab` con la ruta real. Solo se admite ese enlace con
+ese destino. Si `/mnt` es un enlace a otro destino, pasa por otro enlace o lleva
+a una carpeta que otros usuarios puedan modificar, **Montar al iniciar** y la
+reparación lo rechazan sin cambiar nada (quitar o corregir una línea ya escrita
+sigue siendo posible). Tampoco se admiten enlaces dentro de `/mnt`.
 
 Se detiene sin cambiar nada si la consulta falla o si alguna regla o
 equivalencia local puede afectar a `/mnt/<nombre>` o a algo dentro: `semanage`
@@ -401,7 +411,11 @@ acceso. El nombre solo admite letras, números, `_` y `-`, sin enlaces
 simbólicos. En exFAT, FAT y otros montajes que no guardan etiquetas (sin
 `seclabel`) la acción aparece desactivada. Para quitar la regla:
 `sudo semanage fcontext -d "/mnt/<nombre>(/.*)?"` y después
-`sudo restorecon -R /mnt/<nombre>`.
+`sudo restorecon -R /mnt/<nombre>`. Con `/mnt` enlazado a `/var/mnt`,
+`sudo semanage fcontext -l -C` muestra con qué ruta se creó la regla: si es
+`/var/mnt/<nombre>(/.*)?`, quítala con
+`sudo semanage fcontext -d "/var/mnt/<nombre>(/.*)?"`; en los dos casos aplica
+después `sudo restorecon -R /var/mnt/<nombre>`.
 
 Las preferencias se guardan en `${XDG_CONFIG_HOME:-$HOME/.config}`.
 Si el archivo está enlazado con Stow, se actualiza su destino y se conserva el enlace.

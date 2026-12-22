@@ -9,13 +9,16 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
-- **La reparación de iconos funciona cuando `/mnt` es un enlace del sistema (#281).** Si
-  `/mnt` es un enlace de root a `/var/mnt` (por ejemplo `var/mnt`), los discos montados ahí
-  ofrecen **Reparar iconos y miniaturas**, ya no figuran como partición del sistema (vuelven a
-  poder abrirse, desmontarse y activarse) y «montar al iniciar» reconoce como ocupado un punto
-  escrito en `/etc/fstab` con la ruta real. La regla de SELinux se escribe con la ruta que
-  admite la política. Cualquier otro destino, los enlaces dentro de `/mnt`, las cadenas de
-  enlaces y las carpetas que otros puedan modificar se siguen rechazando.
+- **Discos admite que `/mnt` sea un enlace del sistema (#281).** Si `/mnt` es un enlace de
+  root a `/var/mnt`, absoluto o relativo (`var/mnt`), los discos montados ahí ofrecen
+  **Reparar iconos y miniaturas**, ya no figuran como partición del sistema (se pueden abrir,
+  desmontar y montar al iniciar) y «montar al iniciar» reconoce como ocupado un punto escrito
+  en `/etc/fstab` con la ruta real. La regla de SELinux se escribe con la ruta que admite la
+  política. Con cualquier otro destino, una cadena de enlaces o carpetas que otros puedan
+  modificar, «montar al iniciar» y la reparación no cambian nada; tampoco se admiten enlaces
+  dentro de `/mnt`. «Montar al iniciar» compara además los puntos de `/etc/fstab` sin tener
+  en cuenta barras repetidas o finales. Comprobado con pruebas unitarias; todavía no en una
+  Fedora con `/mnt` enlazado.
 
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
