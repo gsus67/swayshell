@@ -415,9 +415,23 @@ barra. Puedes ocultarlo con su propio interruptor y recuperarlo con
 - **Módulos** muestra el estado configurado de cada módulo, incluidos los
   desactivados. Si falta un paquete requerido o hay un error de configuración,
   la fila muestra el motivo aunque el interruptor esté activo.
+- **Pantalla** elige tras cuánto tiempo de inactividad se apaga la pantalla, o
+  que no se apague nunca.
 - **Zona horaria** permite buscar en la lista de `timedatectl list-timezones`.
   La confirmación y la autenticación se hacen en el mismo terminal flotante
   que usa Actualizar → Zona horaria en el menú de inicio.
+- **Sway** tiene el botón **Recargar configuración de Sway**. Antes de recargar
+  comprueba con `sway --validate` los archivos que leería la recarga, como se
+  explica en
+  [Acerca de y atajos](#acerca-de-y-atajos-opcional-about). Si hay errores no
+  recarga y muestra las líneas que Sway rechaza (como máximo 20). Si Sway no
+  puede arrancar para comprobarlos, recarga sin validar y lo avisa. La recarga
+  solo se hace al pulsar el botón: cambiar un archivo no recarga nada. Cerrar el
+  panel no interrumpe la recarga: si al terminar la pestaña no está a la vista,
+  el resultado queda en la pestaña hasta la siguiente recarga y se envía como
+  notificación del escritorio, que solo aparece si está instalado `notify-send`
+  y las notificaciones están activas. Reiniciar el shell sí corta una recarga en
+  curso, y puede no saberse si Sway llegó a recargar; también borra el resultado.
 
 **Aplicar** guarda los cambios pendientes de Módulos. **Inicio → Módulos**
 usa el mismo servicio. La lectura usa `swayshellctl list --settings` y el
@@ -1183,12 +1197,13 @@ el archivo anterior. Si el archivo cambió desde que se leyó o durante la
 comprobación, no lo pisa y lo avisa.
 
 Un solo proceso escribe y recarga la configuración de Sway cada vez: el editor de
-atajos y el de fondos esperan hasta 10 segundos a que termine el anterior y, si
-no, no guardan nada. Se comprueban los archivos que leería la recarga: con
-`sway -c`, el archivo indicado; si no, el primero de las rutas habituales.
-Además, el editor de fondos, el apagado de pantalla y el instalador comprueban el
-archivo de Sway que escriben, aunque la recarga no lo lea: con `sway -c otro`, un
-error en ese archivo también la detiene.
+atajos, el de fondos y el botón de recarga de Ajustes esperan hasta 10 segundos a
+que termine el anterior y, si no, no guardan ni recargan nada. Se comprueban los
+archivos que leería la recarga: con `sway -c`, el archivo indicado; si no, el
+primero de las rutas habituales. Además, el editor de fondos, el apagado de
+pantalla y el instalador comprueban el archivo de Sway que escriben, aunque la
+recarga no lo lea: con `sway -c otro`, un error en ese archivo también la
+detiene.
 
 Ante `SIGTERM`, `SIGHUP` o `SIGINT` entre una escritura y su comprobación se
 restauran los archivos anteriores; si llega cuando ya están comprobados, se

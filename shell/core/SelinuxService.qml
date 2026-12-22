@@ -51,6 +51,8 @@ Scope {
     readonly property bool running: process.running
     property bool timedOut: false
     property bool starting: false
+    // The new read waits for the process of a stopped one to end.
+    property bool refreshRestart: false
 
     // The booleans (getsebool -a through the helper): "" until the first answer, then "ok",
     // "unavailable", "disabled" or "error". Only name and running value; nothing else is inferred.
@@ -62,6 +64,7 @@ Scope {
     property bool booleansLoading: false
     property bool booleansTimedOut: false
     property bool booleansStarting: false
+    property bool booleansRestart: false
 
     // Exact preview of the change on screen (the command the helper would run), requested only
     // when a confirmation opens or its duration changes.
@@ -88,6 +91,10 @@ Scope {
     property var applied: null
     // {name, value, scope} of the last change that was started (for a retry in a terminal).
     property var lastRequest: null
+    // Counts the changes started here, so that who follows one of them can tell it from a later one.
+    property int booleanRuns: 0
+    // The terminal of the last change ran and was closed: what it did is not known here.
+    property bool booleanTerminalDone: false
     readonly property bool terminalRunning: terminal.running
     property bool terminalStarting: false
     // The change failed (authorization denied or the command failed): it can be retried in a terminal.
@@ -134,8 +141,17 @@ Scope {
     property var actionRevert: null
     property string actionMessageKey: ""
     property var lastAction: null
+    // What the alerts page shows of its last fix. It lives here because the page is destroyed when the
+    // window closes. `followVia` ("boolean", "contexts" or "") and `followRun` say which later change,
+    // an undo or a retry, replaced the fix; `keptFix` is the outcome of the fix while a return to
+    // enforcing owns the properties above.
+    property string followVia: ""
+    property int followRun: 0
+    property var keptFix: null
     // Added to the time the helper may take for the steps of a fix.
     property int actionMarginMs: 15000
+    // A fix of a port started or ended: the local port rules read before are not trusted any more.
+    signal portRulesTouched()
 
     Component.onDestruction: {
         stopProcess();
@@ -160,6 +176,7 @@ Scope {
 
     function stopProcess(): void {
         deadline.stop();
+        refreshRestart = false;
         killProcess(process);
         starting = false;
         loading = false;
@@ -178,15 +195,27 @@ Scope {
     }
 
     function refresh(): bool {
-        if (loading || process.running)
+        // A read past its time limit is not replaced until it is gone; a stopped one (window
+        // closed) is followed by the new one as soon as it ends. The wait has the same limit.
+        if (loading || (process.running && timedOut))
             return false;
         loading = true;
         timedOut = false;
+        if (process.running) {
+            refreshRestart = true;
+            deadline.restart();
+        } else {
+            summaryStart();
+        }
+        return true;
+    }
+
+    function summaryStart(): void {
+        refreshRestart = false;
         starting = true;
         deadline.restart();
         process.command = [interpreter, "-B", helper, "summary"];
         process.running = true;
-        return true;
     }
 
     function failRead(key: string): void {
@@ -256,19 +285,30 @@ Scope {
     // ---- Booleans -------------------------------------------------------------------------
 
     function loadBooleans(): bool {
-        if (booleansLoading || booleansProcess.running)
+        if (booleansLoading || (booleansProcess.running && booleansTimedOut))
             return false;
         booleansLoading = true;
         booleansTimedOut = false;
+        if (booleansProcess.running) {
+            booleansRestart = true;
+            booleansDeadline.restart();
+        } else {
+            booleansStart();
+        }
+        return true;
+    }
+
+    function booleansStart(): void {
+        booleansRestart = false;
         booleansStarting = true;
         booleansDeadline.restart();
         booleansProcess.command = [interpreter, "-B", helper, "booleans"];
         booleansProcess.running = true;
-        return true;
     }
 
     function stopBooleans(): void {
         booleansDeadline.stop();
+        booleansRestart = false;
         killProcess(booleansProcess);
         booleansStarting = false;
         booleansLoading = false;
@@ -355,6 +395,7 @@ Scope {
         previewLoading = true;
         if (previewProcess.running) {
             previewRestart = true;
+            previewDeadline.restart();
             killProcess(previewProcess);
             return;
         }
@@ -446,6 +487,8 @@ Scope {
         applyMessageKey = "";
         applied = null;
         lastRequest = {name: name, value: value, scope: scope};
+        booleanRuns += 1;
+        booleanTerminalDone = false;
         applyDeadline.interval = scope === "permanent" ? applyPermanentTimeoutMs : applySessionTimeoutMs;
         applyDeadline.restart();
         applyProcess.command = [interpreter, "-B", helper, "set-boolean", name, value, scope];
@@ -511,6 +554,8 @@ Scope {
             .filter(pair => pair[1])
             .map(pair => "--setenv=" + pair.join("="));
         applyMessageKey = "";
+        booleanRuns += 1;
+        booleanTerminalDone = false;
         terminalStarting = true;
         terminal.command = ["/usr/bin/systemd-run", "--user", "--wait", "--collect", "--expand-environment=no",
             "-p", "Type=exec", ...session, "--",
@@ -657,8 +702,11 @@ Scope {
         actionPreviewMessageKey = request === null ? refusal : "";
         actionPreviewLoading = request !== null;
         actionPreviewRestart = actionPreviewLoading && actionPreviewProcess.running;
+        // actionPreviewStart() starts the limit again; this one covers the wait for a stopped process.
         if (request === null)
             actionPreviewDeadline.stop();
+        else
+            actionPreviewDeadline.restart();
         if (actionPreviewProcess.running)
             killProcess(actionPreviewProcess);
         else if (request !== null)
@@ -749,6 +797,13 @@ Scope {
         if (actionApplying || actionProcess.running || applying || applyProcess.running || terminal.running
                 || !actionPreviewReady || !sameAction(request, actionRequest))
             return false;
+        if (request.action === "apply-alert-fix") {
+            keptFix = null;
+            followVia = "";
+        } else if (lastAction !== null && lastAction.action === "apply-alert-fix") {
+            keptFix = {applying: false, ok: actionOk, partial: actionPartial, key: actionMessageKey,
+                revert: actionRevert, retry: actionRetry, relabel: actionRelabelRetry, terminal: null};
+        }
         actionApplying = true;
         actionApplyStarting = true;
         actionApplyTimedOut = false;
@@ -763,6 +818,8 @@ Scope {
         actionDeadline.restart();
         actionProcess.command = [interpreter, "-B", helper, request.action, ...request.arguments];
         actionProcess.running = true;
+        if (request.fields.operation === "port")
+            portRulesTouched();
         return true;
     }
 
@@ -813,6 +870,8 @@ Scope {
             refresh();
         else if (lastAction.fields.operation === "boolean")
             loadBooleans();
+        else if (lastAction.fields.operation === "port")
+            portRulesTouched();
     }
 
     function completeAction(code: int, exitStatus: int, response: string): void {
@@ -985,14 +1044,22 @@ Scope {
         stdout: StdioCollector { id: output }
         onStarted: service.starting = false
         onRunningChanged: {
-            if (!running && service.starting) {
+            if (!running && service.refreshRestart) {
+                service.summaryStart();
+            } else if (!running && service.starting) {
                 deadline.stop();
                 service.starting = false;
                 service.loading = false;
                 service.failRead("selinux.read_failed");
             }
         }
-        onExited: (code, exitStatus) => service.applyOutput(code, exitStatus, output.text)
+        // A read that was stopped (window closed, time limit) says nothing when its process ends.
+        onExited: (code, exitStatus) => {
+            if (service.refreshRestart)
+                service.summaryStart();
+            else if (service.loading)
+                service.applyOutput(code, exitStatus, output.text);
+        }
     }
 
     Process {
@@ -1001,14 +1068,21 @@ Scope {
         stdout: StdioCollector { id: booleansOutput }
         onStarted: service.booleansStarting = false
         onRunningChanged: {
-            if (!running && service.booleansStarting) {
+            if (!running && service.booleansRestart) {
+                service.booleansStart();
+            } else if (!running && service.booleansStarting) {
                 booleansDeadline.stop();
                 service.booleansStarting = false;
                 service.booleansLoading = false;
                 service.failBooleans("selinux.read_failed");
             }
         }
-        onExited: (code, exitStatus) => service.applyBooleansOutput(code, exitStatus, booleansOutput.text)
+        onExited: (code, exitStatus) => {
+            if (service.booleansRestart)
+                service.booleansStart();
+            else if (service.booleansLoading)
+                service.applyBooleansOutput(code, exitStatus, booleansOutput.text);
+        }
     }
 
     Process {
@@ -1058,6 +1132,11 @@ Scope {
                 service.failApply("selinux.apply_failed");
             }
         }
-        onExited: service.loadBooleans()
+        // The terminal was closed. What it did is not known here: that is said, and the list is read.
+        onExited: {
+            service.booleanTerminalDone = true;
+            service.applyMessageKey = "selinux.boolean_terminal_done";
+            service.loadBooleans();
+        }
     }
 }
