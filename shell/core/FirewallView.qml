@@ -202,7 +202,57 @@ Item {
     function armConfirmation(action: var): void {
         if (!readyToMutate || !action)
             return;
+        const active = view.Window.activeFocusItem;
+        focusWasInside = Boolean(active) && isAncestor(view, active);
+        focusOrigin = focusWasInside ? active : null;
+        watchingFocus = false;
         pendingConfirmation = Object.assign({permanent: false}, action);
+    }
+
+    // What had the keyboard when the confirmation opened (it may be destroyed before it closes).
+    property Item focusOrigin: null
+    property bool focusWasInside: false
+    // What restoreFocus gave the keyboard to: the refresh after the change may still destroy it.
+    property Item focusRestored: null
+    property bool watchingFocus: false
+    readonly property Item focusedItem: view.Window.activeFocusItem
+    onFocusedItemChanged: if (watchingFocus) Qt.callLater(view.keepFocus)
+    onVisibleChanged: if (!visible) watchingFocus = false
+    onConfirmingChanged: if (!confirming) Qt.callLater(view.restoreFocus)
+
+    function isAncestor(ancestor: var, item: var): bool {
+        for (let current = item; current; current = current.parent) {
+            if (current === ancestor)
+                return true;
+        }
+        return false;
+    }
+
+    // Closing the confirmation hides the button that had the keyboard: give it back to what asked, or
+    // to the reload button if that is gone, so Tab goes on from there. Nothing moves if no control of
+    // this view had it, or if the user is already somewhere else (another page or the sidebar).
+    function restoreFocus(): void {
+        if (confirming || !visible || !focusWasInside)
+            return;
+        const active = view.Window.activeFocusItem;
+        if (active && !isAncestor(view, active) && !isAncestor(active, view))
+            return;
+        // A row already replaced by a refresh may not be destroyed yet, but taken out it is not visible.
+        const target = focusOrigin && focusOrigin.visible ? focusOrigin : reloadButton;
+        target.forceActiveFocus(Qt.TabFocusReason);
+        focusRestored = target;
+        watchingFocus = true;
+    }
+
+    // A refresh builds the lists again. If that takes away what restoreFocus chose, the keyboard falls
+    // back to an ancestor of this view: give it to the reload button. Anywhere else, the user moved it.
+    function keepFocus(): void {
+        const active = view.Window.activeFocusItem;
+        if (!watchingFocus || confirming || !visible || !active || active === focusRestored)
+            return;
+        watchingFocus = false;
+        if (isAncestor(active, view))
+            reloadButton.forceActiveFocus(Qt.TabFocusReason);
     }
 
     function cancelConfirmation(): void {
@@ -264,12 +314,14 @@ Item {
 
     component SectionHeading: Text {
         textFormat: Text.PlainText
-        elide: Text.ElideRight
+        wrapMode: Text.Wrap
         color: Theme.muted
         font.family: Theme.fontFamily
         font.pixelSize: Theme.labelFontSize
         font.bold: true
         font.capitalization: Font.AllUppercase
+        Accessible.role: Accessible.Heading
+        Accessible.name: text
     }
 
     component PolicyRow: Item {
@@ -287,7 +339,7 @@ Item {
             width: Math.min(implicitWidth, parent.width * 0.38)
             text: Theme.plainText(policyRow.heading, 48)
             textFormat: Text.PlainText
-            elide: Text.ElideRight
+            wrapMode: Text.WordWrap
             color: Theme.text
             font.family: Theme.fontFamily
             font.pixelSize: Theme.bodyFontSize
@@ -298,6 +350,8 @@ Item {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             spacing: Theme.menuRowSpacing / 2
+            Accessible.role: Accessible.Grouping
+            Accessible.name: Theme.plainText(policyRow.heading, 48)
 
             Repeater {
                 model: ["allow", "deny", "reject"]
@@ -306,6 +360,8 @@ Item {
                     required property string modelData
                     objectName: "firewallPolicy_" + policyRow.direction + "_" + modelData
                     label: view.policyLabel(modelData)
+                    // Both rows have the same three words: the name says which traffic.
+                    description: Theme.plainText(policyRow.heading, 48) + ": " + label
                     labelFontSize: Theme.labelFontSize
                     highlighted: policyRow.currentPolicy === modelData
                     color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
@@ -368,9 +424,11 @@ Item {
                         Text {
                             id: titleHeading
                             width: parent.width
-                            elide: Text.ElideRight
+                            wrapMode: Text.Wrap
                             text: I18n.t("firewall.security_title")
                             textFormat: Text.PlainText
+                            Accessible.role: Accessible.Heading
+                            Accessible.name: text
                             color: Theme.text
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.bodyFontSize + 5
@@ -383,10 +441,12 @@ Item {
                         width: parent.width
                         text: view.subtitleText
                         textFormat: Text.PlainText
-                        elide: Text.ElideRight
+                        wrapMode: Text.Wrap
                         color: view.subtitleColor
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.labelFontSize
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: text
                     }
                 }
             }
@@ -464,6 +524,7 @@ Item {
                         label: view.firewall && view.firewall.active ? I18n.t("firewall.state_active") : I18n.t("firewall.state_inactive")
                         labelColor: view.firewall && view.firewall.active ? Theme.accent : Theme.critical
                         detail: view.firewall && view.firewall.active ? I18n.t("firewall.badge_active") : I18n.t("firewall.badge_inactive")
+                        accessibleDescription: detail
                     }
                 }
 
@@ -500,7 +561,7 @@ Item {
             }
         }
 
-        // Confirmation prompt for disabling the firewall, changing default policy, or removing a rule.
+        // Confirmation prompt of every change: it shows the exact command or call before it runs.
         CommandConfirmationCard {
             id: confirmationCard
             objectName: "firewallConfirmation"
@@ -522,6 +583,8 @@ Item {
                 spacing: Theme.menuRowSpacing
                 visible: Boolean(view.firewall && view.firewall.backend === "firewalld"
                     && view.pendingConfirmation && ["port", "service", "toggle", "remove"].includes(view.pendingConfirmation.kind))
+                Accessible.role: Accessible.Grouping
+                Accessible.name: I18n.t("firewall.duration")
                 Repeater {
                     model: ["firewall.until_restart", "firewall.per_rule_permanent"]
                     IconButton {
@@ -529,6 +592,8 @@ Item {
                         required property int index
                         label: I18n.t(modelData)
                         highlighted: Boolean(view.pendingConfirmation && view.pendingConfirmation.permanent) === (index === 1)
+                        checkable: true
+                        checked: highlighted
                         interactive: view.canMutateNow && (index === 0 || view.firewall.canSavePermanent !== false)
                         onClicked: if (interactive) view.pendingConfirmation = Object.assign({}, view.pendingConfirmation, {permanent: index === 1})
                     }
@@ -581,8 +646,11 @@ Item {
         }
 
         Flow {
+            objectName: "firewallTabs"
             width: parent.width
             spacing: Theme.menuRowSpacing
+            Accessible.role: Accessible.PageTabList
+            Accessible.name: I18n.t("firewall.tabs")
             Repeater {
                 model: ["rules", "zones", "connections", "logs"]
                 IconButton {
@@ -591,6 +659,8 @@ Item {
                     objectName: "firewallTab_" + modelData
                     label: I18n.t("firewall.tab_" + modelData)
                     highlighted: view.currentTab === index
+                    checkable: true
+                    checked: highlighted
                     Accessible.role: Accessible.PageTab
                     onClicked: view.currentTab = index
                 }
@@ -646,6 +716,8 @@ Item {
                     Flow {
                         width: parent.width
                         spacing: Theme.menuRowSpacing
+                        Accessible.role: Accessible.Grouping
+                        Accessible.name: I18n.t("firewall.zone")
 
                         Repeater {
                             model: view.firewall ? view.firewall.zones : []
@@ -654,6 +726,8 @@ Item {
                                 label: Theme.plainText(modelData, 32)
                                 labelFontSize: Theme.labelFontSize
                                 highlighted: view.firewall && view.firewall.zone === modelData
+                                checkable: true
+                                checked: highlighted
                                 color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                                 interactive: view.readyToMutate && view.firewall.canSetZone !== false && !highlighted
                                 opacity: interactive || highlighted ? 1 : Theme.disabledControlOpacity
@@ -716,6 +790,33 @@ Item {
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
                     flickableDirection: Flickable.VerticalFlick
+                    // The rows have no controls: without this the keyboard could not scroll them.
+                    activeFocusOnTab: contentHeight > height
+                    Accessible.role: Accessible.List
+                    Accessible.name: I18n.t(view.currentTab === 2 ? "firewall.tab_connections" : "firewall.tab_logs")
+                    Keys.onUpPressed: scrollBy(-Theme.rowHeight)
+                    Keys.onDownPressed: scrollBy(Theme.rowHeight)
+                    Keys.onPressed: event => {
+                        const steps = {[Qt.Key_PageUp]: -height, [Qt.Key_PageDown]: height,
+                            [Qt.Key_Home]: -contentHeight, [Qt.Key_End]: contentHeight};
+                        if (steps[event.key] === undefined)
+                            return;
+                        scrollBy(steps[event.key]);
+                        event.accepted = true;
+                    }
+
+                    function scrollBy(delta: real): void {
+                        contentY = Math.max(0, Math.min(contentHeight - height, contentY + delta));
+                    }
+
+                    Rectangle {
+                        parent: activityList
+                        anchors.fill: parent
+                        visible: activityList.activeFocus
+                        color: Theme.clear
+                        border.width: Math.max(1, Theme.borderWidth)
+                        border.color: Theme.accent
+                    }
                     Column {
                         id: activityRows
                         objectName: "firewallActivityRows"
@@ -733,6 +834,8 @@ Item {
                                 wrapMode: Text.WrapAnywhere
                                 color: Theme.text
                                 font { family: Theme.fontFamily; pixelSize: Theme.bodyFontSize }
+                                Accessible.role: Accessible.ListItem
+                                Accessible.name: text
                             }
                         }
                     }
@@ -750,8 +853,9 @@ Item {
                 spacing: Theme.menuRowSpacing
                 Item {
                     width: parent.width
-                    implicitHeight: newRule.implicitHeight
+                    implicitHeight: Math.max(newRule.implicitHeight, inboundHeading.implicitHeight)
                     SectionHeading {
+                        id: inboundHeading
                         anchors { left: parent.left; right: newRule.left; rightMargin: Theme.spacing; verticalCenter: parent.verticalCenter }
                         text: I18n.t("firewall.inbound_rules")
                     }
@@ -761,6 +865,8 @@ Item {
                         anchors.right: parent.right
                         label: I18n.t("firewall.new_rule")
                         highlighted: view.editorOpen
+                        checkable: true
+                        checked: view.editorOpen
                         onClicked: view.editorOpen = !view.editorOpen
                     }
                 }
@@ -811,11 +917,15 @@ Item {
                         Row {
                             width: parent.width
                             spacing: Theme.menuRowSpacing
+                            Accessible.role: Accessible.Grouping
+                            Accessible.name: I18n.t("firewall.rule_mode")
 
                             IconButton {
                                 label: I18n.t("firewall.mode_port")
                                 labelFontSize: Theme.labelFontSize
                                 highlighted: view.addMode === 0
+                                checkable: true
+                                checked: highlighted
                                 color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                                 onClicked: view.addMode = 0
                             }
@@ -823,6 +933,8 @@ Item {
                                 label: I18n.t("firewall.mode_service")
                                 labelFontSize: Theme.labelFontSize
                                 highlighted: view.addMode === 1
+                                checkable: true
+                                checked: highlighted
                                 color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                                 onClicked: view.addMode = 1
                             }
@@ -846,6 +958,7 @@ Item {
                                     placeholder: I18n.t("firewall.port_placeholder")
                                     maximumLength: 15
                                     invalid: view.portText.trim() !== "" && !view.portValid
+                                    description: invalid ? I18n.t("firewall.port_invalid") : ""
                                     onEdited: value => view.portText = value
                                     onAccepted: view.submitPort()
                                 }
@@ -853,6 +966,8 @@ Item {
                                 Row {
                                     id: protoRow
                                     spacing: Theme.menuRowSpacing / 2
+                                    Accessible.role: Accessible.Grouping
+                                    Accessible.name: I18n.t("firewall.protocol")
 
                                     Repeater {
                                         model: ["tcp", "udp"]
@@ -861,6 +976,8 @@ Item {
                                             label: modelData.toUpperCase()
                                             labelFontSize: Theme.labelFontSize
                                             highlighted: view.protocol === modelData
+                                            checkable: true
+                                            checked: highlighted
                                             color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                                             onClicked: view.protocol = modelData
                                         }
@@ -901,6 +1018,8 @@ Item {
                             Flow {
                                 width: parent.width
                                 spacing: Theme.menuRowSpacing
+                                Accessible.role: Accessible.Grouping
+                                Accessible.name: I18n.t("firewall.mode_service")
 
                                 Repeater {
                                     model: view.firewall ? view.firewall.commonServices : []
@@ -909,6 +1028,8 @@ Item {
                                         label: Theme.plainText(modelData.label + " (" + modelData.port + ")", 40)
                                         labelFontSize: Theme.labelFontSize
                                         highlighted: view.selectedService === modelData.id
+                                        checkable: true
+                                        checked: highlighted
                                         color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
                                         onClicked: view.selectedService = modelData.id
                                     }
@@ -952,12 +1073,16 @@ Item {
                     width: parent.width
                     spacing: Theme.menuRowSpacing
                     visible: Boolean(view.firewall && view.firewall.ruleZones && view.firewall.ruleZones.length > 1)
+                    Accessible.role: Accessible.Grouping
+                    Accessible.name: I18n.t("firewall.rule_zone")
                     Repeater {
                         model: view.firewall ? view.firewall.ruleZones || [] : []
                         IconButton {
                             required property string modelData
                             label: Theme.plainText(modelData, 64)
                             highlighted: view.firewall.ruleZone === modelData
+                            checkable: true
+                            checked: highlighted
                             interactive: view.rulesEditable && !highlighted
                             onClicked: view.firewall.ruleZone = modelData
                         }
@@ -995,6 +1120,7 @@ Item {
                         labelColor: !view.firewall.rulesLoaded ? Theme.muted : modelData.allowed ? Theme.accent : Theme.critical
                         contextLabel: modelData.port.toUpperCase()
                         detail: !view.firewall.rulesLoaded ? view.rulesUnavailableText : I18n.t(modelData.allowed ? "firewall.allowed" : "firewall.no_explicit_rule")
+                        accessibleDescription: contextLabel + " · " + detail
                         plainDetail: true
                         switchVisible: true
                         switchChecked: modelData.allowed
@@ -1008,6 +1134,8 @@ Item {
                 IconButton {
                     label: I18n.t("firewall.advanced_rules")
                     highlighted: view.advancedOpen
+                    checkable: true
+                    checked: view.advancedOpen
                     onClicked: view.advancedOpen = !view.advancedOpen
                 }
             }
@@ -1136,6 +1264,7 @@ Item {
                                         font.capitalization: Font.AllUppercase
                                     }
                                     Text {
+                                        id: targetText
                                         width: Math.max(0, parent.width - kindText.implicitWidth - parent.spacing)
                                         text: Theme.plainText(ruleCard.modelData.target || "", 2048)
                                         textFormat: Text.PlainText
@@ -1147,6 +1276,7 @@ Item {
                                 }
 
                                 Text {
+                                    id: ruleDetail
                                     width: parent.width
                                     visible: text !== ""
                                     text: {
@@ -1190,6 +1320,11 @@ Item {
                                 visible: Boolean(ruleCard.modelData.removable && !ruleCard.modelData.system)
                                 icon: Icons.glyph("trash")
                                 label: I18n.t("firewall.remove")
+                                // Each rule has this button: its name says which one it removes.
+                                description: I18n.t("firewall.remove_named", {rule: [kindText.text, targetText.text,
+                                    ruleDetail.text].filter(part => part !== "").join(" ")})
+                                // The whole rule: two long ones may differ only at the end.
+                                accessibleNameLimit: 8192
                                 labelFontSize: Theme.labelFontSize
                                 interactive: view.rulesEditable
                                 color: Theme.surfaceGlass
