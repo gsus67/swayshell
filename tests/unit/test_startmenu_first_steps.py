@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shlex
 import shutil
 import subprocess
 import sys
@@ -179,7 +180,7 @@ class PanelTests(unittest.TestCase):
 
 @unittest.skipUnless(QS, "Quickshell requerido")
 class LoginQueryTests(unittest.TestCase):
-    """The guide opens at every login, so showing it must not query the system."""
+    """The guide opens at every login, so showing it must not probe the system."""
 
     def run_guide(self, scenario):
         with tempfile.TemporaryDirectory() as directory:
@@ -190,8 +191,15 @@ class LoginQueryTests(unittest.TestCase):
                 shutil.copytree(ROOT / "shell" / name, session / name)
             for name in ("ui", "icons"):
                 (session / name).symlink_to(ROOT / "shell" / name, target_is_directory=True)
-            for name in ("i18n", "themes", "bin", "lib", "config"):
+            for name in ("i18n", "themes", "lib", "config"):
                 (root / name).symlink_to(ROOT / name, target_is_directory=True)
+            # What opening the menu reads: each program records that it ran.
+            (root / "bin").mkdir()
+            control = root / "bin/swayshellctl"
+            control.write_text('#!/bin/sh\necho "swayshellctl $*" >> "$GUIDE_READS"\n'
+                               f'exec {shlex.quote(str(ROOT / "bin/swayshellctl"))} "$@"\n', encoding="utf-8")
+            control.chmod(0o700)
+            (session / "modules/startmenu/apps.py").write_text(STUB_CATALOG, encoding="utf-8")
             (session / "shell.qml").write_text(LOGIN_PROBE, encoding="utf-8")
             (session / "modules/startmenu/maintenance.py").write_text(STUB_HELPER, encoding="utf-8")
             launcher = root / "systemd-run"
@@ -204,9 +212,11 @@ class LoginQueryTests(unittest.TestCase):
             (root / "state/swayshell").mkdir(parents=True)
             (root / "state/swayshell/windows-vm.json").write_text("{}")
             log = root / "queries.log"
+            reads = root / "reads.log"
             env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
                    "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": str(root / "home-config"),
                    "XDG_STATE_HOME": str(root / "state"), "GUIDE_LOG": str(log), "GUIDE_SCENARIO": scenario,
+                   "GUIDE_READS": str(reads),
                    # By file URL, as the shell loads module panels: their sibling types resolve.
                    "GUIDE_PANEL": (session / "modules/startmenu/Panel.qml").as_uri()}
             env.pop("WAYLAND_DISPLAY", None)
@@ -216,10 +226,22 @@ class LoginQueryTests(unittest.TestCase):
             self.assertIn("LOGIN_OK", output)
             self.assertNotIn("TypeError", output)
             self.assertNotIn("ReferenceError", output)
+            self.reads = set(reads.read_text().splitlines()) if reads.exists() else set()
             return log.read_text().splitlines() if log.exists() else []
 
-    def test_showing_the_guide_queries_nothing(self):
+    def test_showing_the_guide_probes_nothing(self):
         self.assertEqual(self.run_guide("guide"), [])
+        # docs/STARTMENU.md names what opening the guide does read.
+        self.assertEqual(self.reads, {"apps.py", "swayshellctl list --settings"})
+
+    def test_searching_drops_the_windows_step_that_was_waiting(self):
+        # Typing, or typing and erasing again, before the probe answers.
+        for scenario in ("typed", "erased"):
+            with self.subTest(scenario=scenario):
+                self.assertEqual(self.run_guide(scenario), ["probe"])
+
+    def test_a_windows_step_whose_row_goes_away_is_forgotten(self):
+        self.assertEqual(self.run_guide("gone"), ["probe"])
 
     def test_the_windows_step_asks_first_and_then_opens(self):
         queries = self.run_guide("windows")
@@ -248,7 +270,17 @@ import sys
 
 with open(os.environ["GUIDE_LOG"], "a", encoding="utf-8") as log:
     log.write(sys.argv[1] + "\n")
-print(json.dumps({"foot": True, "terminal": True, "windows_vm": True, "removals": {"windows_vm": True}}))
+found = os.environ["GUIDE_SCENARIO"] != "gone"
+print(json.dumps({"foot": True, "terminal": True, "windows_vm": found, "removals": {"windows_vm": found}}))
+'''
+
+
+STUB_CATALOG = r'''
+import os
+
+with open(os.environ["GUIDE_READS"], "a", encoding="utf-8") as log:
+    log.write("apps.py\n")
+print("[]")
 '''
 
 
@@ -328,11 +360,16 @@ ShellRoot {
                             "Without Thunar the files step is dimmed");
                         apps.entries = [root.app("thunar.desktop")];
                         root.check(panel.interactive(root.row("step-files")), "With Thunar it opens");
-                        if (root.scenario === "windows") {
+                        if (root.scenario === "search") {
+                            panel.searchField.text = "firefox";
+                        } else if (root.scenario !== "guide") {
                             root.check(panel.interactive(root.row("step-windows")), "The row can be chosen");
                             panel.activate(root.row("step-windows"));
-                        } else if (root.scenario === "search") {
-                            panel.searchField.text = "firefox";
+                            root.check(panel.pendingStep === "step-windows", "The step waits for the probe");
+                            if (root.scenario === "typed" || root.scenario === "erased")
+                                panel.searchField.text = "firefox";
+                            if (root.scenario === "erased")
+                                panel.searchField.text = "";
                         }
                     }
                     phase = 2;
@@ -342,6 +379,9 @@ ShellRoot {
                         || (root.scenario === "windows" ? loader.item.closing
                             : loader.item.maintenanceData.foot === true)) && ++settled === 20) {
                     root.check(root.hibernateChecks === (root.scenario === "guide" ? 0 : 1), "One hibernation check");
+                    root.check(loader.item.pendingStep === "", "Nothing is left waiting");
+                    if (["typed", "erased", "gone"].includes(root.scenario))
+                        root.check(!loader.item.closing, "The dropped step does not open anything");
                     console.log("LOGIN_OK"); Qt.quit();
                 }
             } catch (error) {

@@ -99,7 +99,9 @@ FocusScope {
         item("energy", "module.power.name", "energy", "Power Energy", true, 8)
     ].sort((a, b) => a.order - b.order)
     // A short guide for someone new here: every step opens something that already exists.
-    readonly property var firstStepRows: {
+    readonly property var firstStepRows: firstStepList()
+    // A function too: the probe's answer can be handled before the property is rebuilt.
+    function firstStepList(): var {
         const step = (id, key, icon, english, description) => Object.assign(
             item(id, key, icon, english), {description, detail: ">"});
         const rows = [
@@ -720,7 +722,11 @@ FocusScope {
         onTriggered: panel.probeForPage()
     }
     onPageChanged: probeForPage()
-    onFilteringChanged: probeForPage()
+    // Searching leaves behind the step that was waiting for the probe.
+    onFilteringChanged: {
+        pendingStep = "";
+        probeForPage();
+    }
     onVisibleChanged: if (visible) panel.apps.refresh()
     onConfirmingChanged: if (!confirming) search.forceActiveFocus()
     onShowingShortcutsChanged: if (showingShortcuts) shortcutPanel.item?.forceActiveFocus()
@@ -1816,11 +1822,14 @@ FocusScope {
         id: maintenance
         probeOnStart: false
         onLoadingChanged: {
-            const step = loading ? undefined : panel.firstStepRows.find(entry => entry.id === panel.pendingStep);
-            if (!step)
+            if (loading)
                 return;
+            // One answer ends the wait, even if the row went away with it.
+            const step = panel.firstStepList().find(entry => entry.id === panel.pendingStep);
             panel.pendingStep = "";
-            panel.activate(Object.assign({page: "first-steps"}, step));
+            // Composing a search has not changed its text yet, but it has moved on too.
+            if (step && !search.preeditText)
+                panel.activate(Object.assign({page: "first-steps"}, step));
         }
         onLaunchFinished: (success, files) => {
             if (success)
