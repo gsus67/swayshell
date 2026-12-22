@@ -753,21 +753,22 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   Apagar el adaptador también detiene la búsqueda y el emparejamiento. En los dos
   casos, si así se corta uno de ellos, o seguía en pantalla el aviso de su fallo,
   el panel dice que el adaptador ha cambiado o que el Bluetooth está apagado. El
-  aviso de un fallo se mantiene aunque después no se pueda leer el estado. El
-  ayudante
-  registra un agente de emparejamiento propio que solo responde por el equipo
-  elegido y no confirma ninguna pregunta por su cuenta: el código se confirma o se
-  rechaza en el panel, o se escribe el PIN o el código que muestre el equipo. Un
-  equipo sin pantalla ni teclado (auriculares, altavoces, muchos ratones) puede
-  emparejarse sin ninguna pregunta al pulsar «Emparejar» (modo «Just Works»), sin
-  protección frente a un intermediario. Rechaza las autorizaciones de
-  servicio. En cuanto BlueZ empareja, el panel lo da por emparejado; después
-  marca el equipo como de confianza e intenta conectarlo, y un fallo en esos dos
-  pasos no anula el emparejamiento. Cuando el ayudante de emparejamiento termina,
-  por cualquier causa, se releen los equipos sin esperar el reintento de una
-  lectura fallida. Todo se maneja con el teclado. En ajustes rápidos, «Gestionar
-  dispositivos Bluetooth» abre los mismos controles cuando el módulo `bluetooth`
-  está apagado y el adaptador encendido.
+  aviso de un fallo se mantiene aunque después no se pueda leer el estado. Cuando
+  el adaptador vuelve a leerse encendido, tras estar apagado u oculto, se retiran
+  los avisos de que no hay adaptador, de que el servicio no responde y de que el
+  Bluetooth está apagado. El ayudante registra un agente de emparejamiento propio
+  que solo responde por el equipo elegido y no confirma ninguna pregunta por su
+  cuenta: el código se confirma o se rechaza en el panel, o se escribe el PIN o el
+  código que muestre el equipo. Un equipo sin pantalla ni teclado (auriculares,
+  altavoces, muchos ratones) puede emparejarse sin ninguna pregunta al pulsar
+  «Emparejar» (modo «Just Works»), sin protección frente a un intermediario.
+  Rechaza las autorizaciones de servicio. En cuanto BlueZ empareja, el panel lo
+  da por emparejado; después marca el equipo como de confianza e intenta
+  conectarlo, y un fallo en esos dos pasos no anula el emparejamiento. Cuando el
+  ayudante de emparejamiento termina, por cualquier causa, se releen los equipos
+  sin esperar el reintento de una lectura fallida. Todo se maneja con el teclado.
+  En ajustes rápidos, «Gestionar dispositivos Bluetooth» abre los mismos
+  controles cuando el módulo `bluetooth` está apagado y el adaptador encendido.
   No ejecuta nada al arrancar: el widget se muestra mientras el módulo esté
   habilitado y no se comprueba `bluetoothctl` ni se lee `show` hasta que se abre un
   panel (el suyo o el de controles) o se pide una acción. Con un panel abierto,

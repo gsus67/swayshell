@@ -94,7 +94,7 @@ function bluetoothService() {
     const calls = [];
     const ctx = vm.createContext({Model: model, snapshot: null, stage: '', nextAttempt: 0,
         retryDelay: 30000, messageKey: '', devicesPending: false, devicesUrgent: false, connecting: false,
-        listsAdapter: '', stale: false,
+        listsAdapter: '', listsPowered: false, stale: false,
         Core: {I18n: {t: key => key}}, showOutput: '', knownOutput: '',
         pairedOutput: '', connectedOutput: '', watching: false, viewers: 0, failed: false,
         helper: 'helper', found: [], prompt: null, target: '', targetName: '', scanWanted: false,
@@ -320,6 +320,7 @@ const FOUND = '22:33:44:55:66:77';
 function pairingService() {
     const s = bluetoothService();
     s.snapshot = model.bluetooth(f.show, f.devices, f.paired, f.connected);
+    s.listsPowered = true;
     return s;
 }
 function search(s) {
@@ -622,6 +623,51 @@ test('A helper error survives a failed read of an unchanged controller', () => {
     assert.equal(s.messageKey, 'bluetooth.error_failed');
     s.release();
     assert.equal(s.messageKey, '');
+
+    const off = f.show.replace('Powered: yes', 'Powered: no');
+    const read = (service, show) => { service.nextAttempt = 0; service.refresh(); service.reply(0, show); };
+    const endSearch = (service, code) => {
+        search(service);
+        service.scanLine('{"event":"error","code":"' + code + '"}');
+        service.scanner.running = false;
+        service.scanEnded();
+    };
+    const hide = service => { service.refresh(); service.reply(1); assert.equal(service.snapshot, null); };
+    // The state of the adapter is no longer news once it is read on again, after being hidden or off.
+    for (const code of ['no_adapter', 'unavailable', 'powered_off']) {
+        const hidden = readService();
+        endSearch(hidden, code);
+        hide(hidden);
+        assert.equal(hidden.messageKey, 'bluetooth.error_' + code);
+        read(hidden, f.show);
+        assert.equal(hidden.messageKey, '', code);
+    }
+    // Turned off and on again from outside the panel.
+    const toggled = readService();
+    search(toggled);
+    read(toggled, off);
+    assert.equal(toggled.messageKey, 'bluetooth.error_powered_off');
+    read(toggled, off);
+    assert.equal(toggled.messageKey, 'bluetooth.error_powered_off');
+    read(toggled, f.show);
+    assert.equal(toggled.messageKey, '');
+    // What explains an attempt stays.
+    const changed = readService();
+    search(changed);
+    changed.refresh();
+    lists(changed, OTHER_SHOW.replace('yes', 'no'));
+    read(changed, OTHER_SHOW);
+    assert.equal(changed.powered, true);
+    assert.equal(changed.messageKey, 'bluetooth.error_adapter_changed');
+    // Turned off while the reading was failing: it was on when last published.
+    const gone = readService();
+    endSearch(gone, 'failed');
+    hide(gone);
+    read(gone, off);
+    assert.equal(gone.powered, false);
+    assert.equal(gone.messageKey, 'bluetooth.error_powered_off');
+    read(gone, f.show);
+    assert.equal(gone.messageKey, '');
 });
 
 test('Nothing acts on the lists of a controller that is gone', () => {

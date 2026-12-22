@@ -30,6 +30,8 @@ Item {
     property bool devicesUrgent: false
     // The controller of the last published lists, kept while the adapter is hidden after a failed read.
     property string listsAdapter: ""
+    // Whether it was on then, so that turning it off is noticed after a failed read too.
+    property bool listsPowered: false
     // `show` answered with another controller and its lists are not published yet.
     property bool stale: false
     property double nextAttempt: 0
@@ -237,9 +239,13 @@ Item {
         failed = false;
         // Read before assigning: a view may go away with the adapter and release the helpers by itself.
         // Another controller that is off was not switched off: its own warning stays.
-        const switchedOff = !stale && powered && !next.powered;
+        const switchedOff = !stale && listsPowered && !next.powered;
         const interrupted = switchedOff && (scanWanted || pairWanted || messageKey.startsWith("bluetooth.error_"));
+        // Hidden or off until now and read on: a notice about that state is over. Why an attempt ended stays.
+        if (next.powered && !powered && ["bluetooth.error_no_adapter", "bluetooth.error_unavailable",
+            "bluetooth.error_powered_off"].includes(messageKey)) messageKey = "";
         listsAdapter = next.adapter;
+        listsPowered = next.powered;
         stale = false;
         if (JSON.stringify(snapshot) !== JSON.stringify(next)) snapshot = next;
         retryDelay = 30000; nextAttempt = 0;
