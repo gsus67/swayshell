@@ -4938,8 +4938,115 @@ ShellRoot {
 }
 """
 
+# Processes that do not go when they are killed (as one in uninterruptible sleep): the new read that
+# waits for them still ends at its time limit.
+STUCK_QML = """
+import QtQuick
+import Quickshell
+import qs.core
+
+ShellRoot {
+    id: root
+
+    SelinuxService {
+        id: selinux
+        interpreter: %(python)s; helper: %(sleeper)s; timeoutMs: 1500; actionPreviewTimeoutMs: 1500
+    }
+    SelinuxContextsService { id: contexts; interpreter: %(python)s; helper: %(sleeper)s; timeoutMs: 1500 }
+    FirewallService { id: firewall; helper: %(sleeper)s }
+    SpeedTest { id: speed; ifname: "lo"; phaseTimeoutMs: 1500 }
+""" + GAP_HELPERS_QML + """
+    property int phase: 0
+    readonly property var all: [selinux, contexts, firewall, speed]
+
+    function ask() {
+        selinux.refresh();
+        selinux.loadBooleans();
+        selinux.requestPreview("virt_use_usb", "on", "session");
+        selinux.requestActionPreview({action: "set-enforcing", arguments: [], fields: {}}, "");
+        contexts.requestPreview({action: "relabel", path: "/srv/www", scope: "single"});
+        firewall.requestPreview({kind: "test"});
+    }
+    function loading() {
+        return [selinux.loading, selinux.booleansLoading, selinux.previewLoading, selinux.actionPreviewLoading,
+                contexts.previewLoading, firewall.previewLoading];
+    }
+    function processes() {
+        return all.reduce((list, item) => list.concat(item.testProcesses()), []);
+    }
+    function stopAll() {
+        selinux.stopProcess();
+        selinux.stopBooleans();
+        selinux.clearPreview();
+        selinux.clearActionPreview();
+        contexts.clearPreview();
+        firewall.clearPreview();
+    }
+
+    function tick() {
+        ticks++;
+        if (ticks > 240) {
+            check("timed_out_" + phase + "_" + JSON.stringify(loading()) + speed.state, false);
+        } else if (phase === 0) {
+            if (!processes().every(item => Number(item.processId) > 0))
+                return;
+            all.forEach(item => item.testUnkillable = true);
+            stopAll();
+            ask();
+            check("speed_waits", speed.start() && speed.pendingRestart);
+            check("all_wait", loading().every(Boolean));
+            phase = 1;
+            return;
+        } else if (phase === 1) {
+            if (loading().some(Boolean) || speed.state === "latency")
+                return;
+            check("summary_limit", selinux.status === "error" && selinux.messageKey === "selinux.timeout");
+            check("booleans_limit", selinux.booleansMessageKey === "selinux.timeout");
+            check("preview_limit", selinux.previewMessageKey === "selinux.timeout");
+            check("action_limit", selinux.actionPreviewMessageKey === "selinux.timeout");
+            check("contexts_limit", contexts.previewMessageKey === "selinux.timeout");
+            check("firewall_limit", firewall.previewFailed);
+            check("speed_limit", speed.state === "error" && !speed.pendingRestart);
+            // Past its limit a read is not replaced while the old one is still there.
+            check("no_second_wait", !selinux.refresh() && !selinux.loadBooleans());
+            all.forEach(item => item.testUnkillable = false);
+            stopAll();
+            speed.testKill();
+            phase = 2;
+            return;
+        } else {
+            if (processes().some(item => item.running))
+                return;
+            // The old processes are gone: nothing that gave up starts late.
+            check("nothing_late", !loading().some(Boolean) && speed.state === "error");
+        }
+        ticker.stop();
+        finish("STUCK_QML");
+    }
+
+    Timer {
+        interval: 0
+        running: true
+        onTriggered: {
+            root.ask();
+            speed.testProbe([%(python)s, %(sleeper)s]);
+            ticker.start();
+        }
+    }
+    Timer { id: ticker; interval: 50; repeat: true; onTriggered: root.tick() }
+}
+"""
+
+
+def unkillable(line, processes):
+    """Patch of a kill function: `testUnkillable` leaves the process as one the kernel cannot end."""
+    return ("    " + line, "    property bool testUnkillable: false\n"
+            "    function testProcesses(): var { return [" + processes + "]; }\n    " + line
+            + " && !testUnkillable")
+
+
 # Access for the tests to the processes and the Timer the service keeps to itself.
-SERVICE_HOOKS = ("    function stopAction(): void {", """    readonly property int actionDeadlineMs: actionDeadline.interval
+SERVICE_HOOKS =("    function stopAction(): void {", """    readonly property int actionDeadlineMs: actionDeadline.interval
     function testTarget(which: string): var {
         return which === "apply" ? applyProcess : which === "action" ? actionProcess : terminal;
     }
@@ -5056,6 +5163,35 @@ class SelinuxQmlTests(QuickshellCase):
             ('["/usr/bin/systemd-run", "--user"', '[root.launcher, "--user"'),
         ]}
         self.run_qml(build, "ALERTS_FOLLOW_QML_OK", patches=patches)
+
+    def test_a_read_that_waits_for_a_stuck_one_has_a_time_limit(self):
+        def build(base):
+            sleeper = base / "sleeper.py"
+            sleeper.write_text("import time\ntime.sleep(20)\n", encoding="utf-8")
+            return STUCK_QML % {**self.gap_values(), "sleeper": json.dumps(str(sleeper))}
+
+        kill = "function killProcess(target: var): void {\n        if (target.running"
+        patches = {
+            "SelinuxService.qml": [
+                unkillable(kill, "process, booleansProcess, previewProcess, actionPreviewProcess")],
+            "SelinuxContextsService.qml": [unkillable(kill, "previewProcess")],
+            "FirewallService.qml": [
+                ("readonly property string helper:", "property string helper:"),
+                unkillable("function previewStop(): void {\n        if (previewProcess.running", "previewProcess"),
+                ("if (!action || !active", 'if (action && action.kind === "test")\n            return ["test"];\n'
+                 "        if (!action || !active"),
+                ("interval: 10000", "interval: 1500"),
+            ],
+            "SpeedTest.qml": [
+                ("    function stopProcess(proc) {\n        if (!proc || !proc.running)",
+                 "    property bool testUnkillable: false\n"
+                 "    function testProcesses() { return [mainProbe]; }\n"
+                 "    function testProbe(command) { mainProbe.command = command; mainProbe.running = true; }\n"
+                 "    function testKill() { stopProcess(mainProbe); }\n"
+                 "    function stopProcess(proc) {\n        if (!proc || !proc.running || testUnkillable)"),
+            ],
+        }
+        self.run_qml(build, "STUCK_QML_OK", patches=patches)
 
     def test_closing_the_window_during_a_read_keeps_the_last_good_state(self):
         def build(base):

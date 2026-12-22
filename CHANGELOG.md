@@ -21,7 +21,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   denegaciones se leen solo tras confirmar los comandos exactos, y cancelar o cerrar la
   ventana detiene la lectura. Las sugerencias seguras se revisan y aplican, las avanzadas
   son de solo lectura y se copian solo si el texto está intacto, y el resultado permite
-  deshacer o reintentar. Si falta `setroubleshoot-server`, la página ayuda a instalarlo, y
+  deshacer o reintentar. Si falta `setroubleshoot-server`, la página ayuda a instalarlo
+  (cancelar al pedir la clave o cerrar la terminal antes de instalar no deja aviso), y
   el resumen ofrece volver a Enforcing desde el modo permisivo.
 - **SELinux: backend de los avisos de denegaciones (PR 6b, refs #209).** El puente y el
   servicio leen los avisos con `sealert` (solo cuando se pide), aplican únicamente las

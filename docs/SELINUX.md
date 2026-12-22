@@ -837,12 +837,23 @@ cuántos hay.
 - Si falta `setroubleshoot-server`, una tarjeta muestra la orden de `dnf` y puede abrir
   una terminal con ella escrita; no se ejecuta hasta que el usuario pulsa Intro. Si la
   terminal no llega a abrirse o la orden falla, la tarjeta se queda y lo indica.
+- La clave se pide primero con `sudo -v`, que no ejecuta ninguna orden. Cancelar en esa
+  terminal (cambiar o no confirmar la orden, Ctrl+C al pedir la clave o cerrar la ventana
+  en cualquiera de esos momentos) deja la tarjeta sin ningún aviso. Interrumpir (Ctrl+C o
+  cerrar la ventana) con la orden en marcha la deja con el aviso de que la instalación
+  puede haber quedado a medias. Si `sudoers` no conserva la credencial, `sudo` vuelve a
+  pedir la clave al ejecutar la orden, y una interrupción ahí ya cuenta como con la orden
+  en marcha.
+- Si la ventana se reabre mientras una lectura detenida del estado o de los booleanos aún
+  no ha terminado, se lanza otra al terminar esa. La espera tiene el mismo límite de tiempo
+  que la lectura.
 - Filtros «Todos» y «Con solución aplicable», y búsqueda por programa o ruta. Sin
   coincidencias se muestra el término buscado y «Limpiar filtro».
 - Un aviso sin proceso o sin destino conocidos lleva un título alternativo.
 - Una sugerencia segura se aplica con «Revisar y aplicar…», tras ver los comandos exactos.
   Una avanzada es de solo lectura, con «Copiar comando» solo si el texto mostrado es la
-  orden tal como llegó (si no, lo dice una nota). Una descartada no se muestra.
+  orden tal como llegó (si no, lo dice una nota); se copia sin el prefijo `# ` o `$ `.
+  Una descartada no se muestra.
 - El texto de `sealert` se pinta siempre como texto plano.
 - Tras aplicar, la tarjeta de resultado ofrece deshacer o reintentar cuando el servicio lo
   permite, cada uno con su propia confirmación. Deshacer una regla de puerto pide leer

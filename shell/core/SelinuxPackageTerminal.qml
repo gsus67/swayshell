@@ -52,7 +52,8 @@ Scope {
             }
         }
         onExited: (exitCode, exitStatus) => {
-            // The codes of terminal_prompt.py. 125 (CANCELLED): no at the prompt, nothing ran.
+            // The codes of terminal_prompt.py. 125 (CANCELLED): no at the prompt or at the password, or
+            // the window closed there; nothing ran.
             if (exitCode === 125 && exitStatus === 0)
                 return;
             // 130 (INTERRUPTED): stopped while the command ran.

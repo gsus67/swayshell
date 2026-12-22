@@ -196,15 +196,17 @@ Scope {
 
     function refresh(): bool {
         // A read past its time limit is not replaced until it is gone; a stopped one (window
-        // closed) is followed by the new one as soon as it ends.
+        // closed) is followed by the new one as soon as it ends. The wait has the same limit.
         if (loading || (process.running && timedOut))
             return false;
         loading = true;
         timedOut = false;
-        if (process.running)
+        if (process.running) {
             refreshRestart = true;
-        else
+            deadline.restart();
+        } else {
             summaryStart();
+        }
         return true;
     }
 
@@ -287,10 +289,12 @@ Scope {
             return false;
         booleansLoading = true;
         booleansTimedOut = false;
-        if (booleansProcess.running)
+        if (booleansProcess.running) {
             booleansRestart = true;
-        else
+            booleansDeadline.restart();
+        } else {
             booleansStart();
+        }
         return true;
     }
 
@@ -391,6 +395,7 @@ Scope {
         previewLoading = true;
         if (previewProcess.running) {
             previewRestart = true;
+            previewDeadline.restart();
             killProcess(previewProcess);
             return;
         }
@@ -697,8 +702,11 @@ Scope {
         actionPreviewMessageKey = request === null ? refusal : "";
         actionPreviewLoading = request !== null;
         actionPreviewRestart = actionPreviewLoading && actionPreviewProcess.running;
+        // actionPreviewStart() starts the limit again; this one covers the wait for a stopped process.
         if (request === null)
             actionPreviewDeadline.stop();
+        else
+            actionPreviewDeadline.restart();
         if (actionPreviewProcess.running)
             killProcess(actionPreviewProcess);
         else if (request !== null)
