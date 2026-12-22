@@ -11,8 +11,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 - **Un solo botón para red, volumen y batería en Eleven y CrystalShell (#222).** La barra
   ya no repite los módulos sueltos cuyo icono muestra Ajustes rápidos, y vuelven al cambiar
-  de tema. Sus paneles siguen disponibles desde sus atajos y desde Ajustes rápidos, y el
-  porcentaje de batería, si está activado, se escribe en ese botón.
+  de tema. Sus paneles siguen disponibles desde sus atajos y órdenes, y Ajustes rápidos
+  enlaza además los de red y batería (el de audio solo se abre con atajo u orden). El
+  porcentaje de batería, si está activado, se escribe en ese botón en una barra horizontal,
+  salvo que la batería esté guardada en la flecha de la bandeja.
 
 - **SELinux: backend de los avisos de denegaciones (PR 6b, refs #209).** El puente y el
   servicio leen los avisos con `sealert` (solo cuando se pide), aplican únicamente las

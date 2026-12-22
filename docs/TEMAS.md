@@ -533,11 +533,14 @@ la flecha de la bandeja, no se oculta nada.
   anclados a este botón; los de los módulos guardados en la bandeja, a la flecha.
 - El panel de Ajustes rápidos tiene una fila **Red** (punto de acceso, cable y
   DNS) y la fila de la batería (perfiles de energía) abre su panel, ambas solo
-  mientras el módulo no tiene botón propio en la barra de esa pantalla.
+  mientras el módulo no tiene botón propio en la barra de esa pantalla y este
+  botón está en ella.
 - La rueda y el clic central sobre el botón cambian y silencian el volumen.
 - El porcentaje de batería se escribe en el botón, junto a su icono, mientras el
   ajuste «Mostrar % en la barra» (`show-percent`) del módulo `battery` está
   activado; en una barra vertical no se escribe, como en el módulo suelto.
+  Excepción: con `battery` guardado en la bandeja (en la flecha), el botón no
+  escribe el porcentaje aunque `show-percent` esté activado.
 
 ### Iconos ocultos
 

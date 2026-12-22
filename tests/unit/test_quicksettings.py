@@ -1736,6 +1736,10 @@ ShellRoot {
             // Opening the panel read the brightness: its card appears once that read has ended.
             if (!bar.item.quickSettings.brightness.available)
                 return false;
+            // The column may not have placed the card that just appeared: wait for it (the timer's
+            // tick limit still applies).
+            if (top(find(panel.item, "brightnessCard")) <= top(find(panel.item, "volumeCard")))
+                return false;
             const grid = find(panel.item, "elevenTiles");
             require(grid.visible && shownTiles().length === 5, "mosaicos: " + shownTiles());
             // The switch lives in the notification centre of the clock panel, so the service being there

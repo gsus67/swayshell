@@ -18,7 +18,8 @@ import qs.core
 BarModule {
     icon: "Q"
     minimumWidth: 100
-    replaces: services.replaced ?? []
+    // Passed on as it is, null included: the bar has to cope with whatever a module declares.
+    replaces: services.replaced === undefined ? [] : services.replaced
 }
 '''
 
@@ -74,6 +75,7 @@ ShellRoot {
     property var widths: ({})
     property var overflow: []
     property int changes: 0
+    property list<string> typed: ["audio"]
     signal panelRequested(string moduleId, string output)
 
     QtObject {
@@ -217,6 +219,40 @@ ShellRoot {
         self.assertEqual(results["partial"]["shown"], ["battery", "clock", "network", "quicksettings"])
         self.assertEqual(results["again"], results["hidden"])
         self.assertEqual(results["without"]["shown"], ["audio", "battery", "clock", "network"])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_replaces_that_is_not_a_list_hides_nothing_and_the_bar_keeps_working(self):
+        # An external module can declare anything in replaces: the bar must go on deciding.
+        for value in ('"audio"', "null", "5", "true", "({length: 1})"):
+            with self.subTest(value=value):
+                results = self.probe('''
+                    r => { root.replace(%s); },
+                    r => { r.invalid = root.state().shown; root.replace(["audio"]); },
+                    r => { r.valid = root.state().shown; }
+                ''' % value)
+                self.assertEqual(results["invalid"], ["audio", "battery", "clock", "network", "quicksettings"])
+                self.assertEqual(results["valid"], ["battery", "clock", "network", "quicksettings"])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_replaces_declared_as_a_qml_list_hides_its_modules(self):
+        # A QML list is not a JavaScript array, yet it is a valid way of declaring them.
+        results = self.probe('''
+            r => { r.before = root.state().shown; root.replace(root.typed); },
+            r => { r.typed = root.state().shown; }
+        ''')
+        self.assertEqual(results["before"], ["clock", "quicksettings"])
+        self.assertEqual(results["typed"], ["battery", "clock", "network", "quicksettings"])
+
+    @unittest.skipUnless(QS, "quickshell requerido")
+    def test_a_replaced_item_that_is_not_an_id_is_ignored(self):
+        # A cyclic object cannot be serialized, which is how the bar compares one answer with the next.
+        results = self.probe('''
+            r => { root.replace([]); },
+            r => { root.replace([(o => o.self = o)({}), 5, null, "audio"]); },
+            r => { r.shown = root.state().shown; r.replaced = bar.replacedModules; }
+        ''')
+        self.assertEqual(results["replaced"], ["audio"])
+        self.assertEqual(results["shown"], ["battery", "clock", "network", "quicksettings"])
 
     @unittest.skipUnless(QS, "quickshell requerido")
     def test_a_button_that_is_not_on_screen_replaces_nothing(self):
