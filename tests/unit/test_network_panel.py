@@ -34,7 +34,7 @@ class NetworkPanelModelTests(unittest.TestCase):
 
     def test_ipv4_accepts_only_plain_dotted_quads(self):
         # Dato de prueba positivo: 0.0.0.0 es una IPv4 válida, no un bind de red.
-        for good in ["0.0.0.0", "192.168.1.20", "255.255.255.255", "10.0.0.1"]:  # noqa: S104
+        for good in ["0.0.0.0", "192.168.1.20", "255.255.255.255", "10.0.0.1"]:  # noqa: S104 - test data, nothing binds to it
             with self.subTest(good=good):
                 self.assertTrue(self.call("validIpv4", good))
         for bad in ["01.2.3.4", "256.1.1.1", "1.2.3", "1.2.3.4.5", "1.2.3.4 ", "1.2.3.4;id",
@@ -53,7 +53,7 @@ class NetworkPanelModelTests(unittest.TestCase):
     def test_gateway_may_be_empty_otherwise_must_be_ipv4(self):
         self.assertTrue(self.call("validGateway", ""))
         self.assertTrue(self.call("validGateway", "192.168.1.1"))
-        for bad in ["gateway.local", "192.168.1.1/24", "0.0.0.0", "127.0.0.1", "127.255.255.254"]:  # noqa: S104
+        for bad in ["gateway.local", "192.168.1.1/24", "0.0.0.0", "127.0.0.1", "127.255.255.254"]:  # noqa: S104 - rejected gateways, nothing binds to them
             with self.subTest(bad=bad):
                 self.assertFalse(self.call("validGateway", bad))
 

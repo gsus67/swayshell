@@ -134,7 +134,7 @@ class ProbeProcessTests(unittest.TestCase):
 
     def test_an_unreaped_member_does_not_block_the_group_wait(self):
         # CI containers may run an init that never reaps orphans.
-        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],  # noqa: S603 - fixed argv
+        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
                               start_new_session=True) as process:
             end_group(process.pid)
             self.assertFalse(group_running(process.pid))

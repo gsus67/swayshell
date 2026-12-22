@@ -744,11 +744,46 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   reintento). Si falla una escritura por otra causa (permisos), recupera el valor
   de sysfs y respeta la espera antes de reintentar.
   Sin retroiluminación disponible, el widget queda oculto.
-- `bluetooth` usa `/usr/bin/bluetoothctl` y consultas fijas `show`, `devices`,
-  `devices Paired` y `devices Connected`. Solo ofrece conectar/desconectar MAC
-  mayúsculas validadas y presentes en la lista de emparejados. El interruptor
-  ejecuta `power on` o `power off`. No busca ni empareja dispositivos nuevos,
-  no gestiona PIN y muestra nombres externos saneados como texto plano.
+- `bluetooth` usa `/usr/bin/bluetoothctl` (paquete opcional `bluez`) y consultas
+  fijas `show`, `devices`, `devices Paired` y `devices Connected`. Solo ofrece
+  conectar/desconectar MAC mayúsculas validadas y presentes en la lista de
+  emparejados. El interruptor ejecuta `power on` o `power off`. «Olvidar»
+  ejecuta `remove` sobre un equipo emparejado, solo tras confirmarlo. Los nombres
+  externos se sanean y se muestran como texto plano.
+  «Buscar equipos» y «Emparejar» usan `shell/core/bluetooth_helper.py`, que habla
+  con BlueZ por D-Bus (`python3-gobject-base`, paquete opcional: sin él no se
+  puede buscar ni emparejar, y el panel dice que no se ha podido completar; lo
+  demás sigue funcionando) y solo se ejecuta cuando el usuario lo pide.
+  La búsqueda termina a los 30 segundos, al pulsar «Detener la búsqueda»
+  o al cerrar el panel. El emparejamiento tiene un límite de 60 segundos (más
+  hasta 20 para volver a encontrar el equipo) y se cancela al cerrar. Una vez
+  emparejado, el intento de conexión dura hasta 15 segundos más y termina solo,
+  aunque se cierre el panel. Con varios adaptadores, la búsqueda y el
+  emparejamiento usan el mismo controlador que lee `bluetoothctl show`. Si ese
+  controlador cambia, ambos se detienen y se releen las listas; hasta que esa
+  lectura funciona no se puede buscar, conectar, olvidar ni cambiar el encendido.
+  Apagar el adaptador también detiene la búsqueda y el emparejamiento. En los dos
+  casos, si así se corta uno de ellos, o seguía en pantalla el aviso de su fallo,
+  el panel dice que el adaptador ha cambiado o que el Bluetooth está apagado. El
+  aviso de un fallo se mantiene aunque después no se pueda leer el estado. Cuando
+  el adaptador vuelve a leerse encendido, tras estar apagado u oculto o tras una
+  lectura fallida (también durante una búsqueda o un emparejamiento), se retiran
+  los avisos de que no hay adaptador, de que el servicio no responde y de que el
+  Bluetooth está apagado. Excepción: si la lectura fallida no ocultó el
+  adaptador, un aviso de esos que llegue mientras la siguiente lectura está en
+  curso es más reciente que ella y se conserva. El ayudante registra un agente de
+  emparejamiento propio que solo responde por el equipo elegido y no confirma
+  ninguna pregunta por su cuenta: el código se confirma o se rechaza en el panel,
+  o se escribe el PIN o el código que muestre el equipo. Un equipo sin pantalla
+  ni teclado (auriculares, altavoces, muchos ratones) puede emparejarse sin ninguna pregunta al pulsar
+  «Emparejar» (modo «Just Works»), sin protección frente a un intermediario.
+  Rechaza las autorizaciones de servicio. En cuanto BlueZ empareja, el panel lo
+  da por emparejado; después marca el equipo como de confianza e intenta
+  conectarlo, y un fallo en esos dos pasos no anula el emparejamiento. Cuando el
+  ayudante de emparejamiento termina, por cualquier causa, se releen los equipos
+  sin esperar el reintento de una lectura fallida. Todo se maneja con el teclado.
+  En ajustes rápidos, «Gestionar dispositivos Bluetooth» abre los mismos
+  controles cuando el módulo `bluetooth` está apagado y el adaptador encendido.
   No ejecuta nada al arrancar: el widget se muestra mientras el módulo esté
   habilitado y no se comprueba `bluetoothctl` ni se lee `show` hasta que se abre un
   panel (el suyo o el de controles) o se pide una acción. Con un panel abierto,
@@ -952,6 +987,8 @@ de audio (volumen y silencio de salida y entrada, dispositivos de salida y
 micrófonos con sus puertos físicos, **Otras salidas** y **Otras entradas** para
 las que requieren cambiar el perfil de la tarjeta, y fuentes de audio por
 aplicación hasta 150 %), brillo y batería.
+`python3-gobject-base` es opcional: solo lo usan la búsqueda y el emparejamiento
+Bluetooth, y sin él el resto del panel funciona igual.
 Los controles aparecen según las herramientas y el hardware disponibles. El
 icono se oculta si faltan todos los controles. La luz nocturna requiere una
 salida con control gamma Wayland. El panel funciona aunque los módulos
