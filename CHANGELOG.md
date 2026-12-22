@@ -10,10 +10,13 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 ## Sin publicar
 
 - **Las esperas ya no se alargan si el reloj retrocede (#268).** Los reintentos de Bluetooth,
-  luz nocturna, perfiles de energía, brillo y consultas a NVIDIA se miden con la hora del
-  sistema; si se atrasa hasta antes del inicio de la espera, esa espera se descarta en vez de
-  durar hasta que vuelva la hora anterior. En la confirmación de apagar, reiniciar y demás
-  acciones de energía, la protección de 400 ms contra el doble clic vuelve a empezar.
+  luz nocturna, perfiles de energía, brillo y consultas a NVIDIA, el tiempo mínimo entre esas
+  consultas y la protección de 400 ms contra el doble clic al confirmar apagar, reiniciar y
+  demás acciones de energía ya no comparan horas del sistema: los miden temporizadores, así
+  que atrasar el reloj, poco o mucho, no los alarga. Esos temporizadores no avanzan con el
+  equipo suspendido: al reanudar queda por cumplir lo que faltaba de la espera. La
+  confirmación de energía, además, no ejecuta nada si según el reloj ya pasaron sus
+  5 segundos.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

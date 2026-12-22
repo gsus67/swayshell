@@ -9,9 +9,6 @@ Item {
     required property var settings
     property string drmDirectory: "/sys/class/drm"
     property int generation: 0
-    property double nextAttempt: 0
-    // When nextAttempt was set: a clock that reads earlier than this was set back.
-    property double attemptMarkedAt: 0
     property int retryDelay: 30000
     property var nvidiaCards: []
     property bool nvidiaEnabled: false
@@ -36,12 +33,13 @@ Item {
 
     function refresh(): void {
         generation++;
-        // Set back, the clock would stretch the wait up to the old time: drop it.
-        if (Date.now() < attemptMarkedAt) nextAttempt = 0;
-        if (!nvidiaEnabled || pending || process.running || Date.now() < nextAttempt) return;
+        query();
+    }
+    function query(): void {
+        if (!nvidiaEnabled || pending || process.running || queryWait.running) return;
         // NVIDIA queries can wake a suspended dGPU, even when sysfs is available.
-        attemptMarkedAt = Date.now();
-        nextAttempt = attemptMarkedAt + Math.max(5, Model.interval(settings.interval)) * 1000;
+        queryWait.interval = Math.max(5, Model.interval(settings.interval)) * 1000;
+        queryWait.restart();
         pending = true;
         failed = false;
         output = "";
@@ -64,8 +62,8 @@ Item {
         deadline.stop();
         nvidiaCards = !failed && code === 0 ? Model.nvidia(output) : [];
         if (!nvidiaCards.length) {
-            attemptMarkedAt = Date.now();
-            nextAttempt = attemptMarkedAt + retryDelay;
+            queryWait.interval = retryDelay;
+            queryWait.restart();
             retryDelay = Math.min(300000, retryDelay * 2);
         } else {
             retryDelay = 30000;
@@ -91,6 +89,9 @@ Item {
         onTriggered: service.refresh()
     }
     Timer { id: deadline; interval: 1500; onTriggered: service.abort() }
+    // The wait between queries counts elapsed time, so a clock set back cannot stretch it. It asks
+    // again as it ends: the sampling Timer above may tick an instant too early for it.
+    Timer { id: queryWait; onTriggered: service.query() }
     // Probe once per service lifetime; absent NVIDIA tools must never be launched.
     Process {
         command: ["/usr/bin/test", "-x", "/usr/bin/nvidia-smi"]

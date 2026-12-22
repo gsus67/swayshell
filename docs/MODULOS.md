@@ -831,7 +831,10 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
 - Hibernar aparece si `CanHibernate` de logind devuelve `yes`. El servicio
   consulta al arrancar y al abrir el panel, y solicita `Hibernate` a logind
   mediante `/usr/bin/busctl`. Salvo Bloquear, cada acción exige pulsar
-  Confirmar entre 400 ms y 5 segundos después de elegirla. Cancelar recibe
+  Confirmar entre 400 ms y 5 segundos después de elegirla. Ambos plazos los
+  miden temporizadores, así que atrasar el reloj no los alarga; además,
+  Confirmar no ejecuta nada si según el reloj del sistema ya pasaron los
+  5 segundos (por ejemplo, al reanudar tras una suspensión). Cancelar recibe
   el foco inicial. Cancelar o cerrar el panel elimina la confirmación.
 
 Las lecturas sysfs usan `FileView` sin procesos; fuentes inválidas se reintentan

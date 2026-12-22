@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
+const {fakeTimer} = require('./fake_timer.js');
 const model = {};
 vm.createContext(model);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../../shell/core/HardwareModel.js'), 'utf8'), model);
@@ -92,7 +93,7 @@ test('labels retain literal markup and strip invisible controls with MAC fallbac
 function bluetoothService() {
     const source = fs.readFileSync(path.join(__dirname, '../../shell/core/BluetoothService.qml'), 'utf8');
     const calls = [];
-    const ctx = vm.createContext({Model: model, snapshot: null, stage: '', nextAttempt: 0, attemptMarkedAt: 0,
+    const ctx = vm.createContext({Model: model, snapshot: null, stage: '', retryWait: fakeTimer(),
         retryDelay: 30000, messageKey: '', devicesPending: false, devicesUrgent: false, connecting: false,
         listsAdapter: '', listsPowered: false, stale: false, readFailed: false, noticeAtRead: '',
         Core: {I18n: {t: key => key}}, showOutput: '', knownOutput: '',
@@ -136,11 +137,11 @@ test('Bluetooth action failures preserve snapshot without poll backoff', () => {
     const previous = s.snapshot;
     s.setPower(); s.reply(1);
     assert.equal(s.snapshot, previous);
-    assert.equal(s.nextAttempt, 0);
+    assert.equal(s.retryWait.running, false);
     assert.equal(s.messageKey, 'common.operation_failed');
     s.toggleDevice(previous.devices[0].address); s.reply(1);
     assert.equal(s.snapshot, previous);
-    assert.equal(s.nextAttempt, 0);
+    assert.equal(s.retryWait.running, false);
 });
 test('Bluetooth polls only show and publishes only changed snapshots', () => {
     const s = bluetoothService();
@@ -155,7 +156,7 @@ test('Bluetooth polls only show and publishes only changed snapshots', () => {
     assert.deepEqual(s.calls.slice(2), [['show'], ['devices'], ['devices', 'Paired'], ['devices', 'Connected']]);
     s.refresh(); s.reply(1);
     assert.equal(s.snapshot, null);
-    assert.ok(s.nextAttempt > Date.now());
+    assert.equal(s.retryWait.running, true);
 });
 test('Bluetooth retries after a failed read once the wait has passed and shows the widget again', () => {
     const s = bluetoothService();
@@ -166,7 +167,7 @@ test('Bluetooth retries after a failed read once the wait has passed and shows t
     assert.equal(s.timerRunning(), true);
     s.tick();
     assert.deepEqual(s.calls, [['show']]);
-    s.nextAttempt = Date.now() - 1;
+    s.retryWait.pass(30000);
     s.tick();
     assert.deepEqual(s.calls, [['show'], ['show']]);
     s.reply(0, f.show);
@@ -180,7 +181,7 @@ test('Bluetooth backs off after repeated failed retries and never retries withou
     const s = bluetoothService();
     s.watching = true; s.tick(); s.reply(1);
     s.watching = false;
-    s.nextAttempt = 0; s.tick(); s.reply(1);
+    s.retryWait.stop(); s.tick(); s.reply(1);
     assert.equal(s.retryDelay, 120000);
     assert.equal(s.timerRunning(), true);
     s.runner.missing = true;
@@ -201,15 +202,15 @@ test('Bluetooth runner rejection clears stage for polls, actions and chained que
     s.runner.accept = false; s.refresh();
     assert.equal(s.busy, false);
     s.snapshot = model.bluetooth(f.show, f.devices, f.paired, f.connected);
-    s.nextAttempt = 0; const previous = s.snapshot;
+    s.retryWait.stop(); const previous = s.snapshot;
     s.setPower();
     assert.equal(s.snapshot, previous);
     assert.equal(s.busy, false);
-    assert.equal(s.nextAttempt, 0);
+    assert.equal(s.retryWait.running, false);
     s.runner.accept = true; s.refreshDevices(); s.runner.accept = false;
     s.reply(0, f.show);
     assert.equal(s.busy, false);
-    assert.ok(s.nextAttempt > Date.now());
+    assert.equal(s.retryWait.running, true);
 });
 
 test('battery plugged and critical state thresholds', () => {
@@ -447,7 +448,7 @@ test('A device list that fails after pairing stays pending and hides nothing', (
         assert.equal(s.available, true, String(answered));
         assert.notEqual(s.snapshot, null);
         assert.equal(s.devicesPending, true);
-        s.nextAttempt = 0;
+        s.retryWait.stop();
         s.refresh();
         s.reply(0, f.show);
         assert.deepEqual(s.calls.at(-1), ['devices']);
@@ -484,7 +485,7 @@ test('A failed bluetoothctl read does not silently cancel a search or a pairing'
         assert.equal(s.snapshot, previous);
         assert.equal(s.available, true);
         assert.equal(s.busy, false);
-        assert.ok(s.nextAttempt > 0);
+        assert.equal(s.retryWait.running, true);
     }
     const idle = pairingService();
     search(idle);
@@ -557,7 +558,7 @@ test('Another controller after a hidden adapter does not publish the old lists',
     const s = readService();
     s.refresh(); s.reply(1);
     assert.equal(s.snapshot, null);
-    s.nextAttempt = 0;
+    s.retryWait.stop();
     s.refresh();
     s.reply(0, OTHER_SHOW);
     assert.equal(s.snapshot, null);
@@ -600,7 +601,7 @@ test('A failed read does not lose why a search or a pairing ended', () => {
             for (const output of [f.devices, f.paired, f.connected].slice(0, answered)) s.reply(0, output);
             s.reply(1);
             // The retries: the one a pairing makes at once, or else the one after the wait.
-            if (!s.busy) { s.nextAttempt = 0; s.refresh(); }
+            if (!s.busy) { s.retryWait.stop(); s.refresh(); }
             lists(s, OTHER_SHOW);
             assert.equal(s.snapshot.adapter, '66:55:44:33:22:11', String(answered));
             assert.equal(s.messageKey, 'bluetooth.error_adapter_changed', String(answered));
@@ -616,7 +617,7 @@ test('A helper error survives a failed read of an unchanged controller', () => {
     s.reply(1);
     assert.equal(s.snapshot, null);
     assert.equal(s.messageKey, 'bluetooth.error_failed');
-    s.nextAttempt = 0;
+    s.retryWait.stop();
     s.refresh();
     s.reply(0, f.show);
     assert.notEqual(s.snapshot, null);
@@ -625,7 +626,7 @@ test('A helper error survives a failed read of an unchanged controller', () => {
     assert.equal(s.messageKey, '');
 
     const off = f.show.replace('Powered: yes', 'Powered: no');
-    const read = (service, show) => { service.nextAttempt = 0; service.refresh(); service.reply(0, show); };
+    const read = (service, show) => { service.retryWait.stop(); service.refresh(); service.reply(0, show); };
     const endSearch = (service, code) => {
         search(service);
         service.scanLine('{"event":"error","code":"' + code + '"}');
@@ -688,7 +689,7 @@ test('A state notice ends with the next reading after one that failed during a s
             // The reading a pairing asks for at once, or else the one after the wait.
             if (!s.busy) {
                 assert.equal(s.messageKey, 'bluetooth.error_' + code);
-                s.nextAttempt = 0;
+                s.retryWait.stop();
                 s.refresh();
             }
             lists(s, f.show);
@@ -696,7 +697,7 @@ test('A state notice ends with the next reading after one that failed during a s
             // One failed read is spent on one good one: a later notice waits for its own.
             start(s);
             end();
-            s.nextAttempt = 0;
+            s.retryWait.stop();
             s.refresh();
             lists(s, f.show);
             assert.equal(s.messageKey, 'bluetooth.error_' + code, finish + ' ' + code);
@@ -717,7 +718,7 @@ test('A state notice that arrives while a reading runs outlives that reading', (
                     s[finish]();
                 };
                 // A pairing that ends asks for a reading at once; else it is the one after the wait.
-                const read = () => { if (!s.busy) { s.nextAttempt = 0; s.refresh(); } };
+                const read = () => { if (!s.busy) { s.retryWait.stop(); s.refresh(); } };
                 start(s);
                 s.refresh();
                 s.reply(1);
@@ -752,7 +753,7 @@ test('Nothing acts on the lists of a controller that is gone', () => {
     s.search();
     assert.deepEqual(s.calls, []);
     assert.equal(s.scanner.running, false);
-    s.nextAttempt = 0;
+    s.retryWait.stop();
     s.refresh();
     lists(s, OTHER_SHOW);
     assert.equal(s.stale, false);

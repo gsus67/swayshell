@@ -18,9 +18,6 @@ Item {
     property string stage: ""       // "set", "list" or "confirm" (the reading after a set)
     property string requested: ""   // the mode asked for, until a reading answers
     property bool wanted: false
-    property double nextAttempt: 0
-    // When nextAttempt was set: a clock that reads earlier than this was set back.
-    property double attemptMarkedAt: 0
     property int retryDelay: 30000
     property string messageKey: ""
     readonly property string message: Core.I18n.t(messageKey)
@@ -48,10 +45,12 @@ Item {
             messageKey = "battery.profile_failed";
         stage = "";
         answered = true;
-        attemptMarkedAt = Date.now();
-        nextAttempt = attemptMarkedAt + retryDelay;
+        retryWait.interval = retryDelay;
+        retryWait.restart();
         retryDelay = Math.min(300000, retryDelay * 2);
     }
+    // Counts elapsed time, so a clock set back cannot stretch the wait after a failed reading.
+    Timer { id: retryWait }
 
     // A reading asked for from outside (the panel opening) drops the old notice, and the change it
     // was about, with the mode read before, unless that change is still running.
@@ -69,10 +68,7 @@ Item {
         const command = source();
         if (command === null || !command.exists || busy)
             return;
-        // Set back, the clock would stretch the wait up to the old time: drop it.
-        if (Date.now() < attemptMarkedAt)
-            nextAttempt = 0;
-        if (!force && Date.now() < nextAttempt)
+        if (!force && retryWait.running)
             return;
         stage = confirming ? "confirm" : "list";
         stale = false;
@@ -133,7 +129,7 @@ Item {
                 snapshot = parsed;
             answered = true;
             retryDelay = 30000;
-            nextAttempt = 0;
+            retryWait.stop();
         }
         // What was just read may be older than the last announcement.
         if (stale && watchers > 0)

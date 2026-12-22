@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const {fakeTimer} = require('./fake_timer.js');
 const root = path.resolve(__dirname, '../..');
 const model = vm.createContext({});
 vm.runInContext(fs.readFileSync(path.join(root, 'shell/core/MonitorModel.js'), 'utf8'), model);
@@ -86,18 +87,18 @@ test('hwmon sensors and soft theme thresholds reject invalid readings', () => {
 
 function gpuRunner() {
     const source = fs.readFileSync(path.join(root, 'shell/core/GpuService.qml'), 'utf8');
-    // Exercise the QML methods with a deterministic clock; real QML loading,
+    // Exercise the QML methods with the wait driven by hand; real QML loading,
     // lifecycle and discovery are covered separately in test_monitor.py.
     const matches = [...source.matchAll(/^    function (\w+)\((.*?)\): \w+ \{([\s\S]*?)^    \}/gm)];
     assert.deepEqual(matches.map(match => match[1]),
-        ['refresh', 'nvidiaChecked', 'collect', 'complete', 'abort']);
+        ['refresh', 'query', 'nvidiaChecked', 'collect', 'complete', 'abort']);
     const methods = matches.map(match => 'function ' + match[1] + '(' + match[2].replace(/:\s*\w+/g, '') + ') {' + match[3] + '}').join('\n');
     const state = {Model: model, generation: 0, nvidiaEnabled: false, pending: false, failed: false, output: '', remaining: 0,
-        settings: {interval: 1}, nextAttempt: 0, attemptMarkedAt: 0, retryDelay: 30000, now: 1000000,
+        settings: {interval: 1}, retryDelay: 30000,
         nvidiaCards: [], signals: [], process: {running: false, processId: 123},
         deadline: {running: false, restart() {this.running = true;}, stop() {this.running = false;}}};
-    state.Date = {now: () => state.now};
-    state.advance = ms => { state.now += ms; };
+    state.queryWait = fakeTimer(0, () => state.query());
+    state.advance = ms => { state.queryWait.pass(ms); };
     state.process.signal = signal => state.signals.push(signal);
     vm.createContext(state);
     vm.runInContext(methods, state);
@@ -193,7 +194,7 @@ test('NVIDIA respects longer configured intervals and retries malformed success 
         state.advance(1); state.refresh();
         assert.equal(state.process.running, true);
         state.reply(0, 'malformed');
-        assert.equal(state.nextAttempt, state.now + 30000);
+        assert.deepEqual([state.queryWait.running, state.queryWait.left], [true, 30000]);
         state.advance(30000); state.refresh();
         assert.equal(state.process.running, true);
     }

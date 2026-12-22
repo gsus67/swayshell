@@ -38,9 +38,6 @@ Item {
     property bool readFailed: false
     // The notice on screen when the reading in course started: only that one can be over because of it.
     property string noticeAtRead: ""
-    property double nextAttempt: 0
-    // When nextAttempt was set: a clock that reads earlier than this was set back.
-    property double attemptMarkedAt: 0
     property int retryDelay: 30000
     property string messageKey: ""
     readonly property string message: Core.I18n.t(messageKey)
@@ -184,8 +181,8 @@ Item {
         if (["devices", "paired", "connected"].includes(stage)) devicesPending = true;
         stage = "";
         readFailed = true;
-        attemptMarkedAt = Date.now();
-        nextAttempt = attemptMarkedAt + retryDelay;
+        retryWait.interval = retryDelay;
+        retryWait.restart();
         retryDelay = Math.min(300000, retryDelay * 2);
         // A search or a pairing talks to BlueZ by itself and reports its own errors: one failed
         // `bluetoothctl` read must not hide the adapter and silently cancel it. Nor while the reading that
@@ -208,9 +205,7 @@ Item {
         return false;
     }
     function refresh(): void {
-        // Set back, the clock would stretch the wait up to the old time: drop it.
-        if (Date.now() < attemptMarkedAt) nextAttempt = 0;
-        if (runner.missing || busy || (!devicesUrgent && Date.now() < nextAttempt)) return;
+        if (runner.missing || busy || (!devicesUrgent && retryWait.running)) return;
         devicesUrgent = false;
         noticeAtRead = messageKey;
         start("show", ["show"]);
@@ -264,7 +259,7 @@ Item {
         listsPowered = next.powered;
         stale = false;
         if (JSON.stringify(snapshot) !== JSON.stringify(next)) snapshot = next;
-        retryDelay = 30000; nextAttempt = 0;
+        retryDelay = 30000; retryWait.stop();
         // A device paired behind a cancelled or dead helper leaves the found ones.
         const isPaired = row => next.devices.some(device => device.address === row.address);
         if (found.some(isPaired)) found = found.filter(row => !isPaired(row));
@@ -314,9 +309,11 @@ Item {
     Timer {
         interval: Math.max(5, Model.interval(service.settings.interval)) * 1000
         // Also retried after a failed read, so a widget hidden by it (`available` false) comes back once the
-        // wait of failure()/nextAttempt has passed; never before a failure, and never when the tool is missing.
+        // wait that failure() starts is over; never before a failure, and never when the tool is missing.
         running: service.watching || service.viewers > 0 || (service.failed && !runner.missing)
         repeat: true; triggeredOnStart: true
         onTriggered: service.refresh()
     }
+    // Counts elapsed time, so a clock set back cannot stretch the wait after a failed read.
+    Timer { id: retryWait }
 }
