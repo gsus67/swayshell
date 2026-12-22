@@ -216,7 +216,7 @@ class VpnTests(unittest.TestCase):
             (["down", "Office"], "set_connection", None, "vpn.list_failed"),
             (["down", "Office"], "set_connection", "vpn.action_failed", "vpn.action_failed"),
             (["down", "Office"], "set_connection", "vpn.remember_failed", "vpn.remember_failed"),
-            (["import", "/tmp/wg0.conf"], "import_config", "vpn.import_failed", "vpn.import_failed"),
+            (["import", "/tmp/wg0.conf"], "import_config", "vpn.import_failed", "vpn.import_failed"),  # noqa: S108 - import_config is mocked, file never opened
         ):
             with self.subTest(arguments=arguments, failure=failure), \
                     patch.object(vpn, "executable", return_value=True), \
@@ -1362,7 +1362,7 @@ FIND}
         self.assertEqual(remote, ["vpn.invalid_file", False])
         # A rejected file leaves what was typed; only an accepted one replaces it.
         self.assertEqual(rejected, [["vpn.invalid_file", True]] * 4 + [["", False]])
-        self.assertEqual(filled, [False, False, "/tmp/other.conf"])
+        self.assertEqual(filled, [False, False, "/tmp/other.conf"])  # noqa: S108 - path filled in by the file picker, never opened
         # Choosing a file only fills the field, which stays open until the import is asked for.
         self.assertEqual(accepted, ["", False, True, True])
         self.assertEqual(calls, ["list", "import /tmp/Mi VPN 100% #1?/wg0.conf"])
@@ -1892,10 +1892,10 @@ FIND
         blocked, refused, allowed, empty, asked, imported, offered = json.loads(payload)
         self.assertEqual(blocked, [False] * 5)
         self.assertEqual(offered, [False, True, False])
-        self.assertEqual(refused, ["Office", "/tmp/wg0.conf", True, False, []])
+        self.assertEqual(refused, ["Office", "/tmp/wg0.conf", True, False, []])  # noqa: S108 - text typed in the field
         self.assertEqual(allowed, [True] * 5)
         self.assertEqual(empty, [])
-        self.assertEqual(asked, [["delete", "Office"], ["import", "/tmp/wg0.conf"]])
+        self.assertEqual(asked, [["delete", "Office"], ["import", "/tmp/wg0.conf"]])  # noqa: S108 - fake service
         # A requested import empties and closes the field.
         self.assertEqual(imported, ["", False])
 
