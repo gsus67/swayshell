@@ -52,7 +52,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   disco tras conectar. Las redes guardadas se reconocen por el SSID del perfil. `nmcli` se
   ejecuta con `C.UTF-8` para no alterar los nombres de red con caracteres no ASCII. Ni las
   redes nuevas ni el hotspot aceptan nombres que empiecen por `-`, que `nmcli` podría leer
-  como una opción.
+  como una opción. Los avisos sobre un perfil temporal que no se pudo borrar o guardar
+  quedan a la vista hasta cerrarlos, y ese perfil no cuenta como red guardada si no está
+  conectado.
 - **Teclado: Intro del teclado numérico.** Los botones y las filas que solo respondían a
   Intro principal responden ya también al del teclado numérico, y las confirmaciones y los
   botones de energía se activan una sola vez por pulsación.

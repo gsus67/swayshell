@@ -22,7 +22,9 @@ Scope {
     property var activeWifiProfiles: []
     // uuid -> SSID of the saved Wi-Fi profiles; a profile whose SSID is unknown is taken by its name.
     property var profileSsids: ({})
-    readonly property var wifiProfiles: activeWifiProfiles.concat(profiles.filter(profile => !wifiProfileActive(profile.uuid)))
+    // A temporary join profile that is not connected is a leftover, not a saved network.
+    readonly property var wifiProfiles: activeWifiProfiles.concat(profiles.filter(profile => !wifiProfileActive(profile.uuid)
+            && !Model.validJoinName(profile.name)))
         .map(profile => Object.assign({ssid: profileSsids[profile.uuid] || profile.name}, profile))
     property var wiredProfiles: []
     property var connectionDetails: []
@@ -167,7 +169,8 @@ Scope {
     // Only fixed messages: nmcli's stderr is never shown. Exit status 3 is a timeout, 4 a failed activation.
     function joinErrorKey(kind: string, code: int): string {
         if (kind === "joinAdd")
-            return "network.join_save_failed";
+            return code === 3 || errorKey === "network.timeout" ? "network.join_save_timeout"
+                : "network.join_save_failed";
         if (code === 3 || errorKey === "network.timeout")
             return "network.join_timeout";
         return code === 4 && joining.kind !== "open" ? "network.join_wrong_password" : "network.join_failed";
@@ -289,7 +292,9 @@ Scope {
 
     function clientProfiles(): var {
         const hotspotUuid = activeHotspot ? activeHotspot.uuid : "";
-        return profiles.concat(wiredProfiles).filter(profile => profile.uuid !== hotspotUuid);
+        // Modifying a leftover of a join would write it to disk.
+        return profiles.concat(wiredProfiles).filter(profile => profile.uuid !== hotspotUuid
+            && (!Model.validJoinName(profile.name) || wifiProfileActive(profile.uuid)));
     }
 
     function dnsValid(mode: string, custom: string): bool {

@@ -1953,7 +1953,7 @@ class NetworkRunnerTests(unittest.TestCase):
                 ("add fails", "reply(1, ''); reply(10, '');", False, "network.join_save_failed", "delete"),
                 ("add without uuid", "reply(0, 'done'); reply(0, '');", False, "network.join_save_failed", "delete"),
                 ("add times out", "abort('network.timeout'); reply(-1, ''); reply(0, '');", False,
-                 "network.join_save_failed", "delete"),
+                 "network.join_save_timeout", "delete"),
                 ("NetworkManager gone while adding", "reply(8, '');", False, "network.join_save_failed", "add"),
                 ("cleanup fails", "reply(0, added); reply(4, ''); reply(1, '');", False,
                  "network.join_cleanup_failed", "delete"),
@@ -1977,6 +1977,15 @@ class NetworkRunnerTests(unittest.TestCase):
                 """)
                 self.assertEqual(result, {"last": last, "joining": None,
                                           "joinEvents": [["Cafe", ok, key]], "errorKey": key})
+
+    def test_client_profiles_skip_an_inactive_join_leftover(self):
+        result = self.scenario(f"""
+            profiles = [{{name: 'Cafe', uuid: 'saved'}}, {{name: '{self.JOIN_NAME}', uuid: 'leftover'}},
+                        {{name: '{self.JOIN_NAME}', uuid: 'connected'}}];
+            activeWifiProfiles = [{{name: '{self.JOIN_NAME}', uuid: 'connected'}}];
+            result = clientProfiles().map(profile => profile.uuid);
+        """)
+        self.assertEqual(result, ["saved", "connected"])
 
     def test_join_refuses_what_it_cannot_do_without_running_anything(self):
         for name, setup, args in [

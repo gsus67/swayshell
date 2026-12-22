@@ -1213,7 +1213,29 @@ ShellRoot {
         require(notice.message === "", "error duplicado: " + notice.message);
         keys.keyClick(Qt.Key_Escape);
         require(!field.visible && row.activeFocus && calls.length === before, "Escape no vuelve a la fila");
-        require(notice.message === I18n.t("quicksettings.wifi_error"), "el error se pierde sin formulario");
+        const joinNotice = find(panel.item, "quickJoinError");
+        require(joinNotice.visible && joinNotice.text === "x" && notice.message === "",
+            "el error de la unión se pierde sin formulario: " + joinNotice.text + " / " + notice.message);
+        network.errorKey = "network.other";
+        require(!joinNotice.visible && notice.message === I18n.t("quicksettings.wifi_error"),
+            "otro error sin aviso genérico: " + notice.message);
+        network.error = "";
+        network.errorKey = "";
+        // Connected but not saved: the form stays with what it has to say and nothing left to send.
+        row.connect();
+        for (let index = 0; index < 8; index++)
+            keys.keyClick(Qt.Key_A);
+        network.errorKey = "network.join_autoconnect_failed";
+        network.error = I18n.t(network.errorKey);
+        network.joinFinished("Hotel", true, network.errorKey);
+        const status = find(panel.item, "wifiJoinStatus");
+        const close = find(panel.item, "wifiJoinCancel");
+        require(status.visible && status.text === network.error && !field.visible && close.activeFocus
+            && !find(panel.item, "wifiJoinConnect").visible, "aviso de perfil temporal: " + status.text);
+        require(notice.message === "" && !joinNotice.visible, "aviso duplicado: " + notice.message);
+        keys.keyClick(Qt.Key_Return);
+        require(!status.visible && row.activeFocus, "Cerrar no vuelve a la fila");
+        require(joinNotice.text === network.error && notice.message === "", "el aviso se pierde al cerrar");
         network.error = "";
         network.errorKey = "";
         row.connect();

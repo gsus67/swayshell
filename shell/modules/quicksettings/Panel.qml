@@ -775,10 +775,29 @@ Item {
                 objectName: "quickMessage"
                 readonly property string message: panel.brightness?.message
                     || panel.bluetooth?.message || (panel.network?.error && panel.controls.wifiReady
-                        && !joinForm.showsError ? I18n.t("quicksettings.wifi_error") : "")
+                        && !joinForm.showsError && !joinNotice.text ? I18n.t("quicksettings.wifi_error") : "")
                 visible: message !== ""
                 width: parent.width
                 label: message
+            }
+
+            // What a join has to say once no form shows it. Wrapped: a row would cut off the name of the
+            // temporary profile.
+            Text {
+                id: joinNotice
+                objectName: "quickJoinError"
+                width: parent.width
+                visible: text !== ""
+                text: panel.controls.wifiReady && !joinForm.showsError
+                    && String(panel.network?.errorKey ?? "").startsWith("network.join_")
+                    ? Theme.plainText(panel.network.error, 256) : ""
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Theme.warning
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.labelFontSize
             }
 
             ListRow {

@@ -494,43 +494,66 @@ class NetworkServiceTests(unittest.TestCase):
                              ["read", "modify", "client-up", "modify", "reapply", "add", "activate",
                               "qr-failure", "qr", "copy", "delete"])
 
+    def test_the_join_form_keeps_the_notices_that_name_a_temporary_profile(self):
+        leftover = ["add", "wrong-password", "delete-failed"]
+        for name, steps, flags, calls in [
+                ("cleanup fails", JOIN_LEFTOVER_STEPS.replace("LEFTOVER_ACTIVE", "false"), ["fail-delete"],
+                 leftover + ["add", "up", "autoconnect"]),
+                ("leftover connects", JOIN_LEFTOVER_STEPS.replace("LEFTOVER_ACTIVE", "true"),
+                 ["fail-delete", "list-active"], leftover),
+                ("autoconnect fails", JOIN_TEMPORARY_STEPS, ["fail-autoconnect", "list-active"],
+                 ["add", "up", "autoconnect-failed"])]:
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                root, result = self.run_form_probe(directory, JOIN_NOTICE_PROBE.replace("STEPS", steps), flags)
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 0, output)
+                for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                    self.assertNotIn(error, output)
+                self.assertEqual((root / "calls").read_text().splitlines(), calls)
+
+    def run_form_probe(self, directory, probe, flags=()):
+        base = Path(directory)
+        (base / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
+        (base / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
+        root = base / "shell"
+        root.mkdir()
+        (root / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
+        shutil.copytree(ROOT / "shell/ui", root / "ui")
+        shutil.copytree(ROOT / "shell/modules/network", root / "modules/network")
+        # Qt's test events cannot repeat a key: the service says whether this one is a repeat.
+        for relative, owner, count in [("modules/network/WifiTab.qml", "wifi", 3),
+                                       ("ui/WifiJoinForm.qml", "form", 1)]:
+            source = (root / relative).read_text()
+            self.assertEqual(source.count("event.isAutoRepeat"), count, relative)
+            (root / relative).write_text(source.replace("event.isAutoRepeat", f"{owner}.network.repeating"))
+        executable = root / "nmcli"
+        executable.write_text("#!/usr/bin/python3\n" + JOIN_PROCESS)
+        executable.chmod(0o700)
+        source = (ROOT / "shell/core/NetworkService.qml").read_text()
+        source = source.replace('"/usr/bin/nmcli"', json.dumps(str(executable)))
+        self.assertIn("    property var joining: null\n", source)
+        source = source.replace("    property var joining: null\n",
+                                "    property var joining: null\n    property bool repeating: false\n")
+        (root / "NetworkModel.js").write_text((ROOT / "shell/core/NetworkModel.js").read_text())
+        (root / "TestNetwork.qml").write_text("import qs.core\n" + source)
+        saved = "99999999-1111-2222-3333-444444444444"
+        (root / "profiles.json").write_text(json.dumps({saved: "Office"}))
+        (root / "ssids.json").write_text(json.dumps({saved: "Guest"}))
+        (root / "shell.qml").write_text(probe)
+        for flag in flags:
+            (root / flag).touch()
+        environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
+                       "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
+        environment.pop("WAYLAND_DISPLAY", None)
+        result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
+            [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
+            capture_output=True, text=True, timeout=20,
+        )
+        return root, result
+
     def test_joining_a_new_network_by_keyboard_sends_the_password_only_on_stdin(self):
         with tempfile.TemporaryDirectory() as directory:
-            base = Path(directory)
-            (base / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
-            (base / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
-            root = base / "shell"
-            root.mkdir()
-            (root / "core").symlink_to(ROOT / "shell/core", target_is_directory=True)
-            shutil.copytree(ROOT / "shell/ui", root / "ui")
-            shutil.copytree(ROOT / "shell/modules/network", root / "modules/network")
-            # Qt's test events cannot repeat a key: the service says whether this one is a repeat.
-            for relative, owner, count in [("modules/network/WifiTab.qml", "wifi", 3),
-                                           ("ui/WifiJoinForm.qml", "form", 1)]:
-                source = (root / relative).read_text()
-                self.assertEqual(source.count("event.isAutoRepeat"), count, relative)
-                (root / relative).write_text(source.replace("event.isAutoRepeat", f"{owner}.network.repeating"))
-            executable = root / "nmcli"
-            executable.write_text("#!/usr/bin/python3\n" + JOIN_PROCESS)
-            executable.chmod(0o700)
-            source = (ROOT / "shell/core/NetworkService.qml").read_text()
-            source = source.replace('"/usr/bin/nmcli"', json.dumps(str(executable)))
-            self.assertIn("    property var joining: null\n", source)
-            source = source.replace("    property var joining: null\n",
-                                    "    property var joining: null\n    property bool repeating: false\n")
-            (root / "NetworkModel.js").write_text((ROOT / "shell/core/NetworkModel.js").read_text())
-            (root / "TestNetwork.qml").write_text("import qs.core\n" + source)
-            saved = "99999999-1111-2222-3333-444444444444"
-            (root / "profiles.json").write_text(json.dumps({saved: "Office"}))
-            (root / "ssids.json").write_text(json.dumps({saved: "Guest"}))
-            (root / "shell.qml").write_text(JOIN_PROBE)
-            environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QPA_PLATFORMTHEME": "generic",
-                           "XDG_RUNTIME_DIR": directory, "XDG_CONFIG_HOME": directory, "XDG_CACHE_HOME": directory}
-            environment.pop("WAYLAND_DISPLAY", None)
-            result = subprocess.run(  # noqa: S603 - resolved Quickshell and fixed local fixture
-                [QS, "-p", str(root / "shell.qml"), "--no-color"], env=environment,
-                capture_output=True, text=True, timeout=20,
-            )
+            root, result = self.run_form_probe(directory, JOIN_PROBE)
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
             for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
@@ -1042,7 +1065,10 @@ elif args[:4] == ["--fields", "connection.uuid,802-11-wireless.ssid", "connectio
     for uuid in args[5::2]:
         print(f"connection.uuid:{uuid}\n802-11-wireless.ssid:{ssids[uuid]}")
 elif args[-3:] == ["connection", "show", "--active"]:
-    pass
+    active = root / "active"
+    if (root / "list-active").exists() and active.exists() and args[1] == "NAME,UUID,TYPE,STATE,ACTIVE-PATH":
+        uuid = active.read_text()
+        print(f"{profiles[uuid]}:{uuid}:802-11-wireless:activated:/org/freedesktop/NetworkManager/ActiveConnection/1")
 elif args[2:5] == ["device", "wifi", "list"]:
     print("no:Casa ñ:80:WPA2\nno:Libre:60:--\nno:Empresa:50:WPA2 802.1X\nno:--ask:40:--\nno:Guest:30:WPA2")
 elif args[:2] == ["connection", "add"]:
@@ -1082,15 +1108,24 @@ elif args[:3] == ["connection", "up", "uuid"]:
         if sys.stdin.read() != "802-11-wireless-security.psk:good\\040pass1\n":
             called("wrong-password")
             sys.exit(4)
+    (root / "active").write_text(args[3])
     called("up")
 elif args[:3] == ["connection", "modify", "uuid"]:
     ssid = (root / "ssid").read_text()
     assert profiles[args[3]].startswith("swayshell-join-")
     assert args[4:] == ["connection.id", ssid, "connection.autoconnect", "yes"]
+    if (root / "fail-autoconnect").exists():
+        called("autoconnect-failed")
+        sys.exit(1)
     profiles[args[3]] = ssid
     save()
     called("autoconnect")
 elif args[:3] == ["connection", "delete", "uuid"]:
+    if (root / "fail-delete").exists():
+        # With «list-active» the profile that could not be deleted ends up connected after all.
+        (root / "active").write_text(args[3])
+        called("delete-failed")
+        sys.exit(1)
     del profiles[args[3]]
     save()
     called("delete")
@@ -1250,6 +1285,106 @@ ShellRoot {
 }
 """
 
+# Head shared by the probes of the notices an attempt leaves behind; `STEPS` holds their switch.
+JOIN_NOTICE_PROBE = JOIN_PROBE.split("    Timer {\n")[0] + """    Timer {
+        running: true
+        repeat: true
+        interval: 40
+        property int step: 0
+        property int waitTicks: 0
+
+        onTriggered: {
+            if (++waitTicks > 200) {
+                console.error("Join probe timed out at step", step, service.task, service.errorKey);
+                Qt.exit(1);
+                return;
+            }
+            if (service.busy || service.joining || !service.available) return;
+            switch (step) {
+STEPS
+            }
+            step++;
+            waitTicks = 0;
+        }
+    }
+}
+"""
+
+# The temporary profile cannot be deleted. LEFTOVER_ACTIVE says whether it connected after all.
+JOIN_LEFTOVER_STEPS = """
+            case 0:
+                if (!row("Casa ñ")) return;
+                row("Casa ñ").forceActiveFocus();
+                press(Qt.Key_Return);
+                type("bad pass1");
+                press(Qt.Key_Return);
+                require(service.joiningSsid === "Casa ñ", "joining");
+                break;
+            case 1: {
+                if (service.profiles.length !== 2) return;
+                const status = one("wifiJoinStatus");
+                const notice = I18n.t("network.join_cleanup_failed", {name: service.joinLeftover});
+                require(notice.includes("nmcli connection delete swayshell-join-"), "the command to delete it");
+                require(status.visible && status.text === notice, "the form keeps the notice: " + status.text);
+                require(tab.showsJoinError, "shown once");
+                const input = one("wifiJoinPassword").textInput;
+                if (LEFTOVER_ACTIVE) {
+                    require(service.wifiProfiles.length === 2, "a connected profile is listed");
+                    require(!one("wifiJoinPassword").visible && !one("wifiJoinConnect").visible,
+                            "nothing left to send");
+                    require(one("wifiJoinCancel").activeFocus && one("wifiJoinCancel").label === I18n.t("common.close"),
+                            "the focus goes to Close");
+                    press(Qt.Key_Return);
+                    require(!one("wifiJoinCancel").visible, "closed by the user");
+                    Qt.quit();
+                    return;
+                }
+                require(service.wifiProfiles.length === 1 && findAll(tab, "savedNetwork", []).length === 1,
+                        "a leftover is not a saved network");
+                require(row("Casa ñ") && input.visible && input.activeFocus, "it can be tried again");
+                type("good pass1");
+                press(Qt.Key_Return);
+                require(service.joiningSsid === "Casa ñ", "the password is sent again");
+                break;
+            }
+            case 2:
+                if (row("Casa ñ")) return;
+                require(!one("wifiJoinPassword").visible && !one("wifiJoinCancel").visible, "the form closes");
+                Qt.quit();
+                break;
+"""
+
+# Connected, but the profile could not be saved: it stays temporary.
+JOIN_TEMPORARY_STEPS = """
+            case 0:
+                if (!row("Casa ñ")) return;
+                row("Casa ñ").forceActiveFocus();
+                press(Qt.Key_Return);
+                type("good pass1");
+                press(Qt.Key_Return);
+                require(service.joiningSsid === "Casa ñ", "joining");
+                break;
+            case 1: {
+                if (!service.wifiProfiles.some(profile => profile.ssid === "Casa ñ")) return;
+                const status = one("wifiJoinStatus");
+                require(status.visible && status.text === I18n.t("network.join_autoconnect_failed")
+                        && status.Accessible.name === status.text, "says the profile is temporary: " + status.text);
+                require(tab.showsJoinError, "shown once");
+                require(!one("wifiJoinPassword").visible && !one("wifiJoinConnect").visible, "nothing left to send");
+                const close = one("wifiJoinCancel");
+                require(close.visible && close.activeFocus && close.label === I18n.t("common.close"),
+                        "the focus goes to Close");
+                service.repeating = true;
+                press(Qt.Key_Return);
+                require(close.visible, "a held key does not close the notice");
+                service.repeating = false;
+                press(Qt.Key_Return);
+                require(!close.visible, "closed by the user");
+                Qt.quit();
+                break;
+            }
+"""
+
 PANEL_JOIN_PROBE = """
 pragma ComponentBehavior: Bound
 import QtQuick
@@ -1338,7 +1473,7 @@ ShellRoot {
         id: service
         moduleEnabled: true
         onJoinFinished: (ssid, ok, key) => {
-            if (ssid === "Libre" && !ok && key === "network.join_save_failed") Qt.quit();
+            if (ssid === "Libre" && !ok && key === "network.join_save_timeout") Qt.quit();
             else { console.error("Join probe:", ssid, ok, key); Qt.exit(1); }
         }
     }

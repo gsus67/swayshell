@@ -23,6 +23,8 @@ Column {
     readonly property bool ready: opened && usable && !busy && network.joinReady(ssid, security, password)
     // Enter (or a click) arrived while the service was busy: say so until it is free again.
     property bool deferred: false
+    // Nothing is left to send: only the notice about the temporary profile and Close remain.
+    property bool noticeOnly: false
     // The panel shows the service's error elsewhere: not while it is already shown here.
     readonly property bool showsError: visible && errorKey !== "" && errorKey === (network?.errorKey ?? "")
     // The form closed while it had the keyboard focus: the owner puts it back on the network's row.
@@ -34,14 +36,33 @@ Column {
     onVisibleChanged: if (!visible) dismiss(false)
     onUsableChanged: if (!usable) dismiss(true)
     onBusyChanged: if (!busy) deferred = false
-    // A profile made elsewhere replaces this form; the one being made here does not.
-    onSavedChanged: if (saved && !connecting) dismiss(true)
+    // A profile made elsewhere replaces this form; the one being made here does not, and neither does
+    // a leftover that connected after all while the form still names it.
+    onSavedChanged: {
+        if (!saved || connecting || noticeOnly)
+            return;
+        if (errorKey === "network.join_cleanup_failed")
+            keepNotice();
+        else
+            dismiss(true);
+    }
+
+    function keepNotice(): void {
+        // Asked before the field hides and takes the focus with it.
+        const inside = focusInside();
+        password = "";
+        deferred = false;
+        noticeOnly = true;
+        if (inside)
+            focusEntry();
+    }
 
     function open(name: string, protection: string): void {
-        if (name !== ssid) {
+        if (name !== ssid || noticeOnly) {
             password = "";
             errorKey = "";
             deferred = false;
+            noticeOnly = false;
         }
         security = protection;
         ssid = name;
@@ -55,7 +76,7 @@ Column {
             if (item.forceLayout)
                 item.forceLayout();
         }
-        const entry = secured ? field.textInput : connectButton;
+        const entry = noticeOnly ? closeButton : secured ? field.textInput : connectButton;
         entry.forceActiveFocus(Qt.TabFocusReason);
     }
 
@@ -77,6 +98,7 @@ Column {
         password = "";
         errorKey = "";
         deferred = false;
+        noticeOnly = false;
         if (restore && inside)
             closed(previous);
     }
@@ -99,12 +121,16 @@ Column {
         function onJoinFinished(name: string, ok: bool, key: string): void {
             if (name !== form.ssid)
                 return;
-            if (ok) {
+            if (ok && key === "") {
                 form.dismiss(true);
                 return;
             }
             form.errorKey = key;
-            if (form.focusInside())
+            // Connected, or the network has a profile by now, but with something to say: there is no
+            // password left to ask for.
+            if (ok || form.saved)
+                form.keepNotice();
+            else if (form.focusInside())
                 form.focusEntry();
         }
     }
@@ -123,7 +149,7 @@ Column {
         id: field
         objectName: "wifiJoinPassword"
         width: parent.width
-        visible: form.secured
+        visible: form.secured && !form.noticeOnly
         password: true
         maximumLength: 128
         placeholder: I18n.t("network.join_password")
@@ -170,6 +196,7 @@ Column {
         IconButton {
             id: connectButton
             objectName: "wifiJoinConnect"
+            visible: !form.noticeOnly
             Keys.forwardTo: [repeats]
             label: I18n.t("network.connect_profile")
             // Looks disabled while the service is busy, but still answers with the notice.
@@ -179,8 +206,11 @@ Column {
         }
         // While connecting this only closes the form: the attempt goes on.
         IconButton {
+            id: closeButton
             objectName: "wifiJoinCancel"
-            label: I18n.t(form.connecting ? "common.close" : "common.cancel")
+            // The focus may land here while the key that sent the form is still held.
+            Keys.forwardTo: [repeats]
+            label: I18n.t(form.connecting || form.noticeOnly ? "common.close" : "common.cancel")
             onClicked: form.dismiss(true)
         }
     }

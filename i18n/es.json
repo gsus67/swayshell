@@ -642,6 +642,7 @@
   "network.join_busy": "El servicio de red está ocupado. Vuelve a intentarlo en un momento.",
   "network.join_unsupported": "No compatible",
   "network.join_save_failed": "No se pudo crear el perfil de la red. Comprueba tus permisos.",
+  "network.join_save_timeout": "Se agotó el tiempo al crear el perfil de la red. Vuelve a intentarlo.",
   "network.join_wrong_password": "La red no aceptó la conexión. Comprueba la contraseña y vuelve a intentarlo.",
   "network.join_timeout": "La red no respondió a tiempo. Comprueba la contraseña y la señal y vuelve a intentarlo.",
   "network.join_failed": "No se pudo conectar a la red. Comprueba la señal y vuelve a intentarlo.",

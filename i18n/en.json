@@ -642,6 +642,7 @@
   "network.join_busy": "The network service is busy. Try again in a moment.",
   "network.join_unsupported": "Not supported",
   "network.join_save_failed": "Could not create the network profile. Check your permissions.",
+  "network.join_save_timeout": "Creating the network profile timed out. Try again.",
   "network.join_wrong_password": "The network did not accept the connection. Check the password and try again.",
   "network.join_timeout": "The network did not answer in time. Check the password and the signal and try again.",
   "network.join_failed": "Could not connect to the network. Check the signal and try again.",
