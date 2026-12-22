@@ -481,14 +481,15 @@ que activan `power` explícitamente conservan el widget. El antiguo ajuste
   Compara el historial en una copia temporal. Superadas las comprobaciones de
   la copia, muestra el canal
   ([stable o main](ACTUALIZACIONES.md#elegir-canal)) y el `git fetch` de esa
-  consulta previa, que descarga en la copia temporal y no en la instalada. Si
-  hay una actualización que puede aplicarse directamente, antes de pedir
-  confirmación muestra la versión instalada y la nueva (cuando las etiquetas
-  de versión permiten nombrar alguna) y los **Cambios nuevos**: los asuntos de
-  los cambios, sin identificadores de commit, sin fusiones y sin prefijos
-  técnicos como `fix:` o `feat:`. Cuando hay etiquetas de versiones nuevas, los
-  agrupa por versión; enumera hasta 60 e indica cuántos más quedan. Si Git no
-  puede listarlos, lo avisa y pide la confirmación igualmente.
+  consulta previa, que descarga en la copia temporal y no en la instalada. En
+  el canal `stable`, tras esa consulta muestra además la línea «Versión estable
+  seleccionada». Si hay una actualización que puede aplicarse directamente,
+  antes de pedir confirmación muestra la versión instalada y la nueva (cuando
+  las etiquetas de versión permiten nombrar alguna) y los **Cambios nuevos**:
+  los asuntos de los cambios, sin identificadores de commit, sin fusiones y sin
+  prefijos técnicos como `fix:` o `feat:`. Cuando hay etiquetas de versiones
+  nuevas, los agrupa por versión; enumera hasta 60 e indica cuántos más quedan.
+  Si Git no puede listarlos, lo avisa y pide la confirmación igualmente.
   Con tu confirmación, muestra los comandos principales, los que actúan sobre la
   copia instalada: descarga exactamente la revisión comparada, la aplica con
   `git merge --ff-only` y ejecuta `swayshellctl apply` y `swayshellctl restart`,
@@ -502,9 +503,12 @@ que activan `power` explícitamente conservan el widget. El antiguo ajuste
   falla, avisa y la actualización continúa. Si ya está al día, hay cambios
   locales, el historial se ha desviado o el origen no coincide, el terminal
   explica el motivo. Cuando la acción del menú termina bien (también si no había
-  nada que actualizar) y falta `icoutils`, ofrece instalarlo mostrando el comando
-  y pidiendo confirmación. Rechazar la confirmación de la actualización deja
-  intacta la copia instalada.
+  nada que actualizar) y faltan herramientas de iconos (`wrestool`, `icotool` o
+  `bwrap`), ofrece instalar `icoutils` y `bubblewrap` mostrando el comando y
+  pidiendo confirmación. Si lo rechazas o la instalación no se completa, la
+  acción termina con un aviso de error, pero la actualización aplicada se
+  conserva. Rechazar la confirmación de la actualización deja intacta la copia
+  instalada.
 - **Actualizar sistema** ejecuta `dnf --no-plugins upgrade` en Fedora si
   todos los repositorios habilitados con verificación de firmas usan los
   metalinks oficiales reconocidos de Fedora, incluidos los de Rawhide. La
