@@ -14,8 +14,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `firewalld` o `ufw` se inicia al arrancar; si no está habilitado, está enmascarado o no se
   puede comprobar, lo advierte también en la confirmación y en la activación desde la
   terminal, con la orden para habilitarlo cuando corresponde. Con `ufw` se comprueba además
-  `ENABLED=yes` en `/etc/ufw/ufw.conf`, sin el cual no carga reglas, y con `firewalld`
-  enmascarado se avisa de que no se puede activar. SwayShell no cambia la habilitación.
+  `ENABLED=yes` en `/etc/ufw/ufw.conf`, sin el cual no carga reglas (también si el servicio
+  no está habilitado; se admiten comentarios tras el valor, y un archivo vacío cuenta como
+  no activado), y con `firewalld` enmascarado se avisa de que no se puede activar.
+  SwayShell no cambia la habilitación.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

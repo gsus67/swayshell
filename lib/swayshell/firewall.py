@@ -781,25 +781,36 @@ def parse_ufw_status(text):
     }
 
 
+# NAME=value as the shell reads it: one word, then at most a comment.
+UFW_ASSIGNMENT_RE = re.compile(r"""([A-Za-z_]\w*)=((?:"[^"]*"|'[^']*'|[^\s"'])*)(?:\s+#.*)?""")
+
+
+def _shell_assignments(text):
+    """(name, value) of each plain assignment line in a file that ufw-init sources with the shell.
+
+    No spaces around "="; a "#" starts a comment only after a space, outside quotes.
+    """
+    for raw_line in (text or "").splitlines():
+        match = UFW_ASSIGNMENT_RE.fullmatch(raw_line.strip())
+        if not match:
+            continue
+        name, value = match.groups()
+        if len(value) > 1 and value[0] in "\"'" and value[-1] == value[0]:
+            value = value[1:-1]
+        yield name, value
+
+
 def parse_ufw_config_files(ufw_conf_text, default_ufw_text, *, include_routed=False):
     active = False
     incoming = ""
     outgoing = ""
     routed = ""
-    for raw_line in (ufw_conf_text or "").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        if key.strip() == "ENABLED":
-            active = value.strip().strip('"').strip("'").lower() == "yes"
-    for raw_line in (default_ufw_text or "").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        key = key.strip()
-        mapped = UFW_FILE_POLICY_MAP.get(value.strip().strip('"').strip("'").upper(), "")
+    for key, value in _shell_assignments(ufw_conf_text):
+        if key == "ENABLED":
+            # The only two spellings ufw-init accepts.
+            active = value in ("yes", "YES")
+    for key, value in _shell_assignments(default_ufw_text):
+        mapped = UFW_FILE_POLICY_MAP.get(value.upper(), "")
         if key == "DEFAULT_INPUT_POLICY" and mapped:
             incoming = mapped
         elif key == "DEFAULT_OUTPUT_POLICY" and mapped:
@@ -956,11 +967,11 @@ def _missing_polkit_agent_error(result):
     return any(marker in combined for marker in POLKIT_AGENT_MISSING_MARKERS)
 
 
-def _read_text_file(path):
+def _read_text_file(path, unreadable=""):
     try:
         return Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return ""
+        return unreadable
 
 
 def detect_backend(binaries=None, *, runner=run_argv, ufw_conf_path=UFW_CONF_PATH):
@@ -994,24 +1005,27 @@ def detect_backend(binaries=None, *, runner=run_argv, ufw_conf_path=UFW_CONF_PAT
 
 
 def read_boot_state(backend, binaries, runner, ufw_conf_path):
-    """Whether the engine comes up at boot: enabled, disabled, masked, conf_disabled or unknown.
+    """Whether the engine comes up at boot, as (state, conf_off).
 
-    Activating does not enable the unit, so this says what a restart will do. An enabled
-    ufw.service still loads no rules unless ufw.conf says ENABLED=yes (conf_disabled).
-    Read-only and unprivileged: nothing is ever enabled from here.
+    State is enabled, disabled, masked, conf_disabled or unknown. Activating does not enable
+    the unit, so this says what a restart will do. ufw.service loads no rules unless ufw.conf
+    says ENABLED=yes: conf_off reports that whatever the unit says, and an enabled unit then
+    reads as conf_disabled. Read-only and unprivileged: nothing is ever enabled from here.
     """
+    conf_text = _read_text_file(ufw_conf_path, None) if backend == "ufw" else None
+    conf_off = conf_text is not None and not parse_ufw_config_files(conf_text, "")["active"]
     if not binaries.get("systemctl"):
-        return "unknown"
+        return "unknown", conf_off
     state = runner([binaries["systemctl"], "is-enabled", backend + ".service"], timeout=3).stdout.strip()
     if state == "enabled" and backend == "ufw":
-        conf_text = _read_text_file(ufw_conf_path)
-        if not conf_text:
-            return "unknown"
-        return state if parse_ufw_config_files(conf_text, "")["active"] else "conf_disabled"
+        if conf_text is None:
+            return "unknown", conf_off
+        return ("conf_disabled" if conf_off else state), conf_off
     if state in {"enabled", "masked"}:
-        return state
+        return state, conf_off
     # "enabled-runtime" and "linked" units are not started by the next boot.
-    return "disabled" if state in {"disabled", "enabled-runtime", "linked", "linked-runtime"} else "unknown"
+    disabled = state in {"disabled", "enabled-runtime", "linked", "linked-runtime"}
+    return ("disabled" if disabled else "unknown"), conf_off
 
 
 def public_common_services():
@@ -1028,6 +1042,7 @@ def _base_payload(backend, binaries, exists=available):
         "available": backend in BACKENDS,
         "active": False,
         "bootState": "",
+        "bootConfOff": False,
         "zone": "",
         "zones": [],
         "ruleZones": [],
@@ -1381,7 +1396,7 @@ def read_status(
     payload = _base_payload(backend, bins, exists=exists)
     if backend == "none":
         return payload
-    payload["bootState"] = read_boot_state(backend, bins, runner, ufw_conf_path)
+    payload["bootState"], payload["bootConfOff"] = read_boot_state(backend, bins, runner, ufw_conf_path)
 
     if backend == "firewalld":
         if firewalld_cli:
@@ -1396,7 +1411,8 @@ def read_status(
 
     # backend == "ufw"
     ufw = bins["ufw"]
-    ufw_conf_text = _read_text_file(ufw_conf_path)
+    # None when unreadable: an empty file is read, and means not enabled.
+    ufw_conf_text = _read_text_file(ufw_conf_path, None)
     conf = parse_ufw_config_files(ufw_conf_text, _read_text_file(ufw_default_path), include_routed=True)
     _set_ufw_rules(payload, conf)
     if privileged:
@@ -1419,11 +1435,11 @@ def read_status(
         return payload
 
     # The readable configuration still supplies default policies.
-    if not ufw_conf_text and bins.get("systemctl"):
+    if ufw_conf_text is None and bins.get("systemctl"):
         unit = runner([bins["systemctl"], "is-active", "ufw.service"], timeout=5)
         if unit.returncode == 0 and unit.stdout.strip() == "active":
             payload["active"] = True
-    if payload["active"] or not ufw_conf_text:
+    if payload["active"] or ufw_conf_text is None:
         payload["needsAuth"] = True
         payload["rulesLoaded"] = False
     else:

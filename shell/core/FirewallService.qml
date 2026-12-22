@@ -38,6 +38,8 @@ Scope {
     // Whether the engine comes up at boot: enabled, disabled, masked, conf_disabled, unknown or ""
     // (not read yet).
     property string bootState: ""
+    // ufw.conf lacks ENABLED=yes, so ufw loads no rules at boot.
+    property bool bootConfOff: false
     property bool canSetZone: false
     property bool canSavePermanent: false
     property var commonServices: []
@@ -414,6 +416,8 @@ Scope {
             active = data.active;
         if (typeof data.bootState === "string")
             bootState = data.bootState;
+        if (typeof data.bootConfOff === "boolean")
+            bootConfOff = data.bootConfOff;
         if (typeof data.zone === "string")
             zone = data.zone;
         if (Array.isArray(data.zones))

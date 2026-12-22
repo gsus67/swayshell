@@ -1796,6 +1796,7 @@
   "firewall.boot_masked": "El servicio está enmascarado: tras reiniciar puede quedar apagado. Para habilitarlo: sudo systemctl unmask {unit} && sudo systemctl enable {unit}",
   "firewall.boot_masked_firewalld": "El servicio está enmascarado: no se puede activar y tampoco se iniciará tras reiniciar. Para habilitarlo: sudo systemctl unmask {unit} && sudo systemctl enable {unit}",
   "firewall.boot_conf_disabled": "UFW no tiene ENABLED=yes en /etc/ufw/ufw.conf: aunque el servicio se inicie, tras reiniciar no cargará las reglas. Al activar el cortafuegos se corrige.",
+  "firewall.boot_conf_disabled_active": "UFW no tiene ENABLED=yes en /etc/ufw/ufw.conf: aunque el servicio se inicie, tras reiniciar no cargará las reglas. Para corregirlo: sudo ufw enable",
   "firewall.boot_unknown": "No se pudo comprobar si se inicia al arrancar: tras reiniciar puede quedar apagado.",
   "firewall.summary_incoming": "Entrada no autorizada",
   "firewall.summary_outgoing": "Salida",

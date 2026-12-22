@@ -85,17 +85,23 @@ usar la ventana, nunca al arrancar el escritorio, y la devuelve en `bootState`:
 `enabled`; `disabled` (incluye `enabled-runtime`, `linked` y `linked-runtime`,
 que el siguiente arranque no inicia); `masked`; `conf_disabled`; o `unknown` si
 no hay `systemctl` o la respuesta es otra. Con UFW no basta con la unidad:
-`ufw.service` no carga reglas si `/etc/ufw/ufw.conf` no tiene `ENABLED=yes`, así
-que con la unidad habilitada se lee ese archivo (`conf_disabled`, o `unknown` si
-no se puede leer).
+`ufw.service` no carga reglas si `/etc/ufw/ufw.conf` no tiene `ENABLED=yes` (o
+`YES`), así que se lee ese archivo como lo lee la shell: admite comillas y un
+comentario tras el valor, y no admite espacios junto al `=`. Si falta, incluso
+con el archivo vacío, `bootConfOff` es verdadero, sea cual sea el estado de la
+unidad. Con la unidad habilitada, `bootState` es entonces `conf_disabled`, o
+`unknown` si el archivo no se puede leer.
 
-La tarjeta de estado muestra el resultado y, salvo con `enabled`, la salida de
-la terminal advierte de que el cortafuegos puede quedar apagado tras reiniciar.
-La confirmación de activar advierte lo mismo, excepto con `conf_disabled`,
-porque activar UFW escribe `ENABLED=yes`. Con `disabled` y `masked` se indica la
-orden que puede ejecutar el usuario; SwayShell no la ejecuta. Con `firewalld`
-enmascarado el aviso dice además que no se puede activar, porque systemd rechaza
-arrancar una unidad enmascarada.
+La tarjeta de estado muestra el resultado; salvo con `enabled`, la tarjeta y la
+salida de la terminal advierten de que el cortafuegos puede quedar apagado tras
+reiniciar. Con UFW, si además de la unidad falla `ENABLED=yes`, se muestran los
+dos avisos. La confirmación de activar solo repite el de la unidad, porque
+activar UFW escribe `ENABLED=yes`. Cuando el botón de activar no se muestra
+(UFW activo o sin `pkexec`) y en la terminal, el aviso de `ufw.conf` indica
+`sudo ufw enable`. Con `disabled` y `masked` se indica la orden para la unidad.
+SwayShell no ejecuta ninguna de esas órdenes. Con `firewalld` enmascarado el
+aviso dice además que no se puede activar, porque systemd rechaza arrancar una
+unidad enmascarada.
 
 Después de cada intento de cambio de zona o encendido se relee el estado básico
 sin privilegios, sin cargar reglas ni exigirlas para verificar el cambio. Para el

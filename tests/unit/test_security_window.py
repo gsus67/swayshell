@@ -5764,35 +5764,48 @@ ShellRoot {
         }
         return null;
     }
-    function read(state, backend, key) {
-        svc.applyResponse({ok: true, backend: backend, available: true, active: false,
-            canMutate: true, canSetEnabled: true, rules: [], bootState: state});
+    function read(state, backend, key, active, canMutate, confOff) {
+        svc.applyResponse({ok: true, backend: backend, available: true, active: active,
+            canMutate: canMutate, canSetEnabled: canMutate, rules: [], bootState: state,
+            bootConfOff: confOff});
         const line = find(view, item => item.objectName === "firewallBootState");
-        const expected = I18n.t("firewall.boot_" + key, {unit: backend});
+        const unit = state === "enabled" || state === "conf_disabled" ? ""
+            : I18n.t("firewall.boot_" + key, {unit: backend});
+        // "Activating fixes this" only where the button is there to press.
+        const conf = !confOff ? "" : I18n.t(!active && canMutate
+            ? "firewall.boot_conf_disabled" : "firewall.boot_conf_disabled_active");
+        const expected = [unit, conf].filter(Boolean).join("\\n") || I18n.t("firewall.boot_enabled");
         view.pendingConfirmation = {kind: "activate"};
         const asked = view.confirmationText;
         view.pendingConfirmation = null;
         // Activating writes ENABLED=yes, so that warning is not part of its confirmation.
-        const quiet = state === "enabled" || state === "conf_disabled";
         return key + "=" + (line.visible && line.text === expected) + ","
-            + (asked === I18n.t("firewall.confirm_activate") + (quiet ? "" : " " + expected));
+            + (asked === I18n.t("firewall.confirm_activate") + (unit ? " " + unit : ""));
     }
 
     Timer {
         interval: 60
         running: true
         onTriggered: {
-            const seen = [["enabled", "firewalld", "enabled"], ["disabled", "firewalld", "disabled"],
-                ["masked", "firewalld", "masked_firewalld"], ["masked", "ufw", "masked"],
-                ["conf_disabled", "ufw", "conf_disabled"], ["unknown", "firewalld", "unknown"]]
-                .map(item => root.read(item[0], item[1], item[2]));
+            const seen = [["enabled", "firewalld", "enabled", false, true, false],
+                ["disabled", "firewalld", "disabled", false, true, false],
+                ["masked", "firewalld", "masked_firewalld", false, true, false],
+                ["masked", "ufw", "masked", false, true, false],
+                ["conf_disabled", "ufw", "conf_disabled", false, true, true],
+                ["conf_disabled", "ufw", "conf_active", true, true, true],
+                ["conf_disabled", "ufw", "conf_no_button", false, false, true],
+                ["disabled", "ufw", "disabled", false, true, true],
+                ["masked", "ufw", "masked", true, true, true],
+                ["unknown", "firewalld", "unknown", false, true, false]]
+                .map(item => root.read.apply(root, item));
             console.log("BOOT " + seen.join(" | "));
             Qt.quit();
         }
     }
 }
 """, "BOOT enabled=true,true | disabled=true,true | masked_firewalld=true,true | masked=true,true | "
-     "conf_disabled=true,true | unknown=true,true")
+     "conf_disabled=true,true | conf_active=true,true | conf_no_button=true,true | disabled=true,true | "
+     "masked=true,true | unknown=true,true")
 
 
 class SecurityWindowSourceTests(unittest.TestCase):

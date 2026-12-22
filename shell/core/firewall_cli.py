@@ -65,14 +65,18 @@ def terminal_main(arguments):
     with using_language(language):
         if result.get("messageKey"):
             print(t(result["messageKey"]))
-        if action[:1] == ["set-enabled"] and result.get("bootState") not in (None, "", "enabled"):
+        state = result.get("bootState")
+        if action[:1] == ["set-enabled"] and state:
             # Literal keys: the catalog coverage test reads them.
-            unit = result["backend"]
-            masked = (t("firewall.boot_masked_firewalld", unit=unit) if unit == "firewalld"
-                      else t("firewall.boot_masked", unit=unit))
-            print({"disabled": t("firewall.boot_disabled", unit=unit), "masked": masked,
-                   "conf_disabled": t("firewall.boot_conf_disabled")}.get(
-                       result["bootState"], t("firewall.boot_unknown")))
+            if state not in ("enabled", "conf_disabled"):
+                unit = result["backend"]
+                masked = (t("firewall.boot_masked_firewalld", unit=unit) if unit == "firewalld"
+                          else t("firewall.boot_masked", unit=unit))
+                print({"disabled": t("firewall.boot_disabled", unit=unit), "masked": masked}.get(
+                    state, t("firewall.boot_unknown")))
+            # Activation was just tried, so give the command instead of "activate it".
+            if state == "conf_disabled" or result.get("bootConfOff"):
+                print(t("firewall.boot_conf_disabled_active"))
         if action == ["status-auth"] and result.get("rulesLoaded"):
             for rule in result.get("rules", []):
                 print(" · ".join(value for value in (

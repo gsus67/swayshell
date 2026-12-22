@@ -65,8 +65,8 @@ Item {
     // Confirming is allowed only once the exact preview of this very action has loaded.
     readonly property bool previewReady: Boolean(confirming && firewall && !firewall.previewLoading
         && !firewall.previewFailed && firewall.previewSteps && firewall.previewSteps.length > 0)
-    // Why the firewall may be off after a restart; empty when it starts at boot or was not read.
-    readonly property string bootWarning: {
+    // What the systemd unit says about the next boot; empty when it is enabled or was not read.
+    readonly property string unitWarning: {
         const state = firewall ? firewall.bootState : "";
         if (state === "disabled")
             return I18n.t("firewall.boot_disabled", {unit: firewall.backend});
@@ -75,19 +75,27 @@ Item {
             return firewall.backend === "firewalld"
                 ? I18n.t("firewall.boot_masked_firewalld", {unit: firewall.backend})
                 : I18n.t("firewall.boot_masked", {unit: firewall.backend});
-        if (state === "conf_disabled")
-            return I18n.t("firewall.boot_conf_disabled");
         return state === "unknown" ? I18n.t("firewall.boot_unknown") : "";
     }
+    // ufw.conf without ENABLED=yes, whatever the unit says. "Activating fixes it" only
+    // where the button is shown: not while ufw is active or cannot be changed from here.
+    readonly property string confWarning: {
+        if (!firewall || !(firewall.bootConfOff || firewall.bootState === "conf_disabled"))
+            return "";
+        return !firewall.active && firewall.canMutate
+            ? I18n.t("firewall.boot_conf_disabled")
+            : I18n.t("firewall.boot_conf_disabled_active");
+    }
+    // Why the firewall may be off after a restart.
+    readonly property string bootWarning: [unitWarning, confWarning].filter(Boolean).join("\n")
     readonly property string confirmationText: {
         if (!pendingConfirmation)
             return "";
         if (pendingConfirmation.kind === "save-permanent")
             return I18n.t("firewall.confirm_save_permanent");
         if (pendingConfirmation.kind === "activate") {
-            // Activating writes ENABLED=yes in ufw.conf, which clears that warning by itself.
-            const warning = firewall && firewall.bootState === "conf_disabled" ? "" : bootWarning;
-            return I18n.t("firewall.confirm_activate") + (warning ? " " + warning : "");
+            // Activating writes ENABLED=yes in ufw.conf, so only the unit warning remains.
+            return I18n.t("firewall.confirm_activate") + (unitWarning ? " " + unitWarning : "");
         }
         if (pendingConfirmation.kind === "zone")
             return I18n.t("firewall.confirm_zone", {zone: pendingConfirmation.zone});
