@@ -366,7 +366,7 @@ class LockIntegrationTests(unittest.TestCase):
         )
         self.assertRegex(
             lock_screen,
-            r"id:\s*lockVerifyTimer[\s\S]*?if\s*\(sessionLock\.locked\)[\s\S]*?return;[\s\S]*?triggerFallbackLock\(\);",
+            r"id:\s*lockVerifyTimer[\s\S]*?if\s*\(sessionLock\.locked\)[\s\S]*?return;[\s\S]*?triggerFallbackLock\(false\);",
         )
         self.assertRegex(
             lock_screen,
@@ -748,6 +748,8 @@ QtObject {
 
     onRunningChanged: if (running) Spawned.add(process, command)
 
+    function write(data) {}
+
     function finish(code) {
         started();
         running = false;
@@ -764,6 +766,7 @@ import Quickshell
 Singleton {
     property var list: []
     property int relaunched: 0
+    property QtObject sessionLock
     function add(process, command) { list.push({process: process, command: command.join(" ")}); }
 }
 """
@@ -780,8 +783,12 @@ FAKE_SESSION_LOCK_QML = """
 import QtQuick
 
 QtObject {
+    id: fake
+
     property bool locked: false
     property bool secure: false
+
+    Component.onCompleted: Spawned.sessionLock = fake
 }
 """
 
@@ -796,11 +803,13 @@ ShellRoot {
     property var screen: null
     property var steps: []
     property int rejected: 0
+    property int failed: 0
 
     Component {
         id: factory
         LockScreen {
             onLockRejected: root.rejected++
+            onFallbackFailed: root.failed++
         }
     }
 
@@ -821,7 +830,13 @@ ShellRoot {
         Spawned.list.length = 0;
         Spawned.relaunched = 0;
         rejected = 0;
+        failed = 0;
         screen = factory.createObject(root);
+    }
+    function fallbackAnswers(message) {
+        const process = last("lock-fallback");
+        process.stdout.text = JSON.stringify({message: message});
+        process.finish(0);
     }
     function pause(milliseconds) { stepper.interval = milliseconds; }
     function recover(state) {
@@ -856,7 +871,7 @@ ShellRoot {
             () => check(!screen.isLocked() && !screen.lockPending, "locked without unix_chkpwd")
                 && check(rejected === 1 && fallbacks() === 1, "missing helper must fall back once"),
             // Ya comprobado: el siguiente intento recurre al respaldo sin volver a sondear.
-            () => { last("lock-fallback").finish(0); Spawned.list.length = 0; screen.lock(); },
+            () => { fallbackAnswers(""); Spawned.list.length = 0; screen.lock(); },
             () => check(!screen.isLocked() && probes().length === 0, "known missing tools probed again")
                 && check(fallbacks() === 1, "known missing tools must fall back"),
             // Sin systemd-run no se espera al ayudante, y su respuesta tardía no bloquea.
@@ -878,7 +893,7 @@ ShellRoot {
                     && check(rejected === 1 && fallbacks() === 1, "hung probe must fall back once")
                     && check(screen.errorKey === "lock.auth_unavailable", "hung probe without error"); },
             // Con la comprobación aún colgada, otro intento vuelve a tener plazo.
-            () => { last("lock-fallback").finish(0); screen.lock(); pause(1300); },
+            () => { fallbackAnswers(""); screen.lock(); pause(1300); },
             () => { pause(20);
                 return check(!screen.lockPending && fallbacks() === 2, "second wait without deadline")
                     && check(probes().length === 2, "hung probe launched twice"); },
@@ -886,10 +901,46 @@ ShellRoot {
             // y el plazo ya no actúa una vez bloqueado.
             () => { last("unix_chkpwd").finish(0); },
             () => check(!screen.isLocked() && fallbacks() === 2, "late probe locked after the deadline"),
-            () => { last("lock-fallback").finish(0); screen.lock(); pause(1300); },
+            () => { fallbackAnswers(""); screen.lock(); pause(1300); },
             () => { pause(20);
                 return check(screen.isLocked(), "late answer must allow the next lock")
                     && check(rejected === 2 && fallbacks() === 2, "deadline fired after locking"); },
+            // Si el respaldo no puede actuar, la sesión se bloquea de forma nativa.
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(0); last("unix_chkpwd").finish(1); },
+            () => { last("unix_chkpwd").finish(1); },
+            () => check(!screen.isLocked() && fallbacks() === 1, "fallback must be tried first"),
+            () => { fallbackAnswers("wallpaper.lock_tools_missing"); },
+            () => check(screen.isLocked(), "failed fallback left the session unlocked")
+                && check(fallbacks() === 1 && failed === 0, "native lock reported as a failed lock")
+                && check(screen.errorKey === "lock.auth_unavailable", "native lock without a warning"),
+            // Igual si el proceso del respaldo termina con error o no llega a arrancar.
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(1); },
+            () => { last("lock-fallback").finish(1); },
+            () => check(screen.isLocked() && failed === 0, "crashed fallback left the session unlocked"),
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(1); },
+            () => { last("lock-fallback").running = false; },
+            () => check(screen.isLocked() && failed === 0, "unstarted fallback left the session unlocked"),
+            // Si Sway rechaza también ese bloqueo nativo, no se reintenta en bucle.
+            () => { Spawned.list.length = 0; Spawned.sessionLock.locked = false; },
+            () => { fallbackAnswers("wallpaper.lock_failed"); },
+            () => check(!screen.isLocked() && fallbacks() === 1, "rejected native lock retried")
+                && check(failed === 1, "rejected native lock not reported"),
+            // Con el plazo vencido y sin respaldo también se bloquea, y la contraseña se
+            // puede verificar aunque la comprobación siga sin responder.
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(0); last("unix_chkpwd").finish(1); pause(1300); },
+            () => { pause(20); fallbackAnswers("wallpaper.lock_tools_missing"); },
+            () => check(screen.isLocked(), "hung probe left the session unlocked")
+                && check(screen.errorKey === "", "tools not known to be missing reported as such"),
+            () => { screen.authenticate("secret"); },
+            () => check(matching("--pipe").length === 1, "cannot unlock after the deadline")
+                && check(matching("--pipe")[0].command.indexOf("/usr/sbin/unix_chkpwd lockprobe nonull") !== -1,
+                    "verifier must use the path still being checked"),
+            () => { matching("--pipe")[0].process.finish(0); },
+            () => check(!screen.isLocked(), "verified password did not unlock"),
             // Única excepción al arranque sin sondeos: recuperar un bloqueo pendiente.
             () => { fresh(); },
             () => { recover('{"locked": false}'); },
@@ -967,6 +1018,8 @@ class LockToolsProbeQmlTests(unittest.TestCase):
                 "XDG_CACHE_HOME": directory,
                 "XDG_CONFIG_HOME": directory,
                 "XDG_STATE_HOME": directory,
+                # Sin nombre sondeado, el verificador usa el del entorno.
+                "USER": "lockprobe",
                 # Sesión ficticia: habilita la recuperación sin tocar la real.
                 "WAYLAND_DISPLAY": "lockprobe-none",
                 "SWAYSOCK": str(base / "none.sock"),

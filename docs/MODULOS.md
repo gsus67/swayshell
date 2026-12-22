@@ -826,15 +826,19 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   entonces. El bloqueo nativo espera esa respuesta como máximo 2 segundos. Si falta
   alguna o no responde a tiempo, el shell no está disponible o Sway rechaza
   `WlSessionLock`, recurre a `swaylock -f` en una unidad transitoria de systemd de
-  usuario y termina correctamente si `swaylock` ya está activo para ese usuario.
+  usuario (necesita `swaylock`, `pgrep` y `systemd-run`) y termina correctamente si
+  `swaylock` ya está activo para ese usuario. Si el motivo era una herramienta
+  ausente o el plazo y ese respaldo no puede actuar, toma el bloqueo nativo para no
+  dejar la sesión sin bloquear; sin `systemd-run` o `unix_chkpwd` esa pantalla no
+  puede verificar la contraseña (ver [Diseño](DISENO.md)).
   Fondos y el instalador gestionan el listener de `swayidle` en el bloque de Sway.
   El módulo también ofrece Suspender (`/usr/bin/systemctl suspend`),
   Reiniciar (`/usr/bin/systemctl reboot`) y Apagar (`/usr/bin/systemctl poweroff`). Cerrar sesión usa
   `I3.dispatch("exit")` de Quickshell. La unidad de usuario pasa a Quickshell
   el socket de Sway como `I3SOCK`.
-- Hibernar aparece si `CanHibernate` de logind devuelve `yes`. El servicio
-  consulta al arrancar y al abrir el panel, y solicita `Hibernate` a logind
-  mediante `/usr/bin/busctl`. Salvo Bloquear, cada acción exige pulsar
+- Hibernar aparece si `CanHibernate` de logind devuelve `yes`. El servicio lo
+  consulta solo al abrir el panel o un menú que liste las acciones, nunca al
+  arrancar, y solicita `Hibernate` a logind mediante `/usr/bin/busctl`. Salvo Bloquear, cada acción exige pulsar
   Confirmar entre 400 ms y 5 segundos después de elegirla. Cancelar recibe
   el foco inicial. Cancelar o cerrar el panel elimina la confirmación.
 

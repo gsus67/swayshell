@@ -444,9 +444,18 @@ transitoria del gestor de usuario (`systemd-run` + `unix_chkpwd`, solo cuentas
 locales `pam_unix`), enviando la contraseña únicamente por `stdin` y aplicando
 una pausa de 2 segundos tras cada intento fallido. `swayshellctl lock` respeta
 `lock.backend`; con el nativo verifica `isLocked` tras un breve retardo y, si el
-shell no está disponible o Sway rechaza `WlSessionLock`, recurre a swaylock si
-están disponibles sus requisitos. La llamada directa
+shell no está disponible o no confirma el bloqueo, recurre a swaylock si están
+disponibles sus requisitos. La llamada directa
 `quickshell ipc -p …/shell/shell.qml call swayshell lock` activa el nativo.
+
+En su primer bloqueo, el nativo comprueba `systemd-run` y `unix_chkpwd`. Si falta
+alguno o la comprobación no responde en 2 segundos, intenta el respaldo con
+swaylock (necesita `swaylock`, `pgrep` y `systemd-run`) y, si ese respaldo no puede
+actuar, bloquea de forma nativa igualmente para no dejar la sesión sin bloquear.
+Cuando de verdad falta `systemd-run` o `unix_chkpwd`, esa pantalla muestra un aviso
+y no puede verificar la contraseña: desde una TTY, instala lo que falte y ejecuta
+`systemctl --user restart swayshell`.
+
 Si el shell
 cae o se reinicia mientras la sesión está bloqueada, Sway mantiene el bloqueo y el
 nuevo shell detecta el marcador de sesión en `$XDG_RUNTIME_DIR` para volver a
