@@ -263,36 +263,97 @@ class ExeHandlerTests(unittest.TestCase):
         self.assertNotIn(exe_handler.DESKTOP_ID, (self.root / "config/mimeapps.list").read_text())
         self.assertTrue(copy.is_file())
 
-    def test_failed_database_update_after_the_desktop_change_still_removes_the_copy(self):
+    def test_failed_database_update_keeps_the_copy_until_a_change_succeeds(self):
         copy = self.root / "data/swayshell/swayshell-run-exe.sh"
         copy.parent.mkdir(parents=True)
         desktop = exe_handler.desktop_path()
         desktop.parent.mkdir(parents=True)
         defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
 
+        failing = True
+
         def xdg(args, env, *, required=False):
             if args[0] == exe_handler.XDG_MIME:
                 (Path(env["XDG_CONFIG_HOME"]) / "mimeapps.list").write_text(
                     "[Default Applications]\n" + "".join(
                         f"{mime}={exe_handler.DESKTOP_ID};\n" for mime in args[3:]))
-            elif required:
+            elif required and failing:
                 raise subprocess.CalledProcessError(1, args[0])
             return ""
 
-        for name, enable, present in (("remove", False, True), ("remove without a desktop file", False, False),
-                                      ("rewrite", True, True)):
+        for name, enable in (("remove", False), ("rewrite", True)):
             with self.subTest(change=name), patch.object(exe_handler, "xdg", side_effect=xdg), \
                     patch.object(exe_handler, "current_defaults", return_value=defaults):
                 copy.write_bytes(b"#!/usr/bin/bash\n# swayshell run-exe launcher\nexit 0\n")
-                desktop.unlink(missing_ok=True)
-                if present:
-                    desktop.write_bytes(exe_handler.DESKTOP_MARKER + f'Exec="{copy}" %f\n'.encode())
-                    with self.assertRaises(subprocess.CalledProcessError):
-                        exe_handler.configure(enable, self.env, expected=defaults)
-                else:
+                desktop.write_bytes(exe_handler.DESKTOP_MARKER + f'Exec="{copy}" %f\n'.encode())
+                failing = True
+                with self.assertRaises(subprocess.CalledProcessError):
                     exe_handler.configure(enable, self.env, expected=defaults)
+                self.assertTrue(copy.is_file())
+                self.assertEqual(desktop.exists(), enable)
+                failing = False
+                exe_handler.configure(enable, self.env, expected=defaults)
                 self.assertFalse(os.path.lexists(copy))
                 self.assertEqual(desktop.exists(), enable)
+
+    def test_custom_data_home_removes_the_old_pair_only_when_registration_cannot_revert(self):
+        old = self.root / ".local/share/swayshell/swayshell-run-exe.sh"
+        old.parent.mkdir(parents=True)
+        desktop = self.root / ".local/share/applications" / exe_handler.DESKTOP_ID
+        desktop.parent.mkdir(parents=True)
+        script = b"#!/usr/bin/bash\n# swayshell run-exe launcher\nexit 0\n"
+        entry = exe_handler.DESKTOP_MARKER + f'Type=Application\nExec="{old}" %f\n'.encode()
+        old.write_bytes(script)
+        desktop.write_bytes(entry)
+        config = self.root / "config/mimeapps.list"
+        defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
+        old_refresh = [exe_handler.UPDATE_DATABASE, str(desktop.parent)]
+        new_refresh = [exe_handler.UPDATE_DATABASE, str(exe_handler.desktop_path().parent)]
+        write_file = exe_handler.write_file
+        failure = None
+        refreshed = []
+
+        def xdg(args, env, *, required=False):
+            if args[0] == exe_handler.XDG_MIME:
+                (Path(env["XDG_CONFIG_HOME"]) / "mimeapps.list").write_text(
+                    "[Default Applications]\n" + "".join(
+                        f"{mime}={exe_handler.DESKTOP_ID};\n" for mime in args[3:]))
+                return ""
+            refreshed.append((args, required))
+            if required and failure == "database update":
+                raise subprocess.CalledProcessError(1, args[0])
+            if required and failure == "settings changed":
+                config.write_text("[Added Associations]\n")
+            return ""
+
+        def write(path, content, mode, *, replace):
+            if path == config and failure == "associations write":
+                raise PermissionError(13, "Permission denied", str(path))
+            write_file(path, content, mode, replace=replace)
+
+        with patch.object(exe_handler, "xdg", side_effect=xdg), \
+                patch.object(exe_handler, "write_file", side_effect=write), \
+                patch.object(exe_handler, "current_defaults", return_value=defaults):
+            for failure in ("database update", "settings changed", "associations write"):
+                with self.subTest(failure=failure):
+                    config.unlink(missing_ok=True)
+                    refreshed.clear()
+                    with self.assertRaises((OSError, subprocess.SubprocessError)):
+                        exe_handler.configure(True, self.env, expected=defaults)
+                    self.assertFalse(exe_handler.registered())
+                    self.assertTrue(desktop.is_file())
+                    self.assertEqual(desktop.read_bytes(), entry)
+                    self.assertEqual(old.read_bytes(), script)
+                    self.assertNotIn(old_refresh, [args for args, _ in refreshed])
+            failure = None
+            config.unlink(missing_ok=True)
+            refreshed.clear()
+            exe_handler.configure(True, self.env, expected=defaults)
+        self.assertTrue(exe_handler.registered())
+        self.assertFalse(os.path.lexists(desktop))
+        self.assertFalse(os.path.lexists(old))
+        # The old folder is refreshed too, without making the change depend on it.
+        self.assertEqual(refreshed, [(new_refresh, True), (old_refresh, False)])
 
     def test_copy_in_the_old_fixed_location_is_removed_with_a_custom_data_home(self):
         # Up to v0.1.26 the copy was in ~/.local/share even with XDG_DATA_HOME set.
@@ -331,7 +392,7 @@ class ExeHandlerTests(unittest.TestCase):
         foreign = self.root / "foreign desktop"
         foreign.write_bytes(exe_handler.DESKTOP_MARKER + run)
         for kind in ("own", "foreign", "link"):
-            with self.subTest(desktop=kind), patch.object(exe_handler, "xdg", return_value=""):
+            with self.subTest(desktop=kind), patch.object(exe_handler, "xdg", return_value="") as xdg:
                 old.write_bytes(script)
                 desktop.unlink(missing_ok=True)
                 if kind == "link":
@@ -341,6 +402,8 @@ class ExeHandlerTests(unittest.TestCase):
                 exe_handler.configure(False, self.env)
                 self.assertEqual(os.path.lexists(desktop), kind != "own")
                 self.assertEqual(os.path.lexists(old), kind != "own")
+                self.assertEqual([call.args[0] for call in xdg.call_args_list],
+                                 [[exe_handler.UPDATE_DATABASE, str(desktop.parent)]] if kind == "own" else [])
 
     def test_opt_out_survives_install_until_explicitly_enabled(self):
         defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")

@@ -37,10 +37,10 @@ def desktop_path():
     return user_path("XDG_DATA_HOME", ".local/share") / "applications" / DESKTOP_ID
 
 
-def remove_legacy_script():
-    """Remove the run-exe.sh copies left by earlier versions.
+def remove_legacy_files(env):
+    """Remove the run-exe.sh copies left by earlier versions, without ever failing.
 
-    Call it only once the current desktop file has been rewritten or removed.
+    Call it only when the change has finished and can no longer be reverted.
     Up to v0.1.26 the copy and the desktop file that ran it were always under
     ~/.local/share; later versions copied it under XDG_DATA_HOME without using it.
     """
@@ -55,6 +55,7 @@ def remove_legacy_script():
             if share != data and os.fsencode(script.name) in existing_config(desktop) \
                     and managed_file(desktop, DESKTOP_MARKER):
                 desktop.unlink()
+                xdg(commands(desktop)[1], env)  # Not required: a failed refresh does not undo the change.
             script.unlink(missing_ok=True)
         except OSError:
             pass  # Keep foreign files, links and files that cannot be deleted; none of them blocks the change.
@@ -211,8 +212,6 @@ def configure(enable, env, *, expected=None, preserve_other=False):
             try:
                 write_file(desktop, entry, 0o644, replace=has_desktop)
                 created = not has_desktop
-                # Before the refresh: its failure must not leave the unused copy behind.
-                remove_legacy_script()
                 xdg(refresh, env, required=True)
                 if existing_config(associations) != previous:
                     raise OSError("Application settings changed during registration")
@@ -231,10 +230,9 @@ def configure(enable, env, *, expected=None, preserve_other=False):
                 write_file(associations, updated, 0o600, replace=True)
             if has_desktop:
                 desktop.unlink()
-            # Before the refresh: its failure must not leave the unused copy behind.
-            remove_legacy_script()
-            if has_desktop:
                 xdg(refresh, env, required=True)
+        # Last: an earlier failure may revert the new desktop file and needs the old one in place.
+        remove_legacy_files(env)
     finally:
         os.close(fd)
 

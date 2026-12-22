@@ -1100,14 +1100,16 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   `.desktop`, que apunta al lanzador del repositorio. Las versiones anteriores
   copiaban además ese lanzador como `swayshell-run-exe.sh`: desde v0.1.0-beta.1
   hasta v0.1.26, siempre en `~/.local/share/swayshell/`, desde donde lo ejecutaba
-  el `.desktop`; desde v0.1.27, en `$XDG_DATA_HOME/swayshell/`, ya sin usarlo. Al
-  instalar, registrar o quitar la asociación, la copia propia se borra de ambas
-  rutas una vez que el `.desktop` ya está reescrito o quitado. Con un
-  `XDG_DATA_HOME` distinto de `~/.local/share`, se borra también el `.desktop`
-  antiguo propio que aún ejecutaba la copia. Los archivos ajenos y los enlaces se
-  conservan, y si la copia no se puede borrar, la operación termina igualmente.
-  Si la asociación está excluida, instalar o actualizar no borra nada: la
-  limpieza se hace al volver a registrarla o quitarla.
+  el `.desktop`; desde v0.1.27, en `$XDG_DATA_HOME/swayshell/`, ya sin usarlo.
+  La copia propia se borra de ambas rutas como último paso al instalar, registrar
+  o quitar la asociación; si la operación falla, no se borra nada antiguo y la
+  limpieza queda para la siguiente que termine bien. Con un `XDG_DATA_HOME`
+  distinto de `~/.local/share`, se borra a la vez el `.desktop` antiguo propio que
+  aún ejecutaba la copia y se actualiza la base de aplicaciones de su carpeta. Los
+  archivos ajenos y los enlaces se conservan, y si el borrado o esa actualización
+  fallan, la operación termina igualmente. Si la asociación está excluida,
+  instalar o actualizar no borra nada: la limpieza se hace al volver a registrarla
+  o quitarla.
 - El doble clic en un `.exe` o `.msi` es la autorización para ejecutarlo: pasa
   directamente la ruta al lanzador, sin selector, pregunta ni terminal. Los
   errores se notifican. Se exige un archivo real con ruta absoluta y extensión
