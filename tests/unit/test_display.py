@@ -330,7 +330,10 @@ with (fixture / "lock").open("w") as lock:
         elif args[0] == "apply":
             entries = [dict(entry, exact_scale=entry["scale"]) if "scale" in entry else entry
                        for entry in json.loads(args[1])]
-        if behaviour in ("ok", "warn"):
+        # Lo que Sway cambia además con esa orden: tamaños y posiciones que recoloca.
+        entries += state["effects"].get(" ".join(args), [])
+        # «unrestored»: queda aplicado y el CLI no puede reponerlo.
+        if behaviour in ("ok", "warn", "unrestored"):
             for output in state["outputs"]:
                 for entry in entries:
                     if output["name"] == entry["name"]:
@@ -344,6 +347,9 @@ elif behaviour == "kill":
     os.kill(os.getpid(), signal.SIGKILL)
 elif behaviour == "fail":
     print(json.dumps({"ok": False, "error": "display.error_timeout"}))
+    sys.exit(1)
+elif behaviour == "unrestored":
+    print(json.dumps({"ok": False, "error": "display.error_restore"}))
     sys.exit(1)
 elif behaviour == "same":
     print(json.dumps({"ok": True, "unchanged": True}))
@@ -381,6 +387,28 @@ ShellRoot {
                 return found;
         }
         return null;
+    }
+
+    function findAll(item: var, name: string): var {
+        let found = item.objectName === name && item.visible ? [item] : [];
+        for (const child of item.children)
+            found = found.concat(findAll(child, name));
+        return found;
+    }
+
+    // «pantalla control dentro-del-panel» de lo que tiene el teclado.
+    function focus(panel: var): string {
+        const active = panel.Window.activeFocusItem;
+        const cancel = find(panel, "displayConfirm")?.children[0];
+        let output = "-";
+        let inside = false;
+        for (let item = active; item; item = item.parent) {
+            if (item.modelData?.name !== undefined)
+                output = item.modelData.name;
+            inside = inside || item === panel;
+        }
+        const control = !active ? "none" : active === cancel ? "cancel" : active.objectName || active.label;
+        return output + " " + control + " " + inside;
     }
 
     function writes(): int {
@@ -436,6 +464,19 @@ ShellRoot {
                 panel.changeMode(panel.outputs[Number(value)]);
                 if (panel.pending !== null) console.info("DISPLAY_PROMPTED");
             }
+            else if (verb === "flip") panel.arrange("rotate", panel.outputs[Number(value)], "180");
+            else if (verb === "expire") panel.revertLeft = 0;
+            // «press» y «focus» llevan «objectName/índice de pantalla».
+            else if (verb === "press" || verb === "focus") {
+                panel.Window.window.requestActivate();
+                const [name, index] = value.split("/");
+                const control = findAll(panel, name)[Number(index)];
+                control.forceActiveFocus(Qt.TabFocusReason);
+                if (verb === "press") control.clicked();
+            }
+            else if (verb === "answer")
+                find(panel, "displayConfirm").children[value === "cancel" ? 0 : 1].clicked();
+            else if (verb === "focused") console.info("DISPLAY_FOCUS " + focus(panel));
             else if (verb === "keep") panel.keep();
             else if (verb === "revert") panel.revert();
             else if (verb === "rotate") panel.arrange("rotate", panel.outputs[Number(value)], "90");
@@ -599,7 +640,7 @@ class PanelRestoreTests(unittest.TestCase):
     LAYOUT_BACK = back({}, {})
     TURN = ["idle", "rotate:0", "confirm"]
 
-    def run_panel(self, plan, steps, count, react=None, driver=DRIVER, view="Panel.qml"):
+    def run_panel(self, plan, steps, count, react=None, driver=DRIVER, view="Panel.qml", effects=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shell = root / "shell"
@@ -616,7 +657,8 @@ class PanelRestoreTests(unittest.TestCase):
                         "transform": "normal"}
                        for name, modes, x in (("eDP-1", ["a1", "a2", "a3"], 0),
                                               ("HDMI-A-1", ["b1", "b2"], 1920))]
-            (root / "state.json").write_text(json.dumps({"plan": plan, "outputs": outputs}), encoding="utf-8")
+            state = {"plan": plan, "outputs": outputs, "effects": effects or {}}
+            (root / "state.json").write_text(json.dumps(state), encoding="utf-8")
             log = root / "writes.log"
             log.touch()
             reads = root / "reads.log"
@@ -737,12 +779,18 @@ class PanelRestoreTests(unittest.TestCase):
             "first change in progress": (["hang"], ["idle", "change:0", "writes:1"], [self.A], [self.BACK_A]),
             "countdown": ([], self.CHANGE, [self.A], [self.BACK_A]),
             "kept": ([], self.CHANGE + ["keep", "idle"], [self.A, self.SAVE], []),
-            "mid revert":(["ok", "hang"], self.CHANGE + ["revert", "writes:2"],
+            "mid revert": (["ok", "hang"], self.CHANGE + ["revert", "writes:2"],
                            [self.A, self.BACK_A], [self.BACK_A]),
             "revert succeeded": ([], self.FAILED_REVERT, [self.A, self.BACK_A], []),
             "revert failed": (["ok", "fail"], self.FAILED_REVERT, [self.A, self.BACK_A], [self.BACK_A]),
             "revert killed": (["ok", "kill"], self.FAILED_REVERT, [self.A, self.BACK_A], [self.BACK_A]),
-            "change failed": (["fail"], ["idle", "change:0", "idle"], [self.A], [self.BACK_A]),
+            # El CLI ya ha repuesto lo anterior: cerrar no puede pisar lo que cambie después desde fuera.
+            "change failed": (["fail"], ["idle", "change:0", "idle"], [self.A], []),
+            "change failed without restore": (
+                ["unrestored"], ["idle", "change:0", "idle"], [self.A], [self.BACK_A]),
+            "failed change after failed revert": (
+                ["ok", "fail", "fail"], self.FAILED_REVERT + ["change:1", "idle"],
+                [self.A, self.BACK_A, self.B], [self.BACK_A]),
             "change killed": (["kill"], ["idle", "change:0", "idle"], [self.A], [self.BACK_A]),
             "scale after failed revert": (
                 ["ok", "fail"], self.FAILED_REVERT + ["scale", "confirm"],
@@ -781,7 +829,9 @@ class PanelRestoreTests(unittest.TestCase):
             "reverted": ([], self.TURN + ["revert", "idle"], [self.ROTATE, self.LAYOUT_BACK], []),
             "revert failed": (["ok", "fail"], self.TURN + ["revert", "idle"],
                               [self.ROTATE, self.LAYOUT_BACK], [self.LAYOUT_BACK]),
-            "change failed": (["fail"], ["idle", "rotate:0", "idle"], [self.ROTATE], [self.LAYOUT_BACK]),
+            "change failed": (["fail"], ["idle", "rotate:0", "idle"], [self.ROTATE], []),
+            "change failed without restore": (
+                ["unrestored"], ["idle", "rotate:0", "idle"], [self.ROTATE], [self.LAYOUT_BACK]),
             # Cerrar mata el guardado en marcha: se relanza separado.
             "closed while saving": (["ok", "hang"], self.TURN + ["keep", "writes:2"],
                                     [self.ROTATE, self.SAVE], [self.SAVE]),
@@ -811,19 +861,17 @@ class PanelRestoreTests(unittest.TestCase):
             "reverted": ([], scaled + ["revert", "idle"], [self.SCALE, self.SCALE_BACK], []),
             "revert failed": (["ok", "fail"], scaled + ["revert", "idle"],
                               [self.SCALE, self.SCALE_BACK], [self.SCALE_BACK]),
-            "change failed": (["fail"], ["idle", "scale", "idle"], [self.SCALE], [self.SCALE_BACK]),
+            "change failed": (["fail"], ["idle", "scale", "idle"], [self.SCALE], []),
+            "change failed without restore": (
+                ["unrestored"], ["idle", "scale", "idle"], [self.SCALE], [self.SCALE_BACK]),
         }
         for name, (plan, steps, writes, restored) in cases.items():
             with self.subTest(case=name):
                 self.check_writes(plan, steps, writes, restored)
 
     def test_scale_reverts_when_the_countdown_runs_out(self):
-        driver = DRIVER.replace('else if (verb === "keep")',
-                                'else if (verb === "expire") panel.revertLeft = 0;\n'
-                                '            else if (verb === "keep")')
-        self.assertNotEqual(driver, DRIVER)
         steps = ["idle", "scale", "confirm", "expire", "writes:2", "idle"]
-        self.check_writes([], steps, [self.SCALE, self.SCALE_BACK], [], driver)
+        self.check_writes([], steps, [self.SCALE, self.SCALE_BACK], [])
 
     def test_asking_for_the_occupied_side_needs_no_confirmation(self):
         # «idle» no llega con una pregunta pendiente.
@@ -851,8 +899,75 @@ class PanelRestoreTests(unittest.TestCase):
                                            [self.ROTATE, self.SAVE], [])
                 self.assertIn(f"DISPLAY_STATE {shown}", output)
 
-    def check_writes(self, plan, steps, writes, restored, driver=DRIVER):
-        got, output = self.run_panel(plan, steps + ["close"], len(writes) + len(restored), driver=driver)
+    def test_positions_computed_for_an_unconfirmed_size_are_not_confirmed(self):
+        # La reversión falla: eDP-1 sigue en 1280 y HDMI-A-1 pegada a ella, en x=1280.
+        smaller = {"mode eDP-1 a2": [{"name": "eDP-1", "width": 1280, "height": 720},
+                                     {"name": "HDMI-A-1", "x": 1280}]}
+        upright = {"rotate HDMI-A-1 90": [{"name": "HDMI-A-1", "width": 1080, "height": 1920}]}
+        narrower = {"mode HDMI-A-1 b2": [{"name": "HDMI-A-1", "width": 1280, "height": 720}]}
+        third = {"mode eDP-1 a3": [{"name": "eDP-1", "width": 1600, "height": 900},
+                                   {"name": "HDMI-A-1", "x": 1600}]}
+        a_back = back({"mode": "a1"}, {})
+        # nombre: (efectos, pasos tras la reversión fallida, escrituras, restauración al cerrar)
+        cases = {
+            "half turn": (
+                {}, ["flip:1", "confirm"], [["rotate", "HDMI-A-1", "180"]],
+                back({"mode": "a1"}, {"transform": "180"})),
+            # No cambia su tamaño: el giro conservado vale aunque el modo siga sin reponer.
+            "half turn of the output still resized": (
+                {}, ["flip:0", "confirm"], [["rotate", "eDP-1", "180"]],
+                back({"mode": "a1", "transform": "180"}, {})),
+            "quarter turn": (upright, ["rotate:1", "confirm"], [["rotate", "HDMI-A-1", "90"]], a_back),
+            "position": ({}, ["place:1", "confirm"], [["place", "HDMI-A-1", "right"]], a_back),
+            "size of the other output": (
+                narrower, self.CHANGE_B, [self.B], back({"mode": "a1"}, {"mode": "b1"})),
+            "another size of the same output": (third, ["change:0", "confirm"], [self.A_AGAIN], a_back),
+        }
+        for name, (effects, steps, writes, restored) in cases.items():
+            with self.subTest(case=name):
+                output = self.check_writes(
+                    ["ok", "fail"], self.FAILED_REVERT + steps + ["keep", "idle", "state"],
+                    [self.A, self.BACK_A, *writes], [restored], effects={**smaller, **effects})
+                self.assertIn("DISPLAY_STATE display.error_unreverted []", output)
+
+    def test_the_keyboard_returns_to_the_control_that_asked(self):
+        driver = DRIVER.replace("    Loader {\n", "    FloatingWindow {\n    implicitWidth: 400\n"
+                                "    implicitHeight: 600\n    Loader {\n").replace(
+                                "    Timer {\n", "    }\n\n    Timer {\n")
+        self.assertNotEqual(driver, DRIVER)
+        answers = {
+            "cancel": ["answer:cancel", "writes:2"],
+            "confirm": ["answer:confirm", "writes:2"],
+            "countdown": ["expire", "writes:2"],
+        }
+        # control: (orden, orden que la deshace)
+        controls = {
+            "displayScale": (["scale", "HDMI-A-1", "1.2"], back({}, {"scale": 1})),
+            "displayMode": (self.B, self.BACK_B),
+            "displayAngle90": (["rotate", "HDMI-A-1", "90"], self.LAYOUT_BACK),
+            "displaySideright": (["place", "HDMI-A-1", "right"], self.LAYOUT_BACK),
+        }
+        for control, (write, undo) in controls.items():
+            for answer, steps in answers.items():
+                with self.subTest(control=control, answer=answer):
+                    output = self.check_writes(
+                        [], ["idle", f"press:{control}/1", "confirm", "wait:5", "focused", *steps,
+                             "idle", "wait:5", "focused"],
+                        [write, self.SAVE if answer == "confirm" else undo], [], driver)
+                    self.assertEqual(
+                        [line.split("DISPLAY_FOCUS ", 1)[1] for line in output.splitlines()
+                         if "DISPLAY_FOCUS " in line],
+                        ["HDMI-A-1 cancel true", f"HDMI-A-1 {control} true"])
+        with self.subTest("the focus moved elsewhere is left there"):
+            output = self.check_writes(
+                [], ["idle", "press:displayAngle90/1", "confirm", "focus:displayScale/0", "expire",
+                     "writes:2", "idle", "wait:5", "focused"],
+                [["rotate", "HDMI-A-1", "90"], self.LAYOUT_BACK], [], driver)
+            self.assertIn("DISPLAY_FOCUS eDP-1 displayScale true", output)
+
+    def check_writes(self, plan, steps, writes, restored, driver=DRIVER, effects=None):
+        got, output = self.run_panel(plan, steps + ["close"], len(writes) + len(restored), driver=driver,
+                                     effects=effects)
         self.assertEqual(got[:len(writes)], writes, got)
         # Las restauraciones van separadas y su orden no está garantizado.
         self.assertEqual(sorted(got[len(writes):]), sorted(restored), got)
@@ -1203,6 +1318,35 @@ class ArrangeTests(unittest.TestCase):
         outputs = screen("DP-0"), screen("DP-1", 1920), screen("DP-2", 3840)
         positions, _ = self.arrange(["place", "DP-1", "right"], *outputs)
         self.assertEqual(positions, {"DP-0": (0, 0), "DP-2": (1920, 0), "DP-1": (3840, 0)})
+
+    def test_placing_rejoins_the_outputs_left_behind(self):
+        # DP-2, la que se mueve, unía a las demás, que son de otros tamaños: tienen que volver a
+        # tocarse por un borde.
+        three = screen("DP-1"), screen("DP-2", 1920, 0, 2560, 1440), screen("DP-3", 4480)
+        four = (screen("DP-1"), screen("DP-2", 1920, 0, 2560, 1440), screen("DP-3", 4480, 0, 1280, 720),
+                screen("DP-4", 5760))
+        for outputs, expected in (
+            (three, {"DP-1": (0, 1440), "DP-2": (0, 0), "DP-3": (1920, 1440)}),
+            (four, {"DP-1": (0, 1440), "DP-2": (0, 0), "DP-3": (1920, 1440), "DP-4": (3200, 1440)}),
+        ):
+            with self.subTest(outputs=len(outputs)):
+                sway = FakeSway(outputs=list(outputs))
+                self.assertEqual(run_main(["place", "DP-2", "above"], sway), (0, {"ok": True}))
+                self.assert_tiled(sway)
+                self.assertEqual({name: (item["x"], item["y"]) for name, item in sway.state().items()}, expected)
+
+    def test_placing_any_output_on_any_side_leaves_them_all_joined(self):
+        row = (screen("DP-1"), screen("DP-2", 1920, 0, 2560, 1440), screen("DP-3", 4480, 0, 1280, 720),
+               screen("DP-4", 5760, 0, 1080, 1920))
+        cluster = (screen("DP-1", 1280, 720, 2560, 1440), screen("DP-2", 0, 720, 1280, 720),
+                   screen("DP-3", 3840, 1440), screen("DP-4", 2000, 0, 1280, 720))
+        for outputs in (row[:3], row, cluster[:3], cluster):
+            for name in [output["name"] for output in outputs]:
+                for side in ("left", "right", "above", "below"):
+                    with self.subTest(outputs=len(outputs), first=outputs[0]["rect"]["x"], name=name, side=side):
+                        sway = FakeSway(outputs=list(outputs))
+                        self.assertEqual(run_main(["place", name, side], sway)[0], 0)
+                        self.assert_tiled(sway)
 
     def test_rotating_a_quarter_turn_moves_the_neighbours(self):
         row = screen("DP-1"), screen("DP-2", 1920), screen("DP-3", 3840)

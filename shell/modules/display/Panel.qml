@@ -20,12 +20,15 @@ Item {
     property bool stale: false
     // Lectura pedida mientras otra seguía en curso (podría ser anterior a la escritura).
     property bool recheck: false
-    // Cambio a la espera de confirmación: {name, layout: true, before} en posición y giro, o
-    // {name, field: "mode"|"scale", value, previous, moved} en modo y escala.
+    // Cambio a la espera de confirmación: {name, control, clean, before} y además `layout: true`
+    // en posición y giro, o {field: "mode"|"scale", value, previous, moved} en modo y escala.
+    // `control` es el objectName de quien lo pidió; `before`, lo confirmado hasta entonces; y
+    // `clean`, que entonces no quedaba nada sin reponer.
     property var pending: null
-    // Lo último confirmado, mientras pueda no ser lo aplicado: [{name, x, y, transform}] de las
-    // pantallas encendidas, más `mode` y `scale` en las que se han cambiado, o null. Se vacía al
-    // conservar un cambio o cuando una escritura acierta a restablecerlo. Siempre se reasigna.
+    // Lo último confirmado, mientras pueda no ser lo aplicado: [{name, width, height, x, y,
+    // transform}] de las pantallas encendidas, más `mode` y `scale` en las que se han cambiado, o
+    // null. Se vacía al conservar un cambio o cuando deja de haber algo que reponer. Siempre se
+    // reasigna.
     property var confirmed: null
     // Guardado en marcha: si el panel se cierra, hay que relanzarlo.
     property bool saving: false
@@ -73,6 +76,15 @@ Item {
         }
     }
 
+    // Al cerrarse la pregunta, el teclado vuelve al control que la abrió.
+    function giveBackFocus(asked: var): void {
+        for (let index = 0; index < rows.count; index++) {
+            const row = rows.itemAt(index);
+            if (row?.modelData.name === asked.name)
+                row.giveBackFocus(asked.control);
+        }
+    }
+
     function errorKey(key: string): string {
         return key.startsWith("display.error_") ? key : "display.error_swaymsg";
     }
@@ -103,7 +115,7 @@ Item {
     // Posiciones y giros a la vista.
     function snapshot(): var {
         return outputs.filter(output => output.active).map(output => {
-            const entry = {name: output.name};
+            const entry = {name: output.name, width: output.width, height: output.height};
             if (output.x !== null) {
                 entry.x = output.x;
                 entry.y = output.y;
@@ -141,6 +153,8 @@ Item {
             apply(restoreArgs());
             return;
         }
+        const clean = !unreverted();
+        const before = confirmed;
         const next = JSON.parse(JSON.stringify(remember()));
         const entry = next.find(item => item.name === output.name);
         if (entry === undefined)
@@ -149,7 +163,8 @@ Item {
             entry[field] = field === "scale" ? output.exact_scale : output.mode;
         confirmed = next;
         const previous = field === "scale" ? Math.round(entry.scale * 100) / 100 : entry.mode;
-        pending = {name: output.name, field: field, value: value, previous: previous,
+        pending = {name: output.name, control: field === "scale" ? "displayScale" : "displayMode",
+            clean: clean, before: before, field: field, value: value, previous: previous,
             moved: outputs.some(moved)};
         apply(args);
     }
@@ -177,9 +192,11 @@ Item {
     function arrange(action: string, output: var, value: string): void {
         if (busy || (action === "rotate" && value === angle(output.transform)))
             return;
+        const clean = !unreverted();
         const before = confirmed;
         confirmed = remember();
-        pending = {name: output.name, layout: true, before: before};
+        pending = {name: output.name, control: (action === "rotate" ? "displayAngle" : "displaySide") + value,
+            clean: clean, before: before, layout: true};
         apply([action, output.name, value]);
     }
 
@@ -210,36 +227,58 @@ Item {
                 || (saved.transform !== undefined && output.transform !== saved.transform));
     }
 
+    // La pantalla no tiene el modo o la escala de `saved`, sin mirar el campo `ignored`.
+    function otherSize(output: var, saved: var, ignored: string): bool {
+        return (ignored !== "mode" && saved.mode !== undefined && output.mode !== saved.mode)
+            || (ignored !== "scale" && saved.scale !== undefined
+                && Math.abs(output.exact_scale - saved.scale) > 0.001);
+    }
+
     // Guardar escribe lo que haya a la vista: no puede quedar nada sin deshacer.
     function unreverted(): bool {
         return outputs.some(output => {
             const saved = spot(output.name);
-            return moved(output) || (output.active && saved !== undefined
-                && ((saved.mode !== undefined && output.mode !== saved.mode)
-                    || (saved.scale !== undefined && Math.abs(output.exact_scale - saved.scale) > 0.001)));
+            return moved(output) || (output.active && saved !== undefined && otherSize(output, saved, ""));
         });
     }
 
     function keep(): void {
         const asked = pending;
+        if (asked !== null)
+            giveBackFocus(asked);
         revertCountdown.stop();
         pending = null;
         if (asked === null)
             return;
         const next = JSON.parse(JSON.stringify(confirmed ?? []));
+        const shown = entry => outputs.find(item => item.active && item.name === entry.name);
+        const answered = entry => !asked.layout && entry.name === asked.name;
+        // Con un modo o escala sin confirmar, o algo ya fuera de su sitio, las posiciones a la
+        // vista no se confirman: se calcularon para tamaños que pueden no quedarse.
+        const held = (!asked.layout && asked.moved) || next.some(entry => {
+            const output = shown(entry);
+            return output !== undefined && otherSize(output, entry, answered(entry) ? asked.field : "");
+        });
         for (const entry of next) {
-            if (!asked.layout && entry.name === asked.name)
+            const output = shown(entry);
+            const resized = output !== undefined
+                && (output.width !== entry.width || output.height !== entry.height);
+            // Sin confirmar las posiciones, un tamaño nuevo no casaría con ellas: ni el modo, la
+            // escala o el cuarto de vuelta que lo trae se dan por buenos.
+            if (answered(entry) && !(held && resized))
                 delete entry[asked.field];
-            // Las posiciones y giros a la vista quedan confirmados, salvo que un modo o escala
-            // se conserve habiendo antes alguno sin reponer.
-            const output = outputs.find(item => item.active && item.name === entry.name);
-            if (output === undefined || (!asked.layout && asked.moved))
+            if (output === undefined || (held && !asked.layout))
                 continue;
-            if (output.x !== null) {
-                entry.x = output.x;
-                entry.y = output.y;
+            if (!held) {
+                entry.width = output.width;
+                entry.height = output.height;
+                if (output.x !== null) {
+                    entry.x = output.x;
+                    entry.y = output.y;
+                }
             }
-            if (output.transform)
+            const quarter = (Number(angle(output.transform)) - Number(angle(entry.transform))) % 180 !== 0;
+            if (output.transform && !(held && resized && quarter))
                 entry.transform = output.transform;
         }
         confirmed = next;
@@ -254,6 +293,8 @@ Item {
 
     function revert(): void {
         const asked = pending;
+        if (asked !== null)
+            giveBackFocus(asked);
         revertCountdown.stop();
         pending = null;
         if (asked === null)
@@ -341,10 +382,14 @@ Item {
             let ok = false;
             // El CLI no ha tenido nada que ordenar: la pantalla ya estaba como se pedía.
             let unchanged = false;
+            // El CLI falló, pero la pantalla está como antes: no se envió nada o ya lo repuso.
+            let restored = false;
             try {
                 const result = JSON.parse(writer.text);
                 ok = code === 0 && result.ok === true;
                 unchanged = ok && result.unchanged === true;
+                restored = result.ok === false && typeof result.error === "string"
+                    && result.error !== "display.error_restore";
                 if (!ok)
                     panel.writeError = panel.errorKey(result.error ?? "");
                 panel.notices = (result.warnings ?? []).filter(key => String(key).startsWith("display.warn_"));
@@ -360,10 +405,10 @@ Item {
                     panel.revertLeft = panel.revertSeconds;
                     revertCountdown.start();
                 } else {
-                    // Sin cambios no hay nada que confirmar. Con un fallo, Sway pudo aplicarlo
-                    // antes: lo confirmado sigue pendiente.
-                    if (unchanged)
-                        panel.confirmed = panel.pending.before;
+                    // Sin cambios, o con el fallo ya repuesto, no hay nada que confirmar y solo
+                    // queda pendiente lo que ya lo estaba. Si no se sabe, sigue todo pendiente.
+                    if (unchanged || restored)
+                        panel.confirmed = panel.pending.clean ? null : panel.pending.before;
                     panel.pending = null;
                 }
             }
@@ -513,7 +558,7 @@ Item {
             Accessible.name: text
         }
 
-        Repeater {
+        RefocusRepeater {
             id: rows
             model: panel.outputs
 
@@ -534,6 +579,16 @@ Item {
                     entry.forceLayout();
                     contents.forceLayout();
                     panel.reveal(prompt, buttons);
+                }
+
+                // Si el teclado sigue en la pregunta, vuelve a `control`; si se fue a otro sitio, no.
+                function giveBackFocus(control: string): void {
+                    for (let item = panel.focusedItem; item; item = item.parent) {
+                        if (item === buttons) {
+                            rows.controls(entry).find(found => found.objectName === control)?.forceActiveFocus();
+                            return;
+                        }
+                    }
                 }
 
                 Text {
@@ -565,9 +620,11 @@ Item {
                 }
 
                 IconButton {
+                    objectName: "displayScale"
                     width: parent.width
                     visible: entry.modelData.active
                     elideLabel: true
+                    ignoreAutoRepeat: true
                     label: I18n.t("display.scale_value", {scale: entry.modelData.scale})
                     description: I18n.t("display.scale_change", {scale: entry.modelData.scale})
                     interactive: !panel.busy && panel.scaleRevertible(entry.modelData)
@@ -575,9 +632,11 @@ Item {
                 }
 
                 IconButton {
+                    objectName: "displayMode"
                     width: parent.width
                     visible: entry.modelData.active
                     elideLabel: true
+                    ignoreAutoRepeat: true
                     label: I18n.t("display.mode_value", {mode: entry.modelData.mode})
                     description: I18n.t("display.mode_change", {mode: entry.modelData.mode})
                     interactive: !panel.busy && entry.modelData.modes.length > 1 && entry.modelData.mode !== ""
@@ -610,6 +669,8 @@ Item {
 
                         IconButton {
                             required property string modelData
+                            objectName: "displayAngle" + modelData
+                            ignoreAutoRepeat: true
                             width: (angles.width - 3 * angles.spacing) / 4
                             label: modelData + "°"
                             description: I18n.t("display.rotate_to", {name: entry.modelData.name, angle: modelData})
@@ -652,6 +713,8 @@ Item {
 
                         IconButton {
                             required property var modelData
+                            objectName: "displaySide" + modelData.side
+                            ignoreAutoRepeat: true
                             width: (sides.width - sides.spacing) / 2
                             elideLabel: true
                             label: modelData.text

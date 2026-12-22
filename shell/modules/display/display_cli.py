@@ -600,6 +600,9 @@ def place(rects, name, side):
     moved = rects.pop(name)
     if not rects:
         raise DisplayError(ERROR_NO_NEIGHBOR)
+    # Sin la que se mueve, las demás pueden quedar sueltas: se vuelven a unir entre sí.
+    before = {other: list(rect) for other, rect in rects.items()}
+    rejoin(rects, before, min(rects, key=lambda other: rects[other][:2]))
     axis = 0 if side in ("left", "right") else 1
     if side in ("left", "above"):
         anchor = min(rects.values(), key=lambda rect: rect[axis])
@@ -643,7 +646,7 @@ def snug(rect, others):
 def settle(rects, before, name, current, placed):
     """Si `current` pisa a una ya colocada o queda suelta, la lleva al sitio libre más cercano.
 
-    `name` es la que ha cambiado de tamaño: se prefiere dejar a `current` en el mismo lado de ella.
+    Se prefiere dejar a `current` en el mismo lado de `name`, aquella de la que parte el recorrido.
     """
     rect = rects[current]
 
@@ -662,23 +665,28 @@ def settle(rects, before, name, current, placed):
                                     abs(spot[0] - rect[0]) + abs(spot[1] - rect[1])))
 
 
-def resize(rects, name, width, height):
-    """Cambia el tamaño de una pantalla y recoloca las demás sin solapes ni pantallas sueltas.
+def rejoin(rects, before, root):
+    """Recoloca las demás a partir de `root`, sin solapes ni pantallas sueltas.
 
-    Desde la que cambia, cada vecina se vuelve a pegar por el mismo lado a la que tocaba.
+    Cada vecina se vuelve a pegar por el mismo lado a la que tocaba en `before`.
     """
-    before = {other: list(rect) for other, rect in rects.items()}
-    rects[name][2:] = width, height
-    placed = [name]
-    pending = sorted((other for other in rects if other != name), key=lambda other: rects[other][:2])
+    placed = [root]
+    pending = sorted((other for other in rects if other != root), key=lambda other: rects[other][:2])
     while pending:
         current, parent = next(((other, anchor) for other in pending for anchor in placed
                                 if touching(before[other], before[anchor])), (pending[0], None))
         if parent is not None:
             attach(rects[current], rects[parent], before[current], before[parent])
-        settle(rects, before, name, current, placed)
+        settle(rects, before, root, current, placed)
         placed.append(current)
         pending.remove(current)
+
+
+def resize(rects, name, width, height):
+    """Cambia el tamaño de una pantalla y recoloca las demás sin solapes ni pantallas sueltas."""
+    before = {other: list(rect) for other, rect in rects.items()}
+    rects[name][2:] = width, height
+    rejoin(rects, before, name)
 
 
 def rotated(current, angle):

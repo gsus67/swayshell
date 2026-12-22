@@ -883,7 +883,8 @@ todas: sin huecos y empezando en `0 0`. `place` alinea la pantalla por arriba (a
 los lados) o por la izquierda (encima y debajo) con la que ocupaba ese extremo, y
 necesita otra encendida (`display.error_no_neighbor`). Si la pantalla ya está más
 allá de todas por ese lado y pegada a una, no ordena nada y responde
-`{"ok": true, "unchanged": true}`.
+`{"ok": true, "unchanged": true}`. Antes de colocarla, las demás que queden
+sueltas sin ella se vuelven a unir entre sí.
 
 Cuando `scale`, `mode` o un cuarto de vuelta de `rotate` cambian el tamaño lógico
 de una pantalla y hay otra encendida, se fija también la posición de todas: cada
@@ -932,8 +933,12 @@ cancela, se agota el plazo o se cierra el panel antes, vuelve lo anterior: las
 posiciones y giros de todas las pantallas encendidas y la escala o el modo
 cambiados. Al confirmarlo, el panel guarda la disposición con `save` y muestra
 sus avisos. No guarda (`display.error_unreverted`) mientras un cambio anterior
-siga sin deshacerse. Pedir el lado que la pantalla ya ocupa no pregunta nada.
-El panel tampoco ofrece cambiar la escala si la actual está fuera de 0,5 a 4.
+siga sin deshacerse; en ese caso no da por buenas las posiciones a la vista ni
+los tamaños nuevos, y cerrar el panel los deshace. Un cambio que falla y que la
+CLI ya ha repuesto no se vuelve a deshacer al cerrar. Al cerrarse la pregunta,
+el teclado vuelve al control que la abrió. Pedir el lado que la pantalla ya
+ocupa no pregunta nada. El panel tampoco ofrece cambiar la escala si la actual
+está fuera de 0,5 a 4.
 
 Esos cambios son en vivo: se pierden al recargar la configuración de Sway o al
 cerrar la sesión si no se guardan con `save`. Si `swaymsg` falta, falla o
