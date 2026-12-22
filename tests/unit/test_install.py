@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -115,14 +116,25 @@ class InstallTests(unittest.TestCase):
     def install(self, *args, cwd=None):
         return self.run_command(ROOT / "scripts/install.sh", *args, cwd=cwd)
 
-    def install_with_login_answer(self, answer):
+    def install_with_login_answer(self, answer, typed_ahead=b""):
+        """Run the installer in a terminal and type the answer once the tty1 question is on screen."""
         master, terminal = pty.openpty()
+        command = [str(ROOT / "scripts/install.sh"), "--yes"]
         try:
-            os.write(master, answer)
-            return subprocess.run(  # noqa: S603 - fixed local installer with a test terminal
-                [str(ROOT / "scripts/install.sh"), "--yes"], stdin=terminal, env=self.env,
-                capture_output=True, text=True, check=False, timeout=15,
-            )
+            os.write(master, typed_ahead)
+            with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+                with popen_in_group(command, stdin=terminal, stdout=out, stderr=err, env=self.env) as process:
+                    deadline = time.monotonic() + 15
+                    while process.poll() is None and time.monotonic() < deadline:
+                        if answer and b"tty1? [S/n]" in os.pread(err.fileno(), 1 << 20, 0):
+                            os.write(master, answer)
+                            answer = b""
+                        time.sleep(0.02)
+                    process.wait(timeout=max(0.1, deadline - time.monotonic()))
+                out.seek(0)
+                err.seek(0)
+                return subprocess.CompletedProcess(command, process.returncode,
+                                                   out.read().decode(), err.read().decode())
         finally:
             os.close(terminal)
             os.close(master)
@@ -759,15 +771,41 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(installed.count(task_view), 1)
                 self.assertLess(installed.index(task_view), installed.index(include))
                 self.assertLess(installed.index(include), installed.index(b"# END swayshell"))
+                outputs = keybindings.with_name("outputs.conf")
+                self.assertEqual(outputs.read_bytes(), b"")
+                self.assertEqual(stat.S_IMODE(outputs.stat().st_mode), 0o600)
+                outputs_include = include.replace(b"keybindings.conf", b"outputs.conf")
+                self.assertEqual(installed.count(outputs_include), 1)
+                self.assertLess(installed.index(include), installed.index(outputs_include))
+                self.assertLess(installed.index(outputs_include), installed.index(b"# END swayshell"))
                 keybindings.write_bytes(b"bindsym Mod4+y exec foot\n")
+                outputs.write_bytes(b"# mine\n")
                 result = self.install()
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(sway_config.read_bytes(), installed)
                 self.assertEqual(keybindings.read_bytes(), b"bindsym Mod4+y exec foot\n")
+                self.assertEqual(outputs.read_bytes(), b"# mine\n")
+                # Una instalación anterior sin el archivo lo recibe al reinstalar.
+                outputs.unlink()
+                result = self.install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(outputs.read_bytes(), b"")
+                outputs.write_bytes(b"# mine\n")
                 result = self.install("--uninstall")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(sway_config.read_bytes(), original)
                 self.assertEqual(keybindings.read_bytes(), b"bindsym Mod4+y exec foot\n")
+                self.assertEqual(outputs.read_bytes(), b"# mine\n")
+                # Un archivo propio que no es regular detiene la instalación y se dice cuál es.
+                for user_file in (keybindings, outputs):
+                    user_file.unlink()
+                    user_file.symlink_to(user_file.with_name("elsewhere"))
+                    result = self.install()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(str(user_file), result.stderr)
+                    self.assertEqual(sway_config.read_bytes(), original)
+                    user_file.unlink()
+                    user_file.touch()
 
     def test_autostart_preserves_user_files_binding(self):
         generated = b"bindsym Mod4+e exec --no-startup-id ~/.local/bin/swayshellctl files"
@@ -1202,6 +1240,12 @@ class InstallTests(unittest.TestCase):
         self.assertNotIn("tty1? [S/n]", result.stderr)
         self.assertFalse(profile.exists())
 
+    def test_tty_login_discards_an_enter_typed_before_the_question(self):
+        result = self.install_with_login_answer(b"n\n", typed_ahead=b"\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("tty1? [S/n]", result.stderr)
+        self.assertFalse((self.home / ".bash_profile").exists())
+
     def test_tty_login_accepts_accented_yes(self):
         result = self.install_with_login_answer("  Sí \n".encode())
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1215,6 +1259,29 @@ class InstallTests(unittest.TestCase):
         profile = self.home / ".bash_profile"
         self.assertTrue(profile.is_file(), result.stderr)
         self.assertIn(b"exec sway", profile.read_bytes())
+
+    def test_a_login_profile_that_is_not_a_regular_file_is_named_as_such(self):
+        profile = self.home / ".bash_profile"
+        profile.mkdir()
+        result = self.run_command(Path(sys.executable), str(ROOT / "scripts/sway-autostart.py"),
+                                  "--login-profile", str(profile))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(str(profile), result.stderr)
+        self.assertRegex(result.stderr, "login profile|perfil de inicio de sesión")
+        self.assertNotRegex(result.stderr, "Sway configuration|configuración de Sway")
+
+    def test_an_unusable_keybindings_path_is_named_as_such(self):
+        config = self.home / "sway-config"
+        config.write_bytes(b"# mine\n")
+        for keybindings in ("relative/keys.conf", str(self.home / "a;b.conf"), str(self.home / "a,b.conf"),
+                            str(self.home / "a\nb.conf")):
+            with self.subTest(keybindings=keybindings):
+                result = self.run_command(Path(sys.executable), str(ROOT / "scripts/sway-autostart.py"),
+                                          str(config), "--keybindings", keybindings)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertRegex(result.stderr, "keybindings path|ruta de los atajos")
+                self.assertNotRegex(result.stderr, "Sway configuration|configuración de Sway")
+                self.assertEqual(config.read_bytes(), b"# mine\n")
 
     def test_generated_base_stays_before_user_bindings_added_later(self):
         result = self.install()
@@ -1559,7 +1626,7 @@ class InstallTests(unittest.TestCase):
                 # Checked before writing: nothing else of the installation is left behind either.
                 for path in (self.cli_link, self.unit_dir / "swayshell.service",
                              self.config_home / "xdg-desktop-portal/sway-portals.conf",
-                             self.config_dir / "keybindings.conf",
+                             self.config_dir / "keybindings.conf", self.config_dir / "outputs.conf",
                              self.sway_config.with_name("config.swayshell.bak")):
                     self.assertFalse(os.path.lexists(path), path)
                 self.assertEqual(list(self.sway_config.parent.glob(".swayshell-check-*")), [])
