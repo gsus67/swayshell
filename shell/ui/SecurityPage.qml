@@ -11,20 +11,31 @@ Flickable {
     property bool confirming: false
     property string message: ""
     property string selectedSession: ""
+    property bool probeFailed: false
 
     Component.onCompleted: probe.running = true
 
     ScriptProcess {
         id: probe
+        objectName: "securityProbe"
         script: "modules/startmenu/security.py"
         arguments: ["probe"]
         onExited: code => {
             try {
-                if (code !== 0) throw new Error();
-                root.securityState = JSON.parse(probe.text);
+                const result = JSON.parse(probe.text);
+                if (code !== 0) {
+                    root.message = result.error || "security.failed";
+                    root.probeFailed = true;
+                    return;
+                }
+                root.securityState = result;
                 if (!root.securityState.sessions.includes(root.selectedSession))
                     root.selectedSession = root.securityState.sessions[0] ?? "";
-            } catch (error) { root.message = "security.failed"; }
+                root.probeFailed = false;
+            } catch (error) {
+                root.message = "security.failed";
+                root.probeFailed = true;
+            }
         }
     }
     ScriptProcess {
@@ -61,7 +72,9 @@ Flickable {
             wrapMode: Text.Wrap
         }
         Text {
+            objectName: "securityStatus"
             Layout.fillWidth: true
+            visible: !root.probeFailed
             text: I18n.t(root.securityState.enabled ? "security.enabled" : "security.disabled", {user: root.securityState.user})
             textFormat: Text.PlainText
             color: Theme.text

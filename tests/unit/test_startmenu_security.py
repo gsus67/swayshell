@@ -1,5 +1,7 @@
 """SDDM opt-in tests: temporary files and injected runners only."""
 
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -206,6 +208,41 @@ class SecurityTests(unittest.TestCase):
             self.assertIn(error, json.loads((ROOT / f"i18n/{language}.json").read_text()))
 
 
+class SecurityMainTests(unittest.TestCase):
+    def run_main(self, argv, uid=1000):
+        output, diagnostics = io.StringIO(), io.StringIO()
+        with patch.object(os, "geteuid", return_value=uid), redirect_stdout(output), \
+                redirect_stderr(diagnostics):
+            code = security.main(argv)
+        return code, json.loads(output.getvalue()), diagnostics.getvalue()
+
+    def test_uid_0_is_rejected_before_probing_or_changing(self):
+        for argv in (["probe"], ["enable", "alice", "sway.desktop"], ["disable", "", ""], []):
+            with self.subTest(argv=argv), patch.object(security, "probe", return_value={}) as probe, \
+                    patch.object(security, "change", return_value="") as change:
+                code, payload, _ = self.run_main(argv, uid=0)
+                self.assertEqual((code, payload), (1, {"error": "security.invalid_account"}))
+                probe.assert_not_called()
+                change.assert_not_called()
+
+    def test_probe_exceptions_are_reported_as_json(self):
+        with patch.object(Path, "glob", side_effect=PermissionError("denied")):
+            for argv in (["probe"], ["disable", "", ""]):
+                with self.subTest(argv=argv):
+                    code, payload, diagnostics = self.run_main(argv)
+                    self.assertEqual((code, payload), (1, {"error": "security.failed"}))
+                    self.assertIn("PermissionError", diagnostics)
+
+    def test_change_exceptions_are_reported_as_json(self):
+        undecodable = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        for error in (undecodable, RuntimeError("unexpected")):
+            with self.subTest(error=error), patch.object(security, "probe", return_value={}), \
+                    patch.object(security.subprocess, "run", side_effect=error):
+                code, payload, diagnostics = self.run_main(["disable", "", ""])
+                self.assertEqual((code, payload), (1, {"error": "security.failed"}))
+                self.assertIn(type(error).__name__, diagnostics)
+
+
 class SecurityUiTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
     def test_enabling_requires_a_separate_explicit_confirmation(self):
@@ -261,6 +298,8 @@ ShellRoot {
             const toggle = child(page, "securityToggle");
             const confirm = child(page, "securityConfirm");
             const cancel = child(page, "securityCancel");
+            const probe = child(page, "securityProbe");
+            const status = child(page, "securityStatus");
             if (page.securityState.enabled || writer.running || page.confirming) throw new Error("default");
             toggle.clicked();
             if (!page.confirming || writer.running) throw new Error("must confirm");
@@ -295,6 +334,18 @@ ShellRoot {
                     throw new Error("disable arguments");
                 writer.running = false;
             }
+            for (const [text, expected] of [['{"error":"security.invalid_account"}', "security.invalid_account"],
+                                            ['{"error":"security.failed"}', "security.failed"],
+                                            ["", "security.failed"]]) {
+                page.message = "";
+                probe.text = text;
+                probe.exited(1);
+                if (page.message !== expected) throw new Error("probe error");
+                if (status.visible) throw new Error("unknown state must not be shown");
+            }
+            probe.text = JSON.stringify({user: "alice", sessions: [], enabled: false, canEnable: true, reason: ""});
+            probe.exited(0);
+            if (!status.visible) throw new Error("known state must be shown");
             console.log("SECURITY_CONFIRMATION_OK");
             } catch (error) { console.log("SECURITY_TEST_FAILED", error); }
             Qt.quit();

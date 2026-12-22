@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Inicio automático: se rechaza root y los fallos se explican (#296).** El programa del
+  panel no consulta ni cambia nada si se ejecuta con UID 0, y cualquier error inesperado
+  devuelve una respuesta JSON con `security.failed` en lugar de cortarse. El panel muestra
+  el motivo y, si no pudo leer el estado, no lo presenta como «desactivado».
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

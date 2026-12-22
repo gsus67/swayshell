@@ -7,6 +7,7 @@ import pwd
 import re
 import subprocess
 import sys
+import traceback
 
 DROPIN = Path("/etc/sddm.conf.d/zz-swayshell-autologin.conf")
 SESSION_ROOTS = (Path("/usr/share/wayland-sessions"), Path("/usr/share/xsessions"))
@@ -152,10 +153,17 @@ def change(action, user, session, *, runner=None, state=None):
 
 
 def main(argv):
-    if argv == ["probe"]:
-        print(json.dumps(probe()))
-        return 0
-    error = change(*argv) if len(argv) == 3 else "security.invalid"
+    if os.geteuid() == 0:
+        print(json.dumps({"error": "security.invalid_account"}))
+        return 1
+    try:
+        if argv == ["probe"]:
+            print(json.dumps(probe()))
+            return 0
+        error = change(*argv) if len(argv) == 3 else "security.invalid"
+    except Exception:  # CLI boundary: the interface always expects JSON.
+        traceback.print_exc()
+        error = "security.failed"
     print(json.dumps({"error": error}))
     return bool(error)
 

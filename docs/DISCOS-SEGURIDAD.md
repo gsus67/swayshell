@@ -65,3 +65,7 @@ directorios inseguros y archivos ajenos. No se modifican otros ajustes de SDDM,
 por lo que una configuración previa puede afectar al resultado. El indicador
 del panel describe el archivo propio, no la configuración efectiva completa.
 No se modifican las políticas de autenticación ni los controles de seguridad.
+El programa del panel se niega a consultar o cambiar el ajuste si se ejecuta como
+root (UID 0): la elevación ocurre solo en el proceso privilegiado, mediante
+Polkit. Ante un error inesperado responde con `security.failed` y el panel no
+presenta como conocido un estado que no pudo leer.
