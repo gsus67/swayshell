@@ -443,6 +443,7 @@ Item {
                     highlighted: view.tab === modelData
                     checkable: true
                     checked: highlighted
+                    Accessible.role: Accessible.PageTab
                     // A decision or a running action keeps the page where it is.
                     interactive: view.idle
                     opacity: interactive || highlighted ? 1 : Theme.disabledControlOpacity

@@ -237,9 +237,8 @@ Item {
         const active = view.Window.activeFocusItem;
         if (active && !isAncestor(view, active) && !isAncestor(active, view))
             return;
-        // A row already replaced by a refresh may not be destroyed yet, but it is no longer in the view.
-        const target = focusOrigin && focusOrigin.visible && isAncestor(view, focusOrigin)
-            ? focusOrigin : reloadButton;
+        // A row already replaced by a refresh may not be destroyed yet, but taken out it is not visible.
+        const target = focusOrigin && focusOrigin.visible ? focusOrigin : reloadButton;
         target.forceActiveFocus(Qt.TabFocusReason);
         focusRestored = target;
         watchingFocus = true;

@@ -857,6 +857,17 @@ ShellRoot {
         check("ctx_link_changes_nothing", !body.firewallPage.confirming && body.firewallPage.pendingConfirmation === null
             && fw.runCalls === 0 && !fw.busy && !ctx.applying && ctx.previewRequest === null
             && !body.contextsPage.confirming);
+        // Each tab of the firewall says it is one, and which one is selected. The first two read
+        // nothing when chosen.
+        const fwTabsAnnounced = selected => ["rules", "zones", "connections", "logs"].every((id, index) => {
+            const tab = named(body, "firewallTab_" + id);
+            return tab !== null && tab.Accessible.role === Accessible.PageTab && tab.Accessible.checkable
+                && tab.Accessible.checked === (index === selected);
+        });
+        check("firewall_tab_roles", fwTabsAnnounced(0));
+        named(body, "firewallTab_zones").clicked();
+        check("firewall_tab_roles_follow", body.firewallPage.currentTab === 1 && fwTabsAnnounced(1));
+        named(body, "firewallTab_rules").clicked();
         body.firewallPage.portText = "";
         body.firewallPage.editorOpen = false;
         ctx.localPorts = null;
@@ -1753,7 +1764,17 @@ ShellRoot {
             && shown(idleView, "selinuxCtxFileRemoveCard") && shown(idleView, "selinuxCtxRelabelCard")
             && !shown(idleView, "selinuxCtxPortsCard") && !shown(idleView, "selinuxCtxPortAddCard")
             && named(idleView, "selinuxCtxTab_files").checked);
+        const ctxTabs = named(idleView, "selinuxCtxTabs");
+        const ctxTabAnnounced = (id, selected) => {
+            const tab = named(idleView, "selinuxCtxTab_" + id);
+            return tab.Accessible.role === Accessible.PageTab && tab.Accessible.checkable
+                && tab.Accessible.checked === selected;
+        };
+        check("tab_roles", ctxTabs.Accessible.role === Accessible.PageTabList
+            && ctxTabs.Accessible.name === I18n.t("selinux.ctx_tabs")
+            && ctxTabAnnounced("files", true) && ctxTabAnnounced("ports", false));
         named(idleView, "selinuxCtxTab_ports").clicked();
+        check("tab_roles_follow", ctxTabAnnounced("files", false) && ctxTabAnnounced("ports", true));
         check("tab_ports", idleView.tab === "ports" && shown(idleView, "selinuxCtxPortsCard")
             && shown(idleView, "selinuxCtxPortAddCard") && !shown(idleView, "selinuxCtxFileAddCard")
             && !shown(idleView, "selinuxCtxRelabelCard") && !idle.applying && idle.previewRequest === null
