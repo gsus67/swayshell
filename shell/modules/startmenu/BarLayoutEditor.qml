@@ -376,6 +376,7 @@ FocusScope {
                         Accessible.name: label
                         Accessible.onPressAction: if (enabled) modelData.run()
                         Keys.onReturnPressed: modelData.run()
+                        Keys.onEnterPressed: modelData.run()
                         Keys.onSpacePressed: modelData.run()
                         HoverHandler { cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: action.modelData.run() }
