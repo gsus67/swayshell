@@ -209,8 +209,9 @@ def _svg_rgb(paint):
 
 
 def _svg_pixels(data):
-    # The caller has already rejected DTDs and entities and bounded the input size.
-    root = ElementTree.fromstring(data)  # noqa: S314 - classify_icon rejects DOCTYPE/ENTITY markup first
+    # webicons validates and size-bounds fetched, bundled and cached SVGs before they are classified. The byte
+    # search in classify_icon only matches ASCII-compatible encodings, so it does not replace that validation.
+    root = ElementTree.fromstring(data)  # noqa: S314 - webicons refuses any DOCTYPE in fetched, bundled and cached icons; bundle-icons also reads local repository files
     if any(element.tag.rsplit("}", 1)[-1].lower() in SVG_COMPLEX for element in root.iter()):
         raise ValueError("unsupported SVG element")
     stack = [(root, "black", "none", "black")]
