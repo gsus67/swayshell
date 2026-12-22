@@ -28,6 +28,8 @@ Item {
     property bool suppressClick: false
     property string visualState: ""
     property bool hasPanel: false
+    // Ids of the loose modules whose status this one already shows: the bar hides them while it is on screen.
+    property var replaces: []
     readonly property bool hasContent: icon !== "" || (showText && text !== "")
 
     signal togglePanel()
