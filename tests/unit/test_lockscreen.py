@@ -750,6 +750,9 @@ QtObject {
 
     function write(data) {}
 
+    // Como en un proceso real, la salida llega después: la simula finish().
+    function signal(number) { Spawned.signals.push(number); }
+
     function finish(code) {
         started();
         running = false;
@@ -765,6 +768,7 @@ import Quickshell
 
 Singleton {
     property var list: []
+    property var signals: []
     property int relaunched: 0
     property QtObject sessionLock
     function add(process, command) { list.push({process: process, command: command.join(" ")}); }
@@ -828,6 +832,7 @@ ShellRoot {
         if (screen)
             screen.destroy();
         Spawned.list.length = 0;
+        Spawned.signals.length = 0;
         Spawned.relaunched = 0;
         rejected = 0;
         failed = 0;
@@ -838,6 +843,12 @@ ShellRoot {
         process.stdout.text = JSON.stringify({message: message});
         process.finish(0);
     }
+    function hangFallback() {
+        const process = last("lock-fallback");
+        process.started();
+        process.processId = 4242;
+    }
+    function stopped() { return Spawned.signals.join() === "9"; }
     function pause(milliseconds) { stepper.interval = milliseconds; }
     function recover(state) {
         const process = last("lock-state check");
@@ -859,7 +870,7 @@ ShellRoot {
             () => { last("unix_chkpwd").finish(0); },
             () => check(screen.isLocked(), "present tools must lock")
                 && check(rejected === 0 && fallbacks() === 0, "unexpected fallback"),
-            // Sin unix_chkpwd nunca se bloquea y se recurre una sola vez al respaldo.
+            // Sin unix_chkpwd no se bloquea de entrada: se recurre una sola vez al respaldo.
             () => { fresh(); },
             () => { screen.lock(); screen.lock(); },
             // Un lock() entre las dos rutas del ayudante no reinicia el sondeo.
@@ -941,6 +952,44 @@ ShellRoot {
                     "verifier must use the path still being checked"),
             () => { matching("--pipe")[0].process.finish(0); },
             () => check(!screen.isLocked(), "verified password did not unlock"),
+            // Un respaldo que no termina no deja la sesión abierta: al vencer su plazo se
+            // detiene y se bloquea de forma nativa. Repetir lock() no alarga el plazo.
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(1); hangFallback(); pause(600); },
+            () => { screen.lock(); pause(200);
+                return check(!screen.isLocked() && Spawned.signals.length === 0,
+                    "native lock before the fallback deadline"); },
+            () => { pause(400); },
+            () => { pause(20);
+                return check(screen.isLocked(), "hung fallback left the session unlocked")
+                    && check(stopped(), "hung fallback not stopped")
+                    && check(fallbacks() === 1 && failed === 0, "hung fallback reported or repeated")
+                    && check(screen.errorKey === "lock.auth_unavailable", "native lock without a warning"); },
+            () => { last("lock-fallback").finish(9); },
+            () => check(screen.isLocked() && fallbacks() === 1 && failed === 0,
+                "stopped fallback result was not ignored"),
+            // Si Sway rechaza el bloqueo mientras el respaldo detenido aún no ha salido,
+            // se relanza al salir. Ese intento es el único que queda: no tiene plazo.
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(1); hangFallback(); pause(1100); },
+            () => { pause(20); Spawned.sessionLock.locked = false;
+                return check(stopped(), "hung fallback not stopped")
+                    && check(fallbacks() === 1, "fallback relaunched before the stopped one left"); },
+            () => { last("lock-fallback").finish(9); },
+            () => check(fallbacks() === 2 && failed === 0, "rejected native lock lost the fallback"),
+            () => { hangFallback(); pause(1100); },
+            () => { pause(20);
+                return check(!screen.isLocked() && stopped() && fallbacks() === 2,
+                    "fallback after a rejected lock must not have a deadline"); },
+            () => { fallbackAnswers("wallpaper.lock_failed"); },
+            () => check(failed === 1, "failed retry not reported"),
+            // Un bloqueo nativo por otra vía detiene el respaldo pendiente: no debe
+            // lanzar swaylock después de desbloquear.
+            () => { fresh(); },
+            () => { screen.lock(); last("systemd-run").finish(0); pause(1100); },
+            () => { pause(20); hangFallback(); last("unix_chkpwd").finish(0); screen.lock();
+                return check(screen.isLocked(), "late answer must allow the next lock")
+                    && check(stopped(), "pending fallback survived the native lock"); },
             // Única excepción al arranque sin sondeos: recuperar un bloqueo pendiente.
             () => { fresh(); },
             () => { recover('{"locked": false}'); },
@@ -993,6 +1042,8 @@ class LockToolsProbeQmlTests(unittest.TestCase):
             # Plazo más corto que el real para no alargar la prueba.
             self.assertIn("interval: LockAuth.TOOLS_TIMEOUT_MS", screen)
             screen = screen.replace("interval: LockAuth.TOOLS_TIMEOUT_MS", "interval: 1000")
+            self.assertIn("interval: LockAuth.FALLBACK_TIMEOUT_MS", screen)
+            screen = screen.replace("interval: LockAuth.FALLBACK_TIMEOUT_MS", "interval: 1000")
             (core / "LockScreen.qml").write_text(screen, encoding="utf-8")
 
             qmldir = (ROOT / "shell/core/qmldir").read_text(encoding="utf-8")

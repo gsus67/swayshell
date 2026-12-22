@@ -826,11 +826,12 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   entonces. El bloqueo nativo espera esa respuesta como máximo 2 segundos. Si falta
   alguna o no responde a tiempo, el shell no está disponible o Sway rechaza
   `WlSessionLock`, recurre a `swaylock -f` en una unidad transitoria de systemd de
-  usuario (necesita `swaylock`, `pgrep` y `systemd-run`) y termina correctamente si
-  `swaylock` ya está activo para ese usuario. Si el motivo era una herramienta
-  ausente o el plazo y ese respaldo no puede actuar, toma el bloqueo nativo para no
-  dejar la sesión sin bloquear; sin `systemd-run` o `unix_chkpwd` esa pantalla no
-  puede verificar la contraseña (ver [Diseño](DISENO.md)).
+  usuario (necesita `swaylock`, `pgrep`, `systemd-run` y el entorno de sesión) y
+  termina correctamente si `swaylock` ya está activo para ese usuario. Si el motivo
+  era una herramienta ausente o el plazo y ese respaldo falla o no termina en
+  3 segundos, toma el bloqueo nativo para no dejar la sesión sin bloquear; sin
+  `systemd-run` o `unix_chkpwd` esa pantalla no puede verificar la contraseña (ver
+  [Diseño](DISENO.md)).
   Fondos y el instalador gestionan el listener de `swayidle` en el bloque de Sway.
   El módulo también ofrece Suspender (`/usr/bin/systemctl suspend`),
   Reiniciar (`/usr/bin/systemctl reboot`) y Apagar (`/usr/bin/systemctl poweroff`). Cerrar sesión usa

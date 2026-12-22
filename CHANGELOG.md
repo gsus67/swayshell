@@ -14,9 +14,9 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   única excepción es un arranque que recupera un bloqueo pendiente, porque bloquea
   enseguida). Ese bloqueo espera la respuesta antes de tomar la sesión: si falta alguna
   herramienta o no responde en 2 segundos, intenta `swaylock` (que también necesita `pgrep`
-  y `systemd-run`) y, si ese respaldo no puede actuar, toma el bloqueo nativo: la sesión no
-  se deja sin bloquear, aunque sin `systemd-run` o `unix_chkpwd` esa pantalla no puede
-  verificar la contraseña.
+  y `systemd-run`) y, si ese respaldo falla o no termina en 3 segundos, toma el bloqueo
+  nativo: la sesión no se deja sin bloquear, aunque sin `systemd-run` o `unix_chkpwd` esa
+  pantalla no puede verificar la contraseña.
 - **Cortafuegos: zona de cada interfaz de red (refs #150).** La pestaña Zonas permite ver a
   qué zona de firewalld pertenece cada interfaz y asignarle otra, solo en ejecución o
   también de forma permanente, con vista previa exacta y confirmación. La lectura y la

@@ -171,16 +171,49 @@ Scope {
     }
 
     // lastResort: aún no se ha pedido el bloqueo nativo; se toma si el respaldo
-    // no puede actuar. Tras un rechazo de Sway no se reintenta.
+    // no puede actuar o no termina a tiempo. Tras un rechazo de Sway no se reintenta.
     function triggerFallbackLock(lastResort: bool): void {
         lockAwaitingTools = false;
         lockPending = false;
         nativeLastResort = lastResort;
         lockVerifyTimer.stop();
         lockRejected();
+        if (fallbackProcess.abandoned)
+            fallbackProcess.retry = true;
+        else
+            startFallback();
+    }
+
+    function startFallback(): void {
         if (!fallbackProcess.running) {
             fallbackProcess.starting = true;
             fallbackProcess.running = true;
+        }
+    }
+
+    // Detiene un respaldo pendiente para que no lance swaylock más tarde.
+    function stopFallback(): void {
+        fallbackProcess.retry = false;
+        if (!fallbackProcess.running)
+            return;
+        fallbackProcess.abandoned = true;
+        if (Number(fallbackProcess.processId) > 0)
+            fallbackProcess.signal(9);
+        else
+            fallbackProcess.running = false;
+    }
+
+    // El resultado de un respaldo detenido no cuenta; si entretanto hizo falta
+    // otro, se lanza al salir este.
+    function fallbackEnded(failure: string): void {
+        if (!fallbackProcess.abandoned) {
+            finishFallback(failure);
+            return;
+        }
+        fallbackProcess.abandoned = false;
+        if (fallbackProcess.retry) {
+            fallbackProcess.retry = false;
+            Qt.callLater(lockScreen.startFallback);
         }
     }
 
@@ -229,8 +262,10 @@ Scope {
             triggerFallbackLock(true);
             return;
         }
-        if (systemdRunChecked && helperChecked)
+        if (systemdRunChecked && helperChecked) {
+            stopFallback();
             takeNativeLock();
+        }
     }
 
     function takeNativeLock(): void {
@@ -364,6 +399,17 @@ Scope {
         }
     }
 
+    // Un respaldo que no termina no deja la sesión abierta.
+    Timer {
+        interval: LockAuth.FALLBACK_TIMEOUT_MS
+        running: lockScreen.nativeLastResort
+        onTriggered: {
+            lockScreen.stopFallback();
+            lockScreen.lockRequested();
+            lockScreen.takeNativeLock();
+        }
+    }
+
     Timer {
         id: lockVerifyTimer
 
@@ -480,6 +526,8 @@ Scope {
         id: fallbackProcess
 
         property bool starting: false
+        property bool abandoned: false
+        property bool retry: false
 
         command: ["/usr/bin/python3", "-B", lockScreen.helper, "session", "lock-fallback"]
         stdinEnabled: false
@@ -488,13 +536,13 @@ Scope {
         onRunningChanged: {
             if (!running && starting) {
                 starting = false;
-                lockScreen.finishFallback("wallpaper.lock_failed");
+                lockScreen.fallbackEnded("wallpaper.lock_failed");
             }
         }
         onExited: (code, status) => {
             starting = false;
             if (code !== 0 || status !== 0) {
-                lockScreen.finishFallback("wallpaper.lock_failed");
+                lockScreen.fallbackEnded("wallpaper.lock_failed");
                 return;
             }
             let failure = "wallpaper.lock_failed";
@@ -503,7 +551,7 @@ Scope {
                 failure = parsed?.message ?? "";
             } catch (error) {
             }
-            lockScreen.finishFallback(failure);
+            lockScreen.fallbackEnded(failure);
         }
     }
 
