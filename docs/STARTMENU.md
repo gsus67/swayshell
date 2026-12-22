@@ -1103,13 +1103,18 @@ Corsair Hub). Cada entrada lleva debajo una descripción corta de qué es.
   el `.desktop`; desde v0.1.27, en `$XDG_DATA_HOME/swayshell/`, ya sin usarlo.
   La copia propia se borra de ambas rutas como último paso al instalar, registrar
   o quitar la asociación; si la operación falla, no se borra nada antiguo y la
-  limpieza queda para la siguiente que termine bien. Con un `XDG_DATA_HOME`
-  distinto de `~/.local/share`, se borra a la vez el `.desktop` antiguo propio que
-  aún ejecutaba la copia y se actualiza la base de aplicaciones de su carpeta. Los
-  archivos ajenos y los enlaces se conservan, y si el borrado o esa actualización
-  fallan, la operación termina igualmente. Si la asociación está excluida,
-  instalar o actualizar no borra nada: la limpieza se hace al volver a registrarla
-  o quitarla.
+  limpieza queda para la siguiente que termine bien. La excepción es quitarla
+  cuando el `.desktop` ya se ha borrado y falla la actualización de la base de
+  aplicaciones: la operación termina con error, pero la copia se limpia
+  igualmente. Con un `XDG_DATA_HOME` distinto de `~/.local/share`, se borra a la
+  vez el `.desktop` antiguo propio que aún ejecutaba la copia y se actualiza la
+  base de aplicaciones de su carpeta. Los archivos ajenos y los enlaces se
+  conservan. También se conserva la copia de `~/.local/share` si ese `.desktop`
+  antiguo es un enlace, o si es ajeno y aún la ejecuta. Si el borrado de los
+  archivos antiguos o la actualización de su carpeta fallan, ese fallo no
+  interrumpe la operación. Si la asociación está excluida, instalar o actualizar
+  no borra nada: la limpieza se hace al volver a registrarla (el menú solo ofrece
+  quitarla mientras sigue registrada).
 - El doble clic en un `.exe` o `.msi` es la autorización para ejecutarlo: pasa
   directamente la ruta al lanzador, sin selector, pregunta ni terminal. Los
   errores se notifican. Se exige un archivo real con ruta absoluta y extensión

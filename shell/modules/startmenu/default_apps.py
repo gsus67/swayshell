@@ -94,7 +94,8 @@ def xdg_environment():
 def xdg(args, env, *, required=False):
     try:
         return subprocess.run(  # noqa: S603 - fixed absolute commands and validated XDG arguments
-            args, env=env, capture_output=True, text=True, timeout=10, check=True,
+            # Tools echo file names, which need not be UTF-8: decoding them must never raise.
+            args, env=env, capture_output=True, text=True, errors="replace", timeout=10, check=True,
         ).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         if required:

@@ -263,7 +263,7 @@ class ExeHandlerTests(unittest.TestCase):
         self.assertNotIn(exe_handler.DESKTOP_ID, (self.root / "config/mimeapps.list").read_text())
         self.assertTrue(copy.is_file())
 
-    def test_failed_database_update_keeps_the_copy_until_a_change_succeeds(self):
+    def test_failed_database_update_keeps_the_copy_only_while_the_menu_can_retry(self):
         copy = self.root / "data/swayshell/swayshell-run-exe.sh"
         copy.parent.mkdir(parents=True)
         desktop = exe_handler.desktop_path()
@@ -289,7 +289,8 @@ class ExeHandlerTests(unittest.TestCase):
                 failing = True
                 with self.assertRaises(subprocess.CalledProcessError):
                     exe_handler.configure(enable, self.env, expected=defaults)
-                self.assertTrue(copy.is_file())
+                # A removed desktop file leaves nothing to retry from, so its copy goes with it.
+                self.assertEqual(os.path.lexists(copy), enable)
                 self.assertEqual(desktop.exists(), enable)
                 failing = False
                 exe_handler.configure(enable, self.env, expected=defaults)
@@ -391,19 +392,44 @@ class ExeHandlerTests(unittest.TestCase):
         run = f'Exec="{old}" %f\n'.encode()
         foreign = self.root / "foreign desktop"
         foreign.write_bytes(exe_handler.DESKTOP_MARKER + run)
-        for kind in ("own", "foreign", "link"):
+        for kind in ("own", "foreign", "link", "own without the copy"):
             with self.subTest(desktop=kind), patch.object(exe_handler, "xdg", return_value="") as xdg:
                 old.write_bytes(script)
                 desktop.unlink(missing_ok=True)
                 if kind == "link":
                     desktop.symlink_to(foreign)
+                elif kind == "own without the copy":
+                    desktop.write_bytes(exe_handler.DESKTOP_MARKER + b"Exec=/elsewhere/run-exe.sh %f\n")
                 else:
                     desktop.write_bytes((exe_handler.DESKTOP_MARKER if kind == "own" else b"") + run)
                 exe_handler.configure(False, self.env)
                 self.assertEqual(os.path.lexists(desktop), kind != "own")
-                self.assertEqual(os.path.lexists(old), kind != "own")
+                self.assertEqual(os.path.lexists(old), kind in ("foreign", "link"))
                 self.assertEqual([call.args[0] for call in xdg.call_args_list],
                                  [[exe_handler.UPDATE_DATABASE, str(desktop.parent)]] if kind == "own" else [])
+
+    def test_tool_output_that_is_not_utf8_does_not_interrupt_install_or_cleanup(self):
+        old = self.root / ".local/share/swayshell/swayshell-run-exe.sh"
+        old.parent.mkdir(parents=True)
+        old.write_bytes(b"#!/usr/bin/bash\n# swayshell run-exe launcher\nexit 0\n")
+        desktop = self.root / ".local/share/applications" / exe_handler.DESKTOP_ID
+        desktop.parent.mkdir(parents=True)
+        desktop.write_bytes(exe_handler.DESKTOP_MARKER + f'Exec="{old}" %f\n'.encode())
+        # update-desktop-database names the files it rejects, whatever their encoding.
+        tool = self.root / "update-desktop-database"
+        tool.write_text("#!/usr/bin/sh\nprintf 'bad\\377.desktop\\n'\nprintf 'bad\\377.desktop\\n' >&2\n")
+        tool.chmod(0o700)
+        chosen = dict.fromkeys(exe_handler.MIME_TYPES, "chosen.desktop")
+
+        with patch.object(exe_handler, "UPDATE_DATABASE", str(tool)), \
+                patch.object(exe_handler, "current_defaults", return_value=chosen), \
+                patch.object(exe_thumbnail, "setup") as setup:
+            exe_handler.install()
+
+        setup.assert_called_once_with(True)
+        self.assertTrue(exe_handler.registered())
+        self.assertFalse(os.path.lexists(old))
+        self.assertFalse(os.path.lexists(desktop))
 
     def test_opt_out_survives_install_until_explicitly_enabled(self):
         defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")

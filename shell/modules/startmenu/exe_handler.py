@@ -230,7 +230,11 @@ def configure(enable, env, *, expected=None, preserve_other=False):
                 write_file(associations, updated, 0o600, replace=True)
             if has_desktop:
                 desktop.unlink()
-                xdg(refresh, env, required=True)
+                try:
+                    xdg(refresh, env, required=True)
+                except (OSError, subprocess.SubprocessError):
+                    remove_legacy_files(env)  # Already unregistered: the menu cannot offer a retry.
+                    raise
         # Last: an earlier failure may revert the new desktop file and needs the old one in place.
         remove_legacy_files(env)
     finally:
