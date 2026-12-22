@@ -15,7 +15,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `bin/swayshellctl apply --setting gpu nvidia true`; el ajuste `nvidia` viene desactivado.
   Las lecturas de `gpu_busy_percent` de `/sys/class/drm` no cambian. Volver a declarar
   `nvidia` respeta el mínimo de 5 segundos entre consultas y, si `nvidia-smi` no puede
-  arrancar, no se reintenta en bucle: queda un solo aviso en el registro.
+  arrancar, no se reintenta en bucle: queda un solo aviso en el registro. Si el reloj del
+  sistema retrocede, las consultas ya no se detienen hasta alcanzar la hora anterior.
 - **Seguridad: accesibilidad y pulido de las ventanas de SELinux y cortafuegos (refs #150).**
   Las opciones elegidas, los botones repetidos, los campos no válidos (que ahora explican el
   motivo) y los grupos de opciones tienen nombre o estado accesible, y los títulos son

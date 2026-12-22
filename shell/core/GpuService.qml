@@ -39,6 +39,8 @@ Item {
 
     function refresh(): void {
         generation++;
+        // A clock set back would otherwise hold queries until the old time returns.
+        if (Date.now() < lastLaunch) { lastLaunch = 0; nextAttempt = 0; }
         if (!nvidiaEnabled || startFailed || pending || process.running || Date.now() < nextAttempt) return;
         // NVIDIA queries can wake a suspended dGPU, even when sysfs is available.
         if (Date.now() - lastLaunch < Math.max(5, Model.interval(settings.interval)) * 1000) return;

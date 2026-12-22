@@ -209,6 +209,23 @@ test('shared NVIDIA runner serializes, samples at >=5 seconds and retries failur
     assert.equal(state.process.running, true);
 });
 
+test('a clock set back does not stop NVIDIA queries until the old time returns', () => {
+    for (const code of [0, 1]) { // minimum between launches, failure backoff
+        const state = gpuRunner();
+        state.now = Date.UTC(2026, 0, 1); // a real clock stays positive after being set back
+        state.declare(true); state.reply(code, '10, 1, 2, 50');
+        state.advance(-3600000); state.refresh();
+        assert.equal(state.process.running, true);
+        state.reply(0, '20, 1, 2, 50');
+        assert.equal(state.nvidiaCards[0].percent, 20);
+        // The minimum applies again from the new time.
+        state.advance(4999); state.refresh();
+        assert.equal(state.process.running, false);
+        state.advance(1); state.refresh();
+        assert.equal(state.process.running, true);
+    }
+});
+
 test('NVIDIA timeout and stderr budget defer retries without overlapping processes', () => {
     for (const failure of ['timeout', 'overflow']) {
         const state = gpuRunner();
