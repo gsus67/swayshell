@@ -112,14 +112,14 @@ else
 fi
 saved=true
 if command -v notify-send >/dev/null 2>&1; then
-    language=${LC_MESSAGES:-${LANG:-en}}
+    locale=${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}
     language=$(python3 -I -B -c '
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1]).resolve().parents[1] / "lib"))
 from swayshell.config import configured_language
 print(configured_language(fallback="es" if sys.argv[2].startswith("es") else "en"))
-' "$0" "$language" 2>/dev/null) || language=${LC_MESSAGES:-${LANG:-en}}
+' "$0" "$locale" 2>/dev/null) || language=$locale
     case $language in
         es*) title='Captura guardada' ;;
         *) title='Screenshot saved' ;;
