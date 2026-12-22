@@ -610,7 +610,8 @@ class NetworkServiceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "nmcli").write_text(JOIN_PROCESS)
-            before = json.dumps({uuid: "Old"})
+            # The newline tells a rewrite of the same data apart, so ssids.json written in place shows.
+            before = json.dumps({uuid: "Old"}) + "\n"
             for name in ("profiles.json", "ssids.json"):
                 (root / name).write_text(before)
                 # A second name for the file a reader already has open.
