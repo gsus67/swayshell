@@ -468,10 +468,11 @@ class FakeSwayIpc:
         self.server.listen()
         # Más que el límite del shell (20 s): ninguna espera del servidor queda sin fin.
         self.server.settimeout(30)
-        threading.Thread(target=self._accept, daemon=True).start()
+        self._acceptor = threading.Thread(target=self._accept, daemon=True)
+        self._acceptor.start()
 
     def close(self):
-        """Cierra el servidor y las conexiones y espera a que termine el caso, que puede estar escribiendo."""
+        """Cierra el servidor y las conexiones y espera a que terminen el hilo que acepta y el caso."""
         with self._lock:
             self._reacted = True  # ninguna actuación nueva
             self._closed = True
@@ -485,6 +486,10 @@ class FakeSwayIpc:
         except OSError:
             pass
         self.server.close()
+        # Puede no haber llegado aún a accept(). El margen supera el límite del socket (30 s).
+        self._acceptor.join(35)
+        if self._acceptor.is_alive():
+            raise AssertionError("El hilo que acepta sigue vivo tras cerrar el servidor")
         if not self._idle.wait(15):
             raise AssertionError("El caso sigue actuando tras cerrar el servidor")
 
@@ -565,6 +570,22 @@ class FakeSwayIpcTests(unittest.TestCase):
                 sway.close()
                 self.assertEqual(client.recv(4096), b"")
 
+    def test_close_waits_for_the_accepting_thread(self):
+        finished = threading.Event()
+        accept = FakeSwayIpc._accept
+
+        def slow_to_start(sway):
+            time.sleep(0.2)  # como en una máquina cargada: close() llega antes que accept()
+            accept(sway)
+            finished.set()
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(FakeSwayIpc, "_accept", slow_to_start):
+                sway = FakeSwayIpc(Path(directory) / "sway.sock", None)
+            sway.close()
+            # Si siguiera vivo, llamaría a accept() sobre el servidor que ponga después el caso.
+            self.assertTrue(finished.is_set())
+
     def test_a_connection_accepted_while_closing_is_cut_too(self):
         with tempfile.TemporaryDirectory() as directory:
             sway = FakeSwayIpc(Path(directory) / "sway.sock", None)
@@ -575,6 +596,7 @@ class FakeSwayIpcTests(unittest.TestCase):
                 # accept() que ya había devuelto la conexión cuando close() recorrió las demás.
                 sway.server = Mock(accept=Mock(side_effect=[(late, ""), OSError]))
                 sway._accept()
+                sway.server.accept.assert_called_once_with()  # nadie más usa este accept()
                 self.assertEqual(peer.recv(1), b"")
 
 

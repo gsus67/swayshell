@@ -9,6 +9,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **Prueba determinista del servidor i3-ipc falso (#311).** Al cerrarlo no se esperaba al
+  hilo que acepta conexiones: con la máquina cargada podía seguir vivo y quedarse con la
+  conexión simulada de otra comprobación, que pasaba a depender de cuándo se ejecutara ese
+  hilo. Ahora el cierre espera a que termine. Solo cambian las pruebas.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con
