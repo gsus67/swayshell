@@ -749,13 +749,42 @@ class StatusTests(unittest.TestCase):
 
     def test_permanent_only_unrecognized_entries_are_not_dropped(self):
         self.client.get_zone_settings.return_value = zone_settings(new_setting="both")
-        permanent = "public\n  new-setting: both\n  new-setting: saved\n"
-        self.runner = Mock(return_value=fw.CommandResult(0, permanent + "home\n"))
+        permanent = "public\n  target: default\n  new-setting: both\n  new-setting: saved\n"
+        self.runner = Mock(return_value=fw.CommandResult(0, permanent + "home\n  target: default\n"))
         result = self.status(privileged=True)
         self.assertEqual([(r["target"], r["runtime"], r["permanent"]) for r in result["permanentRules"]],
                          [("new-setting: both", True, True), ("new-setting: saved", False, True)])
         runtime = next(r for r in result["rules"] if r.get("unrecognized"))
         self.assertEqual((runtime["runtime"], runtime["permanent"]), (True, True))
+
+    def test_a_list_printed_over_several_lines_is_the_same_configuration(self):
+        self.client.get_zone_settings.return_value = zone_settings(new_list=["one", "two"], other_list=["x", "y"])
+        self.runner = Mock(return_value=fw.CommandResult(0,
+            "public\n  target: default\n  new-list: \n\tone\n\ttwo\n  other-list: x y\n\n"
+            "home\n  target: default\n"))
+        result = self.status(privileged=True)
+
+        def states(rules):
+            return [(r["target"], r["runtime"], r["permanent"])
+                    for r in rules if r.get("unrecognized") and r["zone"] == "public"]
+
+        self.assertEqual(states(result["rules"]),
+                         [("new-list: one two", True, True), ("other-list: x y", True, True)])
+        self.assertEqual(states(result["permanentRules"]),
+                         [("new-list: one", True, True), ("new-list: two", True, True),
+                          ("other-list: x y", True, True)])
+
+    def test_a_dbus_value_with_spaces_is_one_unrecognized_entry(self):
+        self.client.get_zone_settings.return_value = zone_settings(
+            services=["ssh", "http https"], ports=[["80 81", "tcp"]], protocols=["a b"], sources=[""])
+        result = self.status(privileged=True)
+        public = [r for r in result["rules"] if r["zone"] == "public"]
+        self.assertEqual([r["target"] for r in public if r["kind"] == "service"], ["ssh"])
+        self.assertFalse({"port", "protocol", "source"} & {r["kind"] for r in public})
+        unknown = [r for r in public if r.get("unrecognized")]
+        self.assertEqual(sorted(r["target"] for r in unknown),
+                         ["ports: 80 81/tcp", "protocols: a b", "services: http https", "sources:"])
+        self.assertFalse(any(r["removable"] for r in unknown))
 
     def test_malformed_dbus_settings_and_zone_names_fall_back(self):
         self.runner.side_effect = lambda argv, **_: fw.CommandResult(252, "not running")
@@ -1046,8 +1075,10 @@ class PermanentActionTests(unittest.TestCase):
                 return fw.CommandResult(1)
             text = ""
             for zone, settings in self.permanent.items():
-                text += zone + "\n  services: " + " ".join(settings["services"])
-                text += "\n  ports: " + " ".join("/".join(port) for port in settings["ports"]) + "\n"
+                # firewall-cmd prints the target right after the zone name.
+                text += zone + "\n  target: " + settings["target"]
+                text += "\n  services: " + " ".join(settings["services"])
+                text += "\n  ports: "+ " ".join("/".join(port) for port in settings["ports"]) + "\n"
             return fw.CommandResult(0, text)
         self.assertEqual(argv[:3], ["/usr/bin/pkexec", "/usr/bin/firewall-cmd", "--permanent"])
         self.assertEqual(len(argv), 5)

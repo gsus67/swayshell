@@ -30,6 +30,10 @@ vienen en el diccionario, así que su ausencia significa que no hay entradas.
 muestran cuando no valen 0, su valor por defecto. `short`, `description` y
 `version` describen la zona y no se listan como reglas.
 
+La lectura de estas claves por D-Bus con una sesión autorizada todavía no se ha
+comprobado en Fedora: las pruebas usan respuestas simuladas. La incidencia #286
+queda pendiente de esa comprobación.
+
 Antes de cada lectura o escritura dirigida a firewalld se consulta
 `org.freedesktop.DBus.NameHasOwner`, mediante Gio o gdbus. Esta consulta no
 activa servicios. Si el nombre no tiene dueño, se devuelve el estado inactivo
@@ -75,16 +79,32 @@ marca «No reconocida»:
 - un servicio o un puerto que la validación de escritura no acepta;
 - una clave de `getZoneSettings2` que el panel no conoce, como `clave: valor`
   (con guiones en lugar de guiones bajos; si viene vacía no se lista);
+- un valor de `getZoneSettings2` con espacios, o vacío, dentro de una lista;
 - una línea de `firewall-cmd --list-all-zones` que no se entiende;
-- una línea de `ufw status` que no se entiende.
+- una línea de `ufw status verbose` que no se entiende, incluidos un estado o
+  una política predeterminada desconocidos.
+
+En los listados de `firewall-cmd`, una línea sin sangría solo abre una zona si es
+un nombre de zona válido, solo o seguido de `(default)` o `(active)`, y va
+seguida de la primera clave de la zona (`target`; en `--get-active-zones`,
+`interfaces` o `sources`). Cualquier otra se muestra como no reconocida. Las
+líneas que no pertenecen a ninguna zona, como las de una cabecera no válida, se
+muestran sin zona.
+
+Con un estado de UFW desconocido se conserva el de sus archivos de
+configuración. Las líneas `Logging` y `New profiles` de UFW son conocidas y no
+se listan.
 
 Los textos leídos se muestran sin caracteres de control. Cada campo admite hasta
 2048 caracteres; uno más largo se corta, termina en «…», lleva la marca
-«Recortada» y no se puede quitar.
+«Recortada» y no se puede quitar. Las dos configuraciones se comparan con el
+texto completo, no con el recortado.
 
 Con una entrada no reconocida o recortada, la lista se señala como incompleta en
 el panel y en el listado de la terminal. Los dos listan también lo que solo está
-en la configuración permanente: servicios, puertos y entradas no reconocidas.
+en la configuración permanente: servicios, puertos y entradas no reconocidas. El
+listado de la terminal muestra además el comentario de las reglas de UFW y quita
+los mismos caracteres invisibles que el panel.
 
 ## Zona predeterminada y encendido de firewalld
 

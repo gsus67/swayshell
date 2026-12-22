@@ -218,6 +218,28 @@ class FirewallBridgeTests(unittest.TestCase):
         self.assertIn("aaa\u2026 · " + texts["firewall.truncated"], output.getvalue())
         self.assertIn(texts["firewall.rules_incomplete_terminal"], output.getvalue())
 
+    def test_the_terminal_listing_shows_the_comment_without_hidden_characters(self):
+        spec = importlib.util.spec_from_file_location("firewall_cli", ROOT / "shell/core/firewall_cli.py")
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        hidden = "\u202e\u2028\u200b\u2066\ufeff\x1b"
+        result = {"ok": True, "rulesLoaded": True, "rules": [
+            {"kind": "port", "target": "22" + hidden + "/tcp", "action": "allow", "direction": "in",
+             "from": "Any" + hidden + "where", "comment": "my " + hidden + "note", "truncated": True,
+             "removable": False},
+        ]}
+        output = io.StringIO()
+        with patch.object(cli.os, "geteuid", return_value=1000), patch.object(cli.sys, "stdin"), \
+                patch.object(cli, "detect_binaries", return_value={}), \
+                patch.object(cli, "main", return_value=result), contextlib.redirect_stdout(output):
+            self.assertEqual(cli.terminal_main(["en", "status-auth"]), 0)
+        self.assertIn("22/tcp · allow · in · Anywhere · my note · ", output.getvalue())
+        for char in hidden:
+            self.assertNotIn(char, output.getvalue())
+        # The same characters the panel removes.
+        theme = (ROOT / "shell/core/Theme.qml").read_text()
+        self.assertIn("/" + cli.HIDDEN_CHARS_RE.pattern + "/g", theme)
+
     def test_firewall_view_translations_exist_in_both_languages(self):
         import re
         keys = set(re.findall(r'I18n.t\("(firewall\.[a-z_-]+)"\s*[,)]',
@@ -858,17 +880,122 @@ class FirewallParsingTests(unittest.TestCase):
 
     def test_an_unknown_line_inside_a_zone_listing_stays_with_its_zone(self):
         sections = fw._firewalld_zone_sections(
-            "public (default, active)\n  target: default\nstray text here\n  services: ssh\n\nhome\n")
-        self.assertEqual(sorted(sections), ["home", "public"])
+            "public (default, active)\n  target: default\nstray text here\n  services: ssh\n\n"
+            "home\n  target: default\n", stray := [])
+        self.assertEqual((sorted(sections), stray), (["home", "public"], ["stray text here"]))
         rules = fw._firewalld_zone_rules("public", sections["public"], "/nonexistent")
-        self.assertIn(("rule", "stray text here"), {(r["kind"], r["target"]) for r in rules})
         self.assertIn(("service", "ssh"), {(r["kind"], r["target"]) for r in rules})
+
+    def _sections(self, text, **options):
+        stray = []
+        return fw._firewalld_zone_sections(text, stray, **options), stray
+
+    def test_an_unindented_word_inside_a_zone_never_becomes_a_zone(self):
+        for line in ("Warning:", "warning", "Note (something)", "Note (active)", "a/b"):
+            with self.subTest(line=line):
+                sections, stray = self._sections(
+                    "public (default, active)\n  target: default\n" + line
+                    + "\n  services: ssh\n  ports: 80/tcp\n")
+                self.assertEqual(list(sections), ["public"])
+                self.assertEqual(stray, [line])
+                rules = fw._firewalld_zone_rules("public", sections["public"], "/nonexistent")
+                self.assertLessEqual({("service", "ssh"), ("port", "80/tcp")},
+                                     {(r["kind"], r["target"]) for r in rules})
+
+    def test_what_belongs_to_no_zone_is_kept_apart(self):
+        sections, stray = self._sections(
+            "  services: orphan\nWarning\npublic\n  target: default\n\n"
+            "a/b (active)\n  target: default\n  services: ftp\n\n"
+            "Note (something)\n  target: default\n  ports: 1/tcp\n\n"
+            "work\n  target: default\n  services: ssh\nlonely\n")
+        self.assertEqual(sorted(sections), ["public", "work"])
+        self.assertEqual([line for line in sections["public"] if line], ["public", "  target: default"])
+        self.assertEqual([line for line in sections["work"] if line],
+                         ["work", "  target: default", "  services: ssh"])
+        self.assertEqual(stray, [
+            "services: orphan", "Warning",
+            "a/b (active)", "a/b: target: default", "a/b: services: ftp",
+            "Note (something)", "Note: target: default", "Note: ports: 1/tcp",
+            "lonely",
+        ])
+
+    def test_active_zone_listings_accept_only_zone_headers_too(self):
+        sections, stray = self._sections(
+            "public (default)\n  interfaces: eth0\nwarning\nwork\n  sources: 10.0.0.0/8\n"
+            "a/b\n  interfaces: eth1 eth2\n", first_keys=fw.FIREWALLD_BINDING_KEYS)
+        self.assertEqual(sorted(sections), ["public", "work"])
+        self.assertEqual(fw._cli_bindings(sections, stray), {"eth0": "public", "eth1": "", "eth2": ""})
+
+    def test_every_stray_firewalld_line_reaches_the_rules(self):
+        listing = ("Warning:\nblock\n  target: default\n\n"
+                   "public (default, active)\n  target: default\nwarning\n  services: ssh\n\n"
+                   "a/b\n  target: default\n  services: ftp\n")
+        replies = {"--state": "running", "--get-default-zone": "public", "--get-zones": "block public",
+                   "--get-active-zones": "public (default)\n  interfaces: eth0\nwarning\n",
+                   "--list-all-zones": listing}
+        client = Mock()
+        client.has_owner.side_effect = fw.FirewalldDBusError("unavailable")
+        for privileged in (False, True):
+            with self.subTest(privileged=privileged):
+                result = fw.read_status(
+                    privileged=privileged, binaries={"firewall_cmd": "/usr/bin/firewall-cmd"},
+                    dbus_client=client, firewalld_vendor_dir="/nonexistent", firewalld_permanent=False,
+                    runner=lambda argv, **_: fw.CommandResult(0, replies.get(argv[-1], "")))
+                self.assertEqual(result["ruleZones"], ["public"])
+                self.assertNotIn("warning", result["zones"])
+                if not privileged:
+                    continue
+                unknown = [r for r in result["rules"] if r.get("unrecognized")]
+                self.assertEqual([r["target"] for r in unknown],
+                                 ["Warning:", "warning", "a/b", "a/b: target: default", "a/b: services: ftp"])
+                self.assertEqual(len({r["id"] for r in result["rules"]}), len(result["rules"]))
+                self.assertIn(("public", "ssh"), {(r.get("zone"), r["target"]) for r in result["rules"]})
+
+    def test_ufw_status_and_default_lines_that_are_not_understood_are_shown(self):
+        for line in ("Status: weird", "Estado: raro", "Default: odd", "Predeterminado: raro",
+                     "Default: deny (incoming), odd (outgoing)", "Default: deny (incoming),"):
+            with self.subTest(line=line):
+                status = fw.parse_ufw_status("Status: active\n" + line + "\n")
+                self.assertEqual([(r["target"], r["removable"], r.get("unrecognized"))
+                                  for r in status["rules"]], [(line, False, True)])
+        partial = fw.parse_ufw_status("Default: deny (incoming), odd (outgoing)\n")
+        self.assertEqual(partial["incoming"], "deny")
+
+    def test_an_unknown_ufw_state_does_not_report_the_firewall_as_inactive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            conf = Path(directory) / "ufw.conf"
+            conf.write_text("ENABLED=yes\n")
+            for output, active in (("Status: weird\n", True), ("Status: inactive\n", False)):
+                with self.subTest(output=output):
+                    result = fw.read_status(
+                        binaries={"ufw": "/usr/sbin/ufw"}, ufw_conf_path=conf,
+                        ufw_default_path=Path(directory) / "missing",
+                        runner=lambda argv, **_: fw.CommandResult(0, output))
+                    self.assertEqual(result["active"], active)
+
+    def test_entries_that_differ_past_the_cut_are_still_different(self):
+        long = "a" * 3000
+        runtime = "public (default)\n  target: default\n  services: {0}b {0}c\n  new-key: {0}b\n".format(long)
+        permanent = "public\n  target: default\n  services: {0}b {0}d\n  new-key: {0}d\n".format(long)
+        payload = {"active": True, "rulesLoaded": True, "ruleZones": ["public"], "rules":
+                   fw._firewalld_zone_rules("public", runtime.splitlines(), "/nonexistent")}
+        fw._read_permanent(payload, {"firewall_cmd": "/usr/bin/firewall-cmd"},
+                           lambda argv, **_: fw.CommandResult(0, permanent), "/nonexistent")
+        compared = [r for r in payload["rules"] if r["kind"] != "target"]
+        self.assertEqual([(r["kind"], r["permanent"]) for r in compared],
+                         [("service", True), ("service", False), ("rule", False)])
+        saved = payload["permanentRules"]
+        self.assertEqual([(r["kind"], r["runtime"]) for r in saved],
+                         [("service", True), ("service", False), ("rule", False)])
+        ids = [r["id"] for r in payload["rules"] + [r for r in saved if not r["runtime"]]]
+        self.assertEqual(len(set(ids)), len(ids))
+        self.assertEqual({len(r["target"]) for r in compared}, {2048})
 
     def test_a_unicode_line_separator_never_starts_a_new_listing_line(self):
         sections = fw._firewalld_zone_sections(
-            'public\n  rich rules: \n\trule log prefix="a\u2028  services: evil" accept\n')
+            'public\n  target: default\n  rich rules: \n\trule log prefix="a\u2028  services: evil" accept\n')
         rules = fw._firewalld_zone_rules("public", sections["public"], "/nonexistent")
-        self.assertEqual([r["kind"] for r in rules], ["rich"])
+        self.assertEqual([r["kind"] for r in rules], ["target", "rich"])
         status = fw.parse_ufw_status(
             "Status: active\n--  ------  ----\n22/tcp  ALLOW IN  Anywhere # a\u202823/tcp  ALLOW IN  Anywhere\n")
         self.assertEqual([r["target"] for r in status["rules"]], ["22/tcp"])

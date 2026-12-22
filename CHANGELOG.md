@@ -17,7 +17,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   `firewall-cmd` o de UFW) ya no se descarta: aparece en solo lectura y la lista se señala como
   incompleta. Se muestran las prioridades de entrada y salida de una zona cuando no valen 0. Un
   texto de más de 2048 caracteres se marca como «Recortada» en vez de cortarse sin avisar. El
-  contador incluye las reglas que solo están guardadas, y el listado de la terminal las muestra.
+  contador incluye los servicios, puertos y entradas no reconocidas que solo están guardados, y
+  el listado de la terminal los muestra. Una línea suelta de `firewall-cmd` ya no se toma por una
+  zona ni oculta las reglas que la siguen; un estado o una política de UFW desconocidos se
+  muestran; las entradas largas se comparan enteras, y el listado de la terminal incluye el
+  comentario de UFW sin caracteres invisibles. Falta comprobar en Fedora la lectura por D-Bus.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

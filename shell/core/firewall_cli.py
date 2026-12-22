@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 
@@ -14,6 +15,10 @@ from swayshell.firewall import (
     BACKENDS, FirewallError, detect_binaries, perform_action, preview_action, read_activity, read_status,
 )
 from swayshell.i18n import t, using_language
+
+
+# Control, bidirectional and invisible characters: the same ones Theme.plainText removes.
+HIDDEN_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]")
 
 
 def _main(arguments, **options):
@@ -70,9 +75,11 @@ def terminal_main(arguments):
             saved = [rule for rule in result.get("permanentRules", []) if not rule.get("runtime")]
             rules = [*result.get("rules", []), *saved]
             for rule in rules:
+                fields = (HIDDEN_CHARS_RE.sub("", rule.get(key, ""))
+                          for key in ("zone", "target", "action", "direction", "from", "comment"))
+                zone, *rest = fields
                 print(" · ".join(value for value in (
-                    rule.get("zone"), t("firewall.kind_" + rule["kind"]),
-                    rule.get("target"), rule.get("action"), rule.get("direction"), rule.get("from"),
+                    zone, t("firewall.kind_" + rule["kind"]), *rest,
                     t("firewall.permanent_only") if rule.get("runtime") is False else "",
                     t("firewall.unrecognized") if rule.get("unrecognized") else "",
                     t("firewall.truncated") if rule.get("truncated") else "",
