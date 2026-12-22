@@ -829,10 +829,11 @@ solo queda desactivado el módulo con ajustes inválidos. `power` no muestrea.
   `I3.dispatch("exit")` de Quickshell. La unidad de usuario pasa a Quickshell
   el socket de Sway como `I3SOCK`.
 - Hibernar aparece si `CanHibernate` de logind devuelve `yes`. El servicio
-  consulta al arrancar y al abrir el panel, y solicita `Hibernate` a logind
-  mediante `/usr/bin/busctl`. Salvo Bloquear, cada acción exige pulsar
-  Confirmar entre 400 ms y 5 segundos después de elegirla. Cancelar recibe
-  el foco inicial. Cancelar o cerrar el panel elimina la confirmación.
+  no lo consulta al arrancar: solo al abrir el panel de energía o el menú de
+  Inicio. Solicita `Hibernate` a logind mediante `/usr/bin/busctl`. Salvo
+  Bloquear, cada acción exige pulsar Confirmar entre 400 ms y 5 segundos
+  después de elegirla. Cancelar recibe el foco inicial. Cancelar o cerrar el
+  panel elimina la confirmación.
 
 Las lecturas sysfs usan `FileView` sin procesos; fuentes inválidas se reintentan
 cada 30 segundos sin avisos repetidos. Los ejecutables se comprueban una sola
