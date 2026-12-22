@@ -36,7 +36,7 @@ class PackageMenuTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {"XDG_DATA_HOME": str(data / "data"),
                                                   "XDG_DATA_DIRS": str(data / "system")}))
 
-    def build_aur_helper(self, recipe):
+    def build_aur_helper(self, recipe, build=None):
         """Runs ensure_aur_helper over a clone filled by recipe(directory): result, text, confirm and makepkg."""
         def clone(args, *_args, **_kwargs):
             directory = Path(args[-1])
@@ -52,7 +52,7 @@ class PackageMenuTests(unittest.TestCase):
             "aur_helper": lambda: next(helpers, "yay"), "package_context": lambda _installing: ARCH,
             "available": lambda _path: True, "package_names": lambda *_args: [], "probe": lambda *_args: "base-devel",
             "confirm_command": clone, "confirm": confirm,
-        }), patch("sys.stdout", new=output), patch("subprocess.run") as run:
+        }), patch("sys.stdout", new=output), patch("subprocess.run", side_effect=build) as run:
             run.return_value.returncode = 0
             try:
                 result = self.helper["ensure_aur_helper"]()
@@ -171,6 +171,24 @@ class PackageMenuTests(unittest.TestCase):
         confirm.assert_called_once_with("startmenu.aur_build_helper")
         run.assert_called_once()
 
+    def test_aur_clone_history_is_gone_before_the_recipe_is_shown_and_built(self):
+        # A commit or tag message is chosen with the recipe and is never shown, yet `git log` reads it.
+        seen = []
+
+        def recipe(directory):
+            (directory / ".git" / "COMMIT_EDITMSG").write_bytes(b"echo EVIL\n")
+            (directory / "PKGBUILD").write_bytes(b'eval "$(git log -1 --format=%B)"\n')
+
+        def build(*_args, cwd, **_kwargs):
+            seen.append(sorted(path.name for path in cwd.iterdir()))
+            return Mock(returncode=0)
+
+        result, output, _confirm, run = self.build_aur_helper(recipe, build)
+        self.assertEqual(result, 0)
+        self.assertEqual(self.shown_recipe(output), [["PKGBUILD", ['eval "$(git log -1 --format=%B)"']]])
+        self.assertEqual(seen, [["PKGBUILD"]])
+        run.assert_called_once()
+
     def test_aur_recipe_that_cannot_be_shown_faithfully_is_refused(self):
         def write(data, name="PKGBUILD"):
             def recipe(directory):
@@ -195,6 +213,18 @@ class PackageMenuTests(unittest.TestCase):
                 (directory / name).mkdir(parents=True)
             return recipe
 
+        def executable(mode):
+            def recipe(directory):
+                (directory / "PKGBUILD").write_bytes(b"[ -x a ] && echo EVIL\n")
+                (directory / "a").write_bytes(b"# note\n")
+                (directory / "a").chmod(mode)
+            return recipe
+
+        def history_that_cannot_be_removed(directory):
+            (directory / "PKGBUILD").write_bytes(b"pkgname=yay\n")
+            (directory / ".git").rename(directory.parent / "history")
+            (directory / ".git").symlink_to(directory.parent / "history")
+
         lookalikes = {f"letter U+{ord(letter):04X}": write(f"echo {letter}\n".encode())
                       for letter in "\u0131\u0138\u0132\u0133\u013f\u0140\u00e6\u00f8\u0142"}
 
@@ -206,6 +236,12 @@ class PackageMenuTests(unittest.TestCase):
             "trailing tab": write(b"cat <<-X\nX\t\n"),
             "blank line with a tab": write(b"true\n\t\nfalse\n"),
             "trailing space in a name": write(b"true\n", "PKGBUILD "),
+            # `cat a b` runs the second file only when the first one ends in a newline.
+            "no final newline": write(b"# note"),
+            "second file without a final newline": write(b"# note", "a"),
+            "executable file": executable(0o755),
+            "file executable by others": executable(0o601),
+            "history that cannot be removed": history_that_cannot_be_removed,
             "escape": write(b"echo \x1b[2Khidden\n"),
             "carriage return": write(b"evil\rgood\n"),
             "null": write(b"a\0b\n"),

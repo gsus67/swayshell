@@ -1,5 +1,6 @@
 """Classify bounded favicon pixels and SVG paints without image dependencies."""
 
+from itertools import islice
 import re
 import struct
 from xml.etree import ElementTree
@@ -112,8 +113,8 @@ def _png_image(data):
         elif tag == b"IEND":
             break
         offset = end + 4
-    if kind == 3 and not 0 < len(palette) <= 256:
-        raise ValueError("PNG without a palette")
+    if kind == 3 and not 0 < len(palette) <= 1 << depth:
+        raise ValueError("invalid PNG palette")
 
     bits = PNG_CHANNELS[kind] * depth
     step = (bits + 7) // 8
@@ -134,7 +135,29 @@ def _png_image(data):
         if max(inflated[offset:end:stride + 1]) > 4:
             raise ValueError("invalid PNG filter")
         offset = end
+    # Only a palette shorter than its depth allows can be overrun, and the indices are behind the filters.
+    if kind == 3 and len(palette) < 1 << depth:
+        for columns, row in _png_rows(step, passes, inflated):
+            _check_indices(row, depth, columns, len(palette))
     return depth, kind, step, palette, transparent, passes, inflated
+
+
+def _png_rows(step, passes, inflated):
+    """Every row of the image data with its filter undone, after the number of pixels it holds."""
+    offset = 0
+    for columns, rows, stride in passes:
+        previous = bytes(stride)
+        for _ in range(rows):
+            end = offset + stride + 1
+            previous = _scanline(inflated[offset + 1:end], previous, step, inflated[offset])
+            offset = end
+            yield columns, previous
+
+
+def _check_indices(row, depth, width, colors):
+    """Raises unless the pixels of a row, without its padding, are all inside the palette."""
+    if max(islice(_samples(row, depth), width)) >= colors:
+        raise ValueError("palette index out of range")
 
 
 def whole_png(data):
@@ -163,6 +186,9 @@ def _dib_layout(data, width, height, compressions=(0,)):
     pixel_end = palette_end + stride * height
     if pixel_end > len(data):
         raise ValueError("incomplete ICO bitmap")
+    if depth <= 8 and colors < 1 << depth:
+        for start in range(palette_end, pixel_end, stride):
+            _check_indices(data[start:start + stride], depth, width, colors)
     return header, depth, palette_end, stride, pixel_end
 
 
@@ -188,14 +214,8 @@ def whole_ico(data):
 
 def _png_pixels(data):
     depth, kind, step, palette, transparent, passes, inflated = _png_image(data)
-    offset = 0
-    for columns, rows, stride in passes:
-        previous = bytes(stride)
-        for _ in range(rows):
-            end = offset + stride + 1
-            previous = _scanline(inflated[offset + 1:end], previous, step, inflated[offset])
-            offset = end
-            yield from _png_row_pixels(previous, columns, depth, kind, palette, transparent)
+    for columns, row in _png_rows(step, passes, inflated):
+        yield from _png_row_pixels(row, columns, depth, kind, palette, transparent)
 
 
 def _dib_pixels(data, width, height):

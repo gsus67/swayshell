@@ -13,10 +13,12 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   largas ya no se cortan y se enseñan todos los archivos de la receta, con `PKGBUILD` al
   final y una marca al principio de cada fila, para que su contenido no pueda pasar por el
   nombre de otro archivo. Las filas partidas terminan en `↩`, los tabuladores se ven como
-  `→` y la terminal guarda historial de sobra para revisarla. No se compila nada si tiene
+  `→` y la terminal guarda historial de sobra para revisarla. El historial de Git del clon,
+  que no se muestra, se borra antes de compilar. No se compila nada si la receta tiene
   caracteres distintos del ASCII visible y las letras latinas acentuadas, espacios o
-  tabuladores al final de una línea, un espacio al final de un nombre, directorios vacíos,
-  enlaces, contenido que no es texto UTF-8 o más de 500 filas de terminal o 64 KiB.
+  tabuladores al final de una línea, un archivo sin salto de línea final o con permiso de
+  ejecución, un espacio al final de un nombre, directorios vacíos, enlaces, contenido que no
+  es texto UTF-8 o más de 500 filas de terminal o 64 KiB.
 - **Un Intro adelantado ya no acepta (#237).** Las preguntas de sí o no descartan lo
   tecleado antes de mostrarse, así que un Intro pulsado durante una descarga no confirma.
 - **Iconos: `DOCTYPE` en cualquier codificación y validación al empaquetar (#237).** La
@@ -25,8 +27,8 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   comprobaciones y el límite de tamaño del shell, sustituye los que este no cargaría y no
   guarda ninguno convertido que incumpla esas comprobaciones; elige el que el shell carga
   y deja un solo archivo por entrada al guardar. Un PNG o un ICO cortado o dañado (imagen
-  del ICO, paleta o filtros incluidos) ya no se da por icono válido, ni un ICO con más de
-  32 imágenes.
+  del ICO, paleta, índices de color o filtros incluidos) ya no se da por icono válido, ni un
+  ICO con más de 32 imágenes.
 
 - **Excepciones de seguridad de ruff explicadas (#235).** Cada `noqa` de las reglas `S`
   fuera de las pruebas que se conserva indica su motivo en la misma línea, y se quitan cinco

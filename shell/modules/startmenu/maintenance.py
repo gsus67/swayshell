@@ -1251,8 +1251,9 @@ def recipe_files(directory):
     """Every file of a cloned recipe as (name, text), PKGBUILD last, to show before it is built.
 
     Makepkg and Pacman can run any of them, so nothing is cut or stripped: a recipe that cannot be shown
-    exactly and whole raises CatalogError. That includes blanks at the end of a name or a line, which
-    cannot be seen, and empty directories (a Git submodule leaves one), whose names a recipe can read.
+    exactly and whole raises CatalogError. That includes what cannot be seen but a recipe can act on:
+    blanks at the end of a name or a line, a missing newline at the end of a file, execute permission,
+    and empty directories (a Git submodule leaves one), whose names a recipe can read.
     """
     refused = CatalogError("startmenu.aur_recipe_unsafe")
     files, size = [], 0
@@ -1260,15 +1261,14 @@ def recipe_files(directory):
         for path in directory.rglob("*"):
             relative = path.relative_to(directory)
             mode = path.lstat().st_mode
-            if relative.parts[0] == ".git":
-                continue
             if stat.S_ISDIR(mode):
                 # The name of any other directory is shown as part of the names of its files.
                 if not any(path.iterdir()):
                     raise refused
                 continue
             name = relative.as_posix()
-            if not stat.S_ISREG(mode) or not RECIPE_CHARACTERS.issuperset(name) or name.endswith(" "):
+            if (not stat.S_ISREG(mode) or mode & 0o111 or not RECIPE_CHARACTERS.issuperset(name)
+                    or name.endswith(" ")):
                 raise refused
             with path.open("rb") as stream:
                 data = stream.read(RECIPE_MAX_BYTES + 1)
@@ -1277,6 +1277,7 @@ def recipe_files(directory):
                 raise refused
             text = data.decode("utf-8")
             if (not RECIPE_CHARACTERS.issuperset(text.replace("\t", "").replace("\n", ""))
+                    or (text and not text.endswith("\n"))
                     or any(line.endswith((" ", "\t")) for line in text.split("\n"))):
                 raise refused
             files.append((name, text))
@@ -1332,6 +1333,11 @@ def ensure_aur_helper():
         result = confirm_command(args, "yay", "startmenu.source_aur", lambda: args, warning="startmenu.aur_warning")
         if result != 0:
             return result
+        # The history holds text chosen with the recipe that is never shown (`git log` reads it).
+        try:
+            shutil.rmtree(directory / ".git")
+        except OSError as error:
+            raise CatalogError("startmenu.aur_recipe_unsafe") from error
         # Give the user the recipe and a separate decision before Makepkg interprets it.
         # At most 80 columns, so that a window made narrower afterwards has less to wrap again.
         rows = recipe_rows(recipe_files(directory), min(shutil.get_terminal_size().columns, 80))

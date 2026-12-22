@@ -177,6 +177,56 @@ class WebIconsTests(unittest.TestCase):
         self.assertTrue(valid(".png", png(0, b"\x04\0")))
         self.assertFalse(valid(".png", png(0, b"\x09\0")))
 
+    def test_palette_images_stay_inside_their_palette(self):
+        valid, classify = self.webicons["valid_icon"], self.webicons["classify_icon"]
+
+        def png(width, depth, colors, scanlines, height=1, interlace=0):
+            header = struct.pack(">IIBBBBB", width, height, depth, 3, 0, 0, interlace)
+            return (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header) + png_chunk(b"PLTE", bytes(3 * colors))
+                    + png_chunk(b"IDAT", zlib.compress(scanlines)) + png_chunk(b"IEND", b""))
+
+        def dib(width, depth, colors, row):
+            """One row of a palette ICO bitmap, with its mask."""
+            return (struct.pack("<IiiHHIIiiII", 40, width, 2, 1, depth, 0, 0, 0, 0, colors, 0)
+                    + bytes(4 * (colors or 1 << depth)) + row + bytes(4))
+
+        good = {
+            "full 1-bit palette": png(8, 1, 2, b"\0\xff"),
+            "last color": png(4, 2, 3, b"\0\x24"),
+            "unused bits after the row": png(1, 1, 1, b"\0\x7f"),
+            "filtered row": png(2, 8, 2, b"\x01\x01\x00"),
+            "interlaced": png(2, 8, 2, b"\0\x01\0\x00", interlace=1),
+        }
+        bad = {
+            "more colors than the depth": png(1, 1, 200, b"\0\0"),
+            "index outside": png(1, 8, 1, b"\0\x01"),
+            "packed index outside": png(4, 2, 3, b"\0\x27"),
+            "index outside after the filter": png(2, 8, 2, b"\x01\x01\x01"),
+            "index outside in the second row": png(1, 8, 2, b"\0\x00\0\x02", height=2),
+            "interlaced index outside": png(2, 8, 2, b"\0\x01\0\x02", interlace=1),
+        }
+        for name, data in good.items():
+            with self.subTest(case=name):
+                self.assertTrue(valid(".png", data))
+                self.assertTrue(valid(".ico", ico_of(data)))
+                self.assertEqual(classify(".png", data), "dark")
+        for name, data in bad.items():
+            with self.subTest(case=name):
+                self.assertFalse(valid(".png", data))
+                self.assertFalse(valid(".ico", ico_of(data)))
+                self.assertEqual(classify(".png", data), "color")
+        for name, width, data, accepted in (
+            ("last color", 1, dib(1, 8, 2, b"\x01\0\0\0"), True),
+            ("unused bytes after the row", 1, dib(1, 8, 1, b"\0\xff\xff\xff"), True),
+            ("full palette", 2, dib(2, 4, 0, b"\xff\0\0\0"), True),
+            ("index outside", 1, dib(1, 8, 1, b"\x01\0\0\0"), False),
+            ("packed index outside", 2, dib(2, 4, 2, b"\x12\0\0\0"), False),
+        ):
+            with self.subTest(bitmap=name):
+                image = ico_of(data, size=(width, 1))
+                self.assertEqual(valid(".ico", image), accepted)
+                self.assertEqual(classify(".ico", image), "dark" if accepted else "color")
+
     def test_classification_refuses_a_doctype_in_any_encoding(self):
         classify = self.webicons["classify_icon"]
         document = ('<?xml version="1.0" encoding="{}"?>{}<svg xmlns="http://www.w3.org/2000/svg">'
