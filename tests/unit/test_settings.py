@@ -1491,7 +1491,7 @@ class SettingsTests(unittest.TestCase):
     def settings_warning(self):
         """The warning the settings window picks from what swayshellctl reported."""
         writer = (ROOT / "shell/core/ConfigurationWriterService.qml").read_text(encoding="utf-8")
-        listed = re.search(r'\["cli\.sway_colors_failed"\]\s*:\s*\[(.*?)\];', writer, re.S).group(1)
+        listed = re.search(r'\["cli\.sway_colors_failed"\]\s*:\s*\[(.*?)\];', writer, re.DOTALL).group(1)
         lines = self.err.getvalue().splitlines()
         return next((key for key in re.findall(r'"([^"]+)"', listed) if CLI["t"](key) in lines), None)
 
