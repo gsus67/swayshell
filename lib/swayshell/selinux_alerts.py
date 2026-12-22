@@ -194,13 +194,20 @@ def _field(text, limit):
 # Adapter of the suggestions (2.4.2)
 # ---------------------------------------------------------------------------------------------
 
-def _result(kind, fields=None, normalizations=(), reason=None, original=""):
+def _result(kind, fields=None, normalizations=(), reason=None, original="", copyable=False):
     return {"kind": kind, "fields": fields, "normalizations": list(normalizations), "reason": reason,
-            "original": original}
+            "original": original, "copyable": copyable}
 
 
-def _advanced(reason, original):
-    return _result("advanced", reason=reason, original=original)
+def _advanced(reason, original, copyable):
+    return _result("advanced", reason=reason, original=original, copyable=copyable)
+
+
+def _copyable(line, original):
+    """Whether `original` can be offered to copy as the command `sealert` wrote: nothing was removed,
+    marked or cut, and it is not lines joined by a backslash (pasted as one, they are another
+    command)."""
+    return original == line and "\ufffd" not in line and "\\ " not in line and not line.endswith("\\")
 
 
 def _tokenize(body):
@@ -316,7 +323,8 @@ def _semanage(arguments):
 def adapt_suggestion(line):
     """Read one suggestion of `sealert` with the closed rules 1-9 of 2.4.2.
 
-    Returns `{kind, fields, normalizations, reason, original}`:
+    Returns `{kind, fields, normalizations, reason, original, copyable}` (`copyable`: whether
+    `original` is the command as written, see `_copyable`):
     - `safe`: typed `fields` (never an `argv` or an executable string) of one of four operations:
       `{operation: "boolean", name, value, persistent}`, `{operation: "restorecon", path,
       recursive}`, `{operation: "fcontext", pattern, type}` or `{operation: "port", protocol,
@@ -330,14 +338,15 @@ def adapt_suggestion(line):
     also applies rule 6 (the `restorecon` that goes with a label rule), which needs the whole alert.
     """
     if type(line) is not str:
-        return _advanced(REASON_INVALID, "")
+        return _advanced(REASON_INVALID, "", False)
     if _mentions("setenforce", line):
         return _result("discarded", reason=REASON_DISCARDED)
     original = _shown(line)[:MAX_LINE_CHARS]
+    copyable = _copyable(line, original)
     if UNSAFE_CHARS_RE.search(line):
-        return _advanced(REASON_CONTROL, original)
+        return _advanced(REASON_CONTROL, original, copyable)
     if len(line) > MAX_SUGGESTION_CHARS:
-        return _advanced(REASON_TOO_LONG, original)
+        return _advanced(REASON_TOO_LONG, original, copyable)
     normalizations = []
     body = line
     if body.startswith(COMMAND_PREFIXES):
@@ -360,8 +369,8 @@ def adapt_suggestion(line):
         else:
             fields = _semanage(arguments)
     except _Reject as rejection:
-        return _advanced(rejection.reason, original)
-    return _result("safe", fields, normalizations, None, original)
+        return _advanced(rejection.reason, original, copyable)
+    return _result("safe", fields, normalizations, None, original, copyable)
 
 
 def _known_names(validators):
@@ -385,7 +394,7 @@ def _validated(result, known_names):
             se.validate_port(fields["protocol"], fields["port"], fields["type"])
     except se.SelinuxError as error:
         return _advanced(REASON_BOOLEAN_UNKNOWN if str(error) == "selinux.boolean_unknown" else REASON_REJECTED,
-                         result["original"])
+                         result["original"], result["copyable"])
     return result
 
 
@@ -399,7 +408,7 @@ def classify_alert_suggestions(alert, validators=None):
     alert that mentions `fcontext` (`labelRule` of the parser, or any of its suggestions, however
     badly written or beyond the limit) is never `safe` (rule 6): it is `advanced` with the reason
     `selinux.alert.reason_companion`, because the flow derives its own.
-    Returns a list of `{kind, fields, normalizations, reason, original}` in the order of the alert
+    Returns a list of `{kind, fields, normalizations, reason, original, copyable}` in the order of the alert
     (at most 20); an alert of another shape gives an empty list.
     """
     suggestions = alert.get("suggestions") if isinstance(alert, dict) else None
@@ -413,7 +422,7 @@ def classify_alert_suggestions(alert, validators=None):
         result = adapt_suggestion(line)
         if result["kind"] == "safe":
             if label_rule and result["fields"]["operation"] == "restorecon":
-                result = _advanced(REASON_COMPANION, result["original"])
+                result = _advanced(REASON_COMPANION, result["original"], result["copyable"])
             else:
                 result = _validated(result, known_names)
         classified.append(result)
