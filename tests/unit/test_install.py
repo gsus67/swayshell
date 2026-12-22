@@ -1250,6 +1250,29 @@ class InstallTests(unittest.TestCase):
         self.assertTrue(profile.is_file(), result.stderr)
         self.assertIn(b"exec sway", profile.read_bytes())
 
+    def test_a_login_profile_that_is_not_a_regular_file_is_named_as_such(self):
+        profile = self.home / ".bash_profile"
+        profile.mkdir()
+        result = self.run_command(Path(sys.executable), str(ROOT / "scripts/sway-autostart.py"),
+                                  "--login-profile", str(profile))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(str(profile), result.stderr)
+        self.assertRegex(result.stderr, "login profile|perfil de inicio de sesión")
+        self.assertNotRegex(result.stderr, "Sway configuration|configuración de Sway")
+
+    def test_an_unusable_keybindings_path_is_named_as_such(self):
+        config = self.home / "sway-config"
+        config.write_bytes(b"# mine\n")
+        for keybindings in ("relative/keys.conf", str(self.home / "a;b.conf"), str(self.home / "a,b.conf"),
+                            str(self.home / "a\nb.conf")):
+            with self.subTest(keybindings=keybindings):
+                result = self.run_command(Path(sys.executable), str(ROOT / "scripts/sway-autostart.py"),
+                                          str(config), "--keybindings", keybindings)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertRegex(result.stderr, "keybindings path|ruta de los atajos")
+                self.assertNotRegex(result.stderr, "Sway configuration|configuración de Sway")
+                self.assertEqual(config.read_bytes(), b"# mine\n")
+
     def test_generated_base_stays_before_user_bindings_added_later(self):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)

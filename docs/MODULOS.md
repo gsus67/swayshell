@@ -931,9 +931,10 @@ a cualquier conector. Se usa el nombre del conector si falta la serie, si la
 comparten dos pantallas conectadas o si el texto no puede escribirse tal cual en
 la configuración (o pasa de los 127 bytes que Sway compara). Las líneas de
 pantallas que no están conectadas se conservan
-(hasta 32, se descartan las más antiguas), igual que todo lo escrito fuera del
-bloque; dentro de él no añadas nada, porque se reescribe. Nunca se escriben
-líneas `bg`: el fondo sigue en la configuración de Sway.
+(hasta 32; si sobran, se descartan primero las guardadas por conector y después
+las más antiguas), igual que todo lo escrito fuera del bloque; dentro de él no
+añadas nada, porque se reescribe. Nunca se escriben líneas `bg`: el fondo sigue
+en la configuración de Sway.
 
 No se guarda nada si alguna pantalla encendida no da imagen o si no hay ninguna.
 `outputs.conf` no se comprueba suelto, porque puede usar variables definidas en
@@ -951,9 +952,12 @@ es lo que ya se ve. Si Sway no puede arrancar para comprobarlo, se guarda y se
 avisa (`display.warn_unchecked`). Tampoco se guarda si con las líneas nuevas el
 archivo pasara de 64 KiB (`display.error_outputs_file`).
 
-En Sway, una línea `output` con «marca modelo serie» gana a la del nombre del
-conector. Si tu configuración tiene líneas `output` propias que sitúan, ajustan,
-encienden o apagan pantallas, `save` guarda igualmente y avisa
+Al arrancar, Sway da preferencia a una línea `output` con «marca modelo serie»
+sobre la del nombre del conector, pero al recargar con la pantalla conectada una
+línea posterior por conector sustituye a la anterior. Por eso el bloque lleva
+primero las líneas por conector. Si tu configuración tiene líneas `output`
+propias que sitúan, ajustan, encienden o apagan pantallas, `save` guarda
+igualmente y avisa
 (`display.warn_user_outputs`): revísalas, porque pueden cambiar el resultado al
 recargar. Las que solo ponen el fondo o la energía no cuentan.
 

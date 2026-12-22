@@ -23,7 +23,6 @@ MAX_FILE_BYTES = 64 * 1024
 MAX_IDENTIFIER = 127
 # How much of a line or of a variable is followed when looking for `output` lines.
 MAX_EXPANDED = 8192
-MAX_VARIABLE_NAME = 64
 VARIABLE = re.compile(rb"\$\$|\$[^$\s\"']*")
 WORD = re.compile(rb"\"[^\"]*\"|'[^']*'|[^\s\"']+")
 # Characters that Sway would read as quoting, escapes, variables or separators.
@@ -35,7 +34,7 @@ ENTRY = re.compile(
 GEOMETRY = frozenset((b"mode", b"modeline", b"resolution", b"res", b"position", b"pos", b"scale",
                       b"transform", b"enable", b"disable", b"toggle"))
 # The word after these is their value, as in `power toggle`, not another setting.
-TAKES_VALUE = frozenset((b"bg", b"background", b"dpms", b"power"))
+TAKES_VALUE = frozenset((b"adaptive_sync", b"allow_tearing", b"bg", b"background", b"dpms", b"hdr", b"power"))
 
 
 def output_keys(items):
@@ -88,6 +87,11 @@ def split(content):
     return b"".join(lines[:start]), lines[start + 1:end], b"".join(lines[end + 1:])
 
 
+def by_identifier(line):
+    """Whether this saved line names a screen by identifier: connector names have no spaces."""
+    return b" " in line.split(b'"')[1]
+
+
 def merge(content, entries, connected):
     """`content` with the lines `entries` in its managed block.
 
@@ -104,7 +108,10 @@ def merge(content, entries, connected):
     replaced = {name.encode("utf-8", "replace") for name in connected}
     kept = [line.rstrip(b"\r\n") for line in inside]
     kept = [line for line in kept if (entry := ENTRY.fullmatch(line)) and entry[1] not in replaced]
-    block = kept[-MAX_KEPT:] + [line.encode() for line in entries]
+    # On reload a later line by connector replaces an earlier one by identifier, so those by
+    # connector go first; they are also the first ones dropped when too many are remembered.
+    kept = sorted(kept, key=by_identifier)[-MAX_KEPT:]
+    block = sorted(kept + [line.encode() for line in entries], key=by_identifier)
     if any(line.endswith(b" disable") for line in block):
         block.append(RESCUE)
     merged = append_block(before, BEGIN, block, END) + after
@@ -119,7 +126,8 @@ def substitute(line, variables):
         found = match[0]
         if found == b"$$":
             return b"$"
-        for end in range(min(len(found), MAX_VARIABLE_NAME), 1, -1):
+        # Matches do not overlap, so this takes at most one step per byte of the line.
+        for end in range(len(found), 1, -1):
             if found[:end] in variables:
                 return variables[found[:end]] + found[end:]
         return found

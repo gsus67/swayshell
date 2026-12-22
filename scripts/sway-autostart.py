@@ -389,7 +389,7 @@ def update_login_profile(path, *, uninstall, preview):
         if not stat.S_ISREG(metadata.st_mode):
             if uninstall:
                 return
-            raise ValueError(t("autostart.regular_file"))
+            raise ValueError(t("autostart.regular_profile"))
         original = target.read_bytes()
         mode = metadata.st_mode & 0o777
     parts = split_block(original, PROFILE_BEGIN, PROFILE_END)
@@ -628,7 +628,7 @@ def update(path, *, uninstall, dry_run, check=False, keep_original_bar=False, ke
             converted = header + MANAGED_BASE + b"\n" + BASE_INCLUDE + b"\n" + converted
         keybindings = keybindings or xdg_dir("XDG_CONFIG_HOME", ".config") / "keybindings.conf"
         if not keybindings.is_absolute() or any(char in str(keybindings) for char in "\r\n;,"):
-            raise ValueError(t("autostart.regular_file"))
+            raise ValueError(t("autostart.keybindings_path", path=keybindings))
         preserved = preserved_wallpaper_lines(original) if parts is not None else []
         palette = sway_palette(keybindings.parent)
         wallpaper = default_wallpaper(converted, target, theme_wallpaper(palette)) + preserved

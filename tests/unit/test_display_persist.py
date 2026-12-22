@@ -96,14 +96,14 @@ class SaveTests(unittest.TestCase):
 
     def test_save_writes_every_connected_output_in_a_private_managed_block(self):
         self.assertEqual(self.save(), (0, {"ok": True}))
-        self.assertEqual(self.entries(), [PANEL, EXTERNAL, OFF, RESCUE])
+        self.assertEqual(self.entries(), [EXTERNAL, PANEL, OFF, RESCUE])
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(self.path.parent.stat().st_mode), 0o700)
         self.assertNotIn(" bg ", self.path.read_text())
 
     def test_the_rescue_line_is_only_written_while_a_screen_is_saved_as_off(self):
         self.assertEqual(self.save(OUTPUTS[:2])[0], 0)
-        self.assertEqual(self.entries(), [PANEL, EXTERNAL])
+        self.assertEqual(self.entries(), [EXTERNAL, PANEL])
 
     def test_a_missing_or_repeated_serial_falls_back_to_the_connector(self):
         # Una copia por pantalla: deepcopy de la lista mantendría el mismo objeto repetido.
@@ -146,16 +146,32 @@ class SaveTests(unittest.TestCase):
                  'output "HDMI-A-1" disable', "workspace 1 output eDP-1", RESCUE,
                  before="# mine\n", after="set $mine 1\n")
         self.assertEqual(self.save(OUTPUTS[:2])[0], 0)
-        self.assertEqual(self.entries(), [away, PANEL, EXTERNAL])
+        self.assertEqual(self.entries(), [EXTERNAL, away, PANEL])
         content = self.path.read_text()
         self.assertTrue(content.startswith(f"# mine\n{BEGIN}\n"))
         self.assertTrue(content.endswith(f"{END}\nset $mine 1\n"))
+
+    def test_lines_by_connector_go_before_the_ones_by_identifier(self):
+        # Al recargar, Sway deja que una línea posterior por conector sustituya a la de «marca modelo serie».
+        away = 'output "Dell X 1" enable scale 2'
+        connector = 'output "DP-9" disable'
+        self.put(away, connector)
+        self.assertEqual(self.save(OUTPUTS[:2])[0], 0)
+        self.assertEqual(self.entries(), [connector, EXTERNAL, away, PANEL, RESCUE])
+        before = self.path.read_bytes()
+        self.assertEqual(self.save(OUTPUTS[:2])[0], 0)
+        self.assertEqual(self.path.read_bytes(), before)
 
     def test_disconnected_screens_are_bounded_dropping_the_oldest(self):
         away = [f'output "Acme Screen {number}" disable' for number in range(40)]
         self.put(*away)
         self.assertEqual(self.save([OUTPUTS[0]])[0], 0)
         self.assertEqual(self.entries(), [*away[-CLI.outputs_config.MAX_KEPT:], PANEL, RESCUE])
+        # Si sobran, las guardadas por conector se descartan antes, estén donde estén en el archivo.
+        kept = away[:CLI.outputs_config.MAX_KEPT]
+        self.put(*kept, 'output "DP-9" disable')
+        self.assertEqual(self.save([OUTPUTS[0]])[0], 0)
+        self.assertEqual(self.entries(), [*kept, PANEL, RESCUE])
 
     def test_saving_the_same_layout_does_not_rewrite_the_file(self):
         self.assertEqual(self.save()[0], 0)
@@ -251,7 +267,7 @@ class SaveTests(unittest.TestCase):
                 self.config.write_text(f"set $mod Mod4\nset $wall /x.png\ninclude {shlex.quote(str(include))}\n")
                 self.put(OFF, after=own)
                 self.assertEqual(self.save(), (0, {"ok": True}))
-                self.assertEqual(self.entries(), [PANEL, EXTERNAL, OFF, RESCUE])
+                self.assertEqual(self.entries(), [EXTERNAL, PANEL, OFF, RESCUE])
                 self.assertTrue(self.path.read_text().endswith(own))
 
     def test_a_variable_that_nothing_sets_is_still_rejected(self):
@@ -322,7 +338,7 @@ class SaveTests(unittest.TestCase):
     def test_a_sway_that_cannot_start_saves_and_says_so(self):
         self.fake("sway", "exit 1")
         self.assertEqual(self.save(), (0, {"ok": True, "warnings": ["display.warn_unchecked"]}))
-        self.assertEqual(self.entries()[0], PANEL)
+        self.assertEqual(self.entries(), [EXTERNAL, PANEL, OFF, RESCUE])
 
     def test_both_warnings_are_given_together(self):
         self.fake("sway", "exit 1")
@@ -360,6 +376,13 @@ class SaveTests(unittest.TestCase):
             self.put(OFF, after="output eDP-1 scale 2\n")
             self.assertEqual(self.save(), warned)
 
+    def test_variable_names_of_any_length_are_replaced(self):
+        for length in (63, 64, 500):
+            with self.subTest(length=length):
+                name = "$" + "v" * length
+                lines = f"set {name} scale\noutput eDP-1 {name} 2\n"
+                self.assertTrue(CLI.outputs_config.sets_geometry(lines.encode()))
+
     def test_every_way_sway_reads_a_geometry_line_is_found(self):
         for lines in ("output eDP-1\n{\n    scale 2\n}", "output eDP-1\n\n    {\n    scale 2\n}",
                       'output eDP-1 "scale" 2', "output eDP-1 'res' 1920x1080", 'output eDP-1 {\n    "pos" 0 0\n}',
@@ -371,7 +394,10 @@ class SaveTests(unittest.TestCase):
         for lines in ("output eDP-1 power toggle", "output eDP-1 dpms toggle", 'output * "dpms" "toggle"',
                       "output * {\n    power toggle\n}", 'output * bg "scale" fill', "output * background mode fill",
                       "output eDP-1\n{\n    bg /x fill\n}\nfloating_modifier Mod4 normal\n{\n    scale 2",
-                      "output eDP-1\nexec foot\n{\n    scale 2", "output eDP-1\n# x\n{\n    scale 2"):
+                      "output eDP-1\nexec foot\n{\n    scale 2", "output eDP-1\n# x\n{\n    scale 2",
+                      "output eDP-1 adaptive_sync toggle", "output eDP-1 adaptive_sync enable",
+                      "output * allow_tearing toggle", "output * {\n    allow_tearing enable\n}",
+                      "output eDP-1 hdr toggle"):
             with self.subTest(lines=lines):
                 self.assertFalse(CLI.outputs_config.sets_geometry(f"{lines}\n".encode()))
 
