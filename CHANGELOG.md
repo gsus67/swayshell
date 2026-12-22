@@ -9,6 +9,11 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
 
 ## Sin publicar
 
+- **«Ejecutar con Proton» ya no instala una copia sin uso del lanzador (#266).** El registro
+  copiaba `run-exe.sh` como `swayshell-run-exe.sh` en `$XDG_DATA_HOME/swayshell/`, pero nada
+  la ejecutaba. Ahora solo se instala el archivo `.desktop`, y la copia propia que quedó de
+  versiones anteriores se borra al instalar, registrar o quitar la asociación; un archivo
+  ajeno o un enlace en esa ruta se conservan.
 - **Los avisos de «Ejecutar con Proton» salen en el idioma elegido (#251).** Las
   notificaciones de error del lanzador de `.exe` y `.msi` se muestran en español o inglés
   según el idioma configurado y, si no hay, según la configuración regional. La apertura con

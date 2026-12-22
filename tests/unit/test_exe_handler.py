@@ -152,7 +152,52 @@ class ExeHandlerTests(unittest.TestCase):
             self.assertNotIn(exe_handler.DESKTOP_ID, {entry["id"] for entry in discover(self.env)})
             exe_handler.configure(False, self.env)
         self.assertEqual(config.read_text(), previous)
-        self.assertFalse(exe_handler.paths()[1].exists())
+        self.assertFalse(exe_handler.desktop_path().exists())
+
+    def test_no_script_copy_is_installed_and_the_one_left_by_earlier_versions_is_removed(self):
+        copy = self.root / "data/swayshell/swayshell-run-exe.sh"
+        defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")
+
+        def xdg(args, env, *, required=False):
+            if args[0] == exe_handler.XDG_MIME:
+                (Path(env["XDG_CONFIG_HOME"]) / "mimeapps.list").write_text(
+                    "[Default Applications]\n" + "".join(
+                        f"{mime}={exe_handler.DESKTOP_ID};\n" for mime in args[3:]))
+            return ""
+
+        with patch.object(exe_handler, "xdg", side_effect=xdg), \
+                patch.object(exe_handler, "current_defaults", return_value=defaults), \
+                patch.object(exe_thumbnail, "setup"):
+            for name, apply in (("install", exe_handler.install),
+                                ("register", lambda: exe_handler.configure(True, self.env, expected=defaults)),
+                                ("unregister", lambda: exe_handler.configure(False, self.env))):
+                with self.subTest(action=name):
+                    apply()
+                    self.assertFalse(os.path.lexists(copy))
+                    copy.parent.mkdir(parents=True, exist_ok=True)
+                    copy.write_bytes(b"#!/usr/bin/bash\n# swayshell run-exe launcher\nexit 0\n")
+                    apply()
+                    self.assertFalse(os.path.lexists(copy))
+
+    def test_foreign_file_or_link_at_the_old_copy_path_is_kept_and_does_not_block(self):
+        copy = self.root / "data/swayshell/swayshell-run-exe.sh"
+        copy.parent.mkdir(parents=True)
+        foreign = self.root / "foreign"
+        # A link is kept even when it points to a file that carries the old marker.
+        foreign.write_bytes(b"#!/usr/bin/bash\n# swayshell run-exe launcher\n")
+        for symlink in (False, True):
+            with self.subTest(symlink=symlink), patch.object(exe_handler, "xdg", return_value=""):
+                if symlink:
+                    copy.symlink_to(foreign)
+                else:
+                    copy.write_text("user contents\n")
+                try:
+                    exe_handler.configure(False, self.env)
+                    self.assertEqual(copy.is_symlink(), symlink)
+                    self.assertTrue(copy.exists())
+                    self.assertFalse(exe_handler.registered())
+                finally:
+                    copy.unlink()
 
     def test_opt_out_survives_install_until_explicitly_enabled(self):
         defaults = dict.fromkeys(exe_handler.MIME_TYPES, "")

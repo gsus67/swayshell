@@ -33,9 +33,19 @@ DEFAULT_SECTION = b"[Default Applications]"
 MIME_KEYS = tuple(mime.encode() for mime in MIME_TYPES)
 
 
-def paths():
-    share = user_path("XDG_DATA_HOME", ".local/share")
-    return share / "swayshell/swayshell-run-exe.sh", share / "applications" / DESKTOP_ID
+def desktop_path():
+    return user_path("XDG_DATA_HOME", ".local/share") / "applications" / DESKTOP_ID
+
+
+def remove_legacy_script():
+    """Remove the run-exe.sh copy that earlier versions installed and nothing ran."""
+    script = user_path("XDG_DATA_HOME", ".local/share") / "swayshell/swayshell-run-exe.sh"
+    try:
+        ours = managed_file(script, SCRIPT_MARKER)
+    except OSError:
+        return  # A foreign file or a link there is not ours to touch.
+    if ours:
+        script.unlink(missing_ok=True)
 
 
 def exec_argument(script):
@@ -58,7 +68,7 @@ def desktop_value(value):
     return value.replace("\\", "\\\\")
 
 
-def desktop_entry(script):
+def desktop_entry():
     return DESKTOP_MARKER + (
         'Type=Application\nName=Ejecutar con Proton\nName[en]=Run with Proton\n'
         f'Exec={open_command()} %f\nMimeType={";".join(MIME_TYPES)};\n'
@@ -75,13 +85,10 @@ def managed_file(path, marker):
 
 
 def registered():
-    for path, marker in zip(paths(), (SCRIPT_MARKER, DESKTOP_MARKER), strict=True):
-        try:
-            if managed_file(path, marker):
-                return True
-        except OSError:
-            continue
-    return False
+    try:
+        return managed_file(desktop_path(), DESKTOP_MARKER)
+    except OSError:
+        return False
 
 
 def commands(desktop):
@@ -168,9 +175,9 @@ def configure(enable, env, *, expected=None, preserve_other=False):
         opt_out = opt_out_path(env)
         if enable and preserve_other and os.path.lexists(opt_out):
             return
-        script, desktop = paths()
-        has_script = managed_file(script, SCRIPT_MARKER)
+        desktop = desktop_path()
         has_desktop = managed_file(desktop, DESKTOP_MARKER)
+        remove_legacy_script()
         associations = config_file(directory, env, "mimeapps.list", follow_symlinks=False)
         has_associations = os.path.lexists(associations)
         previous = existing_config(associations)
@@ -188,24 +195,19 @@ def configure(enable, env, *, expected=None, preserve_other=False):
                                               mime_keys=tuple(mime.encode() for mime in types))
                 else:
                     updated = previous
-            entry = desktop_entry(script)
-            created = []
+            entry = desktop_entry()
+            created = False
             try:
-                write_file(script, RUN_EXE.read_bytes(), 0o755, replace=has_script)
-                if not has_script:
-                    created.append(script)
                 write_file(desktop, entry, 0o644, replace=has_desktop)
-                if not has_desktop:
-                    created.append(desktop)
+                created = not has_desktop
                 xdg(refresh, env, required=True)
                 if existing_config(associations) != previous:
                     raise OSError("Application settings changed during registration")
                 if updated != previous:
                     write_file(associations, updated, 0o600, replace=has_associations)
             except (OSError, subprocess.SubprocessError):
-                for path in reversed(created):
-                    path.unlink(missing_ok=True)
-                if desktop in created:
+                if created:
+                    desktop.unlink(missing_ok=True)
                     xdg(refresh, env)
                 raise
             opt_out.unlink(missing_ok=True)
@@ -216,9 +218,6 @@ def configure(enable, env, *, expected=None, preserve_other=False):
                 write_file(associations, updated, 0o600, replace=True)
             if has_desktop:
                 desktop.unlink()
-            if has_script:
-                script.unlink()
-            if has_desktop:
                 xdg(refresh, env, required=True)
     finally:
         os.close(fd)

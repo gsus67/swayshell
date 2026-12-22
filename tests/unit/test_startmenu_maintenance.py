@@ -2497,7 +2497,7 @@ class ExeHandlerTests(unittest.TestCase):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(Path, "home", return_value=self.home))
         self.enterContext(patch.dict(os.environ, {"XDG_DATA_HOME": str(self.home / ".local/share")}))
-        self.script, self.desktop = self.handler.paths()
+        self.desktop = self.handler.desktop_path()
         self.env = {"XDG_CONFIG_HOME": str(self.home / ".config"), "XDG_CURRENT_DESKTOP": "sway"}
 
     def test_register_and_remove_exe_defaults_preserving_other_handlers(self):
@@ -2541,14 +2541,12 @@ class ExeHandlerTests(unittest.TestCase):
             self.assertIn("NoDisplay=true\n", entry)
             self.assertIn("Terminal=false\n", entry)
             self.assertIn("Name=Ejecutar con Proton\n", entry)
-            self.assertEqual(stat.S_IMODE(self.script.stat().st_mode), 0o755)
-            self.assertEqual(self.script.read_bytes(), (MODULE / "run-exe.sh").read_bytes())
+            self.assertFalse((self.home / ".local/share/swayshell").exists())
             self.assertIn("application/x-msi=swayshell-run-exe.desktop;other.desktop;fallback.desktop;",
                           config.read_text())
             self.handler.configure(False, self.env)
             self.assertFalse(self.handler.registered())
             self.assertFalse(self.desktop.exists())
-            self.assertFalse(self.script.exists())
             self.assertEqual(config.read_text(), previous)
             self.assertEqual(other_desktop.read_text(), "[Desktop Entry]\nName=Other Handler\n")
             self.assertEqual(call.call_count, 3)
@@ -2556,23 +2554,22 @@ class ExeHandlerTests(unittest.TestCase):
     def test_registration_rejects_foreign_files_and_links_with_reserved_names(self):
         foreign = self.home / "foreign"
         foreign.write_text("user contents\n")
-        for path in (self.script, self.desktop):
-            path.parent.mkdir(parents=True, exist_ok=True)
-            for symlink in (False, True):
-                with self.subTest(path=path.name, symlink=symlink), patch.object(self.handler, "xdg") as xdg:
-                    if symlink:
-                        path.symlink_to(foreign)
-                    else:
-                        path.write_text(foreign.read_text())
-                    try:
-                        for enable in (True, False):
-                            with self.assertRaises(OSError):
-                                self.handler.configure(enable, self.env)
-                        xdg.assert_not_called()
-                        self.assertEqual(path.read_text(), "user contents\n")
-                        self.assertEqual(path.is_symlink(), symlink)
-                    finally:
-                        path.unlink()
+        self.desktop.parent.mkdir(parents=True)
+        for symlink in (False, True):
+            with self.subTest(symlink=symlink), patch.object(self.handler, "xdg") as xdg:
+                if symlink:
+                    self.desktop.symlink_to(foreign)
+                else:
+                    self.desktop.write_text(foreign.read_text())
+                try:
+                    for enable in (True, False):
+                        with self.assertRaises(OSError):
+                            self.handler.configure(enable, self.env)
+                    xdg.assert_not_called()
+                    self.assertEqual(self.desktop.read_text(), "user contents\n")
+                    self.assertEqual(self.desktop.is_symlink(), symlink)
+                finally:
+                    self.desktop.unlink()
         self.assertEqual(foreign.read_text(), "user contents\n")
 
 
