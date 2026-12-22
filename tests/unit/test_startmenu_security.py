@@ -89,11 +89,46 @@ class SecurityTests(unittest.TestCase):
                     self.assertTrue(json.loads((ROOT / f"i18n/{language}.json").read_text())[reason])
 
     def test_probe_fails_closed_when_shells_cannot_be_read(self):
+        account = SimpleNamespace(pw_name="alice", pw_uid=1000, pw_shell="/bin/bash")
         for error in (OSError("unreadable"), UnicodeError("invalid encoding")):
-            with self.subTest(error=error), patch.object(Path, "read_text", side_effect=error):
-                state = self.probe_account()
+            shells = Mock(read_text=Mock(side_effect=error))
+            with self.subTest(error=error), patch.object(pwd, "getpwuid", return_value=account):
+                state = security.probe(dropin=self.target, roots=(self.sessions,), shells=shells)
                 self.assertFalse(state["canEnable"])
                 self.assertEqual(state["reason"], "security.invalid_shell")
+
+    def assert_state_unknown(self, error, dropin=None):
+        with self.assertRaises(error):
+            security.probe(dropin=dropin or self.target, roots=(self.sessions,), shells=self.shells)
+
+    def test_probe_does_not_report_an_unreadable_dropin_as_disabled(self):
+        for error in (PermissionError("denied"), IsADirectoryError("directory"), OSError("io"),
+                      UnicodeError("invalid encoding")):
+            dropin = Mock(is_symlink=Mock(return_value=False), read_text=Mock(side_effect=error))
+            with self.subTest(error=error):
+                self.assert_state_unknown(type(error), dropin)
+
+    def test_probe_does_not_report_a_foreign_dropin_as_disabled(self):
+        for content in ("", "[Autologin]\nUser=someone\n", security.MARKER + "unrelated\n"):
+            self.target.write_text(content)
+            with self.subTest(content=content):
+                self.assert_state_unknown(ValueError)
+        self.target.unlink()
+        foreign = self.root / "foreign"
+        foreign.write_text(security.MARKER + "[Autologin]\nUser=alice\n")
+        for destination in (foreign, self.root / "absent"):
+            self.target.symlink_to(destination)
+            with self.subTest(destination=destination.name):
+                self.assert_state_unknown(ValueError)
+            self.target.unlink()
+
+    def test_disabling_does_not_depend_on_reading_the_state(self):
+        runner = Mock(return_value=SimpleNamespace(returncode=0))
+        for error in (PermissionError("denied"), ValueError("foreign"), UnicodeError("encoding")):
+            with self.subTest(error=error), patch.object(security, "probe", side_effect=error) as probe:
+                self.assertEqual(security.change("disable", "", "", runner=runner), "")
+                probe.assert_not_called()
+                self.assertEqual(runner.call_args.args[0][14:], ["disable", "", ""])
 
     def test_probe_fails_closed_when_account_is_missing(self):
         with patch.object(pwd, "getpwuid", side_effect=KeyError("missing")):
@@ -227,11 +262,27 @@ class SecurityMainTests(unittest.TestCase):
 
     def test_probe_exceptions_are_reported_as_json(self):
         with patch.object(Path, "glob", side_effect=PermissionError("denied")):
-            for argv in (["probe"], ["disable", "", ""]):
-                with self.subTest(argv=argv):
+            for argv in (["probe"], ["enable", "alice", "sway.desktop"]):
+                with self.subTest(argv=argv), patch.object(security.subprocess, "run") as run:
                     code, payload, diagnostics = self.run_main(argv)
                     self.assertEqual((code, payload), (1, {"error": "security.failed"}))
                     self.assertIn("PermissionError", diagnostics)
+                    run.assert_not_called()
+
+    def test_disabling_works_when_the_state_cannot_be_read(self):
+        completed = SimpleNamespace(returncode=0)
+        with patch.object(Path, "glob", side_effect=PermissionError("denied")), \
+                patch.object(security.subprocess, "run", return_value=completed) as run:
+            code, payload, _ = self.run_main(["disable", "", ""])
+        self.assertEqual((code, payload), (0, {"error": ""}))
+        self.assertEqual(run.call_args.args[0][14:], ["disable", "", ""])
+
+    def test_broad_exception_handlers_state_their_reason(self):
+        source = (ROOT / "shell/modules/startmenu/security.py").read_text()
+        handlers = [line.strip() for line in source.splitlines() if "except Exception" in line]
+        self.assertTrue(handlers)
+        for handler in handlers:
+            self.assertRegex(handler, r"# noqa: BLE001 - \S")
 
     def test_change_exceptions_are_reported_as_json(self):
         undecodable = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
@@ -447,6 +498,49 @@ __SCENARIO__
                 // Si el programa rechaza la cuenta tampoco puede desactivar: no se ofrece.
                 if (toggle.visible !== (expected === "security.probe_failed")) throw new Error("toggle");
             }''')
+
+    @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
+    def test_incomplete_successful_replies_are_not_a_known_state(self):
+        self.run_page('''
+            const complete = {user: "alice", sessions: ["sway.desktop"], enabled: false,
+                              canEnable: true, reason: ""};
+            const replies = [{}, [], {error: "security.failed"}, {sessions: ["sway.desktop"]}];
+            for (const [key, value] of [["user", 1], ["sessions", "sway.desktop"], ["sessions", [1]],
+                                        ["enabled", "false"], ["canEnable", 1], ["reason", null]]) {
+                const broken = Object.assign({}, complete);
+                broken[key] = value;
+                replies.push(broken);
+            }
+            for (const key in complete) {
+                const partial = Object.assign({}, complete);
+                delete partial[key];
+                replies.push(partial);
+            }
+            for (const reply of replies) {
+                probe.reply = JSON.stringify(complete);
+                probe.running = true;
+                const known = JSON.stringify(page.securityState);
+                probe.reply = JSON.stringify(reply);
+                probe.running = true;
+                const name = JSON.stringify(reply);
+                if (status.visible || sessionButtons(page) !== 0) throw new Error("known: " + name);
+                if (!readError.visible || readError.text !== "security.probe_failed")
+                    throw new Error("read error: " + name);
+                if (toggle.label !== "security.disable") throw new Error("offers enabling: " + name);
+                if (JSON.stringify(page.securityState) !== known) throw new Error("stored: " + name);
+            }''')
+
+    @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
+    def test_a_new_read_withdraws_the_pending_confirmation(self):
+        self.run_page('''
+            toggle.clicked();
+            if (!page.confirming) throw new Error("must confirm");
+            probe.reply = JSON.stringify({user: "alice", sessions: ["other.desktop"], enabled: false,
+                                          canEnable: true, reason: ""});
+            probe.running = true;
+            if (page.confirming) throw new Error("confirmation outlived the session it named");
+            if (page.selectedSession !== "other.desktop") throw new Error("selection");
+            if (writer.running) throw new Error("enabled without confirming the new session");''')
 
     def test_read_failure_has_its_own_translated_texts(self):
         catalogs = {lang: json.loads((ROOT / "i18n" / f"{lang}.json").read_text()) for lang in ("es", "en")}

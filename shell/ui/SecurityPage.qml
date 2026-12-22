@@ -20,6 +20,13 @@ Flickable {
 
     Component.onCompleted: probe.running = true
 
+    function isState(value: var): bool {
+        return !!value && typeof value.user === "string" && Array.isArray(value.sessions)
+            && value.sessions.every(entry => typeof entry === "string")
+            && typeof value.enabled === "boolean" && typeof value.canEnable === "boolean"
+            && typeof value.reason === "string";
+    }
+
     function readFailed(error: var): void {
         root.stateKnown = false;
         root.confirming = false;
@@ -38,6 +45,12 @@ Flickable {
                     root.readFailed(result.error);
                     return;
                 }
+                if (!root.isState(result)) {
+                    root.readFailed("");
+                    return;
+                }
+                // Una confirmación pedida sobre la lectura anterior deja de valer.
+                root.confirming = false;
                 root.securityState = result;
                 if (!root.securityState.sessions.includes(root.selectedSession))
                     root.selectedSession = root.securityState.sessions[0] ?? "";
