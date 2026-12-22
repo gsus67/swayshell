@@ -410,6 +410,13 @@ class ControlActionTests(unittest.TestCase):
                         self.assertEqual(result["messageKey"], "firewall.auth_failed" if error == "denied" else "firewall.auth_cancelled")
                     runner.assert_not_called()
 
+    def test_a_rejected_default_zone_is_invalid_not_uncertain(self):
+        client = Mock()
+        client.set_default_zone.side_effect = dbus.FirewalldDBusError("invalid_zone")
+        with patch.object(fw, "read_status", return_value={"ok": True, "zone": "public"}):
+            result = fw.perform_action("set-zone", ["home"], binaries={"firewall_cmd": "f"}, dbus_client=client)
+        self.assertEqual((result["ok"], result["messageKey"]), (False, "firewall.zone_invalid"))
+
     def test_accepted_job_or_zone_without_observed_change_is_uncertain(self):
         for action, args in (("set-zone", ["home"]), ("set-enabled", ["on"])):
             state = dict(ok=True, rulesLoaded=True, zone="public", active=False)
@@ -1040,6 +1047,17 @@ class PermanentActionTests(unittest.TestCase):
                 self.assertTrue(result["ok"], result)
                 self.assertEqual(result["messageKey"], key)
                 self.assertEqual(result["detail"], "")
+
+    def test_a_rejected_zone_is_invalid_and_never_saved_permanently(self):
+        cases = (("add-port", "add_port", ["8080", "tcp"]), ("remove-port", "remove_port", ["8080/tcp"]),
+                 ("add-service", "add_service", ["https"]), ("remove-service", "remove_service", ["https"]))
+        for action, method, target in cases:
+            with self.subTest(action=action):
+                self.setUp()
+                getattr(self.client, method).side_effect = dbus.FirewalldDBusError("invalid_zone")
+                result = self.action(action, target + ["home", "--permanent"])
+                self.assertEqual((result["ok"], result["messageKey"]), (False, "firewall.zone_invalid"))
+                self.assertEqual(self.calls, [PERMANENT_READ])
 
     def test_runtime_denied_does_not_attempt_permanent_write(self):
         self.client.add_service.side_effect = dbus.FirewalldDBusError("denied")

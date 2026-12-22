@@ -52,7 +52,7 @@ Item {
                 && firewall.canSavePermanent !== false);
         if (pendingConfirmation.kind === "policy")
             return Boolean(firewall && firewall.backend === "ufw");
-        if (pendingConfirmation.kind === "zone")
+        if (["zone", "interface"].includes(pendingConfirmation.kind))
             return Boolean(firewall && firewall.active && firewall.canSetZone !== false);
         if (["port", "service", "toggle"].includes(pendingConfirmation.kind))
             return Boolean(firewall && firewall.active);
@@ -74,6 +74,13 @@ Item {
             return I18n.t("firewall.confirm_activate");
         if (pendingConfirmation.kind === "zone")
             return I18n.t("firewall.confirm_zone", {zone: pendingConfirmation.zone});
+        if (pendingConfirmation.kind === "interface") {
+            // The zone it already uses can be chosen again, to save it permanently.
+            const same = ((firewall && firewall.interfaces) || []).some(item =>
+                item.name === pendingConfirmation.name && item.zone === pendingConfirmation.zone);
+            return I18n.t(same ? "firewall.confirm_interface_same" : "firewall.confirm_interface",
+                {name: pendingConfirmation.name, zone: pendingConfirmation.zone});
+        }
         if (pendingConfirmation.kind === "toggle" && !pendingConfirmation.allowed)
             return I18n.t("firewall.confirm_remove", {rule: pendingConfirmation.label});
         if (["port", "service", "toggle"].includes(pendingConfirmation.kind))
@@ -91,6 +98,12 @@ Item {
                 rule: Theme.plainText(pendingConfirmation.rule ? (pendingConfirmation.rule.target || "") : "", 80)
             });
         return "";
+    }
+    // The interface whose zone is shown; the first one while none was chosen or it is gone.
+    property string selectedInterface: ""
+    readonly property var currentInterface: {
+        const list = (firewall && firewall.interfaces) || [];
+        return list.find(item => item.name === selectedInterface) || list[0] || null;
     }
     readonly property string rulesUnavailableText: {
         if (!firewall || firewall.rulesLoaded)
@@ -300,6 +313,8 @@ Item {
             firewall.removeRule(action.rule, action.permanent);
         else if (action.kind === "zone")
             firewall.setZone(action.zone);
+        else if (action.kind === "interface")
+            firewall.setInterfaceZone(action.name, action.zone, action.permanent);
         else if (action.kind === "port")
             firewall.addPort(action.port, action.protocol, action.permanent);
         else if (action.kind === "service")
@@ -582,7 +597,8 @@ Item {
                 width: parent.width
                 spacing: Theme.menuRowSpacing
                 visible: Boolean(view.firewall && view.firewall.backend === "firewalld"
-                    && view.pendingConfirmation && ["port", "service", "toggle", "remove"].includes(view.pendingConfirmation.kind))
+                    && view.pendingConfirmation
+                    && ["port", "service", "toggle", "remove", "interface"].includes(view.pendingConfirmation.kind))
                 Accessible.role: Accessible.Grouping
                 Accessible.name: I18n.t("firewall.duration")
                 Repeater {
@@ -598,6 +614,16 @@ Item {
                         onClicked: if (interactive) view.pendingConfirmation = Object.assign({}, view.pendingConfirmation, {permanent: index === 1})
                     }
                 }
+            }
+
+            Text {
+                width: parent.width
+                visible: Boolean(view.pendingConfirmation && view.pendingConfirmation.kind === "interface")
+                text: I18n.t("firewall.interface_duration")
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Theme.muted
+                font { family: Theme.fontFamily; pixelSize: Theme.labelFontSize }
             }
         }
 
@@ -737,6 +763,92 @@ Item {
                     }
                 }
 
+                // Zone of each network interface (firewalld).
+                Column {
+                    width: parent.width
+                    visible: Boolean(view.firewall && view.firewall.backend === "firewalld"
+                        && view.firewall.active && view.currentInterface)
+                    spacing: Theme.menuRowSpacing
+
+                    SectionHeading {
+                        width: parent.width
+                        text: I18n.t("firewall.interfaces")
+                    }
+
+                    Text {
+                        width: parent.width
+                        text: I18n.t("firewall.interface_hint")
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: Theme.muted
+                        font { family: Theme.fontFamily; pixelSize: Theme.labelFontSize }
+                    }
+
+                    Flow {
+                        width: parent.width
+                        spacing: Theme.menuRowSpacing
+                        Accessible.role: Accessible.Grouping
+                        Accessible.name: I18n.t("firewall.interfaces")
+
+                        Repeater {
+                            model: (view.firewall && view.firewall.interfaces) || []
+                            IconButton {
+                                required property var modelData
+                                objectName: "firewallInterface_" + modelData.name
+                                label: Theme.plainText(modelData.name, 32)
+                                labelFontSize: Theme.labelFontSize
+                                highlighted: Boolean(view.currentInterface && view.currentInterface.name === modelData.name)
+                                checkable: true
+                                checked: highlighted
+                                color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
+                                onClicked: view.selectedInterface = modelData.name
+                            }
+                        }
+                    }
+
+                    Text {
+                        objectName: "firewallInterfaceState"
+                        width: parent.width
+                        text: view.currentInterface ? I18n.t(!view.currentInterface.zone ? "firewall.interface_unknown"
+                            : view.currentInterface.assigned ? "firewall.interface_assigned" : "firewall.interface_default",
+                            {name: view.currentInterface.name, zone: view.currentInterface.zone}) : ""
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: Theme.text
+                        font { family: Theme.fontFamily; pixelSize: Theme.bodyFontSize }
+                    }
+
+                    Flow {
+                        width: parent.width
+                        spacing: Theme.menuRowSpacing
+                        Accessible.role: Accessible.Grouping
+                        Accessible.name: view.currentInterface
+                            ? I18n.t("firewall.interface_zone", {name: view.currentInterface.name}) : ""
+
+                        Repeater {
+                            model: view.currentInterface ? view.firewall.zones : []
+                            IconButton {
+                                required property string modelData
+                                objectName: "firewallInterfaceZone_" + modelData
+                                label: Theme.plainText(modelData, 32)
+                                description: view.currentInterface ? I18n.t("firewall.interface_assign",
+                                    {name: view.currentInterface.name, zone: modelData}) : ""
+                                accessibleNameLimit: 256
+                                labelFontSize: Theme.labelFontSize
+                                highlighted: Boolean(view.currentInterface && view.currentInterface.zone === modelData)
+                                checkable: true
+                                checked: highlighted
+                                color: highlighted ? Theme.accentGlass : Theme.surfaceGlass
+                                // The current zone stays available: after a partial change it
+                                // is the only way to retry saving it from here.
+                                interactive: view.readyToMutate && view.firewall.canSetZone !== false
+                                opacity: interactive || highlighted ? 1 : Theme.disabledControlOpacity
+                                onClicked: if (interactive && view.currentInterface) view.armConfirmation(
+                                    {kind: "interface", name: view.currentInterface.name, zone: modelData})
+                            }
+                        }
+                    }
+                }
             }
         }
 

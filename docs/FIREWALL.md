@@ -95,6 +95,54 @@ Las actualizaciones de SwayShell no desactivan el cortafuegos; este cambio
 no modifica el actualizador. Las pruebas simulan éxito, denegación, cancelación,
 respuesta ambigua, trabajo aún pendiente, validación y lectura posterior.
 
+## Zona de cada interfaz de red
+
+En la pestaña Zonas, debajo de la zona predeterminada, se elige una interfaz y la zona
+cuyas reglas se le aplican. Solo existe con firewalld activo. La lista reúne las
+interfaces de `/sys/class/net` (sin `lo`) y las que firewalld ya tiene en una zona activa,
+con los datos de `getActiveZones`, o de `firewall-cmd --get-active-zones` si D-Bus no
+responde; no necesita autorización. Una interfaz sin zona propia se muestra con la zona
+predeterminada. Un nombre terminado en `+` en una zona es un comodín de firewalld: la zona
+vale para las interfaces que empiezan así. Si las asignaciones que coinciden con una
+interfaz, exactas o por comodín, son de zonas distintas, la zona se muestra como no
+determinada: una asignación exacta no siempre gana, porque firewalld aplica la primera
+regla según la prioridad y el nombre de la zona. En ese caso, asignarle una zona no se da
+por confirmado. «Cargar reglas» por `firewall-cmd` usa `--list-all-zones`, que incluye las
+zonas sin conexiones activas. No se sondea: los datos llegan con cada lectura del estado.
+
+La ventana dice que la interfaz «usa» una zona, no que esté asignada a ella: si
+NetworkManager la añade con la zona vacía, firewalld la registra en la predeterminada y
+`getActiveZones` no la distingue de una asignada expresamente. Elegir esa misma zona
+**Hasta reiniciar** no cambia nada.
+
+Al confirmar se elige la duración y se valida la petición: el nombre de la interfaz admite
+de 1 a 15 letras ASCII, dígitos o `_ . @ -`, sin empezar por punto, guion o arroba, y nunca
+`lo` ni `..`; la zona pasa la misma validación que la predeterminada. Los argumentos se
+envían por separado, sin shell.
+
+- **Hasta reiniciar** (valor predeterminado): llama a `changeZoneOfInterface(zona, interfaz)` en
+  `org.fedoraproject.FirewallD1.zone` por D-Bus, como usuario y con Polkit, que puede pedir
+  autorización. No pasa por `pkexec` ni actualiza la conexión de NetworkManager.
+- **Permanente**: hace la misma llamada y, solo si su resultado es claro, ejecuta
+  `pkexec firewall-cmd --permanent --zone=ZONA --change-interface=INTERFAZ`. Que la
+  interfaz ya estuviera en esa zona no impide guardarla. Si NetworkManager gestiona la
+  interfaz, `firewall-cmd` fija la zona en su conexión actual, no en la configuración de
+  zonas de firewalld: queda en ese perfil, y otra conexión de la misma interfaz (por
+  ejemplo, otra red Wi-Fi) usa la suya.
+
+La zona que la interfaz ya usa se puede volver a elegir, por ejemplo para reintentar el
+guardado permanente; la confirmación dice que ya la usa.
+
+Después se relee el estado sin privilegios. Si el cambio se ve ahora pero no se pudo
+guardar, se avisa de que ha quedado a medias; una respuesta ambigua no se reintenta. No
+hay deshacer: para volver atrás se asigna la zona anterior. Cambiar la zona puede
+interrumpir una conexión remota, y la confirmación lo advierte. Cuando NetworkManager
+gestiona la interfaz, un cambio **Hasta reiniciar** puede perderse al reconectar, porque
+se vuelve a aplicar la zona guardada en la conexión.
+
+Las pruebas (`tests/unit/test_firewall_interfaces.py`) simulan la lectura, la validación,
+la vista previa, el éxito, la aplicación parcial y los fallos, sin tocar el cortafuegos.
+
 ## Duración por regla: runtime y permanente
 
 Al confirmar cada alta o baja de un puerto o servicio de firewalld se elige
@@ -156,8 +204,8 @@ posterior, sin modificar el cortafuegos del equipo.
 
 ## Vista previa exacta antes de confirmar
 
-Toda confirmación de un cambio privilegiado (reglas, política, zona, «Guardar
-permanente» y «Activar cortafuegos») usa la tarjeta `CommandConfirmationCard`
+Toda confirmación de un cambio privilegiado (reglas, política, zona, zona de una
+interfaz, «Guardar permanente» y «Activar cortafuegos») usa la tarjeta `CommandConfirmationCard`
 (`shell/core`), construida sobre `SecurityCard` (solo tokens de `Theme`). Antes
 de poder pulsar «Confirmar» la tarjeta muestra lo que se va a ejecutar, sin
 cambiar nada de lo que se ejecuta:
@@ -252,11 +300,11 @@ firewalld: `python3 -m unittest discover -s tests/unit -p 'test_firewall.py'`.
 
 ## Teclado y accesibilidad
 
-Tab recorre los controles de la página. Las pestañas, la duración, las zonas, el tipo de
-regla, el protocolo y el servicio publican cuál está elegido, y cada grupo de opciones
-tiene nombre. Los botones de política dicen si son de entrada o de salida, y cada
-**Quitar** dice qué regla quita. La lista de conexiones y registros toma el foco cuando no
-cabe entera y se desplaza con las flechas, AvPág, RePág, Inicio y Fin. Al cancelar o
+Tab recorre los controles de la página. Las pestañas, la duración, las zonas, las
+interfaces, el tipo de regla, el protocolo y el servicio publican cuál está elegido, y
+cada grupo de opciones tiene nombre. Los botones de política dicen si son de entrada o de
+salida, y cada **Quitar** dice qué regla quita. La lista de conexiones y
+registros toma el foco cuando no cabe entera y se desplaza con las flechas, AvPág, RePág, Inicio y Fin. Al cancelar o
 confirmar, el foco vuelve al control que pidió la confirmación. Si ese control desaparece,
 también al rehacerse las listas después del cambio, pasa al botón **Recargar**; si antes
 se ha llevado el foco a otro sitio, no se mueve. Los títulos y los nombres de los campos

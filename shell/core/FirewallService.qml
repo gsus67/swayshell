@@ -18,6 +18,8 @@ Scope {
     property var zones: []
     property var ruleZones: []
     property string ruleZone: ""
+    // Network interfaces with the zone each one is in: {name, zone, assigned}.
+    property var interfaces: []
     property string incoming: ""
     property string outgoing: ""
     property var rules: []
@@ -163,6 +165,12 @@ Scope {
             run(["set-zone", newZone], true);
     }
 
+    function setInterfaceZone(name: string, newZone: string, permanent: bool): void {
+        const args = interfaceArgs(name, newZone, permanent);
+        if (args)
+            run(args, true);
+    }
+
     function setPolicy(direction: string, policy: string): void {
         if (backend === "ufw" && direction && policy)
             run(["set-policy", direction, policy], true);
@@ -204,6 +212,14 @@ Scope {
         return null;
     }
 
+    // Only an interface and a zone that the last reading listed can be chosen.
+    function interfaceArgs(name: string, newZone: string, permanent: bool): var {
+        if (backend !== "firewalld" || !active || !canSetZone || !zones.includes(newZone)
+                || !interfaces.some(item => item.name === name))
+            return null;
+        return ["set-interface", name, newZone, ...scopeArgs(permanent)];
+    }
+
     // Arguments of a pending confirmation, or null when it cannot run.
     function actionArgs(action: var): var {
         if (!action || !active && action.kind !== "activate")
@@ -215,6 +231,7 @@ Scope {
             ? ["set-policy", action.direction, action.policy] : null;
         case "zone": return canSetZone && backend === "firewalld" && zones.includes(action.zone) && action.zone !== zone
             ? ["set-zone", action.zone] : null;
+        case "interface": return interfaceArgs(action.name, action.zone, action.permanent);
         case "port": return portArgs(action.port, action.protocol, action.permanent);
         case "service": return serviceArgs(action.service, action.permanent);
         case "remove": return removeArgs(action.rule, action.permanent);
@@ -396,6 +413,8 @@ Scope {
             zone = data.zone;
         if (Array.isArray(data.zones))
             zones = data.zones;
+        if (Array.isArray(data.interfaces))
+            interfaces = data.interfaces;
         if (Array.isArray(data.ruleZones)) {
             ruleZones = data.ruleZones;
             if (!ruleZones.includes(ruleZone))
