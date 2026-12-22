@@ -15,6 +15,10 @@ Las mejoras reducen riesgos concretos; sus límites se describen en el
   mensaje en español o inglés, sin ejecutar Git ni el instalador; antes se ignoraban y
   `main` avanzaba. La [guía de instalación](docs/INSTALACION.md) explica cómo pasar de una
   copia Git a un release anterior.
+- **Cortafuegos: zona de cada interfaz de red (refs #150).** La pestaña Zonas permite ver a
+  qué zona de firewalld pertenece cada interfaz y asignarle otra, solo en ejecución o
+  también de forma permanente, con vista previa exacta y confirmación. La lectura y la
+  ventana usan la cuenta normal; la autorización se pide con Polkit solo al aplicar.
 - **Seguridad: accesibilidad y pulido de las ventanas de SELinux y cortafuegos (refs #150).**
   Las opciones elegidas, los botones repetidos, los campos no válidos (que ahora explican el
   motivo) y los grupos de opciones tienen nombre o estado accesible, y los títulos son
