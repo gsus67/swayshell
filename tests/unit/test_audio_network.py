@@ -1990,7 +1990,16 @@ class NetworkRunnerTests(unittest.TestCase):
                 ("cleanup fails", "reply(0, added); reply(4, ''); reply(1, '');", False,
                  "network.join_cleanup_failed", "delete"),
                 ("autoconnect fails", "reply(0, added); reply(0, ''); reply(1, '');", True,
-                 "network.join_autoconnect_failed", "modify")]:
+                 "network.join_autoconnect_failed", "modify"),
+                ("autoconnect times out", "reply(0, added); reply(0, ''); abort('network.timeout'); reply(-1, '');",
+                 True, "network.join_autoconnect_failed", "modify"),
+                ("NetworkManager gone while saving", "reply(0, added); reply(0, ''); reply(8, '');", True,
+                 "network.nmcli_unavailable", "modify"),
+                ("nmcli gone while saving", "reply(0, added); reply(0, ''); reply(127, '');", True,
+                 "network.nmcli_unavailable", "modify"),
+                ("output limit while saving",
+                 "reply(0, added); reply(0, ''); abort('network.output_limit'); reply(-1, '');", True,
+                 "network.output_limit", "modify")]:
             with self.subTest(name):
                 result = self.scenario(self.JOIN_SETUP + f"""
                     const actions = [];
@@ -2172,10 +2181,18 @@ class NetworkRunnerTests(unittest.TestCase):
                 self.assertIn("nmcli connection delete {name}", texts["network.join_cleanup_failed"])
 
     def test_disabling_the_module_while_enabling_autoconnect_retries_and_then_warns(self):
-        warning = ["/usr/bin/notify-send", "--", "network.title", "network.join_autoconnect_failed"]
-        for name, second, detached in [("retry works", "reply(0, '');", []),
-                                       ("retry fails", "reply(1, '');", [warning]),
-                                       ("retry times out", "abort('network.timeout'); reply(-1, '');", [warning])]:
+        def warning(key="network.join_autoconnect_failed"):
+            return ["/usr/bin/notify-send", "--", "network.title", key]
+
+        gone = warning("network.nmcli_unavailable")
+        for name, second, detached in [
+                ("retry works", "reply(0, '');", []),
+                ("retry fails", "reply(1, '');", [warning()]),
+                ("retry times out", "abort('network.timeout'); reply(-1, '');", [warning()]),
+                ("NetworkManager gone", "reply(8, '');", [gone]),
+                ("nmcli gone", "reply(127, '');", [gone]),
+                ("output limit", "abort('network.output_limit'); reply(-1, '');",
+                 [warning("network.output_limit")])]:
             with self.subTest(name):
                 result = self.scenario(self.JOIN_SETUP + f"""
                     joinNetwork('Cafe', 'WPA2', 'sample input');

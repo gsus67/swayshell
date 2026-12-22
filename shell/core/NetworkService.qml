@@ -16,6 +16,9 @@ Scope {
     readonly property string error: I18n.t(errorKey, {name: joinLeftover})
     // Temporary profile that could not be deleted, named in network.join_cleanup_failed.
     property string joinLeftover: ""
+    // The error, when a join reported it: a panel shows it even if Wi-Fi went away meanwhile.
+    property string joinFailureKey: ""
+    onErrorKeyChanged: joinFailureKey = ""
     property var devices: []
     property var networks: []
     property var profiles: []
@@ -114,6 +117,7 @@ Scope {
                            "--wait", slow ? "30" : "10"].concat(args);
         process.input = input;
         process.stdinEnabled = input !== "";
+        process.didStart = false;
         process.running = true;
     }
 
@@ -182,13 +186,25 @@ Scope {
         return code === 4 && joining.kind !== "open" ? "network.join_wrong_password" : "network.join_failed";
     }
 
+    // Connected, but the profile could not be saved.
+    function autoconnectErrorKey(code: int): string {
+        if (code === 8 || code === 127)
+            return "network.nmcli_unavailable";
+        return errorKey === "network.output_limit" ? errorKey : "network.join_autoconnect_failed";
+    }
+
+    function setJoinError(key: string): void {
+        errorKey = key;
+        joinFailureKey = key;
+    }
+
     function completeJoin(kind: string, ok: bool, code: int, data: string): void {
         if (!ok && (code === 8 || code === 127))
             resetUnavailable();
         if (kind === "joinAdd") {
             const uuid = ok ? Model.addedUuid(data) : "";
             if (!uuid) {
-                errorKey = joinErrorKey(kind, code);
+                setJoinError(joinErrorKey(kind, code));
                 joining.password = "";
                 // Without NetworkManager there is nothing to delete with. Otherwise the profile may
                 // exist although nmcli failed or was killed: delete it by its temporary name.
@@ -208,10 +224,10 @@ Scope {
                 return;
             }
             // A wrong password must not leave a broken profile behind.
-            errorKey = joinErrorKey(kind, code);
+            setJoinError(joinErrorKey(kind, code));
             start("joinCleanup", Model.deleteArgs(joining.uuid));
         } else if (kind === "joinAutoconnect") {
-            finishJoin(true, ok ? "" : "network.join_autoconnect_failed");
+            finishJoin(true, ok ? "" : autoconnectErrorKey(code));
         } else {
             // Exit status 10 means there was no such profile: nothing was left behind.
             if (ok || code === 10) {
@@ -230,7 +246,7 @@ Scope {
         const ssid = joining.ssid;
         joining = null;
         refresh(false);
-        errorKey = key;
+        setJoinError(key);
         joinFinished(ssid, ok, key);
     }
 
@@ -438,10 +454,12 @@ Scope {
                     join.retried = true;
                     joining = join;
                     discarding = true;
+                    // The warning is about how the second attempt ends.
+                    errorKey = "";
                     launch(kind, Model.joinAutoconnectArgs(join.uuid, join.ssid), "");
                     return;
                 }
-                warnDetached("network.join_autoconnect_failed");
+                warnDetached(autoconnectErrorKey(code));
             }
             if (moduleEnabled)
                 refresh(false);
@@ -748,11 +766,18 @@ Scope {
         // Untranslated messages, but UTF-8: the plain C locale mangles non-ASCII network names.
         environment: ({LC_ALL: "C.UTF-8", LANG: "C.UTF-8", LANGUAGE: "C"})
         property string input: ""
-        onStarted: if (stdinEnabled) {
-            write(input);
-            input = "";
-            stdinEnabled = false;
+        property bool didStart: false
+        onStarted: {
+            didStart = true;
+            if (stdinEnabled) {
+                write(input);
+                input = "";
+                stdinEnabled = false;
+            }
         }
+        // As above: without nmcli there is no onExited. 127 is what a shell reports for it.
+        onRunningChanged: if (!running && !didStart)
+            network.complete(127)
         stdout: SplitParser {
             splitMarker: ""
             onRead: data => network.collect(data, true)

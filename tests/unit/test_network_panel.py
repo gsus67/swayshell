@@ -533,7 +533,40 @@ class NetworkServiceTests(unittest.TestCase):
                 self.assertNotIn(error, output)
             self.assertEqual((root / "calls").read_text().splitlines(), ["delete"])
 
-    def run_form_probe(self, directory, probe, flags=(), profiles=None):
+    def test_a_missing_nmcli_ends_the_first_read_instead_of_leaving_the_service_busy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, result = self.run_form_probe(directory, JOIN_NO_NMCLI_PROBE, missing=True)
+            output = result.stdout + result.stderr
+            self.assertFalse((root / "nmcli").exists())
+            self.assertEqual(result.returncode, 0, output)
+            for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                self.assertNotIn(error, output)
+
+    def test_a_join_step_that_fails_ends_with_the_reason_it_failed(self):
+        gone = "network.nmcli_unavailable"
+        # name, flags of the fake, joined, message, NetworkManager still there, calls that changed something
+        for name, flags, joined, key, available, calls in [
+                # The fake removes itself, so the next step really has no executable to start.
+                ("nmcli removed before adding", ["vanish-after-list"], False, gone, False, []),
+                ("nmcli removed before activating", ["vanish-after-add"], False, gone, False, ["add"]),
+                ("nmcli removed before saving", ["vanish-after-up"], True, gone, False, ["add", "up"]),
+                ("saving exits 8", ["autoconnect-exit-8"], True, gone, True,
+                 ["add", "up", "autoconnect-failed"]),
+                ("saving exits 127", ["autoconnect-exit-127"], True, gone, True,
+                 ["add", "up", "autoconnect-failed"]),
+                ("saving passes the output limit", ["autoconnect-flood"], True, "network.output_limit", True,
+                 ["add", "up", "autoconnect-failed"])]:
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                probe = JOIN_END_PROBE.replace("EXPECTED", json.dumps([joined, key, available]))
+                root, result = self.run_form_probe(directory, probe, flags)
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 0, output)
+                for error in ("ReferenceError", "TypeError", "Binding loop", "Unable to assign"):
+                    self.assertNotIn(error, output)
+                log = root / "calls"
+                self.assertEqual(log.read_text().splitlines() if log.exists() else [], calls)
+
+    def run_form_probe(self, directory, probe, flags=(), profiles=None, missing=False):
         base = Path(directory)
         (base / "i18n").symlink_to(ROOT / "i18n", target_is_directory=True)
         (base / "themes").symlink_to(ROOT / "themes", target_is_directory=True)
@@ -549,8 +582,9 @@ class NetworkServiceTests(unittest.TestCase):
             self.assertEqual(source.count("event.isAutoRepeat"), count, relative)
             (root / relative).write_text(source.replace("event.isAutoRepeat", f"{owner}.network.repeating"))
         executable = root / "nmcli"
-        executable.write_text("#!/usr/bin/python3\n" + JOIN_PROCESS)
-        executable.chmod(0o700)
+        if not missing:
+            executable.write_text("#!/usr/bin/python3\n" + JOIN_PROCESS)
+            executable.chmod(0o700)
         source = (ROOT / "shell/core/NetworkService.qml").read_text()
         source = source.replace('"/usr/bin/nmcli"', json.dumps(str(executable)))
         self.assertIn("    property var joining: null\n", source)
@@ -1067,9 +1101,14 @@ if args[:1] == ["--terse"]:
 if (root / "slow").exists():
     time.sleep(0.15)
 
+def vanish(action):
+    if (root / f"vanish-after-{action}").exists():
+        os.unlink(sys.argv[0])
+
 def called(action):
     with (root / "calls").open("a") as log:
         print(action, file=log)
+    vanish(action)
 
 names = root / "ssids.json"
 ssids = json.loads(names.read_text()) if names.exists() else {}
@@ -1097,6 +1136,7 @@ elif args[-3:] == ["connection", "show", "--active"]:
         print(f"{profiles[uuid]}:{uuid}:802-11-wireless:activated:/org/freedesktop/NetworkManager/ActiveConnection/1")
 elif args[2:5] == ["device", "wifi", "list"]:
     print("no:Casa ñ:80:WPA2\nno:Libre:60:--\nno:Empresa:50:WPA2 802.1X\nno:--ask:40:--\nno:Guest:30:WPA2")
+    vanish("list")
 elif args[:2] == ["connection", "add"]:
     assert args[2:4] == ["save", "no"]
     name = args[args.index("con-name") + 1]
@@ -1142,6 +1182,15 @@ elif args[:3] == ["connection", "modify", "uuid"]:
     assert args[4:] == ["connection.id", ssid, "connection.autoconnect", "yes"]
     if (root / "fail-autoconnect").exists():
         called("autoconnect-failed")
+        sys.exit(1)
+    for code in (8, 127):
+        if (root / f"autoconnect-exit-{code}").exists():
+            called("autoconnect-failed")
+            sys.exit(code)
+    if (root / "autoconnect-flood").exists():
+        called("autoconnect-failed")
+        print("x" * 200000, flush=True)
+        time.sleep(10)
         sys.exit(1)
     profiles[args[3]] = ssid
     save()
@@ -1610,6 +1659,73 @@ ShellRoot {
     }
     Timer { id: quit; interval: 500; onTriggered: Qt.quit() }
     Timer { running: true; interval: 9000; onTriggered: { console.error("Join probe timed out"); Qt.exit(1); } }
+}
+"""
+
+# No nmcli at all: Quickshell reports only that the process stopped running, never that it exited.
+JOIN_NO_NMCLI_PROBE = """
+import QtQuick
+import Quickshell
+
+ShellRoot {
+    TestNetwork { id: service; moduleEnabled: true }
+    Timer {
+        running: true
+        repeat: true
+        interval: 40
+        onTriggered: {
+            if (service.busy) return;
+            if (!service.available && service.statusKey === "network.unavailable"
+                    && service.errorKey === "network.nmcli_unavailable") Qt.quit();
+            else { console.error("Join probe:", service.statusKey, service.errorKey); Qt.exit(1); }
+        }
+    }
+    // Well before the deadline of the service, which would hide the problem as a timeout.
+    Timer { running: true; interval: 5000; onTriggered: { console.error("Join probe timed out"); Qt.exit(1); } }
+}
+"""
+
+# EXPECTED is [joined, message key, NetworkManager still available].
+JOIN_END_PROBE = """
+import QtQuick
+import Quickshell
+
+ShellRoot {
+    id: probe
+    property bool started: false
+    property var ended: null
+    TestNetwork {
+        id: service
+        moduleEnabled: true
+        onJoinFinished: (ssid, ok, key) => probe.ended = [ok, key]
+    }
+    function require(condition, message) {
+        if (condition) return;
+        console.error("Join probe:", message, JSON.stringify(probe.ended), service.task, service.errorKey);
+        Qt.exit(1);
+        throw new Error(message);
+    }
+    Timer {
+        running: true
+        repeat: true
+        interval: 40
+        onTriggered: {
+            if (service.busy) return;
+            if (!probe.started) {
+                if (service.available) probe.started = service.joinNetwork("Casa ñ", "WPA2", "good pass1");
+                return;
+            }
+            const [joined, key, available] = EXPECTED;
+            require(probe.ended && probe.ended[0] === joined && probe.ended[1] === key, "how it ended");
+            require(!service.joining && service.errorKey === key && service.joinFailureKey === key,
+                    "what the panels show: " + service.joinFailureKey);
+            require(service.available === available, "availability: " + service.available);
+            service.refresh(false);
+            require(service.joinFailureKey === "", "the next read forgets the failed join");
+            Qt.quit();
+        }
+    }
+    Timer { running: true; interval: 9000; onTriggered: { require(false, "timed out"); } }
 }
 """
 

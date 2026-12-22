@@ -936,6 +936,10 @@ ShellRoot {
         property string errorKey: ""
         property string joiningSsid: ""
         signal joinFinished(string ssid, bool ok, string key)
+        // As the service does: the message of the last join, until the error changes.
+        property string joinFailureKey: ""
+        onErrorKeyChanged: joinFailureKey = ""
+        onJoinFinished: (ssid, ok, key) => joinFailureKey = key
         function joinSupported(ssid, security) { return security === "" || security === "WPA2"; }
         function joinReady(ssid, security, password) { return security === "" ? password === "" : password.length >= 8; }
         function joinNetwork(ssid, security, password) { root.record("join:" + ssid); joiningSsid = ssid; return true; }
@@ -1195,6 +1199,33 @@ ShellRoot {
             "dispositivo ocupado actúa: " + calls);
         bluetooth.busy = false;
         checkRevealStaysInside();
+        checkJoinNoticeWithoutWifi();
+    }
+    // NetworkManager goes away during a join: the form leaves with the list and the reason stays in view,
+    // although any other error of an unavailable network keeps quiet.
+    function checkJoinNoticeWithoutWifi() {
+        const joinNotice = find(panel.item, "quickJoinError");
+        const notice = find(panel.item, "quickMessage");
+        for (const [key, ok] of [["network.nmcli_unavailable", false], ["network.nmcli_unavailable", true],
+                ["network.output_limit", false]]) {
+            findAll(find(panel.item, "wifiList"), "wifiNetwork")[3].connect();
+            const field = find(panel.item, "wifiJoinPassword");
+            require(field.visible, "formulario cerrado");
+            root.hasNetwork = false;
+            network.errorKey = "";
+            network.error = "gone";
+            network.errorKey = key;
+            require(!joinNotice.visible && notice.message === "", "aviso sin red ni alta: " + joinNotice.text);
+            network.joinFinished("Hotel", ok, key);
+            require(!field.visible && joinNotice.visible && joinNotice.text === "gone" && notice.message === "",
+                "el fallo del alta se pierde sin Wi-Fi: " + joinNotice.text + " / " + notice.message);
+            root.hasNetwork = true;
+            require(joinNotice.visible && joinNotice.text === "gone" && notice.message === "",
+                "aviso del alta al volver la red: " + joinNotice.text + " / " + notice.message);
+        }
+        network.error = "";
+        network.errorKey = "";
+        require(!joinNotice.visible, "el aviso no se retira con el error");
     }
     // A new network asks for its password under the list; Escape gives the keyboard back to its row.
     function checkJoinForm(row) {

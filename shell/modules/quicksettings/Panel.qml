@@ -781,15 +781,14 @@ Item {
                 label: message
             }
 
-            // What a join has to say once no form shows it. Wrapped: a row would cut off the name of the
-            // temporary profile.
+            // What a join has to say once no form shows it, even if Wi-Fi went away during it. Wrapped: a
+            // row would cut off the name of the temporary profile.
             Text {
                 id: joinNotice
                 objectName: "quickJoinError"
                 width: parent.width
                 visible: text !== ""
-                text: panel.controls.wifiReady && !joinForm.showsError
-                    && String(panel.network?.errorKey ?? "").startsWith("network.join_")
+                text: !joinForm.showsError && String(panel.network?.joinFailureKey ?? "") !== ""
                     ? Theme.plainText(panel.network.error, 256) : ""
                 Accessible.role: Accessible.AlertMessage
                 Accessible.name: text
