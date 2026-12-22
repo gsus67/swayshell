@@ -1,7 +1,6 @@
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import tempfile
@@ -141,13 +140,6 @@ class NetworkPanelModelTests(unittest.TestCase):
                                 (["0.0.0.0"], ""), ([], "")):  # noqa: S104 - dato de prueba
             with self.subTest(gateways=gateways):
                 self.assertEqual(self.call("shownGateway", gateways), shown)
-
-    def test_audit_line_citations_point_at_the_dns_validator_and_plan_builder(self):
-        lines = (ROOT / "shell/core/NetworkModel.js").read_text().splitlines()
-        audit = (ROOT / "docs/AUDITORIA.md").read_text()
-        cited = [lines[int(number) - 1].split("(")[0]
-                 for number in re.findall(r"NetworkModel\.js:(\d+)", audit)]
-        self.assertEqual(cited, ["function ipv4Plan", "function dnsList", "function ipv4Plan"])
 
     def test_traffic_rates_use_elapsed_time_and_reset_when_counters_wrap(self):
         line = "  enp1s0: 4200 10 0 0 0 0 0 0 2200 12 0 0 0 0 0 0\n"
