@@ -15,4 +15,14 @@ function fakeTimer(interval = 0, triggered = () => {}) {
     };
 }
 
-module.exports = {fakeTimer};
+// Quickshell's ElapsedTimer: monotonic time since restart(), which only pass() moves.
+function fakeElapsed() {
+    return {
+        passed: 0,
+        restart() { this.passed = 0; },
+        elapsedMs() { return this.passed; },
+        pass(ms) { this.passed += ms; },
+    };
+}
+
+module.exports = {fakeTimer, fakeElapsed};

@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import Qt.labs.folderlistmodel
+import Quickshell
 import Quickshell.Io
 import "MonitorModel.js" as Model
 
@@ -10,6 +11,7 @@ Item {
     property string drmDirectory: "/sys/class/drm"
     property int generation: 0
     property int retryDelay: 30000
+    property int waitTime: 0
     property var nvidiaCards: []
     property bool nvidiaEnabled: false
     property bool pending: false
@@ -33,11 +35,10 @@ Item {
 
     function refresh(): void {
         generation++;
-        if (!nvidiaEnabled || pending || process.running || queryWait.running) return;
+        if (!nvidiaEnabled || pending || process.running || sinceWait.elapsedMs() < waitTime) return;
         // NVIDIA queries can wake a suspended dGPU, even when sysfs is available.
-        // Half a second short of the minimum, so the sampling tick due then finds the wait over.
-        queryWait.interval = Math.max(5, Model.interval(settings.interval)) * 1000 - 500;
-        queryWait.restart();
+        waitTime = Math.max(5, Model.interval(settings.interval)) * 1000;
+        sinceWait.restart();
         pending = true;
         failed = false;
         output = "";
@@ -47,10 +48,7 @@ Item {
     }
     function nvidiaChecked(code: int): void {
         nvidiaEnabled = code === 0;
-        if (!nvidiaEnabled) return;
-        // The first query starts on a sampling beat, like the others.
-        sampling.restart();
-        refresh();
+        if (nvidiaEnabled) refresh();
     }
     function collect(data: string, stdout: bool): void {
         if (!pending || failed) return;
@@ -63,8 +61,8 @@ Item {
         deadline.stop();
         nvidiaCards = !failed && code === 0 ? Model.nvidia(output) : [];
         if (!nvidiaCards.length) {
-            queryWait.interval = retryDelay;
-            queryWait.restart();
+            waitTime = retryDelay;
+            sinceWait.restart();
             retryDelay = Math.min(300000, retryDelay * 2);
         } else {
             retryDelay = 30000;
@@ -84,16 +82,14 @@ Item {
         if (process.running && Number(process.processId) > 0) process.signal(9);
     }
     Timer {
-        id: sampling
         interval: Model.interval(service.settings.interval) * 1000
         running: true
         repeat: true
         onTriggered: service.refresh()
     }
     Timer { id: deadline; interval: 1500; onTriggered: service.abort() }
-    // Counts elapsed time, so a clock set back cannot stretch the wait. It launches nothing: queries
-    // only start with a sampling tick, which keeps them 6 s apart at 2 or 3 s and 8 s apart at 4 s.
-    Timer { id: queryWait }
+    // Monotonic time since the current wait began: a clock set back cannot stretch it.
+    ElapsedTimer { id: sinceWait }
     // Probe once per service lifetime; absent NVIDIA tools must never be launched.
     Process {
         command: ["/usr/bin/test", "-x", "/usr/bin/nvidia-smi"]

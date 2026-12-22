@@ -1,12 +1,12 @@
 // A wait must not stretch when the wall clock is set back, by any amount (issue #268).
 // The QML methods and handlers run as they are written. The test moves two clocks by hand: the wall
-// clock (Date.now) and the elapsed time that drives the single-shot Timers.
+// clock (Date.now) and the elapsed time that drives the single-shot Timers and the ElapsedTimers.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
-const {fakeTimer} = require('./fake_timer.js');
+const {fakeTimer, fakeElapsed} = require('./fake_timer.js');
 
 const core = path.join(__dirname, '../../shell/core');
 const NOW = 1_700_000_000_000;
@@ -31,6 +31,10 @@ function load(file, state) {
         const [, interval, handler = ''] = parts;
         const triggered = new vm.Script('(function() {' + handler + '})()');
         ctx[id] = fakeTimer(Number(interval || 0), () => triggered.runInContext(ctx));
+        timers.push(ctx[id]);
+    }
+    for (const [, id] of source.matchAll(/^    ElapsedTimer \{ id: (\w+) \}$/gm)) {
+        ctx[id] = fakeElapsed();
         timers.push(ctx[id]);
     }
     // Time goes by: both clocks move, and the Timers that end run their handler.
@@ -91,7 +95,7 @@ function gpu() {
         get running() { return this.value === true; }};
     const s = load('GpuService.qml', {settings: {interval: 5}, nvidiaEnabled: true, pending: false, failed: false,
         output: '', nvidiaCards: [], Model: {interval: () => 1, nvidia: () => []},
-        process, deadline: {restart() {}, stop() {}}, sampling: {restart() {}}});
+        process, deadline: {restart() {}, stop() {}}});
     s.attempt = () => {
         const before = launches.length;
         s.refresh();
@@ -113,7 +117,7 @@ test('NVIDIA queries keep the minimum time between good samples when the clock i
     s.refresh();
     s.end(0);
     s.clock -= HOUR;
-    s.pass(4499);
+    s.pass(4999);
     s.refresh();
     assert.equal(s.launches.length, 1);
     s.pass(1);

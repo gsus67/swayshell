@@ -663,8 +663,12 @@ de rango dejan el módulo afectado con error. Después de editar, ejecuta
   Consultar NVIDIA puede despertar una dGPU. Se aplica un mínimo global de
   5 segundos entre lanzamientos, incluso con sysfs disponible y ajustes de
   1–4 segundos; sysfs conserva el intervalo configurado. Las consultas salen
-  con el muestreo: con 2 o 3 segundos se separan 6, y con 4 segundos, 8. Esta es
-  la política mínima de consumo, independiente de la visibilidad del widget o panel.
+  con el muestreo, en el primer tic en que ya ha pasado entero el mínimo
+  (5 segundos, o el intervalo configurado si es mayor): con tics puntuales, con
+  2 o 3 segundos se separan 6, y con 4 segundos, 8; si el tic llega algo antes,
+  la consulta espera al siguiente. El tiempo se mide con un reloj monótono, así
+  que atrasar el reloj del sistema no alarga la espera. Esta es la política
+  mínima de consumo, independiente de la visibilidad del widget o panel.
   El servicio solo existe mientras el módulo GPU está habilitado.
   Si NVIDIA no da lecturas válidas, busca `gpu_busy_percent` bajo
   `/sys/class/drm/cardN/device` (AMD/Intel cuando el controlador lo expone).
