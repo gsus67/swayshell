@@ -21,25 +21,16 @@ from swayshell.manifest import discover
 from swayshell.resolve import resolve
 sys.path.insert(0, str(ROOT))
 from tests.unit.probe_process import run_in_group
-
-
-def block_end(text, start):
-    """Index of the brace that closes the one at start."""
-    depth = 0
-    for index in range(start, len(text)):
-        depth += {"{": 1, "}": -1}.get(text[index], 0)
-        if depth == 0:
-            return index
-    raise ValueError("unbalanced braces")
+from tests.unit.test_deferred_calls import bare, block_end
 
 
 def without_deferred_calls(source):
     """The source, without comments or string contents, minus the Timers that are only a deferred call.
 
-    Such a block holds nothing but an id, a zero interval and the handler: a running or repeat one stays.
+    Such a block holds nothing but an id, a zero interval and the handler: a running or repeat one stays,
+    and so does one whose handler arms a Timer, which would be polling with no delay.
     """
-    literals = r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|//[^\n]*|/\*[\s\S]*?\*/"""
-    source = re.sub(literals, lambda match: '""' if match.group(1) else "", source)
+    source = bare(source)
     header = re.compile(r"\bTimer\s*\{\s*(?:id: \w+\s+)?interval: 0\s+onTriggered:\s*")
     # From the last one, so the positions of the earlier ones stay valid.
     for match in reversed(list(header.finditer(source))):
@@ -51,6 +42,8 @@ def without_deferred_calls(source):
             if not call:
                 continue
             end = call.end()
+        if re.search(r"\b(?:start|restart|running)\b", source[match.end():end]):
+            continue
         close = re.compile(r"\s*\}").match(source, end)
         if close:
             source = source[:match.start()] + source[close.end():]
@@ -162,10 +155,24 @@ print(f"test_backlight,backlight,{{target}},{{target}}%,100")
         # Only the brightness reader polls; a Timer elsewhere would reach refresh() on a schedule.
         timer = re.compile(r"\b(?:Timer|SystemClock)\s*\{")
         # A deferred call (no delay, neither running nor repeat) is not a schedule.
+        deferred = {}
         for path in sorted(MODULE.glob("*.qml")):
             with self.subTest(file=path.name):
-                found = bool(timer.search(without_deferred_calls(path.read_text(encoding="utf-8"))))
-                self.assertEqual(found, path.name == "Backlight.qml")
+                source = path.read_text(encoding="utf-8")
+                left = timer.findall(without_deferred_calls(source))
+                self.assertEqual(bool(left), path.name == "Backlight.qml")
+                exempt = len(timer.findall(bare(source))) - len(left)
+                if exempt:
+                    deferred[path.name] = exempt
+        # A handler can also arm a Timer through a function: a new deferred call is reviewed here.
+        self.assertEqual(deferred, {"Backlight.qml": 1, "Panel.qml": 2})
+
+    def test_a_zero_timer_that_arms_a_timer_is_not_taken_for_a_deferred_call(self):
+        for handler in ("later.start()", "restart()", "{ controls.checkGamma(); later.restart(); }",
+                        "{ controls.checkGamma(); running = true; }", "{ Qt.callLater(later.start); }"):
+            source = f"Item {{ Timer {{\n id: later\n interval: 0\n onTriggered: {handler}\n }} }}"
+            with self.subTest(source=source):
+                self.assertEqual(without_deferred_calls(source), source)
 
     def test_a_zero_timer_that_runs_or_repeats_is_not_taken_for_a_deferred_call(self):
         for handler in ("onTriggered: controls.checkGamma()", "onTriggered: { controls.checkGamma(); }"):

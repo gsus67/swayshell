@@ -3,13 +3,17 @@
 Qt.callLater keeps a closure alive after its panel, row or window is destroyed, and it then fails with a
 TypeError. A child Timer with interval 0 does the same work and is destroyed with its owner.
 """
+import json
 import re
+import shutil
+import subprocess
 import unittest
 from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SHELL = ROOT / "shell"
+NODE = shutil.which("node")
 
 # Objects that live as long as the shell process: nothing can be destroyed before the call runs.
 PROCESS_LIFETIME = {
@@ -21,11 +25,54 @@ PROCESS_LIFETIME = {
     "modules/quicksettings/QuickSettings.qml": 1,
 }
 
+LITERALS = r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|//[^\n]*|/\*[\s\S]*?\*/"""
+# What builds objects that can die before the shell does: a screen's surface, the rows of a list.
+SHORT_LIVED = re.compile(r"\b(?:(?:delegate|sourceComponent):\s*[\w.]+|component \w+:\s*[\w.]+"
+                         r"|Component|Variants|Repeater|WlSessionLockSurface)\s*\{")
+
 
 def code(path):
     """The file without its comments."""
-    pattern = r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|//[^\n]*|/\*[\s\S]*?\*/"""
-    return re.sub(pattern, lambda match: match.group(1) or "", path.read_text(encoding="utf-8"))
+    return re.sub(LITERALS, lambda match: match.group(1) or "", path.read_text(encoding="utf-8"))
+
+
+def bare(source):
+    """The source without comments and with empty strings: its braces and words are those of the code."""
+    return re.sub(LITERALS, lambda match: '""' if match.group(1) else "", source)
+
+
+def block_end(text, start):
+    """Index of the brace that closes the one at start."""
+    depth = 0
+    for index in range(start, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[index], 0)
+        if depth == 0:
+            return index
+    raise ValueError("unbalanced braces")
+
+
+def short_lived_blocks(source):
+    return [source[match.start():block_end(source, match.end() - 1) + 1]
+            for match in SHORT_LIVED.finditer(source)]
+
+
+def trigger_handlers(source):
+    """What each onTriggered runs: its whole block, or the rest of its line."""
+    handlers = []
+    for match in re.finditer(r"\bonTriggered:\s*(?:\([^()]*\)\s*=>\s*|function\s*\([^()]*\)\s*)?", source):
+        start = match.end()
+        if source.startswith("{", start):
+            handlers.append(source[start:block_end(source, start) + 1])
+        else:
+            handlers.append(source[start:].split("\n", 1)[0])
+    return handlers
+
+
+def deferred_handler(source, name):
+    """The one call made by the Timer called name if it only defers it (zero interval, one shot), or None."""
+    match = re.search(rf"(?:\bTimer\s*\{{\s*id: {name}\b|\bproperty Timer {name}: Timer\s*\{{)"
+                      r"[\s;]*interval: 0[\s;]+onTriggered:[ \t]*([\w.?]+\([^()\n]*\))\s*\}", bare(source))
+    return match.group(1) if match else None
 
 
 def sources():
@@ -53,8 +100,72 @@ class DeferredCallTests(unittest.TestCase):
                 self.assertIsNotNone(body)
                 self.assertEqual(len(re.findall(r"\bcallLater\b", body.group(1))), 1)
 
+    def test_no_allowed_call_later_belongs_to_a_screen_surface_or_a_row(self):
+        # The same for the other files: moving one there would keep the count.
+        for name in PROCESS_LIFETIME:
+            with self.subTest(file=name):
+                for block in short_lived_blocks(bare((SHELL / name).read_text(encoding="utf-8"))):
+                    self.assertNotIn("callLater", block)
+
+    def test_a_call_later_in_a_short_lived_block_is_found(self):
+        call = "onClicked: { if (ready) { Qt.callLater(root.reload); } }"
+        for opener in ("delegate: ListRow", "sourceComponent: Item", "component Row: Item", "surface: Component",
+                       "Variants", "Repeater", "WlSessionLockSurface"):
+            with self.subTest(opener=opener):
+                blocks = short_lived_blocks(bare(f"Scope {{ {opener} {{ {call} }} }}"))
+                self.assertTrue(any("callLater" in block for block in blocks))
+        outside = f"Scope {{ Process {{ {call} }} Repeater {{ model: 1 }} Component.onCompleted: go() }}"
+        self.assertFalse(any("callLater" in block for block in short_lived_blocks(bare(outside))))
+
+    def test_only_a_zero_one_shot_timer_counts_as_a_deferred_call(self):
+        for source in ("Timer { id: later; interval: 0\n onTriggered: view.sync() }",
+                       "Timer {\n id: later\n interval: 0\n onTriggered: view.sync()\n }",
+                       "property Timer later: Timer {\n interval: 0\n onTriggered: view.sync()\n }"):
+            with self.subTest(source=source):
+                self.assertEqual(deferred_handler(source, "later"), "view.sync()")
+        for body in ("interval: 100\n onTriggered: view.sync()",
+                     "interval: 0\n repeat: true\n onTriggered: view.sync()",
+                     "interval: 0\n onTriggered: view.sync()\n running: true",
+                     "interval: 0"):
+            with self.subTest(body=body):
+                self.assertIsNone(deferred_handler(f"Timer {{\n id: later\n {body}\n }}", "later"))
+        running = "Timer {\n running: true\n id: later\n interval: 0\n onTriggered: view.sync()\n }"
+        self.assertIsNone(deferred_handler(running, "later"))
+
+    @unittest.skipUnless(NODE, "node requerido para ejecutar la función de la captura")
     def test_an_image_grabbed_for_a_drag_checks_that_the_drag_still_exists(self):
-        self.assertIn("drag?.dragging", code(SHELL / "core/BarDrag.qml"))
+        found = re.search(r"\.grabToImage\((result => \{.*?\})\);", code(SHELL / "core/BarDrag.qml"), re.S)
+        self.assertIsNotNone(found)
+        callback = found.group(1)
+        unguarded = callback.replace("drag?.", "drag.")
+        self.assertNotEqual(unguarded, callback)
+        script = """
+            const vm = require('vm');
+            const run = (callback, drag, url = 'grab') => {
+                const scope = {gesture: {}, ghostImage: {source: ''}, result: url && {url}};
+                scope.drag = drag && {dragging: drag.dragging,
+                                      ghostCapture: drag.stale ? {} : scope.gesture};
+                try {
+                    vm.runInNewContext('(' + callback + ')(result)', scope);
+                } catch (error) {
+                    return error.name;
+                }
+                return scope.ghostImage.source;
+            };
+            const [guarded, unguarded] = process.argv.slice(1);
+            console.log(JSON.stringify({
+                alive: run(guarded, {dragging: true}),
+                destroyed: run(guarded, null),
+                dropped: run(guarded, {dragging: false}),
+                superseded: run(guarded, {dragging: true, stale: true}),
+                failed: run(guarded, {dragging: true}, ''),
+                unguarded: run(unguarded, null)}));
+        """
+        result = subprocess.run(  # noqa: S603 - resolved node, fixed script and the callback of BarDrag.qml
+            [NODE, "-e", script, callback, unguarded], text=True, capture_output=True, check=True, timeout=5)
+        self.assertEqual(json.loads(result.stdout),
+                         {"alive": "grab", "destroyed": "", "dropped": "", "superseded": "", "failed": "",
+                          "unguarded": "TypeError"})
 
 
 if __name__ == "__main__":

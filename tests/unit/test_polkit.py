@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 QS = shutil.which("quickshell") or shutil.which("qs")
 sys.path.insert(0, str(ROOT))
 from tests.unit.probe_process import popen_in_group, read_until_closed, run_in_group
+from tests.unit.test_deferred_calls import deferred_handler
 CORE = ROOT / "shell" / "core"
 PROMPT = CORE / "PolkitPrompt.qml"
 WINDOW = CORE / "PolkitPromptWindow.qml"
@@ -162,6 +163,7 @@ class PolkitSecurityTests(unittest.TestCase):
         self.assertIn("ExecStartPre=/usr/bin/rm -f -- %t/swayshell-polkit.sock", agent_unit)
         for path in (WINDOW, PROMPT):
             self.assertIn("onVisibleChanged: if (visible) focusLater.start()", source(path))
+            self.assertEqual(deferred_handler(source(path), "focusLater"), "prompt.focusInput()")
 
 
 class PolkitChannelTests(unittest.TestCase):
